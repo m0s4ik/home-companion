@@ -10,6 +10,8 @@ The first device is the Lenovo ThinkSmart View (2 GB, a phone-class Snapdragon) 
 [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian); the first character is **Alfred**, an
 elderly butler.
 
+A short tour with pictures: **[m0s4ik.github.io/home-companion](https://m0s4ik.github.io/home-companion/)**.
+
 <p align="center"><img src="docs/images/device-home.png" width="760" alt="A ThinkSmart View showing Alfred's home screen: the clock, the date and the weather, a reminder, a timer and AirPlay music, the gramophone at Alfred's feet, the HA, Talk and More buttons"></p>
 
 [<img src="https://img.shields.io/github/v/release/m0s4ik/home-companion?include_prereleases&logo=github&label=Release">](https://github.com/m0s4ik/home-companion/releases)
