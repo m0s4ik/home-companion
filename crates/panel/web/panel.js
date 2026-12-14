@@ -1430,7 +1430,7 @@ const EDIT = {
     listBlock('sensors', 'sensor', 'panel_shown_sensors', 'panel_add_sensor', 'panel_src_sensors')(c, p);
   },
   notes: c => notesBlock(c),
-  radio: c => { radioBlock(c); RD.last = JSON.stringify(radioState().status); clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 3000); },
+  radio: c => { radioBlock(c); RD.last = radioSeen(radioState()); clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 3000); },
   check: c => {
     const ul = el('ul', 'group');
     for (const key of ['check_openings', 'check_batteries']) {
@@ -1488,7 +1488,7 @@ const EDIT = {
 // an address by hand. Listen plays on the device, never in this browser: the body has the
 // station; the page sends its ref (an address only when typed here).
 
-const RD = { hand: false, url: '', name: '', last: '' };
+const RD = { hand: false, url: '', name: '', last: '', refused: null };
 
 function radioState() { return (D.widgets && D.widgets.radio) || { status: null, favourites: [], limits: {} }; }
 
@@ -1498,10 +1498,13 @@ function sounding(ref) {
   return !!st && st.ref === ref && (st.state === 'playing' || st.state === 'connecting');
 }
 
+// What the poll compares: what plays and the favourites (a refused change puts them right).
+function radioSeen(r) { return JSON.stringify([r.status, (r.favourites || []).map(s => s.ref)]); }
+
 function tookRadio(r) {
   if (!r || !r.ok) return false;
   if (r.radio && D.widgets) D.widgets.radio = r.radio;
-  RD.last = JSON.stringify(radioState().status);
+  RD.last = radioSeen(radioState());
   return true;
 }
 
@@ -1535,6 +1538,8 @@ async function radioAdd(body, label) {
   const a = await api('/api/radio/add', body);
   if (!took(a)) return a;
   tookRadio(a);
+  // The radio does the change a moment later: a refusal comes with the next status.
+  radioSoon();
   toast(t('panel_added', { w: short(label) }), {
     undo: async () => { const r = await api('/api/radio/remove', { ref: a.added }); if (took(r)) { tookRadio(r); render(true); } },
   });
@@ -1544,6 +1549,8 @@ async function radioAdd(body, label) {
 
 function radioBlock(c) {
   const R = radioState();
+  // Turned off in the body's configuration: nothing to edit here.
+  if (R.enabled === false) { c.append(el('p', 'lead', t('panel_radio_off'))); return; }
   const mine = R.favourites || [];
   const st = R.status;
   // What plays on the device now.
@@ -1671,7 +1678,10 @@ async function radioPoll() {
   if (document.hidden || busyHere()) return;
   const r = await api('/api/radio');
   if (!r.ok || !D.widgets) return;
-  const now = JSON.stringify(r.radio.status);
+  // A change the radio refused after the answer had said yes: say it once.
+  if (r.radio.refused && r.radio.refused !== RD.refused) toast(errorText(r.radio.refused), true);
+  RD.refused = r.radio.refused || null;
+  const now = radioSeen(r.radio);
   if (now === RD.last) return;
   const w = await api('/api/widgets');
   if (took(w) && route().p === 'home' && !busyHere()) render(true);

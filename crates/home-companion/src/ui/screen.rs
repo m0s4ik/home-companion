@@ -1324,6 +1324,9 @@ pub struct UiOptions {
     pub update: Option<crate::update::UpdateCfg>,
     /// The browser panel's socket and port (None: no socket: `--state`, tests).
     pub panel: Option<crate::panel::PanelCfg>,
+    /// `[radio] enabled`: off, no Radio page in the widget's turn nor in Widgets, the radio's
+    /// pages are never shown and the panel's radio requests are refused.
+    pub radio: bool,
 }
 
 /// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
@@ -6561,6 +6564,11 @@ impl<S: Screen> Ui<S> {
             });
         }
         self.page_motion();
+        if matches!(page, "radio" | "stations") && !self.opts.radio {
+            // The radio is off on this device: its pages are never shown.
+            self.screen.set_page("home");
+            return;
+        }
         if page == "setup" && self.opts.first_start.home_assistant && self.opts.demo.is_none() {
             // No address to link to yet: find Home Assistant first (Settings → Home Assistant,
             // the HA button, the control center all land here).
@@ -7176,7 +7184,7 @@ impl<S: Screen> Ui<S> {
             people: &data.people,
             custom: &custom,
             picks: &picks,
-            radio: Some(&radio),
+            radio: self.opts.radio.then_some(&radio),
         };
         let mut pages = widgets::pages(&sources, &on, &words, now, &local_hm);
         // The markets in the order chosen, every one of them: one whose price has not come yet
@@ -7234,6 +7242,8 @@ impl<S: Screen> Ui<S> {
             .widget_order
             .borrow()
             .iter()
+            // The radio turned off in the configuration: no row for it.
+            .filter(|k| self.opts.radio || k.kind != WidgetKind::Radio)
             .map(|k| widgets::PageSetting {
                 page: *k,
                 label: self
@@ -9621,6 +9631,7 @@ mod tests {
             link: None,
             update: None,
             panel: None,
+            radio: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
@@ -10166,9 +10177,25 @@ mod tests {
         PathBuf,
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
+        headless_ui_with(name, true, |_| {})
+    }
+
+    /// The same with the radio on or off, `before` given the state directory first (settings
+    /// written before the screen starts).
+    fn headless_ui_with(
+        name: &str,
+        radio: bool,
+        before: impl FnOnce(&Path),
+    ) -> (
+        Rc<Ui<super::super::sw::CompanionWindow>>,
+        PathBuf,
+        std::sync::mpsc::Receiver<CoreEvent>,
+    ) {
         let dir =
             std::env::temp_dir().join(format!("home-companion-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        before(&dir);
         let prepared = super::super::renderer::prepare_fb(
             super::super::renderer::Kind::Headless,
             Path::new(""),
@@ -10198,6 +10225,7 @@ mod tests {
             link: None,
             update: None,
             panel: None,
+            radio,
         };
         (
             Ui::new(prepared.screen, character, opts, tx).unwrap(),
@@ -10309,6 +10337,11 @@ mod tests {
         // 24 favourites at most: a short line.
         ui.on_radio_event(Event::Refused(crate::radio::Refusal::FavouritesFull));
         assert!(!w.get_radio_notice().is_empty());
+        // The panel hears of it too (its answer had come before the radio did the change).
+        assert_eq!(
+            ui.radio.borrow().refused(std::time::Instant::now()),
+            Some("list_full")
+        );
         // The music's ways lead to the Radio page while the radio is what plays.
         assert!(w.get_radio_on());
         // More's tile says it.
@@ -10321,6 +10354,100 @@ mod tests {
         // Stopped: the turn goes on.
         ui.on_radio_event(Event::Status(None));
         assert!(!w.get_radio_on());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tap_on(w: &super::super::sw::CompanionWindow, x: f32, y: f32) {
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        w.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    }
+
+    /// Stations opened from More → Widgets goes back to Widgets, from the Radio page back to
+    /// the Radio page; a page's own `page-back` is not touched (M2 of the review).
+    #[test]
+    fn back_from_stations_goes_where_it_came_from() {
+        use slint::Model;
+        let (ui, dir, _rx) = headless_ui_rx("stations-back");
+        let w = &ui.screen;
+        let l = ui.locale.borrow().clone();
+        ui.on_radio_event(crate::radio::Event::Favourites(samples::radio_favourites(
+            &l,
+        )));
+        ui.view.set(Phase::Home);
+        // The Radio row first: on the screen without scrolling.
+        ui.widget_order
+            .borrow_mut()
+            .sort_by_key(|p| p.kind != WidgetKind::Radio);
+        ui.refresh_widget_settings();
+        w.set_page_back("altro".into());
+        w.set_page("widgets".into());
+        ui.on_page("widgets");
+        slint::platform::update_timers_and_animations();
+        // The Radio row: the second group starts at 220 px, rows of 76 px (104 with a hint).
+        let pages = w.get_widget_pages();
+        let i = (0..pages.row_count())
+            .find(|i| pages.row_data(*i).unwrap().key == "radio")
+            .unwrap();
+        let top: f32 = (0..i)
+            .map(|k| {
+                if pages.row_data(k).unwrap().hint.is_empty() {
+                    76.0
+                } else {
+                    104.0
+                }
+            })
+            .sum();
+        tap_on(w, 600.0, 220.0 + top + 38.0);
+        assert_eq!(w.get_page(), "stations");
+        ui.on_page("stations");
+        tap_on(w, 440.0, 64.0);
+        assert_eq!(w.get_page(), "widgets", "back to Widgets");
+        assert_eq!(w.get_page_back(), "altro", "page-back untouched");
+        // From the Radio page: All stations, then back to the Radio page.
+        w.set_page("radio".into());
+        ui.on_page("radio");
+        tap_on(w, 1150.0, 334.0);
+        assert_eq!(w.get_page(), "stations");
+        tap_on(w, 440.0, 64.0);
+        assert_eq!(w.get_page(), "radio");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `[radio] enabled = false` with favourites saved before: no Radio page in the widget's
+    /// turn nor in Widgets, the radio's pages are never shown (M3 of the review).
+    #[test]
+    fn the_radio_turned_off_is_nowhere_on_the_screen() {
+        use slint::Model;
+        let favs = samples::radio_favourites(&locale::load(&locale::repo_locales(), "en").unwrap());
+        let (ui, dir, rx) = headless_ui_with("radio-off", false, |d| {
+            crate::settings::Settings::in_dir(d).save_radio_favourites(&favs);
+        });
+        let w = &ui.screen;
+        ui.view.set(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Radio.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        assert_eq!(w.get_widget_count(), 1, "only Next in the turn");
+        ui.refresh_widget_settings();
+        let pages = w.get_widget_pages();
+        assert!((0..pages.row_count()).all(|i| pages.row_data(i).unwrap().key != "radio"));
+        assert_eq!(pages.row_count(), WidgetKind::ALL.len() - 1);
+        for p in ["radio", "stations"] {
+            w.set_page(p.into());
+            ui.on_page(p);
+            assert_eq!(w.get_page(), "home", "{p}");
+        }
+        assert!(
+            !rx.try_iter()
+                .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Radio(_))))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -11132,6 +11259,7 @@ mod tests {
             link: None,
             update: None,
             panel: None,
+            radio: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let status = |ui: &Ui<_>| ui.card_kinds.borrow().contains(&"status");
@@ -11187,6 +11315,7 @@ mod tests {
             link: None,
             update: None,
             panel: None,
+            radio: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let (hub, fired) = std::sync::mpsc::channel();

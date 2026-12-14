@@ -32,7 +32,9 @@
 //! - `Event::Favourites(list)` after every change of the favourites.
 //! - `Event::Refused(Refusal)`: a command that could not be done (`FavouritesFull` at
 //!   [`MAX_FAVOURITES`], `NoStation` for a toggle with nothing to play, `BadAddress` for an
-//!   address that is not http(s), `NotFound` for a uuid Radio Browser does not know).
+//!   address that is not http(s), `NotFound` for a uuid Radio Browser does not know,
+//!   `NotSaved` when the favourites could not be written); always followed by
+//!   `Event::Favourites` with what is really saved.
 //!
 //! Commands: `Play(uuid)` (a favourite, else looked up in Radio Browser), `PlayStation(station)`
 //! (a list's entry as it is), `PlayUrl(url)` (http or https only; the name is the host until the
@@ -216,6 +218,8 @@ pub enum Refusal {
     NoStation,
     BadAddress,
     NotFound,
+    /// The favourites could not be written (settings.toml).
+    NotSaved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -662,7 +666,9 @@ impl Radio {
     fn save_favourites(&self, l: Vec<Station>) {
         match &self.0.settings {
             Some(s) => {
-                s.save_radio_favourites(&l);
+                if !s.save_radio_favourites(&l) {
+                    self.emit(Event::Refused(Refusal::NotSaved));
+                }
                 self.emit(Event::Favourites(s.radio_favourites()));
             }
             None => self.emit(Event::Favourites(l)),
@@ -1063,7 +1069,8 @@ mod tests {
         mode(0o755).unwrap();
         let g = lock(&got).clone();
         assert!(
-            matches!(&g[..], [Event::Favourites(l)] if l.len() == MAX_FAVOURITES && l[0] == st(0)),
+            matches!(&g[..], [Event::Refused(Refusal::NotSaved), Event::Favourites(l)]
+                if l.len() == MAX_FAVOURITES && l[0] == st(0)),
             "the write failed: still all of them, {g:?}"
         );
         r.shutdown();

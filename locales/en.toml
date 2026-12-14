@@ -1002,6 +1002,7 @@ radio_offline_text = "Check the network, then try again."
 radio_failed = "The list of stations did not come."
 radio_retry = "Try again"
 radio_full = "24 favourites at most: remove one first."
+radio_not_saved = "The favourites could not be saved."
 radio_none = "No station yet"
 radio_none_text = "Choose some in All stations."
 radio_and_more = "{name} and {n} more"
@@ -1038,6 +1039,8 @@ panel_radio_why_busy = "The directory is busy: try again in a moment."
 panel_radio_why_bad_query = "Try other words."
 panel_radio_why_bad_answer = "Radio Browser answered something odd: try again."
 panel_radio_src = "The stations come from Radio Browser, a free directory: it sees the words searched and the stations played. A station sees the home's internet address while it plays."
+panel_radio_off = "The radio is turned off on {name} ([radio] enabled = false in its configuration)."
+panel_not_saved = "{name} could not save it: try again."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

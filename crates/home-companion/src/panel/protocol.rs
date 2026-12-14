@@ -157,6 +157,15 @@ pub trait PanelHost: model::Host {
         let _ = id;
         super::radio_ops::Search::Unknown
     }
+    /// `[radio] enabled` of this body: off, every radio request is refused (`radio_off`).
+    fn radio_enabled(&self) -> bool {
+        true
+    }
+    /// What the radio refused a moment ago (`list_full`, `bad_address`, `not_saved`): the
+    /// panel's answers come before the radio has done the change, its next status says so.
+    fn radio_refused(&self) -> Option<&'static str> {
+        None
+    }
     /// Settings → Access from the browser → Remote screen is on (on the device only).
     fn remote_enabled(&self) -> bool {
         false
@@ -1009,6 +1018,8 @@ mod tests {
         radio_searches: RefCell<crate::panel::radio_ops::Searches>,
         /// What the directory answers a search at once (None: no answer yet).
         radio_answer: RefCell<Option<Result<Vec<crate::radio::Station>, crate::radio::DirError>>>,
+        radio_enabled: Cell<bool>,
+        radio_refused: Cell<Option<&'static str>>,
     }
 
     impl model::Host for Host {
@@ -1330,6 +1341,12 @@ mod tests {
                 .borrow()
                 .state(id, std::time::Instant::now())
         }
+        fn radio_enabled(&self) -> bool {
+            self.radio_enabled.get()
+        }
+        fn radio_refused(&self) -> Option<&'static str> {
+            self.radio_refused.get()
+        }
     }
 
     fn host(name: &str) -> Host {
@@ -1359,6 +1376,8 @@ mod tests {
             radio_cmds: RefCell::new(Vec::new()),
             radio_searches: RefCell::new(Default::default()),
             radio_answer: RefCell::new(None),
+            radio_enabled: Cell::new(true),
+            radio_refused: Cell::new(None),
         }
     }
 
@@ -2299,6 +2318,48 @@ mod tests {
             tags: vec!["jazz".into(), "lounge".into()],
             country: String::new(),
         }
+    }
+
+    /// `[radio] enabled = false`: the panel hears so and every request is refused at once,
+    /// nothing reaches the radio (M3 of the review); a refusal that came after an answer is
+    /// in the next status (m12).
+    #[test]
+    fn the_radio_turned_off_and_refusals() {
+        let h = host("radio-off");
+        let mut s = Sessions::default();
+        let t = pair(&h, &mut s);
+        let clock = Cell::new(0);
+        let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+            clock.set(clock.get() + 3);
+            req["token"] = json!(t);
+            handle(h, s, &req, at(clock.get()), &mut rng)
+        };
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(
+            (r["radio"]["enabled"].clone(), r["radio"]["refused"].clone()),
+            (json!(true), Value::Null)
+        );
+        h.radio_refused.set(Some("list_full"));
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(r["radio"]["refused"], "list_full");
+        h.radio_refused.set(None);
+        h.radio_enabled.set(false);
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert_eq!(w["radio"]["enabled"], false, "{w}");
+        for req in [
+            json!({"op": "radio.status"}),
+            json!({"op": "radio.add", "url": "https://radio.example/x"}),
+            json!({"op": "radio.play", "url": "https://radio.example/x"}),
+            json!({"op": "radio.stop"}),
+            json!({"op": "radio.remove", "ref": "x"}),
+            json!({"op": "radio.move", "ref": "x", "to": 0}),
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        ] {
+            let r = go(&h, &mut s, req.clone());
+            assert_eq!(r["error"], "radio_off", "{req}: {r}");
+        }
+        assert!(h.radio_cmds.borrow().is_empty());
+        assert!(h.radio_favs.borrow().is_empty());
     }
 
     #[test]

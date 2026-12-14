@@ -657,6 +657,12 @@ impl<S: Screen> PanelHost for Ui<S> {
     fn radio_search_state(&self, id: &str) -> crate::panel::radio_ops::Search {
         self.radio.borrow().panel.state(id, Instant::now())
     }
+    fn radio_enabled(&self) -> bool {
+        self.opts.radio
+    }
+    fn radio_refused(&self) -> Option<&'static str> {
+        self.radio.borrow().refused(Instant::now())
+    }
     fn search_choice(&self, id: &str, key: &str) -> Option<crate::feeds::Choice> {
         self.feeds.borrow().search_choice(id, key)
     }

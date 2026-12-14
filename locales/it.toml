@@ -989,7 +989,8 @@ radio_offline = "L'elenco delle stazioni non è raggiungibile."
 radio_offline_text = "Controlla la rete, poi riprova."
 radio_failed = "L'elenco delle stazioni non è arrivato."
 radio_retry = "Riprova"
-radio_full = "Al massimo 24 preferite: prima togline una."
+radio_full = "Al massimo 24 preferite: ne tolga una prima."
+radio_not_saved = "Non è stato possibile salvare le preferite."
 radio_none = "Ancora nessuna stazione"
 radio_none_text = "Sceglile in Tutte le stazioni."
 radio_and_more = "{name} e altre {n}"
@@ -1026,6 +1027,8 @@ panel_radio_why_busy = "L'elenco è occupato: riprovi fra un momento."
 panel_radio_why_bad_query = "Provi con altre parole."
 panel_radio_why_bad_answer = "Radio Browser ha risposto in modo strano: riprovi."
 panel_radio_src = "Le stazioni vengono da Radio Browser, un elenco libero: vede le parole cercate e le stazioni ascoltate. Una stazione vede l'indirizzo internet di casa mentre suona."
+panel_radio_off = "La radio è spenta su {name} ([radio] enabled = false nella sua configurazione)."
+panel_not_saved = "{name} non è riuscito a salvarlo: riprovi."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

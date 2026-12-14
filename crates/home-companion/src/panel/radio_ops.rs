@@ -18,8 +18,13 @@
 //! | `radio.stop` | — | `{radio}` |
 //! | `radio.status` | — | `{radio}` (asked every few seconds while the editor is open) |
 //!
-//! `radio` (also in every answer "as `widgets.get`") is `{status, favourites:[{ref,name,detail}],
-//! limits}`; `status` null when the radio is off, else `{ref, name, state, aside, line}` in the
+//! With `[radio] enabled = false` every op here (and `search.start` with `what: "radio"`) is
+//! refused at once with `radio_off`, and `radio.enabled` is false.
+//!
+//! `radio` (also in every answer "as `widgets.get`") is `{enabled, status,
+//! favourites:[{ref,name,detail}], limits, refused}` (`refused`: what the radio refused a
+//! moment ago, `list_full`, `bad_address` or `not_saved`: the answers come before the radio
+//! has done a change, and the favourites are then as really saved); `status` null when the radio is off, else `{ref, name, state, aside, line}` in the
 //! screen's words (ui/radio_view.rs). A station's `ref` is its key (Radio Browser's uuid, or its
 //! address when typed by hand): the panel sends refs, never a station's name or address, except
 //! for an address typed by hand, which the body checks here.
@@ -197,8 +202,10 @@ pub fn radio_json(host: &dyn PanelHost, lang: &str) -> Value {
         .iter()
         .map(|s| json!({"ref": s.key(), "name": s.name, "detail": radio_view::genre_text(s, &t)}))
         .collect();
-    json!({"status": host.radio_status().map(|s| status_json(&s, &t)), "favourites": favourites,
-           "limits": {"favourites": MAX_FAVOURITES, "url": MAX_ADDRESS, "name": MAX_NAME}})
+    json!({"enabled": host.radio_enabled(),
+           "status": host.radio_status().map(|s| status_json(&s, &t)), "favourites": favourites,
+           "limits": {"favourites": MAX_FAVOURITES, "url": MAX_ADDRESS, "name": MAX_NAME},
+           "refused": host.radio_refused()})
 }
 
 /// The station hit `key` of this device's radio search `search`.
@@ -228,6 +235,9 @@ pub fn handle(
     req: &Value,
 ) -> Value {
     let (me, lang, t) = (who.me, who.lang, who.now.mono);
+    if !host.radio_enabled() {
+        return err("radio_off");
+    }
     let favourites = host.radio_favourites();
     let position = |key: &str| favourites.iter().position(|s| s.key() == key);
     let state = |extra: Value| {

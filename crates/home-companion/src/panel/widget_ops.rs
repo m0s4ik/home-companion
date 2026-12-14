@@ -614,6 +614,9 @@ pub fn handle(
                 "radio" => What::Radio,
                 _ => return err("invalid"),
             };
+            if what == What::Radio && !host.radio_enabled() {
+                return err("radio_off");
+            }
             let Some(q) = clean_query(what, str_of(req, "q")) else {
                 return err("invalid");
             };

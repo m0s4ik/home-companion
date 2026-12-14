@@ -25,6 +25,8 @@ use crate::ui::widgets::{Kind as WidgetKind, Page};
 
 /// How long the Stations page's short line stays.
 const NOTICE_FOR: Duration = Duration::from_secs(4);
+/// How long the panel hears of a refusal (it asks what plays every 3 s).
+const REFUSED_FOR: Duration = Duration::from_secs(10);
 
 /// What the screen holds of the radio.
 #[derive(Default)]
@@ -38,6 +40,8 @@ pub(in crate::ui::screen) struct RadioUi {
     pub notice_timer: Timer,
     /// The browser panel's searches by name (panel/radio_ops.rs).
     pub panel: crate::panel::radio_ops::Searches,
+    /// The last change the radio refused and when, for the panel.
+    pub refused: Option<(&'static str, Instant)>,
 }
 
 impl RadioUi {
@@ -54,6 +58,13 @@ impl RadioUi {
             .then(|| WidgetKind::Radio.into())
     }
 
+    /// What the radio refused a moment ago, in the panel's words.
+    pub fn refused(&self, now: Instant) -> Option<&'static str> {
+        self.refused
+            .filter(|(_, at)| now.duration_since(*at) < REFUSED_FOR)
+            .map(|(why, _)| why)
+    }
+
     /// The station a key names, among those the screen knows.
     pub fn station(&self, key: &str) -> Option<Station> {
         self.favourites
@@ -66,9 +77,22 @@ impl RadioUi {
     }
 }
 
+/// A refusal in the panel's words (the changes of the favourites the panel can ask for).
+fn panel_word(r: &Refusal) -> Option<&'static str> {
+    match r {
+        Refusal::FavouritesFull => Some("list_full"),
+        Refusal::BadAddress => Some("bad_address"),
+        Refusal::NotSaved => Some("not_saved"),
+        Refusal::NoStation | Refusal::NotFound => None,
+    }
+}
+
 impl<S: Screen> Ui<S> {
     /// At the start: the favourites and the last station from the settings.
     pub(super) fn radio_init(&self) {
+        if !self.opts.radio {
+            return;
+        }
         let Some(s) = &self.settings else { return };
         let mut r = self.radio.borrow_mut();
         r.favourites = s.radio_favourites();
@@ -83,6 +107,12 @@ impl<S: Screen> Ui<S> {
 
     /// An event of the radio.
     pub(super) fn on_radio_event(&self, e: Event) {
+        // The panel hears of a refusal (its answer came before the radio did the change).
+        if let Event::Refused(why) = &e
+            && let Some(w) = panel_word(why)
+        {
+            self.radio.borrow_mut().refused = Some((w, Instant::now()));
+        }
         match e {
             Event::Status(s) => {
                 {
@@ -121,8 +151,13 @@ impl<S: Screen> Ui<S> {
                 }
             }
             Event::Tags { .. } => {}
-            Event::Refused(Refusal::FavouritesFull) => {
-                let line = self.locale.borrow().text("radio_full").to_string();
+            Event::Refused(r @ (Refusal::FavouritesFull | Refusal::NotSaved)) => {
+                let key = if r == Refusal::NotSaved {
+                    "radio_not_saved"
+                } else {
+                    "radio_full"
+                };
+                let line = self.locale.borrow().text(key).to_string();
                 self.screen.set_radio_notice(&line);
                 let w = self.this.borrow().clone();
                 self.radio.borrow().notice_timer.start(
