@@ -122,13 +122,13 @@ the wake word better. Stop pressed while he is still listening after his name co
 <img src="docs/images/speaking.png" width="400" alt="Alfred answering: how long do I boil eggs for"> <!-- state: speaking -->
 </p>
 
-**Reflexes**: the time, timers, alarms, the volume, the music and the screen ("what time is it", "set a timer for
-10 minutes", "next song", "turn off the screen") are understood **on the device** (Vosk with a closed grammar):
-instant, and they work with the Wi-Fi down. Their answers are spoken in Home Assistant's voice, kept on the device
-once heard. Anything else goes to Home Assistant.
+**Reflexes**: the time, timers, alarms, the volume, the music, the radio and the screen ("what time is it", "set a
+timer for 10 minutes", "next song", "radio", "turn off the screen") are understood **on the device** (Vosk with a
+closed grammar): instant, and they work with the Wi-Fi down (the radio itself needs the internet). Their answers
+are spoken in Home Assistant's voice, kept on the device once heard. Anything else goes to Home Assistant.
 
 **Tools for your AI**: the device lends Home Assistant's agent its own tools over HA's built-in MCP client:
-memories, reminders, lists, timers and alarms, do not disturb, and the house **with safety gates**.
+memories, reminders, lists, timers and alarms, do not disturb, the radio, and the house **with safety gates**.
 
 More → **What to say** lists examples of each kind on the screen.
 
@@ -275,6 +275,31 @@ controls come with a tap.
 <img src="docs/images/airplay.png" width="400" alt="A phone mirrored over AirPlay: the home button and Alfred on the left, the phone in the middle, the time, the controls and the volume on the right"> <!-- state: mirror-portrait -->
 <img src="docs/images/music.png" width="400" alt="AirPlay music: the cover, the title and the artist under it, the bar with previous, pause and next, the gramophone at Alfred's feet"> <!-- state: music -->
 </p>
+
+### 📻 Internet radio
+
+Stations come from [Radio Browser](https://www.radio-browser.info), a free, community-run directory of internet
+radio stations: search them by name, country or genre on the device or in the browser panel, and keep up to 24
+favourites. A **Radio widget** joins the home's widgets once there is a favourite (it stays on the radio while it
+plays, with its controls inside), and the **Radio page** shows the station and the song it sends, like AirPlay's
+music page.
+
+By voice: **"radio"** right after the wake word plays the station heard last (else the first favourite); "play the
+radio", "change station", "turn off the radio" (in Italian "metti la radio", "cambia stazione", "spegni la radio")
+are reflexes, on the device. Anything longer goes to Home Assistant's agent, whose `radio` tool plays a station by
+name ("put on Radio Example": the favourites first, else the most voted match in the directory, played but not
+added to the favourites), stops it, or tells what is on. A sentence that only mentions the radio ("what is on the
+radio tonight") is not a command.
+
+One music at a time: a station stops when AirPlay starts, and starting a station ends AirPlay's music.
+
+**Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
+IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
+when it starts (that is how its popularity list works).
+
+**Formats**: MP3, AAC, Ogg Vorbis and FLAC streams play. AAC+ (HE-AAC), Opus and HLS streams (`.m3u8`) do not:
+stations the directory lists in those formats are left out of the searches, and a stream that turns out to be one
+of them stops with a message.
 
 ### 🔗 Set up from the screen
 
@@ -536,8 +561,9 @@ To change the Wi-Fi later: `nmcli device wifi connect "<ssid>" password "<passwo
 ## Languages
 
 Italian, English, Dutch and German, complete: the screen (`locales/`), the reflexes' grammar
-(`characters/alfred/grammar/`) and the speech model the installer downloads. With any other language set in Home
-Assistant, the device still works (Home Assistant answers in its language) without the local reflexes. The German
+(`characters/alfred/grammar/`) and the speech model the installer downloads (the radio's reflexes are in English and
+Italian for now: in Dutch and German the radio by voice goes through Home Assistant's agent). With any other
+language set in Home Assistant, the device still works (Home Assistant answers in its language) without the local reflexes. The German
 and Dutch texts of 0.4's new parts (the widgets, the browser panel, the poses, the board) are machine translations for now:
 corrections welcome.
 
