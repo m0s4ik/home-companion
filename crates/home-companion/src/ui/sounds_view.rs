@@ -11,7 +11,8 @@ use std::time::Duration;
 use super::widgets::WidgetRow;
 use crate::sounds::Status;
 
-/// Sounds on the widget: the first of the user's order (the order is changed from the browser).
+/// Sounds on the widget: the ones on first (each can be turned off from the home), then the
+/// others, both in the user's order (changed from the browser).
 pub const PADS: usize = 6;
 /// The Sounds page's sleep timer, in minutes (a tap on the one lit cancels it).
 pub const TIMER_CHOICES: [u32; 3] = [30, 60, 90];
@@ -75,6 +76,8 @@ pub fn source(s: &Status, t: &dyn Fn(&str) -> String) -> Option<SoundsSource> {
     let pads = s
         .sounds
         .iter()
+        .filter(|x| x.on)
+        .chain(s.sounds.iter().filter(|x| !x.on))
         .take(PADS)
         .map(|x| WidgetRow {
             key: x.key.clone(),
@@ -228,9 +231,12 @@ mod tests {
         assert_eq!(s.pads.len(), PADS);
         assert_eq!(
             s.pads.iter().map(|p| p.trend).collect::<Vec<_>>(),
-            [1, 0, 0, 0, 0, 0]
+            [1, 1, 0, 0, 0, 0]
         );
+        // The ones on first, also one past the sixth of the order; then the others in order.
         assert_eq!(s.pads[0].text, "Rain");
+        assert_eq!(s.pads[1].text, "Summer night");
+        assert_eq!(s.pads[2].text, "Fireplace");
         assert_eq!(s.aside, "2 on · off in 42 min");
         let live = s.live.unwrap();
         assert_eq!(live.text, "Rain, Summer night");

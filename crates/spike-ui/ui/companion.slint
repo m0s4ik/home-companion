@@ -2462,8 +2462,7 @@ export component CompanionWindow inherits Window {
         // Two columns; five or six tiles: three rows of compact ones. Seven or more: rows of
         // dense ones, four on the page; past eight (what plays with everything else there)
         // they scroll, Settings still last, with the fade at the bottom as Widgets.
-        property <int> n-fixed: 5 + (root.brain-present ? 2 : 0) + (root.shopping-on ? 1 : 0)
-            + (root.sounds-shown ? 1 : 0);
+        property <int> n-fixed: 5 + (root.brain-present ? 2 : 0) + (root.shopping-on ? 1 : 0);
         property <bool> music-tile: root.music-playing;
         property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
         property <bool> compact: self.n-tiles > 4;
@@ -2483,7 +2482,6 @@ export component CompanionWindow inherits Window {
         property <int> i-chat: self.i-memories + (root.brain-present ? 1 : 0);
         property <int> i-ha: self.i-chat + 1;
         property <int> i-widgets: self.i-ha + 1;
-        property <int> i-sounds: self.i-widgets + 1;
         property <int> i-settings: self.n-tiles - 1 + mod(self.n-tiles, 2);
         altro-flick := Flickable {
             x: Grid.col-x;
@@ -2558,21 +2556,6 @@ export component CompanionWindow inherits Window {
                 status: root.tile-widgets;
                 clicked => {
                     root.page = "widgets";
-                }
-            }
-            // The background sounds: how many are on and when they end.
-            if root.sounds-shown: Tile {
-                x: mod(altro-page.i-sounds, 2) * (altro-page.tile-w + 24px);
-                y: 16px + floor(altro-page.i-sounds / 2) * altro-page.row-step;
-                width: altro-page.tile-w;
-                compact: altro-page.compact;
-                dense: altro-page.dense;
-                icon: Icons.waveform-48;
-                label: root.t.sounds;
-                status: root.tile-sounds;
-                clicked => {
-                    root.sounds-back = "altro";
-                    root.page = "sounds";
                 }
             }
             // Home Assistant: the setup's checks (linked), else the QR code.
