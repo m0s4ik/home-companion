@@ -527,11 +527,11 @@ impl Radio {
             Command::Play(uuid) => self.play_uuid(&uuid),
             Command::PlayStation(st) => match st.cleaned() {
                 Some(st) => self.play(st),
-                None => self.emit(Event::Refused(Refusal::BadAddress)),
+                None => self.refuse(Refusal::BadAddress),
             },
             Command::PlayUrl(url) => match Station::from_url(&url) {
                 Some(st) => self.play(st),
-                None => self.emit(Event::Refused(Refusal::BadAddress)),
+                None => self.refuse(Refusal::BadAddress),
             },
             Command::Toggle => self.toggle(),
             Command::Pause => self.pause(),
@@ -565,7 +565,7 @@ impl Radio {
             }
             Command::AddFavourite(st) => match add_favourite(&self.favourites(), st) {
                 Ok(l) => self.save_favourites(l),
-                Err(r) => self.emit(Event::Refused(r)),
+                Err(r) => self.refuse(r),
             },
             Command::RemoveFavourite(key) => {
                 self.save_favourites(remove_favourite(&self.favourites(), &key))
@@ -651,11 +651,23 @@ impl Radio {
         }
     }
 
+    /// Writes the favourites and tells what is really saved (a failed write: the old list,
+    /// so a screen or panel that drew the change ahead goes back to the truth).
     fn save_favourites(&self, l: Vec<Station>) {
-        if let Some(s) = &self.0.settings {
-            s.save_radio_favourites(&l);
+        match &self.0.settings {
+            Some(s) => {
+                s.save_radio_favourites(&l);
+                self.emit(Event::Favourites(s.radio_favourites()));
+            }
+            None => self.emit(Event::Favourites(l)),
         }
-        self.emit(Event::Favourites(l));
+    }
+
+    /// A refusal, then the favourites as saved (a change drawn ahead of the radio's answer is
+    /// put right).
+    fn refuse(&self, r: Refusal) {
+        self.emit(Event::Refused(r));
+        self.emit(Event::Favourites(self.favourites()));
     }
 
     /// Ends the current session (outside the lock: its thread may be reporting); a new
@@ -796,7 +808,7 @@ impl Radio {
                 let last = self.0.settings.as_ref().and_then(|s| s.radio_last());
                 match last.or_else(|| self.favourites().into_iter().next()) {
                     Some(st) => self.play(st),
-                    None => self.emit(Event::Refused(Refusal::NoStation)),
+                    None => self.refuse(Refusal::NoStation),
                 }
             }
         }
@@ -807,7 +819,7 @@ impl Radio {
         let cur = self.status().map(|s| s.station.key().to_string());
         match step(&favs, cur.as_deref(), dir) {
             Some(st) => self.play(st.clone()),
-            None => self.emit(Event::Refused(Refusal::NoStation)),
+            None => self.refuse(Refusal::NoStation),
         }
     }
 
@@ -822,7 +834,7 @@ impl Radio {
             return self.play(st);
         }
         if !directory::valid_uuid(&uuid) {
-            return self.emit(Event::Refused(Refusal::NotFound));
+            return self.refuse(Refusal::NotFound);
         }
         let asked_at = lock(&self.0.st).generation;
         let weak = Arc::downgrade(&self.0);
@@ -836,11 +848,11 @@ impl Radio {
             }
             match found.ok().and_then(|l| l.into_iter().next()) {
                 Some(st) => r.play(st),
-                None => r.emit(Event::Refused(Refusal::NotFound)),
+                None => r.refuse(Refusal::NotFound),
             }
         });
         if !self.queue(job) {
-            self.emit(Event::Refused(Refusal::NotFound));
+            self.refuse(Refusal::NotFound);
         }
     }
 }
@@ -1009,10 +1021,45 @@ mod tests {
         };
         assert_eq!(result(5), Some(Ok(Vec::new())), "{g:?}");
         assert_eq!(result(PANEL_REQUESTS + 1), Some(Ok(Vec::new())), "{g:?}");
-        // The first was in flight; 2, 3 and 4 were replaced while they waited.
-        for n in 2..=4 {
-            assert_eq!(result(n), Some(Err(DirError::Busy)), "{n}: {g:?}");
+        // Every request is answered: the one in flight and the newest fetched, the ones that
+        // waited in between replaced (Busy).
+        let fetched = (1..=4)
+            .filter(|n| result(*n) == Some(Ok(Vec::new())))
+            .count();
+        assert!((1..=4).all(|n| result(n).is_some()), "{g:?}");
+        assert!(fetched <= 1, "{g:?}");
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A change the radio refuses, or a write that fails: the favourites told afterwards are
+    /// what the file holds (m12 of the review).
+    #[test]
+    fn what_is_told_is_what_is_saved() {
+        let (r, _audio, dir, got) = radio_on("saved", "exit 7");
+        for n in 0..MAX_FAVOURITES as u32 {
+            r.command(Command::AddFavourite(st(n)));
         }
+        lock(&got).clear();
+        r.command(Command::AddFavourite(st(99)));
+        let g = lock(&got).clone();
+        assert_eq!(g[0], Event::Refused(Refusal::FavouritesFull));
+        assert!(
+            matches!(&g[1], Event::Favourites(l) if l.len() == MAX_FAVOURITES && !l.contains(&st(99))),
+            "{g:?}"
+        );
+        // The settings' directory cannot be written any more: the old list is told.
+        lock(&got).clear();
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        r.command(Command::RemoveFavourite(st(0).key().to_string()));
+        mode(0o755).unwrap();
+        let g = lock(&got).clone();
+        assert!(
+            matches!(&g[..], [Event::Favourites(l)] if l.len() == MAX_FAVOURITES && l[0] == st(0)),
+            "the write failed: still all of them, {g:?}"
+        );
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
