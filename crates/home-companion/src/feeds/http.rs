@@ -193,6 +193,22 @@ pub fn outcome(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Outcome {
     Outcome::Http(status, retry)
 }
 
+/// `cmd.spawn()`, again a few times while the program is "busy" (ETXTBSY: another thread of
+/// this process was forking while the program's file was still open for writing, as when a
+/// test has just written its fake curl).
+pub fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Ends a [`Curl`]'s work from another thread: the curl running is killed, every later
 /// request fails at once (a body that is stopping does not wait on the network).
 #[derive(Default)]
@@ -268,14 +284,15 @@ impl Fetch for Curl {
             return Outcome::Failed("closing".into());
         }
         let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-        let child = Command::new(&self.program)
-            .args(curl_args(&self.ua, url))
-            .env_clear()
-            .env("PATH", path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+        let child = spawn(
+            Command::new(&self.program)
+                .args(curl_args(&self.ua, url))
+                .env_clear()
+                .env("PATH", path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
         let mut child = match child {
             Ok(c) => c,
             Err(e) => return Outcome::Failed(format!("curl: {e}")),

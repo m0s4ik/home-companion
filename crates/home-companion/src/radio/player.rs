@@ -384,8 +384,7 @@ fn spawn(shared: &Shared, opts: &Opts, url: &str) -> Result<ChildStdout, End> {
             });
         }
     }
-    let mut child = c
-        .spawn()
+    let mut child = crate::feeds::http::spawn(&mut c)
         .map_err(|e| End::Fatal(Failure::Network(format!("curl: {e}"))))?;
     let out = child.stdout.take();
     *lock(&shared.child) = Some(child);
