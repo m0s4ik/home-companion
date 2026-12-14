@@ -660,10 +660,11 @@ mod tests {
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
     fn contract_events_parse() {
-        // The radio's events go to its own subscription (radio/asks.rs tests them).
+        // The radio's and the sounds' events go to their own subscriptions (radio/asks.rs and
+        // sounds/asks.rs test them).
         let got: Vec<BrainMsg> = contract(include_str!("../../brain/contract/events.jsonl"))
             .into_iter()
-            .filter(|v| v["event"] != "radio")
+            .filter(|v| v["event"] != "radio" && v["event"] != "sounds")
             .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
             .collect();
         assert_eq!(
@@ -763,9 +764,10 @@ mod tests {
         assert_eq!(note_add("The plumber comes on Tuesday"), req[9]);
         assert_eq!(note_edit(1, "The plumber comes on Wednesday"), req[10]);
         assert_eq!(note_delete(1), req[11]);
-        // Then the radio's answers (radio/asks.rs tests them).
-        assert!(req[12..].iter().all(|r| r["cmd"] == "radio.result"));
-        assert_eq!(req.len(), 14);
+        // Then the radio's and the sounds' answers (radio/asks.rs, sounds/asks.rs test them).
+        assert!(req[12..14].iter().all(|r| r["cmd"] == "radio.result"));
+        assert!(req[14..].iter().all(|r| r["cmd"] == "sounds.result"));
+        assert_eq!(req.len(), 16);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

@@ -18,9 +18,10 @@
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
-//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`) |
-//! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]` |
+//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`) |
+//! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]`, its background sounds for `["sounds"]` |
 //! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
+//! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
 //! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…]}` | `{"ok":true}`: the body's Home Assistant link; `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
 //! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`) |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
@@ -44,7 +45,7 @@ use crate::agent::Brain;
 use crate::question::Via;
 
 /// Events a subscription gets only when it names them in `only`.
-pub const ON_REQUEST: &[&str] = &["radio"];
+pub const ON_REQUEST: &[&str] = &["radio", "sounds"];
 
 /// One subscription: everything but [`ON_REQUEST`] (None), or only the events named.
 struct Subscriber {
@@ -254,6 +255,10 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             let taken = brain.radio_result(id, req.get("result").cloned().unwrap_or(Value::Null));
             json!({"ok": true, "taken": taken})
         }
+        "sounds.result" => {
+            let taken = brain.sounds_result(id, req.get("result").cloned().unwrap_or(Value::Null));
+            json!({"ok": true, "taken": taken})
+        }
         "subscribe" => return (json!({"ok": true}), true),
         other => err(format!("unknown command {other:?}")),
     };
@@ -350,7 +355,10 @@ mod tests {
             assert!(!subscribe);
             let error = a["error"].as_str().unwrap_or("");
             assert!(!error.starts_with("unknown command"), "{line}: {a}");
-            if req["cmd"] == "ha.token" || req["cmd"] == "radio.result" {
+            if matches!(
+                req["cmd"].as_str(),
+                Some("ha.token" | "radio.result" | "sounds.result")
+            ) {
                 assert_eq!(a["ok"], true, "{a}");
             }
         }

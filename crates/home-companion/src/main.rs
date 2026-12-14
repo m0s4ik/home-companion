@@ -691,6 +691,18 @@ fn go<S: Screen>(
             },
         )
     });
+    // The brain's sounds tool: the body answers its `sounds` events (sounds/asks.rs); with the
+    // sounds off there is no subscription, and the brain does not offer the tool.
+    if let Some(s) = &sounds {
+        let tx = core_tx.clone();
+        home_companion::sounds::asks::start(
+            s.clone(),
+            move |c| {
+                let _ = tx.send(CoreEvent::Ui(UiEvent::Sounds(c)));
+            },
+            home_companion::brain_link::socket_path(),
+        );
+    }
     // The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
     if let Some(r) = &radio {
         let tx = core_tx.clone();

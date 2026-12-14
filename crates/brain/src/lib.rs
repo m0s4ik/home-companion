@@ -22,3 +22,4 @@ pub mod notes;
 pub mod question;
 pub mod radio;
 pub mod safety;
+pub mod sounds;

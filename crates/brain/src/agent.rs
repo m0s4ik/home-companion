@@ -75,6 +75,8 @@ pub struct Brain {
     residents: Mutex<Option<(Instant, Vec<String>)>>,
     /// The radio tool's questions to the body, waiting for their `radio.result`.
     radio_wait: crate::radio::Waiting,
+    /// The sounds tool's questions to the body, waiting for their `sounds.result`.
+    sounds_wait: crate::radio::Waiting,
 }
 
 /// A fact the end-of-conversation model was shown (known or to confirm): the only ids its
@@ -709,6 +711,7 @@ impl Brain {
             done_controls: Mutex::new(Vec::new()),
             residents: Mutex::new(None),
             radio_wait: crate::radio::Waiting::default(),
+            sounds_wait: crate::radio::Waiting::default(),
             clock,
             cfg,
         })
@@ -1546,6 +1549,7 @@ impl Brain {
             }
             "home_control" => self.home_control(&call.args),
             "radio" => self.radio(&call.args),
+            "sounds" => self.sounds(&call.args),
             other => Err(format!("unknown tool {other}")),
         };
         r.unwrap_or_else(|e| json!({"error": e}))
@@ -1982,6 +1986,30 @@ impl Brain {
                 &["action"],
             ),
         });
+        // Only while the body's sounds listen (enabled on the device).
+        if self
+            .hub
+            .get()
+            .is_some_and(|h| h.subscribers_of("sounds") > 0)
+        {
+            v.push(ToolSpec {
+                name: "sounds",
+                description: "The device's background sounds (rain, fireplace, waves...), up to four \
+                              at once: 'metti la pioggia', 'play ocean sounds', 'spegni i suoni fra \
+                              mezz'ora'. action on/off: one sound; all_off; level: one sound's \
+                              level 0-100; timer: all off in N minutes (0 cancels); list: what is on. \
+                              Not the radio, not media players. Say the result in a few words.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": ["list", "on", "off", "all_off", "level", "timer"]},
+                        "sound": {"type": "string", "enum": crate::sounds::KEYS},
+                        "level": {"type": "integer", "minimum": 0, "maximum": 100},
+                        "minutes": {"type": "integer", "minimum": 0, "maximum": crate::sounds::MAX_TIMER_MINUTES}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
         if self.ha().is_some() {
             v.push(ToolSpec {
                 name: "announce",
@@ -2531,6 +2559,35 @@ impl Brain {
             Some(r) => crate::radio::fact(&action, &r),
             None => Err("the device did not answer in time: nothing was changed".into()),
         }
+    }
+
+    /// The `sounds` tool: the body is asked (a `sounds` event to its sounds' subscription) and
+    /// its `sounds.result` becomes the fact the agent says (sounds.rs). Turning one on only when
+    /// the user asked for it.
+    fn sounds(&self, args: &Value) -> Result<Value, String> {
+        use crate::sounds::{ASK_ON, Action, WAIT};
+        let action = Action::parse(args)?;
+        if matches!(action, Action::On(_)) && !self.asked(ASK_ON) {
+            return Err("the user did not ask for a sound: nothing plays".into());
+        }
+        let hub = self
+            .hub
+            .get()
+            .filter(|h| h.subscribers_of("sounds") > 0)
+            .ok_or("the device's background sounds are not available (turned off on the device, or the device is not connected)")?;
+        let id = self.next_id();
+        self.sounds_wait.expect(id);
+        hub.broadcast(&[action.event(id)]);
+        log::info!(event = "brain_sounds", action = action.name(); "sounds: {} to the device", action.name());
+        match self.sounds_wait.wait(id, WAIT) {
+            Some(r) => crate::sounds::fact(&action, &r),
+            None => Err("the device did not answer in time: nothing was changed".into()),
+        }
+    }
+
+    /// The body's `sounds.result` for the `sounds` event `id`: true when the tool still waits.
+    pub fn sounds_result(&self, id: i64, result: Value) -> bool {
+        self.sounds_wait.deliver(id, result)
     }
 
     /// The body's `radio.result` for the `radio` event `id`: true when the tool still waits.

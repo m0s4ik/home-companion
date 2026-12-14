@@ -37,6 +37,10 @@
 //! after). The timer fades everything out over its last [`TIMER_FADE`] and then turns it all
 //! off; turning the last sound off ends it.
 //!
+//! **By voice.** The reflexes ("metti la pioggia", "togli il camino", "spegni i suoni fra
+//! mezz'ora": core.rs, `sounds_plan`) and the brain's `sounds` tool ([`asks`], a subscription
+//! of its own to the brain) send the same commands; with the sounds off neither is offered.
+//!
 //! **What they are not.** Not the music: they never take it or let it go, never show as what
 //! plays, and the radio and AirPlay play with them. They go down (the radio's way) while the
 //! character listens, thinks, speaks (announcements too) or a timer or alarm rings
@@ -60,6 +64,7 @@
 //! code, and one gain to duck. With nothing on the stream is closed and the thread sleeps
 //! until a command (or the next save).
 
+pub mod asks;
 pub mod catalogue;
 pub mod looper;
 pub mod mix;

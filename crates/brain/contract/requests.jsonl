@@ -12,3 +12,5 @@
 {"cmd":"notes.delete","id":1}
 {"cmd":"radio.result","id":7,"result":{"playing":"Jazz Example","from":"favourites","state":"playing","already":false}}
 {"cmd":"radio.result","id":10,"result":{"state":"off","station":"","artist":"","title":"","favourites":["Jazz Example"]}}
+{"cmd":"sounds.result","id":11,"result":{"on":"rain","already":false}}
+{"cmd":"sounds.result","id":13,"result":{"sounds":[{"key":"rain","on":true,"level":70}],"timer_minutes":null}}

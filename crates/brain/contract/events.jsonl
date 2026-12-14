@@ -17,3 +17,6 @@
 {"event":"radio","id":8,"action":"play"}
 {"event":"radio","id":9,"action":"stop"}
 {"event":"radio","id":10,"action":"status"}
+{"event":"sounds","id":11,"action":"on","sound":"rain"}
+{"event":"sounds","id":12,"action":"timer","minutes":30}
+{"event":"sounds","id":13,"action":"list"}
