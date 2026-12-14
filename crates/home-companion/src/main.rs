@@ -105,6 +105,9 @@ fn main() -> ExitCode {
             ref arg,
             seconds,
         } => subcommands::radio(&cfg, action, arg, seconds),
+        Command::Sounds { ref play, seconds } => {
+            subcommands::sounds(&cfg, play.as_deref(), seconds)
+        }
         Command::Run => {
             let code = run(&a, cfg, first);
             if signals::restart_requested() {
@@ -236,6 +239,7 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         first_start: first,
         panel: a.state.is_none().then(|| cfg.panel.clone()),
         radio: cfg.radio.enabled,
+        sounds: cfg.sounds.enabled,
         link: (a.state.is_none() && !cfg.home_assistant.url.is_empty()).then(|| {
             home_companion::ha::link::LinkSetup {
                 hass_url: cfg.home_assistant.url.clone(),
@@ -674,6 +678,19 @@ fn go<S: Screen>(
             },
         )
     });
+    // The background sounds: silent until asked (never on a demo screen).
+    let sounds = (cfg.sounds.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
+        let tx = core_tx.clone();
+        home_companion::sounds::Sounds::start(
+            &cfg.sounds,
+            std::path::Path::new(&cfg.sounds.dir),
+            player.clone(),
+            Some(Settings::in_dir(&cfg.state_dir())),
+            move |e| {
+                let _ = tx.send(CoreEvent::Sounds(e));
+            },
+        )
+    });
     // The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
     if let Some(r) = &radio {
         let tx = core_tx.clone();
@@ -721,6 +738,7 @@ fn go<S: Screen>(
         reflexes,
         music,
         radio,
+        sounds,
         voice,
         // The turns and the answers to the brain's questions, in order (dropped while the brain
         // is away).

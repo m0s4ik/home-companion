@@ -238,6 +238,7 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
         reflexes: None,
         music: None,
         radio: None,
+        sounds: None,
         voice: None,
         brain: None,
     };
@@ -314,6 +315,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
         reflexes: None,
         music: None,
         radio: None,
+        sounds: None,
         voice: None,
         brain: None,
     };
@@ -548,6 +550,7 @@ fn reflex_run_radio(
         reflexes: Some(reflexes),
         music: None,
         radio,
+        sounds: None,
         voice,
         brain: None,
     };
@@ -1027,6 +1030,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         reflexes: Some(reflexes),
         music: None,
         radio: None,
+        sounds: None,
         voice: None,
         brain: None,
     };
@@ -1201,6 +1205,7 @@ fn the_radio_is_the_music_until_airplay_starts() {
         reflexes: None,
         music: None,
         radio: Some(r),
+        sounds: None,
         voice: None,
         brain: None,
     };
@@ -1263,5 +1268,142 @@ fn the_radio_is_the_music_until_airplay_starts() {
             "curl {pid} still runs"
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The background sounds through the core: up to four on, a fifth refused; the radio's
+/// toggle and an AirPlay session leave them alone; Stop at home turns them off; with the sounds
+/// disabled every command is refused at once; quitting stops their thread promptly.
+#[test]
+fn background_sounds_beside_the_music() {
+    use home_companion::airplay::{MusicEvent, NowPlaying};
+    use home_companion::sounds::{self, Command, Event, Refusal};
+    let dir =
+        std::env::temp_dir().join(format!("home-companion-sounds-core-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |with_sounds: bool| {
+        let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
+        let (ui_tx, ui_rx) = mpsc::channel();
+        let acfg = audio::AudioConfig {
+            backend: audio::Backend::Null,
+            realtime: false,
+            ..Default::default()
+        };
+        let audio = audio::Audio::start(&acfg, Box::new(|_| {})).unwrap();
+        let server = wyoming::Server::start(
+            wyoming::ServerConfig {
+                bind: "127.0.0.1:0".parse().unwrap(),
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let settings = home_companion::settings::Settings::in_dir(&dir);
+        let tx = core_tx.clone();
+        let s = with_sounds.then(|| {
+            sounds::Sounds::start(
+                &sounds::SoundsCfg::default(),
+                &sounds::catalogue::repo_dir(),
+                audio.player(),
+                Some(settings.clone()),
+                move |e| {
+                    let _ = tx.send(CoreEvent::Sounds(e));
+                },
+            )
+        });
+        let deps = Deps {
+            sender: server.sender(),
+            player: audio.player(),
+            recorder: None,
+            ui: ui_tx,
+            mic: Arc::new(MicControl::default()),
+            audio: Some(audio),
+            server: Some(server),
+            timers: Timers::in_memory(),
+            alarms: home_companion::alarms::Alarms::in_memory(),
+            settings: Some(settings),
+            volume: None,
+            wake_stats: Arc::new(Mutex::new(None)),
+            stop_flag: None,
+            reflexes: None,
+            music: None,
+            radio: None,
+            sounds: s,
+            voice: None,
+            brain: None,
+        };
+        let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
+        (core_tx, ui_rx, core)
+    };
+    // The sounds' events the screen is told about, until `want` (5 s at most).
+    let wait = |rx: &Receiver<UiCommand>, want: &dyn Fn(&Event) -> bool| -> Option<Event> {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < Duration::from_secs(5) {
+            if let Ok(UiCommand::Sounds(e)) = rx.recv_timeout(Duration::from_millis(100))
+                && want(&e)
+            {
+                return Some(e);
+            }
+        }
+        None
+    };
+    let on = |n: usize| move |e: &Event| matches!(e, Event::Status(s) if s.on == n);
+    let send =
+        |tx: &Sender<CoreEvent>, c: Command| tx.send(CoreEvent::Ui(UiEvent::Sounds(c))).unwrap();
+
+    let (tx, ui, core) = start(true);
+    for k in ["rain", "fireplace", "white-noise", "pink-noise"] {
+        send(&tx, Command::On(k.into()));
+    }
+    wait(&ui, &on(4)).expect("four on");
+    send(&tx, Command::On("storm".into()));
+    wait(&ui, &|e| *e == Event::Refused(Refusal::TooMany)).expect("a fifth refused");
+    // Music comes and goes: the sounds stay.
+    tx.send(CoreEvent::Music(MusicEvent::Now(NowPlaying {
+        title: "Song".into(),
+        source: "Phone".into(),
+        playing: true,
+        ..Default::default()
+    })))
+    .unwrap();
+    tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
+    send(
+        &tx,
+        Command::Level {
+            key: "rain".into(),
+            level: 30,
+        },
+    );
+    let s = wait(
+        &ui,
+        &|e| matches!(e, Event::Status(s) if s.sounds[0].level == 30),
+    )
+    .expect("the level");
+    assert!(
+        matches!(s, Event::Status(s) if s.on == 4),
+        "still four on under the music"
+    );
+    tx.send(CoreEvent::Music(MusicEvent::Gone)).unwrap();
+    // Stop at home with no music sounding: the sounds off.
+    std::thread::sleep(Duration::from_millis(200));
+    tx.send(CoreEvent::Ui(UiEvent::Stop)).unwrap();
+    wait(&ui, &on(0)).expect("Stop at home turns them off");
+    send(&tx, Command::On("rain".into()));
+    wait(&ui, &on(1)).expect("on again");
+    let t0 = std::time::Instant::now();
+    tx.send(CoreEvent::Quit).unwrap();
+    core.join().unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+
+    // Disabled: refused at once, and nothing is saved.
+    let (tx, ui, core) = start(false);
+    send(&tx, Command::On("rain".into()));
+    wait(&ui, &|e| *e == Event::Refused(Refusal::Disabled)).expect("refused when disabled");
+    tx.send(CoreEvent::Quit).unwrap();
+    core.join().unwrap();
+    // The level was saved; what was on was not.
+    let s = home_companion::settings::Settings::in_dir(&dir);
+    assert_eq!(s.sounds_levels().get("rain"), Some(&30));
     let _ = std::fs::remove_dir_all(&dir);
 }

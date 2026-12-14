@@ -1344,6 +1344,9 @@ pub struct UiOptions {
     /// `[radio] enabled`: off, no Radio page in the widget's turn nor in Widgets, the radio's
     /// pages are never shown and the panel's radio requests are refused.
     pub radio: bool,
+    /// `[sounds] enabled`: off, the background sounds are never offered (every command is
+    /// refused with `Refusal::Disabled`).
+    pub sounds: bool,
 }
 
 /// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
@@ -5302,6 +5305,9 @@ impl<S: Screen> Ui<S> {
             // What plays reaches the music's card through `Music` too; the radio's own pages and
             // its widget are radio_ui.rs's.
             UiCommand::Radio(e) => self.on_radio_event(e),
+            // The background sounds' status and refusals: the screen's phase draws them
+            // (crate::sounds, its contract at the top); nothing on screen yet.
+            UiCommand::Sounds(_) => {}
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
@@ -9656,6 +9662,7 @@ mod tests {
             update: None,
             panel: None,
             radio: true,
+            sounds: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
@@ -10250,6 +10257,7 @@ mod tests {
             update: None,
             panel: None,
             radio,
+            sounds: true,
         };
         (
             Ui::new(prepared.screen, character, opts, tx).unwrap(),
@@ -11448,6 +11456,7 @@ mod tests {
             update: None,
             panel: None,
             radio: true,
+            sounds: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let status = |ui: &Ui<_>| ui.card_kinds.borrow().contains(&"status");
@@ -11504,6 +11513,7 @@ mod tests {
             update: None,
             panel: None,
             radio: true,
+            sounds: true,
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let (hub, fired) = std::sync::mpsc::channel();

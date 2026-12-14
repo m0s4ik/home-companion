@@ -40,6 +40,8 @@ pub struct Config {
     pub airplay: crate::airplay::AirplayCfg,
     /// Internet radio (crates/home-companion/src/radio/).
     pub radio: crate::radio::RadioCfg,
+    /// Background sounds (crates/home-companion/src/sounds/).
+    pub sounds: crate::sounds::SoundsCfg,
     /// Prices for the rough cost of the cloud services shown in Settings (usage.rs).
     pub usage: crate::usage::Prices,
     /// Updates from the releases of a GitHub repository (update.rs); the root update service
@@ -315,6 +317,7 @@ impl Default for Config {
             reflexes: ReflexesCfg::default(),
             airplay: Default::default(),
             radio: Default::default(),
+            sounds: Default::default(),
             usage: Default::default(),
             update: Default::default(),
             panel: Default::default(),
@@ -629,6 +632,7 @@ impl Config {
             &mut self.ui.screenshot_dir,
             &mut self.paths.state_dir,
             &mut self.paths.locales_dir,
+            &mut self.sounds.dir,
             &mut self.log.file,
             &mut self.home_assistant.token_file,
         ] {
@@ -649,6 +653,16 @@ impl Config {
             } else {
                 format!("{SHARE_DIR}/locales")
             };
+        }
+        if self.sounds.dir.is_empty() {
+            // Beside the locales, as the board's icons: the repository's sounds/ambient from the
+            // build tree, /opt/home-companion/sounds/ambient as installed.
+            self.sounds.dir = Path::new(&self.paths.locales_dir)
+                .parent()
+                .unwrap_or(Path::new("/"))
+                .join("sounds/ambient")
+                .to_string_lossy()
+                .into_owned();
         }
         if self.paths.state_dir.is_empty() {
             self.paths.state_dir = if simulator {

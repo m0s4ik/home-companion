@@ -115,6 +115,8 @@ pub enum UiEvent {
     MusicPrevious,
     /// The radio (crate::radio, its contract at the top): play, pause, lists, favourites.
     Radio(crate::radio::Command),
+    /// The background sounds (crate::sounds, its contract at the top).
+    Sounds(crate::sounds::Command),
 }
 
 pub enum CoreEvent {
@@ -135,6 +137,8 @@ pub enum CoreEvent {
     Music(crate::airplay::MusicEvent),
     /// The radio: what plays, the lists asked for, the favourites (crate::radio).
     Radio(crate::radio::Event),
+    /// The background sounds: what is on, refusals (crate::sounds).
+    Sounds(crate::sounds::Event),
     /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
     Voice(crate::voice::VoiceReply),
     /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how
@@ -246,6 +250,8 @@ pub enum UiCommand {
     /// The radio's own events as they come (crate::radio::Event): its pages' lists, favourites
     /// and states. What plays reaches the music page through `Music` too.
     Radio(crate::radio::Event),
+    /// The background sounds' events as they come (crate::sounds::Event).
+    Sounds(crate::sounds::Event),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
@@ -470,6 +476,8 @@ pub struct Deps {
     pub music: Option<crate::airplay::Music>,
     /// The internet radio (None: off).
     pub radio: Option<crate::radio::Radio>,
+    /// The background sounds (None: off, `[sounds] enabled = false`).
+    pub sounds: Option<crate::sounds::Sounds>,
     /// The reflexes' answers said aloud in Home Assistant's voice (None: their sounds only).
     pub voice: Option<Box<dyn crate::voice::VoiceLink>>,
     /// home-companion-brain, in order: the turns of the conversations and the answers to its
@@ -1029,6 +1037,7 @@ impl Core {
             CoreEvent::Reflex(e) => self.on_reflex(e),
             CoreEvent::Music(e) => self.on_music(e),
             CoreEvent::Radio(e) => self.on_radio(e),
+            CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
@@ -1072,6 +1081,9 @@ impl Core {
         }
         if let Some(r) = &self.d.radio {
             r.duck(duck);
+        }
+        if let Some(s) = &self.d.sounds {
+            s.duck(duck);
         }
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
@@ -3280,8 +3292,10 @@ impl Core {
                     let mic_off = self.mic_muted || self.mic_switch_off;
                     // Nor while AirPlay music plays: it is only ducked, and a window would
                     // hear it as speech.
+                    // The background sounds neither (rain is heard as speech too).
                     let music = self.now_playing.as_ref().is_some_and(|n| n.playing)
-                        || self.d.radio.as_ref().is_some_and(|r| r.sounding());
+                        || self.d.radio.as_ref().is_some_and(|r| r.sounding())
+                        || self.d.sounds.as_ref().is_some_and(|s| s.sounding());
                     let windows = (self.conversation_mode
                         && !mic_off
                         && !music
@@ -3612,6 +3626,15 @@ impl Core {
                 self.radio_command(crate::radio::Command::Previous)
             }
             UiEvent::Radio(c) => self.radio_command(c),
+            UiEvent::Sounds(c) => match &self.d.sounds {
+                Some(s) => s.command(c),
+                None => {
+                    log::info!(event = "sounds_off"; "sounds: not enabled, {c:?} refused");
+                    self.ui(UiCommand::Sounds(crate::sounds::Event::Refused(
+                        crate::sounds::Refusal::Disabled,
+                    )));
+                }
+            },
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => {
@@ -4160,10 +4183,15 @@ impl Core {
             }
             Phase::Ringing => self.stop_bell(),
             Phase::Home | Phase::Offline => {
+                // Stop at home silences what sounds: the music first (paused), else the
+                // background sounds (off, with their fade). In a conversation it touches neither.
                 if let Some(r) = self.d.radio.as_ref().filter(|r| r.sounding()) {
                     r.command(crate::radio::Command::Pause);
                 } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
                     m.mute();
+                } else if let Some(s) = self.d.sounds.as_ref().filter(|s| s.sounding()) {
+                    log::info!(event = "sounds_stop", by = "stop"; "Stop at home: the background sounds off");
+                    s.command(crate::sounds::Command::AllOff);
                 }
             }
             _ => {}
@@ -4692,6 +4720,9 @@ impl Core {
         }
         if let Some(r) = self.d.radio.take() {
             r.shutdown();
+        }
+        if let Some(s) = self.d.sounds.take() {
+            s.shutdown();
         }
         if let Some(a) = self.d.audio.take() {
             a.stop();

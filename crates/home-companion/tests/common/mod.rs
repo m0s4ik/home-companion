@@ -554,6 +554,7 @@ pub fn run_setup(setup: Setup) -> Run {
         reflexes,
         music: None,
         radio: None,
+        sounds: None,
         voice: None,
         brain: Some(Box::new(brain.clone())),
     };
