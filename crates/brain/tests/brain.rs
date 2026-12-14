@@ -1219,6 +1219,14 @@ fn the_sounds_ask_the_body() {
     let n = asked.lock().unwrap().len();
     let (r, err) = tool(&b, "sounds", json!({"action": "on", "sound": "rain"}));
     assert!(err && r.to_string().contains("did not ask"), "{r}");
+    // Nor a level or the sleep timer changed.
+    for args in [
+        json!({"action": "level", "sound": "rain", "level": 100}),
+        json!({"action": "timer", "minutes": 0}),
+    ] {
+        let (r, err) = tool(&b, "sounds", args);
+        assert!(err && r.to_string().contains("did not ask"), "{r}");
+    }
     assert_eq!(asked.lock().unwrap().len(), n);
     b.turn(2, "Metti la pioggia", None);
     let (r, err) = tool(&b, "sounds", json!({"action": "on", "sound": "rain"}));

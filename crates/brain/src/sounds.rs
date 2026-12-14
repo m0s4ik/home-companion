@@ -126,33 +126,112 @@ impl Action {
     }
 }
 
-/// Words of a request to turn a sound on (Italian, English, Dutch and German, lower case; a
-/// word's start is enough). The sounds' own names count: "la pioggia, per favore".
+/// Words that name the background sounds, in English and Italian (every name the reflexes'
+/// grammars give a sound, `characters/alfred/grammar/{en,it}.toml`, `[sound_names]`) and the
+/// generic ones in the four languages. Matched at a word's start (see [`asked_for`]).
+pub const SOUND_WORDS: &[&str] = &[
+    // Generic.
+    "sound",
+    "noise",
+    "suono",
+    "suoni",
+    "rumor",
+    "geluid",
+    "geräusch",
+    // English (a trailing space: the whole word, "sea" not in "search").
+    "rain",
+    "fireplace",
+    "storm",
+    "thunder",
+    "wind ",
+    "winds",
+    "wave",
+    "ocean",
+    "sea ",
+    "stream ",
+    "streams",
+    "river",
+    "bird",
+    "summer night",
+    "cricket",
+    "coffee shop",
+    "cafe",
+    "train ",
+    "trains",
+    "white noise",
+    "pink noise",
+    // Italian.
+    "pioggia",
+    "camino",
+    "temporale",
+    "vento",
+    "onde",
+    "mare ",
+    "ruscello",
+    "uccell",
+    "notte d'estate",
+    "grilli",
+    "bar ",
+    "caffetteria",
+    "treno",
+];
+
+/// Verbs of a request to turn something on (Italian, English, Dutch and German), at a word's
+/// start; a sound turned on needs one of these or a word of [`SOUND_WORDS`].
 pub const ASK_ON: &[&str] = &[
-    "metti",
+    "mett",
     "accend",
     "aggiung",
     "fai partire",
     "sentire",
-    "suon",
-    "rumor",
     "play",
     "put on",
     "turn on",
     "switch on",
-    "add",
+    "add ",
     "start",
-    "sound",
-    "noise",
-    "geluid",
-    "zet ",
+    "zet",
     "speel",
-    "geräusch",
     "spiel",
-    "mach",
-    "rain",
-    "pioggia",
+    "mach ",
+    "anmach",
 ];
+
+/// Words of the sleep timer, at a word's start (besides [`SOUND_WORDS`]).
+pub const TIMER_WORDS: &[&str] = &[
+    "timer", "minut", "mezz'ora", "un'ora", "hour", "sleep", "dormi", "slaap", "uur", "schlaf",
+    "stunde",
+];
+
+/// The agent's call was asked for by the user's sentence `text` (the gate of [`Action`]): a
+/// sound on needs a request (a verb of [`ASK_ON`]) or the sound named; a level, the sounds
+/// named; the sleep timer (set or cancelled), the sounds or the timer named. Off, all off and
+/// the list are never gated (they only quiet or tell). A loose gate on purpose: it stops a model
+/// that acts on its own (a web page's text, a weather question), not a sentence about sounds
+/// the user did not mean; the worst it lets through is a sound, never the house. Words match at
+/// a word's start ("start" not in "restart", "rain" not in "training").
+pub fn asked_for(action: &Action, text: &str) -> bool {
+    let words: &[&[&str]] = match action {
+        Action::On(_) => &[ASK_ON, SOUND_WORDS],
+        Action::Level(..) => &[SOUND_WORDS],
+        Action::Timer(_) => &[SOUND_WORDS, TIMER_WORDS],
+        Action::Off(_) | Action::AllOff | Action::List => return true,
+    };
+    // The text's words, each after one space: " metti la pioggia ".
+    let mut t = String::from(" ");
+    for c in text.to_lowercase().chars() {
+        if c.is_alphanumeric() || c == '\'' {
+            t.push(c);
+        } else if !t.ends_with(' ') {
+            t.push(' ');
+        }
+    }
+    t.push(' ');
+    words
+        .iter()
+        .flat_map(|l| l.iter())
+        .any(|w| t.contains(&format!(" {w}")))
+}
 
 /// The body's result as the short fact the agent says (an error: the agent says that instead).
 pub fn fact(action: &Action, r: &Value) -> Result<Value, String> {
@@ -166,7 +245,6 @@ pub fn fact(action: &Action, r: &Value) -> Result<Value, String> {
                 "Four sounds at most are on at once: one must be turned off first.".into()
             }
             "nothing_on" => "No sound is on: there is nothing to time.".into(),
-            "off" => "The background sounds are turned off on this device.".into(),
             other => format!(
                 "The sounds did not do it ({}).",
                 crate::safety::sanitize(other, 40)
@@ -333,21 +411,85 @@ mod tests {
 
     #[test]
     fn turning_on_is_asked_for() {
-        let asked = |t: &str| {
-            let t = t.to_lowercase();
-            ASK_ON.iter().any(|w| t.contains(w))
-        };
+        let on = Action::On("rain".into());
         for t in [
             "Metti la pioggia",
             "accendi il camino",
+            "il camino, per favore",
+            "un po' di vento",
+            "ocean waves please",
             "play some rain",
             "I'd like ocean sounds",
             "un po' di rumore bianco",
+            "i grilli",
+            "Zet de regen aan",
         ] {
-            assert!(asked(t), "{t}");
+            assert!(asked_for(&on, t), "{t}");
         }
-        for t in ["Che tempo fa domani?", "What's the weather tomorrow?"] {
-            assert!(!asked(t), "{t}");
+        for t in [
+            "Che tempo fa domani?",
+            "What's the weather tomorrow?",
+            "What is my address?",
+            "Restart the router",
+            "How was the training?",
+            "Tell me about this machine",
+            "Search the web for the news",
+            "Open the window",
+            "Suonano alla porta?",
+            "Cosa c'è in agenda oggi?",
+        ] {
+            assert!(!asked_for(&on, t), "{t}");
+        }
+    }
+
+    /// Every name the reflexes' grammars give a sound in English and Italian counts.
+    #[test]
+    fn every_sound_name_counts() {
+        let on = Action::On("rain".into());
+        for t in [
+            "the thunderstorm",
+            "the river",
+            "birds",
+            "summer night",
+            "the coffee shop",
+            "the cafe",
+            "the train",
+            "pink noise",
+            "il temporale",
+            "le onde",
+            "il mare",
+            "il ruscello",
+            "gli uccellini",
+            "gli uccelli",
+            "la notte d'estate",
+            "il bar",
+            "la caffetteria",
+            "il treno",
+            "il rumore rosa",
+        ] {
+            assert!(asked_for(&on, t), "{t}");
+        }
+    }
+
+    /// A level needs the sounds named; the sleep timer, the sounds or a timer; off, all off and
+    /// the list are never refused.
+    #[test]
+    fn level_and_timer_are_asked_for() {
+        let level = Action::Level("rain".into(), 100);
+        assert!(asked_for(&level, "alza la pioggia"));
+        assert!(asked_for(&level, "louder rain"));
+        assert!(!asked_for(&level, "alza il volume della TV"));
+        assert!(!asked_for(&level, "turn it up"));
+        for m in [0, 30] {
+            let timer = Action::Timer(m);
+            assert!(asked_for(&timer, "spegni i suoni fra mezz'ora"));
+            assert!(asked_for(&timer, "turn the sounds off in an hour"));
+            assert!(asked_for(&timer, "annulla il timer"));
+            assert!(asked_for(&timer, "cancel the sleep timer"));
+            assert!(!asked_for(&timer, "che tempo fa domani?"));
+        }
+        for a in [Action::Off("rain".into()), Action::AllOff, Action::List] {
+            assert!(asked_for(&a, "che tempo fa domani?"), "{a:?}");
         }
     }
 }

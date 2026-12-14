@@ -2123,14 +2123,17 @@ impl Brain {
     /// one of `words`: the writing tools run only then. Nothing heard (Home Assistant's text
     /// chat, a script): allowed, there is nothing to judge by.
     fn asked(&self, words: &[&str]) -> bool {
+        self.asked_by(|t| asked_in(t, words))
+    }
+
+    /// [`Self::asked`] with a test of its own on the user's sentence.
+    fn asked_by(&self, test: impl Fn(&str) -> bool) -> bool {
         let t = {
             let t = lock(&self.turns);
             t.open.clone().or_else(|| t.last.clone())
         };
         match t {
-            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < 120_000 => {
-                asked_in(&t.text, words)
-            }
+            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < 120_000 => test(&t.text),
             _ => true,
         }
     }
@@ -2562,13 +2565,13 @@ impl Brain {
     }
 
     /// The `sounds` tool: the body is asked (a `sounds` event to its sounds' subscription) and
-    /// its `sounds.result` becomes the fact the agent says (sounds.rs). Turning one on only when
-    /// the user asked for it.
+    /// its `sounds.result` becomes the fact the agent says (sounds.rs). A sound on, a level or
+    /// the sleep timer only when the user's sentence asked for it (`sounds::asked_for`).
     fn sounds(&self, args: &Value) -> Result<Value, String> {
-        use crate::sounds::{ASK_ON, Action, WAIT};
+        use crate::sounds::{Action, WAIT, asked_for};
         let action = Action::parse(args)?;
-        if matches!(action, Action::On(_)) && !self.asked(ASK_ON) {
-            return Err("the user did not ask for a sound: nothing plays".into());
+        if !self.asked_by(|t| asked_for(&action, t)) {
+            return Err("the user did not ask for that: the sounds were not changed".into());
         }
         let hub = self
             .hub
