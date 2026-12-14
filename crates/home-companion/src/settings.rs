@@ -725,13 +725,14 @@ impl Settings {
         out
     }
 
-    pub fn save_radio_favourites(&self, list: &[crate::radio::Station]) {
+    /// Writes the favourites; false when the file could not be written.
+    pub fn save_radio_favourites(&self, list: &[crate::radio::Station]) -> bool {
         let v: Vec<toml::Value> = list
             .iter()
             .take(crate::radio::MAX_FAVOURITES)
             .filter_map(|s| toml::Value::try_from(s).ok())
             .collect();
-        self.save_radio_key("stations", v.into());
+        self.save_radio_key("stations", v.into())
     }
 
     /// The station played last (`[radio.last]`), for a play with nothing chosen.
@@ -749,7 +750,7 @@ impl Settings {
             return;
         }
         if let Ok(v) = toml::Value::try_from(s) {
-            self.save_radio_key("last", v);
+            let _ = self.save_radio_key("last", v);
         }
     }
 
@@ -759,11 +760,21 @@ impl Settings {
             .unwrap_or_default()
     }
 
-    /// One key of `[radio]`, the others (unknown ones too) kept.
-    fn save_radio_key(&self, key: &str, value: toml::Value) {
-        let mut t = self.radio_table();
-        t.insert(key.into(), value);
-        self.save_logged("radio", t.into());
+    /// One key of `[radio]`, the others (unknown ones too) kept, in one locked
+    /// read-modify-write.
+    fn save_radio_key(&self, key: &str, value: toml::Value) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("radio")
+                .and_then(|r| r.as_table().cloned())
+                .unwrap_or_default();
+            t.insert(key.into(), value);
+            table.insert("radio".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
     }
 
     /// The `todo.*` lists shown on the screen (Home Assistant page → Lists and calendars);
@@ -912,30 +923,41 @@ impl Settings {
     }
 
     fn save(&self, key: &str, value: toml::Value) -> std::io::Result<()> {
+        self.update(|t| {
+            t.insert(key.into(), value);
+        })
+    }
+
+    /// Read, change, write: under one lock for the whole process (the core, the screen and
+    /// the radio's threads all write here: without it one change could be lost), through a
+    /// temporary file of its own, renamed over (never half a file).
+    fn update(&self, change: impl FnOnce(&mut toml::Table)) -> std::io::Result<()> {
+        static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let mut table: toml::Table = std::fs::read_to_string(&self.path)
             .ok()
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default();
-        table.insert(key.into(), value);
+        change(&mut table);
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("toml.new");
-        std::fs::write(&tmp, toml::to_string(&table).unwrap_or_default())?;
+        let n = TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .path
+            .with_extension(format!("toml.new.{}.{n}", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, toml::to_string(&table).unwrap_or_default()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
         std::fs::rename(&tmp, &self.path)
     }
 
     pub fn save_language(&self, lang: &str) {
-        let mut table: toml::Table = std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default();
-        table.insert("language".into(), lang.into());
-        let result = self
-            .path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&self.path, toml::to_string(&table).unwrap_or_default()));
+        let result = self.update(|t| {
+            t.insert("language".into(), lang.into());
+        });
         match result {
             Ok(()) => {
                 log::info!(event = "language", language = lang; "language {lang} saved in {}", self.path.display())
@@ -1014,6 +1036,48 @@ mod tests {
         assert_eq!(WakeSensitivity::from_step(-5), Less);
         assert_eq!(WakeSensitivity::from_step(7), More);
         assert_eq!(WakeSensitivity::from_key("loud"), None);
+    }
+
+    /// The screen, the core and the radio write at once: every change stays (m8 of the
+    /// review).
+    #[test]
+    fn concurrent_writers_keep_every_change() {
+        let dir = std::env::temp_dir().join(format!("hc-settings-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        let st = |n: u32| crate::radio::Station {
+            name: format!("Example {n}"),
+            url: format!("https://radio.example/{n}"),
+            ..Default::default()
+        };
+        std::thread::scope(|sc| {
+            let a = &s;
+            sc.spawn(move || {
+                for n in 0..60 {
+                    a.save_radio_favourites(&[st(n)]);
+                }
+            });
+            sc.spawn(move || {
+                for n in 0..60 {
+                    a.save_radio_last(&st(100 + n));
+                }
+            });
+            sc.spawn(move || {
+                for n in 0..60u32 {
+                    a.save_logged("volume", (n as i64).into());
+                }
+            });
+        });
+        assert_eq!(s.radio_favourites(), [st(59)]);
+        assert_eq!(s.radio_last(), Some(st(159)));
+        assert_eq!(s.table().unwrap()["volume"].as_integer(), Some(59));
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".new"))
+            .collect();
+        assert!(left.is_empty(), "no temporary file left");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
