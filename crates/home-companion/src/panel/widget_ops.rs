@@ -380,6 +380,7 @@ fn status(host: &dyn PanelHost, page: Page, word: &dyn Fn(&str) -> String) -> St
         Kind::Check => word("panel_status_check"),
         Kind::Custom => word("panel_status_custom"),
         Kind::Radio => count(host.radio_favourites().len(), "radio"),
+        Kind::Sounds => word("panel_status_sounds"),
     }
 }
 

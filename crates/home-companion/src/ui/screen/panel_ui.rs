@@ -735,6 +735,7 @@ impl<S: Screen> PanelHost for Ui<S> {
                 l.text(k).to_string()
             })
         };
+        let sounds = self.sounds_source();
         let d = self.desk.borrow();
         let next = crate::ui::next::merge(&d.upcoming, &d.events, now);
         let data = self.widget_data.borrow();
@@ -757,6 +758,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             custom: &custom,
             picks: &picks,
             radio: Some(&radio),
+            sounds: sounds.as_ref(),
         };
         let samples = super::samples::samples(&l);
         let player = if ha.player.is_empty() {

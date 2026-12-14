@@ -36,6 +36,8 @@ pub struct Samples {
     pub custom: Vec<widgets::CustomPage>,
     /// The radio on air with the sample favourites.
     pub radio: crate::ui::radio_view::RadioSource,
+    /// The background sounds with two on and the sleep timer.
+    pub sounds: crate::ui::sounds_view::SoundsSource,
 }
 
 impl Samples {
@@ -55,6 +57,7 @@ impl Samples {
             custom: &self.custom,
             picks: &[],
             radio: Some(&self.radio),
+            sounds: Some(&self.sounds),
         }
     }
 }
@@ -231,6 +234,32 @@ pub fn samples(l: &Locale) -> Samples {
         radio: crate::ui::radio_view::source(Some(&radio_status(l)), &radio_favourites(l), &|k| {
             l.text(k).to_string()
         }),
+        sounds: crate::ui::sounds_view::source(&sounds_status(true), &|k| l.text(k).to_string())
+            .unwrap_or_default(),
+    }
+}
+
+/// The background sounds in their default order: rain (70) and the fireplace (45) on with
+/// the sleep timer at 42 minutes (`on`), or all off.
+pub fn sounds_status(on: bool) -> crate::sounds::Status {
+    let keys = crate::sounds::catalogue::FILE_KEYS
+        .into_iter()
+        .chain(["white-noise", "pink-noise"]);
+    let sounds: Vec<crate::sounds::SoundStatus> = keys
+        .map(|k| crate::sounds::SoundStatus {
+            key: k.to_string(),
+            on: on && matches!(k, "rain" | "fireplace"),
+            level: match k {
+                "rain" => 70,
+                "fireplace" => 45,
+                _ => 50,
+            },
+        })
+        .collect();
+    crate::sounds::Status {
+        on: sounds.iter().filter(|x| x.on).count(),
+        sounds,
+        timer: on.then(|| std::time::Duration::from_secs(41 * 60 + 30)),
     }
 }
 

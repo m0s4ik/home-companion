@@ -47,6 +47,7 @@ mod panel_ui;
 mod radio_ui;
 mod remote_ui;
 pub mod samples;
+mod sounds_ui;
 use crate::timers::{TimerView, now_unix};
 use serde_json::json;
 
@@ -634,10 +635,13 @@ pub struct Demo {
     pub radio: u8,
     /// `--state more-nine`: More scrolled to its end.
     pub more_end: bool,
+    /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
+    /// with the sleep timer at 42 minutes.
+    pub sounds: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 132] = [
+pub const DEMO_STATES: [&str; 134] = [
     "home",
     "cards",
     "cards-setup",
@@ -744,6 +748,8 @@ pub const DEMO_STATES: [&str; 132] = [
     "widget-radio-empty-line",
     "radio",
     "stations",
+    "widget-sounds",
+    "sounds",
     "more-widgets",
     "more-nine",
     "settings-anim-in",
@@ -1082,6 +1088,15 @@ impl Demo {
             "radio" | "stations" => Demo {
                 radio: 1,
                 ..page(if s == "radio" { "radio" } else { "stations" })
+            },
+            "widget-sounds" => Demo {
+                widget: Some(WidgetKind::Sounds),
+                sounds: true,
+                ..home.clone()
+            },
+            "sounds" => Demo {
+                sounds: true,
+                ..page("sounds")
             },
             "more-widgets" => Demo {
                 radio: 1,
@@ -1737,6 +1752,8 @@ pub struct Ui<S: Screen> {
     level_timer: Timer,
     /// The radio (radio_ui.rs): what plays, the favourites, the Stations page's list.
     radio: RefCell<radio_ui::RadioUi>,
+    /// The background sounds (sounds_ui.rs): what is on, the sleep timer chosen.
+    sounds: RefCell<sounds_ui::SoundsUi>,
     this: RefCell<Weak<Self>>,
 }
 
@@ -2574,6 +2591,7 @@ impl<S: Screen> Ui<S> {
             board_timer: Timer::default(),
             level_timer: Timer::default(),
             radio: RefCell::new(Default::default()),
+            sounds: RefCell::new(Default::default()),
             this: RefCell::new(Weak::new()),
         });
         *ui.this.borrow_mut() = Rc::downgrade(&ui);
@@ -2712,6 +2730,18 @@ impl<S: Screen> Ui<S> {
         self.screen.on_radio_action(move |a, k| {
             if let Some(ui) = ui.upgrade() {
                 ui.radio_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_sounds_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.sounds_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_sounds_level(move |k, v| {
+            if let Some(ui) = ui.upgrade() {
+                ui.sounds_level(&k, v);
             }
         });
         let ui = Rc::downgrade(self);
@@ -4602,6 +4632,11 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        if d.sounds {
+            self.sounds.borrow_mut().status = samples::sounds_status(true);
+            self.sounds.borrow_mut().chosen = 60;
+            self.refresh_sounds();
+        }
         self.screen.set_more_at_end(d.more_end);
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
@@ -4917,6 +4952,7 @@ impl<S: Screen> Ui<S> {
             "notes" | "reminders" => self.refresh_notes(),
             "radio" => self.refresh_radio(),
             "stations" => self.demo_stations(&l),
+            "sounds" => self.refresh_sounds(),
             _ => {}
         }
         if !d.dialog.is_empty() {
@@ -5305,9 +5341,9 @@ impl<S: Screen> Ui<S> {
             // What plays reaches the music's card through `Music` too; the radio's own pages and
             // its widget are radio_ui.rs's.
             UiCommand::Radio(e) => self.on_radio_event(e),
-            // The background sounds' status and refusals: the screen's phase draws them
-            // (crate::sounds, its contract at the top); nothing on screen yet.
-            UiCommand::Sounds(_) => {}
+            // The background sounds' status and refusals (crate::sounds, its contract at the
+            // top): the widget, the Sounds page, More's tile (sounds_ui.rs).
+            UiCommand::Sounds(e) => self.on_sounds_event(e),
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
@@ -6594,8 +6630,10 @@ impl<S: Screen> Ui<S> {
             });
         }
         self.page_motion();
-        if matches!(page, "radio" | "stations") && !self.opts.radio {
-            // The radio is off on this device: its pages are never shown.
+        if matches!(page, "radio" | "stations") && !self.opts.radio
+            || page == "sounds" && !self.opts.sounds
+        {
+            // The radio (or the sounds) off on this device: its pages are never shown.
             self.screen.set_page("home");
             return;
         }
@@ -6657,6 +6695,7 @@ impl<S: Screen> Ui<S> {
             "altro" => self.refresh_tiles(),
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
+            "sounds" => self.refresh_sounds(),
             "memories" => self.refresh_memories(),
             "what" => self.refresh_what(),
             "ha" => {
@@ -6681,6 +6720,7 @@ impl<S: Screen> Ui<S> {
     fn refresh_desk(&self) {
         self.refresh_home();
         self.refresh_radio();
+        self.refresh_sounds();
         self.refresh_timers();
         self.refresh_chat();
         self.refresh_settings();
@@ -7199,6 +7239,7 @@ impl<S: Screen> Ui<S> {
         let picks = self.widget_picks(&l, &|id: &str| id.to_string());
         let custom = self.custom_pages();
         let radio = self.radio_source();
+        let sounds = self.sounds_source();
         let data = self.widget_data.borrow();
         let sources = widgets::Sources {
             next: &next,
@@ -7215,6 +7256,7 @@ impl<S: Screen> Ui<S> {
             custom: &custom,
             picks: &picks,
             radio: self.opts.radio.then_some(&radio),
+            sounds: sounds.as_ref(),
         };
         let mut pages = widgets::pages(&sources, &on, &words, now, &local_hm);
         // The markets in the order chosen, every one of them: one whose price has not come yet
@@ -7272,8 +7314,9 @@ impl<S: Screen> Ui<S> {
             .widget_order
             .borrow()
             .iter()
-            // The radio turned off in the configuration: no row for it.
+            // The radio (or the sounds) turned off in the configuration: no row for it.
             .filter(|k| self.opts.radio || k.kind != WidgetKind::Radio)
+            .filter(|k| self.opts.sounds || k.kind != WidgetKind::Sounds)
             .map(|k| widgets::PageSetting {
                 page: *k,
                 label: self
@@ -10480,6 +10523,119 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The background sounds' controls on a real (headless) screen reach the core: the widget's
+    /// pads and All off, a tap elsewhere opens the Sounds page, its tiles, a level bar, the
+    /// sleep timer (the choice lit cancels it) and All off; the status that comes back lights
+    /// them; a fifth sound refused says so; More's tile says what is on.
+    #[test]
+    fn sounds_controls_reach_the_core() {
+        use crate::sounds::{Command, Event, Refusal};
+        use slint::LogicalPosition;
+        use slint::Model;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = headless_ui_rx("sounds-taps");
+        let w = &ui.screen;
+        let tap = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+        let sent = || -> Vec<Command> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Sounds(c)) => Some(c),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Home Assistant there (no status card): the widget has the three slots.
+        ui.view.set(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        // Before the first status there is nothing to show.
+        assert_eq!(w.get_widget_count(), 1);
+        assert!(!w.get_sounds_shown());
+        ui.on_sounds_event(Event::Status(samples::sounds_status(false)));
+        assert_eq!(w.get_widget_count(), 2);
+        assert!(w.get_sounds_shown());
+        let shown = ui.widget.borrow_mut().swipe(1, Instant::now()).unwrap();
+        ui.show_widget(&shown);
+        assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds));
+        assert_eq!(w.get_widget_rows().row_count(), 6);
+        assert!(!w.get_widget_live_shown());
+        let _ = sent();
+        // The panel from y 318: the first pad, the second.
+        tap(506.0, 428.0);
+        assert_eq!(sent(), [Command::Toggle("rain".into())]);
+        tap(635.0, 428.0);
+        assert_eq!(sent(), [Command::Toggle("fireplace".into())]);
+        assert_eq!(w.get_page(), "home");
+        // The status that comes back lights the pads, says what is on, offers All off.
+        ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
+        let rows = w.get_widget_rows();
+        assert_eq!(
+            (0..6)
+                .map(|i| rows.row_data(i).unwrap().trend)
+                .collect::<Vec<_>>(),
+            [1, 1, 0, 0, 0, 0]
+        );
+        assert!(w.get_widget_live_shown());
+        assert_eq!(w.get_widget_aside(), "2 on · off in 42 min");
+        tap(1150.0, 546.0);
+        assert_eq!(sent(), [Command::AllOff]);
+        // A fifth sound: refused, a short line says so.
+        ui.on_sounds_event(Event::Refused(Refusal::TooMany));
+        assert!(!w.get_sounds_notice().is_empty());
+        // Elsewhere on the widget: the Sounds page.
+        tap(700.0, 350.0);
+        assert_eq!(w.get_page(), "sounds");
+        ui.on_page("sounds");
+        assert_eq!(w.get_sounds_tiles().row_count(), 12);
+        assert!(w.get_sounds_tiles().row_data(0).unwrap().on);
+        assert!(!w.get_sounds_tiles().row_data(2).unwrap().on);
+        assert_eq!(w.get_sounds_bar(), "Rain, Fireplace · 42 min");
+        // The second tile's glyph; the first tile's level bar, a quarter in.
+        tap(870.0, 152.0);
+        assert_eq!(sent(), [Command::Toggle("fireplace".into())]);
+        tap(604.5, 152.0);
+        assert_eq!(
+            sent(),
+            [Command::Level {
+                key: "rain".into(),
+                level: 25
+            }]
+        );
+        // The sleep timer: 60 min, then 60 again (lit) cancels it; All off.
+        tap(940.0, 708.0);
+        assert_eq!(sent(), [Command::Timer(Some(60))]);
+        ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
+        assert_eq!(w.get_sounds_timer(), 60);
+        tap(940.0, 708.0);
+        assert_eq!(sent(), [Command::Timer(None)]);
+        tap(1148.0, 708.0);
+        assert_eq!(sent(), [Command::AllOff]);
+        // A level that comes back moves the bar without making the tiles again.
+        let before = w.get_sounds_tiles();
+        let mut st = samples::sounds_status(true);
+        st.sounds[0].level = 25;
+        ui.on_sounds_event(Event::Status(st));
+        assert_eq!(w.get_sounds_tiles().row_data(0).unwrap().level, 25);
+        assert!(
+            before.row_data(0).unwrap().level == 25,
+            "the same model, row by row"
+        );
+        // More's tile says it.
+        assert_eq!(w.get_tile_sounds(), "2 on · off in 42 min");
+        ui.on_sounds_event(Event::Status(samples::sounds_status(false)));
+        assert_eq!(w.get_tile_sounds(), "Off");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A volume changed elsewhere (the Vol± keys, a reflex) moves the Radio page's bar while it
     /// is open: the fill reaches past the middle only at the higher level.
     #[test]
@@ -11365,16 +11521,17 @@ mod tests {
         let key = |i: usize| w.get_widget_pages().row_data(i).unwrap().key.to_string();
         assert_eq!(w.get_widget_pages().row_count(), WidgetKind::ALL.len());
         assert_eq!(
-            (key(0), key(2), key(9), key(10)),
+            (key(0), key(2), key(9), key(10), key(11)),
             (
                 "next".into(),
                 "weather".into(),
                 "radio".into(),
+                "sounds".into(),
                 "home".into()
             )
         );
-        assert!(on(0) && on(2) && on(9) && !on(10));
-        assert_eq!(w.get_widget_summary(), "11 on");
+        assert!(on(0) && on(2) && on(9) && on(10) && !on(11));
+        assert_eq!(w.get_widget_summary(), "12 on");
         // The pages chosen from the browser say so under their switch.
         assert_eq!(
             w.get_widget_pages().row_data(1).unwrap().hint,
@@ -11384,7 +11541,7 @@ mod tests {
         tap(1172.0, 258.0);
         assert!(!on(0));
         assert!(!ui.widget_on.borrow().contains(&WidgetKind::Next.into()));
-        assert_eq!(w.get_widget_summary(), "10 on");
+        assert_eq!(w.get_widget_summary(), "11 on");
         // The markets (a taller row) and the weather.
         tap(1172.0, 334.0);
         tap(1172.0, 438.0);

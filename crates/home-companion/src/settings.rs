@@ -1366,6 +1366,7 @@ bitrate = "fast"
                 Kind::Check,
                 Kind::Playing,
                 Kind::Radio,
+                Kind::Sounds,
                 Kind::Custom
             ]
         );
@@ -1400,21 +1401,23 @@ bitrate = "fast"
              seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n";
         std::fs::write(&s.path, before).unwrap();
         let radio: Page = Kind::Radio.into();
+        let sounds: Page = Kind::Sounds.into();
         let order = s.widget_order();
         assert_eq!(
-            order[..5],
+            order[..6],
             [
                 Kind::Next.into(),
                 Kind::Weather.into(),
                 Kind::Quotes.into(),
                 radio,
+                sounds,
                 Kind::Notes.into()
             ]
         );
         assert_eq!(order.len(), Kind::ALL.len());
         assert_eq!(
             s.widgets().0,
-            [Kind::Weather.into(), Kind::Quotes.into(), radio]
+            [Kind::Weather.into(), Kind::Quotes.into(), radio, sounds]
         );
         // Saved (a switch, the panel): order and seen written, the place sticks; turned off,
         // it stays where it is.
@@ -1424,14 +1427,14 @@ bitrate = "fast"
         s.save_widgets(&on[..2], every);
         assert_eq!(s.widget_order(), order);
         assert_eq!(s.widgets().0, on[..2]);
-        // Every page off, the radio not seen: it is the one page on, first.
+        // Every page off, the radio and the sounds not seen: the pages on, first.
         std::fs::write(
             &s.path,
             before.replace("on = [\"weather\", \"quotes\"]", "on = []"),
         )
         .unwrap();
-        assert_eq!(s.widget_order()[0], radio);
-        assert_eq!(s.widgets().0, [radio]);
+        assert_eq!(s.widget_order()[..2], [radio, sounds]);
+        assert_eq!(s.widgets().0, [radio, sounds]);
         // The first version's file with every page off stays untouched.
         std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
         assert_eq!(s.widget_order(), Page::all());
@@ -1456,7 +1459,7 @@ bitrate = "fast"
             &s.path,
             "[widgets]\nevery = 20\non = [\"quotes\", \"weather\"]\n\
              order = [\"next\", \"quotes\", \"weather\"]\n\
-             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\"]\n\
              sensors = [\"sensor.a\"]\n\
              [[widgets.quotes]]\nid = \"bitcoin\"\nname = \"Bitcoin\"\nsource = \"coingecko\"\n",
         )

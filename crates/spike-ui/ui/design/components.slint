@@ -584,6 +584,7 @@ export component PageHeader inherits Rectangle {
 // inside the bar, 72 px tall so it is easy to hit from the sofa.
 export component LevelBar inherits Rectangle {
     in property <image> icon;
+    in property <string> label;
     in property <int> level;
     in property <string> value;
     in property <bool> dim: false;
@@ -603,11 +604,22 @@ export component LevelBar inherits Rectangle {
     }
     Icon {
         x: 24px;
-        y: 22px;
+        y: (parent.height - self.height) / 2;
         width: 28px;
         height: 28px;
         source: root.icon;
         color: root.dim ? Theme.text-3 : Theme.accent;
+    }
+    // A name inside the bar, after the icon (or in its place without one): a sound's.
+    if root.label != "": Text {
+        x: root.icon.width > 0 ? 64px : 24px;
+        width: parent.width - self.x - 24px - 72px;
+        height: parent.height;
+        text: root.label;
+        font-size: 23px;
+        color: root.dim ? Theme.text-2 : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
     }
     Text {
         x: parent.width - 24px - self.width;
@@ -2382,6 +2394,44 @@ component RadioDisc inherits Rectangle {
     }
 }
 
+// A short line that says why something was refused, on a pill (the sounds: four at most).
+export component SoundsNotice inherits Rectangle {
+    in property <string> text;
+    width: notice-text.preferred-width + 56px;
+    height: 64px;
+    border-radius: 32px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.line;
+    notice-text := Text {
+        x: 28px;
+        height: parent.height;
+        text: root.text;
+        font-size: 22px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+// A background sound's glyph (crate::sounds' keys), 36 px.
+export component SoundGlyph inherits Icon {
+    in property <string> key;
+    width: 36px;
+    height: 36px;
+    source: root.key == "rain" ? Icons.weather-pouring-36
+        : root.key == "fireplace" ? Icons.fireplace-36
+        : root.key == "storm" ? Icons.weather-lightning-36
+        : root.key == "wind" ? Icons.weather-windy-36
+        : root.key == "waves" ? Icons.waves-36
+        : root.key == "stream" ? Icons.water-36
+        : root.key == "birds" ? Icons.bird-36
+        : root.key == "summer-night" ? Icons.weather-night-36
+        : root.key == "coffee-shop" ? Icons.coffee-36
+        : root.key == "train" ? Icons.train-36
+        : root.key == "pink-noise" ? Icons.sine-wave-36
+        : Icons.waveform-36;
+}
+
 export component WidgetPanel inherits Rectangle {
     // "next", "quotes", "weather", "cities", "shopping", "notes", "sensors", "check", "playing",
     // "home", "custom" (the board's tiles).
@@ -2410,12 +2460,19 @@ export component WidgetPanel inherits Rectangle {
     in property <WidgetRow> live;
     in property <bool> live-shown: false;
     callback radio-action(string, string);
+    // "sounds": `rows` the first six sounds as pads (`key`, `text` the name, `trend` 1 on);
+    // `live` shown while one is on (`right` the sleep timer's minutes left, "" none). Its pads
+    // act here: ("toggle", key), ("all-off", "").
+    in property <string> sounds-all-off: "All off";
+    in property <string> sounds-all: "All sounds";
+    callback sounds-action(string, string);
     callback tapped();
     // +1 the next page (a swipe to the left), -1 the previous one.
     callback swiped(int);
     width: Grid.col-width;
     property <bool> custom: root.kind == "custom";
     property <bool> radio: root.kind == "radio";
+    property <bool> sounds: root.kind == "sounds";
     property <bool> sounding: root.live.note == "playing" || root.live.note == "connecting";
     // No favourite yet, nothing on: one row that invites (note "invite", widgets::RADIO_INVITE);
     // no controls, a tap anywhere opens the Stations page.
@@ -2439,6 +2496,7 @@ export component WidgetPanel inherits Rectangle {
         : root.kind == "playing" ? Icons.music-note-28
         : root.kind == "home" ? Icons.account-group-28
         : root.kind == "radio" ? Icons.radio-28
+        : root.kind == "sounds" ? Icons.waveform-28
         : Icons.calendar-clock-28;
     // The change's colour: up and down mean something on the markets only.
     function change-color(trend: int) -> color {
@@ -2459,7 +2517,7 @@ export component WidgetPanel inherits Rectangle {
         if !root.custom: Rectangle {
             opacity: root.alpha;
             // One row, as a card: the page's icon, then the row.
-            if root.line && !root.columns && !root.radio: Rectangle {
+            if root.line && !root.columns && !root.radio && !root.sounds: Rectangle {
                 Icon {
                     x: 28px;
                     y: 30px;
@@ -2678,7 +2736,7 @@ export component WidgetPanel inherits Rectangle {
                 }
             }
             // A header and rows.
-            if !root.line && !root.big && !root.radio: Rectangle {
+            if !root.line && !root.big && !root.radio && !root.sounds: Rectangle {
                 Icon {
                     x: 24px;
                     y: 24px;
@@ -3264,6 +3322,254 @@ export component WidgetPanel inherits Rectangle {
                         root.swiped(d);
                     }
                 }
+            }
+        }
+        // The sounds, over the panel's own touch (a pad turns its sound on or off, All off
+        // turns them all off; a tap elsewhere opens the Sounds page, a swipe turns the widget).
+        if root.sounds && !root.line: Rectangle {
+            opacity: root.alpha;
+            Icon {
+                x: 24px;
+                y: 24px;
+                width: 28px;
+                height: 28px;
+                source: Icons.waveform-28;
+                color: Theme.accent;
+            }
+            Text {
+                x: 64px;
+                y: 16px;
+                width: parent.width - 64px - 360px;
+                height: 44px;
+                text: root.title;
+                font-size: 20px;
+                font-weight: 500;
+                letter-spacing: 1px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            sounds-aside := Text {
+                x: parent.width - 24px - self.width;
+                y: 16px;
+                height: 44px;
+                text: root.aside;
+                font-size: 20px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            if root.live-shown: Rectangle {
+                x: sounds-aside.x - 16px;
+                y: 34px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.accent;
+            }
+            for p[i] in root.rows: sound-pad := WidgetKey {
+                property <length> w: (root.width - 48px - 5 * 12px) / 6;
+                x: 24px + i * (self.w + 12px);
+                y: 64px;
+                width: self.w;
+                height: 124px;
+                Rectangle {
+                    x: (parent.width - 84px) / 2;
+                    y: 4px;
+                    width: 84px;
+                    height: 84px;
+                    border-radius: 24px;
+                    background: p.trend > 0 ? (sound-pad.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
+                        : sound-pad.down ? Theme.line : Theme.surface-2;
+                    border-width: 1px;
+                    border-color: p.trend > 0 ? Theme.accent : Theme.line;
+                    SoundGlyph {
+                        x: (parent.width - 36px) / 2;
+                        y: (parent.height - 36px) / 2;
+                        key: p.note;
+                        color: p.trend > 0 ? Theme.accent : Theme.text-2;
+                    }
+                }
+                Text {
+                    x: -6px;
+                    y: 96px;
+                    width: parent.width + 12px;
+                    height: 26px;
+                    text: p.text;
+                    font-size: 19px;
+                    color: p.trend > 0 ? Theme.text : Theme.text-3;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                act => {
+                    root.sounds-action("toggle", p.key);
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            // The foot, 20 px off the bottom: the sleep timer and All off while one is on, else
+            // the way to every sound.
+            if root.live-shown && root.live.right != "": Rectangle {
+                x: 24px;
+                y: parent.height - 20px - 40px;
+                width: 200px;
+                height: 40px;
+                Icon {
+                    x: 0;
+                    y: 6px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.timer-28;
+                    color: Theme.text-2;
+                }
+                Text {
+                    x: 36px;
+                    height: parent.height;
+                    text: root.live.right;
+                    font-family: "Inter Tnum";
+                    font-size: 21px;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+            if root.live-shown: sounds-off-key := WidgetKey {
+                x: parent.width - 24px - self.width;
+                y: parent.height - 20px - 48px;
+                width: sounds-off-text.preferred-width + 12px + 28px + 8px + 18px;
+                height: 48px;
+                Rectangle {
+                    y: 4px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: sounds-off-key.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 6px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.stop-28;
+                        color: Theme.text;
+                    }
+                    sounds-off-text := Text {
+                        x: 12px + 28px + 8px;
+                        height: parent.height;
+                        text: root.sounds-all-off;
+                        font-size: 21px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                act => {
+                    root.sounds-action("all-off", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            if !root.live-shown: Rectangle {
+                x: 24px;
+                y: parent.height - 20px - 40px;
+                width: 300px;
+                height: 40px;
+                sounds-all-text := Text {
+                    height: parent.height;
+                    text: root.sounds-all;
+                    font-size: 21px;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    x: sounds-all-text.preferred-width + 8px;
+                    y: 8px;
+                    width: 24px;
+                    height: 24px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-2;
+                }
+            }
+        }
+        // One line: what is on and when it ends (or "Off"), All off while one is on.
+        if root.sounds && root.line && root.rows.length > 0: Rectangle {
+            opacity: root.alpha;
+            Rectangle {
+                x: 24px;
+                y: 16px;
+                width: 56px;
+                height: 56px;
+                border-radius: 9px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.line;
+                Icon {
+                    x: 14px;
+                    y: 14px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.waveform-28;
+                    color: Theme.accent;
+                }
+            }
+            Text {
+                x: 100px;
+                y: 12px;
+                width: parent.width - 100px - 24px - 64px - 16px;
+                height: 36px;
+                text: root.rows[0].text;
+                font-size: 28px;
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 100px;
+                y: 48px;
+                width: parent.width - 100px - 24px - 64px - 16px;
+                height: 26px;
+                text: root.rows[0].right;
+                font-size: 20px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.live-shown: sounds-line-off := WidgetKey {
+                x: parent.width - 24px - 60px;
+                y: 12px;
+                width: 64px;
+                height: 64px;
+                Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 28px;
+                    background: sounds-line-off.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+                    border-width: 2px;
+                    border-color: Theme.accent.with-alpha(0.9);
+                    Icon {
+                        x: 14px;
+                        y: 14px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.stop-28;
+                        color: Theme.text;
+                    }
+                }
+                act => {
+                    root.sounds-action("all-off", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            if !root.live-shown: Icon {
+                x: parent.width - 24px - 28px;
+                y: 30px;
+                width: 28px;
+                height: 28px;
+                source: Icons.chevron-right-28;
+                color: Theme.text-3;
             }
         }
         if root.custom: BoardGrid {

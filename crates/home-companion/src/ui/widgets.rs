@@ -72,10 +72,13 @@ pub enum Kind {
     /// With no favourite and nothing on, one line that invites to choose a station; while one
     /// plays (or connects) the turn holds on it ([`Band::pin`]).
     Radio,
+    /// The background sounds (crate::sounds): the first six of the user's order as pads (a tap
+    /// turns one on or off), how many are on and the sleep timer, All off.
+    Sounds,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Next,
         Kind::Quotes,
         Kind::Weather,
@@ -86,6 +89,7 @@ impl Kind {
         Kind::Check,
         Kind::Playing,
         Kind::Radio,
+        Kind::Sounds,
         Kind::Home,
         Kind::Custom,
     ];
@@ -108,6 +112,7 @@ impl Kind {
             Kind::Home => "home",
             Kind::Custom => "custom",
             Kind::Radio => "radio",
+            Kind::Sounds => "sounds",
         }
     }
 
@@ -161,7 +166,7 @@ impl Kind {
     /// What it shows is alive (what plays, its buttons): the page on screen takes new data at
     /// once instead of waiting for its next turn.
     pub fn live(self) -> bool {
-        self == Kind::Radio
+        matches!(self, Kind::Radio | Kind::Sounds)
     }
 }
 
@@ -575,6 +580,8 @@ pub struct Sources<'a> {
     pub custom: &'a [CustomPage],
     /// The radio: what plays and the favourites (None: no radio).
     pub radio: Option<&'a super::radio_view::RadioSource>,
+    /// The background sounds (None: off, or no status yet).
+    pub sounds: Option<&'a super::sounds_view::SoundsSource>,
     /// What each page of the kinds that repeat shows (`quotes`, `cities` and `sensors` hold
     /// every page's items); a page without its picks shows every item of its kind.
     pub picks: &'a [Picks],
@@ -670,6 +677,23 @@ fn kind_page(
         Kind::Home => home_page(s.people, w),
         Kind::Custom => custom_page(s, 1),
         Kind::Radio => s.radio.and_then(|r| radio_page(r, w)),
+        Kind::Sounds => s.sounds.map(sounds_page),
+    }
+}
+
+/// The background sounds: the pads (`rows`, `trend` 1 on), what is on (`live`), the line.
+fn sounds_page(s: &super::sounds_view::SoundsSource) -> WidgetView {
+    WidgetView {
+        kind: Kind::Sounds,
+        n: 1,
+        title: s.title.clone(),
+        aside: s.aside.clone(),
+        rows: s.pads.clone(),
+        columns: false,
+        line: Some(s.line.clone()),
+        window: String::new(),
+        hero: None,
+        live: s.live.clone(),
     }
 }
 
@@ -1478,7 +1502,12 @@ pub fn fit(view: &WidgetView, slots: usize, turn: u32) -> Option<WidgetView> {
         v.rows = vec![v.line.clone().or_else(|| v.rows.first().cloned())?];
         return Some(v);
     }
-    let per = rows_for(slots);
+    // The sounds' pads are a row of their own: all of them in every full size.
+    let per = if v.kind == Kind::Sounds {
+        super::sounds_view::PADS
+    } else {
+        rows_for(slots)
+    };
     let n = v.rows.len();
     if n > per && !v.window.is_empty() {
         let windows = n.div_ceil(per);
@@ -2629,6 +2658,61 @@ mod tests {
             aside: if on { "On air".into() } else { String::new() },
             favourites: (0..favourites).map(fav).collect(),
         }
+    }
+
+    /// The sounds: six pads in the full size (more than the four rows of the other pages),
+    /// lit when on, with what is on; one line says "N on" or "Off".
+    #[test]
+    fn the_sounds_page_has_its_shapes() {
+        use crate::sounds::{SoundStatus, Status};
+        let t = |k: &str| match k {
+            "sounds_on" => "{n} on".to_string(),
+            "sounds_off_in" => "off in {n} min".to_string(),
+            "sounds_none" => "Off".to_string(),
+            "minutes" => "min".to_string(),
+            k => k.to_string(),
+        };
+        let status = |on: &[&str]| Status {
+            sounds: crate::sounds::catalogue::FILE_KEYS
+                .iter()
+                .map(|k| SoundStatus {
+                    key: k.to_string(),
+                    on: on.contains(k),
+                    level: 60,
+                })
+                .collect(),
+            on: on.len(),
+            timer: (!on.is_empty()).then(|| Duration::from_secs(30 * 60)),
+        };
+        let page = |st: &Status| {
+            let src = crate::ui::sounds_view::source(st, &t).unwrap();
+            let s = Sources {
+                sounds: Some(&src),
+                ..Default::default()
+            };
+            pages(&s, &[Kind::Sounds], &words(), NOW, &local).remove(0)
+        };
+        let on = page(&status(&["rain", "fireplace"]));
+        assert_eq!(on.kind, Kind::Sounds);
+        let full = fit(&on, FULL_SLOTS, 0).unwrap();
+        assert_eq!(full.rows.len(), 6);
+        assert_eq!(full.rows.iter().filter(|r| r.trend == 1).count(), 2);
+        assert_eq!(full.aside, "2 on · off in 30 min");
+        assert_eq!(full.live.as_ref().unwrap().right, "30 min");
+        assert_eq!(
+            fit(&on, 4, 0).unwrap().rows.len(),
+            6,
+            "the compact home too"
+        );
+        let line = fit(&on, 1, 0).unwrap();
+        assert_eq!(line.rows.len(), 1);
+        assert_eq!(line.rows[0].right, "2 on · off in 30 min");
+        // Off: the same pads, dark; one line says so.
+        let off = page(&status(&[]));
+        assert!(off.live.is_none());
+        assert_eq!(fit(&off, 1, 0).unwrap().rows[0].right, "Off");
+        assert!(Kind::Sounds.tappable() && Kind::Sounds.live() && Kind::Sounds.default_on());
+        assert_eq!(Kind::from_key("sounds"), Some(Kind::Sounds));
     }
 
     #[test]
