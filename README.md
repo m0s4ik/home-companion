@@ -300,6 +300,11 @@ radio tonight") is not a command.
 
 One music at a time: a station stops when AirPlay starts, and starting a station ends AirPlay's music.
 
+<p align="center">
+<img src="docs/images/widget-radio.png" width="400" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys"> <!-- state: widget-radio -->
+<img src="docs/images/radio.png" width="400" alt="The Radio page: the station, the song it sends and the bar with stop, play and the volume"> <!-- state: radio -->
+</p>
+
 **Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
 IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
 when it starts (that is how its popularity list works). An address added by hand, or a station's redirect, makes the
@@ -309,6 +314,28 @@ addresses.
 **Formats**: MP3, AAC, Ogg Vorbis and FLAC streams play. AAC+ (HE-AAC), Opus and HLS streams (`.m3u8`) do not:
 stations the directory lists in those formats are left out of the searches, and a stream that turns out to be one
 of them stops with a message.
+
+### 🌧️ Background sounds
+
+Twelve sounds to keep in the background, in the manner of [Blanket](https://github.com/rafaelmardojai/blanket):
+rain, a storm, wind, waves, a stream, birds, a summer night, a fireplace, a coffee shop, a train, white and pink
+noise. Up to four play together, each at its own level, and they work without the internet: the recordings are in
+the bundle, the two noises are generated. A **Sounds widget** among the home's widgets has six of them as large
+keys (the ones playing first), *All off* and the sleep timer; it stays on the sounds while one plays. The **Sounds
+page** has all twelve with a level each and a timer of 30, 60 or 90 minutes that fades them out. They play along
+with the radio and AirPlay, go quiet while Alfred listens and speaks, go on at night with the screen dark, and
+after a restart there is silence. The browser panel sets their order (the first six are the widget's) and the
+level each one starts at, and shows the recordings' credits. Not wanted at all: `enabled = false` in the `[sounds]`
+section of `/etc/home-companion/home-companion.toml`.
+
+By voice, on the device: "play the rain", "add the fireplace", "stop the rain", "turn the sounds off", "turn the
+sounds off in half an hour" (in Italian "metti la pioggia", "aggiungi il camino", "togli la pioggia", "spegni i
+suoni", "spegni i suoni fra mezz'ora"). Home Assistant's agent has a `sounds` tool for anything longer.
+
+<p align="center">
+<img src="docs/images/widget-sounds.png" width="400" alt="The Sounds widget on the home: six keys, two of them playing, the sleep timer and All off"> <!-- state: widget-sounds -->
+<img src="docs/images/sounds.png" width="400" alt="The Sounds page: twelve sounds with a level each, and the timer"> <!-- state: sounds -->
+</p>
 
 ### 🔗 Set up from the screen
 
