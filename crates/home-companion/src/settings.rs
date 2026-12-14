@@ -700,6 +700,72 @@ impl Settings {
         self.save_logged("airplay", on.into());
     }
 
+    /// The radio's favourites (`[[radio.stations]]`): malformed or repeated ones left out, at
+    /// most [`crate::radio::MAX_FAVOURITES`].
+    pub fn radio_favourites(&self) -> Vec<crate::radio::Station> {
+        let mut out: Vec<crate::radio::Station> = Vec::new();
+        let t = self.radio_table();
+        for v in t
+            .get("stations")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(s) = v
+                .clone()
+                .try_into::<crate::radio::Station>()
+                .ok()
+                .and_then(crate::radio::Station::cleaned)
+                && !out.iter().any(|o| o.key() == s.key())
+            {
+                out.push(s);
+            }
+        }
+        out.truncate(crate::radio::MAX_FAVOURITES);
+        out
+    }
+
+    pub fn save_radio_favourites(&self, list: &[crate::radio::Station]) {
+        let v: Vec<toml::Value> = list
+            .iter()
+            .take(crate::radio::MAX_FAVOURITES)
+            .filter_map(|s| toml::Value::try_from(s).ok())
+            .collect();
+        self.save_radio_key("stations", v.into());
+    }
+
+    /// The station played last (`[radio.last]`), for a play with nothing chosen.
+    pub fn radio_last(&self) -> Option<crate::radio::Station> {
+        self.radio_table()
+            .get("last")?
+            .clone()
+            .try_into::<crate::radio::Station>()
+            .ok()?
+            .cleaned()
+    }
+
+    pub fn save_radio_last(&self, s: &crate::radio::Station) {
+        if self.radio_last().as_ref() == Some(s) {
+            return;
+        }
+        if let Ok(v) = toml::Value::try_from(s) {
+            self.save_radio_key("last", v);
+        }
+    }
+
+    fn radio_table(&self) -> toml::Table {
+        self.table()
+            .and_then(|t| t.get("radio")?.as_table().cloned())
+            .unwrap_or_default()
+    }
+
+    /// One key of `[radio]`, the others (unknown ones too) kept.
+    fn save_radio_key(&self, key: &str, value: toml::Value) {
+        let mut t = self.radio_table();
+        t.insert(key.into(), value);
+        self.save_logged("radio", t.into());
+    }
+
     /// The `todo.*` lists shown on the screen (Home Assistant page → Lists and calendars);
     /// empty = all of them.
     pub fn lists(&self) -> Vec<String> {
@@ -948,6 +1014,69 @@ mod tests {
         assert_eq!(WakeSensitivity::from_step(-5), Less);
         assert_eq!(WakeSensitivity::from_step(7), More);
         assert_eq!(WakeSensitivity::from_key("loud"), None);
+    }
+
+    #[test]
+    fn radio_favourites_read_tolerantly() {
+        use crate::radio::Station;
+        let dir = std::env::temp_dir().join(format!("home-companion-radio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert!(s.radio_favourites().is_empty() && s.radio_last().is_none());
+        // An older or hand-edited file: unknown keys, a broken entry, a repeat, a bad address.
+        std::fs::write(
+            &s.path,
+            r#"volume = 40
+[radio]
+future = "kept"
+[[radio.stations]]
+uuid = "0a1b2c3d-0000-4000-8000-000000000001"
+name = "Example One"
+url = "https://radio.example/one"
+codec = "MP3"
+bitrate = 128
+tags = ["jazz"]
+country = "IT"
+colour = "blue"
+[[radio.stations]]
+name = "No address"
+[[radio.stations]]
+name = "Bad"
+url = "file:///etc/passwd"
+[[radio.stations]]
+uuid = "0A1B2C3D-0000-4000-8000-000000000001"
+name = "Repeat"
+url = "https://radio.example/again"
+[[radio.stations]]
+name = "By hand"
+url = "http://radio.example:8000/live"
+bitrate = "fast"
+"#,
+        )
+        .unwrap();
+        let l = s.radio_favourites();
+        let names: Vec<&str> = l.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Example One"],
+            "a wrongly typed field drops its entry"
+        );
+        let mut l2 = l.clone();
+        l2.push(Station::from_url("http://radio.example:8000/live").unwrap());
+        s.save_radio_favourites(&l2);
+        assert_eq!(s.radio_favourites(), l2);
+        s.save_radio_last(&l2[1]);
+        assert_eq!(s.radio_last().as_ref(), Some(&l2[1]));
+        let text = std::fs::read_to_string(&s.path).unwrap();
+        assert!(text.contains("future = \"kept\""), "{text}");
+        assert!(text.contains("volume = 40"));
+        let many: Vec<Station> = (0..30)
+            .map(|n| Station::from_url(&format!("http://radio.example/{n}")).unwrap())
+            .collect();
+        s.save_radio_favourites(&many);
+        assert_eq!(s.radio_favourites().len(), crate::radio::MAX_FAVOURITES);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub struct Config {
     pub reflexes: ReflexesCfg,
     /// AirPlay receiver (crates/home-companion/src/airplay.rs).
     pub airplay: crate::airplay::AirplayCfg,
+    /// Internet radio (crates/home-companion/src/radio/).
+    pub radio: crate::radio::RadioCfg,
     /// Prices for the rough cost of the cloud services shown in Settings (usage.rs).
     pub usage: crate::usage::Prices,
     /// Updates from the releases of a GitHub repository (update.rs); the root update service
@@ -312,6 +314,7 @@ impl Default for Config {
             web: Default::default(),
             reflexes: ReflexesCfg::default(),
             airplay: Default::default(),
+            radio: Default::default(),
             usage: Default::default(),
             update: Default::default(),
             panel: Default::default(),

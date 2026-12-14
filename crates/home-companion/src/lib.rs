@@ -20,6 +20,7 @@ pub mod history;
 pub mod logger;
 pub mod panel;
 pub mod poses;
+pub mod radio;
 pub mod reflex;
 pub mod repeat;
 pub mod settings;
