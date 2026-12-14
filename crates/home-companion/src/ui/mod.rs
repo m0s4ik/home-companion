@@ -324,6 +324,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_stations(&self, p: &radio_view::StationsPage);
     /// A short line over the Stations page ("" none).
     fn set_radio_notice(&self, line: &str);
+    /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
+    fn set_more_at_end(&self, end: bool);
     /// The radio's controls, anywhere: (action, key or index), see companion.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     fn set_settings_values(&self, v: &SettingsView);
@@ -1387,6 +1389,9 @@ macro_rules! impl_screen {
             }
             fn set_radio_notice(&self, line: &str) {
                 $m::CompanionWindow::set_radio_notice(self, line.into());
+            }
+            fn set_more_at_end(&self, end: bool) {
+                $m::CompanionWindow::set_more_at_end(self, end);
             }
             fn on_radio_action(&self, f: impl Fn(String, String) + 'static) {
                 $m::CompanionWindow::on_radio_action(self, move |a, k| f(a.into(), k.into()))

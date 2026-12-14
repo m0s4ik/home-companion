@@ -979,6 +979,8 @@ export component CompanionWindow inherits Window {
     // Where the Radio and the Stations pages go back to.
     in-out property <string> radio-back: "home";
     in-out property <string> stations-back: "radio";
+    // More opens scrolled to its end (the demo's more-nine only).
+    in property <bool> more-at-end;
     in property <[string]> stations-chips;
     in property <int> stations-chosen: 0;
     // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
@@ -2391,11 +2393,11 @@ export component CompanionWindow inherits Window {
                 root.page = "home";
             }
         }
-        // Two columns; five or six tiles: three rows of compact ones. Seven or eight: four rows
-        // of dense ones. Eight at most: what plays gives its tile up when everything else is
-        // there (it has its card on the home, the radio its widget too).
+        // Two columns; five or six tiles: three rows of compact ones. Seven or more: rows of
+        // dense ones, four on the page; past eight (what plays with everything else there)
+        // they scroll, Settings still last, with the fade at the bottom as Widgets.
         property <int> n-fixed: 5 + (root.brain-present ? 2 : 0) + (root.shopping-on ? 1 : 0);
-        property <bool> music-tile: root.music-playing && self.n-fixed < 8;
+        property <bool> music-tile: root.music-playing;
         property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
         property <bool> compact: self.n-tiles > 4;
         property <bool> dense: self.n-tiles > 6;
@@ -2415,129 +2417,145 @@ export component CompanionWindow inherits Window {
         property <int> i-ha: self.i-chat + 1;
         property <int> i-widgets: self.i-ha + 1;
         property <int> i-settings: self.n-tiles - 1 + mod(self.n-tiles, 2);
-        Tile {
-            x: Grid.col-x + mod(parent.i-chat, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-chat / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.forum-48;
-            label: root.t.conversations;
-            status: root.tile-chat;
-            clicked => {
-                root.page = "chat";
+        altro-flick := Flickable {
+            x: Grid.col-x;
+            y: Grid.page-y;
+            width: Grid.col-width;
+            height: Grid.band-y - 8px - Grid.page-y;
+            content-height: max(self.height, 16px + (floor(altro-page.i-settings / 2) + 1) * altro-page.row-step + 4px);
+            // The demo's picture of the end (more-nine); a flick takes over.
+            viewport-y: root.more-at-end ? self.height - self.content-height : 0px;
+            Tile {
+                x: mod(altro-page.i-chat, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-chat / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.forum-48;
+                label: root.t.conversations;
+                status: root.tile-chat;
+                clicked => {
+                    root.page = "chat";
+                }
+            }
+            Tile {
+                x: mod(altro-page.i-timers, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-timers / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.timer-48;
+                label: root.t.timers-alarms;
+                status: root.tile-timers;
+                clicked => {
+                    root.page = "timers";
+                }
+            }
+            if altro-page.music-tile: Tile {
+                x: mod(altro-page.i-music, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-music / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.music-note-48;
+                label: root.t.music;
+                status: root.music-title;
+                clicked => {
+                    root.radio-back = "altro";
+                    root.page = root.radio-on ? "radio" : "music";
+                }
+            }
+            Tile {
+                x: mod(altro-page.i-settings, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-settings / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.cog-48;
+                label: root.t.settings;
+                status: root.tile-settings;
+                clicked => {
+                    root.page = "settings";
+                }
+            }
+            // The home's widgets: how many are on, and the radio while it is on.
+            Tile {
+                x: mod(altro-page.i-widgets, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-widgets / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.widgets-48;
+                label: root.t.widgets;
+                status: root.tile-widgets;
+                clicked => {
+                    root.page = "widgets";
+                }
+            }
+            // Home Assistant: the setup's checks (linked), else the QR code.
+            Tile {
+                x: mod(altro-page.i-ha, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-ha / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.view-dashboard-48;
+                label: "Home Assistant";
+                status: root.ha-status;
+                clicked => {
+                    root.page-back = "altro";
+                    root.page = root.ha-linked ? "ha" : "setup";
+                }
+            }
+            if root.brain-present: Tile {
+                x: mod(altro-page.i-memories, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-memories / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.brain-48;
+                label: root.t.memories;
+                status: root.tile-memories;
+                clicked => {
+                    root.page-back = "altro";
+                    root.page = "memories";
+                }
+            }
+            if root.brain-present: Tile {
+                x: mod(altro-page.i-reminders, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-reminders / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.calendar-clock-48;
+                label: root.t.reminders;
+                status: root.tile-reminders;
+                clicked => {
+                    root.page-back = "altro";
+                    root.page = "reminders";
+                }
+            }
+            if root.shopping-on: Tile {
+                x: mod(altro-page.i-shopping, 2) * (altro-page.tile-w + 24px);
+                y: 16px + floor(altro-page.i-shopping / 2) * altro-page.row-step;
+                width: altro-page.tile-w;
+                compact: altro-page.compact;
+                dense: altro-page.dense;
+                icon: Icons.cart-48;
+                label: root.t.shopping;
+                status: root.tile-shopping;
+                clicked => {
+                    root.page-back = "altro";
+                    root.page = "shopping";
+                }
             }
         }
-        Tile {
-            x: Grid.col-x + mod(parent.i-timers, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-timers / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.timer-48;
-            label: root.t.timers-alarms;
-            status: root.tile-timers;
-            clicked => {
-                root.page = "timers";
-            }
-        }
-        if altro-page.music-tile: Tile {
-            x: Grid.col-x + mod(parent.i-music, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-music / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.music-note-48;
-            label: root.t.music;
-            status: root.music-title;
-            clicked => {
-                root.radio-back = "altro";
-                root.page = root.radio-on ? "radio" : "music";
-            }
-        }
-        Tile {
-            x: Grid.col-x + mod(parent.i-settings, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-settings / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.cog-48;
-            label: root.t.settings;
-            status: root.tile-settings;
-            clicked => {
-                root.page = "settings";
-            }
-        }
-        // The home's widgets: how many are on, and the radio while it is on.
-        Tile {
-            x: Grid.col-x + mod(parent.i-widgets, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-widgets / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.widgets-48;
-            label: root.t.widgets;
-            status: root.tile-widgets;
-            clicked => {
-                root.page = "widgets";
-            }
-        }
-        // Home Assistant: the setup's checks (linked), else the QR code.
-        Tile {
-            x: Grid.col-x + mod(parent.i-ha, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-ha / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.view-dashboard-48;
-            label: "Home Assistant";
-            status: root.ha-status;
-            clicked => {
-                root.page-back = "altro";
-                root.page = root.ha-linked ? "ha" : "setup";
-            }
-        }
-        if root.brain-present: Tile {
-            x: Grid.col-x + mod(parent.i-memories, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-memories / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.brain-48;
-            label: root.t.memories;
-            status: root.tile-memories;
-            clicked => {
-                root.page-back = "altro";
-                root.page = "memories";
-            }
-        }
-        if root.brain-present: Tile {
-            x: Grid.col-x + mod(parent.i-reminders, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-reminders / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.calendar-clock-48;
-            label: root.t.reminders;
-            status: root.tile-reminders;
-            clicked => {
-                root.page-back = "altro";
-                root.page = "reminders";
-            }
-        }
-        if root.shopping-on: Tile {
-            x: Grid.col-x + mod(parent.i-shopping, 2) * (parent.tile-w + 24px);
-            y: 128px + floor(parent.i-shopping / 2) * parent.row-step;
-            width: parent.tile-w;
-            compact: parent.compact;
-            dense: parent.dense;
-            icon: Icons.cart-48;
-            label: root.t.shopping;
-            status: root.tile-shopping;
-            clicked => {
-                root.page-back = "altro";
-                root.page = "shopping";
-            }
+        ScrollFade {
+            x: Grid.col-x;
+            y: altro-flick.y + altro-flick.height - self.height;
+            width: Grid.col-width;
+            more: altro-flick.content-height > altro-flick.height + 1px
+                && altro-flick.content-y > altro-flick.height - altro-flick.content-height + 1px;
         }
         BareButton {
             x: root.slot-left;

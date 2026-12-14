@@ -632,10 +632,12 @@ pub struct Demo {
     /// `--state widget-radio*`, `radio`, `stations`, `more-widgets`: the sample favourites (2),
     /// the first of them on air (1).
     pub radio: u8,
+    /// `--state more-nine`: More scrolled to its end.
+    pub more_end: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 129] = [
+pub const DEMO_STATES: [&str; 130] = [
     "home",
     "cards",
     "cards-setup",
@@ -741,6 +743,7 @@ pub const DEMO_STATES: [&str; 129] = [
     "radio",
     "stations",
     "more-widgets",
+    "more-nine",
     "settings-anim-in",
     "settings-anim-hold",
     "settings-anim-out",
@@ -1074,6 +1077,12 @@ impl Demo {
             },
             "more-widgets" => Demo {
                 radio: 1,
+                ..page("altro")
+            },
+            // Nine tiles (what plays with everything else): More scrolls, Settings last.
+            "more-nine" => Demo {
+                radio: 1,
+                more_end: true,
                 ..page("altro")
             },
             // The settings animation, a frame of each part: the toolbox out, the spanner held,
@@ -4580,6 +4589,7 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        self.screen.set_more_at_end(d.more_end);
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {
