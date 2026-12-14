@@ -152,6 +152,7 @@ mod tests {
                 .collect(),
             on: on.len(),
             timer: timer.map(Duration::from_secs),
+            timer_minutes: timer.map(|t| t.div_ceil(60) as u32),
         }
     }
 

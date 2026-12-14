@@ -19,7 +19,8 @@
 //! forwarded to the screen as `UiCommand::Sounds(event)`:
 //!
 //! - `Event::Status(Status)`: every sound in the user's order (`key`, `on`, `level` 0-100), how
-//!   many are `on`, and `timer`, the sleep timer's time left (None: no timer). Sent once at the
+//!   many are `on`, `timer`, the sleep timer's time left (None: no timer), and `timer_minutes`,
+//!   the minutes it was set to. Sent once at the
 //!   start, after every command (even one that changed nothing, so a screen that drew a change
 //!   ahead is put right), when a sound could not play, when the timer turns everything off, and
 //!   while the timer counts each time its whole minutes left (rounded up) change: never more
@@ -161,6 +162,9 @@ pub struct Status {
     pub on: usize,
     /// The sleep timer's time left, in whole seconds rounded up.
     pub timer: Option<Duration>,
+    /// The minutes the running sleep timer was set to (the screen lights that choice), by
+    /// whoever set it: the screen, the voice or the brain. None with no timer.
+    pub timer_minutes: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -25,6 +25,8 @@ pub struct Board {
     /// On, in the order they were turned on.
     on: Vec<&'static str>,
     deadline: Option<Instant>,
+    /// The minutes the timer was set to.
+    asked: Option<u32>,
     /// The timer's minutes last told (the status is sent when they change).
     told: Option<u64>,
 }
@@ -66,6 +68,7 @@ impl Board {
             levels,
             on: Vec::new(),
             deadline: None,
+            asked: None,
             told: None,
         }
     }
@@ -129,6 +132,7 @@ impl Board {
             }
             Command::Timer(None) => {
                 self.deadline = None;
+                self.asked = None;
                 self.told = None;
                 none
             }
@@ -138,6 +142,7 @@ impl Board {
                 }
                 let m = (*m).clamp(1, MAX_TIMER_MINUTES);
                 self.deadline = Some(now + Duration::from_secs(m as u64 * 60));
+                self.asked = Some(m);
                 self.told = Some(m as u64);
                 none
             }
@@ -175,6 +180,7 @@ impl Board {
         self.on.retain(|o| *o != k);
         if self.on.is_empty() {
             self.deadline = None;
+            self.asked = None;
             self.told = None;
         }
     }
@@ -182,6 +188,7 @@ impl Board {
     pub fn all_off(&mut self) {
         self.on.clear();
         self.deadline = None;
+        self.asked = None;
         self.told = None;
     }
 
@@ -251,6 +258,7 @@ impl Board {
             timer: self
                 .left(now)
                 .map(|d| Duration::from_secs(d.as_secs_f64().ceil() as u64)),
+            timer_minutes: self.deadline.and(self.asked),
         }
     }
 }
@@ -371,6 +379,7 @@ mod tests {
         b.apply(&on("rain"), t0).unwrap();
         b.apply(&Command::Timer(Some(30)), t0).unwrap();
         assert_eq!(b.status(t0).timer, Some(s(30 * 60)));
+        assert_eq!(b.status(t0).timer_minutes, Some(30));
         assert!(!b.minute_tick(t0), "30 minutes already told");
         assert!(!b.minute_tick(t0 + s(59)));
         assert!(b.minute_tick(t0 + s(61)), "29 minutes left");
@@ -389,7 +398,9 @@ mod tests {
         b.apply(&Command::Timer(Some(90)), t0).unwrap();
         b.apply(&Command::Timer(Some(60)), t0).unwrap();
         assert_eq!(b.status(t0).timer, Some(s(3600)));
+        assert_eq!(b.status(t0).timer_minutes, Some(60), "the last one set");
         b.apply(&Command::Timer(None), t0).unwrap();
+        assert_eq!(b.status(t0).timer_minutes, None);
         assert!(!b.expire(t0 + s(7200)) && b.any_on());
         b.apply(&Command::Timer(Some(0)), t0).unwrap();
         assert_eq!(b.status(t0).timer, Some(s(60)), "at least a minute");

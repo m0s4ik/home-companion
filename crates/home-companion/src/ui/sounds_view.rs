@@ -135,8 +135,9 @@ pub struct SoundsPage {
     pub timer: u32,
 }
 
-/// The Sounds page from the status and the timer chosen last (`chosen`: lit while a timer runs).
-pub fn page(s: &Status, chosen: u32, t: &dyn Fn(&str) -> String) -> SoundsPage {
+/// The Sounds page from the status (the timer's choice lit is the running timer's minutes, by
+/// whoever set it).
+pub fn page(s: &Status, t: &dyn Fn(&str) -> String) -> SoundsPage {
     let bar = if s.on == 0 {
         t("sounds_page_tap")
     } else {
@@ -164,13 +165,18 @@ pub fn page(s: &Status, chosen: u32, t: &dyn Fn(&str) -> String) -> SoundsPage {
             .collect(),
         on: s.on,
         bar,
-        timer: if s.timer.is_some() { chosen } else { 0 },
+        timer: lit(s),
     }
 }
 
 /// More's Sounds tile: "2 on · off in 42 min", or "Off".
 pub fn tile_line(s: &Status, t: &dyn Fn(&str) -> String) -> String {
     summary(s, &t("sounds_none"), t)
+}
+
+/// The sleep timer's choice lit: the running timer's minutes (0: none).
+pub fn lit(s: &Status) -> u32 {
+    s.timer.and(s.timer_minutes).unwrap_or(0)
 }
 
 /// What a tap on a timer choice asks: the one lit cancels it, another starts it.
@@ -222,6 +228,7 @@ mod tests {
                 .collect(),
             on: on.len(),
             timer: timer.map(Duration::from_secs),
+            timer_minutes: timer.map(|t| t.div_ceil(60) as u32),
         }
     }
 
@@ -257,15 +264,23 @@ mod tests {
 
     #[test]
     fn the_page_and_its_timer() {
-        let p = page(&status(&["fireplace"], Some(60 * 60)), 60, &t);
+        let p = page(&status(&["fireplace"], Some(60 * 60)), &t);
         assert_eq!(p.tiles.len(), 8);
         assert!(p.tiles[1].on && p.tiles[1].name == "Fireplace");
         assert_eq!(p.bar, "Fireplace · 60 min");
         assert_eq!(p.timer, 60);
+        // The choice lit is the running timer's, whoever set it and however much is left: an
+        // hour set by voice 19 minutes ago, then half an hour asked by voice.
+        let mut s = status(&["fireplace"], Some(41 * 60));
+        s.timer_minutes = Some(60);
+        assert_eq!(page(&s, &t).timer, 60);
+        assert_eq!(lit(&s), 60);
+        s.timer_minutes = Some(30);
+        assert_eq!(page(&s, &t).timer, 30);
         // The timer ended: nothing lit.
-        assert_eq!(page(&status(&["rain"], None), 60, &t).timer, 0);
+        assert_eq!(page(&status(&["rain"], None), &t).timer, 0);
         assert_eq!(
-            page(&status(&[], None), 0, &t).bar,
+            page(&status(&[], None), &t).bar,
             "Tap a sound to turn it on"
         );
         use crate::sounds::Command;

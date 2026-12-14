@@ -268,6 +268,7 @@ mod tests {
                 .collect(),
             on: 0,
             timer: None,
+            timer_minutes: None,
         }
     }
 

@@ -2683,6 +2683,7 @@ mod tests {
                 .collect(),
             on: on.len(),
             timer: (!on.is_empty()).then(|| Duration::from_secs(30 * 60)),
+            timer_minutes: (!on.is_empty()).then_some(30),
         };
         let page = |st: &Status| {
             let src = crate::ui::sounds_view::source(st, &t).unwrap();

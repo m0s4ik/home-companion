@@ -4634,7 +4634,6 @@ impl<S: Screen> Ui<S> {
         self.show_demo_radio(&d, &l);
         if d.sounds {
             self.sounds.borrow_mut().status = samples::sounds_status(true);
-            self.sounds.borrow_mut().chosen = 60;
             self.refresh_sounds();
         }
         self.screen.set_more_at_end(d.more_end);
@@ -10633,12 +10632,24 @@ mod tests {
             }]
         );
         // The sleep timer: 60 min, then 60 again (lit) cancels it; All off.
+        let mut st = samples::sounds_status(true);
+        st.timer = None;
+        st.timer_minutes = None;
+        ui.on_sounds_event(Event::Status(st));
+        assert_eq!(w.get_sounds_timer(), 0);
         tap(940.0, 708.0);
         assert_eq!(sent(), [Command::Timer(Some(60))]);
         ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
         assert_eq!(w.get_sounds_timer(), 60);
         tap(940.0, 708.0);
         assert_eq!(sent(), [Command::Timer(None)]);
+        // A timer set by voice (half an hour) lights its own choice; 60 then starts 60.
+        let mut st = samples::sounds_status(true);
+        st.timer_minutes = Some(30);
+        ui.on_sounds_event(Event::Status(st));
+        assert_eq!(w.get_sounds_timer(), 30);
+        tap(940.0, 708.0);
+        assert_eq!(sent(), [Command::Timer(Some(60))]);
         tap(1148.0, 708.0);
         assert_eq!(sent(), [Command::AllOff]);
         // A level that comes back moves the bar without making the tiles again.

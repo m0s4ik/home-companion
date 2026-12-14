@@ -27,8 +27,6 @@ const NOTICE_FOR: Duration = Duration::from_secs(4);
 #[derive(Default)]
 pub(in crate::ui::screen) struct SoundsUi {
     pub status: Status,
-    /// The sleep timer chosen last (minutes; lit while a timer runs).
-    pub chosen: u32,
     pub notice_timer: Timer,
 }
 
@@ -86,19 +84,7 @@ impl<S: Screen> Ui<S> {
             "toggle" => Some(Command::Toggle(arg.to_string())),
             "all-off" => Some(Command::AllOff),
             "timer" => arg.parse::<u32>().ok().map(|m| {
-                let mut s = self.sounds.borrow_mut();
-                let lit = if s.status.timer.is_some() {
-                    s.chosen
-                } else {
-                    0
-                };
-                let c = sounds_view::timer_command(m, lit);
-                s.chosen = if matches!(c, Command::Timer(Some(_))) {
-                    m
-                } else {
-                    0
-                };
-                c
+                sounds_view::timer_command(m, sounds_view::lit(&self.sounds.borrow().status))
             }),
             _ => None,
         };
@@ -131,7 +117,7 @@ impl<S: Screen> Ui<S> {
         let l = self.locale.borrow();
         let t = |k: &str| l.text(k).to_string();
         let s = self.sounds.borrow();
-        let page = sounds_view::page(&s.status, s.chosen, &t);
+        let page = sounds_view::page(&s.status, &t);
         self.screen.set_sounds(&page);
         let shown = self.opts.sounds && !s.status.sounds.is_empty();
         self.screen

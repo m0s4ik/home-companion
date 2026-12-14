@@ -5111,6 +5111,7 @@ mod tests {
                     .collect(),
                 on: on.len(),
                 timer: None,
+                timer_minutes: None,
             }
         };
         let on = |s: &str| Reflex::SoundOn { sound: s.into() };

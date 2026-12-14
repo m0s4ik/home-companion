@@ -260,6 +260,7 @@ pub fn sounds_status(on: bool) -> crate::sounds::Status {
         on: sounds.iter().filter(|x| x.on).count(),
         sounds,
         timer: on.then(|| std::time::Duration::from_secs(41 * 60 + 30)),
+        timer_minutes: on.then_some(60),
     }
 }
 
