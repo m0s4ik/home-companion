@@ -156,7 +156,9 @@ its ring and the gold fill) and No stays a target that wins.
   its own page (Reminders, Weather, Shopping, the trends, the city, Notes); To check, Now playing and At home
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
-  **Radio** (`Kind::Radio`, `ui/radio_view.rs`; in the turn with a favourite, or while a station is on): the
+  **Radio** (`Kind::Radio`, `ui/radio_view.rs`; always in the turn when on: with no favourite and nothing on it
+  invites, the radio's tile, "Choose a station" and "From here or from the browser" in `text-3`, a chevron, full
+  or on one line, and a tap opens the Stations page, back to the home): the
   turn **holds on it while it plays or connects** (`Band::pin`; a swipe still turns away, and after the minute's
   hold it comes back), and what plays is drawn as it changes (the one page that is not a photograph). Its controls
   take their taps in the widget (a drag across still turns it); a tap elsewhere opens the Radio page. **Full, on
@@ -169,9 +171,10 @@ its ring and the gold fill) and No stays a target that wins.
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
   with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
-  browser"); Radio's line names the favourites ("Jazz Lane and 5 more") and a tap on its row (not the switch, a
+  browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
   chevron left of it) opens the Stations page; back goes to More. The
-  order, the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
+  order (a page new to settings.toml and on by default, as the radio after 0.4.0, comes right after the last page
+  on, not at the end), the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
   here); saved as `[widgets]` in settings.toml (`order`, `on`, `seen`, `quotes`, `cities`, `currency`, `sensors`,
   `player`, `people`, `check_openings`, `check_batteries`; a second page's list under its key, `[[widgets.quotes-2]]`,
   `sensors-2 = [...]`, its name in `names`).

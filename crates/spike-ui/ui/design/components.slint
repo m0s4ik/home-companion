@@ -2397,6 +2397,10 @@ export component WidgetPanel inherits Rectangle {
     property <bool> custom: root.kind == "custom";
     property <bool> radio: root.kind == "radio";
     property <bool> sounding: root.live.note == "playing" || root.live.note == "connecting";
+    // No favourite yet, nothing on: one row that invites (note "invite", widgets::RADIO_INVITE);
+    // no controls, a tap anywhere opens the Stations page.
+    property <bool> invite: root.radio && !root.live-shown && root.rows.length == 1
+        && root.rows[0].note == "invite";
     property <bool> big: root.hero.shown && !root.line;
     property <bool> line: root.slots <= 1;
     property <bool> dots: root.count > 1 && !root.line;
@@ -2976,8 +2980,48 @@ export component WidgetPanel inherits Rectangle {
                     }
                 }
             }
+            // No favourite yet: the radio's tile, the invitation and where to choose, a chevron
+            // (the shape of the station on air, still).
+            if !root.line && root.invite: Rectangle {
+                StationTile {
+                    x: 24px;
+                    y: 72px;
+                    size: 104px;
+                    initials: "";
+                }
+                Text {
+                    x: 148px;
+                    y: 84px;
+                    width: parent.width - 148px - 72px;
+                    height: 42px;
+                    text: root.rows[0].text;
+                    font-size: 34px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 148px;
+                    y: 128px;
+                    width: parent.width - 148px - 72px;
+                    height: 32px;
+                    text: root.rows[0].right;
+                    font-size: 24px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    x: parent.width - 24px - 28px;
+                    y: 72px + (104px - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+            }
             // Silent: the favourites as rows; a tap on one plays it.
-            if !root.line && !root.live-shown: Rectangle {
+            if !root.line && !root.live-shown && !root.invite: Rectangle {
                 for r[i] in root.rows: row-key := WidgetKey {
                     x: 0;
                     y: 60px + i * 52px;
@@ -3021,8 +3065,47 @@ export component WidgetPanel inherits Rectangle {
                     }
                 }
             }
+            // One line, no favourite yet: the radio's tile, the invitation, a chevron.
+            if root.line && root.invite: Rectangle {
+                StationTile {
+                    x: 24px;
+                    y: 16px;
+                    size: 56px;
+                }
+                Text {
+                    x: 100px;
+                    y: 12px;
+                    width: parent.width - 100px - 68px;
+                    height: 36px;
+                    text: root.rows[0].text;
+                    font-size: 28px;
+                    font-weight: 500;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 100px;
+                    y: 48px;
+                    width: parent.width - 100px - 68px;
+                    height: 26px;
+                    text: root.rows[0].right;
+                    font-size: 20px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    x: parent.width - 24px - 28px;
+                    y: (88px - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+            }
             // One line: the station on (pause, next), else the first favourite (play).
-            if root.line && root.rows.length > 0: Rectangle {
+            if root.line && root.rows.length > 0 && !root.invite: Rectangle {
                 property <length> words-end: root.live-shown ? 656px - 16px : root.width - 24px - 64px - 16px;
                 StationTile {
                     x: 24px;

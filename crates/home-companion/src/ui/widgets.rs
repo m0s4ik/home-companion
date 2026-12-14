@@ -69,8 +69,8 @@ pub enum Kind {
     /// own place in the turn and its own switch; one with no tiles has nothing to show.
     Custom,
     /// The internet radio (crate::radio): the favourites, and what plays with its controls.
-    /// Present with a favourite or a station on; while one plays (or connects) the turn holds
-    /// on it ([`Band::pin`]).
+    /// With no favourite and nothing on, one line that invites to choose a station; while one
+    /// plays (or connects) the turn holds on it ([`Band::pin`]).
     Radio,
 }
 
@@ -446,6 +446,10 @@ pub struct Words<'a> {
     pub away: &'a str,
     /// The radio's page title.
     pub radio: &'a str,
+    /// The radio's page with no favourite yet: "Choose a station", "From here or from the
+    /// browser".
+    pub radio_invite: &'a str,
+    pub radio_invite_text: &'a str,
     /// The decimal separator and the thousands' one ("." and "," in English).
     pub decimal: char,
     pub group: char,
@@ -669,11 +673,40 @@ fn kind_page(
     }
 }
 
+/// The `note` of the one row of the radio's page that invites to choose a station (no
+/// favourite yet, nothing on): a tap on the page opens the Stations page.
+pub const RADIO_INVITE: &str = "invite";
+
+/// The page is the radio's invitation ([`RADIO_INVITE`]).
+pub fn invites(v: &WidgetView) -> bool {
+    v.kind == Kind::Radio && v.live.is_none() && v.rows.len() == 1 && v.rows[0].note == RADIO_INVITE
+}
+
 /// The radio: while a station is on, the station with its controls (`live`) and the first
 /// favourites as chips (`rows`, the one on air with `trend` 1); off, the favourites as rows
-/// in windows. One line: the station on, else the first favourite.
+/// in windows. One line: the station on, else the first favourite. With neither, one row that
+/// invites to choose a station ([`RADIO_INVITE`]), the same full and on one line.
 fn radio_page(r: &super::radio_view::RadioSource, w: &Words) -> Option<WidgetView> {
-    let line = r.live.clone().or_else(|| r.favourites.first().cloned())?;
+    let Some(line) = r.live.clone().or_else(|| r.favourites.first().cloned()) else {
+        let invite = WidgetRow {
+            text: w.radio_invite.to_string(),
+            right: w.radio_invite_text.to_string(),
+            note: RADIO_INVITE.to_string(),
+            ..Default::default()
+        };
+        return Some(WidgetView {
+            kind: Kind::Radio,
+            n: 1,
+            title: w.radio.to_string(),
+            aside: String::new(),
+            rows: vec![invite.clone()],
+            columns: false,
+            line: Some(invite),
+            window: String::new(),
+            hero: None,
+            live: None,
+        });
+    };
     let on = r.live.is_some();
     Some(WidgetView {
         kind: Kind::Radio,
@@ -749,7 +782,8 @@ pub fn panel_pages(
         .iter()
         .map(|&p| {
             let kind = p.kind;
-            let real_page = page(real, p, w, now, local);
+            // The radio's invitation is the screen's: the panel says it in its own words.
+            let real_page = page(real, p, w, now, local).filter(|v| !invites(v));
             if let Some(picks) = real.picks(p).filter(|x| !x.items.is_empty()) {
                 return (p, Some(waiting(p, real_page, picks, w)), false);
             }
@@ -1780,6 +1814,8 @@ mod tests {
             at_home: "home",
             away: "away",
             radio: "Radio",
+            radio_invite: "Choose a station",
+            radio_invite_text: "From here or from the browser",
             decimal: '.',
             group: ',',
         }
@@ -2604,8 +2640,40 @@ mod tests {
             };
             pages(&s, &[Kind::Radio], &words(), NOW, &local)
         };
-        // Nothing to play: no page.
-        assert!(page(&radio_source(false, 0)).is_empty());
+        // No favourite yet: one calm line that invites (a tap opens the Stations page).
+        let empty = page(&radio_source(false, 0));
+        assert_eq!(empty.len(), 1);
+        let invite = &empty[0];
+        assert!(invite.live.is_none() && invite.kind.tappable());
+        assert_eq!(invite.title, "Radio");
+        assert_eq!(invite.rows.len(), 1);
+        assert_eq!(invite.rows[0].text, "Choose a station");
+        assert_eq!(invite.rows[0].right, "From here or from the browser");
+        assert_eq!(invite.rows[0].note, RADIO_INVITE);
+        assert!(invite.rows[0].key.is_empty());
+        assert!(invites(invite));
+        for slots in [1, 3] {
+            let f = fit(invite, slots, 0).unwrap();
+            assert_eq!(f.rows[0].note, RADIO_INVITE);
+            assert!(f.aside.is_empty());
+        }
+        // The browser panel draws its own empty radio (its words: search here).
+        let r = radio_source(false, 0);
+        let real = Sources {
+            radio: Some(&r),
+            ..Default::default()
+        };
+        let panel = panel_pages(
+            &real,
+            &Sources::default(),
+            &Chosen::default(),
+            &[Kind::Radio.into()],
+            &words(),
+            NOW,
+            NOW,
+            &local,
+        );
+        assert_eq!(panel, [(Kind::Radio.into(), None, false)]);
         // Silent: the favourites in windows of four, a tap on a row plays it.
         let off = page(&radio_source(false, 6)).remove(0);
         assert!(off.live.is_none() && off.kind.tappable());

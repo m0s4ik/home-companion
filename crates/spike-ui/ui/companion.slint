@@ -2003,6 +2003,11 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "notes") {
                     root.page-back = "home";
                     root.page = "notes";
+                } else if (root.widget-kind == "radio" && !root.widget-live-shown
+                    && root.widget-rows.length == 1 && root.widget-rows[0].note == "invite") {
+                    // No favourite yet: where to choose one.
+                    root.stations-back = "home";
+                    root.page = "stations";
                 } else if (root.widget-kind == "radio") {
                     root.radio-back = "home";
                     root.page = "radio";

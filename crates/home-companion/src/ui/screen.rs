@@ -630,14 +630,14 @@ pub struct Demo {
     /// `--state settings-conversation`: Settings with conversation mode on.
     pub conversation_mode: bool,
     /// `--state widget-radio*`, `radio`, `stations`, `more-widgets`: the sample favourites (2),
-    /// the first of them on air (1).
+    /// the first of them on air (1); none (0, `widget-radio-empty*`).
     pub radio: u8,
     /// `--state more-nine`: More scrolled to its end.
     pub more_end: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 130] = [
+pub const DEMO_STATES: [&str; 132] = [
     "home",
     "cards",
     "cards-setup",
@@ -740,6 +740,8 @@ pub const DEMO_STATES: [&str; 130] = [
     "widget-radio",
     "widget-radio-idle",
     "widget-radio-line",
+    "widget-radio-empty",
+    "widget-radio-empty-line",
     "radio",
     "stations",
     "more-widgets",
@@ -1069,6 +1071,12 @@ impl Demo {
                 widget: Some(WidgetKind::Radio),
                 radio: if s == "widget-radio-idle" { 2 } else { 1 },
                 widget_cards: if s == "widget-radio-line" { 2 } else { 0 },
+                ..home.clone()
+            },
+            // No favourite yet: the widget's invitation, full and on one line.
+            "widget-radio-empty" | "widget-radio-empty-line" => Demo {
+                widget: Some(WidgetKind::Radio),
+                widget_cards: if s == "widget-radio-empty-line" { 2 } else { 0 },
                 ..home.clone()
             },
             "radio" | "stations" => Demo {
@@ -2238,6 +2246,8 @@ fn widget_words(l: &Locale) -> widgets::Words<'_> {
         at_home: l.text("widget_at_home"),
         away: l.text("widget_away"),
         radio: l.text("widget_radio"),
+        radio_invite: l.text("widget_radio_invite"),
+        radio_invite_text: l.text("widget_radio_invite_text"),
         decimal: ch("number_decimal", '.'),
         group: ch("number_group", ','),
     }
@@ -4665,6 +4675,9 @@ impl<S: Screen> Ui<S> {
                 shown.truncate(n);
             }
             self.screen.set_cards(&shown);
+            // The widget in the slots these cards leave (refresh_home is skipped for them).
+            *self.card_kinds.borrow_mut() = shown.iter().map(|c| c.kind).collect();
+            self.refresh_widget();
         }
         if d.notice {
             {
@@ -10434,6 +10447,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// No favourite yet: the widget's Radio page invites, and a tap on it opens the Stations
+    /// page; back goes home.
+    #[test]
+    fn the_empty_radio_widget_opens_the_stations() {
+        let (ui, dir, _rx) = headless_ui_rx("radio-invite");
+        let w = &ui.screen;
+        ui.view.set(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Radio.into()];
+        ui.refresh_home();
+        assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Radio));
+        assert_eq!(w.get_widget_title(), "Radio");
+        assert!(!w.get_widget_live_shown());
+        let rows = w.get_widget_rows();
+        assert_eq!(slint::Model::row_count(&rows), 1);
+        assert_eq!(
+            slint::Model::row_data(&rows, 0).unwrap().text,
+            "Choose a station"
+        );
+        w.set_page("home".into());
+        tap_on(w, 800.0, 500.0);
+        assert_eq!(w.get_page(), "stations");
+        ui.on_page("stations");
+        tap_on(w, 440.0, 64.0);
+        assert_eq!(w.get_page(), "home");
+        // Its row in More → Widgets says the same.
+        ui.refresh_widget_settings();
+        let pages = w.get_widget_pages();
+        let radio = (0..slint::Model::row_count(&pages))
+            .map(|i| slint::Model::row_data(&pages, i).unwrap())
+            .find(|p| p.key == "radio")
+            .unwrap();
+        assert_eq!(
+            radio.hint,
+            "Choose a station · From here or from the browser"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `[radio] enabled = false` with favourites saved before: no Radio page in the widget's
     /// turn nor in Widgets, the radio's pages are never shown (M3 of the review).
     #[test]
@@ -10487,8 +10538,12 @@ mod tests {
         assert!(!w.get_widget_shown());
         // (Home Assistant is not linked: its status card is first.)
         assert_eq!(*ui.card_kinds.borrow(), ["status", "upcoming", "shopping"]);
-        // All pages on: those two cards become the widget's pages, in the two slots left.
-        *ui.widget_on.borrow_mut() = WidgetPage::all();
+        // All pages on: those two cards become the widget's pages, in the two slots left
+        // (the radio's invitation left out: a third page).
+        *ui.widget_on.borrow_mut() = WidgetPage::all()
+            .into_iter()
+            .filter(|p| p.kind != WidgetKind::Radio)
+            .collect();
         ui.refresh_home();
         assert_eq!(*ui.card_kinds.borrow(), ["status"]);
         assert!(w.get_widget_shown());
