@@ -125,7 +125,8 @@ impl Mix {
         }
         // A voice on at level 0 stays (silent, not decoded): opening it again for every chunk
         // would read its file twenty times a second.
-        self.voices.retain(|v| v.gain > 0.0 || v.target > 0.0 || v.wanted);
+        self.voices
+            .retain(|v| v.gain > 0.0 || v.target > 0.0 || v.wanted);
     }
 }
 
@@ -274,7 +275,10 @@ pub(crate) mod tests {
         let last = before[before.len() - 1];
         assert!(last < 0.02, "faded by the end: {last}");
         let loudest = after.iter().fold(0.0f32, |a, &s| a.max(s));
-        assert!(loudest <= last, "no swell after the end: {loudest} > {last}");
+        assert!(
+            loudest <= last,
+            "no swell after the end: {loudest} > {last}"
+        );
         let fade = RATE as usize * FADE.as_millis() as usize / 1000;
         assert!(after[fade..].iter().all(|&s| s == 0.0), "silence after it");
         assert!(m.idle() && !b.any_on());

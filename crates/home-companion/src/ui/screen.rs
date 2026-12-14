@@ -10373,9 +10373,15 @@ mod tests {
         };
         let at = w.get_volume();
         tap(1104.0, 540.0);
-        assert_eq!(volume(), [crate::volume::VolumeRequest::Set((at - 5) as u8)]);
+        assert_eq!(
+            volume(),
+            [crate::volume::VolumeRequest::Set((at - 5) as u8)]
+        );
         tap(1176.0, 540.0);
-        assert_eq!(volume(), [crate::volume::VolumeRequest::Set((at + 5) as u8)]);
+        assert_eq!(
+            volume(),
+            [crate::volume::VolumeRequest::Set((at + 5) as u8)]
+        );
         assert_eq!(w.get_page(), "home");
         // Elsewhere: the Radio page.
         tap(700.0, 420.0);

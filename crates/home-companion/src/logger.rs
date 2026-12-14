@@ -348,7 +348,10 @@ mod tests {
         assert_eq!(d, LevelFilter::Debug);
         assert_eq!(t, vec![("symphonia".to_string(), LevelFilter::Warn)]);
         let (_, t) = levels("info", Some("symphonia_format_ogg=debug"));
-        assert_eq!(t, vec![("symphonia_format_ogg".to_string(), LevelFilter::Debug)]);
+        assert_eq!(
+            t,
+            vec![("symphonia_format_ogg".to_string(), LevelFilter::Debug)]
+        );
     }
 
     #[test]
