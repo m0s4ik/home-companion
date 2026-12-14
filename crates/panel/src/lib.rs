@@ -556,6 +556,7 @@ impl<B: Body> Panel<B> {
             (false, "/api/board") => relay(ask("board.get", json!({}))),
             (false, "/api/widgets/samples") => relay(ask("widgets.samples", json!({}))),
             (false, "/api/widgets/showing") => relay(ask("widgets.showing", json!({}))),
+            (false, "/api/radio") => relay(ask("radio.status", json!({}))),
             (false, p) if p.starts_with("/api/search/") => {
                 let id = &p["/api/search/".len()..];
                 if !is_hex(id, 32) {
@@ -656,6 +657,22 @@ impl<B: Body> Panel<B> {
                     "search" => ("board.search", &["q", "kind"]),
                     "icons" => ("board.icons", &["q"]),
                     "undo" => ("board.undo", &[]),
+                    _ => return error(404, "not_found"),
+                };
+                let mut extra = serde_json::Map::new();
+                for k in fields {
+                    extra.insert((*k).to_string(), field(k));
+                }
+                relay(ask(op, Value::Object(extra)))
+            }
+            (true, p) if p.starts_with("/api/radio/") => {
+                // Each op with only its own fields.
+                let (op, fields): (&str, &[&str]) = match &p["/api/radio/".len()..] {
+                    "add" => ("radio.add", &["search", "ref", "url", "name"]),
+                    "remove" => ("radio.remove", &["ref"]),
+                    "move" => ("radio.move", &["ref", "to"]),
+                    "play" => ("radio.play", &["search", "ref", "url", "name"]),
+                    "stop" => ("radio.stop", &[]),
                     _ => return error(404, "not_found"),
                 };
                 let mut extra = serde_json::Map::new();

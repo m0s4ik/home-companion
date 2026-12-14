@@ -475,10 +475,11 @@ fn over_sockets_and_idle() {
 fn pages_are_light() {
     // About 105 KB with the widget's cards and the device's home screen drawn here (panel v6:
     // the device's frame, the turn's strip, the remote screen's states), about 155 with the
-    // board's editor, about 165 with the custom widget drawn in Home's preview; the fonts, the
-    // pictures and the vendored grid (loaded by the board's section only) apart.
+    // board's editor, about 165 with the custom widget drawn in Home's preview, about 177 with
+    // the radio's editor and widget; the fonts, the pictures and the vendored grid (loaded by
+    // the board's section only) apart.
     let total = INDEX.len() + CSS.len() + JS.len();
-    assert!(total < 170 * 1024, "{total} bytes");
+    assert!(total < 185 * 1024, "{total} bytes");
     // No style or script in the page itself, none set from the script as an attribute.
     assert!(!JS.contains("setAttribute('style'") && !JS.contains(".style."));
     assert!(
@@ -682,6 +683,50 @@ fn the_board_routes() {
     let public: IpAddr = "203.0.113.9".parse().unwrap();
     let r = p.route(&post("/api/board/set", "{}", &[]), public, Instant::now());
     assert_eq!(r.status, 403);
+    assert_eq!(p.body.asked.lock().unwrap().len(), n);
+}
+
+/// The radio's routes: each op with only its own fields, writes only from the same origin.
+#[test]
+fn the_radio_routes() {
+    let p = panel();
+    let last = |p: &Panel<Fake>| p.body.asked.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(status(&p, &get_with_cookie("/api/radio")), 200);
+    assert_eq!(last(&p)["op"], "radio.status");
+    assert_eq!(status(&p, &req("GET", "/api/radio", &[], "")), 401);
+    let all = r#"{"search":"s","ref":"r","url":"https://radio.example/x","name":"N","to":1,
+                  "op":"set","key":"panel","token":"x","page":"quotes"}"#;
+    for (path, op, fields) in [
+        (
+            "/api/radio/add",
+            "radio.add",
+            &["search", "ref", "url", "name"][..],
+        ),
+        ("/api/radio/remove", "radio.remove", &["ref"]),
+        ("/api/radio/move", "radio.move", &["ref", "to"]),
+        (
+            "/api/radio/play",
+            "radio.play",
+            &["search", "ref", "url", "name"],
+        ),
+        ("/api/radio/stop", "radio.stop", &[]),
+    ] {
+        assert_eq!(status(&p, &post(path, all, &[])), 200, "{path}");
+        let a = last(&p);
+        assert_eq!(a["op"], op);
+        assert_eq!(a["token"], GOOD);
+        for k in ["search", "ref", "url", "name", "to", "key", "page"] {
+            assert_eq!(a.get(k).is_some(), fields.contains(&k), "{path} {k}");
+        }
+    }
+    assert_eq!(status(&p, &post("/api/radio/clear", "{}", &[])), 404);
+    assert_eq!(status(&p, &get_with_cookie("/api/radio/stop")), 404);
+    let n = p.body.asked.lock().unwrap().len();
+    let r = post("/api/radio/play", "{}", &[("Sec-Fetch-Site", "cross-site")]);
+    assert_eq!(status(&p, &r), 403);
+    let mut r = post("/api/radio/add", "{}", &[]);
+    r.headers.retain(|(n, _)| n != "Origin");
+    assert_eq!(status(&p, &r), 403);
     assert_eq!(p.body.asked.lock().unwrap().len(), n);
 }
 
