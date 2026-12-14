@@ -70,9 +70,11 @@ pub mod playlist;
 
 pub use directory::{DirError, Query};
 
-use crate::feeds::http::Curl;
+use crate::feeds::http::{Cancel, Curl};
 use directory::Directory;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -80,8 +82,11 @@ use std::sync::{Arc, Mutex, Weak};
 pub const MAX_FAVOURITES: usize = 24;
 /// A station's name is cut at this many characters.
 pub const MAX_NAME: usize = 80;
-/// Lists waiting for the directory thread at most.
+/// Jobs waiting for the directory thread at most (a list per asker, the brain's lookups, the
+/// uuids to play, the clicks).
 const MAX_JOBS: usize = 4;
+/// The panel numbers its requests from here (crate::panel::radio_ops), the screen from 1.
+const PANEL_REQUESTS: u64 = 1 << 48;
 
 /// `[radio]` of home-companion.toml.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -334,6 +339,23 @@ struct St {
     ducked: bool,
 }
 
+/// Who asked a list: each one has at most one waiting, the newest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Asker {
+    Screen,
+    Panel,
+}
+
+impl Asker {
+    fn of(request: u64) -> Asker {
+        if request >= PANEL_REQUESTS {
+            Asker::Panel
+        } else {
+            Asker::Screen
+        }
+    }
+}
+
 struct Inner {
     player: audio::Player,
     opts: player::Opts,
@@ -342,6 +364,12 @@ struct Inner {
     events: Box<dyn Fn(Event) + Send + Sync>,
     st: Mutex<St>,
     jobs: Mutex<Option<SyncSender<Job>>>,
+    /// Jobs queued and not started yet.
+    waiting: Arc<AtomicUsize>,
+    /// The list each asker waits for (its job takes it when it runs).
+    lists: Mutex<HashMap<Asker, (u64, Query, usize)>>,
+    /// Shutdown: no job starts, the curl running is killed.
+    cancel: Arc<Cancel>,
     directory: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -381,11 +409,21 @@ impl Radio {
         events: impl Fn(Event) + Send + Sync + 'static,
     ) -> Radio {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(MAX_JOBS);
+        let cancel = Arc::new(Cancel::default());
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let (c, w) = (cancel.clone(), waiting.clone());
+        let curl = curl.with_cancel(cancel.clone());
         let dir = std::thread::Builder::new()
             .name("radio-directory".into())
             .spawn(move || {
                 let mut d = Directory::new(curl);
                 while let Ok(job) = rx.recv() {
+                    w.fetch_sub(1, Ordering::Relaxed);
+                    // Stopping: what is still queued is dropped (its askers see the channel
+                    // close), never fetched.
+                    if c.closing() {
+                        break;
+                    }
                     job(&mut d);
                 }
             })
@@ -404,6 +442,9 @@ impl Radio {
                 ducked: false,
             }),
             jobs: Mutex::new(Some(tx)),
+            waiting,
+            lists: Mutex::new(HashMap::new()),
+            cancel,
             directory: Mutex::new(dir),
         }))
     }
@@ -506,27 +547,7 @@ impl Radio {
                 request,
                 query,
                 limit,
-            } => {
-                let q = query.clone();
-                let weak = Arc::downgrade(&self.0);
-                let job: Job = Box::new(move |d| {
-                    let result = d.stations(&q, limit);
-                    if let Some(i) = weak.upgrade() {
-                        (i.events)(Event::List {
-                            request,
-                            query: q,
-                            result,
-                        });
-                    }
-                });
-                if !self.queue(job) {
-                    self.emit(Event::List {
-                        request,
-                        query,
-                        result: Err(DirError::Busy),
-                    });
-                }
-            }
+            } => self.search(request, query, limit),
             Command::Tags { request, limit } => {
                 let weak = Arc::downgrade(&self.0);
                 let job: Job = Box::new(move |d| {
@@ -555,10 +576,12 @@ impl Radio {
         }
     }
 
-    /// Stops the station and the directory thread (waits for both).
+    /// Stops the station and the directory thread: the curl running is killed, what is queued
+    /// is dropped (stopping never waits on the network).
     pub fn shutdown(&self) {
         let old = lock(&self.0.st).session.take();
         drop(old);
+        self.0.cancel.cancel();
         lock(&self.0.jobs).take();
         if let Some(t) = lock(&self.0.directory).take() {
             let _ = t.join();
@@ -571,8 +594,56 @@ impl Radio {
         (self.0.events)(e);
     }
 
+    /// A list for its asker: one waiting per asker, a newer request replacing the older one
+    /// (answered `Busy`: its page has moved on) instead of being refused behind it.
+    fn search(&self, request: u64, query: Query, limit: usize) {
+        let asker = Asker::of(request);
+        let replaced = lock(&self.0.lists).insert(asker, (request, query.clone(), limit));
+        if let Some((r, q, _)) = replaced {
+            // Its job is still queued: it will fetch this one.
+            return self.emit(Event::List {
+                request: r,
+                query: q,
+                result: Err(DirError::Busy),
+            });
+        }
+        let weak = Arc::downgrade(&self.0);
+        let job: Job = Box::new(move |d| {
+            let Some(i) = weak.upgrade() else { return };
+            let Some((request, q, limit)) = lock(&i.lists).remove(&asker) else {
+                return;
+            };
+            drop(i);
+            let result = d.stations(&q, limit);
+            if let Some(i) = weak.upgrade() {
+                (i.events)(Event::List {
+                    request,
+                    query: q,
+                    result,
+                });
+            }
+        });
+        if !self.queue(job) {
+            lock(&self.0.lists).remove(&asker);
+            self.emit(Event::List {
+                request,
+                query,
+                result: Err(DirError::Busy),
+            });
+        }
+    }
+
     fn queue(&self, job: Job) -> bool {
-        match lock(&self.0.jobs).as_ref().map(|tx| tx.try_send(job)) {
+        let sent = lock(&self.0.jobs).as_ref().map(|tx| {
+            // Counted before it is sent: the thread may take it at once.
+            self.0.waiting.fetch_add(1, Ordering::Relaxed);
+            let r = tx.try_send(job);
+            if r.is_err() {
+                self.0.waiting.fetch_sub(1, Ordering::Relaxed);
+            }
+            r
+        });
+        match sent {
             Some(Ok(())) => true,
             Some(Err(TrySendError::Full(_))) | Some(Err(TrySendError::Disconnected(_))) | None => {
                 false
@@ -630,9 +701,10 @@ impl Radio {
         if let Some(s) = &self.0.settings {
             s.save_radio_last(&station);
         }
-        if directory::valid_uuid(&station.uuid) {
+        // Radio Browser counts a click per station played (it ranks the lists): best effort,
+        // never queued in front of a list someone waits for.
+        if directory::valid_uuid(&station.uuid) && self.0.waiting.load(Ordering::Relaxed) == 0 {
             let uuid = station.uuid.clone();
-            // Radio Browser counts a click per station played (it ranks the lists).
             self.queue(Box::new(move |d| {
                 if let Err(e) = d.click(&uuid) {
                     log::info!(event = "radio_click", ok = false; "radio: click not counted: {e}");
@@ -825,6 +897,124 @@ mod tests {
         assert_eq!(step(&l, Some("elsewhere"), 1), Some(&st(0)));
         assert_eq!(step(&l, None, -1), Some(&st(0)));
         assert_eq!(step(&[], None, 1), None);
+    }
+
+    /// A radio whose fake curl runs `script`; its events collected.
+    fn radio_on(
+        tag: &str,
+        script: &str,
+    ) -> (
+        Radio,
+        audio::Audio,
+        std::path::PathBuf,
+        Arc<Mutex<Vec<Event>>>,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hc-radio-mod-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prog = dir.join("curl");
+        std::fs::write(
+            &prog,
+            format!("#!/bin/sh\necho $$ >> '{}/pids'\n{script}\n", dir.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let prog = prog.to_str().unwrap().to_string();
+        let a = audio::Audio::start(
+            &audio::AudioConfig {
+                backend: audio::Backend::Null,
+                realtime: false,
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        let r = Radio::with_parts(
+            &RadioCfg::default(),
+            a.player(),
+            Some(crate::settings::Settings::in_dir(&dir)),
+            player::Opts {
+                program: prog.clone(),
+                ..Default::default()
+            },
+            Curl::with_program(&prog),
+            move |e| lock(&g).push(e),
+        );
+        (r, a, dir, got)
+    }
+
+    fn search(request: u64, text: &str) -> Command {
+        Command::Search {
+            request,
+            query: Query::Name(text.into()),
+            limit: 10,
+        }
+    }
+
+    /// Wi-Fi up, no internet: every request hangs. Stopping the body does not wait for the
+    /// lists queued behind the one in flight (M4 of the review).
+    #[test]
+    fn shutdown_does_not_wait_on_the_directory() {
+        let (r, _audio, dir, _got) = radio_on("shutdown", "exec sleep 30");
+        r.command(search(1, "a"));
+        r.command(search(PANEL_REQUESTS, "b"));
+        for _ in 0..3 {
+            let _ = r.lookup(Query::Name("c".into()), 5);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let t0 = std::time::Instant::now();
+        r.shutdown();
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            t0.elapsed()
+        );
+        let pids = std::fs::read_to_string(dir.join("pids")).unwrap_or_default();
+        assert_eq!(pids.lines().count(), 1, "only the request in flight ran");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On a slow network the screen taps five genres: the one on screen is fetched, the
+    /// stale ones in between answered Busy, never the newest (m4 of the review).
+    #[test]
+    fn the_newest_list_wins_over_older_waiting_ones() {
+        let slow = "sleep 0.3; printf '[]\\n200 '";
+        let (r, _audio, dir, got) = radio_on("newest", slow);
+        for n in 1..=5 {
+            r.command(search(n, &format!("genre {n}")));
+        }
+        // A panel search meanwhile has its own place.
+        r.command(search(PANEL_REQUESTS + 1, "panel"));
+        let t0 = std::time::Instant::now();
+        let done = |g: &[Event], req: u64| {
+            g.iter()
+                .any(|e| matches!(e, Event::List { request, .. } if *request == req))
+        };
+        while t0.elapsed() < std::time::Duration::from_secs(10)
+            && !(done(&lock(&got), 5) && done(&lock(&got), PANEL_REQUESTS + 1))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let g = lock(&got).clone();
+        let result = |req: u64| {
+            g.iter().find_map(|e| match e {
+                Event::List {
+                    request, result, ..
+                } if *request == req => Some(result.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(result(5), Some(Ok(Vec::new())), "{g:?}");
+        assert_eq!(result(PANEL_REQUESTS + 1), Some(Ok(Vec::new())), "{g:?}");
+        // The first was in flight; 2, 3 and 4 were replaced while they waited.
+        for n in 2..=4 {
+            assert_eq!(result(n), Some(Err(DirError::Busy)), "{n}: {g:?}");
+        }
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

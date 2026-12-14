@@ -193,11 +193,42 @@ pub fn outcome(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Outcome {
     Outcome::Http(status, retry)
 }
 
+/// Ends a [`Curl`]'s work from another thread: the curl running is killed, every later
+/// request fails at once (a body that is stopping does not wait on the network).
+#[derive(Default)]
+pub struct Cancel {
+    closing: std::sync::atomic::AtomicBool,
+    /// The curl running, until it has stopped writing (never after it was reaped: its pid
+    /// cannot have been given to another process yet).
+    pid: std::sync::Mutex<Option<u32>>,
+}
+
+impl Cancel {
+    pub fn closing(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.closing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(pid) = *self.pid.lock().unwrap_or_else(|e| e.into_inner()) {
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+
+    fn running(&self, pid: Option<u32>) {
+        *self.pid.lock().unwrap_or_else(|e| e.into_inner()) = pid;
+    }
+}
+
 /// The real thing: one curl per request.
 pub struct Curl {
     ua: String,
     /// The program run (`curl` in PATH; a fake one in the tests).
     program: String,
+    cancel: Option<std::sync::Arc<Cancel>>,
 }
 
 impl Default for Curl {
@@ -205,6 +236,7 @@ impl Default for Curl {
         Curl {
             ua: user_agent(),
             program: "curl".into(),
+            cancel: None,
         }
     }
 }
@@ -215,7 +247,14 @@ impl Curl {
         Curl {
             ua: user_agent(),
             program: program.into(),
+            cancel: None,
         }
+    }
+
+    /// The same, stopped by `cancel`.
+    pub fn with_cancel(mut self, cancel: std::sync::Arc<Cancel>) -> Curl {
+        self.cancel = Some(cancel);
+        self
     }
 }
 
@@ -225,6 +264,9 @@ impl Fetch for Curl {
     /// hundredfold; past the cap curl is killed and nothing is kept.
     fn get(&mut self, url: &Url) -> Outcome {
         use std::io::Read;
+        if self.cancel.as_ref().is_some_and(|c| c.closing()) {
+            return Outcome::Failed("closing".into());
+        }
         let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
         let child = Command::new(&self.program)
             .args(curl_args(&self.ua, url))
@@ -238,6 +280,13 @@ impl Fetch for Curl {
             Ok(c) => c,
             Err(e) => return Outcome::Failed(format!("curl: {e}")),
         };
+        if let Some(c) = &self.cancel {
+            c.running(Some(child.id()));
+            // Cancelled between the check and the spawn.
+            if c.closing() {
+                let _ = child.kill();
+            }
+        }
         // stderr: its first lines kept, the rest drained (curl never blocks on it).
         let err_reader = child.stderr.take().map(|mut e| {
             std::thread::spawn(move || {
@@ -253,6 +302,9 @@ impl Fetch for Curl {
             .stdout
             .take()
             .map(|o| o.take(cap + 1).read_to_end(&mut out));
+        if let Some(c) = &self.cancel {
+            c.running(None);
+        }
         if out.len() as u64 > cap {
             let _ = child.kill();
             let _ = child.wait();
