@@ -2469,6 +2469,7 @@ impl Core {
                     }
                 }
             }
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
             Reflex::Repeat => match self.tape.last(Instant::now()) {
                 Some(a) => {
                     let s = self.d.player.open_stream(a.format);
@@ -2541,6 +2542,7 @@ impl Core {
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {
                 Some("done")
             }
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
             // The voice itself is the answer; with nothing to repeat, the done sound.
             Reflex::Repeat if replay_for.is_some() => None,
             Reflex::Repeat => Some("done"),
@@ -2599,6 +2601,26 @@ impl Core {
         self.set_phase(Phase::Speaking);
         for c in after {
             self.ui(c);
+        }
+    }
+
+    /// "Radio", "cambia stazione", "spegni la radio": the radio's reflexes ([`radio_plan`]), and
+    /// the answer they show and say.
+    fn radio_reflex(&mut self, cmd: &Reflex) -> String {
+        let Some(r) = self.d.radio.clone() else {
+            return self.reflex_text("reflex_radio_unavailable", &[]);
+        };
+        let playing = r.status().filter(|s| s.sounding()).map(|s| s.station);
+        let target = match cmd {
+            Reflex::RadioNext => r.next_target(),
+            _ => r.resume_target(),
+        };
+        match radio_plan(cmd, r.is_on(), playing.as_ref(), target.as_ref()) {
+            RadioPlan::Do(c, key, station) => {
+                self.radio_command(c);
+                self.reflex_text(key, &[("station", &station)])
+            }
+            RadioPlan::Say(key, station) => self.reflex_text(key, &[("station", &station)]),
         }
     }
 
@@ -4676,6 +4698,47 @@ impl Core {
     }
 }
 
+/// What a radio reflex does: a command for the radio and the answer's key, or only an answer
+/// (with the station's name for `{station}`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RadioPlan {
+    Do(crate::radio::Command, &'static str, String),
+    Say(&'static str, String),
+}
+
+/// The radio's reflexes: `on` = a station is current, `playing` = the one sounding, `target` =
+/// what the command would play (the radio's [`crate::radio::Radio::resume_target`] or
+/// `next_target`). "Radio" while a station plays changes nothing (no restart of its stream);
+/// with nothing to play (no favourite, none played yet) it says where to choose them; "spegni
+/// la radio" leaves AirPlay's music alone.
+pub fn radio_plan(
+    cmd: &Reflex,
+    on: bool,
+    playing: Option<&crate::radio::Station>,
+    target: Option<&crate::radio::Station>,
+) -> RadioPlan {
+    use crate::radio::Command;
+    let say = |key| RadioPlan::Say(key, String::new());
+    match cmd {
+        Reflex::RadioOff if on => RadioPlan::Do(Command::Stop, "reflex_radio_off", String::new()),
+        Reflex::RadioOff => say("reflex_radio_not_on"),
+        _ => {
+            let next = *cmd == Reflex::RadioNext;
+            match (target, playing) {
+                (None, _) => say("reflex_radio_none"),
+                (Some(t), Some(p)) if !next || t.key() == p.key() => {
+                    RadioPlan::Say("reflex_radio_already", p.name.clone())
+                }
+                (Some(t), _) => RadioPlan::Do(
+                    if next { Command::Next } else { Command::Resume },
+                    "reflex_radio_on",
+                    t.name.clone(),
+                ),
+            }
+        }
+    }
+}
+
 /// The radio's status on the music road: the station is the source, its StreamTitle the
 /// title and artist; playing while it plays or connects.
 pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying {
@@ -4878,6 +4941,61 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_radio_reflexes_plan() {
+        use crate::radio::{Command, Station};
+        let st = |n: &str| Station {
+            name: n.into(),
+            url: format!("https://radio.example/{n}"),
+            ..Station::default()
+        };
+        let (a, b) = (st("Example FM"), st("Jazz Example"));
+        let plan =
+            |c: Reflex, on, p: Option<&Station>, t: Option<&Station>| radio_plan(&c, on, p, t);
+        let say = |k: &'static str, n: &str| RadioPlan::Say(k, n.into());
+        // "Radio" from off, from paused: the target plays.
+        assert_eq!(
+            plan(Reflex::RadioOn, false, None, Some(&a)),
+            RadioPlan::Do(Command::Resume, "reflex_radio_on", "Example FM".into())
+        );
+        assert_eq!(
+            plan(Reflex::RadioOn, true, None, Some(&a)),
+            RadioPlan::Do(Command::Resume, "reflex_radio_on", "Example FM".into())
+        );
+        // Said while it plays: nothing restarts.
+        assert_eq!(
+            plan(Reflex::RadioOn, true, Some(&a), Some(&a)),
+            say("reflex_radio_already", "Example FM")
+        );
+        // Nothing to play.
+        assert_eq!(
+            plan(Reflex::RadioOn, false, None, None),
+            say("reflex_radio_none", "")
+        );
+        assert_eq!(
+            plan(Reflex::RadioNext, false, None, None),
+            say("reflex_radio_none", "")
+        );
+        // The next favourite; the only one already playing: nothing restarts.
+        assert_eq!(
+            plan(Reflex::RadioNext, true, Some(&a), Some(&b)),
+            RadioPlan::Do(Command::Next, "reflex_radio_on", "Jazz Example".into())
+        );
+        assert_eq!(
+            plan(Reflex::RadioNext, true, Some(&a), Some(&a)),
+            say("reflex_radio_already", "Example FM")
+        );
+        // Off, or not on.
+        assert_eq!(
+            plan(Reflex::RadioOff, true, None, Some(&a)),
+            RadioPlan::Do(Command::Stop, "reflex_radio_off", String::new())
+        );
+        assert_eq!(
+            plan(Reflex::RadioOff, false, None, Some(&a)),
+            say("reflex_radio_not_on", "")
+        );
+    }
 
     #[test]
     fn a_run_may_last_a_window_and_a_whole_turn() {

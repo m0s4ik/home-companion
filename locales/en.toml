@@ -523,6 +523,14 @@ say_second = "one second"
 say_seconds = "{n} seconds"
 say_and = "and"
 
+# The radio by voice: the reflexes' answers ({station} = the station's name).
+reflex_radio_on = "Radio: {station}."
+reflex_radio_already = "{station} is already playing."
+reflex_radio_off = "Radio off."
+reflex_radio_not_on = "The radio is not on."
+reflex_radio_none = "There are no stations yet: choose them on the Radio page or in the browser panel."
+reflex_radio_unavailable = "The radio is turned off on this device."
+
 # v0.2 ui
 # The brain's house commands: the "done" card ("Kitchen light: off"), its state words (Home
 # Assistant's states; one without a word here shows as Home Assistant says it).

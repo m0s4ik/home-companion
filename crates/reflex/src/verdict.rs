@@ -882,6 +882,58 @@ mod tests {
         }
     }
 
+    /// R13: "radio" alone after the wake word is the radio; a sentence that mentions it is
+    /// released to Home Assistant, by its partial while it is said or by the final rule.
+    #[test]
+    fn r13_radio_alone_or_in_a_sentence() {
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.5, 0.9)]);
+        s.run_to(0.8);
+        assert_eq!(
+            s.ev(Event::Partial {
+                text: "radio",
+                audio_s: 0.8
+            }),
+            Verdict::Hold
+        );
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(
+            s.fin("radio", &[w("radio", 0.95, 0.5, 0.9)], false),
+            Verdict::Act(Command::RadioOn)
+        );
+
+        // "ho sentito alla radio che domani piove": the partial grows past the word.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.5, 3.0)]);
+        s.run_to(1.6);
+        let p = |text| Event::Partial { text, audio_s: 1.6 };
+        assert_eq!(s.ev(p("[unk] radio")), Verdict::Hold);
+        assert_eq!(s.ev(p("[unk] radio [unk]")), Verdict::Hold);
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Release { live: true });
+        assert!(s.st.released_by_partial());
+
+        // Without the early release, the final rule: [unk] around it, or the word alone
+        // inside longer speech.
+        for (text, words) in [
+            (
+                "[unk] radio [unk]",
+                vec![
+                    w("[unk]", 0.9, 0.5, 1.4),
+                    w("radio", 1.0, 1.5, 1.9),
+                    w("[unk]", 0.9, 2.0, 3.0),
+                ],
+            ),
+            ("radio", vec![w("radio", 1.0, 1.5, 1.9)]),
+        ] {
+            let mut s = Sim::new(DEFAULT_RULE, &[(0.5, 3.0)]);
+            s.limits.stability_s = None;
+            assert_eq!(s.run_to(5.0).unwrap().1, Verdict::Flush);
+            assert_eq!(
+                s.fin(text, &words, false),
+                Verdict::Release { live: false },
+                "{text}"
+            );
+        }
+    }
+
     /// Vosk's own end of speech under rule A waits for the detector; under B and C it decides.
     #[test]
     fn endpoint_before_the_detector() {

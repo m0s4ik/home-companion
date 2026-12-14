@@ -77,6 +77,13 @@ pub enum Command {
     DoNotDisturbOff,
     /// The screen off and do not disturb until the morning.
     GoodNight,
+    /// The internet radio on: the station current, else the last one played, else the first
+    /// favourite ("radio", "metti la radio"); nothing changes when it already plays.
+    RadioOn,
+    /// The next favourite station ("cambia stazione").
+    RadioNext,
+    /// The radio off ("spegni la radio"); AirPlay's music is left alone.
+    RadioOff,
 }
 
 /// One word of a Vosk result.
@@ -252,6 +259,9 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "dnd_morning" => plain(&b, Command::DoNotDisturbMorning)?,
         "dnd_off" => plain(&b, Command::DoNotDisturbOff)?,
         "good_night" => plain(&b, Command::GoodNight)?,
+        "radio_on" => plain(&b, Command::RadioOn)?,
+        "radio_next" => plain(&b, Command::RadioNext)?,
+        "radio_off" => plain(&b, Command::RadioOff)?,
         "timer_cancel" if named(&b) => Command::TimerCancel { name: b.name },
         "timer_left" if named(&b) => Command::TimerLeft { name: b.name },
         "timer_start" => match b {
@@ -1177,6 +1187,143 @@ Uova = { bare = "uova" }
             .unwrap();
         assert_eq!(words.classify("Ja, bitte."), Some(true));
         assert_eq!(words.classify("nein"), Some(false));
+    }
+
+    /// The radio's phrases in Italian and English; the music phrases (phase 1 wired them to the
+    /// radio) still mean the music; Dutch and German have none yet.
+    #[test]
+    fn alfred_radio_reflexes() {
+        let it = alfred("it");
+        for p in ["radio", "metti la radio", "accendi la radio"] {
+            assert_eq!(it.command(p), Some(Command::RadioOn), "{p}");
+        }
+        for p in [
+            "cambia stazione",
+            "prossima stazione",
+            "stazione successiva",
+        ] {
+            assert_eq!(it.command(p), Some(Command::RadioNext), "{p}");
+        }
+        for p in ["ferma la radio", "spegni la radio"] {
+            assert_eq!(it.command(p), Some(Command::RadioOff), "{p}");
+        }
+        assert_eq!(it.command("ferma la musica"), Some(Command::MusicPause));
+        assert_eq!(it.command("riprendi la musica"), Some(Command::MusicPlay));
+        assert_eq!(it.command("prossima canzone"), Some(Command::MusicNext));
+        let en = alfred("en");
+        for p in [
+            "radio",
+            "play the radio",
+            "turn on the radio",
+            "turn the radio on",
+        ] {
+            assert_eq!(en.command(p), Some(Command::RadioOn), "{p}");
+        }
+        for p in ["change station", "change the station", "next station"] {
+            assert_eq!(en.command(p), Some(Command::RadioNext), "{p}");
+        }
+        for p in ["stop the radio", "turn off the radio", "turn the radio off"] {
+            assert_eq!(en.command(p), Some(Command::RadioOff), "{p}");
+        }
+        assert_eq!(en.command("stop the music"), Some(Command::MusicPause));
+        assert_eq!(en.command("next song"), Some(Command::MusicNext));
+        for lang in ["nl", "de"] {
+            assert_eq!(alfred(lang).command("radio"), None, "{lang}");
+        }
+    }
+
+    /// "radio" alone is a reflex only as the whole, sure utterance: a sentence that mentions the
+    /// radio comes from Vosk's closed grammar with `[unk]` around the word, or (when Vosk drops
+    /// the words it cannot place) as the word alone inside longer speech; neither is acted on.
+    #[test]
+    fn radio_alone_and_sentences_that_mention_it() {
+        let vad_with_speech = |from: f32, to: f32| {
+            let mut v = crate::vad::Vad::new();
+            let mut t = 0.0f32;
+            let mut seed = 1u32;
+            while t < to + 1.0 {
+                let speaking = t + 0.01 >= from && t + 0.01 < to;
+                let f: Vec<i16> = (0..crate::vad::FRAME)
+                    .map(|i| {
+                        if speaking {
+                            ((i as f32 * 0.2).sin() * 0.05 * 32767.0) as i16
+                        } else {
+                            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                            (((seed >> 16) as f32 / 32768.0 - 1.0) * 0.001 * 32767.0) as i16
+                        }
+                    })
+                    .collect();
+                v.push(&f);
+                t += 0.02;
+            }
+            v
+        };
+        let word = |w: &str, conf: f32, start: f32, end: f32| Word {
+            word: w.into(),
+            conf,
+            start,
+            end,
+        };
+        for lang in ["it", "en"] {
+            let g = alfred(lang);
+            // The word alone, sure, the speech it covers: the radio.
+            let alone = [word("radio", 0.97, 0.6, 1.0)];
+            assert_eq!(
+                g.decide_covered("radio", &alone, 0.8, &vad_with_speech(0.6, 1.0)),
+                Decision::Accept(Command::RadioOn),
+                "{lang}"
+            );
+            // Unsure: Home Assistant's.
+            let unsure = [word("radio", 0.6, 0.6, 1.0)];
+            assert_eq!(
+                g.decide_covered("radio", &unsure, 0.8, &vad_with_speech(0.6, 1.0)),
+                Decision::Reject("unsure")
+            );
+            // A sentence around the word: [unk] before and after.
+            let around = [
+                word("[unk]", 0.9, 0.6, 1.4),
+                word("radio", 1.0, 1.5, 1.9),
+                word("[unk]", 0.9, 2.0, 2.8),
+            ];
+            assert_eq!(
+                g.decide_covered(
+                    "[unk] radio [unk]",
+                    &around,
+                    0.8,
+                    &vad_with_speech(0.6, 2.8)
+                ),
+                Decision::Reject("not in the grammar")
+            );
+            // Only the words before it: [unk] after the wake tail stays.
+            let before = [word("[unk]", 0.9, 0.6, 1.4), word("radio", 1.0, 1.5, 1.9)];
+            assert_eq!(
+                g.decide_covered("[unk] radio", &before, 0.8, &vad_with_speech(0.6, 1.9)),
+                Decision::Reject("not in the grammar")
+            );
+            // Vosk dropped the rest and wrote only "radio": the speech goes on around it.
+            for (from, to) in [(0.6, 2.8), (1.5, 3.2), (0.6, 1.9)] {
+                let only = [word("radio", 1.0, 1.5, 1.9)];
+                assert_eq!(
+                    g.decide_covered("radio", &only, 0.8, &vad_with_speech(from, to)),
+                    Decision::Reject("speech outside the words"),
+                    "{lang} speech {from}..{to}"
+                );
+            }
+        }
+        // The sentences themselves are no phrase of the grammar.
+        let it = alfred("it");
+        for s in [
+            "ho sentito alla radio che domani piove",
+            "cosa danno alla radio",
+            "la radio",
+            "radio radio",
+        ] {
+            assert_eq!(it.command(s), None, "{s}");
+        }
+        let en = alfred("en");
+        for s in ["what is on the radio tonight", "the radio", "radio station"] {
+            assert_eq!(en.command(s), None, "{s}");
+        }
     }
 
     #[test]

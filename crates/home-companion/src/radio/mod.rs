@@ -427,6 +427,43 @@ impl Radio {
             .unwrap_or_default()
     }
 
+    /// The station `Command::Resume` (and `Toggle` from off) would play: the current one, else
+    /// the last one played, else the first favourite; None when there is nothing to play.
+    pub fn resume_target(&self) -> Option<Station> {
+        self.status().map(|s| s.station).or_else(|| {
+            self.0
+                .settings
+                .as_ref()
+                .and_then(|s| s.radio_last())
+                .or_else(|| self.favourites().into_iter().next())
+        })
+    }
+
+    /// The station `Command::Next` would play (the favourite after the current one, around).
+    pub fn next_target(&self) -> Option<Station> {
+        let cur = self.status().map(|s| s.station.key().to_string());
+        step(&self.favourites(), cur.as_deref(), 1).cloned()
+    }
+
+    /// A list from the directory for whoever asked it outside the screen (the brain's radio
+    /// tool): the answer comes on the returned channel, not as an [`Event::List`]; `Busy` at
+    /// once when the directory thread has too much waiting.
+    pub fn lookup(
+        &self,
+        query: Query,
+        limit: usize,
+    ) -> std::sync::mpsc::Receiver<Result<Vec<Station>, DirError>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let t = tx.clone();
+        let job: Job = Box::new(move |d| {
+            let _ = t.try_send(d.stations(&query, limit));
+        });
+        if !self.queue(job) {
+            let _ = tx.try_send(Err(DirError::Busy));
+        }
+        rx
+    }
+
     /// Lower the radio under the character (or bring it back).
     pub fn duck(&self, on: bool) {
         let mut st = lock(&self.0.st);

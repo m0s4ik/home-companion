@@ -413,6 +413,85 @@ fn reflex_run_voice(
     voice: Option<Box<dyn home_companion::voice::VoiceLink>>,
     then: impl FnOnce(&Sender<CoreEvent>),
 ) -> (Vec<UiCommand>, Vec<reflex::proto::Request>, Summary) {
+    reflex_run_radio(text, conf, voice, None, then)
+}
+
+/// A radio for [`reflex_run_radio`]: its favourites and a directory of its own; every stream
+/// is the Ogg tone (a fake curl).
+struct RadioSetup {
+    dir: std::path::PathBuf,
+    favourites: Vec<home_companion::radio::Station>,
+    /// The radio, once the run built it (to look at it from `then`).
+    made: Arc<Mutex<Option<home_companion::radio::Radio>>>,
+}
+
+fn radio_setup(tag: &str, favourites: &[&str]) -> RadioSetup {
+    let dir = std::env::temp_dir().join(format!("hc-radio-reflex-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    RadioSetup {
+        dir,
+        favourites: favourites
+            .iter()
+            .map(|n| home_companion::radio::Station {
+                name: n.to_string(),
+                url: format!("https://radio.example/{}", n.replace(' ', "-")),
+                codec: "OGG".into(),
+                ..Default::default()
+            })
+            .collect(),
+        made: Arc::new(Mutex::new(None)),
+    }
+}
+
+fn make_radio(
+    r: &RadioSetup,
+    player: audio::Player,
+    tx: Sender<CoreEvent>,
+) -> (
+    home_companion::radio::Radio,
+    home_companion::settings::Settings,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+    let curl = r.dir.join("curl");
+    std::fs::write(
+        &curl,
+        format!(
+            "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'\ncat '{t}' '{t}' '{t}'\nexec sleep 30\n",
+            t = tone.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let curl = curl.to_str().unwrap().to_string();
+    let settings = home_companion::settings::Settings::in_dir(&r.dir);
+    settings.save_radio_favourites(&r.favourites);
+    let radio = home_companion::radio::Radio::with_parts(
+        &home_companion::radio::RadioCfg::default(),
+        player,
+        Some(settings.clone()),
+        home_companion::radio::player::Opts {
+            program: curl.clone(),
+            ..Default::default()
+        },
+        home_companion::feeds::http::Curl::with_program(&curl),
+        move |e| {
+            let _ = tx.send(CoreEvent::Radio(e));
+        },
+    );
+    *r.made.lock().unwrap() = Some(radio.clone());
+    (radio, settings)
+}
+
+/// [`reflex_run_voice`] with a radio (None: the radio turned off on the device).
+fn reflex_run_radio(
+    text: &str,
+    conf: f32,
+    voice: Option<Box<dyn home_companion::voice::VoiceLink>>,
+    radio: Option<&RadioSetup>,
+    then: impl FnOnce(&Sender<CoreEvent>),
+) -> (Vec<UiCommand>, Vec<reflex::proto::Request>, Summary) {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -445,6 +524,13 @@ fn reflex_run_voice(
         repo.join("locales"),
         "it",
     );
+    let (radio, settings) = match radio {
+        Some(r) => {
+            let (radio, settings) = make_radio(r, audio.player(), core_tx.clone());
+            (Some(radio), Some(settings))
+        }
+        None => (None, None),
+    };
     let deps = Deps {
         sender: server.sender(),
         player: audio.player(),
@@ -455,13 +541,13 @@ fn reflex_run_voice(
         server: Some(server),
         timers: Timers::in_memory(),
         alarms: home_companion::alarms::Alarms::in_memory(),
-        settings: None,
+        settings,
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,
         reflexes: Some(reflexes),
         music: None,
-        radio: None,
+        radio,
         voice,
         brain: None,
     };
@@ -518,6 +604,53 @@ fn reflex_run_voice(
     let ui: Vec<UiCommand> = ui_rx.try_iter().collect();
     let sent = sent.lock().unwrap().clone();
     (ui, sent, summary)
+}
+
+/// "Radio" after the wake word, by the reflexes: turned off on the device, no station yet, the
+/// first favourite (nothing to Home Assistant); "spegni la radio" with nothing on. The rest of
+/// the choices (already playing, next, off) are `core::radio_plan`'s tests.
+#[test]
+fn the_radio_by_a_reflex() {
+    let answer = |ui: &[UiCommand]| {
+        ui.iter()
+            .rev()
+            .find_map(|c| match c {
+                UiCommand::Answer(a) if !a.is_empty() => Some(a.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let (ui, _, summary) = reflex_run_radio("radio", 1.0, None, None, |_| {});
+    assert_eq!(answer(&ui), "La radio è disattivata su questo dispositivo.");
+    assert_eq!(summary.detections_sent, 0);
+
+    let empty = radio_setup("empty", &[]);
+    let (ui, _, _) = reflex_run_radio("radio", 1.0, None, Some(&empty), |_| {});
+    assert!(
+        answer(&ui).starts_with("Non ci sono ancora stazioni"),
+        "{ui:?}"
+    );
+    assert!(!empty.made.lock().unwrap().as_ref().unwrap().is_on());
+    let (ui, _, _) = reflex_run_radio("spegni la radio", 1.0, None, Some(&empty), |_| {});
+    assert_eq!(answer(&ui), "La radio non è accesa.");
+
+    let favs = radio_setup("favs", &["Example FM", "Jazz Example"]);
+    let made = favs.made.clone();
+    let (ui, _, summary) = reflex_run_radio("radio", 1.0, None, Some(&favs), |_| {
+        let r = made.lock().unwrap().clone().unwrap();
+        let t0 = std::time::Instant::now();
+        while !r.status().is_some_and(|s| s.sounding()) && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    assert_eq!(answer(&ui), "Radio: Example FM.");
+    assert_eq!(summary.detections_sent, 0, "nothing went to Home Assistant");
+    let r = made.lock().unwrap().clone().unwrap();
+    assert_eq!(r.status().unwrap().station.name, "Example FM");
+    assert!(r.status().unwrap().sounding());
+    r.shutdown();
+    let _ = std::fs::remove_dir_all(&empty.dir);
+    let _ = std::fs::remove_dir_all(&favs.dir);
 }
 
 #[test]
