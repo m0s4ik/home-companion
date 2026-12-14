@@ -190,6 +190,9 @@ struct Inner {
     stop: AtomicBool,
     /// The child was stopped on purpose (drop_session): start it again without waiting.
     quick: AtomicBool,
+    /// From drop_session until that child's end is seen: what it still wrote is not news
+    /// (a late `meta-end` would say "playing" and stop the radio that replaced it).
+    dropping: AtomicBool,
     /// The control center's switch: off, no daemon runs (the device leaves the AirPlay menu).
     enabled: AtomicBool,
     events: Arc<dyn Fn(MusicEvent) + Send + Sync>,
@@ -214,30 +217,7 @@ impl Music {
         let dir = state_dir.join("airplay");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let name = if cfg.name.is_empty() { name } else { &cfg.name }.to_string();
-        let m = Music(Arc::new(Inner {
-            player,
-            cfg: cfg.clone(),
-            name: name.clone(),
-            dir,
-            state: Mutex::new(State {
-                stream: None,
-                last_data: None,
-                ducked: false,
-                muted: false,
-                dropped: 0,
-                opened: None,
-                now: NowPlaying::default(),
-                session: false,
-                mirroring: false,
-                dacp: None,
-                spectrum: crate::spectrum::Spectrum::new(PCM.rate),
-            }),
-            child: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            quick: AtomicBool::new(false),
-            enabled: AtomicBool::new(true),
-            events: Arc::new(events),
-        }));
+        let m = Music::build(cfg, &name, dir, player, events);
         {
             let m = m.clone();
             std::thread::Builder::new()
@@ -255,6 +235,41 @@ impl Music {
         open_debug_log();
         log::info!(event = "airplay", name = name.as_str(); "AirPlay: \"{name}\"");
         Ok(m)
+    }
+
+    /// The handle, no thread started.
+    fn build(
+        cfg: &AirplayCfg,
+        name: &str,
+        dir: PathBuf,
+        player: Player,
+        events: impl Fn(MusicEvent) + Send + Sync + 'static,
+    ) -> Music {
+        Music(Arc::new(Inner {
+            player,
+            cfg: cfg.clone(),
+            name: name.to_string(),
+            dir,
+            state: Mutex::new(State {
+                stream: None,
+                last_data: None,
+                ducked: false,
+                muted: false,
+                dropped: 0,
+                opened: None,
+                now: NowPlaying::default(),
+                session: false,
+                mirroring: false,
+                dacp: None,
+                spectrum: crate::spectrum::Spectrum::new(PCM.rate),
+            }),
+            child: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            quick: AtomicBool::new(false),
+            dropping: AtomicBool::new(false),
+            enabled: AtomicBool::new(true),
+            events: Arc::new(events),
+        }))
     }
 
     /// Lower the music under the character (or bring it back).
@@ -380,6 +395,7 @@ impl Music {
     pub fn drop_session(&self) {
         log::info!(event = "airplay_session", state = "dropped"; "AirPlay: session closed from the device");
         self.0.quick.store(true, Ordering::Relaxed);
+        self.0.dropping.store(true, Ordering::Relaxed);
         // UxPlay goes without a word: the mirroring is over now (the home's card goes too).
         self.set_mirroring(false);
         self.kill_child();
@@ -465,7 +481,8 @@ impl Music {
                 }
                 Err(e) => log::warn!(event = "airplay_error"; "AirPlay: uxplay: {e}"),
             }
-            // UxPlay's stdout closed: it died (or we are stopping).
+            // UxPlay's stdout closed: it died (or we are stopping). The next one's lines count.
+            self.0.dropping.store(false, Ordering::Relaxed);
             let code = lock(&self.0.child)
                 .take()
                 .map(|mut c| {
@@ -646,6 +663,10 @@ impl Music {
             log_uxplay(line);
             return;
         };
+        if self.0.dropping.load(Ordering::Relaxed) {
+            log::debug!("AirPlay: {line:?} from the session dropped, ignored");
+            return;
+        }
         match ev {
             Event::Dacp { id, active_remote } => {
                 log::info!(event = "airplay_dacp"; "AirPlay: the sender has a remote");
@@ -1071,6 +1092,48 @@ mod tests {
         assert_eq!(parse_event("@hc volume loud"), None);
         assert_eq!(parse_event("connection request from iPhone"), None);
         assert_eq!(parse_event("Title: @hc end"), None);
+    }
+
+    /// The radio replaces AirPlay (drop_session) while UxPlay's last lines are still in the
+    /// pipe: they announce nothing, so the radio is not stopped by them (m7 of the review).
+    #[test]
+    fn lines_after_the_session_was_dropped_are_not_news() {
+        let a = audio::Audio::start(
+            &audio::AudioConfig {
+                backend: audio::Backend::Null,
+                realtime: false,
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        let m = Music::build(
+            &AirplayCfg::default(),
+            "Example",
+            std::env::temp_dir(),
+            a.player(),
+            move |e| g.lock().unwrap().push(e),
+        );
+        m.on_line("@hc client iPhone");
+        m.0.state.lock().unwrap().now.playing = true;
+        m.on_line("@hc meta minm Azzurro");
+        m.on_line("@hc meta-end");
+        let playing_news = |g: &[MusicEvent]| {
+            g.iter()
+                .filter(|e| matches!(e, MusicEvent::Now(n) if n.playing))
+                .count()
+        };
+        assert_eq!(playing_news(&got.lock().unwrap()), 1);
+        m.drop_session();
+        m.on_line("@hc meta minm Another");
+        m.on_line("@hc meta-end");
+        assert_eq!(
+            playing_news(&got.lock().unwrap()),
+            1,
+            "nothing after the drop"
+        );
     }
 
     #[test]
