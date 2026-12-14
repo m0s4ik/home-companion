@@ -11,13 +11,17 @@
 //! full the thread waits, the pipe fills, curl stops reading and TCP slows the server down (a
 //! station's first burst included). A stalled stream (less than one byte a second for
 //! `stall_s`) ends curl (`--speed-limit`); the stream ending or failing is retried three times
-//! with growing waits, then the session reports [`Failure`]. Stopping kills curl, which ends
-//! every read at once: the thread is joined before `stop` returns.
+//! with growing waits, then the session reports [`Failure`]. An attempt that has not played
+//! within [`Opts::connect_deadline`] (heads or a playlist that trickle, a probe that never ends)
+//! is lost like a dropped connection. A file (a `content-length`) that ends cleanly is over:
+//! [`Report::Ended`], never played again from its start. Stopping kills curl, which ends every
+//! read at once: the thread is joined before `stop` returns.
 
-use super::icy::{self, HeadScan, IcyDemux};
+use super::icy::{self, HeadScan, IcyDemux, TitleGate};
 use super::playlist;
 use super::{Failure, PlayState};
 use std::io::Read;
+use std::os::fd::{AsRawFd, RawFd};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -45,6 +49,8 @@ pub struct Opts {
     pub stall_s: u32,
     /// After this long playing, a lost stream gets its three attempts again.
     pub played_resets: Duration,
+    /// An attempt that does not play within this long (heads, playlists, probe) is lost.
+    pub connect_deadline: Duration,
 }
 
 impl Default for Opts {
@@ -60,6 +66,7 @@ impl Default for Opts {
             ],
             stall_s: 15,
             played_resets: Duration::from_secs(60),
+            connect_deadline: Duration::from_secs(30),
         }
     }
 }
@@ -72,6 +79,8 @@ pub enum Report {
     Title(String),
     /// The station's own name (`icy-name`), for a station played from a bare address.
     Name(String),
+    /// A file of known length played to its end: the session is over (the radio goes off).
+    Ended,
 }
 
 /// curl's arguments for a stream: fixed options, the URL last after `--url` and only there.
@@ -80,6 +89,8 @@ pub fn stream_args(ua: &str, url: &str, stall_s: u32) -> Vec<String> {
         "-q",
         "-sS",
         "-N",
+        // The address is literal: `[` `]` `{` `}` are not curl's ranges and lists.
+        "-g",
         "-L",
         "--max-redirs",
         "5",
@@ -142,8 +153,11 @@ pub fn body_kind(url: &str, content_type: &str) -> Body {
     }
 }
 
-/// An AAC stream at 24 kHz or less is HE-AAC's core (its SBR doubles the rate): symphonia has
-/// no SBR, it would play muffled (measured: 6-10 kHz of bandwidth).
+/// An AAC stream at 24 kHz or less is taken for HE-AAC's core (its SBR doubles the rate):
+/// symphonia has no SBR, it would play muffled (measured: 6-10 kHz of bandwidth). A plain
+/// AAC-LC station at 22.05 or 24 kHz is refused with it: stations signal HE-AAC implicitly (the
+/// ADTS profile says LC, the rate is the core's, the SBR data sits in fill elements of the
+/// frames), and symphonia 0.6 exposes neither the profile nor what its decoder finds there.
 pub fn he_aac(codec_is_aac: bool, rate: u32) -> bool {
     codec_is_aac && rate <= 24_000
 }
@@ -174,6 +188,8 @@ fn ogg_title(rev: &MetadataRevision) -> Option<String> {
 /// What a session and its owner share.
 pub(crate) struct Shared {
     stop: AtomicBool,
+    /// This attempt ran past its deadline (curl was killed for it).
+    timed_out: AtomicBool,
     child: Mutex<Option<Child>>,
     stream: Mutex<Option<Arc<audio::Stream>>>,
     gain: AtomicU32,
@@ -213,6 +229,7 @@ impl Session {
     ) -> Session {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            timed_out: AtomicBool::new(false),
             child: Mutex::new(None),
             stream: Mutex::new(None),
             gain: AtomicU32::new(gain.to_bits()),
@@ -275,6 +292,8 @@ enum End {
     /// Worth another attempt (the network, the server's end, a 5xx): why, and how long it
     /// played.
     Lost(String, Duration),
+    /// A file of known length played to its end.
+    Finished,
     /// Not worth retrying.
     Fatal(Failure),
 }
@@ -292,7 +311,7 @@ fn wait_stoppable(shared: &Shared, d: Duration) -> bool {
 }
 
 fn run(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     url: &str,
     player: &audio::Player,
     opts: &Opts,
@@ -301,13 +320,20 @@ fn run(
     let mut attempt: u8 = 0;
     loop {
         report(Report::State(PlayState::Connecting { attempt }));
-        let end = connect(shared, url, player, opts, report, 0);
+        shared.timed_out.store(false, Ordering::Relaxed);
+        let until = Instant::now() + opts.connect_deadline;
+        let end = connect(shared, url, player, opts, report, 0, until);
         shared.kill_child();
         if let Some(s) = lock(&shared.stream).take() {
             s.finish();
         }
         match end {
             End::Stopped => return,
+            End::Finished => {
+                log::info!(event = "radio_ended", url = playlist::for_log(url).as_str(); "radio: {} played to its end", playlist::for_log(url));
+                report(Report::Ended);
+                return;
+            }
             End::Fatal(f) => {
                 log::info!(event = "radio_failed", reason = format!("{f:?}").as_str(); "radio: {} failed: {f:?}", playlist::for_log(url));
                 report(Report::State(PlayState::Failed(f)));
@@ -370,14 +396,14 @@ fn spawn(shared: &Shared, opts: &Opts, url: &str) -> Result<ChildStdout, End> {
     out.ok_or_else(|| End::Lost("no stdout".into(), Duration::ZERO))
 }
 
-/// curl's exit once its stdout ended: why the stream is over.
+/// curl's exit once its stdout ended: why the stream is over. The child is taken out of the
+/// lock first: `stop` never waits behind this wait.
 fn exit_reason(shared: &Shared) -> String {
-    let mut g = lock(&shared.child);
-    let code = g
-        .as_mut()
-        .and_then(|c| c.wait().ok())
-        .and_then(|s| s.code());
-    *g = None;
+    if shared.timed_out.load(Ordering::Relaxed) {
+        return "no sound in time".into();
+    }
+    let child = lock(&shared.child).take();
+    let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code());
     match code {
         Some(28) => "stalled".into(),
         Some(0) => "ended".into(),
@@ -386,14 +412,47 @@ fn exit_reason(shared: &Shared) -> String {
     }
 }
 
-/// One connection: heads, then a playlist (once more, `depth` + 1) or the audio.
+/// A read that gives up at `until` (`TimedOut`); with no `fd` (a test's reader) only the time
+/// before the read is checked.
+fn read_by(
+    r: &mut dyn Read,
+    fd: Option<RawFd>,
+    buf: &mut [u8],
+    until: Instant,
+) -> std::io::Result<usize> {
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        let Some(fd) = fd else { break };
+        let mut p = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ms = left.as_millis().clamp(1, 1000) as libc::c_int;
+        let n = unsafe { libc::poll(&mut p, 1, ms) };
+        if n > 0 {
+            break;
+        }
+        if n < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    r.read(buf)
+}
+
+/// One connection: heads, then a playlist (once more, `depth` + 1) or the audio; all of it,
+/// until the first sound, before `until`.
 fn connect(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     url: &str,
     player: &audio::Player,
     opts: &Opts,
     report: &Arc<dyn Fn(Report) + Send + Sync>,
     depth: u8,
+    until: Instant,
 ) -> End {
     if !playlist::http_url(url) {
         return End::Fatal(Failure::BadAddress);
@@ -402,6 +461,7 @@ fn connect(
         Ok(o) => o,
         Err(e) => return e,
     };
+    let fd = Some(out.as_raw_fd());
     let mut buf = Vec::with_capacity(8192);
     let mut chunk = [0u8; 8192];
     let (head, at) = loop {
@@ -411,13 +471,12 @@ fn connect(
         if icy::scan_heads(&buf) == HeadScan::Bad {
             return End::Fatal(Failure::NotAudio);
         }
-        match out.read(&mut chunk) {
-            Ok(0) | Err(_) => {
-                if shared.stopped() {
-                    return End::Stopped;
-                }
-                return End::Lost(exit_reason(shared), Duration::ZERO);
+        match read_by(&mut out, fd, &mut chunk, until) {
+            Ok(0) | Err(_) if shared.stopped() => return End::Stopped,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                return End::Lost("no answer in time".into(), Duration::ZERO);
             }
+            Ok(0) | Err(_) => return End::Lost(exit_reason(shared), Duration::ZERO),
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
         }
     };
@@ -432,8 +491,13 @@ fn connect(
         Body::Playlist(playlist::Kind::Hls) => End::Fatal(Failure::Unsupported("HLS".into())),
         Body::Playlist(k) => {
             let mut body = rest;
+            let mut late = false;
             while body.len() < playlist::MAX_PLAYLIST {
-                match out.read(&mut chunk) {
+                match read_by(&mut out, fd, &mut chunk, until) {
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                        late = true;
+                        break;
+                    }
                     Ok(0) | Err(_) => break,
                     Ok(n) => body.extend_from_slice(&chunk[..n]),
                 }
@@ -442,11 +506,14 @@ fn connect(
             if shared.stopped() {
                 return End::Stopped;
             }
+            if late {
+                return End::Lost("playlist not in time".into(), Duration::ZERO);
+            }
             body.truncate(playlist::MAX_PLAYLIST);
             match playlist::first_entry(k, &String::from_utf8_lossy(&body)) {
                 Some(next) if depth < 2 => {
                     log::info!(event = "radio_playlist", entry = playlist::for_log(&next).as_str(); "radio: playlist → {}", playlist::for_log(&next));
-                    connect(shared, &next, player, opts, report, depth + 1)
+                    connect(shared, &next, player, opts, report, depth + 1, until)
                 }
                 _ => End::Fatal(Failure::Playlist),
             }
@@ -455,57 +522,93 @@ fn connect(
             if !head.name.is_empty() {
                 report(Report::Name(head.name.clone()));
             }
-            let source = Source::new(out, rest, head.metaint, shared, report.clone());
-            decode(shared, source, &head.content_type, player, opts, report)
+            let source = Source::new(
+                Box::new(out),
+                fd,
+                rest,
+                head.metaint,
+                shared.clone(),
+                until,
+                report.clone(),
+            );
+            let file = head.length.is_some();
+            decode(
+                shared,
+                source,
+                &head.content_type,
+                file,
+                player,
+                opts,
+                report,
+            )
         }
     }
 }
 
 /// The audio bytes of the stream, metadata taken out, for symphonia.
 struct Source {
-    pipe: ChildStdout,
+    pipe: Box<dyn Read + Send + Sync>,
+    /// The pipe's descriptor, to wait on it with a deadline (None: a test's reader).
+    fd: Option<RawFd>,
     audio: Vec<u8>,
     pos: usize,
     demux: IcyDemux,
     raw: Vec<u8>,
-    title: Option<String>,
+    /// The blocks' titles are believed (`icy-metaint` at least [`icy::MIN_METAINT`]).
+    titles: bool,
+    gate: TitleGate,
     report: Arc<dyn Fn(Report) + Send + Sync>,
+    shared: Arc<Shared>,
+    /// Until the first sound: the attempt's deadline.
+    until: Instant,
+    /// Sound came out (set by the decoder): no deadline any more.
+    sounding: Arc<AtomicBool>,
     /// The pipe ended (curl's stdout closed).
     eof: Arc<AtomicBool>,
-    stop: Arc<AtomicBool>,
 }
 
 impl Source {
+    #[allow(clippy::too_many_arguments)]
     fn new(
-        pipe: ChildStdout,
+        pipe: Box<dyn Read + Send + Sync>,
+        fd: Option<RawFd>,
         first: Vec<u8>,
         metaint: Option<usize>,
-        shared: &Shared,
+        shared: Arc<Shared>,
+        until: Instant,
         report: Arc<dyn Fn(Report) + Send + Sync>,
     ) -> Source {
         let mut s = Source {
             pipe,
+            fd,
             audio: Vec::new(),
             pos: 0,
             demux: IcyDemux::new(metaint),
             raw: vec![0; 16 * 1024],
-            title: None,
+            titles: metaint.is_some_and(|m| m >= icy::MIN_METAINT),
+            gate: TitleGate::default(),
             report,
+            shared,
+            until,
+            sounding: Arc::new(AtomicBool::new(false)),
             eof: Arc::new(AtomicBool::new(false)),
-            stop: Arc::new(AtomicBool::new(shared.stopped())),
         };
         s.absorb(&first);
         s
     }
 
     fn absorb(&mut self, data: &[u8]) {
+        let now = Instant::now();
         for block in self.demux.feed(data, &mut self.audio) {
-            if let Some(t) = icy::stream_title(&block)
-                && self.title.as_deref() != Some(t.as_str())
+            if self.titles
+                && let Some(t) = icy::stream_title(&block)
+                && let Some(t) = self.gate.offer(t, now)
             {
-                (self.report)(Report::Title(t.clone()));
-                self.title = Some(t);
+                (self.report)(Report::Title(t));
             }
+        }
+        if let Some(t) = self.gate.due(now) {
+            (self.report)(Report::Title(t));
         }
     }
 }
@@ -523,10 +626,19 @@ impl Read for Source {
                 }
                 return Ok(n);
             }
-            if self.stop.load(Ordering::Relaxed) {
-                return Ok(0);
-            }
-            let n = match self.pipe.read(&mut self.raw) {
+            let read = if self.sounding.load(Ordering::Relaxed) {
+                self.pipe.read(&mut self.raw)
+            } else {
+                read_by(&mut *self.pipe, self.fd, &mut self.raw, self.until)
+            };
+            let n = match read {
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                    // Not one sound in time (a trickle, a probe that never ends).
+                    self.shared.timed_out.store(true, Ordering::Relaxed);
+                    self.shared.kill_child();
+                    self.eof.store(true, Ordering::Relaxed);
+                    return Ok(0);
+                }
                 Ok(0) | Err(_) => {
                     self.eof.store(true, Ordering::Relaxed);
                     return Ok(0);
@@ -540,16 +652,19 @@ impl Read for Source {
     }
 }
 
-/// Decodes until the stream ends, the session stops or the data is not audio.
+/// Decodes until the stream ends, the session stops or the data is not audio. `file`: the
+/// answer had a length, its clean end is the end.
 fn decode(
     shared: &Shared,
     source: Source,
     content_type: &str,
+    file: bool,
     player: &audio::Player,
     opts: &Opts,
     report: &Arc<dyn Fn(Report) + Send + Sync>,
 ) -> End {
     let eof = source.eof.clone();
+    let sounding = source.sounding.clone();
     let mss = MediaSourceStream::new(Box::new(ReadOnlySource::new(source)), Default::default());
     let mut hint = Hint::new();
     if let Some(h) = hint_of(content_type) {
@@ -578,6 +693,8 @@ fn decode(
     let mut samples: Vec<f32> = Vec::new();
     let mut fmt: Option<audio::StreamFormat> = None;
     let mut bad_packets = 0u32;
+    // New chained streams (Ogg) since the last decoded packet: headers only is not a station.
+    let mut resets = 0u32;
     'track: loop {
         let Some(track) = format.default_track(TrackType::Audio) else {
             return lost_or(Failure::Unsupported("no audio".into()));
@@ -612,10 +729,20 @@ fn decode(
                     if shared.stopped() {
                         return End::Stopped;
                     }
-                    return End::Lost(exit_reason(shared), played);
+                    let why = exit_reason(shared);
+                    if file && why == "ended" && playing_since.is_some() {
+                        return End::Finished;
+                    }
+                    return End::Lost(why, played);
                 }
                 // A chained Ogg stream (Icecast starts a new one at each song): new decoder.
-                Err(SymError::ResetRequired) => continue 'track,
+                Err(SymError::ResetRequired) => {
+                    resets += 1;
+                    if resets > 50 {
+                        return lost_or(Failure::NotAudio);
+                    }
+                    continue 'track;
+                }
                 Err(_) => {
                     bad_packets += 1;
                     if bad_packets > 50 {
@@ -639,6 +766,7 @@ fn decode(
                 Err(_) => return lost_or(Failure::NotAudio),
             };
             bad_packets = 0;
+            resets = 0;
             let rate = buf.spec().rate();
             let ch = buf.spec().channels().count().max(1);
             if buf.frames() == 0 || !(8_000..=192_000).contains(&rate) {
@@ -683,6 +811,7 @@ fn decode(
             }
             if playing_since.is_none() {
                 playing_since = Some(Instant::now());
+                sounding.store(true, Ordering::Relaxed);
                 report(Report::State(PlayState::Playing));
             }
         }
@@ -706,6 +835,15 @@ mod tests {
         assert_eq!(a[a.len() - 2], "--url");
         assert_eq!(a.last().unwrap(), "https://radio.example/live?token=x");
         assert!(a.contains(&"-L".to_string()));
+        // Brackets and braces are part of the address, not curl's globs.
+        assert!(a.contains(&"-g".to_string()));
+        let b = stream_args("ua/1", "http://radio.example/[1-9]/{a,b}", 15);
+        assert_eq!(b.last().unwrap(), "http://radio.example/[1-9]/{a,b}");
+        assert!(
+            b[..b.len() - 1]
+                .iter()
+                .all(|x| !x.contains('[') && !x.contains('{'))
+        );
     }
 
     #[test]
@@ -785,6 +923,7 @@ mod tests {
             waits: [Duration::from_millis(50); 3],
             stall_s: 15,
             played_resets: Duration::from_secs(60),
+            connect_deadline: Duration::from_secs(5),
         }
     }
 
@@ -861,12 +1000,12 @@ mod tests {
 
     #[test]
     fn icy_titles_reach_the_owner() {
-        // 4537 bytes of Ogg, a metadata block after every 1000.
+        // 4537 bytes of Ogg, a metadata block after every 1024.
         let ogg = std::fs::read(fixture("tone.ogg")).unwrap();
         let mut body = Vec::new();
-        for (i, c) in ogg.chunks(1000).enumerate() {
+        for (i, c) in ogg.chunks(1024).enumerate() {
             body.extend_from_slice(c);
-            if c.len() == 1000 {
+            if c.len() == 1024 {
                 let meta = if i == 1 {
                     b"StreamTitle='Band - Song';".to_vec()
                 } else {
@@ -885,7 +1024,7 @@ mod tests {
         let (dir, prog) = fake_curl(
             "icy",
             &format!(
-                "printf 'ICY 200 OK\\r\\nicy-metaint: 1000\\r\\ncontent-type: audio/ogg\\r\\n\\r\\n'\ncat '{}'\nexec sleep 30",
+                "printf 'ICY 200 OK\\r\\nicy-metaint: 1024\\r\\ncontent-type: audio/ogg\\r\\n\\r\\n'\ncat '{}'\nexec sleep 30",
                 file.display()
             ),
         );
@@ -901,6 +1040,143 @@ mod tests {
         s.stop();
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir0);
+    }
+
+    fn shared() -> Arc<Shared> {
+        Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            timed_out: AtomicBool::new(false),
+            child: Mutex::new(None),
+            stream: Mutex::new(None),
+            gain: AtomicU32::new(1.0f32.to_bits()),
+        })
+    }
+
+    /// `blocks` blocks of `metaint` audio bytes, each followed by a title that changes every
+    /// time; read through a Source: the audio comes out whole, the titles counted.
+    fn flood(metaint: usize, blocks: usize) -> (usize, Vec<Report>) {
+        let mut body = Vec::new();
+        let mut audio_len = 0;
+        for i in 0..blocks {
+            body.extend(std::iter::repeat_n(b'a', metaint));
+            audio_len += metaint;
+            let t = format!("StreamTitle='T{}';", i % 2);
+            let mut m = t.into_bytes();
+            m.resize(m.len().div_ceil(16) * 16, 0);
+            body.push((m.len() / 16) as u8);
+            body.extend_from_slice(&m);
+        }
+        let (got, report) = collect();
+        let mut src = Source::new(
+            Box::new(std::io::Cursor::new(body)),
+            None,
+            Vec::new(),
+            Some(metaint),
+            shared(),
+            Instant::now() + Duration::from_secs(60),
+            Arc::new(report),
+        );
+        let mut out = Vec::new();
+        src.read_to_end(&mut out).unwrap();
+        assert_eq!(out.len(), audio_len);
+        assert!(out.iter().all(|b| *b == b'a'));
+        let r = lock(&got).clone();
+        (blocks, r)
+    }
+
+    /// A station that sends a metadata block every byte, or a new title in every block: the
+    /// owner hears of a title at most once a second (M1 of the review).
+    #[test]
+    fn a_flood_of_titles_is_not_passed_on() {
+        let (_, r) = flood(1, 20_000);
+        assert!(
+            r.is_empty(),
+            "a metaint of 1 is not a station's: {} titles",
+            r.len()
+        );
+        let (_, r) = flood(2048, 2_000);
+        assert!(
+            (1..=2).contains(&r.len()),
+            "one title a second at most: {r:?}"
+        );
+        assert_eq!(r[0], Report::Title("T0".into()));
+    }
+
+    /// A file with its length (a podcast's MP3 added by hand) ends: one curl, then Ended, not
+    /// played again from its start.
+    #[test]
+    fn a_file_ends_and_is_not_played_again() {
+        let ogg = fixture("tone.ogg");
+        let len = std::fs::metadata(&ogg).unwrap().len();
+        let (dir, prog) = fake_curl(
+            "file",
+            &format!(
+                "printf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\nContent-Length: {len}\\r\\n\\r\\n'\ncat '{}'",
+                ogg.display()
+            ),
+        );
+        let (_audio, p) = player();
+        let (got, report) = collect();
+        let s = Session::start(
+            "http://radio.example/x.ogg".into(),
+            p,
+            quick(&prog),
+            1.0,
+            report,
+        );
+        assert!(
+            wait_for(&got, |r| r.contains(&Report::Ended)),
+            "{:?}",
+            lock(&got)
+        );
+        assert!(lock(&got).contains(&Report::State(PlayState::Playing)));
+        std::thread::sleep(Duration::from_millis(200));
+        let pids = std::fs::read_to_string(dir.join("pids")).unwrap();
+        assert_eq!(pids.lines().count(), 1, "played once");
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Heads that never end, or audio heads with no audio after them: each attempt gives up
+    /// at its deadline, then the station fails (it never stays "connecting").
+    #[test]
+    fn an_attempt_that_never_plays_gives_up() {
+        for (tag, script) in [
+            (
+                "trickle",
+                "printf 'HTTP/1.1 200 OK\\r\\nX: '\nexec sleep 30",
+            ),
+            (
+                "mute",
+                "printf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/mpeg\\r\\n\\r\\n'\nexec sleep 30",
+            ),
+        ] {
+            let (dir, prog) = fake_curl(tag, script);
+            let (_audio, p) = player();
+            let (got, report) = collect();
+            let opts = Opts {
+                connect_deadline: Duration::from_millis(300),
+                ..quick(&prog)
+            };
+            let t0 = Instant::now();
+            let s = Session::start("http://radio.example/".into(), p, opts, 1.0, report);
+            assert!(
+                wait_for(&got, |r| r.iter().any(|x| matches!(
+                    x,
+                    Report::State(PlayState::Failed(Failure::Network(_)))
+                ))),
+                "{tag}: {:?}",
+                lock(&got)
+            );
+            assert!(t0.elapsed() < Duration::from_secs(5), "{tag}");
+            s.stop();
+            let pids = std::fs::read_to_string(dir.join("pids")).unwrap();
+            assert_eq!(pids.lines().count(), 4, "{tag}");
+            for pid in pids.lines() {
+                assert!(!alive(pid.trim()), "{tag}: {pid}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// A server that ends at once, every time: three attempts with their waits, then Failed.

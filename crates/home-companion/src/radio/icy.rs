@@ -12,6 +12,40 @@ pub const MAX_HEAD: usize = 64 * 1024;
 pub const MAX_METAINT: usize = 1 << 20;
 /// A title longer than this (in characters) is cut.
 pub const MAX_TITLE: usize = 200;
+/// Below this `icy-metaint` the blocks are still taken out of the audio but their titles are
+/// not believed: real servers use 8 KiB and up, and a metadata block every few bytes is a
+/// flood of titles, not a station.
+pub const MIN_METAINT: usize = 1024;
+/// A changed title is reported at most this often (the last one wins).
+pub const TITLE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// At most one title a [`TITLE_EVERY`]: the first at once, later ones held until the time has
+/// passed, the newest held one replacing an older; one equal to the last reported is dropped.
+#[derive(Debug, Clone, Default)]
+pub struct TitleGate {
+    reported: Option<String>,
+    at: Option<std::time::Instant>,
+    held: Option<String>,
+}
+
+impl TitleGate {
+    /// A title just read: what to report now, if anything.
+    pub fn offer(&mut self, t: String, now: std::time::Instant) -> Option<String> {
+        self.held = (self.reported.as_deref() != Some(t.as_str())).then_some(t);
+        self.due(now)
+    }
+
+    /// The held title, once its time has come.
+    pub fn due(&mut self, now: std::time::Instant) -> Option<String> {
+        if self.held.is_none() || self.at.is_some_and(|a| now < a + TITLE_EVERY) {
+            return None;
+        }
+        let t = self.held.take()?;
+        self.at = Some(now);
+        self.reported = Some(t.clone());
+        Some(t)
+    }
+}
 
 /// One response head.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -21,6 +55,8 @@ pub struct Head {
     pub content_type: String,
     /// Audio bytes between two metadata blocks (`icy-metaint`).
     pub metaint: Option<usize>,
+    /// `content-length`: a file, not a live stream (it ends).
+    pub length: Option<u64>,
     /// The station's own name (`icy-name`), cleaned.
     pub name: String,
 }
@@ -66,6 +102,7 @@ pub fn parse_head(text: &str) -> Option<Head> {
                     .filter(|n| *n > 0 && *n <= MAX_METAINT)
             }
             "icy-name" => h.name = clean_text(v.as_bytes()),
+            "content-length" => h.length = v.parse::<u64>().ok().filter(|n| *n > 0),
             _ => {}
         }
     }
@@ -312,6 +349,42 @@ mod tests {
         let mut audio = Vec::new();
         assert!(d.feed(&s, &mut audio).is_empty());
         assert_eq!(audio, s, "no metaint: all audio");
+    }
+
+    /// A station that changes its title in every block: one report a second, the newest.
+    #[test]
+    fn titles_at_most_once_a_second() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let mut g = TitleGate::default();
+        let mut got = Vec::new();
+        for i in 0..10_000u32 {
+            // 10 000 titles in 2.5 s.
+            let now = t0 + Duration::from_micros(i as u64 * 250);
+            got.extend(g.offer(format!("T{}", i % 2), now));
+        }
+        assert!(got.len() <= 4, "{got:?}");
+        assert_eq!(got[0], "T0");
+        // Quiet now: the held one comes once its second has passed, the newest of them.
+        assert_eq!(
+            g.offer("New".into(), t0 + Duration::from_millis(2600)),
+            None
+        );
+        assert_eq!(
+            g.offer("Newer".into(), t0 + Duration::from_millis(2700)),
+            None
+        );
+        assert_eq!(g.due(t0 + Duration::from_secs(4)).as_deref(), Some("Newer"));
+        assert_eq!(g.due(t0 + Duration::from_secs(6)), None);
+        // The same title again is not a change.
+        assert_eq!(g.offer("Newer".into(), t0 + Duration::from_secs(8)), None);
+        assert_eq!(
+            g.offer("Other".into(), t0 + Duration::from_secs(9))
+                .as_deref(),
+            Some("Other")
+        );
+        let h = parse_head("HTTP/1.1 200 OK\r\nContent-Length: 4096").unwrap();
+        assert_eq!(h.length, Some(4096));
     }
 
     #[test]

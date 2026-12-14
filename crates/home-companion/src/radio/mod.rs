@@ -642,6 +642,22 @@ impl Radio {
     }
 
     fn on_report(&self, generation: u64, r: player::Report) {
+        if r == player::Report::Ended {
+            // A file played to its end: off (from the session's own thread: its drop does
+            // not join itself).
+            let old = {
+                let mut st = lock(&self.0.st);
+                if st.generation != generation || st.status.is_none() {
+                    return;
+                }
+                st.generation += 1;
+                st.status = None;
+                st.session.take()
+            };
+            drop(old);
+            self.emit(Event::Status(None));
+            return;
+        }
         let status = {
             let mut st = lock(&self.0.st);
             if st.generation != generation {
@@ -676,6 +692,7 @@ impl Radio {
                     }
                     s.station.name = n.chars().take(MAX_NAME).collect();
                 }
+                player::Report::Ended => return,
             }
             s.clone()
         };
