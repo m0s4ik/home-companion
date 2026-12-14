@@ -30,6 +30,8 @@ pub enum Query {
     Tag(String),
     /// One station by its Radio Browser uuid.
     Uuid(String),
+    /// The most voted stations of every country (where the device's country is not known).
+    Top,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +106,7 @@ pub fn request(q: &Query, limit: usize) -> Result<(String, Params), DirError> {
             vec![("uuids", u.to_ascii_lowercase())],
         )),
         Query::Uuid(_) => Err(DirError::BadQuery),
+        Query::Top => Ok(("json/stations/search".into(), common(Vec::new()))),
     }
 }
 
@@ -391,6 +394,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p, "json/stations/byuuid");
+        let (p, top) = request(&Query::Top, 10).unwrap();
+        assert_eq!(p, "json/stations/search");
+        assert!(
+            top.contains(&("order", "votes".into()))
+                && top.contains(&("hidebroken", "true".into()))
+        );
+        assert!(
+            !top.iter()
+                .any(|(k, _)| *k == "countrycode" || *k == "tag" || *k == "name")
+        );
         assert_eq!(
             q,
             [("uuids", "0a1b2c3d-0000-4000-8000-000000000001".to_string())]
