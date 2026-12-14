@@ -1080,7 +1080,8 @@ panel_sounds_empty = "Nessun suono di sottofondo su {name}."
 panel_sounds_off = "I suoni di sottofondo sono spenti su {name} ([sounds] enabled = false nella sua configurazione)."
 panel_sounds_credits = "Riconoscimenti"
 panel_sounds_by = "«{t}» di {a}"
-panel_sounds_credits_help = "Le registrazioni vengono da Blanket, l'app di GNOME, rese mono e ricodificate per {name}; il rumore bianco e rosa li fa {name} da sé. Né gli autori né Blanket lo sostengono."
+panel_sounds_edited = "adattata per Blanket da {a}"
+panel_sounds_credits_help = "Le registrazioni vengono da Blanket, l'app di GNOME (alcune prima tagliate e messe in loop per Blanket, come indicato); per {name} sono state rese mono, ricampionate a 48 kHz, il loro livello regolato e ricodificate. Il rumore bianco e rosa li fa {name} da sé. Né gli autori né Blanket lo sostengono."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

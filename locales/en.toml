@@ -1092,7 +1092,8 @@ panel_sounds_empty = "No background sounds on {name}."
 panel_sounds_off = "The background sounds are turned off on {name} ([sounds] enabled = false in its configuration)."
 panel_sounds_credits = "Credits"
 panel_sounds_by = "\"{t}\" by {a}"
-panel_sounds_credits_help = "The recordings come from Blanket, the GNOME app, made mono and re-encoded for {name}; white and pink noise are made by {name} itself. Neither the authors nor Blanket endorse it."
+panel_sounds_edited = "edited for Blanket by {a}"
+panel_sounds_credits_help = "The recordings come from Blanket, the GNOME app (some cut and looped for it first, as marked); for {name} they were made mono, resampled to 48 kHz, their level set and re-encoded. White and pink noise are made by {name} itself. Neither the authors nor Blanket endorse it."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

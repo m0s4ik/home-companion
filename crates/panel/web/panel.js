@@ -1611,6 +1611,7 @@ function soundsBlock(c) {
     src.target = '_blank';
     src.rel = 'noopener noreferrer';
     line.append(src, document.createTextNode(' · '));
+    if (x.edited) line.append(document.createTextNode(t('panel_sounds_edited', { a: x.edited }) + ' · '));
     if (x.licence_url) {
       const lic = el('a', null, x.licence);
       lic.href = x.licence_url;

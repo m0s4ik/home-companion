@@ -16,7 +16,7 @@
 //! `sounds.enabled` is false.
 //!
 //! `sounds` (also in every answer "as `widgets.get`") is `{enabled, list:[{key,name,level,on}],
-//! pads, credits:[{key,name,title,author,source,licence,licence_url}]}`: the list in the user's
+//! pads, credits:[{key,name,title,author,source,licence,licence_url,edited}]}`: the list in the user's
 //! order, the credits of the recordings there are (what `sounds/ambient/CREDITS.md` says; the
 //! CC BY ones need their authors seen by whoever hears them).
 
@@ -40,7 +40,12 @@ pub struct Credit {
     pub licence: &'static str,
     /// The licence's page (empty: public domain, nothing to link).
     pub licence_url: &'static str,
+    /// Cut and looped for Blanket (by [`BLANKET_EDITOR`]) before it came here.
+    pub edited: bool,
 }
+
+/// Who cut and looped some of the recordings for Blanket.
+pub const BLANKET_EDITOR: &str = "Porrumentzio";
 
 const CC0: (&str, &str) = (
     "CC0 1.0",
@@ -56,6 +61,7 @@ const fn credit(
     author: &'static str,
     source: &'static str,
     l: (&'static str, &'static str),
+    edited: bool,
 ) -> Credit {
     Credit {
         key,
@@ -64,6 +70,7 @@ const fn credit(
         source,
         licence: l.0,
         licence_url: l.1,
+        edited,
     }
 }
 
@@ -76,6 +83,7 @@ pub const CREDITS: [Credit; 10] = [
         "alex36917",
         "https://freesound.org/people/alex36917/sounds/524605/",
         BY4,
+        true,
     ),
     credit(
         "fireplace",
@@ -83,6 +91,7 @@ pub const CREDITS: [Credit; 10] = [
         "ezwa",
         "https://soundbible.com/1543-Fireplace.html",
         PD,
+        false,
     ),
     credit(
         "storm",
@@ -90,6 +99,7 @@ pub const CREDITS: [Credit; 10] = [
         "digifishmusic",
         "https://freesound.org/people/digifishmusic/sounds/41739/",
         BY4,
+        true,
     ),
     credit(
         "wind",
@@ -97,6 +107,7 @@ pub const CREDITS: [Credit; 10] = [
         "felix.blume",
         "https://freesound.org/people/felix.blume/sounds/217506/",
         CC0,
+        true,
     ),
     credit(
         "waves",
@@ -104,6 +115,7 @@ pub const CREDITS: [Credit; 10] = [
         "Luftrum",
         "https://freesound.org/people/Luftrum/sounds/48412/",
         BY4,
+        true,
     ),
     credit(
         "stream",
@@ -111,6 +123,7 @@ pub const CREDITS: [Credit; 10] = [
         "gluckose",
         "https://freesound.org/people/gluckose/sounds/333987/",
         CC0,
+        false,
     ),
     credit(
         "birds",
@@ -118,6 +131,7 @@ pub const CREDITS: [Credit; 10] = [
         "kvgarlic",
         "https://freesound.org/people/kvgarlic/sounds/156826/",
         CC0,
+        true,
     ),
     credit(
         "summer-night",
@@ -125,6 +139,7 @@ pub const CREDITS: [Credit; 10] = [
         "Lisa Redfern",
         "https://soundbible.com/2083-Crickets-Chirping-At-Night.html",
         PD,
+        false,
     ),
     credit(
         "coffee-shop",
@@ -132,6 +147,7 @@ pub const CREDITS: [Credit; 10] = [
         "stephan",
         "https://soundbible.com/1664-Restaurant-Ambiance.html",
         PD,
+        false,
     ),
     credit(
         "train",
@@ -139,6 +155,7 @@ pub const CREDITS: [Credit; 10] = [
         "SDLx",
         "https://freesound.org/people/SDLx/sounds/259988/",
         BY3,
+        false,
     ),
 ];
 
@@ -164,7 +181,8 @@ pub fn sounds_json(host: &dyn PanelHost, lang: &str) -> Value {
         .map(|c| {
             json!({"key": c.key, "name": word(&sounds_view::name_key(c.key)), "title": c.title,
                    "author": c.author, "source": c.source, "licence": c.licence,
-                   "licence_url": c.licence_url})
+                   "licence_url": c.licence_url,
+                   "edited": c.edited.then_some(BLANKET_EDITOR)})
         })
         .collect();
     json!({"enabled": host.sounds_enabled(), "list": list, "pads": PADS, "credits": credits})
@@ -361,7 +379,9 @@ mod tests {
     }
 
     /// The credits say what sounds/ambient/CREDITS.md says: each recording's row has its
-    /// title, author, source and licence; every recording of the catalogue has one.
+    /// title, author, source and licence, and is "edited for Blanket" exactly when the credit
+    /// says so (by the editor the file names); the changes the help line lists are the file's.
+    /// Every recording of the catalogue has one.
     #[test]
     fn the_credits_match_the_credits_file() {
         let dir = crate::sounds::catalogue::repo_dir();
@@ -374,6 +394,23 @@ mod tests {
             for part in [c.title, c.author, c.source, c.licence, c.licence_url] {
                 assert!(row.contains(part), "{}: {part} not in {row}", c.key);
             }
+            assert_eq!(
+                c.edited,
+                row.contains("edited for Blanket"),
+                "{}: edited for Blanket",
+                c.key
+            );
+        }
+        assert!(md.contains(&format!("{BLANKET_EDITOR} for Blanket")));
+        let locales = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+        let en = std::fs::read_to_string(locales.join("en.toml")).unwrap();
+        let help = en
+            .lines()
+            .find(|l| l.starts_with("panel_sounds_credits_help"))
+            .unwrap();
+        for part in ["mono", "48 kHz", "level", "re-encoded"] {
+            assert!(md.contains(part), "the file says {part}");
+            assert!(help.contains(part), "the help line says {part}: {help}");
         }
         let keys: Vec<_> = CREDITS.iter().map(|c| c.key).collect();
         assert_eq!(keys, crate::sounds::catalogue::FILE_KEYS);
