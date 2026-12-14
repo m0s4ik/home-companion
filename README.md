@@ -123,13 +123,15 @@ the wake word better. Stop pressed while he is still listening after his name co
 <img src="docs/images/speaking.png" width="400" alt="Alfred answering: how long do I boil eggs for"> <!-- state: speaking -->
 </p>
 
-**Reflexes**: the time, timers, alarms, the volume, the music, the radio and the screen ("what time is it", "set a
-timer for 10 minutes", "next song", "radio", "turn off the screen") are understood **on the device** (Vosk with a
-closed grammar): instant, and they work with the Wi-Fi down (the radio itself needs the internet). Their answers
-are spoken in Home Assistant's voice, kept on the device once heard. Anything else goes to Home Assistant.
+**Reflexes**: the time, timers, alarms, the volume, the music, the radio, the background sounds and the screen
+("what time is it", "set a timer for 10 minutes", "next song", "radio", "play the rain", "turn off the screen") are
+understood **on the device** (Vosk with a closed grammar): instant, and they work with the Wi-Fi down (the radio
+itself needs the internet). Their answers are spoken in Home Assistant's voice, kept on the device once heard.
+Anything else goes to Home Assistant.
 
 **Tools for your AI**: the device lends Home Assistant's agent its own tools over HA's built-in MCP client:
-memories, reminders, lists, timers and alarms, do not disturb, the radio, and the house **with safety gates**.
+memories, reminders, lists, timers and alarms, do not disturb, the radio, the background sounds, and the house
+**with safety gates**.
 
 More → **What to say** lists examples of each kind on the screen.
 
