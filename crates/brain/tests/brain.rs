@@ -1018,3 +1018,122 @@ fn notes_on_the_board() {
     assert!(b.replay().iter().any(|e| e["event"] == "notes"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The radio tool against a fake body: its radio subscription gets only the `radio` events,
+/// answers with `radio.result`, and the agent gets a short fact; no radio subscription, no
+/// answer in time, or nobody asking for music: an error, nothing plays.
+#[test]
+fn the_radio_asks_the_body() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::net::UnixStream;
+    let (cfg, dir) = setup("radio", "");
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    assert!(b.mcp_tools().iter().any(|t| t.name == "radio"));
+    // The screen alone: no radio to ask.
+    let _screen = Screen::connect(&b, &dir);
+    let (r, err) = tool(&b, "radio", json!({"action": "stop"}));
+    assert!(err && r.to_string().contains("not available"), "{r}");
+    // The body's radio subscription.
+    let path = dir.join("c.sock");
+    let mut sub = UnixStream::connect(&path).unwrap();
+    sub.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"radio\"]}\n")
+        .unwrap();
+    let mut events = std::io::BufReader::new(sub);
+    let mut line = String::new();
+    events.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ok\":true"), "{line}");
+    let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let a2 = asked.clone();
+    let p2 = path.clone();
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            if events.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let v: Value = serde_json::from_str(line.trim()).unwrap();
+            a2.lock().unwrap().push(v.clone());
+            let result = match (v["action"].as_str(), v["name"].as_str()) {
+                (Some("play"), Some("jazz")) => {
+                    json!({"playing": "Jazz Example", "from": "directory", "state": "playing", "already": false})
+                }
+                (Some("play"), Some(_)) => json!({"error": "not_found"}),
+                (Some("play"), None) => {
+                    json!({"playing": "Example FM", "from": "favourites", "state": "connecting", "already": false})
+                }
+                (Some("stop"), _) => json!({"stopped": true}),
+                // "status": never answered (the tool gives up).
+                _ => continue,
+            };
+            let mut c = UnixStream::connect(&p2).unwrap();
+            writeln!(
+                c,
+                "{}",
+                json!({"cmd": "radio.result", "id": v["id"], "result": result})
+            )
+            .unwrap();
+            let mut ok = String::new();
+            std::io::BufReader::new(c).read_line(&mut ok).unwrap();
+            assert!(ok.contains("\"taken\":true"), "{ok}");
+        }
+    });
+    // The subscription joins the hub right after its answer: wait for it.
+    let mut stopped = None;
+    for _ in 0..100 {
+        let (r, err) = tool(&b, "radio", json!({"action": "stop"}));
+        if !err {
+            stopped = Some(r);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(stopped, Some(json!("The radio is off.")));
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    // Status is never answered by this body: the tool gives up, nothing hangs.
+    let t0 = std::time::Instant::now();
+    let (r, err) = tool(&b, "radio", json!({"action": "status"}));
+    assert!(
+        err && r.to_string().contains("did not answer in time"),
+        "{r}"
+    );
+    assert!(t0.elapsed() < std::time::Duration::from_secs(7));
+    let (r, err) = tool(&b, "radio", json!({"action": "play", "name": "jazz"}));
+    assert!(!err, "{r}");
+    assert!(
+        r.as_str().unwrap().contains("Playing \"Jazz Example\""),
+        "{r}"
+    );
+    let (r, err) = tool(&b, "radio", json!({"action": "play", "name": "rock"}));
+    assert_eq!(
+        (r, err),
+        (
+            json!({"error": "No station called \"rock\" was found."}),
+            true
+        )
+    );
+    let (r, err) = tool(&b, "radio", json!({"action": "play", "name": "la radio"}));
+    assert_eq!((r, err), (json!("\"Example FM\" is starting."), false));
+    // A sentence that asks for nothing to play: the model may not start music.
+    b.turn(1, "Che tempo fa domani?", None);
+    let n = asked.lock().unwrap().len();
+    let (r, err) = tool(&b, "radio", json!({"action": "play", "name": "jazz"}));
+    assert!(err && r.to_string().contains("did not ask"), "{r}");
+    assert_eq!(
+        asked.lock().unwrap().len(),
+        n,
+        "nothing was sent to the body"
+    );
+    b.turn(2, "Metti un po' di jazz alla radio", None);
+    let (_, err) = tool(&b, "radio", json!({"action": "play", "name": "jazz"}));
+    assert!(!err);
+    // The events are the contract's.
+    let a = asked.lock().unwrap().clone();
+    let ask = |i: usize| (a[i]["action"].clone(), a[i].get("name").cloned());
+    assert!(a.iter().all(|e| e["event"] == "radio" && e["id"].is_i64()));
+    assert_eq!(ask(0), (json!("stop"), None));
+    assert_eq!(ask(1), (json!("status"), None));
+    assert_eq!(ask(2), (json!("play"), Some(json!("jazz"))));
+    assert_eq!(ask(4), (json!("play"), None), "\"la radio\" is no name");
+    assert_eq!(a.len(), 6);
+    let _ = std::fs::remove_dir_all(dir);
+}

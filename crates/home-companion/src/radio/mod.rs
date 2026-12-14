@@ -53,10 +53,16 @@
 //! previous) and the Music page's buttons act on the radio while it is the source. Night and do
 //! not disturb leave it playing.
 //!
+//! **By voice.** The reflexes ("radio", "cambia stazione", "spegni la radio": core.rs,
+//! `radio_plan`) use [`Radio::resume_target`] / [`Radio::next_target`] to say what will play;
+//! the brain's `radio` tool asks the body through [`asks`] (a subscription of its own to the
+//! brain, [`Radio::lookup`] for a search by name outside the screen's lists).
+//!
 //! Formats (measured, see the commit): MP3, AAC-LC, Ogg Vorbis, FLAC; never HLS, never HE-AAC
 //! (AAC+: symphonia has no SBR) or Opus. Lists leave those out; a station that turns out to be
 //! one of them fails with `Failure::Unsupported`.
 
+pub mod asks;
 pub mod directory;
 pub mod icy;
 pub mod player;

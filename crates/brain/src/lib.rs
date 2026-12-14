@@ -20,4 +20,5 @@ pub mod mcp;
 pub mod memory;
 pub mod notes;
 pub mod question;
+pub mod radio;
 pub mod safety;

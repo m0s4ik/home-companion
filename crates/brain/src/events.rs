@@ -21,6 +21,7 @@
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
+//! | `radio` | `id`, `action` (`play`, `stop`, `status`), `name` (with `play`, optional) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 
 use serde_json::{Value, json};
 
@@ -118,6 +119,14 @@ pub fn upcoming(items: &[Upcoming]) -> Value {
     json!({"event": "upcoming", "items": items})
 }
 
+/// The radio tool's question to the body (radio.rs): it answers with `radio.result` and `id`.
+pub fn radio(id: i64, action: &str, name: Option<&str>) -> Value {
+    match name {
+        Some(n) => json!({"event": "radio", "id": id, "action": action, "name": n}),
+        None => json!({"event": "radio", "id": id, "action": action}),
+    }
+}
+
 /// The board's notes, all of them.
 pub fn notes(items: &[crate::notes::Note]) -> Value {
     json!({"event": "notes", "items": items})
@@ -175,6 +184,10 @@ mod tests {
                     created: 1_794_153_600,
                 },
             ]),
+            radio(7, "play", Some("Jazz Example")),
+            radio(8, "play", None),
+            radio(9, "stop", None),
+            radio(10, "status", None),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()
