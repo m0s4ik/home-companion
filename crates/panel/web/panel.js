@@ -87,7 +87,11 @@ const IC = {
   sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
   cloud: 'M7 18h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 18z', rain: 'M7 15h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 15z M9 18l-1 2 M13 18l-1 2 M17 18l-1 2',
   snow: 'M7 15h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 15z M9 19h.1 M13 19h.1 M17 19h.1',
-  moon: 'M19 14A7 7 0 0110 5a7 7 0 109 9z', partly: 'M7 20h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 20z M12 4v1.5 M6 6.5l1 1 M18 6.5l-1 1',
+  moon: 'M19 14A7 7 0 0110 5a7 7 0 109 9z',
+  radio: 'M4 9h16v11H4z M7 9l10-5 M8.5 12.5a2 2 0 100 4 2 2 0 000-4z M14 13h3 M14 16h3',
+  play: 'M12 3a9 9 0 100 18 9 9 0 000-18z M10 8.5v7l5.5-3.5z', stopc: 'M12 3a9 9 0 100 18 9 9 0 000-18z M9.5 9.5h5v5h-5z',
+  link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1 M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
+  skipprev: 'M7 6v12 M18 6l-8 6 8 6z', skipnext: 'M17 6v12 M6 6l8 6-8 6z', pause: 'M9.5 8v8 M14.5 8v8', grip: 'M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01', partly: 'M7 20h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 20z M12 4v1.5 M6 6.5l1 1 M18 6.5l-1 1',
 };
 // The device's dock, filled (Material Design Icons, as the screen draws them).
 const MDI = {
@@ -426,6 +430,7 @@ function row(label, helpText, ctl, cls) {
 
 function drawCard(kind, model, win, emptyText, label, p) {
   if (kind === 'custom') { const g = customCard(p); if (g) return g; }
+  if (kind === 'radio') return radioCard(model, win, emptyText, label);
   const c = el('div', 'wc');
   const hd = el('div', 'hd');
   const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
@@ -450,6 +455,47 @@ function drawCard(kind, model, win, emptyText, label, p) {
       if (form === 'tm') line.append(r.note ? ico(SKY[r.note] || 'cloud', 'w') : el('span'));
       line.append(el('span', 'v' + (r.wait ? ' wait' : ' dim'), r.right || ''));
     }
+    c.append(line);
+  }
+  return wrapCard(c);
+}
+
+// The radio as the screen draws it: on, the station (its initials in a tile, its name, the
+// title or what goes on), the controls and the first favourites as chips, the one on air gold;
+// off, the favourites as rows. Only a drawing: the device's own controls are on the device.
+function radioCard(model, win, emptyText, label) {
+  const c = el('div', 'wc radio');
+  const hd = el('div', 'hd');
+  const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
+  hd.append(ico('radio'), el('span', 't', model ? model.title : label || ''));
+  if (w && w.aside) {
+    const a = el('span', 'a');
+    if (model.live) a.append(el('i', 'onair' + (model.live.note === 'playing' ? '' : ' idle')));
+    a.append(document.createTextNode(w.aside));
+    hd.append(a);
+  }
+  c.append(hd);
+  const tile = r => el('span', 'ini', r.left || '');
+  if (model && model.live) {
+    const l = model.live;
+    const on = el('div', 'live');
+    const words = el('div', 'grow');
+    words.append(el('b', null, l.text || ''), el('span', null, l.right || ''));
+    const ctl = el('div', 'tp');
+    const disc = el('span', 'disc');
+    disc.append(ico(l.note === 'playing' || l.note === 'connecting' ? 'pause' : 'play', ''));
+    ctl.append(ico('skipprev', ''), disc, ico('skipnext', ''));
+    on.append(tile(l), words, ctl);
+    c.append(on);
+    const chips = el('div', 'chips');
+    for (const r of (w ? w.rows : [])) chips.append(el('span', r.trend > 0 ? 'on' : null, r.text || ''));
+    c.append(chips);
+    return wrapCard(c);
+  }
+  if (!w || !w.rows.length) { c.append(el('div', 'empty', emptyText)); return wrapCard(c); }
+  for (const r of w.rows) {
+    const line = el('div', 'rw rd');
+    line.append(el('i', 'tri'), el('span', null, r.text), el('span', 'v dim', r.right || ''));
     c.append(line);
   }
   return wrapCard(c);
@@ -547,7 +593,7 @@ function deviceScreen(p, model, win) {
     const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
     const n = w ? w.rows.length : 0;
     const form = model && model.layout === 'weather' && model.hero ? 'wx' : model && model.layout === 'hours' && n ? 'hours'
-      : 'n' + Math.min(4, Math.max(1, n || 2));
+      : model && model.layout === 'radio' ? 'on' : 'n' + Math.min(4, Math.max(1, n || 2));
     card.firstChild.classList.add(form);
     slot.append(card);
   }
@@ -1162,7 +1208,9 @@ async function undo() {
 // A tap adds it; the hits stay, the chosen one marked. The state outlives the page's drawing.
 const finds = {};
 
-function finder(what, labelKey, has, add) {
+// `opt.actions(h, li, search)`: the row's own buttons instead of a tap on the row (the radio:
+// listen, add).
+function finder(what, labelKey, has, add, opt) {
   const id = 'find-' + what;
   const f = el('div', 'find');
   const i = el('input');
@@ -1207,6 +1255,7 @@ function finder(what, labelKey, has, add) {
         }
         li.append(val);
       }
+      if (opt && opt.actions) { opt.actions(h, li, st.id); out.append(li); continue; }
       const a = el('span', 'add');
       if (has(h)) {
         a.classList.add('have');
@@ -1255,7 +1304,11 @@ function finder(what, labelKey, has, add) {
         st.rows = s.rows;
         st.show();
         if (s.rows || (what !== 'quote' && what !== 'city') || n > 70) { st.rows = true; st.show(); return; }
-      } else if (s.status !== 'waiting') break;
+      } else if (s.status !== 'waiting') {
+        // The reason, when the body gives one in words the panel has (the radio's directory).
+        if (s.why && T['panel_radio_why_' + s.why]) { st.hits = t('panel_radio_why_' + s.why); st.show(); return; }
+        break;
+      }
     }
     if (st.hits === null) { st.hits = t('panel_search_failed'); st.show(); }
   };
@@ -1377,6 +1430,7 @@ const EDIT = {
     listBlock('sensors', 'sensor', 'panel_shown_sensors', 'panel_add_sensor', 'panel_src_sensors')(c, p);
   },
   notes: c => notesBlock(c),
+  radio: c => { radioBlock(c); RD.last = JSON.stringify(radioState().status); clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 3000); },
   check: c => {
     const ul = el('ul', 'group');
     for (const key of ['check_openings', 'check_batteries']) {
@@ -1428,6 +1482,200 @@ const EDIT = {
     c.append(label(t('panel_who')), ul, help('panel_people_hint'));
   },
 };
+
+// ---- The radio: what plays on the device (with Stop), a search by name (each hit with Listen
+// and Add), the favourites (drag by the handle or arrow keys; Listen or Stop; remove with Undo),
+// an address by hand. Listen plays on the device, never in this browser: the body has the
+// station; the page sends its ref (an address only when typed here).
+
+const RD = { hand: false, url: '', name: '', last: '' };
+
+function radioState() { return (D.widgets && D.widgets.radio) || { status: null, favourites: [], limits: {} }; }
+
+// Sounding: playing or about to (what Stop is for).
+function sounding(ref) {
+  const st = radioState().status;
+  return !!st && st.ref === ref && (st.state === 'playing' || st.state === 'connecting');
+}
+
+function tookRadio(r) {
+  if (!r || !r.ok) return false;
+  if (r.radio && D.widgets) D.widgets.radio = r.radio;
+  RD.last = JSON.stringify(radioState().status);
+  return true;
+}
+
+async function radioPlay(body, label) {
+  const r = await api('/api/radio/play', body);
+  if (!tookRadio(r)) { toast(errorText(r.error), true); render(true); return r; }
+  toast(t('panel_radio_starting', { w: short(label) }));
+  radioSoon();
+  render(true);
+  return r;
+}
+
+async function radioStop() {
+  const r = await api('/api/radio/stop', {});
+  if (!tookRadio(r)) { toast(errorText(r.error), true); return; }
+  toast(t('panel_radio_stopped'));
+  radioSoon();
+  render(true);
+}
+
+// Listen or Stop for a station, as it plays now.
+function listenButton(ref, label, body) {
+  if (sounding(ref)) {
+    const b = ibtn('stopc', t('panel_radio_stop_x', { w: label }), radioStop, 'ibtn on');
+    return b;
+  }
+  return ibtn('play', t('panel_radio_listen_x', { w: label }), ev => { ev.currentTarget.disabled = true; radioPlay(body, label); });
+}
+
+async function radioAdd(body, label) {
+  const a = await api('/api/radio/add', body);
+  if (!took(a)) return a;
+  tookRadio(a);
+  toast(t('panel_added', { w: short(label) }), {
+    undo: async () => { const r = await api('/api/radio/remove', { ref: a.added }); if (took(r)) { tookRadio(r); render(true); } },
+  });
+  render(true);
+  return a;
+}
+
+function radioBlock(c) {
+  const R = radioState();
+  const mine = R.favourites || [];
+  const st = R.status;
+  // What plays on the device now.
+  if (st) {
+    const box = el('div', 'nowon');
+    const words = el('div', 'grow');
+    const top = el('span', 'k');
+    if (st.state === 'playing') top.append(el('i', 'onair'));
+    top.append(document.createTextNode(t('panel_radio_now') + ' · ' + st.aside));
+    words.append(top, el('b', null, st.name), el('span', null, st.line || ''));
+    box.append(words);
+    if (st.state !== 'paused' && st.state !== 'failed') box.append(button('btn quiet', t('panel_radio_stop'), radioStop, 'stopc'));
+    else box.append(listenButton(st.ref, st.name, { ref: st.ref }));
+    c.append(box);
+  }
+  c.append(label(t('panel_add_radio'), 'find-radio'));
+  c.append(finder('radio', 'panel_add_radio', () => false, () => null, {
+    actions: (h, li, search) => {
+      li.append(listenButton(h.ref, h.name, { search, ref: h.ref }));
+      if (mine.some(x => x.ref === h.ref)) {
+        const a = el('span', 'add have');
+        a.append(ico('ok'), el('span', 'sr', t('panel_already')));
+        a.title = t('panel_already');
+        li.append(a);
+      } else {
+        li.append(ibtn('plus', t('panel_radio_add_x', { w: h.name }), async ev => {
+          const b = ev.currentTarget;
+          b.disabled = true;
+          const r = await radioAdd({ search, ref: h.ref }, h.name);
+          if (r && !r.ok) { b.disabled = false; toast(errorText(r.error), true); }
+        }, 'ibtn add'));
+      }
+    },
+  }));
+  c.append(help('panel_radio_on_device'));
+  // Your stations, in the order of the widget.
+  const head = el('div', 'turnhead');
+  head.append(el('span', 'lab grow', t('panel_radio_mine')));
+  if (mine.length) head.append(el('span', 'fine num', mine.length + '/' + (R.limits.favourites || 24)));
+  c.append(head);
+  const ul = el('ul', 'group mine');
+  if (!mine.length) ul.append(el('li', 'row empty', t('panel_empty_radio')));
+  for (const s of mine) {
+    const li = el('li', 'row');
+    li.dataset.id = s.ref;
+    const g = ibtn('grip', t('panel_move', { w: s.name }), null, 'ibtn grip');
+    const nm = el('div', 'txt');
+    nm.append(el('b', null, s.name), el('span', null, s.detail || ''));
+    if (sounding(s.ref)) li.classList.add('playing');
+    li.append(g, nm, listenButton(s.ref, s.name, { ref: s.ref }), ibtn('close', t('panel_remove_x', { w: s.name }), async () => {
+      const a = await api('/api/radio/remove', { ref: s.ref });
+      if (!took(a)) { toast(errorText(a.error), true); return; }
+      tookRadio(a);
+      render(true);
+      toast(t('panel_removed', { w: short(s.name) }), a.undo ? { undo: async () => { await undo(); } } : {});
+    }));
+    ul.append(li);
+  }
+  sortable(ul, async (ids, id, keys) => {
+    const a = await api('/api/radio/move', { ref: id, to: ids.indexOf(id) });
+    if (took(a)) tookRadio(a); else toast(errorText(a.error), true);
+    render(true);
+    if (keys) refocus(id);
+  });
+  c.append(ul);
+  if (mine.length >= (R.limits.favourites || 24)) c.append(help('panel_list_full'));
+  // An address by hand: a link that opens two fields.
+  const hand = el('div', 'byhand');
+  const open = button('btn quiet inl', t('panel_radio_by_hand'), () => { RD.hand = !RD.hand; render(true); setTimeout(() => { const f = document.getElementById('rd-url'); if (f && RD.hand) f.focus(); }, 0); }, 'link');
+  open.setAttribute('aria-expanded', String(RD.hand));
+  open.id = 'rd-hand';
+  hand.append(open);
+  if (RD.hand) {
+    const form = el('form', 'handform');
+    const u = el('input');
+    u.type = 'url';
+    u.id = 'rd-url';
+    u.maxLength = R.limits.url || 512;
+    u.placeholder = 'https://';
+    u.autocomplete = 'off';
+    u.spellcheck = false;
+    u.value = RD.url;
+    u.addEventListener('input', () => { RD.url = u.value; });
+    const n = el('input');
+    n.type = 'text';
+    n.id = 'rd-name';
+    n.maxLength = R.limits.name || 80;
+    n.autocomplete = 'off';
+    n.value = RD.name;
+    n.addEventListener('input', () => { RD.name = n.value; });
+    const body = () => ({ url: u.value.trim(), name: n.value.trim() });
+    const listen = button('btn quiet', t('panel_radio_listen'), () => { if (u.value.trim()) radioPlay(body(), n.value.trim() || u.value.trim()); }, 'play');
+    listen.id = 'rd-listen';
+    const add = button('btn primary', t('panel_add'), null, 'plus');
+    add.type = 'submit';
+    add.id = 'rd-add';
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      if (!u.value.trim()) { u.focus(); return; }
+      add.disabled = true;
+      const r = await radioAdd(body(), n.value.trim() || u.value.trim());
+      add.disabled = false;
+      if (r && !r.ok) { toast(errorText(r.error), true); return; }
+      RD.url = ''; RD.name = ''; RD.hand = false;
+      render(true);
+    });
+    const bar = el('div', 'bar');
+    bar.append(listen, add);
+    form.append(label(t('panel_radio_address'), 'rd-url'), u, label(t('panel_radio_name'), 'rd-name'), n, bar);
+    hand.append(form);
+  }
+  c.append(hand);
+  c.append(help('panel_radio_src'));
+}
+
+// What plays, asked every 3 s while the radio's editor is open (and sooner after Listen or
+// Stop); a change draws the page again, the preview with it.
+let radioTimer = 0;
+function radioSoon() { clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 1200); }
+async function radioPoll() {
+  clearTimeout(radioTimer);
+  // Only while the radio's editor is on the page.
+  if (!inside || route().p !== 'home' || !document.getElementById('find-radio')) return;
+  radioTimer = setTimeout(radioPoll, 3000);
+  if (document.hidden || busyHere()) return;
+  const r = await api('/api/radio');
+  if (!r.ok || !D.widgets) return;
+  const now = JSON.stringify(r.radio.status);
+  if (now === RD.last) return;
+  const w = await api('/api/widgets');
+  if (took(w) && route().p === 'home' && !busyHere()) render(true);
+}
 
 // The board: a note per line, the pencil puts it back in the box, the bin removes it (Undo
 // writes it again); 280 characters at most.

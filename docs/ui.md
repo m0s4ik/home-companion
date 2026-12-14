@@ -179,7 +179,9 @@ its ring and the gold fill) and No stays a target that wins.
   Shopping, Settings, with Access as the last group of Settings; a tab bar at the bottom on a phone, a rail on the
   left on a desk). Home draws the device's screen whole with the chosen widget in its slot, the rotation as a
   numbered strip under it and the chosen widget's editor beside it (on a desk one screen with no scrolling: the
-  device as large as the height left by the strip, the strip's tiles one line each, only the editor scrolls); Screen is the remote screen (off unless switched
+  device as large as the height left by the strip, the strip's tiles one line each, only the editor scrolls; the Radio's editor: what plays now with Stop, a search by name whose hits have Listen and
+  Add, the favourites with a handle, Listen or Stop and remove with Undo, an address by hand; Listen plays on the device,
+  never in the browser); Screen is the remote screen (off unless switched
   on on the device; each start asked on the device first, dialog `remote-ask` with Deny · Allow, 30 s then refused,
   unless Ask on the screen first is switched off there after the warning `remote-confirm-off`; one controller at a
   time, the device's sign with Stop; every page classified shown or hidden in `remote_ui.rs` `REMOTE_PAGES`, hidden

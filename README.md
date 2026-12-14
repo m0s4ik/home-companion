@@ -88,7 +88,8 @@ Where the data comes from, and what leaves your home network:
 Settings → Access from the browser turns on a page for a phone or a computer on the home network: its address and a
 QR code are on that screen, and every new device must be allowed there first, after comparing a code (up to five;
 each can be revoked). **Home** draws the device's screen with the widget in place, the rotation as a strip to drag
-into order, and each widget's editor: its markets, cities or sensors, its name, on the home or not. **Board** sets the
+into order, and each widget's editor: its markets, cities or sensors, its name, on the home or not. The Radio's editor searches stations by name and keeps the favourites in order;
+its Listen plays a station on the device, never in the browser. **Board** sets the
 board's pages and custom widgets (above). **Shopping**
 ticks and deletes items of Home Assistant's lists; **Settings** has the device's settings. In English, Italian,
 German and Dutch.
