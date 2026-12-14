@@ -399,28 +399,28 @@ impl StationList {
 
 // ---- the device's country ------------------------------------------------------------------
 
-/// The device's country (ISO 3166-1 alpha-2): the region of its locale ("de_AT.UTF-8" → AT),
-/// else its time zone's country in tzdata's `zone.tab` ("Europe/Rome" → IT); None when neither
-/// says (the Stations page then lists the most voted of every country).
+/// The device's country (ISO 3166-1 alpha-2): its time zone's country in tzdata's `zone.tab`
+/// ("Europe/Rome" → IT: where the device is, whatever language the system was set up in), else
+/// the region of its locale ("de_AT.UTF-8" → AT); None when neither says (the Stations page then
+/// lists the most voted of every country).
 pub fn country_of(locale: Option<&str>, tz: Option<&str>, zone_tab: &str) -> Option<String> {
-    let region = locale.and_then(|l| {
-        let l = l.split(['.', '@']).next()?;
+    let zone = tz.and_then(|tz| {
+        let tz = tz.trim().trim_start_matches(':');
+        zone_tab
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| {
+                let mut f = l.split('\t');
+                let cc = f.next()?;
+                let _coords = f.next()?;
+                (f.next()? == tz && cc.len() == 2).then(|| cc.to_ascii_uppercase())
+            })
+    });
+    zone.or_else(|| {
+        let l = locale?.split(['.', '@']).next()?;
         let (_, r) = l.split_once(['_', '-'])?;
         (r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic())).then(|| r.to_ascii_uppercase())
-    });
-    if region.is_some() {
-        return region;
-    }
-    let tz = tz?.trim().trim_start_matches(':');
-    zone_tab
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .find_map(|l| {
-            let mut f = l.split('\t');
-            let cc = f.next()?;
-            let _coords = f.next()?;
-            (f.next()? == tz && cc.len() == 2).then(|| cc.to_ascii_uppercase())
-        })
+    })
 }
 
 /// The time zone's name from `/etc/localtime`'s link ("…/zoneinfo/Europe/Rome").
@@ -429,8 +429,8 @@ pub fn zone_of_link(target: &str) -> Option<String> {
     (!z.is_empty()).then(|| z.to_string())
 }
 
-/// [`country_of`] on this device: `LC_ALL`, `LC_MESSAGES`, `LANG`; `TZ`, `/etc/timezone`,
-/// `/etc/localtime`; `/usr/share/zoneinfo/zone.tab`. Read once, at the first open of the page.
+/// [`country_of`] on this device: `TZ`, `/etc/timezone`, `/etc/localtime` and
+/// `/usr/share/zoneinfo/zone.tab`; `LC_ALL`, `LC_MESSAGES`, `LANG`. Read once, at the first open of the page.
 pub fn device_country() -> Option<String> {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -803,8 +803,14 @@ mod tests {
     fn the_country_from_the_locale_or_the_zone() {
         let tab = "# comment\nIT\t+4154+01229\tEurope/Rome\nAT\t+4813+01620\tEurope/Vienna\n\
                    US\t+404251-0740023\tAmerica/New_York\tEastern (most areas)\n";
+        // The zone first: an image built with en_US.UTF-8 in Italy is in Italy.
         assert_eq!(
-            country_of(Some("de_AT.UTF-8"), Some("Europe/Rome"), tab).as_deref(),
+            country_of(Some("en_US.UTF-8"), Some("Europe/Rome"), tab).as_deref(),
+            Some("IT")
+        );
+        // No zone, or one with no country (UTC): the locale's region.
+        assert_eq!(
+            country_of(Some("de_AT.UTF-8"), Some("Etc/UTC"), tab).as_deref(),
             Some("AT")
         );
         assert_eq!(country_of(Some("pt-br"), None, tab).as_deref(), Some("BR"));
