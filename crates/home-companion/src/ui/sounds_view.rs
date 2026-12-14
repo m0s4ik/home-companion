@@ -3,7 +3,7 @@
 
 //! The background sounds (crate::sounds) as the screen draws them, pure: the widget's page
 //! (the first [`PADS`] sounds of the user's order as pads), the Sounds page (all of them, each
-//! with its level, the sleep timer, All off) and the line of More's tile. The screen's side is
+//! with its level, the sleep timer, All off). The screen's side is
 //! ui/screen/sounds_ui.rs.
 
 use std::time::Duration;
@@ -169,11 +169,6 @@ pub fn page(s: &Status, t: &dyn Fn(&str) -> String) -> SoundsPage {
     }
 }
 
-/// More's Sounds tile: "2 on · off in 42 min", or "Off".
-pub fn tile_line(s: &Status, t: &dyn Fn(&str) -> String) -> String {
-    summary(s, &t("sounds_none"), t)
-}
-
 /// The sleep timer's choice lit: the running timer's minutes (0: none).
 pub fn lit(s: &Status) -> u32 {
     s.timer.and(s.timer_minutes).unwrap_or(0)
@@ -287,7 +282,6 @@ mod tests {
         assert_eq!(timer_command(30, 0), Command::Timer(Some(30)));
         assert_eq!(timer_command(30, 60), Command::Timer(Some(30)));
         assert_eq!(timer_command(60, 60), Command::Timer(None));
-        assert_eq!(tile_line(&status(&[], None), &t), "Off");
         assert_eq!(minutes_left(Duration::from_secs(1)), 1);
     }
 }

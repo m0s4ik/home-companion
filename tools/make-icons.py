@@ -81,11 +81,11 @@ USED["stop"] = [36]
 USED["pause"] = [44, 36, 28, 24]
 USED["play"] = [44, 36, 28]
 # the background sounds: each sound's glyph (the widget's pads, the page's tiles), the widget's
-# header and More's tile, the widget's sleep timer and its key that turns them all off
+# header, the widget's sleep timer and its key that turns them all off
 for _k in ["weather-pouring", "fireplace", "weather-lightning", "weather-windy", "waves", "water",
            "bird", "weather-night", "coffee", "train", "waveform", "sine-wave"]:
     USED[_k] = sorted(set(USED.get(_k, [])) | {36}, reverse=True)
-USED["waveform"] = sorted(set(USED["waveform"]) | {48, 28}, reverse=True)
+USED["waveform"] = sorted(set(USED["waveform"]) | {28}, reverse=True)
 USED["stop"] = [36, 28]
 USED["timer"] = [48, 32, 28, 24]
 

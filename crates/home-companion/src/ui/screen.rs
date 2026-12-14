@@ -5341,7 +5341,7 @@ impl<S: Screen> Ui<S> {
             // its widget are radio_ui.rs's.
             UiCommand::Radio(e) => self.on_radio_event(e),
             // The background sounds' status and refusals (crate::sounds, its contract at the
-            // top): the widget, the Sounds page, More's tile (sounds_ui.rs).
+            // top): the widget and the Sounds page (sounds_ui.rs).
             UiCommand::Sounds(e) => self.on_sounds_event(e),
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
@@ -10531,7 +10531,7 @@ mod tests {
     /// The background sounds' controls on a real (headless) screen reach the core: the widget's
     /// pads and All off, a tap elsewhere opens the Sounds page, its tiles, a level bar, the
     /// sleep timer (the choice lit cancels it) and All off; the status that comes back lights
-    /// them; a fifth sound refused says so; More's tile says what is on.
+    /// them; a fifth sound refused says so.
     /// The turn goes to the sounds' page and holds there when one comes on (the radio's pin).
     #[test]
     fn the_widget_holds_on_the_sounds_while_one_is_on() {
@@ -10594,10 +10594,8 @@ mod tests {
         ui.refresh_home();
         // Before the first status there is nothing to show.
         assert_eq!(w.get_widget_count(), 1);
-        assert!(!w.get_sounds_shown());
         ui.on_sounds_event(Event::Status(samples::sounds_status(false)));
         assert_eq!(w.get_widget_count(), 2);
-        assert!(w.get_sounds_shown());
         let shown = ui.widget.borrow_mut().swipe(1, Instant::now()).unwrap();
         ui.show_widget(&shown);
         assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds));
@@ -10676,10 +10674,6 @@ mod tests {
             before.row_data(0).unwrap().level == 25,
             "the same model, row by row"
         );
-        // More's tile says it.
-        assert_eq!(w.get_tile_sounds(), "2 on · off in 42 min");
-        ui.on_sounds_event(Event::Status(samples::sounds_status(false)));
-        assert_eq!(w.get_tile_sounds(), "Off");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

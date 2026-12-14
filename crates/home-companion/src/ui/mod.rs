@@ -331,8 +331,6 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
     fn set_sounds(&self, p: &sounds_view::SoundsPage);
-    /// More's Sounds tile: there (the sounds on this device) and its line.
-    fn set_sounds_tile(&self, shown: bool, line: &str);
     /// A short line over the home and the Sounds page ("" none): a refusal.
     fn set_sounds_notice(&self, line: &str);
     /// The sounds' controls: ("toggle", key), ("timer", minutes), ("all-off", "").
@@ -1447,10 +1445,6 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_sounds_on_count(self, p.on as i32);
                 $m::CompanionWindow::set_sounds_bar(self, p.bar.as_str().into());
                 $m::CompanionWindow::set_sounds_timer(self, p.timer as i32);
-            }
-            fn set_sounds_tile(&self, shown: bool, line: &str) {
-                $m::CompanionWindow::set_sounds_shown(self, shown);
-                $m::CompanionWindow::set_tile_sounds(self, line.into());
             }
             fn set_sounds_notice(&self, line: &str) {
                 $m::CompanionWindow::set_sounds_notice(self, line.into());

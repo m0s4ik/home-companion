@@ -1005,17 +1005,13 @@ export component CompanionWindow inherits Window {
     callback radio-action(string, string);
     // More's Widgets tile: "5 on the home · Radio on air".
     in property <string> tile-widgets: "";
-    // ---- The background sounds (ui/sounds_view.rs). `sounds-shown`: there on this device
-    // (More's tile, the page).
-    in property <bool> sounds-shown: false;
+    // ---- The background sounds (ui/sounds_view.rs).
     in property <[SoundTile]> sounds-tiles;
     in property <int> sounds-on-count: 0;
     // The bar's words: what is on and when it ends, or how to start.
     in property <string> sounds-bar;
     // The sleep timer's choice lit (minutes), 0 none.
     in property <int> sounds-timer: 0;
-    // More's Sounds tile: "2 on · off in 42 min", "Off".
-    in property <string> tile-sounds: "";
     // A short line over the home and the Sounds page (four at most), "" none.
     in property <string> sounds-notice;
     in-out property <string> sounds-back: "home";

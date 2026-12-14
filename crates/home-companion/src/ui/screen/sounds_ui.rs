@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The screen's side of the background sounds (crate::sounds, drawn through
-//! ui/sounds_view.rs): the widget's Sounds page, the Sounds page, More's Sounds tile.
+//! ui/sounds_view.rs): the widget's Sounds page and the Sounds page.
 //!
 //! - **What it knows** comes as `UiCommand::Sounds` events: the status (after every command,
 //!   and while the sleep timer counts), and the refusals, said for a few seconds on a short
@@ -112,15 +112,12 @@ impl<S: Screen> Ui<S> {
         }));
     }
 
-    /// The Sounds page and More's Sounds tile.
+    /// The Sounds page.
     pub(super) fn refresh_sounds(&self) {
         let l = self.locale.borrow();
         let t = |k: &str| l.text(k).to_string();
         let s = self.sounds.borrow();
         let page = sounds_view::page(&s.status, &t);
         self.screen.set_sounds(&page);
-        let shown = self.opts.sounds && !s.status.sounds.is_empty();
-        self.screen
-            .set_sounds_tile(shown, &sounds_view::tile_line(&s.status, &t));
     }
 }

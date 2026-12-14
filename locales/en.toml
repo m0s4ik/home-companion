@@ -1024,7 +1024,7 @@ radio_tile_on_air = "Radio on air"
 radio_tile_paused = "Radio paused"
 radio_tile_failed = "Radio not reachable"
 
-# The background sounds (ui/sounds_view.rs): the widget, the Sounds page, More's tile.
+# The background sounds (ui/sounds_view.rs): the widget and the Sounds page.
 widget_sounds = "Sounds"
 widget_sounds_tap = "Tap one to turn it on"
 sounds = "Sounds"
