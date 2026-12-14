@@ -453,6 +453,12 @@ impl Radio {
         lock(&self.0.st).status.clone()
     }
 
+    /// Counts every start, pause and stop: a status seen after it grew is newer than a command
+    /// given before.
+    pub fn changes(&self) -> u64 {
+        lock(&self.0.st).generation
+    }
+
     /// A station is current (playing, connecting, paused or failed): the radio is the music.
     pub fn is_on(&self) -> bool {
         lock(&self.0.st).status.is_some()

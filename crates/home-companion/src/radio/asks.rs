@@ -90,10 +90,17 @@ pub fn name_words(s: &str) -> Vec<String> {
     if w.is_empty() { all } else { w.to_vec() }
 }
 
+/// Words in many stations' names that say nothing of which one ("Radio FM" names no station
+/// in "Jazz FM").
+const GENERIC: [&str; 8] = [
+    "radio", "fm", "am", "the", "web", "live", "online", "station",
+];
+
 /// How well a station's name answers what was asked (lower is better; None: not at all):
 /// the same words (0), the same letters without spaces ("dee jay" = "deejay", 1), every word
 /// asked in the name ("jazz" in "Jazz Example", 2), every word of the name in what was asked
-/// ("example fm tonight" for "Example FM", 3; the longer name first among those).
+/// ("example fm tonight" for "Example FM", 3; the longer name first among those; only for a
+/// name with a word of its own, not one of [`GENERIC`] only).
 fn rank(asked: &[String], name: &[String]) -> Option<u16> {
     if asked.is_empty() || name.is_empty() {
         return None;
@@ -104,7 +111,9 @@ fn rank(asked: &[String], name: &[String]) -> Option<u16> {
         Some(1)
     } else if asked.iter().all(|w| name.contains(w)) {
         Some(2)
-    } else if name.iter().all(|w| asked.contains(w)) {
+    } else if name.iter().all(|w| asked.contains(w))
+        && name.iter().any(|w| !GENERIC.contains(&w.as_str()))
+    {
         Some(300 + 99 - name.len().min(99) as u16)
     } else {
         None
@@ -154,14 +163,17 @@ pub fn status_result(radio: &Radio) -> Value {
     }
 }
 
-/// Waits for `station` to sound (or fail) after it was asked to play.
-fn started(radio: &Radio, station: &Station, from: &str, wait: Duration) -> Value {
+/// Waits for `station` to sound (or fail) after it was asked to play. `asked_at` is the
+/// radio's [`Radio::changes`] before the command went to the core: a failure older than that
+/// (the same station failed an hour ago) is not this start's.
+fn started(radio: &Radio, station: &Station, from: &str, wait: Duration, asked_at: u64) -> Value {
     let until = Instant::now() + wait;
     loop {
         let s = radio.status().filter(|s| s.station.key() == station.key());
+        let fresh = radio.changes() > asked_at;
         match s.as_ref().map(|s| &s.state) {
-            Some(PlayState::Playing) => break,
-            Some(PlayState::Failed(f)) => {
+            Some(PlayState::Playing) if fresh => break,
+            Some(PlayState::Failed(f)) if fresh => {
                 let reason = match f {
                     super::Failure::Unsupported(_) | super::Failure::NotAudio => "unsupported",
                     super::Failure::Network(_) | super::Failure::Http(_) => "network",
@@ -189,6 +201,7 @@ pub fn answer(
     waits: (Duration, Duration),
 ) -> Value {
     let (search_wait, start_wait) = waits;
+    let asked_at = radio.changes();
     let sounding = radio.status().filter(|s| s.sounding()).map(|s| s.station);
     let already = |st: &Station| {
         json!({"playing": st.name, "from": "current", "state": "playing",
@@ -208,7 +221,7 @@ pub fn answer(
             (Some(_), Some(p)) => already(&p),
             (Some(t), None) => {
                 act(Command::Resume);
-                started(radio, &t, "favourites", start_wait)
+                started(radio, &t, "favourites", start_wait, asked_at)
             }
         },
         Ask::Play(Some(name)) => {
@@ -218,7 +231,7 @@ pub fn answer(
                     return already(f);
                 }
                 act(Command::PlayStation(f.clone()));
-                return started(radio, f, "favourites", start_wait);
+                return started(radio, f, "favourites", start_wait, asked_at);
             }
             let found = radio
                 .lookup(Query::Name(name.clone()), SEARCH_LIMIT)
@@ -230,7 +243,7 @@ pub fn answer(
                             return already(st);
                         }
                         act(Command::PlayStation(st.clone()));
-                        started(radio, st, "directory", start_wait)
+                        started(radio, st, "directory", start_wait, asked_at)
                     }
                     None => json!({"error": "not_found"}),
                 },
@@ -310,6 +323,13 @@ mod tests {
         assert_eq!(m("rock"), None);
         assert_eq!(m(""), None);
         assert_eq!(match_favourite(&[], "jazz"), None);
+        // A name of generic words only does not take a request that names others (m11).
+        let generic = [st("Radio FM"), st("Example FM")];
+        let g = |n: &str| match_favourite(&generic, n).map(|s| s.name.as_str());
+        assert_eq!(g("Jazz FM"), None, "the directory is asked");
+        assert_eq!(g("radio fm"), Some("Radio FM"));
+        assert_eq!(g("fm"), Some("Radio FM"));
+        assert_eq!(g("example fm tonight"), Some("Example FM"));
         // "radio" alone keeps its word: only a station named so.
         assert_eq!(name_words("Radio"), ["radio"]);
         assert_eq!(name_words("The Radio"), ["the", "radio"]);
@@ -345,8 +365,10 @@ mod tests {
             &prog,
             format!(
                 "#!/bin/sh\ncase \"$*\" in\n*stations/search*) {search} ;;\n*json/*) printf '[]\\n200 ' ;;\n\
-                 *) printf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'; cat '{t}' '{t}' '{t}'; exec sleep 30 ;;\nesac\n",
-                t = tone.display()
+                 *) [ -e '{d}/fail' ] && {{ printf 'HTTP/1.1 404 Not Found\\r\\n\\r\\n'; exit 0; }}\n\
+                 printf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'; cat '{t}' '{t}' '{t}'; exec sleep 30 ;;\nesac\n",
+                t = tone.display(),
+                d = dir.display()
             ),
         )
         .unwrap();
@@ -427,6 +449,56 @@ mod tests {
         assert!(!r.is_on());
         // Off: "play" with no name plays the last one heard.
         assert_eq!(ask(Ask::Play(None))["playing"], "Jazz Example");
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The favourite failed a while ago (its status stays Failed); now it works: "play the
+    /// radio" through the agent answers playing, not the old failure (m1 of the review).
+    #[test]
+    fn an_old_failure_is_not_this_start_s() {
+        let fav = Station {
+            name: "Radio Example FM".into(),
+            url: "https://radio.example/fm".into(),
+            codec: "OGG".into(),
+            ..Station::default()
+        };
+        let (r, _audio, dir) = radio_with("stale", std::slice::from_ref(&fav), JAZZ);
+        std::fs::write(dir.join("fail"), "").unwrap();
+        r.command(Command::PlayStation(fav.clone()));
+        let t0 = Instant::now();
+        while !r
+            .status()
+            .is_some_and(|s| matches!(s.state, PlayState::Failed(_)))
+        {
+            assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", r.status());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::remove_file(dir.join("fail")).unwrap();
+        // The command reaches the core later than the brain looks.
+        let rc = r.clone();
+        let act = move |c| {
+            let rc = rc.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                rc.command(c)
+            });
+        };
+        let waits = (Duration::from_secs(5), Duration::from_secs(5));
+        for ask in [Ask::Play(None), Ask::Play(Some("example fm".into()))] {
+            let a = answer(&r, &ask, &act, waits);
+            assert_eq!(a["playing"], "Radio Example FM", "{ask:?}: {a}");
+            std::fs::write(dir.join("fail"), "").unwrap();
+            r.command(Command::Stop);
+            r.command(Command::PlayStation(fav.clone()));
+            while !r
+                .status()
+                .is_some_and(|s| matches!(s.state, PlayState::Failed(_)))
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::fs::remove_file(dir.join("fail")).unwrap();
+        }
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
