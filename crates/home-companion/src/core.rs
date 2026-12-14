@@ -2465,7 +2465,17 @@ impl Core {
                     Reflex::MusicNext => (Remote::Next, "reflex_music_next"),
                     _ => (Remote::Previous, "reflex_music_previous"),
                 };
-                if self.radio_is_music() {
+                // A bare "stop" silences what sounds, as the Stop key at home: the music first,
+                // else the background sounds (all off, their own confirmation).
+                let music_sounds = self.d.radio.as_ref().is_some_and(|r| r.sounding())
+                    || self.d.music.as_ref().is_some_and(|m| m.playing());
+                if remote == Remote::Pause
+                    && !music_sounds
+                    && self.d.sounds.as_ref().is_some_and(|s| s.sounding())
+                {
+                    log::info!(event = "sounds_stop", by = "reflex"; "\"stop\" with only the background sounds: all off");
+                    self.sounds_reflex(&Reflex::SoundsOff)
+                } else if self.radio_is_music() {
                     // The radio is the music: pause closes the stream, play opens it again,
                     // next and previous walk the favourites.
                     self.radio_command(match remote {

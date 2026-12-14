@@ -46,7 +46,8 @@
 //! character listens, thinks, speaks (announcements too) or a timer or alarm rings
 //! ([`Sounds::duck`]). Night and do not disturb leave them on. Stop in a conversation does not
 //! touch them (nor the radio); Stop at home, where it pauses the music, turns them off when no
-//! music sounds (core.rs, `on_stop`).
+//! music sounds (core.rs, `on_stop`), and so does a bare "stop" / "ferma" said to the device
+//! (the music's pause reflex).
 //!
 //! **Where things live.** `settings.toml`, `[sounds]`: `order = [...]` and `[sounds.levels]`
 //! (`rain = 70`...), written by the sounds a second after a change (unknown keys kept). What

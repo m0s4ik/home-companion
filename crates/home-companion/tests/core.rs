@@ -755,6 +755,65 @@ fn the_background_sounds_by_a_reflex() {
     );
 }
 
+/// A bare "ferma" (the music's pause) with only the background sounds on turns them off, with
+/// their confirmation; with the radio playing it pauses the radio and leaves the sounds on.
+#[test]
+fn a_bare_stop_turns_the_sounds_off_unless_music_plays() {
+    use home_companion::sounds::{Command, Event, Sounds};
+    let answer = |ui: &[UiCommand]| {
+        ui.iter()
+            .rev()
+            .find_map(|c| match c {
+                UiCommand::Answer(a) if !a.is_empty() => Some(a.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let last_on = |ui: &[UiCommand]| {
+        ui.iter()
+            .rev()
+            .find_map(|c| match c {
+                UiCommand::Sounds(Event::Status(s)) => Some(s.on),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let rain: &dyn Fn(&Sounds) = &|s| s.command(Command::On("rain".into()));
+    let (ui, _, summary) = reflex_run_sounds("ferma", Some(rain), |_| {});
+    assert_eq!(answer(&ui), "Suoni spenti.");
+    assert_eq!(last_on(&ui), 0);
+    assert_eq!(summary.detections_sent, 0, "nothing went to Home Assistant");
+
+    let favs = radio_setup("stop-sounds", &["Example FM"]);
+    let made = favs.made.clone();
+    let rain_and_radio: &dyn Fn(&Sounds) = &|s| {
+        s.command(Command::On("rain".into()));
+        let r = made.lock().unwrap().clone().unwrap();
+        r.command(home_companion::radio::Command::PlayStation(
+            favs.favourites[0].clone(),
+        ));
+        let t0 = std::time::Instant::now();
+        while !r.sounding() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(r.sounding(), "the radio plays");
+    };
+    let (ui, _, _) = reflex_run_with(
+        "ferma",
+        1.0,
+        None,
+        Some(&favs),
+        Some(rain_and_radio),
+        |_| {},
+    );
+    assert_ne!(answer(&ui), "Suoni spenti.", "{ui:?}");
+    assert_eq!(last_on(&ui), 1, "the sounds play on");
+    let r = favs.made.lock().unwrap().clone().unwrap();
+    assert!(!r.sounding(), "the radio paused");
+    r.shutdown();
+    let _ = std::fs::remove_dir_all(&favs.dir);
+}
+
 #[test]
 fn a_reflex_sets_a_timer_without_home_assistant() {
     let (ui, sent, summary) = reflex_run("metti un timer di un minuto", 1.0);
@@ -1237,7 +1296,8 @@ fn the_radio_is_the_music_until_airplay_starts() {
     use home_companion::airplay::{MusicEvent, MusicSource, NowPlaying};
     use home_companion::radio::{self, Command};
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("home-companion-radio-core-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("home-companion-radio-core-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
@@ -1329,7 +1389,10 @@ fn the_radio_is_the_music_until_airplay_starts() {
     let n = wait_music(&|n| n.kind == MusicSource::Radio && n.source == "Example FM")
         .expect("the radio on the music page, named by the station");
     assert!(n.playing);
-    assert_eq!(settings.radio_last().unwrap().url, "http://radio.example/live");
+    assert_eq!(
+        settings.radio_last().unwrap().url,
+        "http://radio.example/live"
+    );
     core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
     wait_music(&|n| n.kind == MusicSource::Radio && !n.playing).expect("paused");
     core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
@@ -1361,7 +1424,8 @@ fn the_radio_is_the_music_until_airplay_starts() {
     let pids = std::fs::read_to_string(dir.join("pids")).unwrap();
     assert_eq!(pids.lines().count(), 2, "the first play and the resume");
     for pid in pids.lines() {
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
+        let stat =
+            std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
         assert!(
             stat.is_empty() || stat.split_whitespace().nth(2) == Some("Z"),
             "curl {pid} still runs"
