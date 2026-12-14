@@ -10545,6 +10545,20 @@ mod tests {
         assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Next));
         ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
         assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds));
+        // The radio sounding with its page turned off: the sounds' page still holds the turn.
+        let l = ui.locale.borrow().clone();
+        ui.on_radio_event(crate::radio::Event::Status(Some(samples::radio_status(&l))));
+        ui.refresh_home();
+        assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds));
+        // Held there: the turn does not go on (after a swipe's hold it comes back).
+        let t0 = Instant::now();
+        let every = Some(Duration::from_secs(10));
+        for k in 1..4u64 {
+            ui.widget
+                .borrow_mut()
+                .tick(t0 + Duration::from_secs(600 * k), false, every, false);
+            assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds), "{k}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

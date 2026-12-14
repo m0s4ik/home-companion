@@ -1626,6 +1626,11 @@ impl Band {
         self.tell().map(|s| self.log(s, Why::Data))
     }
 
+    /// `page` is one of the turn's pages (its widget turned on, its data there).
+    pub fn in_turn(&self, page: Page) -> bool {
+        self.latest.iter().any(|v| v.page() == page)
+    }
+
     fn pinned_index(&self) -> Option<usize> {
         let p = self.pinned?;
         self.latest.iter().position(|v| v.page() == p)

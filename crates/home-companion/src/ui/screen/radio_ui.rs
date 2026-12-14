@@ -289,12 +289,18 @@ impl<S: Screen> Ui<S> {
     }
 
     /// The widget holds on the radio while it sounds; without it, on the background sounds
-    /// while one is on (the radio first: its controls are the ones wanted at hand).
+    /// while one is on (the radio first: its controls are the ones wanted at hand). Only a page
+    /// in the turn holds it: with the radio's page turned off, the sounds' page does.
     pub(super) fn radio_pin(&self) {
-        let pinned =
-            self.radio.borrow().pinned().or_else(|| {
-                (self.sounds.borrow().status.on > 0).then(|| WidgetKind::Sounds.into())
-            });
+        let radio = self.radio.borrow().pinned();
+        let sounds = (self.sounds.borrow().status.on > 0).then(|| WidgetKind::Sounds.into());
+        let pinned = {
+            let w = self.widget.borrow();
+            [radio, sounds]
+                .into_iter()
+                .flatten()
+                .find(|&p| w.in_turn(p))
+        };
         let shown = self.widget.borrow_mut().pin(pinned, Instant::now());
         if let Some(s) = shown {
             self.show_widget(&s);
