@@ -557,6 +557,7 @@ impl<B: Body> Panel<B> {
             (false, "/api/widgets/samples") => relay(ask("widgets.samples", json!({}))),
             (false, "/api/widgets/showing") => relay(ask("widgets.showing", json!({}))),
             (false, "/api/radio") => relay(ask("radio.status", json!({}))),
+            (false, "/api/sounds") => relay(ask("sounds.status", json!({}))),
             (false, p) if p.starts_with("/api/search/") => {
                 let id = &p["/api/search/".len()..];
                 if !is_hex(id, 32) {
@@ -681,6 +682,13 @@ impl<B: Body> Panel<B> {
                 }
                 relay(ask(op, Value::Object(extra)))
             }
+            (true, "/api/sounds/order") => {
+                relay(ask("sounds.order", json!({"order": field("order")})))
+            }
+            (true, "/api/sounds/level") => relay(ask(
+                "sounds.level",
+                json!({"key": field("key"), "level": field("level")}),
+            )),
             (true, "/api/sessions/revoke") => {
                 relay(ask("sessions.revoke", json!({"id": field("id")})))
             }

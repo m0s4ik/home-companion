@@ -11,7 +11,8 @@
 //! `widgets.get|order|samples`, `search.start|status`, `quotes|cities|sensors.add|remove|move`,
 //! `player.set`, `people.set`, `notes.list|add|edit|remove`, `undo`; their answers carry the pages'
 //! previews as the screen draws them, `pages`), the radio's (radio_ops.rs:
-//! `radio.add|remove|move|play|stop|status`), and the remote screen's (remote.rs:
+//! `radio.add|remove|move|play|stop|status`), the background sounds' (sounds_ops.rs:
+//! `sounds.status|order|level`), and the remote screen's (remote.rs:
 //! `screen.status|start|frame|input|home|stop`). With the panel switched off every
 //! op but `hello` and `strings` answers `off`.
 //!
@@ -165,6 +166,19 @@ pub trait PanelHost: model::Host {
     /// panel's answers come before the radio has done the change, its next status says so.
     fn radio_refused(&self) -> Option<&'static str> {
         None
+    }
+    /// `[sounds] enabled` of this body: off, every sounds request is refused (`sounds_off`).
+    fn sounds_enabled(&self) -> bool {
+        true
+    }
+    /// The background sounds as the screen holds them (every sound in the user's order).
+    fn sounds_status(&self) -> crate::sounds::Status {
+        Default::default()
+    }
+    /// A command for the sounds, sent to the core as the screen's own (already checked); an
+    /// order or a level shows on the screen at once (sounds_ops::status_after).
+    fn sounds_do(&self, c: crate::sounds::Command) {
+        let _ = c;
     }
     /// Settings → Access from the browser → Remote screen is on (on the device only).
     fn remote_enabled(&self) -> bool {
@@ -382,6 +396,19 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_radio_why_bad_query",
     "panel_radio_why_bad_answer",
     "panel_radio_src",
+    "panel_radio_off",
+    "panel_not_saved",
+    "sounds_all_off",
+    "panel_sounds_mine",
+    "panel_sounds_help",
+    "panel_sounds_home",
+    "panel_sounds_level_x",
+    "panel_sounds_on",
+    "panel_sounds_empty",
+    "panel_sounds_off",
+    "panel_sounds_credits",
+    "panel_sounds_by",
+    "panel_sounds_credits_help",
     "panel_bought",
     "panel_bought_label",
     "panel_add_to",
@@ -706,6 +733,10 @@ pub fn handle(
         };
         return super::radio_ops::handle(host, &mut sessions.searches, &who, op, req);
     }
+    if super::sounds_ops::OPS.contains(&op) {
+        let lang = lang_of(host, req);
+        return super::sounds_ops::handle(host, op, req, &lang);
+    }
     if super::widget_ops::OPS.contains(&op) {
         let alive: Vec<String> = sessions.list(now).iter().map(|s| s.hash.clone()).collect();
         sessions.searches.keep_only(&alive);
@@ -1022,6 +1053,9 @@ mod tests {
         radio_answer: RefCell<Option<Result<Vec<crate::radio::Station>, crate::radio::DirError>>>,
         radio_enabled: Cell<bool>,
         radio_refused: Cell<Option<&'static str>>,
+        sounds: RefCell<crate::sounds::Status>,
+        sounds_cmds: RefCell<Vec<crate::sounds::Command>>,
+        sounds_enabled: Cell<bool>,
     }
 
     impl model::Host for Host {
@@ -1254,10 +1288,20 @@ mod tests {
                 &self.radio_favs.borrow(),
                 &|k| l.text(k).to_string(),
             );
+            let sounds = self
+                .sounds_enabled
+                .get()
+                .then(|| {
+                    crate::ui::sounds_view::source(&self.sounds.borrow(), &|k| {
+                        l.text(k).to_string()
+                    })
+                })
+                .flatten();
             let real = crate::ui::widgets::Sources {
                 notes: &notes,
                 picks: &picks,
                 radio: Some(&radio),
+                sounds: sounds.as_ref(),
                 ..Default::default()
             };
             let chosen = crate::ui::widgets::Chosen {
@@ -1349,6 +1393,19 @@ mod tests {
         fn radio_refused(&self) -> Option<&'static str> {
             self.radio_refused.get()
         }
+        fn sounds_enabled(&self) -> bool {
+            self.sounds_enabled.get()
+        }
+        fn sounds_status(&self) -> crate::sounds::Status {
+            self.sounds.borrow().clone()
+        }
+        fn sounds_do(&self, c: crate::sounds::Command) {
+            let after = crate::panel::sounds_ops::status_after(&self.sounds.borrow(), &c);
+            if let Some(v) = after {
+                *self.sounds.borrow_mut() = v;
+            }
+            self.sounds_cmds.borrow_mut().push(c);
+        }
     }
 
     fn host(name: &str) -> Host {
@@ -1380,6 +1437,9 @@ mod tests {
             radio_answer: RefCell::new(None),
             radio_enabled: Cell::new(true),
             radio_refused: Cell::new(None),
+            sounds: RefCell::new(crate::ui::screen::samples::sounds_status(false)),
+            sounds_cmds: RefCell::new(Vec::new()),
+            sounds_enabled: Cell::new(true),
         }
     }
 
@@ -1462,6 +1522,9 @@ mod tests {
         "radio.play",
         "radio.stop",
         "radio.status",
+        "sounds.status",
+        "sounds.order",
+        "sounds.level",
         "board.get",
         "board.set",
         "board.page.add",
@@ -2320,6 +2383,163 @@ mod tests {
             tags: vec!["jazz".into(), "lounge".into()],
             country: String::new(),
         }
+    }
+
+    /// The background sounds from the browser: their order (a permutation of the sounds there
+    /// are, nothing else) and their levels reach the sounds as the screen's own commands, the
+    /// preview and the list follow at once; the credits of the recordings; `[sounds] enabled =
+    /// false` refuses everything.
+    #[test]
+    fn the_sounds_from_the_browser() {
+        use crate::sounds::Command;
+        let h = host("sounds");
+        let mut s = Sessions::default();
+        let t = pair(&h, &mut s);
+        let clock = Cell::new(0);
+        let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+            clock.set(clock.get() + 3);
+            req["token"] = json!(t);
+            handle(h, s, &req, at(clock.get()), &mut rng)
+        };
+        let r = go(&h, &mut s, json!({"op": "sounds.status"}));
+        let snd = &r["sounds"];
+        assert_eq!(snd["enabled"], true);
+        assert_eq!(snd["pads"], 6);
+        assert_eq!(snd["list"].as_array().unwrap().len(), 12);
+        assert_eq!(
+            snd["list"][0],
+            json!({"key": "rain", "name": "Rain", "level": 70, "on": false})
+        );
+        assert_eq!(snd["credits"].as_array().unwrap().len(), 10);
+        let rain = &snd["credits"][0];
+        assert_eq!(
+            (rain["author"].as_str(), rain["licence"].as_str()),
+            (Some("alex36917"), Some("CC BY 4.0"))
+        );
+        // The rotation lists the Sounds page, with its preview.
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert!(
+            w["order"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["kind"] == "sounds"),
+            "{w}"
+        );
+        assert_eq!(w["sounds"]["list"][0]["key"], "rain");
+        let pads = |w: &Value| -> Vec<String> {
+            let p = w["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["kind"] == "sounds")
+                .cloned()
+                .unwrap();
+            p["model"]["windows"][0]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["note"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(pads(&w)[0], "rain");
+        assert_eq!(pads(&w).len(), 6, "the widget's six");
+        let sp = w["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "sounds")
+            .cloned()
+            .unwrap();
+        assert_eq!(sp["model"]["layout"], "sounds");
+        // A new order: the pads of the preview follow it at once.
+        let mut keys: Vec<String> = snd["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["key"].as_str().unwrap().to_string())
+            .collect();
+        keys.reverse();
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "sounds.order", "order": keys.clone()}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["sounds"]["list"][0]["key"], "pink-noise");
+        assert_eq!(pads(&r)[..2], ["pink-noise", "white-noise"]);
+        assert_eq!(
+            h.sounds_cmds.borrow().last(),
+            Some(&Command::Order(keys.clone()))
+        );
+        // Anything but a permutation of the sounds there are: refused, nothing sent.
+        let n = h.sounds_cmds.borrow().len();
+        let mut dup = keys.clone();
+        dup[1] = dup[0].clone();
+        let mut alien = keys.clone();
+        alien[0] = "city".into();
+        for bad in [
+            json!(keys[..11]),
+            json!(dup),
+            json!(alien),
+            json!([keys.clone(), vec!["x".to_string()]].concat()),
+            json!("rain"),
+            Value::Null,
+        ] {
+            let r = go(&h, &mut s, json!({"op": "sounds.order", "order": bad}));
+            assert_eq!(r["error"], "invalid", "{bad}");
+        }
+        // A level: a sound there is, 0-100.
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "sounds.level", "key": "storm", "level": 15}),
+        );
+        assert_eq!(r["ok"], true);
+        let storm = r["sounds"]["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["key"] == "storm")
+            .cloned()
+            .unwrap();
+        assert_eq!(storm["level"], 15);
+        for (k, l) in [
+            (json!("storm"), json!(101)),
+            (json!("storm"), json!(-3)),
+            (json!("storm"), json!("15")),
+            (json!("city"), json!(15)),
+            (Value::Null, json!(15)),
+        ] {
+            let r = go(
+                &h,
+                &mut s,
+                json!({"op": "sounds.level", "key": k, "level": l}),
+            );
+            assert_eq!(r["error"], "invalid", "{k} {l}");
+        }
+        assert_eq!(h.sounds_cmds.borrow().len(), n + 1);
+        // Off on this device: every request refused, nothing sent, no preview.
+        h.sounds_enabled.set(false);
+        for req in [
+            json!({"op": "sounds.status"}),
+            json!({"op": "sounds.order", "order": keys}),
+            json!({"op": "sounds.level", "key": "storm", "level": 20}),
+        ] {
+            assert_eq!(go(&h, &mut s, req.clone())["error"], "sounds_off", "{req}");
+        }
+        assert_eq!(h.sounds_cmds.borrow().len(), n + 1);
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert_eq!(w["sounds"]["enabled"], false);
+        // Without a device let in: nothing.
+        let r = handle(
+            &h,
+            &mut s,
+            &json!({"op": "sounds.level", "key": "storm", "level": 20}),
+            at(clock.get() + 3),
+            &mut rng,
+        );
+        assert_eq!(r["error"], "no_session");
     }
 
     /// `[radio] enabled = false`: the panel hears so and every request is refused at once,

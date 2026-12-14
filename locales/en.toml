@@ -1083,6 +1083,16 @@ panel_radio_why_bad_answer = "Radio Browser answered something odd: try again."
 panel_radio_src = "The stations come from Radio Browser, a free directory: it sees the words searched and the stations played. A station sees the home's internet address while it plays."
 panel_radio_off = "The radio is turned off on {name} ([radio] enabled = false in its configuration)."
 panel_not_saved = "{name} could not save it: try again."
+panel_sounds_mine = "Your sounds, in the widget's order"
+panel_sounds_help = "Drag a sound by its handle (or use the arrow keys on it) to change the order: the first six are the home widget's, the ones on first. Each slider is where that sound starts; turning sounds on and off is done on {name}."
+panel_sounds_home = "Above: on the home widget"
+panel_sounds_level_x = "Level of {w}"
+panel_sounds_on = "On"
+panel_sounds_empty = "No background sounds on {name}."
+panel_sounds_off = "The background sounds are turned off on {name} ([sounds] enabled = false in its configuration)."
+panel_sounds_credits = "Credits"
+panel_sounds_by = "\"{t}\" by {a}"
+panel_sounds_credits_help = "The recordings come from Blanket, the GNOME app, made mono and re-encoded for {name}; white and pink noise are made by {name} itself. Neither the authors nor Blanket endorse it."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

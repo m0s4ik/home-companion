@@ -108,6 +108,16 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// A command from the browser panel (an order, a level): shown at once (the sounds' own
+    /// status brings the same a moment later), then the core does it.
+    pub(super) fn sounds_from_panel(&self, c: Command) {
+        let after = crate::panel::sounds_ops::status_after(&self.sounds.borrow().status, &c);
+        if let Some(s) = after {
+            self.on_sounds_event(Event::Status(s));
+        }
+        self.send(UiEvent::Sounds(c));
+    }
+
     /// A level bar of the Sounds page moved.
     pub(super) fn sounds_level(&self, key: &str, level: i32) {
         self.send(UiEvent::Sounds(Command::Level {

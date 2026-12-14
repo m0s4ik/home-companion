@@ -663,6 +663,15 @@ impl<S: Screen> PanelHost for Ui<S> {
     fn radio_refused(&self) -> Option<&'static str> {
         self.radio.borrow().refused(Instant::now())
     }
+    fn sounds_enabled(&self) -> bool {
+        self.opts.sounds
+    }
+    fn sounds_status(&self) -> crate::sounds::Status {
+        self.sounds.borrow().status.clone()
+    }
+    fn sounds_do(&self, c: crate::sounds::Command) {
+        self.sounds_from_panel(c);
+    }
     fn search_choice(&self, id: &str, key: &str) -> Option<crate::feeds::Choice> {
         self.feeds.borrow().search_choice(id, key)
     }
