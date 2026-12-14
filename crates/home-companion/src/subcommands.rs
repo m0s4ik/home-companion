@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `check-config`. None of
-//! them plays a sound.
+//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `check-config`, `radio`.
+//! None of them plays a sound but `radio play`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -247,4 +247,67 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
         _ => unreachable!(),
     }
     Ok(())
+}
+
+/// `radio search|country|tag <words>`: a list from Radio Browser, one station a line;
+/// `radio play <url>`: the address through the configured audio for `seconds` (its states and
+/// titles printed), as the body would play it.
+pub fn radio(cfg: &Config, action: &str, arg: &str, seconds: f64) -> Result<(), String> {
+    use crate::radio::{Command, Event, PlayState, Query, directory::Directory};
+    let query = match action {
+        "search" => Some(Query::Name(arg.into())),
+        "country" => Some(Query::Country(arg.into())),
+        "tag" => Some(Query::Tag(arg.into())),
+        _ => None,
+    };
+    if let Some(q) = query {
+        let mut d = Directory::new(crate::feeds::http::Curl::default());
+        let list = d.stations(&q, 30).map_err(|e| format!("radio: {e}"))?;
+        for s in &list {
+            println!(
+                "{}\t{} {}k\t{}\t{}\t{}\t{}",
+                s.name,
+                s.codec,
+                s.bitrate,
+                s.country,
+                s.tags.join(","),
+                s.uuid,
+                s.url
+            );
+        }
+        eprintln!("{} stations", list.len());
+        return Ok(());
+    }
+    let audio = audio::Audio::start(&cfg.audio_config(), Box::new(|_| {}))
+        .map_err(|e| format!("audio: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let radio = crate::radio::Radio::start(&cfg.radio, audio.player(), None, move |e| {
+        let _ = tx.send(e);
+    });
+    radio.command(Command::PlayUrl(arg.into()));
+    let until = std::time::Instant::now() + Duration::from_secs_f64(seconds);
+    let mut failed = None;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(Event::Status(Some(s))) => {
+                println!(
+                    "{:?} {} | {} - {}",
+                    s.state, s.station.name, s.artist, s.title
+                );
+                if let PlayState::Failed(f) = s.state {
+                    failed = Some(f);
+                    break;
+                }
+            }
+            Ok(Event::Refused(r)) => return Err(format!("radio: {r:?}")),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    radio.shutdown();
+    audio.stop();
+    match failed {
+        Some(f) => Err(format!("radio: {f:?}")),
+        None => Ok(()),
+    }
 }

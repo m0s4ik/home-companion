@@ -100,6 +100,11 @@ fn main() -> ExitCode {
         Command::AudioProbe => subcommands::audio_probe(&cfg),
         Command::MicLevels { seconds } => subcommands::mic_levels(&cfg, seconds),
         Command::WakeTest { ref files } => subcommands::wake_test(&cfg, files).map(|_| ()),
+        Command::Radio {
+            ref action,
+            ref arg,
+            seconds,
+        } => subcommands::radio(&cfg, action, arg, seconds),
         Command::Run => {
             let code = run(&a, cfg, first);
             if signals::restart_requested() {
