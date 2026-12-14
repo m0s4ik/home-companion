@@ -531,6 +531,18 @@ reflex_radio_not_on = "The radio is not on."
 reflex_radio_none = "There are no stations yet: choose them on the Radio page or in the browser panel."
 reflex_radio_unavailable = "The radio is turned off on this device."
 
+# The background sounds by voice: the reflexes' answers ({sound} = its name below, sound_*;
+# {minutes} = the sleep timer's). A fifth sound is answered with sounds_too_many.
+reflex_sound_on = "{sound}: on."
+reflex_sound_off = "{sound}: off."
+reflex_sound_already = "{sound} is already on."
+reflex_sound_not_on = "{sound} is not on."
+reflex_sound_missing = "That sound is not on this device."
+reflex_sounds_off = "Sounds off."
+reflex_sounds_none_on = "No sound is on."
+reflex_sounds_timer = "The sounds go off in {minutes} minutes."
+reflex_sounds_timer_nothing = "No sound is on: there is nothing to turn off."
+
 # v0.2 ui
 # The brain's house commands: the "done" card ("Kitchen light: off"), its state words (Home
 # Assistant's states; one without a word here shows as Home Assistant says it).

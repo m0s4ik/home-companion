@@ -520,6 +520,18 @@ reflex_radio_not_on = "La radio non è accesa."
 reflex_radio_none = "Non ci sono ancora stazioni: le scelga nella pagina Radio o dal pannello nel browser."
 reflex_radio_unavailable = "La radio è disattivata su questo dispositivo."
 
+# The background sounds by voice: the reflexes' answers ({sound} = its name below, sound_*;
+# {minutes} = the sleep timer's). A fifth sound is answered with sounds_too_many.
+reflex_sound_on = "Suono acceso: {sound}."
+reflex_sound_off = "Suono spento: {sound}."
+reflex_sound_already = "Il suono {sound} è già acceso."
+reflex_sound_not_on = "Il suono {sound} non è acceso."
+reflex_sound_missing = "Questo suono non c'è su questo dispositivo."
+reflex_sounds_off = "Suoni spenti."
+reflex_sounds_none_on = "Nessun suono è acceso."
+reflex_sounds_timer = "Spengo i suoni fra {minutes} minuti."
+reflex_sounds_timer_nothing = "Nessun suono è acceso: non c'è niente da spegnere."
+
 # v0.2 ui
 # The brain's house commands: the "done" card ("Luce cucina: spento"), its state words (as
 # Home Assistant shows them in Italian; one without a word here shows as Home Assistant says it).

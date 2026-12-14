@@ -18,6 +18,34 @@ pub struct Slots {
     /// the `{whole_duration}` slot, for templates multiplied by other slots (a named timer, do
     /// not disturb) where every second would make the grammar too big for Vosk.
     pub whole_durations: Vec<(String, u64)>,
+    /// The `{sleep}` slot: the background sounds' sleep timer, only the [`SLEEP_MINUTES`]
+    /// ("mezz'ora", "un'ora", "novanta minuti").
+    pub sleep: Vec<(String, u64)>,
+}
+
+/// The background sounds' sleep timer by voice: the choices the screen offers (the body's
+/// `ui::sounds_view::TIMER_CHOICES`, a test there keeps them the same).
+pub const SLEEP_MINUTES: [u32; 3] = [30, 60, 90];
+
+/// The durations of [`SLEEP_MINUTES`], plus "<n> <minutes>" for each when the durations do not
+/// already have it ("sessanta minuti", "ninety minutes": no duration says those).
+fn sleep(
+    durations: &[(String, u64)],
+    number: fn(u32) -> String,
+    minutes: &str,
+) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = durations
+        .iter()
+        .filter(|(_, v)| SLEEP_MINUTES.iter().any(|m| *m as u64 * 60 == *v))
+        .cloned()
+        .collect();
+    for m in SLEEP_MINUTES {
+        let p = format!("{} {minutes}", number(m));
+        if !out.iter().any(|(s, _)| *s == p) {
+            out.push((p, m as u64 * 60));
+        }
+    }
+    out
 }
 
 /// Whole minutes up to three hours; past an hour, quarters only.
@@ -219,6 +247,7 @@ fn italian() -> Slots {
     }
     Slots {
         whole_durations: whole(&d),
+        sleep: sleep(&d, it_number, "minuti"),
         durations: d,
         times: t,
         percents: p,
@@ -349,6 +378,7 @@ fn english() -> Slots {
     }
     Slots {
         whole_durations: whole(&d),
+        sleep: sleep(&d, en_number, "minutes"),
         durations: d,
         times: t,
         percents: p,
@@ -544,6 +574,7 @@ fn dutch() -> Slots {
     }
     Slots {
         whole_durations: whole(&d),
+        sleep: sleep(&d, nl_number, "minuten"),
         durations: d,
         times: t,
         percents: p,
@@ -760,6 +791,7 @@ fn german() -> Slots {
     }
     Slots {
         whole_durations: whole(&d),
+        sleep: sleep(&d, de_number, "minuten"),
         durations: d,
         times: t,
         percents: p,

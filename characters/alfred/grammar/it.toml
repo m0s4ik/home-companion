@@ -7,7 +7,8 @@
 # ("cinquanta per cento", "cinquanta"); their words are in crates/reflex/src/slots.rs. Anything
 # else ("accendi la luce", "che tempo fa") goes to the brain. {whole_duration} is {duration} in
 # whole minutes up to three hours (used where another slot multiplies the phrases); {name:<key>}
-# is a timer name of [timer_names] in the form <key>: label = what the screen shows. Every word must be in the Vosk
+# is a timer name of [timer_names] in the form <key>: label = what the screen shows; {sound:<key>} is a
+# background sound of [sound_names] in the form <key>; {sleep} is the sounds' sleep timer (30/60/90 minutes). Every word must be in the Vosk
 # model's vocabulary: Vosk logs "missing in vocabulary" for any that is not (journalctl -u home-companion).
 format = 1
 language = "it"
@@ -161,6 +162,26 @@ good_night = ["buonanotte", "buona notte"]
 radio_on = ["radio", "metti la radio", "accendi la radio"]
 radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
 radio_off = ["ferma la radio", "spegni la radio"]
+# The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
+# and their sleep timer ({sleep}: mezz'ora, un'ora, un'ora e mezza; the screen's 30/60/90 minutes).
+sound_on = [
+    "metti {sound:the}",
+    "accendi {sound:the}",
+    "aggiungi {sound:the}",
+    "metti il rumore {sound:of}",
+]
+sound_off = [
+    "togli {sound:the}",
+    "spegni {sound:the}",
+    "ferma {sound:the}",
+    "spegni il suono {sound:of}",
+]
+sounds_off = ["spegni i suoni", "ferma i suoni", "togli i suoni", "spegni tutti i suoni", "spegni i suoni di sottofondo"]
+sounds_timer = [
+    "spegni i suoni fra {sleep}",
+    "spegni i suoni tra {sleep}",
+    "ferma i suoni fra {sleep}",
+]
 
 # The timers a name can be given by voice ("timer pasta dieci minuti"). A closed grammar takes no
 # free words, so the names are a list; edit it freely (label = what the screen shows).
@@ -177,3 +198,20 @@ Pane = { bare = "pane", the = "il pane", of = "del pane", to = "al pane" }
 Torta = { bare = "torta", the = "la torta", of = "della torta", to = "alla torta" }
 Carne = { bare = "carne", the = "la carne", of = "della carne", to = "alla carne" }
 Verdure = { bare = "verdure", the = "le verdure", of = "delle verdure", to = "alle verdure" }
+
+# The background sounds by name: the sound's key (sounds/ambient) → its spoken forms; a form may be
+# a list of synonyms. "the" = with its article ("metti la pioggia"), "of" = "del…" ("il rumore della
+# pioggia"). Words that also name things of the house ("il fuoco") are left out on purpose.
+[sound_names]
+rain = { the = "la pioggia", of = "della pioggia" }
+fireplace = { the = "il camino", of = "del camino" }
+storm = { the = "il temporale", of = "del temporale" }
+wind = { the = "il vento", of = "del vento" }
+waves = { the = ["le onde", "il mare"], of = ["delle onde", "del mare"] }
+stream = { the = "il ruscello", of = "del ruscello" }
+birds = { the = ["gli uccellini", "gli uccelli"], of = ["degli uccellini", "degli uccelli"] }
+summer-night = { the = ["la notte d'estate", "i grilli"], of = ["della notte d'estate", "dei grilli"] }
+coffee-shop = { the = ["il bar", "la caffetteria"], of = ["del bar", "della caffetteria"] }
+train = { the = "il treno", of = "del treno" }
+white-noise = { the = "il rumore bianco" }
+pink-noise = { the = "il rumore rosa" }

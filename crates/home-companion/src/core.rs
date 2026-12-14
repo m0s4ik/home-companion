@@ -2157,6 +2157,14 @@ impl Core {
                 self.act(cmd, heard);
             }
             (Reflex::Yes, None) => self.release(true, "yes without a question"),
+            // The background sounds turned off on the device: their phrases are no reflex.
+            (
+                Reflex::SoundOn { .. }
+                | Reflex::SoundOff { .. }
+                | Reflex::SoundsOff
+                | Reflex::SoundsTimer { .. },
+                _,
+            ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
             _ => self.act(cmd, heard),
         }
     }
@@ -2482,6 +2490,10 @@ impl Core {
                 }
             }
             Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
+            Reflex::SoundOn { .. }
+            | Reflex::SoundOff { .. }
+            | Reflex::SoundsOff
+            | Reflex::SoundsTimer { .. } => self.sounds_reflex(&cmd),
             Reflex::Repeat => match self.tape.last(Instant::now()) {
                 Some(a) => {
                     let s = self.d.player.open_stream(a.format);
@@ -2555,6 +2567,10 @@ impl Core {
                 Some("done")
             }
             Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
+            Reflex::SoundOn { .. }
+            | Reflex::SoundOff { .. }
+            | Reflex::SoundsOff
+            | Reflex::SoundsTimer { .. } => Some("done"),
             // The voice itself is the answer; with nothing to repeat, the done sound.
             Reflex::Repeat if replay_for.is_some() => None,
             Reflex::Repeat => Some("done"),
@@ -2633,6 +2649,44 @@ impl Core {
                 self.reflex_text(key, &[("station", &station)])
             }
             RadioPlan::Say(key, station) => self.reflex_text(key, &[("station", &station)]),
+        }
+    }
+
+    /// "Metti la pioggia", "togli il camino", "spegni i suoni", "spegni i suoni fra mezz'ora":
+    /// the background sounds' reflexes ([`sounds_plan`]); the command takes the screen's road
+    /// ([`Self::sounds_command`]), so a refusal reaches the screen as the engine's own.
+    fn sounds_reflex(&mut self, cmd: &Reflex) -> String {
+        let Some(s) = self.d.sounds.clone() else {
+            // Not offered with the sounds off (`reflex` sends these to Home Assistant).
+            return String::new();
+        };
+        let plan = sounds_plan(cmd, &s.status());
+        let (key, sound, minutes) = match &plan {
+            SoundsPlan::Do(_, key, sound, minutes) | SoundsPlan::Say(key, sound, minutes) => {
+                (*key, sound.clone(), minutes.to_string())
+            }
+        };
+        let name = if sound.is_empty() {
+            String::new()
+        } else {
+            self.reflex_text(&sound_name_key(&sound), &[])
+        };
+        if let SoundsPlan::Do(c, ..) = plan {
+            self.sounds_command(c);
+        }
+        self.reflex_text(key, &[("sound", &name), ("minutes", &minutes)])
+    }
+
+    /// A command for the background sounds, from the screen, the panel or a reflex.
+    fn sounds_command(&mut self, c: crate::sounds::Command) {
+        match &self.d.sounds {
+            Some(s) => s.command(c),
+            None => {
+                log::info!(event = "sounds_off"; "sounds: not enabled, {c:?} refused");
+                self.ui(UiCommand::Sounds(crate::sounds::Event::Refused(
+                    crate::sounds::Refusal::Disabled,
+                )));
+            }
         }
     }
 
@@ -3626,15 +3680,7 @@ impl Core {
                 self.radio_command(crate::radio::Command::Previous)
             }
             UiEvent::Radio(c) => self.radio_command(c),
-            UiEvent::Sounds(c) => match &self.d.sounds {
-                Some(s) => s.command(c),
-                None => {
-                    log::info!(event = "sounds_off"; "sounds: not enabled, {c:?} refused");
-                    self.ui(UiCommand::Sounds(crate::sounds::Event::Refused(
-                        crate::sounds::Refusal::Disabled,
-                    )));
-                }
-            },
+            UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => {
@@ -4775,6 +4821,67 @@ pub fn radio_plan(
     }
 }
 
+/// What a background sounds' reflex does: a command and the answer's key, or only an answer;
+/// with the sound's key (for `{sound}`, "" for none) and the timer's minutes (`{minutes}`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SoundsPlan {
+    Do(crate::sounds::Command, &'static str, String, u32),
+    Say(&'static str, String, u32),
+}
+
+/// The background sounds' reflexes against what is on now. A sound already on, or off when it
+/// is turned off, changes nothing; a fifth sound still goes to the sounds (they refuse it, and
+/// the screen shows their refusal) and the answer is the screen's words for it; a sleep timer
+/// with nothing on is only said.
+pub fn sounds_plan(cmd: &Reflex, st: &crate::sounds::Status) -> SoundsPlan {
+    use crate::sounds::{Command, MAX_ON};
+    let say = |key, sound: &str| SoundsPlan::Say(key, sound.to_string(), 0);
+    let is_on = |k: &str| st.sounds.iter().find(|s| s.key == k).map(|s| s.on);
+    match cmd {
+        Reflex::SoundOn { sound } => match is_on(sound) {
+            None => say("reflex_sound_missing", ""),
+            Some(true) => say("reflex_sound_already", sound),
+            Some(false) => SoundsPlan::Do(
+                Command::On(sound.clone()),
+                if st.on >= MAX_ON {
+                    "sounds_too_many"
+                } else {
+                    "reflex_sound_on"
+                },
+                sound.clone(),
+                0,
+            ),
+        },
+        Reflex::SoundOff { sound } => match is_on(sound) {
+            None => say("reflex_sound_missing", ""),
+            Some(true) => SoundsPlan::Do(
+                Command::Off(sound.clone()),
+                "reflex_sound_off",
+                sound.clone(),
+                0,
+            ),
+            Some(false) => say("reflex_sound_not_on", sound),
+        },
+        Reflex::SoundsOff if st.on > 0 => {
+            SoundsPlan::Do(Command::AllOff, "reflex_sounds_off", String::new(), 0)
+        }
+        Reflex::SoundsOff => say("reflex_sounds_none_on", ""),
+        Reflex::SoundsTimer { minutes } if st.on > 0 => SoundsPlan::Do(
+            Command::Timer(Some(*minutes)),
+            "reflex_sounds_timer",
+            String::new(),
+            *minutes,
+        ),
+        Reflex::SoundsTimer { .. } => say("reflex_sounds_timer_nothing", ""),
+        _ => say("", ""),
+    }
+}
+
+/// The locale key of a sound's name ("summer-night" → "sound_summer_night").
+pub fn sound_name_key(key: &str) -> String {
+    format!("sound_{}", key.replace('-', "_"))
+}
+
 /// The radio's status on the music road: the station is the source, its StreamTitle the
 /// title and artist; playing while it plays or connects.
 pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying {
@@ -4977,6 +5084,104 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_sounds_reflexes_plan() {
+        use crate::sounds::{Command, SoundStatus, Status};
+        let status = |on: &[&str]| {
+            let keys = ["rain", "fireplace", "waves", "wind", "birds", "train"];
+            Status {
+                sounds: keys
+                    .iter()
+                    .map(|k| SoundStatus {
+                        key: k.to_string(),
+                        on: on.contains(k),
+                        level: 50,
+                    })
+                    .collect(),
+                on: on.len(),
+                timer: None,
+            }
+        };
+        let on = |s: &str| Reflex::SoundOn { sound: s.into() };
+        let off = |s: &str| Reflex::SoundOff { sound: s.into() };
+        let say = |k: &'static str, s: &str| SoundsPlan::Say(k, s.into(), 0);
+        assert_eq!(
+            sounds_plan(&on("rain"), &status(&[])),
+            SoundsPlan::Do(
+                Command::On("rain".into()),
+                "reflex_sound_on",
+                "rain".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&on("rain"), &status(&["rain"])),
+            say("reflex_sound_already", "rain")
+        );
+        // A recording not on this device.
+        assert_eq!(
+            sounds_plan(&on("storm"), &status(&[])),
+            say("reflex_sound_missing", "")
+        );
+        // The fifth: the sounds refuse it, the answer is their refusal's words.
+        assert_eq!(
+            sounds_plan(
+                &on("train"),
+                &status(&["rain", "fireplace", "waves", "wind"])
+            ),
+            SoundsPlan::Do(
+                Command::On("train".into()),
+                "sounds_too_many",
+                "train".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&off("rain"), &status(&["rain"])),
+            SoundsPlan::Do(
+                Command::Off("rain".into()),
+                "reflex_sound_off",
+                "rain".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&off("rain"), &status(&["waves"])),
+            say("reflex_sound_not_on", "rain")
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsOff, &status(&["waves"])),
+            SoundsPlan::Do(Command::AllOff, "reflex_sounds_off", String::new(), 0)
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsOff, &status(&[])),
+            say("reflex_sounds_none_on", "")
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsTimer { minutes: 30 }, &status(&["waves"])),
+            SoundsPlan::Do(
+                Command::Timer(Some(30)),
+                "reflex_sounds_timer",
+                String::new(),
+                30
+            )
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsTimer { minutes: 30 }, &status(&[])),
+            say("reflex_sounds_timer_nothing", "")
+        );
+        assert_eq!(sound_name_key("summer-night"), "sound_summer_night");
+    }
+
+    /// The voice's sleep timer offers what the screen offers.
+    #[test]
+    fn the_voice_s_sleep_timer_is_the_screen_s() {
+        assert_eq!(
+            reflex::grammar::SLEEP_MINUTES,
+            crate::ui::sounds_view::TIMER_CHOICES
+        );
+    }
 
     #[test]
     fn the_radio_reflexes_plan() {

@@ -4,7 +4,8 @@
 # Alfred's reflexes in English; see it.toml for the format. Slots:
 # {duration} ("ten minutes", "a minute and a half"), {time} ("at seven thirty", "at seven in the
 # evening"), {percent} ("fifty percent", "fifty"), {whole_duration} ({duration} in whole minutes up
-# to three hours), {name:<key>} (a timer name of [timer_names] in the form <key>).
+# to three hours), {name:<key>} (a timer name of [timer_names] in the form <key>), {sound:<key>} (a
+# background sound of [sound_names] in the form <key>), {sleep} (the sounds' sleep timer: 30/60/90 minutes).
 format = 1
 language = "en"
 
@@ -74,6 +75,36 @@ good_night = ["good night", "goodnight", "good night alfred", "goodnight alfred"
 radio_on = ["radio", "play the radio", "turn on the radio", "turn the radio on"]
 radio_next = ["change station", "change the station", "next station"]
 radio_off = ["stop the radio", "turn off the radio", "turn the radio off"]
+# The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
+# and their sleep timer ({sleep}: half an hour, an hour, an hour and a half; the screen's 30/60/90).
+sound_on = [
+    "play {sound:the}",
+    "add {sound:the}",
+    "put on {sound:the}",
+    "turn on {sound:the}",
+    "play {sound:bare} sounds",
+    "play the sound of {sound:the}",
+]
+sound_off = [
+    "stop {sound:the}",
+    "turn off {sound:the}",
+    "remove {sound:the}",
+    "stop {sound:bare} sounds",
+]
+sounds_off = [
+    "turn the sounds off",
+    "turn off the sounds",
+    "stop the sounds",
+    "stop all sounds",
+    "turn off all sounds",
+    "turn off all the sounds",
+    "turn off the background sounds",
+]
+sounds_timer = [
+    "turn the sounds off in {sleep}",
+    "turn off the sounds in {sleep}",
+    "stop the sounds in {sleep}",
+]
 
 # The timers a name can be given by voice ("set a pasta timer for ten minutes"). A closed grammar
 # takes no free words, so the names are a list; edit it freely (label = what the screen shows).
@@ -90,3 +121,20 @@ Bread = { bare = "bread", a = "a bread", the = "the bread" }
 Cake = { bare = "cake", a = "a cake", the = "the cake" }
 Meat = { bare = "meat", a = "a meat", the = "the meat" }
 Vegetables = { bare = "vegetable", a = "a vegetable", the = "the vegetables" }
+
+# The background sounds by name: the sound's key (sounds/ambient) → its spoken forms; a form may be
+# a list of synonyms. "the" = with its article ("play the rain"), "bare" = before "sounds" ("play
+# rain sounds"). Words that also name things of the house ("the fire") are left out on purpose.
+[sound_names]
+rain = { the = "the rain", bare = "rain" }
+fireplace = { the = "the fireplace", bare = "fireplace" }
+storm = { the = ["the storm", "the thunderstorm"], bare = ["storm", "thunderstorm", "thunder"] }
+wind = { the = "the wind", bare = "wind" }
+waves = { the = ["the waves", "the ocean", "the sea"], bare = ["wave", "ocean", "sea"] }
+stream = { the = ["the stream", "the river"], bare = ["stream", "river"] }
+birds = { the = "the birds", bare = "bird" }
+summer-night = { the = ["the summer night", "the crickets"], bare = ["summer night", "cricket"] }
+coffee-shop = { the = ["the coffee shop", "the cafe"], bare = ["coffee shop", "cafe"] }
+train = { the = "the train", bare = "train" }
+white-noise = { the = ["white noise", "the white noise"] }
+pink-noise = { the = ["pink noise", "the pink noise"] }

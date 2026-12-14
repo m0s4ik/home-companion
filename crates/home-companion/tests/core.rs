@@ -494,6 +494,27 @@ fn reflex_run_radio(
     radio: Option<&RadioSetup>,
     then: impl FnOnce(&Sender<CoreEvent>),
 ) -> (Vec<UiCommand>, Vec<reflex::proto::Request>, Summary) {
+    reflex_run_with(text, conf, voice, radio, None, then)
+}
+
+/// [`reflex_run_radio`] with the background sounds (None: turned off on the device); `prepare`
+/// gets them before the utterance (to turn some on).
+fn reflex_run_sounds(
+    text: &str,
+    sounds: Option<&dyn Fn(&home_companion::sounds::Sounds)>,
+    then: impl FnOnce(&Sender<CoreEvent>),
+) -> (Vec<UiCommand>, Vec<reflex::proto::Request>, Summary) {
+    reflex_run_with(text, 1.0, None, None, sounds, then)
+}
+
+fn reflex_run_with(
+    text: &str,
+    conf: f32,
+    voice: Option<Box<dyn home_companion::voice::VoiceLink>>,
+    radio: Option<&RadioSetup>,
+    sounds: Option<&dyn Fn(&home_companion::sounds::Sounds)>,
+    then: impl FnOnce(&Sender<CoreEvent>),
+) -> (Vec<UiCommand>, Vec<reflex::proto::Request>, Summary) {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -533,6 +554,20 @@ fn reflex_run_radio(
         }
         None => (None, None),
     };
+    let sounds = sounds.map(|prepare| {
+        let tx = core_tx.clone();
+        let s = home_companion::sounds::Sounds::start(
+            &home_companion::sounds::SoundsCfg::default(),
+            &home_companion::sounds::catalogue::repo_dir(),
+            audio.player(),
+            None,
+            move |e| {
+                let _ = tx.send(CoreEvent::Sounds(e));
+            },
+        );
+        prepare(&s);
+        s
+    });
     let deps = Deps {
         sender: server.sender(),
         player: audio.player(),
@@ -550,7 +585,7 @@ fn reflex_run_radio(
         reflexes: Some(reflexes),
         music: None,
         radio,
-        sounds: None,
+        sounds,
         voice,
         brain: None,
     };
@@ -654,6 +689,70 @@ fn the_radio_by_a_reflex() {
     r.shutdown();
     let _ = std::fs::remove_dir_all(&empty.dir);
     let _ = std::fs::remove_dir_all(&favs.dir);
+}
+
+/// The background sounds by the reflexes: one on, with its name in the answer and nothing to
+/// Home Assistant; a fifth refused by the sounds themselves (the screen gets their refusal, the
+/// answer is its words); the sleep timer; with the sounds turned off on the device the phrase is
+/// no reflex (it goes on, here to no Home Assistant).
+#[test]
+fn the_background_sounds_by_a_reflex() {
+    use home_companion::sounds::{Command, Event, Refusal, Sounds};
+    let answer = |ui: &[UiCommand]| {
+        ui.iter()
+            .rev()
+            .find_map(|c| match c {
+                UiCommand::Answer(a) if !a.is_empty() => Some(a.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let last_status = |ui: &[UiCommand]| {
+        ui.iter()
+            .rev()
+            .find_map(|c| match c {
+                UiCommand::Sounds(Event::Status(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let none: &dyn Fn(&Sounds) = &|_| {};
+    let (ui, _, summary) = reflex_run_sounds("metti la pioggia", Some(none), |_| {});
+    assert_eq!(answer(&ui), "Suono acceso: Pioggia.");
+    assert_eq!(summary.detections_sent, 0, "nothing went to Home Assistant");
+    let st = last_status(&ui);
+    assert_eq!(st.on, 1);
+    assert!(st.sounds.iter().any(|s| s.key == "rain" && s.on));
+
+    let four: &dyn Fn(&Sounds) = &|s| {
+        for k in ["rain", "fireplace", "waves", "wind"] {
+            s.command(Command::On(k.into()));
+        }
+    };
+    let (ui, _, _) = reflex_run_sounds("metti il treno", Some(four), |_| {});
+    assert_eq!(
+        answer(&ui),
+        "Al massimo quattro suoni: ne spenga uno prima."
+    );
+    assert!(
+        ui.contains(&UiCommand::Sounds(Event::Refused(Refusal::TooMany))),
+        "{ui:?}"
+    );
+    assert_eq!(last_status(&ui).on, 4);
+    let (ui, _, _) = reflex_run_sounds("spegni i suoni fra mezz'ora", Some(four), |_| {});
+    assert_eq!(answer(&ui), "Spengo i suoni fra 30 minuti.");
+    assert_eq!(last_status(&ui).timer, Some(Duration::from_secs(30 * 60)));
+    let (ui, _, _) = reflex_run_sounds("spegni i suoni", Some(four), |_| {});
+    assert_eq!(answer(&ui), "Suoni spenti.");
+    assert_eq!(last_status(&ui).on, 0);
+
+    // Turned off on the device: not a reflex.
+    let (ui, _, summary) = reflex_run_sounds("metti la pioggia", None, |_| {});
+    assert_eq!(answer(&ui), "");
+    assert_eq!(
+        summary.conversations.last().map(|r| r.outcome.as_str()),
+        Some("no_home_assistant")
+    );
 }
 
 #[test]
