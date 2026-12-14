@@ -313,7 +313,12 @@ impl Sounds {
         let r = lock(&self.0.board).apply(&c, Instant::now());
         match r {
             Ok(ch) => {
-                log::info!(event = "sounds", command = format!("{c:?}").as_str(); "sounds: {c:?}");
+                // A dragged level bar sends many: those at debug.
+                if matches!(c, Command::Level { .. }) {
+                    log::debug!(event = "sounds", command = format!("{c:?}").as_str(); "sounds: {c:?}");
+                } else {
+                    log::info!(event = "sounds", command = format!("{c:?}").as_str(); "sounds: {c:?}");
+                }
                 if ch.saved {
                     self.0.send(Msg::Save);
                 }

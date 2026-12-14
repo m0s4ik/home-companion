@@ -10643,6 +10643,13 @@ mod tests {
                 level: 25
             }]
         );
+        // The same level again (a drag within one step): nothing more is sent; set elsewhere
+        // since, it is sent again.
+        tap(604.5, 152.0);
+        assert!(sent().is_empty());
+        ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
+        tap(604.5, 152.0);
+        assert_eq!(sent().len(), 1);
         // The sleep timer: 60 min, then 60 again (lit) cancels it; All off.
         let mut st = samples::sounds_status(true);
         st.timer = None;

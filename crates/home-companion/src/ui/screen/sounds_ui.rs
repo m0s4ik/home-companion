@@ -27,6 +27,8 @@ const NOTICE_FOR: Duration = Duration::from_secs(4);
 #[derive(Default)]
 pub(in crate::ui::screen) struct SoundsUi {
     pub status: Status,
+    /// The level sent last (a dragged bar moves many times within one integer).
+    pub last_level: Option<(String, u8)>,
     pub notice_timer: Timer,
 }
 
@@ -54,7 +56,18 @@ impl<S: Screen> Ui<S> {
     pub(super) fn on_sounds_event(&self, e: Event) {
         match e {
             Event::Status(s) => {
-                self.sounds.borrow_mut().status = s;
+                let mut ss = self.sounds.borrow_mut();
+                // A level set elsewhere (the panel, the voice): the same value from the bar is
+                // a change again.
+                let differs = ss
+                    .last_level
+                    .as_ref()
+                    .is_some_and(|(k, l)| s.sounds.iter().any(|x| &x.key == k && x.level != *l));
+                if differs {
+                    ss.last_level = None;
+                }
+                ss.status = s;
+                drop(ss);
                 self.refresh_sounds();
                 self.refresh_widget();
             }
@@ -106,9 +119,14 @@ impl<S: Screen> Ui<S> {
 
     /// A level bar of the Sounds page moved.
     pub(super) fn sounds_level(&self, key: &str, level: i32) {
+        let level = level.clamp(0, 100) as u8;
+        let this = Some((key.to_string(), level));
+        if std::mem::replace(&mut self.sounds.borrow_mut().last_level, this.clone()) == this {
+            return;
+        }
         self.send(UiEvent::Sounds(Command::Level {
             key: key.to_string(),
-            level: level.clamp(0, 100) as u8,
+            level,
         }));
     }
 
