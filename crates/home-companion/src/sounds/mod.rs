@@ -26,8 +26,8 @@
 //!   while the timer counts each time its whole minutes left (rounded up) change: never more
 //!   than once a second, the screen counts by minutes.
 //! - `Event::Refused(Refusal)`, always followed by a `Status`: `TooMany` (a fifth sound:
-//!   at most [`MAX_ON`]), `Unknown(key)`, `Unavailable(key)` (its file would not play: it is
-//!   off again), `NothingOn` (a timer with no sound on), `Disabled` (`[sounds] enabled = false`:
+//!   at most [`MAX_ON`]), `Unknown(key)`, `Unavailable(key)` (its file would not play, or broke
+//!   while playing: it is off again), `NothingOn` (a timer with no sound on), `Disabled` (`[sounds] enabled = false`:
 //!   then the core answers every command with it at once, and the screen's options say
 //!   `sounds: false`), `NotSaved` (the levels or the order could not be written).
 //!
@@ -217,6 +217,24 @@ impl Inner {
         }
     }
 
+    /// Sounds that cannot play (would not open, or broke while playing): off again, each
+    /// refused as unavailable, then the status.
+    fn unavailable(&self, failed: Vec<&'static str>) {
+        if failed.is_empty() {
+            return;
+        }
+        {
+            let mut b = lock(&self.board);
+            for k in &failed {
+                b.off(k);
+            }
+        }
+        for k in failed {
+            (self.events)(Event::Refused(Refusal::Unavailable(k.to_string())));
+        }
+        self.emit_status();
+    }
+
     fn open(&self, key: &'static str) -> Option<Box<dyn mix::Source>> {
         let e = self.catalogue.get(key)?;
         // A seed of its own per sound (two noises on are not the same noise).
@@ -370,22 +388,13 @@ fn run(weak: Weak<Inner>, rx: Receiver<Msg>, player: audio::Player, duck: f32) {
                     let at = Instant::now() + s.queued();
                     let (targets, master) = lock(&inner.board).gains(at);
                     let failed = mix.set(&targets, master, &mut |k| inner.open(k));
-                    if !failed.is_empty() {
-                        {
-                            let mut b = lock(&inner.board);
-                            for k in &failed {
-                                b.off(k);
-                            }
-                        }
-                        for k in failed {
-                            (inner.events)(Event::Refused(Refusal::Unavailable(k.to_string())));
-                        }
-                        inner.emit_status();
-                    }
+                    inner.unavailable(failed);
                     if mix.idle() {
                         break;
                     }
                     mix.render(&mut buf);
+                    // A recording that broke while playing: off, as one that would not open.
+                    inner.unavailable(mix.take_failed());
                     pcm_of(&buf, &mut pcm);
                     if s.push(&pcm).is_err() {
                         break;

@@ -12,6 +12,10 @@ use super::FADE;
 pub trait Source: Send {
     /// Fills all of `out` (a source never ends: silence if it cannot play).
     fn fill(&mut self, out: &mut [f32]);
+    /// It cannot play any more (a recording that broke while playing): only silence comes.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 struct Voice {
@@ -32,6 +36,8 @@ pub struct Mix {
     tmp: Vec<f32>,
     /// The master's ramp over the period being rendered.
     ramp: Vec<f32>,
+    /// Sounds whose source failed while playing, not yet taken.
+    failed: Vec<&'static str>,
 }
 
 impl Mix {
@@ -43,6 +49,7 @@ impl Mix {
             step: 1.0 / (FADE.as_secs_f32() * rate as f32).max(1.0),
             tmp: Vec::new(),
             ramp: Vec::new(),
+            failed: Vec::new(),
         }
     }
 
@@ -91,6 +98,11 @@ impl Mix {
         failed
     }
 
+    /// The sounds whose source failed while playing since last asked (gone from the mix).
+    pub fn take_failed(&mut self) -> Vec<&'static str> {
+        std::mem::take(&mut self.failed)
+    }
+
     /// No sound in the mix (every one faded out).
     pub fn idle(&self) -> bool {
         self.voices.is_empty()
@@ -123,6 +135,11 @@ impl Mix {
                 *o += s * v.gain * m;
             }
         }
+        // A source that broke leaves the mix and is told ([`Mix::take_failed`]).
+        for v in self.voices.iter().filter(|v| v.src.failed()) {
+            self.failed.push(v.key);
+        }
+        self.voices.retain(|v| !v.src.failed());
         // A voice on at level 0 stays (silent, not decoded): opening it again for every chunk
         // would read its file twenty times a second.
         self.voices
@@ -282,5 +299,37 @@ pub(crate) mod tests {
         let fade = RATE as usize * FADE.as_millis() as usize / 1000;
         assert!(after[fade..].iter().all(|&s| s == 0.0), "silence after it");
         assert!(m.idle() && !b.any_on());
+    }
+
+    /// A source that breaks while playing leaves the mix and is told once; the others play on.
+    #[test]
+    fn a_source_that_breaks_is_told() {
+        struct Breaks(usize);
+        impl Source for Breaks {
+            fn fill(&mut self, out: &mut [f32]) {
+                let n = self.0.min(out.len());
+                out[..n].fill(1.0);
+                out[n..].fill(0.0);
+                self.0 -= n;
+            }
+            fn failed(&self) -> bool {
+                self.0 == 0
+            }
+        }
+        let mut m = Mix::new(RATE);
+        let mut open = |k: &'static str| {
+            Some(if k == "rain" {
+                Box::new(Breaks(RATE as usize)) as Box<dyn Source>
+            } else {
+                Box::new(Dc(1.0))
+            })
+        };
+        m.set(&[("rain", 1.0), ("wind", 1.0)], 1.0, &mut open);
+        render(&mut m, 500);
+        assert!(m.take_failed().is_empty());
+        render(&mut m, 600);
+        assert_eq!(m.take_failed(), ["rain"]);
+        assert!(m.take_failed().is_empty(), "told once");
+        assert_eq!(m.keys(), ["wind"]);
     }
 }

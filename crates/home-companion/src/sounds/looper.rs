@@ -213,6 +213,10 @@ impl<D: Decode> Source for Looper<D> {
         }
         out[k..].fill(0.0);
     }
+
+    fn failed(&self) -> bool {
+        self.failed && self.ready.is_empty()
+    }
 }
 
 fn window_db(w: &[f32]) -> f32 {
@@ -501,6 +505,33 @@ mod tests {
         let mut l = Looper::new(Mem::new(Vec::new()), RATE);
         l.fill(&mut out);
         assert!(l.failed);
+        assert!(Source::failed(&l));
+    }
+
+    /// A file that breaks while it plays: what was decoded plays out, then the looper says it
+    /// failed (the sounds turn it off).
+    #[test]
+    fn a_file_that_breaks_while_playing_says_so() {
+        struct Breaks(Mem);
+        impl Decode for Breaks {
+            fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, String> {
+                if self.0.rewinds > 0 {
+                    return Err("broken".into());
+                }
+                self.0.read(out)
+            }
+            fn rewind(&mut self) -> Result<(), String> {
+                self.0.rewind()
+            }
+        }
+        let mut l = Looper::new(Breaks(Mem::new(noise(ms(4000), 3))), RATE);
+        let mut out = vec![0.0; ms(1000)];
+        l.fill(&mut out);
+        assert!(!Source::failed(&l));
+        for _ in 0..6 {
+            l.fill(&mut out);
+        }
+        assert!(Source::failed(&l));
     }
 
     #[test]
