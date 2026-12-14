@@ -166,6 +166,9 @@ struct Bound {
     sound: Option<String>,
 }
 
+/// Phrases with what their slots are worth.
+type Phrases = Vec<(String, Bound)>;
+
 /// The values of a `{<slot>:<key>}` of a table (timer names, sounds): every label with the form
 /// `key`, each of its phrases.
 fn table_values<'a>(
@@ -174,7 +177,7 @@ fn table_values<'a>(
     what: &str,
     table: impl Iterator<Item = (&'a String, Option<Vec<String>>)>,
     bind: impl Fn(&str) -> Bound,
-) -> Result<Option<(String, Vec<(String, Bound)>)>, String> {
+) -> Result<Option<(String, Phrases)>, String> {
     let open = format!("{{{slot}:");
     let Some(i) = t.find(&open) else {
         return Ok(None);
