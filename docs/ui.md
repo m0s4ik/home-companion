@@ -81,7 +81,7 @@ weather, 28 rows and the HUD, 24 inside the timer ring. Glyphs: dock `view-dashb
 `dots-horizontal` (More); `home` only means "back to the character" (the button over Home Assistant);
 `timer-sand-full` for a heavy view, `plus` for "+1 minute", `timer-plus`/`alarm-plus` for new timers and alarms,
 `radio` for the radio, `equalizer` for the station on air, `heart` (gold) and `heart-plus` (`text-3`) for a
-favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for More's Widgets tile.
+favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for More's Widgets tile, `stop` for the radio off.
 `Path` stays only for shapes that are data (the timer ring, the curves) and for the board's tiles, whose icons are
 the user's choice among the whole set (§7): drawn from their path data at their size.
 
@@ -219,9 +219,9 @@ its ring and the gold fill) and No stays a target that wins.
   plays; the radio's page while the radio is what plays), Shopping (when a list is configured), Memories (when the
   brain answers; "2 to confirm" when something waits), Conversations, Home Assistant, **Widgets** ("5 on the home ·
   Radio on air"), and Settings last in the bottom right corner; each says what is going on there. With more than four
-  tiles they become compact (two columns, the icon left of the words), with more than six dense. Eight at most: with
-  every other tile there, Music gives its place up (what plays has its card or its widget), so the page never
-  scrolls. HA stays in the left slot, Talk in the middle.
+  tiles they become compact (two columns, the icon left of the words), with more than six dense (four rows on the
+  page). Past eight (Music with every other tile there) the tiles scroll in the desk column, with the bottom
+  `ScrollFade` as Widgets; Settings stays the last tile. HA stays in the left slot, Talk in the middle.
 - **Conversations**: sessions separated by "Today · 14:02 · Home Assistant", the user's lines in bubbles on the right,
   the answers on the left with a gold rule, newest at the bottom, scrolling. Band: **Start over** (the next exchange
   starts a new session), Talk, **Clear** (asks first). The history (`crates/home-companion/src/history.rs`): text only,
@@ -258,13 +258,16 @@ its ring and the gold fill) and No stays a target that wins.
   failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
   up to six favourites in two columns of 84 px tiles (the one on air `accent-deep` with a gold line and the
   `equalizer` glyph; a tap plays it); the Music page's bar at the bottom ("Radio · <station>", previous ·
-  play/pause · next). The gramophone stands at the character's feet as with AirPlay. Without any station: "No
+  play/pause · next), with a **stop** key (`stop`, 36) before previous while the radio is on: play/pause only
+  pauses, stop turns the radio off. A radio paused or failed for five minutes turns itself off; a stream that is a
+  file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
+  the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
   station yet · Choose some in All stations".
 - **Stations** (`page == "stations"`, from the Radio page and from More → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
-  favourite, a tap adds or removes it). A tap on a row plays it. The country comes from the locale's region, else
-  the time zone's country in tzdata's `zone.tab`; the chip says "Your country" (no table of country names), and
+  favourite, a tap adds or removes it). A tap on a row plays it. The country comes from the time zone's country in
+  tzdata's `zone.tab`, else the locale's region; the chip says "Your country" (no table of country names), and
   without a country it is "Popular" (the most voted everywhere). Lists come from Radio Browser through the core
   (`Command::Search`, at most 40), each with its request number: an answer to an older one is dropped; a list is
   kept 10 minutes. States: looking (a line), empty, the favourites' chip empty ("No favourites yet…"), offline or

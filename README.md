@@ -283,7 +283,10 @@ Stations come from [Radio Browser](https://www.radio-browser.info), a free, comm
 radio stations: search them by name, country or genre on the device or in the browser panel, and keep up to 24
 favourites. A **Radio widget** joins the home's widgets once there is a favourite (it stays on the radio while it
 plays, with its controls inside), and the **Radio page** shows the station and the song it sends, like AirPlay's
-music page.
+music page. Play/pause on its bar pauses; the **stop** key at the bar's left turns the radio off, and a radio left
+paused (or a station that cannot be reached) turns itself off after five minutes. A stream that is a file, not a
+live station, plays once and ends. Not wanted at all: `enabled = false` in the `[radio]` section of
+`/etc/home-companion/home-companion.toml` takes the radio off the screen, the widgets and the browser panel.
 
 By voice: **"radio"** right after the wake word plays the station heard last (else the first favourite); "play the
 radio", "change station", "turn off the radio" (in Italian "metti la radio", "cambia stazione", "spegni la radio")
@@ -296,7 +299,9 @@ One music at a time: a station stops when AirPlay starts, and starting a station
 
 **Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
 IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
-when it starts (that is how its popularity list works).
+when it starts (that is how its popularity list works). An address added by hand, or a station's redirect, makes the
+device open that address, also one inside your home network; only devices let into the browser panel can add
+addresses.
 
 **Formats**: MP3, AAC, Ogg Vorbis and FLAC streams play. AAC+ (HE-AAC), Opus and HLS streams (`.m3u8`) do not:
 stations the directory lists in those formats are left out of the searches, and a stream that turns out to be one
