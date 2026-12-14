@@ -10384,6 +10384,104 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Radio page with a station on: its bar (x 448..1208, y 664..752) holds the volume.
+    fn radio_page_on(
+        name: &str,
+    ) -> (
+        Rc<Ui<super::super::sw::CompanionWindow>>,
+        PathBuf,
+        std::sync::mpsc::Receiver<CoreEvent>,
+    ) {
+        use crate::radio::Event;
+        let (ui, dir, rx) = headless_ui_rx(name);
+        let l = ui.locale.borrow().clone();
+        ui.on_radio_event(Event::Favourites(samples::radio_favourites(&l)));
+        ui.on_radio_event(Event::Status(Some(samples::radio_status(&l))));
+        ui.screen.set_page("radio".into());
+        ui.on_page("radio");
+        slint::platform::update_timers_and_animations();
+        (ui, dir, rx)
+    }
+
+    /// A tap and a drag on the Radio page's volume bar set the device volume, as the control
+    /// centre's bar does (the same request the core snaps, saves and shows).
+    #[test]
+    fn radio_volume_reaches_the_core() {
+        use crate::volume::VolumeRequest;
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = radio_page_on("radio-volume");
+        let w = &ui.screen;
+        assert!(!w.get_radio_empty());
+        let _ = rx.try_iter().count();
+        let sent = || -> Vec<VolumeRequest> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Volume(r) => Some(r),
+                    _ => None,
+                })
+                .collect()
+        };
+        let button = PointerEventButton::Left;
+        let win = w.window();
+        // The bar: x 456..884 (a quarter in: 25%), y 672..744.
+        let at = |x: f32| LogicalPosition::new(x, 708.0);
+        win.dispatch_event(WindowEvent::PointerPressed {
+            position: at(563.0),
+            button,
+        });
+        win.dispatch_event(WindowEvent::PointerReleased {
+            position: at(563.0),
+            button,
+        });
+        slint::platform::update_timers_and_animations();
+        assert_eq!(sent(), [VolumeRequest::Set(25)]);
+        // A drag to three quarters.
+        win.dispatch_event(WindowEvent::PointerPressed {
+            position: at(563.0),
+            button,
+        });
+        win.dispatch_event(WindowEvent::PointerMoved {
+            position: at(670.0),
+        });
+        win.dispatch_event(WindowEvent::PointerMoved {
+            position: at(777.0),
+        });
+        win.dispatch_event(WindowEvent::PointerReleased {
+            position: at(777.0),
+            button,
+        });
+        slint::platform::update_timers_and_animations();
+        assert_eq!(sent().last(), Some(&VolumeRequest::Set(75)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A volume changed elsewhere (the Vol± keys, a reflex) moves the Radio page's bar while it
+    /// is open: the fill reaches past the middle only at the higher level.
+    #[test]
+    fn radio_volume_follows_the_device() {
+        let (ui, dir, _rx) = radio_page_on("radio-volume-follows");
+        let w = &ui.screen;
+        // Three quarters along the bar, in its fill's row (clear of the icon and the figure).
+        let probe = || {
+            let snap = w.window().take_snapshot().unwrap();
+            let (x, y) = (456 + 428 * 3 / 4, 690);
+            let p = snap.as_slice()[y * snap.width() as usize + x];
+            (p.r, p.g, p.b)
+        };
+        ui.apply(UiCommand::VolumeNow(20));
+        slint::platform::update_timers_and_animations();
+        let low = probe();
+        ui.apply(UiCommand::Volume(90));
+        slint::platform::update_timers_and_animations();
+        let high = probe();
+        assert_ne!(low, high, "the bar did not follow the volume");
+        ui.apply(UiCommand::VolumeNow(20));
+        slint::platform::update_timers_and_animations();
+        assert_eq!(probe(), low);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn tap_on(w: &super::super::sw::CompanionWindow, x: f32, y: f32) {
         use slint::LogicalPosition;
         use slint::platform::{PointerEventButton, WindowEvent};

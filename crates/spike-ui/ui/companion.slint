@@ -4846,6 +4846,12 @@ export component CompanionWindow inherits Window {
             paused: !root.radio-sounding;
             // Off for good (the toggle only pauses): shown while the radio is on.
             stoppable: root.radio-on;
+            // The device volume, as the control centre's bar (the station's name is above).
+            volume-shown: true;
+            volume: root.volume;
+            volume-changed(v) => {
+                root.control-volume(v);
+            }
             stop => {
                 root.radio-action("stop", "");
             }

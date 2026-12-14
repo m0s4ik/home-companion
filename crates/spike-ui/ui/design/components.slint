@@ -580,6 +580,62 @@ export component PageHeader inherits Rectangle {
     }
 }
 
+// A level the finger drags (volume, brightness): the filled part warm, the icon and the value
+// inside the bar, 72 px tall so it is easy to hit from the sofa.
+export component LevelBar inherits Rectangle {
+    in property <image> icon;
+    in property <int> level;
+    in property <string> value;
+    in property <bool> dim: false;
+    callback changed(int);
+    height: 72px;
+    border-radius: 36px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
+        height: parent.height;
+        border-radius: 36px;
+        background: root.dim ? Theme.surface-2 : Theme.accent-deep;
+    }
+    Icon {
+        x: 24px;
+        y: 22px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.dim ? Theme.text-3 : Theme.accent;
+    }
+    Text {
+        x: parent.width - 24px - self.width;
+        width: 120px;
+        height: parent.height;
+        text: root.value;
+        font-family: "Inter Tnum";
+        font-size: 24px;
+        color: root.dim ? Theme.text-3 : Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    // Only a finger that pressed here moves it: not the pull that opened the control center
+    // passing over it, nor a hover.
+    touch := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+    }
+}
+
 // The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
 // mirrored screen's bottom bar and the music page's, so they look the same). The Radio page's
 // has a stop key too, before the others (`stoppable`): AirPlay is stopped from the phone.
@@ -592,6 +648,11 @@ export component MusicBar inherits Rectangle {
     in property <string> detail;
     in property <bool> paused;
     in property <bool> stoppable;
+    // The device volume in place of the icon and the source (the Radio page: the radio plays on
+    // the device's own volume; off for AirPlay, where the phone owns it).
+    in property <bool> volume-shown: false;
+    in property <int> volume;
+    callback volume-changed(int);
     callback poked();
     callback stop();
     callback previous();
@@ -610,7 +671,7 @@ export component MusicBar inherits Rectangle {
             root.poked();
         }
     }
-    Icon {
+    if !root.volume-shown: Icon {
         x: 24px;
         y: 30px;
         width: 28px;
@@ -618,7 +679,21 @@ export component MusicBar inherits Rectangle {
         source: root.icon;
         color: Theme.accent;
     }
-    if root.title == "": Text {
+    // As tall as the play key, 16 px clear of the first key.
+    if root.volume-shown: LevelBar {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 8px - root.keys - 4px;
+        icon: root.volume == 0 ? Icons.volume-off-28
+            : root.volume >= 67 ? Icons.volume-high-28
+            : root.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        level: root.volume;
+        value: root.volume + "%";
+        changed(v) => {
+            root.volume-changed(v);
+        }
+    }
+    if root.title == "" && !root.volume-shown: Text {
         x: 64px;
         width: parent.width - 64px - root.keys;
         height: parent.height;
@@ -1606,61 +1681,6 @@ export component ControlTile inherits Rectangle {
     }
 }
 
-// A level the finger drags (volume, brightness): the filled part warm, the icon and the value
-// inside the bar, 72 px tall so it is easy to hit from the sofa.
-export component LevelBar inherits Rectangle {
-    in property <image> icon;
-    in property <int> level;
-    in property <string> value;
-    in property <bool> dim: false;
-    callback changed(int);
-    height: 72px;
-    border-radius: 36px;
-    background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.line;
-    clip: true;
-    Rectangle {
-        x: 0;
-        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
-        height: parent.height;
-        border-radius: 36px;
-        background: root.dim ? Theme.surface-2 : Theme.accent-deep;
-    }
-    Icon {
-        x: 24px;
-        y: 22px;
-        width: 28px;
-        height: 28px;
-        source: root.icon;
-        color: root.dim ? Theme.text-3 : Theme.accent;
-    }
-    Text {
-        x: parent.width - 24px - self.width;
-        width: 120px;
-        height: parent.height;
-        text: root.value;
-        font-family: "Inter Tnum";
-        font-size: 24px;
-        color: root.dim ? Theme.text-3 : Theme.text;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
-    // Only a finger that pressed here moves it: not the pull that opened the control center
-    // passing over it, nor a hover.
-    touch := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
-            }
-        }
-        moved => {
-            if self.pressed {
-                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
-            }
-        }
-    }
-}
 
 // --- The board (ui/board.rs, ui/board/draw.rs): tiles of Home Assistant's entities on a grid of
 // cells, on the board's pages (6 x 4 cells of 195 x 157) and in the custom widget (4 x 2 of

@@ -262,7 +262,8 @@ its ring and the gold fill) and No stays a target that wins.
   up to six favourites in two columns of 84 px tiles (the one on air `accent-deep` with a gold line and the
   `equalizer` glyph; a tap plays it); the Music page's bar at the bottom ("Radio · <station>", previous ·
   play/pause · next), with a **stop** key (`stop`, 36) before previous while the radio is on: play/pause only
-  pauses, stop turns the radio off. A radio paused or failed for five minutes turns itself off; a stream that is a
+  pauses, stop turns the radio off. In that bar the device volume (the control centre's `LevelBar`, 72 px, the same
+  volume as the Vol± keys) stands in for "Radio · <station>", which the page already shows above. A radio paused or failed for five minutes turns itself off; a stream that is a
   file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
   the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
   station yet · Choose some in All stations".
