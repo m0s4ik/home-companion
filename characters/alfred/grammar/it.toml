@@ -101,6 +101,8 @@ volume_set = ["metti il volume al {percent}", "metti il volume a {percent}", "vo
 volume_max = ["volume al massimo", "metti il volume al massimo"]
 volume_min = ["volume al minimo", "metti il volume al minimo"]
 music_pause = [
+    "stop",
+    "ferma",
     "ferma la musica",
     "metti in pausa",
     "metti in pausa la musica",

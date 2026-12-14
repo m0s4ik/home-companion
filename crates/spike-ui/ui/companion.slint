@@ -1592,12 +1592,21 @@ export component CompanionWindow inherits Window {
         opacity: self.shown ? 1.0 : 0.0;
         animate opacity { duration: 400ms; easing: ease-in-out; }
     }
+    // The notes' clock: eight steps a second, only while they rise. animation-tick() kept the
+    // whole window redrawing at the panel's rate (a third of a core on the ThinkSmart View) for
+    // as long as the music played: hours, with the radio.
+    note-clock := Timer {
+        property <int> step: 0;
+        interval: 125ms;
+        running: music-prop-img.shown && !root.music-paused && !root.still;
+        triggered => {
+            self.step = mod(self.step + 1, 28800);
+        }
+    }
     for n in 3: Image {
         property <bool> on: music-prop-img.shown && !root.music-paused;
         // Each note on its own 3.6 s rise, a third apart; they drift right and fade.
-        // The clock is read only while the notes rise: animation-tick() keeps the whole window
-        // redrawing at the panel's rate (about a third of a core on the ThinkSmart View).
-        property <float> t: !self.on ? 0 : root.still ? 0.3 + n * 0.25 : mod(animation-tick() / 1ms + n * 1200, 3600) / 3600;
+        property <float> t: !self.on ? 0 : root.still ? 0.3 + n * 0.25 : mod(note-clock.step * 125 + n * 1200, 3600) / 3600;
         // From the horn's mouth (its top left), up and a little out.
         x: music-prop-img.x + 6px - self.t * 18px + (n == 1 ? 16px : 0px);
         y: music-prop-img.y - 6px - self.t * 110px;

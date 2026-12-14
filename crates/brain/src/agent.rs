@@ -1904,7 +1904,7 @@ impl Brain {
         v.push(ToolSpec {
             name: "timer_cancel",
             description: "Stop and remove a countdown timer on the device (also one that is ringing): \
-                          'togli il timer', 'interrompi il timer', 'basta timer'. all=false: the one \
+                          'togli il timer', 'interrompi il timer', 'basta timer'. Only when the user names a timer: a bare 'stop' is not this. all=false: the one \
                           set last (the only one, most of the time); all=true: every timer. Never \
                           home_control for timers.",
             parameters: obj(
