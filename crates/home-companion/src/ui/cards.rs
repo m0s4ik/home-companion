@@ -59,7 +59,7 @@ pub struct Alive<'a> {
     /// (title, the answer) while it is recent.
     pub answer: Option<(String, String)>,
     /// The home's widget shows what comes next and the shopping (widgets.rs): those are its
-    /// pages then, not cards (each only when its page is on in Settings → Screen → Widgets).
+    /// pages then, not cards (each only when its page is on in More → Widgets).
     pub next_in_widget: bool,
     pub shopping_in_widget: bool,
     /// The radio is what plays and its page of the widget is on: the widget shows it, with its

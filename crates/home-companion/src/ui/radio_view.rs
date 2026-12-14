@@ -689,8 +689,8 @@ mod tests {
     fn initials_of_names() {
         for (name, want) in [
             ("Lofi Beats", "LB"),
-            ("Rock Antenna", "RA"),
-            ("classica fm", "CF"),
+            ("Rock Tower", "RT"),
+            ("sala classica", "SC"),
             ("Jazz 24", "J24"),
             ("Notizie 24", "N24"),
             ("Radio 1000", "RA"),

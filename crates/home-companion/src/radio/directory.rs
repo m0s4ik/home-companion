@@ -185,24 +185,6 @@ pub fn tags_of(s: &str) -> Vec<String> {
     out
 }
 
-/// The genres: `/json/tags` sorted by station count → their names.
-pub fn parse_tags(json: &[u8], limit: usize) -> Result<Vec<String>, DirError> {
-    let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| DirError::BadAnswer)?;
-    let arr = v.as_array().ok_or(DirError::BadAnswer)?;
-    let mut out: Vec<String> = Vec::new();
-    for t in arr {
-        let name = t.get("name").and_then(|n| n.as_str()).unwrap_or("");
-        let name = crate::feeds::clean_text(name, 100).to_lowercase();
-        if !name.is_empty() && name.chars().count() <= 40 && !out.contains(&name) {
-            out.push(name);
-        }
-        if out.len() >= limit.min(MAX_LIST) {
-            break;
-        }
-    }
-    Ok(out)
-}
-
 /// `/json/servers` → the servers' names, checked ([`crate::feeds::http::radio_browser_server`]).
 pub fn parse_servers(json: &[u8]) -> Vec<String> {
     let Ok(serde_json::Value::Array(arr)) = serde_json::from_slice::<serde_json::Value>(json)
@@ -313,21 +295,6 @@ impl<F: Fetch> Directory<F> {
         parse_stations(&body, limit)
     }
 
-    /// The most used genres.
-    pub fn tags(&mut self, limit: usize) -> Result<Vec<String>, DirError> {
-        let limit_s = limit.clamp(1, MAX_LIST).to_string();
-        let body = self.get(
-            "json/tags",
-            &[
-                ("order", "stationcount"),
-                ("reverse", "true"),
-                ("hidebroken", "true"),
-                ("limit", &limit_s),
-            ],
-        )?;
-        parse_tags(&body, limit)
-    }
-
     /// The click Radio Browser counts when a station starts playing (its popularity).
     pub fn click(&mut self, uuid: &str) -> Result<(), DirError> {
         if !valid_uuid(uuid) {
@@ -420,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn servers_and_tags() {
+    fn servers_and_shuffle() {
         let s = parse_servers(
             br#"[{"ip":"192.0.2.1","name":"de1.api.radio-browser.info"},{"ip":"2001:db8::1","name":"de1.api.radio-browser.info"},{"name":"evil.example"},{"name":"NL1.api.radio-browser.info"}]"#,
         );
@@ -429,12 +396,6 @@ mod tests {
             ["de1.api.radio-browser.info", "nl1.api.radio-browser.info"]
         );
         assert!(parse_servers(b"garbage").is_empty());
-        let t = parse_tags(
-            br#"[{"name":"pop","stationcount":9},{"name":"Pop","stationcount":3},{"name":"","stationcount":2},{"name":"rock"}]"#,
-            10,
-        )
-        .unwrap();
-        assert_eq!(t, ["pop", "rock"]);
         let mut v: Vec<u32> = (0..20).collect();
         shuffle(&mut v, 42);
         let mut w = v.clone();
@@ -503,11 +464,12 @@ mod tests {
             answer: Box::new(|_| Outcome::Failed("could not resolve".into())),
         };
         let mut d = Directory::new(fake);
-        assert!(matches!(d.tags(10), Err(DirError::Unreachable(_))));
+        let uuid = "0a1b2c3d-0000-4000-8000-000000000001";
+        assert!(matches!(d.click(uuid), Err(DirError::Unreachable(_))));
         // Without a server list, the list's own name answers for all.
         assert_eq!(
             d.fetch.asked.last().unwrap(),
-            "https://all.api.radio-browser.info/json/tags?order=stationcount&reverse=true&hidebroken=true&limit=10"
+            &format!("https://all.api.radio-browser.info/json/url/{uuid}")
         );
     }
 }

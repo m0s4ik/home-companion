@@ -152,7 +152,6 @@ impl<S: Screen> Ui<S> {
                     self.refresh_stations();
                 }
             }
-            Event::Tags { .. } => {}
             Event::Refused(r @ (Refusal::FavouritesFull | Refusal::NotSaved)) => {
                 let key = if r == Refusal::NotSaved {
                     "radio_not_saved"

@@ -54,7 +54,7 @@ export struct TrendRow {
     high: string,
 }
 
-// Settings → Screen → Widgets: one page of the widget, in the turn's order.
+// More → Widgets: one page of the widget, in the turn's order.
 // A station as the Radio and the Stations pages draw it (ui/radio_view.rs: StationView).
 export struct RadioStation {
     key: string,
@@ -876,7 +876,7 @@ export component CompanionWindow inherits Window {
     in property <string> city-footer: "";
     callback city-chosen(int);
     callback widget-swiped(int);
-    // Settings → Screen → Widgets: every page in the turn's order with its switch, the interval
+    // More → Widgets: every page in the turn's order with its switch, the interval
     // in seconds (0 = by hand), the Screen page's line.
     in property <[WidgetPage]> widget-pages: [];
     in property <int> widget-every: 20;

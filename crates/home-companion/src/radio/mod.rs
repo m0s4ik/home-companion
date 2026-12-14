@@ -28,7 +28,6 @@
 //!   `result` is `Ok(stations)` (at most `limit`, only playable ones) or `Err(DirError)`:
 //!   `BadQuery` (an empty text, a country code that is not two letters), `Unreachable(reason)`
 //!   (no network: show "offline"), `BadAnswer`, `Busy` (more than four lists waiting: try later).
-//! - `Event::Tags { request, result }`: the most used genres, for `Command::Tags`.
 //! - `Event::Favourites(list)` after every change of the favourites.
 //! - `Event::Refused(Refusal)`: a command that could not be done (`FavouritesFull` at
 //!   [`MAX_FAVOURITES`], `NoStation` for a toggle with nothing to play, `BadAddress` for an
@@ -40,7 +39,7 @@
 //! (a list's entry as it is), `PlayUrl(url)` (http or https only; the name is the host until the
 //! station sends its own), `Toggle` (playing → paused, paused or failed → again, off → the last
 //! one played, else the first favourite), `Pause`, `Resume`, `Stop` (off), `Next` / `Previous`
-//! (the favourites in their order, around), `Search`, `Tags`, `AddFavourite(station)`,
+//! (the favourites in their order, around), `Search`, `AddFavourite(station)`,
 //! `RemoveFavourite(key)`, `MoveFavourite { key, to }` (a station's key is its uuid, or its url
 //! when it has none: [`Station::key`]).
 //!
@@ -240,10 +239,6 @@ pub enum Command {
         query: Query,
         limit: usize,
     },
-    Tags {
-        request: u64,
-        limit: usize,
-    },
     AddFavourite(Station),
     RemoveFavourite(String),
     MoveFavourite {
@@ -274,10 +269,6 @@ pub enum Event {
         request: u64,
         query: Query,
         result: Result<Vec<Station>, DirError>,
-    },
-    Tags {
-        request: u64,
-        result: Result<Vec<String>, DirError>,
     },
     Favourites(Vec<Station>),
     Refused(Refusal),
@@ -591,21 +582,6 @@ impl Radio {
                 query,
                 limit,
             } => self.search(request, query, limit),
-            Command::Tags { request, limit } => {
-                let weak = Arc::downgrade(&self.0);
-                let job: Job = Box::new(move |d| {
-                    let result = d.tags(limit);
-                    if let Some(i) = weak.upgrade() {
-                        (i.events)(Event::Tags { request, result });
-                    }
-                });
-                if !self.queue(job) {
-                    self.emit(Event::Tags {
-                        request,
-                        result: Err(DirError::Busy),
-                    });
-                }
-            }
             Command::AddFavourite(st) => match add_favourite(&self.favourites(), st) {
                 Ok(l) => self.save_favourites(l),
                 Err(r) => self.refuse(r),

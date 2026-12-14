@@ -2369,7 +2369,7 @@ impl<S: Screen> Ui<S> {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
         };
-        // The widget's pages and interval (Settings → Screen → Widgets); the demos: all, 20 s.
+        // The widget's pages and interval (More → Widgets); the demos: all, 20 s.
         let (widget_on, widget_every) = match (&opts.demo, &settings) {
             (None, Some(s)) => s.widgets(),
             _ => (
@@ -5274,10 +5274,11 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_music_layout(2);
                 // A sender with no track information (a Mac's system sound): a title anyway.
                 let untitled = self.locale.borrow().text("music_untitled").to_string();
+                let radio = self.locale.borrow().text("radio").to_string();
                 {
                     let mut d = self.desk.borrow_mut();
                     d.music_paused = n.as_ref().is_some_and(|n| !n.playing);
-                    d.music = n.as_ref().map(|n| music_view(n, &untitled));
+                    d.music = n.as_ref().map(|n| music_view(n, &untitled, &radio));
                 }
                 let paused = self.desk.borrow().music_paused;
                 self.show_music();
@@ -7238,7 +7239,7 @@ impl<S: Screen> Ui<S> {
         )
     }
 
-    /// Settings → Screen → Widgets as they are.
+    /// More → Widgets as they are.
     fn refresh_widget_settings(&self) {
         let l = self.locale.borrow();
         let on = self.widget_on.borrow();
@@ -7267,7 +7268,7 @@ impl<S: Screen> Ui<S> {
         self.screen.set_widget_settings(&pages, every, &summary);
     }
 
-    /// The line under a page in Settings → Screen → Widgets: what it shows is chosen from the
+    /// The line under a page in More → Widgets: what it shows is chosen from the
     /// browser (and how many are chosen).
     fn widget_hint(&self, page: WidgetPage, l: &Locale) -> String {
         let kind = page.kind;
@@ -7305,7 +7306,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A switch of Settings → Screen → Widgets: the page joins or leaves the turn (and Next and
+    /// A switch of More → Widgets: the page joins or leaves the turn (and Next and
     /// Shopping go back to being cards when theirs is off); saved.
     fn widget_toggled(&self, key: &str, on: bool) {
         let Some(kind) = WidgetPage::from_key(key) else {
@@ -9342,12 +9343,12 @@ fn photo_caption(stem: &str) -> String {
 /// by path, and every cover is written to the same file. At most 320 px (the page shows 304).
 /// What the music page and the home's card show of what plays. AirPlay: the track, "AirPlay ·
 /// <sender>"; the radio: the StreamTitle and "Radio · <station>", or the station itself when it
-/// sends no title.
-pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str) -> MusicView {
+/// sends no title ("Radio" in the screen's language: `radio`).
+pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str, radio: &str) -> MusicView {
     use crate::airplay::MusicSource;
     let (title, source) = match n.kind {
-        MusicSource::Radio if n.title.is_empty() => (n.source.clone(), "Radio".to_string()),
-        MusicSource::Radio => (n.title.clone(), format!("Radio · {}", n.source)),
+        MusicSource::Radio if n.title.is_empty() => (n.source.clone(), radio.to_string()),
+        MusicSource::Radio => (n.title.clone(), format!("{radio} · {}", n.source)),
         MusicSource::AirPlay => (
             if n.title.is_empty() {
                 untitled.to_string()
@@ -11156,7 +11157,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Settings → Screen → Widgets, touched where a finger would: each switch takes its page
+    /// More → Widgets, touched where a finger would: each switch takes its page
     /// out of the turn (and Next and Shopping back to cards), the stepper changes the interval,
     /// both saved.
     #[test]

@@ -109,7 +109,7 @@ home_compact = "Compact startscherm"
 false_wake = "Vals alarm"
 home_compact_off = "3 kaarten"
 home_compact_on = "4 kaarten"
-# Settings → Screen → Widgets (the home's widget).
+# More → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Wisselt elke"
 widgets_by_hand = "Met de hand"
@@ -298,7 +298,7 @@ widget_away = "weg"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = ","
 number_group = "."
-# Settings → Screen → Widgets: the line under a page.
+# More → Widgets: the line under a page.
 widgets_hint_browser = "Gekozen in de browser"
 widgets_hint_notes = "Met de stem of in de browser geschreven"
 widgets_hint_quotes = "{n} gekozen"

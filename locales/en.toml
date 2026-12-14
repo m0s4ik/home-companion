@@ -109,7 +109,7 @@ home_compact = "Compact home"
 false_wake = "False alarm"
 home_compact_off = "3 cards"
 home_compact_on = "4 cards"
-# Settings → Screen → Widgets (the home's widget).
+# More → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Change every"
 widgets_by_hand = "By hand"
@@ -299,7 +299,7 @@ widget_away = "away"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = "."
 number_group = ","
-# Settings → Screen → Widgets: the line under a page.
+# More → Widgets: the line under a page.
 widgets_hint_browser = "Chosen from the browser"
 widgets_hint_notes = "Written by voice or from the browser"
 widgets_hint_quotes = "{n} chosen"
@@ -1081,6 +1081,6 @@ house_question = "Living room blind: close it?"
 house_blind = "Living room blind"
 
 # The radio's sample stations (--state widget-radio, radio, stations): invented names.
-radio_names = "Jazz Lane|Lofi Beats|Classic Hall|News 24|Rock Antenna|Sea Wave"
+radio_names = "Jazz Lane|Lofi Beats|Classic Hall|News 24|Rock Tower|Sea Wave"
 radio_track = "Blue in Green"
 radio_artist = "Miles Davis"

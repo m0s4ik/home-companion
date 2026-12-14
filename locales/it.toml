@@ -109,7 +109,7 @@ home_compact = "Home compatta"
 false_wake = "Falso allarme"
 home_compact_off = "3 schede"
 home_compact_on = "4 schede"
-# Settings → Screen → Widgets (the home's widget).
+# More → Widgets (the home's widget).
 widgets = "Widget"
 widgets_every = "Cambia ogni"
 widgets_by_hand = "A mano"
@@ -1069,6 +1069,6 @@ house_question = "Tapparella del soggiorno: la chiudo?"
 house_blind = "Tapparella del soggiorno"
 
 # The radio's sample stations (--state widget-radio, radio, stations): invented names.
-radio_names = "Jazz Lane|Lofi Beats|Classica FM|Notizie 24|Rock Antenna|Onda Mare"
+radio_names = "Jazz Lane|Lofi Beats|Sala Classica|Notizie 24|Torre Rock|Onda Mare"
 radio_track = "Blue in Green"
 radio_artist = "Miles Davis"

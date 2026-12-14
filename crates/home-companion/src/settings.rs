@@ -261,7 +261,7 @@ impl Settings {
         self.save_logged("widgets", t.into());
     }
 
-    /// Settings → Screen → Widgets: the order of every page in the turn (`[widgets] order`):
+    /// More → Widgets: the order of every page in the turn (`[widgets] order`):
     /// the pages listed, unknown and repeated keys left out, then the first page of every
     /// other kind in the default order. Without it: the pages that are on in their order, then
     /// the rest. The second page of a kind ("quotes-2") is there only when listed.
@@ -302,7 +302,7 @@ impl Settings {
         });
     }
 
-    /// Settings → Screen → Widgets: the pages of the home's widget that are on, in the turn's
+    /// More → Widgets: the pages of the home's widget that are on, in the turn's
     /// order, and its interval in seconds (0 = by hand only). `[widgets] on = ["next", ...]`,
     /// `every = 20`; without the section every page is on but who is home, every 20 s. A page
     /// this file has not seen yet (`seen`; without it: the first version's three) takes its
