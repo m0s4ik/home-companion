@@ -19,6 +19,9 @@ pub enum Host {
     CoinGecko,
     OpenMeteo,
     OpenMeteoGeo,
+    /// Radio Browser's directory of stations (crate::radio::directory): the name that lists its
+    /// servers; a request goes to one of them ([`Url::on_server`]).
+    RadioBrowser,
 }
 
 impl Host {
@@ -29,6 +32,7 @@ impl Host {
             Host::CoinGecko => "api.coingecko.com",
             Host::OpenMeteo => "api.open-meteo.com",
             Host::OpenMeteoGeo => "geocoding-api.open-meteo.com",
+            Host::RadioBrowser => "all.api.radio-browser.info",
         }
     }
 }
@@ -70,9 +74,31 @@ impl Url {
         Url { host, text }
     }
 
+    /// The same, on one server of a host that has several: only Radio Browser's, whose servers are
+    /// `<name>.api.radio-browser.info` ([`radio_browser_server`]); None for anything else.
+    pub fn on_server(host: Host, server: &str, path: &str, query: &[(&str, &str)]) -> Option<Url> {
+        if host != Host::RadioBrowser || !radio_browser_server(server) {
+            return None;
+        }
+        let mut u = Url::new(host, path, query);
+        u.text = u.text.replacen(host.name(), server, 1);
+        Some(u)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
+}
+
+/// One of Radio Browser's servers, as its list names them: `<letters, digits, ->.api.radio-browser.info`.
+pub fn radio_browser_server(name: &str) -> bool {
+    name.strip_suffix(".api.radio-browser.info")
+        .is_some_and(|n| {
+            !n.is_empty()
+                && n.len() <= 32
+                && n.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }
 
 /// Percent-encoding of a query value or a path segment: only `A-Z a-z 0-9 - . _ ~` stay.
@@ -184,7 +210,7 @@ impl Default for Curl {
 }
 
 impl Curl {
-    #[cfg(test)]
+    /// Another program than `curl` (the tests' fake ones).
     pub fn with_program(program: &str) -> Curl {
         Curl {
             ua: user_agent(),
@@ -282,6 +308,7 @@ mod tests {
             Host::CoinGecko,
             Host::OpenMeteo,
             Host::OpenMeteoGeo,
+            Host::RadioBrowser,
         ] {
             assert!(
                 Url::new(host, "x", &[])
@@ -289,6 +316,33 @@ mod tests {
                     .starts_with(&format!("https://{}/", host.name()))
             );
         }
+    }
+
+    #[test]
+    fn radio_browser_servers() {
+        let u = Url::on_server(
+            Host::RadioBrowser,
+            "de1.api.radio-browser.info",
+            "json/stations/search",
+            &[("name", "jazz & blues")],
+        )
+        .unwrap();
+        assert_eq!(
+            u.as_str(),
+            "https://de1.api.radio-browser.info/json/stations/search?name=jazz%20%26%20blues"
+        );
+        for bad in [
+            "evil.example",
+            "api.radio-browser.info",
+            ".api.radio-browser.info",
+            "x.evil.example/.api.radio-browser.info",
+            "a.b.api.radio-browser.info",
+            "DE1.api.radio-browser.info",
+        ] {
+            assert!(!radio_browser_server(bad), "{bad}");
+            assert!(Url::on_server(Host::RadioBrowser, bad, "x", &[]).is_none());
+        }
+        assert!(Url::on_server(Host::Yahoo, "de1.api.radio-browser.info", "x", &[]).is_none());
     }
 
     #[test]

@@ -49,6 +49,11 @@ pub fn sane_temp(v: f64) -> bool {
 /// A name from a source or Home Assistant, made safe to show: no control characters, spaces
 /// squeezed, at most [`MAX_NAME`] characters.
 pub fn clean_name(s: &str) -> String {
+    clean_text(s, MAX_NAME)
+}
+
+/// The same with another length: at most `max` characters.
+pub fn clean_text(s: &str, max: usize) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in s.chars() {
@@ -68,7 +73,7 @@ pub fn clean_name(s: &str) -> String {
         out.push(c);
     }
     out.chars()
-        .take(MAX_NAME)
+        .take(max)
         .collect::<String>()
         .trim_end()
         .to_string()
