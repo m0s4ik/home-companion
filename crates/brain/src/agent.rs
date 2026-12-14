@@ -73,6 +73,8 @@ pub struct Brain {
     done_controls: Mutex<Vec<DoneControl>>,
     /// The people registered in Home Assistant (`person.*`) and when they were read.
     residents: Mutex<Option<(Instant, Vec<String>)>>,
+    /// The radio tool's questions to the body, waiting for their `radio.result`.
+    radio_wait: crate::radio::Waiting,
 }
 
 /// A fact the end-of-conversation model was shown (known or to confirm): the only ids its
@@ -706,6 +708,7 @@ impl Brain {
             seq: std::sync::atomic::AtomicI64::new(now_ms() % 1_000_000),
             done_controls: Mutex::new(Vec::new()),
             residents: Mutex::new(None),
+            radio_wait: crate::radio::Waiting::default(),
             clock,
             cfg,
         })
@@ -1542,6 +1545,7 @@ impl Brain {
                 }
             }
             "home_control" => self.home_control(&call.args),
+            "radio" => self.radio(&call.args),
             other => Err(format!("unknown tool {other}")),
         };
         r.unwrap_or_else(|e| json!({"error": e}))
@@ -1959,6 +1963,24 @@ impl Brain {
                           photo stays on the device. Say only that the camera is open (one short \
                           sentence), never that the photo was taken.",
             parameters: obj(json!({}), &[]),
+        });
+        v.push(ToolSpec {
+            name: "radio",
+            description: "The device's internet radio. action play: a station by name ('metti Radio \
+                          Example', 'play Jazz Example'): the user's favourite stations first, then \
+                          the public station directory (not added to the favourites); without a name \
+                          ('metti la radio', 'turn on the radio') the one heard last. action stop: \
+                          the radio off. action status: what is playing and the favourites, to \
+                          answer 'cosa sta suonando?'. Only when the user asked for the radio or a \
+                          station; never home_control or media players for this. Say the result in \
+                          a few words.",
+            parameters: obj(
+                json!({
+                    "action": {"type": "string", "enum": ["play", "stop", "status"]},
+                    "name": {"type": "string", "description": "the station's name as the user said it; omit for the last one heard"}
+                }),
+                &["action"],
+            ),
         });
         if self.ha().is_some() {
             v.push(ToolSpec {
@@ -2481,6 +2503,39 @@ impl Brain {
             st.last = Some(ev.clone());
             Some(ev)
         }
+    }
+
+    /// The `radio` tool: the body is asked (a `radio` event to its radio's subscription) and its
+    /// `radio.result` becomes the fact the agent says (radio.rs). Playing only when the user
+    /// asked for it: a model must not start music nobody wanted.
+    fn radio(&self, args: &Value) -> Result<Value, String> {
+        use crate::radio::{ASK_PLAY, Action};
+        let action = Action::parse(args)?;
+        if matches!(action, Action::Play(_)) && !self.asked(ASK_PLAY) {
+            return Err("the user did not ask for the radio: nothing plays".into());
+        }
+        let hub = self
+            .hub
+            .get()
+            .filter(|h| h.subscribers_of("radio") > 0)
+            .ok_or("the device's radio is not available (turned off on the device, or the device is not connected)")?;
+        let id = self.next_id();
+        let name = match &action {
+            Action::Play(n) => n.as_deref(),
+            _ => None,
+        };
+        self.radio_wait.expect(id);
+        hub.broadcast(&[crate::events::radio(id, action.name(), name)]);
+        log::info!(event = "brain_radio", action = action.name(), named = name.is_some(); "radio: {} to the device", action.name());
+        match self.radio_wait.wait(id, action.wait()) {
+            Some(r) => crate::radio::fact(&action, &r),
+            None => Err("the device did not answer in time: nothing was changed".into()),
+        }
+    }
+
+    /// The body's `radio.result` for the `radio` event `id`: true when the tool still waits.
+    pub fn radio_result(&self, id: i64, result: Value) -> bool {
+        self.radio_wait.deliver(id, result)
     }
 
     /// The `take_photo` tool: the body opens its camera page with the countdown.

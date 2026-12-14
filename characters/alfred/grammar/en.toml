@@ -69,6 +69,11 @@ dnd_on = [
 dnd_morning = ["do not disturb until tomorrow morning", "do not disturb until morning", "do not disturb me until morning"]
 dnd_off = ["turn off do not disturb", "disable do not disturb", "stop do not disturb"]
 good_night = ["good night", "goodnight", "good night alfred", "goodnight alfred"]
+# The internet radio. "radio" alone, right after the wake word, is the shortest way to it; a sentence that
+# only mentions the radio ("what is on the radio tonight") is not one of these phrases and goes to Home Assistant.
+radio_on = ["radio", "play the radio", "turn on the radio", "turn the radio on"]
+radio_next = ["change station", "change the station", "next station"]
+radio_off = ["stop the radio", "turn off the radio", "turn the radio off"]
 
 # The timers a name can be given by voice ("set a pasta timer for ten minutes"). A closed grammar
 # takes no free words, so the names are a list; edit it freely (label = what the screen shows).

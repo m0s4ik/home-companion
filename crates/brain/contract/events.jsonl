@@ -13,3 +13,7 @@
 {"event":"dnd","on":true}
 {"event":"dnd","on":false}
 {"event":"notes","items":[{"id":1,"text":"The plumber comes on Tuesday","created":1794150000},{"id":2,"text":"Water the plants","created":1794153600}]}
+{"event":"radio","id":7,"action":"play","name":"Jazz Example"}
+{"event":"radio","id":8,"action":"play"}
+{"event":"radio","id":9,"action":"stop"}
+{"event":"radio","id":10,"action":"status"}

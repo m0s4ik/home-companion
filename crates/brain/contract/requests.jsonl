@@ -10,3 +10,5 @@
 {"cmd":"notes.add","text":"The plumber comes on Tuesday"}
 {"cmd":"notes.edit","id":1,"text":"The plumber comes on Wednesday"}
 {"cmd":"notes.delete","id":1}
+{"cmd":"radio.result","id":7,"result":{"playing":"Jazz Example","from":"favourites","state":"playing","already":false}}
+{"cmd":"radio.result","id":10,"result":{"state":"off","station":"","artist":"","title":"","favourites":["Jazz Example"]}}

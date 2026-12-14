@@ -154,6 +154,11 @@ dnd_on = [
 dnd_morning = ["non disturbare fino a domattina", "non disturbarmi fino a domattina", "non disturbare fino a domani mattina"]
 dnd_off = ["disattiva non disturbare", "disattiva la modalità non disturbare", "togli non disturbare", "spegni non disturbare"]
 good_night = ["buonanotte", "buona notte"]
+# The internet radio. "radio" alone, right after the wake word, is the shortest way to it; a sentence that
+# only mentions it ("ho sentito alla radio che domani piove") is not one of these phrases: Home Assistant's.
+radio_on = ["radio", "metti la radio", "accendi la radio"]
+radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
+radio_off = ["ferma la radio", "spegni la radio"]
 
 # The timers a name can be given by voice ("timer pasta dieci minuti"). A closed grammar takes no
 # free words, so the names are a list; edit it freely (label = what the screen shows).

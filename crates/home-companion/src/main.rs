@@ -673,6 +673,17 @@ fn go<S: Screen>(
             },
         )
     });
+    // The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
+    if let Some(r) = &radio {
+        let tx = core_tx.clone();
+        home_companion::radio::asks::start(
+            r.clone(),
+            move |c| {
+                let _ = tx.send(CoreEvent::Ui(UiEvent::Radio(c)));
+            },
+            home_companion::brain_link::socket_path(),
+        );
+    }
     // The reflexes' answers in the pipeline's voice (Home Assistant's TTS, cached on disk).
     let voice = (a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty())
         .then(|| {
