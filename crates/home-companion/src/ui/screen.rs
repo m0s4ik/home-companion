@@ -10527,6 +10527,22 @@ mod tests {
     /// pads and All off, a tap elsewhere opens the Sounds page, its tiles, a level bar, the
     /// sleep timer (the choice lit cancels it) and All off; the status that comes back lights
     /// them; a fifth sound refused says so; More's tile says what is on.
+    /// The turn goes to the sounds' page and holds there when one comes on (the radio's pin).
+    #[test]
+    fn the_widget_holds_on_the_sounds_while_one_is_on() {
+        use crate::sounds::Event;
+        let (ui, dir, _rx) = headless_ui_rx("sounds-pin");
+        ui.view.set(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        ui.on_sounds_event(Event::Status(samples::sounds_status(false)));
+        assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Next));
+        ui.on_sounds_event(Event::Status(samples::sounds_status(true)));
+        assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Sounds));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn sounds_controls_reach_the_core() {
         use crate::sounds::{Command, Event, Refusal};
