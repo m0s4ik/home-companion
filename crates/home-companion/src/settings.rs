@@ -803,6 +803,82 @@ impl Settings {
         r.is_ok()
     }
 
+    /// The background sounds' order (`[sounds] order`), as saved: unknown keys are the
+    /// catalogue's business.
+    pub fn sounds_order(&self) -> Vec<String> {
+        self.sounds_table()
+            .get("order")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    }
+
+    /// The background sounds' levels (`[sounds.levels]`, 0-100; others left out).
+    pub fn sounds_levels(&self) -> std::collections::HashMap<String, u8> {
+        self.sounds_table()
+            .get("levels")
+            .and_then(|v| v.as_table())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| {
+                let l = v.as_integer()?;
+                (0..=100).contains(&l).then(|| (k.clone(), l as u8))
+            })
+            .collect()
+    }
+
+    /// Writes the order and the levels in one locked read-modify-write: the other keys of
+    /// `[sounds]` and of `[sounds.levels]` are kept, and keys of the old order this body does
+    /// not know stay at its end (a newer version's sounds survive an older one). False when the
+    /// file could not be written.
+    pub fn save_sounds(
+        &self,
+        order: &[&str],
+        levels: &std::collections::HashMap<&'static str, u8>,
+    ) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("sounds")
+                .and_then(|r| r.as_table().cloned())
+                .unwrap_or_default();
+            let mut o: Vec<toml::Value> = order.iter().map(|k| (*k).into()).collect();
+            for old in t
+                .get("order")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if old.as_str().is_some_and(|k| !order.contains(&k)) && !o.contains(old) {
+                    o.push(old.clone());
+                }
+            }
+            t.insert("order".into(), o.into());
+            let mut l = t
+                .get("levels")
+                .and_then(|v| v.as_table().cloned())
+                .unwrap_or_default();
+            let mut keys: Vec<_> = levels.iter().collect();
+            keys.sort();
+            for (k, v) in keys {
+                l.insert((*k).into(), (*v as i64).into());
+            }
+            t.insert("levels".into(), l.into());
+            table.insert("sounds".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
+    }
+
+    fn sounds_table(&self) -> toml::Table {
+        self.table()
+            .and_then(|t| t.get("sounds")?.as_table().cloned())
+            .unwrap_or_default()
+    }
+
     /// The `todo.*` lists shown on the screen (Home Assistant page → Lists and calendars);
     /// empty = all of them.
     pub fn lists(&self) -> Vec<String> {
@@ -1640,6 +1716,38 @@ bitrate = "fast"
         );
         assert_eq!(cfg.character.language, "it");
         assert_eq!(cfg.home_assistant.url, "http://192.0.2.10:8123");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `[sounds]`: order and levels round-trip; what this body does not know (a key of
+    /// `[sounds]`, a level, a sound in the order) is kept; a level out of range is left out.
+    #[test]
+    fn sounds_round_trip_keeping_what_is_unknown() {
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-sounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert!(s.sounds_order().is_empty() && s.sounds_levels().is_empty());
+        std::fs::write(
+            &s.path,
+            "volume = 40\n[sounds]\nfuture = \"kept\"\norder = [\"city\", \"rain\"]\n[sounds.levels]\ncity = 30\nrain = 200\nwind = \"loud\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.sounds_order(), ["city", "rain"]);
+        assert!(
+            !s.sounds_levels().contains_key("rain"),
+            "200 is not a level"
+        );
+        assert_eq!(s.sounds_levels()["city"], 30);
+        let levels = std::collections::HashMap::from([("rain", 70u8), ("wind", 20)]);
+        assert!(s.save_sounds(&["wind", "rain"], &levels));
+        assert_eq!(s.sounds_order(), ["wind", "rain", "city"]);
+        let l = s.sounds_levels();
+        assert_eq!((l["rain"], l["wind"], l["city"]), (70, 20, 30));
+        let t = s.table().unwrap();
+        assert_eq!(t["volume"].as_integer(), Some(40));
+        assert_eq!(t["sounds"]["future"].as_str(), Some("kept"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
