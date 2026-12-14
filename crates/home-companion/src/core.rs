@@ -113,6 +113,8 @@ pub enum UiEvent {
     /// same as the reflex.
     DoNotDisturb(Option<u64>),
     MusicPrevious,
+    /// The radio (crate::radio, its contract at the top): play, pause, lists, favourites.
+    Radio(crate::radio::Command),
 }
 
 pub enum CoreEvent {
@@ -131,6 +133,8 @@ pub enum CoreEvent {
     Reflex(ReflexEvent),
     /// AirPlay: what plays (crates/home-companion/src/airplay.rs).
     Music(crate::airplay::MusicEvent),
+    /// The radio: what plays, the lists asked for, the favourites (crate::radio).
+    Radio(crate::radio::Event),
     /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
     Voice(crate::voice::VoiceReply),
     /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how
@@ -236,8 +240,12 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
-    /// What AirPlay plays (None: nothing); `playing` false while paused or muted here.
+    /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
+    /// muted here.
     Music(Option<crate::airplay::NowPlaying>),
+    /// The radio's own events as they come (crate::radio::Event): its pages' lists, favourites
+    /// and states. What plays reaches the music page through `Music` too.
+    Radio(crate::radio::Event),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
@@ -460,6 +468,8 @@ pub struct Deps {
     pub reflexes: Option<Reflexes>,
     /// AirPlay (None: off).
     pub music: Option<crate::airplay::Music>,
+    /// The internet radio (None: off).
+    pub radio: Option<crate::radio::Radio>,
     /// The reflexes' answers said aloud in Home Assistant's voice (None: their sounds only).
     pub voice: Option<Box<dyn crate::voice::VoiceLink>>,
     /// home-companion-brain, in order: the turns of the conversations and the answers to its
@@ -659,7 +669,10 @@ pub struct Core {
     /// What the cloud services did, by day (`<state_dir>/usage.json`).
     usage: Option<crate::usage::Usage>,
     airplay_on: bool,
+    /// What AirPlay plays (the radio's is asked of the radio: [`Core::shown_music`]).
     now_playing: Option<crate::airplay::NowPlaying>,
+    /// The music last sent to the screen.
+    music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
     tape: crate::repeat::Tape,
     /// "Ripeti": the last answer playing again.
@@ -888,6 +901,7 @@ impl Core {
             usage: None,
             airplay_on: true,
             now_playing: None,
+            music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,
             dnd_until: None,
@@ -1014,6 +1028,7 @@ impl Core {
             CoreEvent::Volume(r) => self.on_volume(r),
             CoreEvent::Reflex(e) => self.on_reflex(e),
             CoreEvent::Music(e) => self.on_music(e),
+            CoreEvent::Radio(e) => self.on_radio(e),
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
@@ -1050,9 +1065,13 @@ impl Core {
         }
         let stop = self.stop_wanted(p);
         self.d.mic.set_stop_listening(stop);
+        // Music goes down under the character's voice, a ringing timer and the user's.
+        let duck = p.in_conversation() || p == Phase::Ringing;
         if let Some(m) = &self.d.music {
-            // Music goes down under the character's voice, a ringing timer and the user's.
-            m.duck(p.in_conversation() || p == Phase::Ringing);
+            m.duck(duck);
+        }
+        if let Some(r) = &self.d.radio {
+            r.duck(duck);
         }
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
@@ -2426,16 +2445,28 @@ impl Core {
                     Reflex::MusicNext => (Remote::Next, "reflex_music_next"),
                     _ => (Remote::Previous, "reflex_music_previous"),
                 };
-                match self.d.music.as_ref().filter(|m| m.session()) {
-                    Some(m) => {
-                        // "Play" after Alfred's own Stop: the local mute goes too.
-                        if remote == Remote::Play && m.muted() {
-                            m.toggle_mute();
+                if self.radio_is_music() {
+                    // The radio is the music: pause closes the stream, play opens it again,
+                    // next and previous walk the favourites.
+                    self.radio_command(match remote {
+                        Remote::Pause => crate::radio::Command::Pause,
+                        Remote::Play => crate::radio::Command::Resume,
+                        Remote::Next => crate::radio::Command::Next,
+                        _ => crate::radio::Command::Previous,
+                    });
+                    self.reflex_text(key, &[])
+                } else {
+                    match self.d.music.as_ref().filter(|m| m.session()) {
+                        Some(m) => {
+                            // "Play" after Alfred's own Stop: the local mute goes too.
+                            if remote == Remote::Play && m.muted() {
+                                m.toggle_mute();
+                            }
+                            m.remote(remote);
+                            self.reflex_text(key, &[])
                         }
-                        m.remote(remote);
-                        self.reflex_text(key, &[])
+                        None => self.reflex_text("reflex_no_music", &[]),
                     }
-                    None => self.reflex_text("reflex_no_music", &[]),
                 }
             }
             Reflex::Repeat => match self.tape.last(Instant::now()) {
@@ -3227,7 +3258,8 @@ impl Core {
                     let mic_off = self.mic_muted || self.mic_switch_off;
                     // Nor while AirPlay music plays: it is only ducked, and a window would
                     // hear it as speech.
-                    let music = self.now_playing.as_ref().is_some_and(|n| n.playing);
+                    let music = self.now_playing.as_ref().is_some_and(|n| n.playing)
+                        || self.d.radio.as_ref().is_some_and(|r| r.sounding());
                     let windows = (self.conversation_mode
                         && !mic_off
                         && !music
@@ -3548,6 +3580,16 @@ impl Core {
                 self.follow_up_max = n;
             }
             UiEvent::ControlTile(k) => self.on_control_tile(&k),
+            UiEvent::MusicToggle if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Toggle)
+            }
+            UiEvent::MusicNext if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Next)
+            }
+            UiEvent::MusicPrevious if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Previous)
+            }
+            UiEvent::Radio(c) => self.radio_command(c),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => {
@@ -4096,7 +4138,9 @@ impl Core {
             }
             Phase::Ringing => self.stop_bell(),
             Phase::Home | Phase::Offline => {
-                if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
+                if let Some(r) = self.d.radio.as_ref().filter(|r| r.sounding()) {
+                    r.command(crate::radio::Command::Pause);
+                } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
                     m.mute();
                 }
             }
@@ -4186,7 +4230,7 @@ impl Core {
                 }
                 if !self.airplay_on {
                     self.now_playing = None;
-                    self.ui(UiCommand::Music(None));
+                    self.send_music();
                 }
             }
             _ => return,
@@ -4217,9 +4261,7 @@ impl Core {
         if let Some(n) = &mut self.now_playing {
             n.playing = !muted;
         }
-        if let Some(n) = self.now_playing.clone() {
-            self.ui(UiCommand::Music(Some(n)));
-        }
+        self.send_music();
         self.send_control();
     }
 
@@ -4229,8 +4271,12 @@ impl Core {
                 if self.d.music.as_ref().is_some_and(|m| m.muted()) {
                     n.playing = false;
                 }
+                // AirPlay started after the radio: the last one started plays.
+                if n.playing {
+                    self.radio_off("airplay");
+                }
                 self.now_playing = Some(n.clone());
-                self.ui(UiCommand::Music(Some(n.clone())));
+                self.send_music();
                 log::info!(event = "airplay_now", playing = n.playing, title = n.title.as_str(), artist = n.artist.as_str(), source = n.source.as_str(); "AirPlay: {} \"{}\" {} ({})", if n.playing { "playing" } else { "paused" }, n.title, n.artist, n.source)
             }
             crate::airplay::MusicEvent::Spectrum(b, p) => {
@@ -4258,17 +4304,79 @@ impl Core {
                 return;
             }
             crate::airplay::MusicEvent::Mirror(m) => {
+                // A mirrored screen brings its own sound: the radio goes.
+                if m.is_some() {
+                    self.radio_off("mirroring");
+                }
                 // The mirroring page is wired with the screen (ui/mirror.rs).
                 self.ui(UiCommand::MirrorVideo(m));
                 return;
             }
             crate::airplay::MusicEvent::Gone => {
                 self.now_playing = None;
-                self.ui(UiCommand::Music(None));
+                self.send_music();
                 log::info!(event = "airplay_now", playing = false; "AirPlay: session over")
             }
         }
         self.send_control();
+    }
+
+    // ---- the radio ------------------------------------------------------------------------
+
+    /// The radio is what the music page shows (and its buttons drive): a station is current.
+    fn radio_is_music(&self) -> bool {
+        self.d.radio.as_ref().is_some_and(|r| r.is_on())
+    }
+
+    /// A command for the radio. One music at a time: one that starts sound ends an AirPlay
+    /// session first, as the mirroring page's Stop does.
+    fn radio_command(&mut self, c: crate::radio::Command) {
+        let Some(r) = self.d.radio.clone() else {
+            log::info!(event = "radio_off"; "radio: not enabled, {c:?} ignored");
+            return;
+        };
+        let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
+        if starts && let Some(m) = self.d.music.as_ref().filter(|m| m.session()) {
+            log::info!(event = "radio_over_airplay"; "radio: the AirPlay session ends");
+            m.drop_session();
+            self.now_playing = None;
+        }
+        r.command(c);
+        self.send_music();
+    }
+
+    /// AirPlay started: the radio stops (off: the music page shows AirPlay's).
+    fn radio_off(&mut self, why: &str) {
+        if let Some(r) = self.d.radio.as_ref().filter(|r| r.is_on()) {
+            log::info!(event = "radio_stop", by = why; "radio: off for {why}");
+            r.command(crate::radio::Command::Stop);
+        }
+    }
+
+    fn on_radio(&mut self, e: crate::radio::Event) {
+        if let crate::radio::Event::Status(s) = &e {
+            log::debug!("radio: {s:?}");
+            self.send_music();
+            self.send_control();
+        }
+        self.ui(UiCommand::Radio(e));
+    }
+
+    /// What the music page shows: the radio while a station is current, else AirPlay's.
+    fn shown_music(&self) -> Option<crate::airplay::NowPlaying> {
+        if let Some(s) = self.d.radio.as_ref().and_then(|r| r.status()) {
+            return Some(radio_now_playing(&s));
+        }
+        self.now_playing.clone()
+    }
+
+    /// The music to the screen, when it changed.
+    fn send_music(&mut self) {
+        let now = self.shown_music();
+        if now != self.music_shown {
+            self.music_shown = now.clone();
+            self.ui(UiCommand::Music(now));
+        }
     }
 
     // ---- volume ---------------------------------------------------------------------------
@@ -4555,6 +4663,9 @@ impl Core {
         if let Some(m) = self.d.music.take() {
             m.shutdown();
         }
+        if let Some(r) = self.d.radio.take() {
+            r.shutdown();
+        }
         if let Some(a) = self.d.audio.take() {
             a.stop();
         }
@@ -4562,6 +4673,19 @@ impl Core {
             s.shutdown();
         }
         log::info!(event = "core_stopped"; "core stopped");
+    }
+}
+
+/// The radio's status on the music road: the station is the source, its StreamTitle the
+/// title and artist; playing while it plays or connects.
+pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying {
+    crate::airplay::NowPlaying {
+        kind: crate::airplay::MusicSource::Radio,
+        title: s.title.clone(),
+        artist: s.artist.clone(),
+        source: s.station.name.clone(),
+        playing: s.sounding(),
+        ..Default::default()
     }
 }
 

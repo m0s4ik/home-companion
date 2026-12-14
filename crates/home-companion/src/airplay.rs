@@ -81,13 +81,24 @@ impl Default for AirplayCfg {
     }
 }
 
-/// What the core hears about the music.
+/// Where the music comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MusicSource {
+    #[default]
+    AirPlay,
+    /// The internet radio (crate::radio): `source` is the station's name.
+    Radio,
+}
+
+/// What the core hears about the music (AirPlay's here; the radio's from
+/// `crate::core::radio_now_playing`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NowPlaying {
+    pub kind: MusicSource,
     pub title: String,
     pub artist: String,
     pub album: String,
-    /// The sender ("iPhone di Andrea").
+    /// The sender ("iPhone di Andrea"), or the radio station.
     pub source: String,
     /// The last cover art, written in the state directory.
     pub cover: Option<PathBuf>,

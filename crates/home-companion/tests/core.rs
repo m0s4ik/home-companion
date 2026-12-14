@@ -237,6 +237,7 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
         stop_flag: None,
         reflexes: None,
         music: None,
+        radio: None,
         voice: None,
         brain: None,
     };
@@ -312,6 +313,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
         stop_flag: None,
         reflexes: None,
         music: None,
+        radio: None,
         voice: None,
         brain: None,
     };
@@ -459,6 +461,7 @@ fn reflex_run_voice(
         stop_flag: None,
         reflexes: Some(reflexes),
         music: None,
+        radio: None,
         voice,
         brain: None,
     };
@@ -890,6 +893,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         stop_flag: None,
         reflexes: Some(reflexes),
         music: None,
+        radio: None,
         voice: None,
         brain: None,
     };
@@ -987,4 +991,144 @@ fn a_wake_stands_when_the_check_does_not_answer_or_cannot_check() {
         assert!(listened(&r), "{answer:?}: {:?}", r.ui);
         assert_eq!(audio_fed(&r), 10, "{answer:?}");
     }
+}
+
+/// The radio on the music road: a station plays (a fake curl serving an Ogg tone), the music
+/// page's toggle pauses and resumes it, and AirPlay starting turns it off (one music at a time);
+/// no curl is left behind.
+#[test]
+fn the_radio_is_the_music_until_airplay_starts() {
+    use home_companion::airplay::{MusicEvent, MusicSource, NowPlaying};
+    use home_companion::radio::{self, Command};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("home-companion-radio-core-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+    let curl = dir.join("curl");
+    std::fs::write(
+        &curl,
+        format!(
+            "#!/bin/sh\necho $$ >> '{}/pids'\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\nicy-name: Example FM\\r\\n\\r\\n'\ncat '{}' '{}' '{}'\nexec sleep 30\n",
+            dir.display(),
+            tone.display(),
+            tone.display(),
+            tone.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let curl = curl.to_str().unwrap().to_string();
+
+    let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
+    let (ui_tx, ui_rx) = mpsc::channel();
+    let acfg = audio::AudioConfig {
+        backend: audio::Backend::Null,
+        realtime: false,
+        ..Default::default()
+    };
+    let audio = audio::Audio::start(&acfg, Box::new(|_| {})).unwrap();
+    let server = wyoming::Server::start(
+        wyoming::ServerConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        },
+        Box::new(|_| {}),
+    )
+    .unwrap();
+    let settings = home_companion::settings::Settings::in_dir(&dir);
+    let tx = core_tx.clone();
+    let r = radio::Radio::with_parts(
+        &radio::RadioCfg::default(),
+        audio.player(),
+        Some(settings.clone()),
+        radio::player::Opts {
+            program: curl.clone(),
+            ..Default::default()
+        },
+        home_companion::feeds::http::Curl::with_program(&curl),
+        move |e| {
+            let _ = tx.send(CoreEvent::Radio(e));
+        },
+    );
+    let deps = Deps {
+        sender: server.sender(),
+        player: audio.player(),
+        recorder: None,
+        ui: ui_tx,
+        mic: Arc::new(MicControl::default()),
+        audio: Some(audio),
+        server: Some(server),
+        timers: Timers::in_memory(),
+        alarms: home_companion::alarms::Alarms::in_memory(),
+        settings: Some(settings.clone()),
+        volume: None,
+        wake_stats: Arc::new(Mutex::new(None)),
+        stop_flag: None,
+        reflexes: None,
+        music: None,
+        radio: Some(r),
+        voice: None,
+        brain: None,
+    };
+    let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
+    // The music the screen is told about, until `want` (10 s at most).
+    let wait_music = |want: &dyn Fn(&NowPlaying) -> bool| -> Option<NowPlaying> {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < Duration::from_secs(10) {
+            if let Ok(UiCommand::Music(Some(n))) = ui_rx.recv_timeout(Duration::from_millis(100))
+                && want(&n)
+            {
+                return Some(n);
+            }
+        }
+        None
+    };
+    core_tx
+        .send(CoreEvent::Ui(UiEvent::Radio(Command::PlayUrl(
+            "http://radio.example/live".into(),
+        ))))
+        .unwrap();
+    let n = wait_music(&|n| n.kind == MusicSource::Radio && n.source == "Example FM")
+        .expect("the radio on the music page, named by the station");
+    assert!(n.playing);
+    assert_eq!(settings.radio_last().unwrap().url, "http://radio.example/live");
+    core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
+    wait_music(&|n| n.kind == MusicSource::Radio && !n.playing).expect("paused");
+    core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
+    wait_music(&|n| n.kind == MusicSource::Radio && n.playing).expect("playing again");
+    // The stream opened again: a second curl.
+    let curls = || {
+        std::fs::read_to_string(dir.join("pids"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let t0 = std::time::Instant::now();
+    while curls() < 2 && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // A phone starts AirPlay: the radio goes, the page shows the phone.
+    core_tx
+        .send(CoreEvent::Music(MusicEvent::Now(NowPlaying {
+            title: "Song".into(),
+            source: "Phone".into(),
+            playing: true,
+            ..Default::default()
+        })))
+        .unwrap();
+    wait_music(&|n| n.kind == MusicSource::AirPlay && n.source == "Phone").expect("AirPlay shown");
+    std::thread::sleep(Duration::from_millis(300));
+    core_tx.send(CoreEvent::Quit).unwrap();
+    core.join().unwrap();
+    let pids = std::fs::read_to_string(dir.join("pids")).unwrap();
+    assert_eq!(pids.lines().count(), 2, "the first play and the resume");
+    for pid in pids.lines() {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
+        assert!(
+            stat.is_empty() || stat.split_whitespace().nth(2) == Some("Z"),
+            "curl {pid} still runs"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

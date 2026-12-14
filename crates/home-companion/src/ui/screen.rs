@@ -5170,20 +5170,7 @@ impl<S: Screen> Ui<S> {
                 {
                     let mut d = self.desk.borrow_mut();
                     d.music_paused = n.as_ref().is_some_and(|n| !n.playing);
-                    d.music = n.as_ref().map(|n| MusicView {
-                        title: if n.title.is_empty() {
-                            untitled.clone()
-                        } else {
-                            n.title.clone()
-                        },
-                        artist: n.artist.clone(),
-                        album: n.album.clone(),
-                        source: if n.source.is_empty() {
-                            "AirPlay".into()
-                        } else {
-                            format!("AirPlay · {}", n.source)
-                        },
-                    });
+                    d.music = n.as_ref().map(|n| music_view(n, &untitled));
                 }
                 let paused = self.desk.borrow().music_paused;
                 self.show_music();
@@ -5191,6 +5178,9 @@ impl<S: Screen> Ui<S> {
                 self.refresh_home();
             }
             UiCommand::MusicSpectrum(b, p) => self.screen.set_music_spectrum(&b, &p),
+            // The radio's own pages and widget come with the screen's radio (phase 2): what
+            // plays already reaches the music page through `Music`.
+            UiCommand::Radio(_) => {}
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
@@ -9218,6 +9208,35 @@ fn photo_caption(stem: &str) -> String {
 
 /// AirPlay's cover art, decoded here and not with `Image::load_from_path`: Slint caches images
 /// by path, and every cover is written to the same file. At most 320 px (the page shows 304).
+/// What the music page and the home's card show of what plays. AirPlay: the track, "AirPlay ·
+/// <sender>"; the radio: the StreamTitle and "Radio · <station>", or the station itself when it
+/// sends no title.
+pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str) -> MusicView {
+    use crate::airplay::MusicSource;
+    let (title, source) = match n.kind {
+        MusicSource::Radio if n.title.is_empty() => (n.source.clone(), "Radio".to_string()),
+        MusicSource::Radio => (n.title.clone(), format!("Radio · {}", n.source)),
+        MusicSource::AirPlay => (
+            if n.title.is_empty() {
+                untitled.to_string()
+            } else {
+                n.title.clone()
+            },
+            if n.source.is_empty() {
+                "AirPlay".into()
+            } else {
+                format!("AirPlay · {}", n.source)
+            },
+        ),
+    };
+    MusicView {
+        title,
+        artist: n.artist.clone(),
+        album: n.album.clone(),
+        source,
+    }
+}
+
 fn load_cover(path: &std::path::Path) -> Option<Image> {
     let bytes = std::fs::read(path).ok()?;
     let img = image::load_from_memory(&bytes)

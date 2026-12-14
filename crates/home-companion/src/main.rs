@@ -656,6 +656,18 @@ fn go<S: Screen>(
     } else {
         None
     };
+    // The internet radio: silent until asked (never on a demo screen).
+    let radio = (cfg.radio.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
+        let tx = core_tx.clone();
+        home_companion::radio::Radio::start(
+            &cfg.radio,
+            player.clone(),
+            Some(Settings::in_dir(&cfg.state_dir())),
+            move |e| {
+                let _ = tx.send(CoreEvent::Radio(e));
+            },
+        )
+    });
     // The reflexes' answers in the pipeline's voice (Home Assistant's TTS, cached on disk).
     let voice = (a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty())
         .then(|| {
@@ -691,6 +703,7 @@ fn go<S: Screen>(
         stop_flag: Some(&signals::STOP),
         reflexes,
         music,
+        radio,
         voice,
         // The turns and the answers to the brain's questions, in order (dropped while the brain
         // is away).
