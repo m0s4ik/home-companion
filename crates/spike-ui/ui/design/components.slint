@@ -3098,40 +3098,47 @@ export component WidgetPanel inherits Rectangle {
                     color: Theme.text-3;
                 }
             }
-            // Silent: the favourites as rows; a tap on one plays it.
+            // Silent: the favourites as large tiles, two a row, in the room their rows had (thin
+            // rows were hard to hit with a finger); a tap on one plays it.
             if !root.line && !root.live-shown && !root.invite: Rectangle {
                 for r[i] in root.rows: row-key := WidgetKey {
-                    x: 0;
-                    y: 60px + i * 52px;
-                    width: parent.width;
-                    height: 52px;
-                    background: row-key.down ? Theme.surface-2 : transparent;
-                    Icon {
-                        x: 24px;
-                        y: 12px;
-                        width: 28px;
-                        height: 28px;
-                        source: Icons.play-28;
-                        color: Theme.text-3;
+                    property <int> lines: max(1, ceil(root.rows.length / 2));
+                    property <length> th: root.rows.length * 52px / self.lines - 12px;
+                    property <length> tw: root.rows.length == 1 ? parent.width - 48px : (parent.width - 48px - 12px) / 2;
+                    property <length> badge: min(64px, self.th - 16px);
+                    x: 24px + mod(i, 2) * (self.tw + 12px);
+                    y: 64px + floor(i / 2) * (self.th + 12px);
+                    width: self.tw;
+                    height: self.th;
+                    Rectangle {
+                        border-radius: 16px;
+                        background: row-key.down ? Theme.line : Theme.surface-2;
                     }
-                    radio-right := Text {
-                        x: parent.width - 24px - self.width;
-                        width: min(self.preferred-width, 280px);
-                        height: parent.height;
-                        text: r.right;
-                        font-size: 22px;
-                        color: Theme.text-3;
-                        vertical-alignment: center;
-                        horizontal-alignment: right;
-                        overflow: elide;
+                    StationTile {
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        size: row-key.badge;
+                        initials: r.left;
                     }
                     Text {
-                        x: 68px;
-                        width: radio-right.x - 24px - self.x;
-                        height: parent.height;
+                        x: 12px + row-key.badge + 16px;
+                        y: row-key.th >= 80px ? parent.height / 2 - 36px : 0px;
+                        width: parent.width - self.x - 12px;
+                        height: row-key.th >= 80px ? 40px : parent.height;
                         text: r.text;
                         font-size: 28px;
                         color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if row-key.th >= 80px: Text {
+                        x: 12px + row-key.badge + 16px;
+                        y: parent.height / 2 + 4px;
+                        width: parent.width - self.x - 12px;
+                        height: 28px;
+                        text: r.right;
+                        font-size: 20px;
+                        color: Theme.text-3;
                         vertical-alignment: center;
                         overflow: elide;
                     }
