@@ -2685,11 +2685,11 @@ mod tests {
         let line = fit(&off, 1, 0).unwrap();
         assert_eq!(line.rows.len(), 1);
         assert_eq!(line.rows[0].key, "key-0");
-        // On air: the station with its controls, four chips, no window; one line = the station.
+        // On air: the station with its controls, three chips (the volume keys take the fourth place), no window; one line = the station.
         let on = page(&radio_source(true, 6)).remove(0);
         let full = fit(&on, 3, 0).unwrap();
         assert_eq!(full.live.as_ref().unwrap().note, "playing");
-        assert_eq!(full.rows.len(), 4);
+        assert_eq!(full.rows.len(), 3);
         assert_eq!(full.rows[0].trend, 1);
         assert_eq!(full.aside, "On air");
         let line = fit(&on, 1, 0).unwrap();

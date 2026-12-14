@@ -1976,7 +1976,14 @@ export component CompanionWindow inherits Window {
             live-shown: root.widget-live-shown;
             radio-action(a, k) => {
                 root.widget-tapped();
-                root.radio-action(a, k);
+                // The widget's volume keys: a step of the device volume, like the Vol± keys.
+                if a == "volume-up" {
+                    root.control-volume(min(100, root.volume + 5));
+                } else if a == "volume-down" {
+                    root.control-volume(max(0, root.volume - 5));
+                } else {
+                    root.radio-action(a, k);
+                }
             }
             tile-tapped(id) => {
                 root.board-tapped("widget", id);

@@ -10310,6 +10310,22 @@ mod tests {
         tap(731.0, 540.0);
         assert_eq!(sent(), [Command::PlayStation(favs[1].clone())]);
         assert_eq!(w.get_page(), "home");
+        // The widget's volume keys, right of the chips: a step down and a step up of the device
+        // volume, and the home stays.
+        let volume = || -> Vec<crate::volume::VolumeRequest> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Volume(r) => Some(r),
+                    _ => None,
+                })
+                .collect()
+        };
+        let at = w.get_volume();
+        tap(1104.0, 540.0);
+        assert_eq!(volume(), [crate::volume::VolumeRequest::Set((at - 5) as u8)]);
+        tap(1176.0, 540.0);
+        assert_eq!(volume(), [crate::volume::VolumeRequest::Set((at + 5) as u8)]);
+        assert_eq!(w.get_page(), "home");
         // Elsewhere: the Radio page.
         tap(700.0, 420.0);
         assert_eq!(w.get_page(), "radio");

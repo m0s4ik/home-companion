@@ -2967,8 +2967,66 @@ export component WidgetPanel inherits Rectangle {
                     source: Icons.skip-next-36;
                     color: next-key.down ? Theme.text : Theme.text-2;
                 }
+                // The device volume, a step down and a step up: keys, not a bar, because a drag
+                // across the widget turns its page.
+                vol-down := WidgetKey {
+                    x: root.width - 24px - 2 * 64px - 8px;
+                    y: 190px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("volume-down", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                vol-up := WidgetKey {
+                    x: root.width - 24px - 64px;
+                    y: 190px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("volume-up", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                Rectangle {
+                    x: vol-down.x + 6px;
+                    y: vol-down.y + 6px;
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    background: vol-down.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 12px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.volume-low-28;
+                        color: Theme.text-2;
+                    }
+                }
+                Rectangle {
+                    x: vol-up.x + 6px;
+                    y: vol-up.y + 6px;
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    background: vol-up.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 12px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.volume-high-28;
+                        color: Theme.text-2;
+                    }
+                }
                 for c[i] in root.rows: chip-key := WidgetKey {
-                    property <length> w: (root.width - 48px - 3 * 12px) / 4;
+                    property <length> w: (root.width - 48px - 2 * 64px - 8px - 12px - 2 * 12px) / 3;
                     x: 24px + i * (self.w + 12px);
                     y: 190px;
                     width: self.w;

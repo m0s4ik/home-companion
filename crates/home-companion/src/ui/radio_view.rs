@@ -15,8 +15,9 @@ use crate::radio::{DirError, Failure, PlayState, Query, Station, Status};
 
 use super::widgets::WidgetRow;
 
-/// The favourites the full widget shows as chips while the radio plays.
-pub const CHIPS: usize = 4;
+/// The favourites the full widget shows as chips while the radio plays (the volume keys take
+/// the fourth place).
+pub const CHIPS: usize = 3;
 /// The favourites the Radio page shows (two columns of three).
 pub const PAGE_FAVOURITES: usize = 6;
 /// The stations a list of the Stations page asks for.
