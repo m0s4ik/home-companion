@@ -1059,6 +1059,16 @@ panel_radio_why_bad_answer = "Radio Browser ha risposto in modo strano: riprovi.
 panel_radio_src = "Le stazioni vengono da Radio Browser, un elenco libero: vede le parole cercate e le stazioni ascoltate. Una stazione vede l'indirizzo internet di casa mentre suona."
 panel_radio_off = "La radio è spenta su {name} ([radio] enabled = false nella sua configurazione)."
 panel_not_saved = "{name} non è riuscito a salvarlo: riprovi."
+panel_sounds_mine = "I suoi suoni, nell'ordine del widget"
+panel_sounds_help = "Trascini un suono dalla maniglia (o usi le frecce della tastiera) per cambiare l'ordine: i primi sei sono quelli del widget nella home, prima quelli accesi. Ogni cursore è il volume da cui parte quel suono; accenderli e spegnerli si fa su {name}."
+panel_sounds_home = "Sopra: nel widget della home"
+panel_sounds_level_x = "Volume di {w}"
+panel_sounds_on = "Acceso"
+panel_sounds_empty = "Nessun suono di sottofondo su {name}."
+panel_sounds_off = "I suoni di sottofondo sono spenti su {name} ([sounds] enabled = false nella sua configurazione)."
+panel_sounds_credits = "Riconoscimenti"
+panel_sounds_by = "«{t}» di {a}"
+panel_sounds_credits_help = "Le registrazioni vengono da Blanket, l'app di GNOME, rese mono e ricodificate per {name}; il rumore bianco e rosa li fa {name} da sé. Né gli autori né Blanket lo sostengono."
 
 [sample]
 # The first start's Home Assistant page (--state first-ha-found): a second instance's name.

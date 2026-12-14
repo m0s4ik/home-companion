@@ -22,6 +22,9 @@
 //! The radio starts with the sample favourites; a search by name finds invented stations on
 //! `radio.example` a moment later ("offline" finds the directory unreachable), and a station
 //! played "connects" for a second and a half, then plays with a sample title. Nothing is fetched.
+//!
+//! The background sounds are the samples (rain and the fireplace on, a sleep timer); their order
+//! and levels change from the panel here only.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -70,6 +73,8 @@ struct Demo {
     /// The radio: the station on and since when, the searches by name (when, the words).
     radio: RefCell<Option<(Status, Instant)>>,
     radio_searches: RefCell<std::collections::HashMap<String, (Instant, String)>>,
+    /// The background sounds: the sample status (rain and the fireplace on, a timer).
+    sounds: RefCell<home_companion::sounds::Status>,
 }
 
 /// Invented stations for the radio's searches (none real; addresses on radio.example).
@@ -687,6 +692,16 @@ impl PanelHost for Demo {
     fn radio_favourites(&self) -> Vec<Station> {
         self.settings.radio_favourites()
     }
+    fn sounds_status(&self) -> home_companion::sounds::Status {
+        self.sounds.borrow().clone()
+    }
+    fn sounds_do(&self, c: home_companion::sounds::Command) {
+        eprintln!("sounds: {c:?}");
+        let after = home_companion::panel::sounds_ops::status_after(&self.sounds.borrow(), &c);
+        if let Some(v) = after {
+            *self.sounds.borrow_mut() = v;
+        }
+    }
     fn radio_do(&self, c: RadioCommand) {
         eprintln!("radio: {c:?}");
         if let Some(v) =
@@ -911,8 +926,12 @@ impl PanelHost for Demo {
             &self.radio_favourites(),
             &|k| l.text(k).to_string(),
         );
+        let sounds = home_companion::ui::sounds_view::source(&self.sounds.borrow(), &|k| {
+            l.text(k).to_string()
+        });
         let real = Sources {
             radio: Some(&radio),
+            sounds: sounds.as_ref(),
             custom: &custom,
             next: &s.next,
             weather: s.weather.clone(),
@@ -1050,6 +1069,7 @@ fn main() {
         board: RefCell::new(Board::default()),
         icons: RefCell::new(Default::default()),
         radio: RefCell::new(None),
+        sounds: RefCell::new(samples::sounds_status(true)),
         radio_searches: RefCell::new(Default::default()),
     };
     *demo.icons.borrow_mut() = board::icons::Icons::new(demo.icons_file());

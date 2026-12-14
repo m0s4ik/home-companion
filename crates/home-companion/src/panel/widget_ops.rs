@@ -309,7 +309,8 @@ fn row_json(r: &WidgetRow) -> Value {
 }
 
 /// A page as the panel draws it: its title, its layout ("rows", "hours", "weather" with the
-/// weather's big block in `hero`, or "radio" with the station on in `live`), the windows the screen turns through with [`PREVIEW_SLOTS`]
+/// weather's big block in `hero`, "radio" with the station on in `live`, or "sounds": the pads
+/// as rows, `note` the sound's key, `trend` 1 on, `live` what is on), the windows the screen turns through with [`PREVIEW_SLOTS`]
 /// free (each with its header's right side and its rows), whether it is an example.
 pub fn model(v: &WidgetView, sample: bool) -> Value {
     let windows: Vec<Value> = (0..widgets::windows(v, PREVIEW_SLOTS))
@@ -318,6 +319,9 @@ pub fn model(v: &WidgetView, sample: bool) -> Value {
         .collect();
     let layout = if v.hero.is_some() {
         "weather"
+    } else if v.kind == Kind::Sounds {
+        // The pads in a row, what is on and the timer under them (`live`).
+        "sounds"
     } else if v.live.is_some() {
         "radio"
     } else if v.columns {
@@ -480,6 +484,7 @@ pub fn state(host: &dyn PanelHost, lang: &str) -> Value {
            "lists": lists, "more": more, "currency": currency, "player": player,
            "people": {"all": all_people, "chosen": ha.people.unwrap_or_default()},
            "ha": !catalog.is_empty(), "radio": super::radio_ops::radio_json(host, lang),
+           "sounds": super::sounds_ops::sounds_json(host, lang),
            "limits": {"quotes": MAX_QUOTES, "cities": MAX_CITIES, "sensors": crate::ha::widgets::MAX_SENSORS,
                       "query": MAX_QUERY, "same": widgets::MAX_SAME, "name": widgets::MAX_PAGE_NAME}})
 }
