@@ -604,6 +604,12 @@ The design: [docs/design.md](docs/design.md) and the screen: [docs/ui.md](docs/u
   TensorFlow Lite Micro (Apache-2.0), [Material Design Icons](https://pictogrammers.com/library/mdi/) by
   Pictogrammers (Apache-2.0: the screen's icons and the board's, `icons/mdi.json` in the bundle),
   [gridstack.js](https://gridstackjs.com/) (MIT: the browser panel's board editor, `crates/panel/web/vendor/`).
+- Background sounds (`sounds/ambient/`, taken from [Blanket](https://github.com/rafaelmardojai/blanket), mono and
+  re-encoded): birds by kvgarlic, wind by felix.blume, stream by gluckose (CC0 1.0, freesound.org); fireplace by
+  ezwa, coffee shop by stephan, summer night by Lisa Redfern (public domain, soundbible.com); rain by alex36917,
+  storm by digifishmusic, waves by Luftrum ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and train
+  by SDLx ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), from freesound.org. Titles, links and the
+  changes made: [sounds/ambient/CREDITS.md](sounds/ambient/CREDITS.md). White and pink noise are generated.
 - Wake word "Okay Alfred": [Tater Totterson](https://github.com/TaterTotterson/Tater-Wake-Words) (MIT); "stop":
   ESPHome's (Apache-2.0).
 - ⚠️ The stop words **"basta" and "stop_alfred"** were trained here on synthetic speech that includes some
