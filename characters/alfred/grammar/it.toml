@@ -164,15 +164,15 @@ radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
 radio_off = ["ferma la radio", "spegni la radio"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: mezz'ora, un'ora, un'ora e mezza; the screen's 30/60/90 minutes).
+# No "accendi/spegni {sound:the}": "accendi il camino", "spegni il vento" may be the house (a stove, a
+# fan): those go to Home Assistant, whose agent has the sounds' tool too.
 sound_on = [
     "metti {sound:the}",
-    "accendi {sound:the}",
     "aggiungi {sound:the}",
     "metti il rumore {sound:of}",
 ]
 sound_off = [
     "togli {sound:the}",
-    "spegni {sound:the}",
     "ferma {sound:the}",
     "spegni il suono {sound:of}",
 ]

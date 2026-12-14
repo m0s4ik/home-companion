@@ -77,17 +77,17 @@ radio_next = ["change station", "change the station", "next station"]
 radio_off = ["stop the radio", "turn off the radio", "turn the radio off"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: half an hour, an hour, an hour and a half; the screen's 30/60/90).
+# No "turn on/off {sound:the}": "turn off the fireplace" may be the house (a stove): those go to Home
+# Assistant, whose agent has the sounds' tool too.
 sound_on = [
     "play {sound:the}",
     "add {sound:the}",
     "put on {sound:the}",
-    "turn on {sound:the}",
     "play {sound:bare} sounds",
     "play the sound of {sound:the}",
 ]
 sound_off = [
     "stop {sound:the}",
-    "turn off {sound:the}",
     "remove {sound:the}",
     "stop {sound:bare} sounds",
 ]

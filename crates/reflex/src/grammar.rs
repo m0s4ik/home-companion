@@ -1472,25 +1472,25 @@ Uova = { bare = "uova" }
         let it = alfred("it");
         for (p, c) in [
             ("metti la pioggia", on("rain")),
-            ("accendi il camino", on("fireplace")),
+            ("metti il camino", on("fireplace")),
             ("aggiungi le onde", on("waves")),
             ("metti il mare", on("waves")),
             ("aggiungi gli uccellini", on("birds")),
             ("metti il rumore della pioggia", on("rain")),
             ("metti il rumore del treno", on("train")),
             ("metti la notte d'estate", on("summer-night")),
-            ("accendi i grilli", on("summer-night")),
+            ("aggiungi i grilli", on("summer-night")),
             ("metti il bar", on("coffee-shop")),
             ("metti il temporale", on("storm")),
             ("metti il vento", on("wind")),
             ("metti il ruscello", on("stream")),
             ("metti il rumore bianco", on("white-noise")),
-            ("accendi il rumore rosa", on("pink-noise")),
+            ("metti il rumore rosa", on("pink-noise")),
             ("togli la pioggia", off("rain")),
-            ("spegni il camino", off("fireplace")),
+            ("togli il camino", off("fireplace")),
             ("ferma le onde", off("waves")),
             ("spegni il suono del vento", off("wind")),
-            ("spegni il rumore bianco", off("white-noise")),
+            ("togli il rumore bianco", off("white-noise")),
             ("spegni i suoni", Some(Command::SoundsOff)),
             ("ferma i suoni", Some(Command::SoundsOff)),
             ("spegni tutti i suoni", Some(Command::SoundsOff)),
@@ -1509,7 +1509,7 @@ Uova = { bare = "uova" }
             ("add the fireplace", on("fireplace")),
             ("put on the waves", on("waves")),
             ("play ocean sounds", on("waves")),
-            ("turn on the birds", on("birds")),
+            ("add the birds", on("birds")),
             ("play the sound of the rain", on("rain")),
             ("play cricket sounds", on("summer-night")),
             ("play the coffee shop", on("coffee-shop")),
@@ -1517,7 +1517,7 @@ Uova = { bare = "uova" }
             ("play white noise", on("white-noise")),
             ("play the pink noise", on("pink-noise")),
             ("stop the rain", off("rain")),
-            ("turn off the fireplace", off("fireplace")),
+            ("stop the fireplace", off("fireplace")),
             ("remove the train", off("train")),
             ("stop rain sounds", off("rain")),
             ("turn the sounds off", Some(Command::SoundsOff)),
@@ -1538,7 +1538,8 @@ Uova = { bare = "uova" }
     }
 
     /// The sounds' phrases take nothing from the commands that were there: the house stays
-    /// Home Assistant's, the music, the radio, the timers and a bare stop mean what they meant,
+    /// Home Assistant's ("accendi/spegni il camino", "turn off the fireplace" may be a stove: no
+    /// sound is turned on or off with the house's verbs), the music, the radio, the timers and a bare stop mean what they meant,
     /// and a sleep timer the screen does not offer is no phrase.
     #[test]
     fn sounds_phrases_leave_the_others_alone() {
@@ -1548,6 +1549,10 @@ Uova = { bare = "uova" }
             "spegni la luce",
             "spegni il fuoco",
             "accendi il fuoco",
+            "accendi il camino",
+            "spegni il camino",
+            "spegni il vento",
+            "accendi il rumore bianco",
             "metti la pioggia in cucina",
             "la pioggia",
             "pioggia",
@@ -1591,6 +1596,9 @@ Uova = { bare = "uova" }
         for p in [
             "turn on the light",
             "turn off the fire",
+            "turn off the fireplace",
+            "turn on the fireplace",
+            "turn on the rain",
             "play the rain in the kitchen",
             "rain",
             "turn the sounds off in ten minutes",
@@ -1632,7 +1640,7 @@ Uova = { bare = "uova" }
         };
         assert_eq!(
             words("it"),
-            "accendi aggiungi bar bianco caffetteria camino d'estate degli dei del della delle di \
+            "aggiungi bar bianco caffetteria camino d'estate degli dei del della delle di \
              ferma fra gli grilli i il la le mare metti mezz'ora mezza notte novanta \
              onde pioggia rosa rumore ruscello sessanta sottofondo spegni suoni suono \
              temporale togli tra treno trenta tutti uccelli uccellini un'ora \
