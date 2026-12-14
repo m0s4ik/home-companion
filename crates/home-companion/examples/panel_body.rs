@@ -18,6 +18,10 @@
 //! The board (Board / «Plancia») starts with a sample page and a custom widget on invented
 //! entities (`light.floor_lamp`, `cover.living_room`…), kept in `<dir>/board.json`; the floor
 //! lamp switches on and off every 10 s, so that the editor's live state can be seen to follow.
+//!
+//! The radio starts with the sample favourites; a search by name finds invented stations on
+//! `radio.example` a moment later ("offline" finds the directory unreachable), and a station
+//! played "connects" for a second and a half, then plays with a sample title. Nothing is fetched.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -28,7 +32,9 @@ use home_companion::feeds::{
 };
 use home_companion::ha::widgets::{Curve, State, States};
 use home_companion::panel::protocol::{self, PanelHost};
+use home_companion::panel::radio_ops;
 use home_companion::panel::sessions::{self, Request, Sessions};
+use home_companion::radio::{Command as RadioCommand, DirError, PlayState, Station, Status};
 use home_companion::settings::Settings;
 use home_companion::settings_model::{self as model, Change, Host};
 use home_companion::ui::board::{self, Board, BoardWords, Canvas, Tile, TileKind};
@@ -61,6 +67,36 @@ struct Demo {
     frame: RefCell<Option<Frame>>,
     board: RefCell<Board>,
     icons: RefCell<board::icons::Icons>,
+    /// The radio: the station on and since when, the searches by name (when, the words).
+    radio: RefCell<Option<(Status, Instant)>>,
+    radio_searches: RefCell<std::collections::HashMap<String, (Instant, String)>>,
+}
+
+/// Invented stations for the radio's searches (none real; addresses on radio.example).
+fn radio_directory(l: &locale::Locale) -> Vec<Station> {
+    let mut v = samples::radio_list(l);
+    v.extend(samples::radio_favourites(l));
+    let st = |n: u32, name: &str, tags: &[&str], codec: &str, rate: u32| Station {
+        uuid: format!("0a1b2c3d-0000-4000-8000-{n:012}"),
+        name: name.into(),
+        url: format!("https://radio.example/{n}"),
+        codec: codec.into(),
+        bitrate: rate,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        country: String::new(),
+    };
+    v.extend([
+        st(21, "Jazz After Dark", &["jazz", "smooth jazz"], "MP3", 128),
+        st(
+            22,
+            "<b>Radio</b> <img src=x onerror=alert(1)>",
+            &["test"],
+            "MP3",
+            64,
+        ),
+        st(23, "Coastline FM", &["pop", "hits"], "AAC", 128),
+    ]);
+    v
 }
 
 /// The sample states of the catalogue's entities (the floor lamp blinks every 10 s).
@@ -635,6 +671,73 @@ impl PanelHost for Demo {
             .insert(id.into(), SearchState::Done(found));
         true
     }
+    fn radio_status(&self) -> Option<Status> {
+        let mut r = self.radio.borrow_mut();
+        let (s, at) = r.as_mut()?;
+        if matches!(s.state, PlayState::Connecting { .. })
+            && at.elapsed() >= Duration::from_millis(1500)
+        {
+            let l = locale::load_or_english(&locale::repo_locales(), "en").expect("locales");
+            s.state = PlayState::Playing;
+            s.artist = l.sample("radio_artist").into();
+            s.title = l.sample("radio_track").into();
+        }
+        Some(s.clone())
+    }
+    fn radio_favourites(&self) -> Vec<Station> {
+        self.settings.radio_favourites()
+    }
+    fn radio_do(&self, c: RadioCommand) {
+        eprintln!("radio: {c:?}");
+        if let Some(v) =
+            home_companion::panel::radio_ops::favourites_after(&self.radio_favourites(), &c)
+        {
+            self.settings.save_radio_favourites(&v);
+        }
+        match c {
+            RadioCommand::PlayStation(station) => {
+                *self.radio.borrow_mut() = Some((
+                    Status {
+                        station,
+                        state: PlayState::Connecting { attempt: 0 },
+                        artist: String::new(),
+                        title: String::new(),
+                    },
+                    Instant::now(),
+                ))
+            }
+            RadioCommand::Stop => *self.radio.borrow_mut() = None,
+            _ => {}
+        }
+    }
+    fn radio_search(&self, id: &str, q: &str) -> bool {
+        self.radio_searches
+            .borrow_mut()
+            .insert(id.into(), (Instant::now(), q.to_lowercase()));
+        true
+    }
+    fn radio_search_state(&self, id: &str) -> radio_ops::Search {
+        let Some((at, q)) = self.radio_searches.borrow().get(id).cloned() else {
+            return radio_ops::Search::Unknown;
+        };
+        if at.elapsed() < Duration::from_millis(700) {
+            return radio_ops::Search::Waiting;
+        }
+        if q == "offline" {
+            return radio_ops::Search::Failed(DirError::Unreachable("demo".into()));
+        }
+        let l = locale::load_or_english(&locale::repo_locales(), "en").expect("locales");
+        let words: Vec<&str> = q.split_whitespace().collect();
+        let mut found: Vec<Station> = Vec::new();
+        for s in radio_directory(&l) {
+            let hay = format!("{} {}", s.name.to_lowercase(), s.tags.join(" "));
+            if words.iter().all(|w| hay.contains(w)) && !found.iter().any(|f| f.key() == s.key()) {
+                found.push(s);
+            }
+        }
+        found.truncate(radio_ops::HITS);
+        radio_ops::Search::Done(found)
+    }
     fn search_state(&self, id: &str) -> SearchState {
         self.searches
             .borrow()
@@ -803,7 +906,13 @@ impl PanelHost for Demo {
             &|k| l.text(k).to_string(),
         );
         let custom = self.custom_pages(&l);
+        let radio = home_companion::ui::radio_view::source(
+            self.radio_status().as_ref(),
+            &self.radio_favourites(),
+            &|k| l.text(k).to_string(),
+        );
         let real = Sources {
+            radio: Some(&radio),
             custom: &custom,
             next: &s.next,
             weather: s.weather.clone(),
@@ -940,6 +1049,8 @@ fn main() {
         frame: RefCell::new(None),
         board: RefCell::new(Board::default()),
         icons: RefCell::new(Default::default()),
+        radio: RefCell::new(None),
+        radio_searches: RefCell::new(Default::default()),
     };
     *demo.icons.borrow_mut() = board::icons::Icons::new(demo.icons_file());
     // The board as it was left, else the sample one.
@@ -1003,6 +1114,10 @@ fn main() {
         ha.player = "media_player.speaker".into();
         ha.people = Some(vec!["person.ada".into(), "person.bob".into()]);
         model::commit(&demo, Change::WidgetHa(ha));
+        let l = locale::load_or_english(&locale::repo_locales(), "en").expect("locales");
+        let mut favs = samples::radio_favourites(&l);
+        favs.truncate(4);
+        demo.settings.save_radio_favourites(&favs);
     }
     // Everything there at once (the delays are for what is added later).
     let long_ago = Instant::now() - Duration::from_secs(10);

@@ -36,6 +36,8 @@ pub(in crate::ui::screen) struct RadioUi {
     /// The Stations page's list (made at its first open: the device's country is read then).
     pub list: Option<StationList>,
     pub notice_timer: Timer,
+    /// The browser panel's searches by name (panel/radio_ops.rs).
+    pub panel: crate::panel::radio_ops::Searches,
 }
 
 impl RadioUi {
@@ -99,6 +101,11 @@ impl<S: Screen> Ui<S> {
                 self.refresh_radio();
                 self.refresh_widget();
                 self.refresh_widget_settings();
+            }
+            Event::List {
+                request, result, ..
+            } if crate::panel::radio_ops::Searches::is_panels(request) => {
+                self.radio.borrow_mut().panel.answer(request, &result);
             }
             Event::List {
                 request, result, ..
@@ -171,6 +178,19 @@ impl<S: Screen> Ui<S> {
         if let Some(c) = cmd {
             self.send(UiEvent::Radio(c));
         }
+    }
+
+    /// A command from the browser panel: a change of the favourites shows at once (the radio's
+    /// own `Favourites` event brings the same list a moment later), then the core does it.
+    pub(super) fn radio_from_panel(&self, c: Command) {
+        let after = {
+            let r = self.radio.borrow();
+            crate::panel::radio_ops::favourites_after(&r.favourites, &c)
+        };
+        if let Some(v) = after {
+            self.on_radio_event(Event::Favourites(v));
+        }
+        self.send(UiEvent::Radio(c));
     }
 
     /// The Stations page opened: its list made at the first open (the device's country read

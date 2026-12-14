@@ -634,6 +634,29 @@ impl<S: Screen> PanelHost for Ui<S> {
     fn search_state(&self, id: &str) -> crate::feeds::SearchState {
         self.feeds.borrow().search_state(id)
     }
+    fn radio_status(&self) -> Option<crate::radio::Status> {
+        self.radio.borrow().status.clone()
+    }
+    fn radio_favourites(&self) -> Vec<crate::radio::Station> {
+        self.radio.borrow().favourites.clone()
+    }
+    fn radio_do(&self, c: crate::radio::Command) {
+        self.radio_from_panel(c);
+    }
+    fn radio_search(&self, id: &str, q: &str) -> bool {
+        let Some(request) = self.radio.borrow_mut().panel.start(id, Instant::now()) else {
+            return false;
+        };
+        self.send(UiEvent::Radio(crate::radio::Command::Search {
+            request,
+            query: crate::radio::Query::Name(q.to_string()),
+            limit: crate::panel::radio_ops::HITS,
+        }));
+        true
+    }
+    fn radio_search_state(&self, id: &str) -> crate::panel::radio_ops::Search {
+        self.radio.borrow().panel.state(id, Instant::now())
+    }
     fn search_choice(&self, id: &str, key: &str) -> Option<crate::feeds::Choice> {
         self.feeds.borrow().search_choice(id, key)
     }
@@ -700,6 +723,12 @@ impl<S: Screen> PanelHost for Ui<S> {
         };
         let picks = self.widget_picks(&l, &name_of);
         let custom = self.custom_pages();
+        let radio = {
+            let r = self.radio.borrow();
+            crate::ui::radio_view::source(r.status.as_ref(), &r.favourites, &|k| {
+                l.text(k).to_string()
+            })
+        };
         let d = self.desk.borrow();
         let next = crate::ui::next::merge(&d.upcoming, &d.events, now);
         let data = self.widget_data.borrow();
@@ -721,7 +750,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             people: &data.people,
             custom: &custom,
             picks: &picks,
-            radio: None,
+            radio: Some(&radio),
         };
         let samples = super::samples::samples(&l);
         let player = if ha.player.is_empty() {

@@ -253,6 +253,9 @@ pub enum What {
     Person,
     /// An entity for a tile of the board (ui/board.rs), of this kind.
     Tile(crate::ui::board::TileKind),
+    /// Radio stations by name, answered by the radio's directory thread (crate::radio) through
+    /// the core, never by this thread (panel/radio_ops.rs).
+    Radio,
 }
 
 impl What {
@@ -892,7 +895,7 @@ impl Worker {
                     }));
                 }
             }
-            What::Sensor | What::Player | What::Person | What::Tile(_) => {}
+            What::Sensor | What::Player | What::Person | What::Tile(_) | What::Radio => {}
             What::City => {
                 let lang = if lang.len() == 2 && lang.bytes().all(|b| b.is_ascii_lowercase()) {
                     lang
