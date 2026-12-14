@@ -11188,10 +11188,15 @@ mod tests {
         let key = |i: usize| w.get_widget_pages().row_data(i).unwrap().key.to_string();
         assert_eq!(w.get_widget_pages().row_count(), WidgetKind::ALL.len());
         assert_eq!(
-            (key(0), key(2), key(9)),
-            ("next".into(), "weather".into(), "home".into())
+            (key(0), key(2), key(9), key(10)),
+            (
+                "next".into(),
+                "weather".into(),
+                "radio".into(),
+                "home".into()
+            )
         );
-        assert!(on(0) && on(2) && !on(9));
+        assert!(on(0) && on(2) && on(9) && !on(10));
         assert_eq!(w.get_widget_summary(), "11 on");
         // The pages chosen from the browser say so under their switch.
         assert_eq!(

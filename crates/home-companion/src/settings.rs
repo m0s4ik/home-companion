@@ -261,22 +261,49 @@ impl Settings {
         self.save_logged("widgets", t.into());
     }
 
+    /// The pages listed under `key` of `[widgets]` (unknown keys left out; None: no such key).
+    fn widget_keys(t: &toml::Table, key: &str) -> Option<Vec<crate::ui::widgets::Page>> {
+        use crate::ui::widgets::Page;
+        Some(
+            t.get(key)?
+                .as_array()?
+                .iter()
+                .filter_map(|v| v.as_str().and_then(Page::from_key))
+                .collect(),
+        )
+    }
+
+    /// The kinds this file has seen (`seen`): their default never applies again. Without it,
+    /// the first version's file: its three, or every kind if it turned every page off (the user
+    /// turned the widget off: a new page must not turn it back on).
+    fn widgets_seen(t: &toml::Table) -> Vec<crate::ui::widgets::Kind> {
+        use crate::ui::widgets::Kind;
+        Self::widget_keys(t, "seen")
+            .map(|s| s.iter().map(|p| p.kind).collect())
+            .unwrap_or_else(|| match Self::widget_keys(t, "on") {
+                Some(on) if on.is_empty() => Kind::ALL.to_vec(),
+                _ => Kind::FIRST.to_vec(),
+            })
+    }
+
+    /// A page this file has not seen that turns on by itself (its kind's default, once).
+    fn widget_new_on(p: crate::ui::widgets::Page, seen: &[crate::ui::widgets::Kind]) -> bool {
+        p.n == 1 && !seen.contains(&p.kind) && p.kind.default_on()
+    }
+
     /// More → Widgets: the order of every page in the turn (`[widgets] order`):
     /// the pages listed, unknown and repeated keys left out, then the first page of every
     /// other kind in the default order. Without it: the pages that are on in their order, then
-    /// the rest. The second page of a kind ("quotes-2") is there only when listed.
+    /// the rest. A page new to the file that turns on by itself ([`Self::widgets`]) takes its
+    /// place right after the last page that is on (the first place if none is), so it is
+    /// seen among them and not at the end of the list. The second page of a kind
+    /// ("quotes-2") is there only when listed.
     pub fn widget_order(&self) -> Vec<crate::ui::widgets::Page> {
         use crate::ui::widgets::Page;
         let t = self.widgets_table();
         let listed = |key: &str| -> Vec<Page> {
             let mut out: Vec<Page> = Vec::new();
-            for p in t
-                .get(key)
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().and_then(Page::from_key))
-            {
+            for p in Self::widget_keys(&t, key).into_iter().flatten() {
                 if !out.contains(&p) {
                     out.push(p);
                 }
@@ -287,8 +314,25 @@ impl Settings {
         if order.is_empty() {
             order = listed("on");
         }
+        if order.is_empty() {
+            return Page::all();
+        }
+        let seen = Self::widgets_seen(&t);
+        // What is on as the file says (without `on`, every page on by default).
+        let on = Self::widget_keys(&t, "on");
+        let is_on = |p: &Page| match &on {
+            Some(on) => on.contains(p),
+            None => p.kind.default_on(),
+        };
+        let mut after = order.iter().rposition(is_on).map_or(0, |i| i + 1);
         for p in Page::all() {
-            if !order.contains(&p) {
+            if order.contains(&p) {
+                continue;
+            }
+            if Self::widget_new_on(p, &seen) {
+                order.insert(after, p);
+                after += 1;
+            } else {
                 order.push(p);
             }
         }
@@ -308,35 +352,16 @@ impl Settings {
     /// this file has not seen yet (`seen`; without it: the first version's three) takes its
     /// default once. An interval that is not one of the choices is the default.
     pub fn widgets(&self) -> (Vec<crate::ui::widgets::Page>, u32) {
-        use crate::ui::widgets::{DEFAULT_EVERY, EVERY_CHOICES, Kind, Page};
+        use crate::ui::widgets::{DEFAULT_EVERY, EVERY_CHOICES, Page};
         let default_every = DEFAULT_EVERY.as_secs() as u32;
         let t = self.widgets_table();
         let order = self.widget_order();
-        let keys = |key: &str| -> Option<Vec<Page>> {
-            Some(
-                t.get(key)?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|v| v.as_str().and_then(Page::from_key))
-                    .collect(),
-            )
-        };
-        // Without `seen`: the first version's file. One with every page off stays so (the user
-        // turned the widget off: a new page must not turn it back on).
-        let seen: Vec<Kind> = keys("seen")
-            .map(|s| s.iter().map(|p| p.kind).collect())
-            .unwrap_or_else(|| match keys("on") {
-                Some(on) if on.is_empty() => Kind::ALL.to_vec(),
-                _ => Kind::FIRST.to_vec(),
-            });
-        let on: Vec<Page> = match keys("on") {
+        let seen = Self::widgets_seen(&t);
+        let on: Vec<Page> = match Self::widget_keys(&t, "on") {
             Some(listed) => order
                 .iter()
                 .copied()
-                .filter(|p| {
-                    listed.contains(p)
-                        || (p.n == 1 && !seen.contains(&p.kind) && p.kind.default_on())
-                })
+                .filter(|p| listed.contains(p) || Self::widget_new_on(*p, &seen))
                 .collect(),
             None => order
                 .iter()
@@ -618,10 +643,11 @@ impl Settings {
         use crate::ui::widgets::Kind;
         let keys: Vec<toml::Value> = on.iter().map(|k| k.key().into()).collect();
         let seen: Vec<toml::Value> = Kind::ALL.iter().map(|k| k.key().into()).collect();
-        // The places of the pages turned off are kept: the whole order is written once.
+        // The whole order is written with `seen`: the places of the pages turned off are kept,
+        // and a new page's place (widget_order) sticks once its default no longer applies.
         let order: Vec<toml::Value> = self.widget_order().iter().map(|k| k.key().into()).collect();
         self.save_widgets_keys(|t| {
-            t.entry("order").or_insert(order.into());
+            t.insert("order".into(), order.into());
             t.insert("on".into(), keys.into());
             t.insert("every".into(), (every as i64).into());
             t.insert("seen".into(), seen.into());
@@ -1263,8 +1289,8 @@ bitrate = "fast"
                 Kind::Sensors,
                 Kind::Check,
                 Kind::Playing,
-                Kind::Custom,
-                Kind::Radio
+                Kind::Radio,
+                Kind::Custom
             ]
         );
         // A first version's file with every page off: all stay off.
@@ -1279,6 +1305,65 @@ bitrate = "fast"
         s.save_widgets(&[Kind::Next.into()], 20);
         assert_eq!(s.widgets().0, [Kind::Next]);
         assert_eq!(s.widget_order()[0], Kind::Shopping);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file saved before a page existed (0.4.0 and the radio): the new page, on by default,
+    /// comes right after the last page that is on, not at the end of More → Widgets; saved
+    /// once, its place sticks.
+    #[test]
+    fn a_new_page_takes_its_place_among_the_pages_on() {
+        use crate::ui::widgets::{Kind, Page};
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-newpage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let before = "[widgets]\nevery = 20\non = [\"weather\", \"quotes\"]\n\
+             order = [\"next\", \"weather\", \"quotes\", \"notes\", \"cities\", \"shopping\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n";
+        std::fs::write(&s.path, before).unwrap();
+        let radio: Page = Kind::Radio.into();
+        let order = s.widget_order();
+        assert_eq!(
+            order[..5],
+            [
+                Kind::Next.into(),
+                Kind::Weather.into(),
+                Kind::Quotes.into(),
+                radio,
+                Kind::Notes.into()
+            ]
+        );
+        assert_eq!(order.len(), Kind::ALL.len());
+        assert_eq!(
+            s.widgets().0,
+            [Kind::Weather.into(), Kind::Quotes.into(), radio]
+        );
+        // Saved (a switch, the panel): order and seen written, the place sticks; turned off,
+        // it stays where it is.
+        let (on, every) = s.widgets();
+        s.save_widgets(&on, every);
+        assert_eq!(s.widget_order(), order);
+        s.save_widgets(&on[..2], every);
+        assert_eq!(s.widget_order(), order);
+        assert_eq!(s.widgets().0, on[..2]);
+        // Every page off, the radio not seen: it is the one page on, first.
+        std::fs::write(
+            &s.path,
+            before.replace("on = [\"weather\", \"quotes\"]", "on = []"),
+        )
+        .unwrap();
+        assert_eq!(s.widget_order()[0], radio);
+        assert_eq!(s.widgets().0, [radio]);
+        // The first version's file with every page off stays untouched.
+        std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
+        assert_eq!(s.widget_order(), Page::all());
+        assert!(s.widgets().0.is_empty());
+        // Without the section: Radio next to what plays.
+        let all = Page::all();
+        let at = |k: Kind| all.iter().position(|p| *p == k).unwrap();
+        assert_eq!(at(Kind::Radio), at(Kind::Playing) + 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

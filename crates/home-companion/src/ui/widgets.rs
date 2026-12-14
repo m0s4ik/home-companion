@@ -85,9 +85,9 @@ impl Kind {
         Kind::Sensors,
         Kind::Check,
         Kind::Playing,
+        Kind::Radio,
         Kind::Home,
         Kind::Custom,
-        Kind::Radio,
     ];
 
     /// The pages the first version knew: a `[widgets]` section without `seen` was written by it.

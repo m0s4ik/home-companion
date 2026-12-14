@@ -1975,7 +1975,7 @@ mod tests {
             json!({"id": "next", "kind": "next", "on": true, "label": "Prossimi"})
         );
         assert_eq!(w["pages"][0]["kind"], "next");
-        assert_eq!(w["order"][9]["on"], false);
+        assert_eq!(w["order"][10]["on"], false);
         assert_eq!(w["lists"]["quotes"], json!([]));
         assert_eq!(w["limits"]["quotes"], 8);
         // The order: a permutation of every page, nothing else.
@@ -1989,7 +1989,7 @@ mod tests {
             &mut s,
             json!({"op": "widgets.order", "token": t, "order": order}),
         );
-        assert_eq!(r["order"][0]["kind"], "radio");
+        assert_eq!(r["order"][0]["kind"], "custom");
         for bad in [
             json!(["next"]),
             json!(["next", "next"]),
