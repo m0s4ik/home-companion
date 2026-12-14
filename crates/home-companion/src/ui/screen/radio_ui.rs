@@ -9,7 +9,9 @@
 //!   with the request number it answers: older ones are dropped, radio_view::StationList).
 //! - **What it asks** goes to the core as `UiEvent::Radio` commands: a tap plays a station (the
 //!   screen holds it whole: `PlayStation`), the transport is `Toggle`/`Next`/`Previous`, the
-//!   heart adds or removes a favourite, a chip asks for a list. Nothing waits here: the screen
+//!   heart adds or removes a favourite, a chip asks for a list; the Radio page's stop key turns
+//!   the radio off (`Stop`; the toggle only pauses, and a paused radio turns itself off after
+//!   five minutes, crate::radio::IDLE_OFF). Nothing waits here: the screen
 //!   draws what comes.
 //! - **The widget** holds on the radio while it plays or connects (widgets::Band::pin).
 
@@ -188,6 +190,7 @@ impl<S: Screen> Ui<S> {
             match action {
                 "play" => r.station(arg).map(Command::PlayStation),
                 "toggle" => Some(Command::Toggle),
+                "stop" => Some(Command::Stop),
                 "next" => Some(Command::Next),
                 "previous" => Some(Command::Previous),
                 "row" => row(&r).map(Command::PlayStation),

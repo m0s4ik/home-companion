@@ -4821,6 +4821,11 @@ export component CompanionWindow inherits Window {
             source: root.radio-bar;
             icon: Icons.radio-28;
             paused: !root.radio-sounding;
+            // Off for good (the toggle only pauses): shown while the radio is on.
+            stoppable: root.radio-on;
+            stop => {
+                root.radio-action("stop", "");
+            }
             previous => {
                 root.radio-action("previous", "");
             }

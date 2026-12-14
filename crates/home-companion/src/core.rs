@@ -4465,6 +4465,11 @@ impl Core {
             self.ui(UiCommand::DoNotDisturb(None));
         }
         self.tape.expire(now);
+        // A station left paused or failed is not the music for ever (its status goes, the
+        // card, the tile and the music reflexes with it).
+        if let Some(r) = &self.d.radio {
+            r.expire(now);
+        }
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,

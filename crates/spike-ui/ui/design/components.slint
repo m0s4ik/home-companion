@@ -581,7 +581,8 @@ export component PageHeader inherits Rectangle {
 }
 
 // The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
-// mirrored screen's bottom bar and the music page's, so they look the same).
+// mirrored screen's bottom bar and the music page's, so they look the same). The Radio page's
+// has a stop key too, before the others (`stoppable`): AirPlay is stopped from the phone.
 export component MusicBar inherits Rectangle {
     in property <string> source;
     // Where the sound comes from: AirPlay (the default), the radio.
@@ -590,10 +591,14 @@ export component MusicBar inherits Rectangle {
     in property <string> title;
     in property <string> detail;
     in property <bool> paused;
+    in property <bool> stoppable;
     callback poked();
+    callback stop();
     callback previous();
     callback toggle();
     callback next();
+    // The width the keys take at the right.
+    property <length> keys: root.stoppable ? 320px : 248px;
     width: 760px;
     height: 88px;
     border-radius: 44px;
@@ -615,7 +620,7 @@ export component MusicBar inherits Rectangle {
     }
     if root.title == "": Text {
         x: 64px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         height: parent.height;
         text: root.source;
         font-size: 24px;
@@ -626,7 +631,7 @@ export component MusicBar inherits Rectangle {
     if root.title != "": Text {
         x: 64px;
         y: 14px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         text: root.title;
         font-size: 26px;
         color: Theme.text;
@@ -635,11 +640,19 @@ export component MusicBar inherits Rectangle {
     if root.title != "": Text {
         x: 64px;
         y: 48px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         text: root.detail;
         font-size: 20px;
         color: Theme.text-2;
         overflow: elide;
+    }
+    if root.stoppable: GlyphButton {
+        x: parent.width - 308px;
+        y: 12px;
+        icon: Icons.stop-36;
+        clicked => {
+            root.stop();
+        }
     }
     GlyphButton {
         x: parent.width - 236px;

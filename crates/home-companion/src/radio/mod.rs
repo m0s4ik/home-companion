@@ -87,6 +87,8 @@ pub const MAX_NAME: usize = 80;
 /// Jobs waiting for the directory thread at most (a list per asker, the brain's lookups, the
 /// uuids to play, the clicks).
 const MAX_JOBS: usize = 4;
+/// A station paused or failed this long turns the radio off: it is not "the music" for ever.
+pub const IDLE_OFF: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// The panel numbers its requests from here (crate::panel::radio_ops), the screen from 1.
 const PANEL_REQUESTS: u64 = 1 << 48;
 
@@ -341,6 +343,23 @@ struct St {
     /// Every start, pause or stop: reports of an older session are dropped.
     generation: u64,
     ducked: bool,
+    /// Since when the status is paused or failed.
+    idle_since: Option<std::time::Instant>,
+}
+
+impl St {
+    /// Keeps `idle_since` with the state: set when it becomes paused or failed, gone otherwise.
+    fn note_idle(&mut self) {
+        let idle = self
+            .status
+            .as_ref()
+            .is_some_and(|s| matches!(s.state, PlayState::Paused | PlayState::Failed(_)));
+        match (idle, self.idle_since) {
+            (true, None) => self.idle_since = Some(std::time::Instant::now()),
+            (false, _) => self.idle_since = None,
+            _ => {}
+        }
+    }
 }
 
 /// Who asked a list: each one has at most one waiting, the newest.
@@ -444,6 +463,7 @@ impl Radio {
                 session: None,
                 generation: 0,
                 ducked: false,
+                idle_since: None,
             }),
             jobs: Mutex::new(Some(tx)),
             waiting,
@@ -519,6 +539,19 @@ impl Radio {
             let _ = tx.try_send(Err(DirError::Busy));
         }
         rx
+    }
+
+    /// Called now and then (the core's clock): a station paused or failed for [`IDLE_OFF`] is
+    /// turned off (its card, tile and the music reflexes are released). True if it did.
+    pub fn expire(&self, now: std::time::Instant) -> bool {
+        let due = lock(&self.0.st)
+            .idle_since
+            .is_some_and(|t| now.duration_since(t) >= IDLE_OFF);
+        if due {
+            log::info!(event = "radio_stop", by = "idle"; "radio: off after {} min paused or failed", IDLE_OFF.as_secs() / 60);
+            self.stop();
+        }
+        due
     }
 
     /// Lower the radio under the character (or bring it back).
@@ -689,6 +722,7 @@ impl Radio {
             let mut st = lock(&self.0.st);
             st.generation += 1;
             st.status = status.clone();
+            st.note_idle();
             (st.session.take(), st.generation)
         };
         drop(old);
@@ -790,7 +824,9 @@ impl Radio {
                 }
                 player::Report::Ended => return,
             }
-            s.clone()
+            let s = s.clone();
+            st.note_idle();
+            s
         };
         self.emit(Event::Status(Some(status)));
     }
@@ -1073,6 +1109,26 @@ mod tests {
                 if l.len() == MAX_FAVOURITES && l[0] == st(0)),
             "the write failed: still all of them, {g:?}"
         );
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Paused (or failed) and left alone: off after five minutes, not before; playing never.
+    #[test]
+    fn a_paused_radio_turns_itself_off() {
+        let (r, _audio, dir, got) = radio_on("idle", "exec sleep 30");
+        let t0 = std::time::Instant::now();
+        r.command(Command::PlayStation(st(1)));
+        assert!(!r.expire(t0 + IDLE_OFF * 2), "connecting is not idle");
+        r.command(Command::Pause);
+        assert!(!r.expire(std::time::Instant::now() + IDLE_OFF / 2));
+        assert!(r.is_on());
+        assert!(r.expire(std::time::Instant::now() + IDLE_OFF));
+        assert!(!r.is_on());
+        assert_eq!(lock(&got).last(), Some(&Event::Status(None)));
+        // Back on and playing: no clock runs.
+        r.command(Command::Resume);
+        assert!(!r.expire(std::time::Instant::now() + IDLE_OFF * 2));
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

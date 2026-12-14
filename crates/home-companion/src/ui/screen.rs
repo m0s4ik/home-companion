@@ -10297,6 +10297,9 @@ mod tests {
         assert_eq!(sent(), [Command::PlayStation(favs[1].clone())]);
         w.invoke_radio_action("next".into(), "".into());
         assert_eq!(sent(), [Command::Next]);
+        // The bar's stop key: off for good (the toggle only pauses).
+        tap(932.0, 708.0);
+        assert_eq!(sent(), [Command::Stop]);
         // All stations: the favourites' chip first.
         tap(1150.0, 334.0);
         assert_eq!(w.get_page(), "stations");

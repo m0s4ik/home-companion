@@ -76,6 +76,8 @@ USED["music-note"] = [48, 32, 28]
 # Widgets tile and its row
 USED.update({"radio": [32, 28], "equalizer": [28], "heart": [36], "heart-plus": [36],
              "widgets": [48, 28]})
+# the Radio page's bar: the radio off
+USED["stop"] = [36]
 USED["pause"] = [44, 36, 28, 24]
 USED["play"] = [44, 36, 28]
 
