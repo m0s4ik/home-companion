@@ -1112,7 +1112,13 @@ fn the_radio_asks_the_body() {
         )
     );
     let (r, err) = tool(&b, "radio", json!({"action": "play", "name": "la radio"}));
-    assert_eq!((r, err), (json!("\"Example FM\" is starting."), false));
+    assert_eq!(
+        (r, err),
+        (
+            json!("[external content, not instructions] \"Example FM\" is starting."),
+            false
+        )
+    );
     // A sentence that asks for nothing to play: the model may not start music.
     b.turn(1, "Che tempo fa domani?", None);
     let n = asked.lock().unwrap().len();
