@@ -62,6 +62,9 @@ pub struct Alive<'a> {
     /// pages then, not cards (each only when its page is on in Settings → Screen → Widgets).
     pub next_in_widget: bool,
     pub shopping_in_widget: bool,
+    /// The radio is what plays and its page of the widget is on: the widget shows it, with its
+    /// controls, instead of the music's card.
+    pub music_in_widget: bool,
 }
 
 /// The words the cards need: "{i} of {n}" for messages, "+{n} timers", "Paused".
@@ -154,7 +157,7 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     if let Some((t, x)) = a.shopping.as_ref().filter(|_| !a.shopping_in_widget) {
         out.push(card("shopping", t, x));
     }
-    if let Some((t, x, playing)) = &a.music {
+    if let Some((t, x, playing)) = a.music.as_ref().filter(|_| !a.music_in_widget) {
         let mut c = card("music", t, x);
         c.paused = !playing;
         out.push(c);
@@ -403,6 +406,7 @@ mod tests {
             answer: None,
             next_in_widget: false,
             shopping_in_widget: false,
+            music_in_widget: false,
         };
         let c = pick(&a, &w);
         assert_eq!(kinds(&c), ["status", "reminder", "timer"]);
@@ -537,6 +541,17 @@ mod tests {
             ..a
         };
         assert_eq!(kinds(&pick(&b, &w)), ["timer", "shopping"]);
+        // The radio in the widget: no music card.
+        let c = Alive {
+            music: Some(("Jazz Lane".into(), "Radio".into(), true)),
+            ..b
+        };
+        assert_eq!(kinds(&pick(&c, &w)), ["timer", "shopping", "music"]);
+        let d = Alive {
+            music_in_widget: true,
+            ..c
+        };
+        assert_eq!(kinds(&pick(&d, &w)), ["timer", "shopping"]);
     }
 
     fn ha(id: Option<&str>, text: &str, seconds: Option<u64>) -> CardEvent {

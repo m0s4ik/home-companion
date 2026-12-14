@@ -24,7 +24,7 @@ import { ScrollFade, MusicBar, CornerClock,
     Icon, BareButton, PrimaryButton, PillButton, InfoCard, TimerCard, NowPlayingCard, PageHeader,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
     Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
-    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData
+    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile
 } from "design/components.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
@@ -55,6 +55,16 @@ export struct TrendRow {
 }
 
 // Settings → Screen → Widgets: one page of the widget, in the turn's order.
+// A station as the Radio and the Stations pages draw it (ui/radio_view.rs: StationView).
+export struct RadioStation {
+    key: string,
+    initials: string,
+    name: string,
+    detail: string,
+    playing: bool,
+    favourite: bool,
+}
+
 export struct WidgetPage {
     key: string,
     label: string,
@@ -248,6 +258,19 @@ export struct Words {
     widgets_every: string,
     widgets_by_hand: string,
     widgets_hint: string,
+    radio: string,
+    radio_favourites: string,
+    radio_all_stations: string,
+    radio_stations: string,
+    radio_none: string,
+    radio_none_text: string,
+    radio_loading: string,
+    radio_empty: string,
+    radio_empty_favourites: string,
+    radio_offline: string,
+    radio_offline_text: string,
+    radio_failed: string,
+    radio_retry: string,
     panel_access: string,
     panel_access_on: string,
     panel_access_off: string,
@@ -940,6 +963,34 @@ export component CompanionWindow inherits Window {
     in property <string> tile-chat: "";
     in property <string> tile-timers: "";
     in property <string> tile-settings: "";
+    // ---- The radio (ui/radio_view.rs). `radio-on`: it is what plays (paused too): the music's
+    // ways (More's tile, the home's card) open the Radio page instead of the Music page.
+    in property <bool> radio-on: false;
+    // Nothing to show on the Radio page (no station on, none played, no favourite).
+    in property <bool> radio-empty: true;
+    in property <RadioStation> radio-now;
+    in property <string> radio-subtitle;
+    in property <string> radio-detail;
+    // "playing", "paused", "connecting", "failed", "off".
+    in property <string> radio-state: "off";
+    in property <bool> radio-sounding: false;
+    in property <[RadioStation]> radio-favourites;
+    in property <string> radio-bar;
+    // Where the Radio and the Stations pages go back to.
+    in-out property <string> radio-back: "home";
+    in-out property <string> stations-back: "radio";
+    in property <[string]> stations-chips;
+    in property <int> stations-chosen: 0;
+    // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
+    in property <string> stations-state: "ready";
+    in property <[RadioStation]> stations-rows;
+    // A short line over the Stations page (24 favourites at most), "" none.
+    in property <string> radio-notice;
+    // What the radio's controls ask: ("play", key) ("toggle", "") ("next", "") ("previous", "")
+    // anywhere; on the Stations page ("chip", i) ("row", i) ("heart", i) ("retry", "").
+    callback radio-action(string, string);
+    // More's Widgets tile: "5 on the home · Radio on air".
+    in property <string> tile-widgets: "";
     // What the cloud services cost, roughly: the Home Assistant page's row ("Consumo IA",
     // "oggi ~0.08 $ · mese ~1.4 $"; "" until there is something to count) and its page.
     in property <string> usage-label: "";
@@ -1107,6 +1158,9 @@ export component CompanionWindow inherits Window {
     in property <bool> board-handle: false;
     // The custom widget's tiles (the page of the turn on screen, when it is one).
     in property <[BoardTileData]> widget-tiles: [];
+    // The radio's page of the widget: the station on (ui/widgets.rs: WidgetView::live).
+    in property <WidgetRow> widget-live;
+    in property <bool> widget-live-shown: false;
     // A tile touched ("page" or "widget", its id), a level set (and whether the finger lifted).
     callback board-tapped(string, int);
     callback board-level(string, int, int, bool);
@@ -1808,7 +1862,8 @@ export component CompanionWindow inherits Window {
                     detail: c.text;
                     playing: !c.paused;
                     tapped => {
-                        root.page = "music";
+                        root.radio-back = "home";
+                        root.page = root.radio-on ? "radio" : "music";
                     }
                     play-pause => {
                         root.music-toggle();
@@ -1915,6 +1970,12 @@ export component CompanionWindow inherits Window {
             seq: root.widget-seq;
             tappable: root.widget-tappable;
             tiles: root.widget-tiles;
+            live: root.widget-live;
+            live-shown: root.widget-live-shown;
+            radio-action(a, k) => {
+                root.widget-tapped();
+                root.radio-action(a, k);
+            }
             tile-tapped(id) => {
                 root.board-tapped("widget", id);
             }
@@ -1940,6 +2001,9 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "notes") {
                     root.page-back = "home";
                     root.page = "notes";
+                } else if (root.widget-kind == "radio") {
+                    root.radio-back = "home";
+                    root.page = "radio";
                 }
             }
             swiped(d) => {
@@ -2327,10 +2391,10 @@ export component CompanionWindow inherits Window {
                 root.page = "home";
             }
         }
-        // Two columns; five or six tiles: three rows of compact ones. Six at most: what plays
-        // gives its tile up when everything else is there (it has its card on the home).
-        // Seven or eight: four rows of dense ones.
-        property <int> n-fixed: 4 + (root.brain-present ? 2 : 0) + (root.shopping-on ? 1 : 0);
+        // Two columns; five or six tiles: three rows of compact ones. Seven or eight: four rows
+        // of dense ones. Eight at most: what plays gives its tile up when everything else is
+        // there (it has its card on the home, the radio its widget too).
+        property <int> n-fixed: 5 + (root.brain-present ? 2 : 0) + (root.shopping-on ? 1 : 0);
         property <bool> music-tile: root.music-playing && self.n-fixed < 8;
         property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
         property <bool> compact: self.n-tiles > 4;
@@ -2349,6 +2413,7 @@ export component CompanionWindow inherits Window {
         property <int> i-memories: self.i-shopping + (root.shopping-on ? 1 : 0);
         property <int> i-chat: self.i-memories + (root.brain-present ? 1 : 0);
         property <int> i-ha: self.i-chat + 1;
+        property <int> i-widgets: self.i-ha + 1;
         property <int> i-settings: self.n-tiles - 1 + mod(self.n-tiles, 2);
         Tile {
             x: Grid.col-x + mod(parent.i-chat, 2) * (parent.tile-w + 24px);
@@ -2386,7 +2451,8 @@ export component CompanionWindow inherits Window {
             label: root.t.music;
             status: root.music-title;
             clicked => {
-                root.page = "music";
+                root.radio-back = "altro";
+                root.page = root.radio-on ? "radio" : "music";
             }
         }
         Tile {
@@ -2400,6 +2466,20 @@ export component CompanionWindow inherits Window {
             status: root.tile-settings;
             clicked => {
                 root.page = "settings";
+            }
+        }
+        // The home's widgets: how many are on, and the radio while it is on.
+        Tile {
+            x: Grid.col-x + mod(parent.i-widgets, 2) * (parent.tile-w + 24px);
+            y: 128px + floor(parent.i-widgets / 2) * parent.row-step;
+            width: parent.tile-w;
+            compact: parent.compact;
+            dense: parent.dense;
+            icon: Icons.widgets-48;
+            label: root.t.widgets;
+            status: root.tile-widgets;
+            clicked => {
+                root.page = "widgets";
             }
         }
         // Home Assistant: the setup's checks (linked), else the QR code.
@@ -4274,30 +4354,11 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        // The home's widget: its own page.
-        Group {
-            x: Grid.col-x;
-            y: night-hint.y + night-hint.preferred-height + 24px + 76px + 12px;
-            width: Grid.col-width;
-            height: 76px;
-            Row {
-                y: 0;
-                width: parent.width;
-                first: true;
-                kind: "page";
-                icon: Icons.calendar-clock-28;
-                label: root.t.widgets;
-                value: root.widget-summary;
-                clicked => {
-                    root.page = "widgets";
-                }
-            }
-        }
     }
 
-    // ---- Settings → Screen → Widgets: the interval, then a switch per page of the home's
-    // widget in the turn's order (what each shows is chosen from the browser: a line under
-    // it says so); the list scrolls.
+    // ---- More → Widgets: the interval, then a switch per page of the home's widget in the
+    // turn's order (what each shows is chosen from the browser: a line under it says so; the
+    // radio's stations on the device: a tap on its row opens them); the list scrolls.
     if root.desk && root.desk-page == "widgets": Rectangle {
         PageHeader {
             x: Grid.col-x;
@@ -4305,7 +4366,7 @@ export component CompanionWindow inherits Window {
             title: root.t.widgets;
             clock: root.clock;
             back => {
-                root.page = "screen";
+                root.page = "altro";
             }
         }
         widgets-flick := Flickable {
@@ -4348,8 +4409,9 @@ export component CompanionWindow inherits Window {
                                 y: 0;
                                 width: parent.width;
                                 first: i == 0;
-                                kind: "toggle";
+                                kind: p.key == "radio" ? "toggle-page" : "toggle";
                                 icon: p.key == "weather" ? Icons.weather-partly-cloudy-28
+                                    : p.key == "radio" ? Icons.radio-28
                                     : p.key == "shopping" ? Icons.cart-28
                                     : p.key == "quotes" ? Icons.chart-line-28
                                     : p.key == "cities" ? Icons.earth-28
@@ -4363,6 +4425,10 @@ export component CompanionWindow inherits Window {
                                 on: p.on;
                                 toggled(v) => {
                                     root.widget-toggled(p.key, v);
+                                }
+                                clicked => {
+                                    root.page-back = "widgets";
+                                    root.page = "stations";
                                 }
                             }
                             if p.hint != "": Text {
@@ -4592,6 +4658,359 @@ export component CompanionWindow inherits Window {
         }
     }
 
+    // ---- Radio: the station on (or the one the button would start), large; the first six
+    // favourites; the bar of the Music page. One page for the radio: while it is what plays,
+    // More's Music tile, the home's card and a tap on the widget land here (the Music page is
+    // AirPlay's).
+    if root.desk && root.desk-page == "radio": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.t.radio;
+            clock: root.clock;
+            back => {
+                root.page = root.radio-back;
+            }
+        }
+        if !root.radio-empty: Rectangle {
+            StationTile {
+                x: Grid.col-x + 24px;
+                y: 116px;
+                size: 176px;
+                initials: root.radio-now.initials;
+            }
+            Text {
+                x: Grid.col-x + 24px + 176px + 28px;
+                y: 128px;
+                width: Grid.col-width - 48px - 176px - 28px;
+                text: root.radio-now.name;
+                font-size: 48px;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: Grid.col-x + 24px + 176px + 28px;
+                y: 190px;
+                width: Grid.col-width - 48px - 176px - 28px;
+                text: root.radio-subtitle;
+                font-size: 28px;
+                color: root.radio-state == "failed" ? Theme.danger : Theme.text-2;
+                overflow: elide;
+            }
+            Text {
+                x: Grid.col-x + 24px + 176px + 28px;
+                y: root.radio-subtitle != "" ? 236px : 196px;
+                width: Grid.col-width - 48px - 176px - 28px;
+                text: root.radio-detail;
+                font-size: 20px;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+        if root.radio-empty: Text {
+            x: Grid.col-x + 24px;
+            y: 140px;
+            width: Grid.col-width - 48px;
+            text: root.t.radio-none;
+            font-size: 34px;
+            color: Theme.text;
+        }
+        if root.radio-empty: Text {
+            x: Grid.col-x + 24px;
+            y: 196px;
+            width: Grid.col-width - 48px;
+            text: root.t.radio-none-text;
+            font-size: 24px;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        // The favourites' label and the way to every station.
+        Text {
+            x: Grid.col-x + 24px;
+            y: 314px;
+            height: 40px;
+            text: root.radio-favourites.length > 0 ? root.t.radio-favourites : "";
+            font-size: 22px;
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        all-key := Rectangle {
+            x: Grid.col-x + Grid.col-width - 24px - self.width + 12px;
+            y: 306px;
+            width: all-text.preferred-width + 24px + 28px;
+            height: 56px;
+            border-radius: 28px;
+            background: all-touch.pressed ? Theme.surface-2 : transparent;
+            all-text := Text {
+                x: 12px;
+                height: parent.height;
+                text: root.t.radio-all-stations;
+                font-size: 22px;
+                color: Theme.text-2;
+                vertical-alignment: center;
+            }
+            Icon {
+                x: parent.width - 12px - 24px;
+                y: 16px;
+                width: 24px;
+                height: 24px;
+                source: Icons.chevron-right-28;
+                color: Theme.text-2;
+            }
+            all-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    root.stations-back = "radio";
+                    root.page = "stations";
+                }
+            }
+        }
+        for f[i] in root.radio-favourites: fav := Rectangle {
+            property <length> w: (Grid.col-width - 48px - 12px) / 2;
+            x: Grid.col-x + 24px + mod(i, 2) * (self.w + 12px);
+            y: 356px + floor(i / 2) * 96px;
+            width: self.w;
+            height: 84px;
+            border-radius: 20px;
+            background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
+            border-width: 1px;
+            border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
+            StationTile {
+                x: 16px;
+                y: 16px;
+                size: 52px;
+                initials: f.initials;
+            }
+            Text {
+                x: 84px;
+                y: 12px;
+                width: parent.width - 84px - (f.playing ? 64px : 16px);
+                text: f.name;
+                font-size: 24px;
+                font-weight: 500;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: 84px;
+                y: 44px;
+                width: parent.width - 84px - (f.playing ? 64px : 16px);
+                text: f.detail;
+                font-size: 20px;
+                color: f.playing ? Theme.accent : Theme.text-3;
+                overflow: elide;
+            }
+            if f.playing: Icon {
+                x: parent.width - 20px - 28px;
+                y: 28px;
+                width: 28px;
+                height: 28px;
+                source: Icons.equalizer-28;
+                color: Theme.accent;
+            }
+            fav-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    root.radio-action("play", f.key);
+                }
+            }
+        }
+        if !root.radio-empty: MusicBar {
+            x: Grid.col-cx - self.width / 2;
+            y: Grid.band-y + (Grid.slot-height - self.height) / 2;
+            source: root.radio-bar;
+            icon: Icons.radio-28;
+            paused: !root.radio-sounding;
+            previous => {
+                root.radio-action("previous", "");
+            }
+            toggle => {
+                root.radio-action("toggle", "");
+            }
+            next => {
+                root.radio-action("next", "");
+            }
+        }
+    }
+
+    // ---- Stations: lists ready to choose from (no keyboard): the favourites, the device's
+    // country, the genres; a tap plays a station, the heart keeps it. The rows scroll.
+    if root.desk && root.desk-page == "stations": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.t.radio-stations;
+            clock: root.clock;
+            back => {
+                root.page = root.stations-back;
+            }
+        }
+        // The chips, to the screen's edge, scrolled sideways.
+        chips-flick := Flickable {
+            x: Grid.col-x + 24px;
+            y: 112px;
+            width: root.width - self.x;
+            height: 60px;
+            viewport-width: max(self.width, chips-row.preferred-width + 24px);
+            chips-row := HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                for c[i] in root.stations-chips: chip := Rectangle {
+                    width: chip-text.preferred-width + 48px;
+                    height: 52px;
+                    y: 4px;
+                    border-radius: 26px;
+                    background: i == root.stations-chosen ? Theme.accent-deep
+                        : chip-touch.pressed ? Theme.line : Theme.surface-2;
+                    border-width: i == root.stations-chosen ? 1px : 0px;
+                    border-color: Theme.accent.with-alpha(0.35);
+                    chip-text := Text {
+                        x: 24px;
+                        height: parent.height;
+                        text: c;
+                        font-size: 22px;
+                        color: i == root.stations-chosen ? Theme.accent : Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                    chip-touch := TouchArea {
+                        clicked => {
+                            Feedback.tap();
+                            root.radio-action("chip", i);
+                        }
+                    }
+                }
+            }
+        }
+        // What the list says when it has no rows.
+        property <string> said: root.stations-state == "loading" ? root.t.radio-loading
+            : root.stations-state == "empty" ? root.t.radio-empty
+            : root.stations-state == "empty-favourites" ? root.t.radio-empty-favourites
+            : root.stations-state == "offline" ? root.t.radio-offline
+            : root.stations-state == "failed" ? root.t.radio-failed : "";
+        if self.said != "": Text {
+            x: Grid.col-x + 24px;
+            y: 220px;
+            width: Grid.col-width - 48px;
+            text: parent.said;
+            font-size: 28px;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if root.stations-state == "offline" || root.stations-state == "failed": Text {
+            x: Grid.col-x + 24px;
+            y: 268px;
+            width: Grid.col-width - 48px;
+            text: root.t.radio-offline-text;
+            font-size: 24px;
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+        if root.stations-state == "offline" || root.stations-state == "failed": PillButton {
+            x: Grid.col-x + 24px;
+            y: 324px;
+            width: 220px;
+            label: root.t.radio-retry;
+            primary: true;
+            clicked => {
+                root.radio-action("retry", "");
+            }
+        }
+        if root.stations-state == "ready": stations-flick := Flickable {
+            x: Grid.col-x + 24px;
+            y: 184px;
+            width: Grid.col-width - 48px;
+            height: root.height - self.y;
+            viewport-height: max(self.height, root.stations-rows.length * 92px + 48px);
+            for r[i] in root.stations-rows: Rectangle {
+                y: i * 92px;
+                width: parent.width;
+                height: 92px;
+                background: row-touch.pressed ? Theme.surface-2 : transparent;
+                row-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        root.radio-action("row", i);
+                    }
+                }
+                StationTile {
+                    x: 0;
+                    y: 20px;
+                    size: 52px;
+                    initials: r.initials;
+                }
+                Text {
+                    x: 72px;
+                    y: 14px;
+                    width: parent.width - 72px - 80px;
+                    text: r.name;
+                    font-size: 28px;
+                    color: r.playing ? Theme.accent : Theme.text;
+                    overflow: elide;
+                }
+                Text {
+                    x: 72px;
+                    y: 52px;
+                    width: parent.width - 72px - 80px;
+                    text: r.detail;
+                    font-size: 20px;
+                    color: Theme.text-3;
+                    overflow: elide;
+                }
+                heart := Rectangle {
+                    x: parent.width - 72px + 8px;
+                    y: 10px;
+                    width: 72px;
+                    height: 72px;
+                    border-radius: 36px;
+                    background: heart-touch.pressed ? Theme.surface-2 : transparent;
+                    Icon {
+                        x: 18px;
+                        y: 18px;
+                        width: 36px;
+                        height: 36px;
+                        source: r.favourite ? Icons.heart-36 : Icons.heart-plus-36;
+                        color: r.favourite ? Theme.accent : Theme.text-3;
+                    }
+                    heart-touch := TouchArea {
+                        clicked => {
+                            Feedback.tap();
+                            root.radio-action("heart", i);
+                        }
+                    }
+                }
+                Separator {
+                    x: 0;
+                    y: parent.height - 1px;
+                    width: parent.width;
+                }
+            }
+        }
+        if root.stations-state == "ready": ScrollFade {
+            x: Grid.col-x + 24px;
+            y: root.height - self.height;
+            width: Grid.col-width - 48px;
+            more: root.stations-rows.length * 92px > root.height - 184px;
+        }
+        if root.radio-notice != "": Rectangle {
+            x: Grid.col-cx - self.width / 2;
+            y: root.height - 112px;
+            width: notice-text.preferred-width + 56px;
+            height: 64px;
+            border-radius: 32px;
+            background: Theme.surface-2;
+            border-width: 1px;
+            border-color: Theme.line;
+            notice-text := Text {
+                x: 28px;
+                height: parent.height;
+                text: root.radio-notice;
+                font-size: 22px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+    }
+
     // ---- Music: what is playing, large; the transport in the action band. Only while something
     // plays (AirPlay is not there yet: the data is a placeholder).
     if root.desk && root.desk-page == "music": Rectangle {
@@ -4695,6 +5114,7 @@ export component CompanionWindow inherits Window {
             x: Grid.col-cx - self.width / 2;
             y: Grid.band-y + (Grid.slot-height - self.height) / 2;
             source: root.music-source;
+            icon: root.radio-on ? Icons.radio-28 : Icons.cast-connected-28;
             title: root.music-layout == 3 ? root.music-title : "";
             detail: root.music-layout == 3 ? root.music-artist : "";
             paused: root.music-paused;

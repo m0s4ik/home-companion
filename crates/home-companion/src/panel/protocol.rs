@@ -295,6 +295,7 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_empty_playing",
     "panel_empty_home",
     "panel_empty_custom",
+    "panel_empty_radio",
     "panel_preview_sample",
     "panel_rows_prev",
     "panel_rows_next",
@@ -325,6 +326,7 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_what_playing",
     "panel_what_home",
     "panel_what_custom",
+    "panel_what_radio",
     "panel_bought",
     "panel_bought_label",
     "panel_add_to",
@@ -1862,7 +1864,7 @@ mod tests {
             &mut s,
             json!({"op": "widgets.order", "token": t, "order": order}),
         );
-        assert_eq!(r["order"][0]["kind"], "custom");
+        assert_eq!(r["order"][0]["kind"], "radio");
         for bad in [
             json!(["next"]),
             json!(["next", "next"]),

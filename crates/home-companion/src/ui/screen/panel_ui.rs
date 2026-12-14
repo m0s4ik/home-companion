@@ -721,6 +721,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             people: &data.people,
             custom: &custom,
             picks: &picks,
+            radio: None,
         };
         let samples = super::samples::samples(&l);
         let player = if ha.player.is_empty() {

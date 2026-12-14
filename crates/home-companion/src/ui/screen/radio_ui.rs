@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The screen's side of the radio (crate::radio, drawn through ui/radio_view.rs): the widget's
+//! radio page, the Radio page, the Stations page, More's Widgets tile.
+//!
+//! - **What it knows** comes as `UiCommand::Radio` events: the status, the favourites after a
+//!   change (at the start they are read from the settings), the Stations page's lists (each
+//!   with the request number it answers: older ones are dropped, radio_view::StationList).
+//! - **What it asks** goes to the core as `UiEvent::Radio` commands: a tap plays a station (the
+//!   screen holds it whole: `PlayStation`), the transport is `Toggle`/`Next`/`Previous`, the
+//!   heart adds or removes a favourite, a chip asks for a list. Nothing waits here: the screen
+//!   draws what comes.
+//! - **The widget** holds on the radio while it plays or connects (widgets::Band::pin).
+
+use std::time::{Duration, Instant};
+
+use slint::Timer;
+
+use super::{Screen, Ui};
+use crate::core::UiEvent;
+use crate::radio::{Command, Event, Refusal, Station, Status};
+use crate::ui::radio_view::{self, RadioSource, StationList};
+use crate::ui::widgets::{Kind as WidgetKind, Page};
+
+/// How long the Stations page's short line stays.
+const NOTICE_FOR: Duration = Duration::from_secs(4);
+
+/// What the screen holds of the radio.
+#[derive(Default)]
+pub(in crate::ui::screen) struct RadioUi {
+    pub status: Option<Status>,
+    pub favourites: Vec<Station>,
+    /// The station played last (the Radio page's, when nothing is on).
+    pub last: Option<Station>,
+    /// The Stations page's list (made at its first open: the device's country is read then).
+    pub list: Option<StationList>,
+    pub notice_timer: Timer,
+}
+
+impl RadioUi {
+    /// The radio is on (paused too): the music's ways open the Radio page.
+    pub fn on(&self) -> bool {
+        self.status.is_some()
+    }
+
+    /// The widget's page while sound comes (or is about to).
+    pub fn pinned(&self) -> Option<Page> {
+        self.status
+            .as_ref()
+            .is_some_and(Status::sounding)
+            .then(|| WidgetKind::Radio.into())
+    }
+
+    /// The station a key names, among those the screen knows.
+    pub fn station(&self, key: &str) -> Option<Station> {
+        self.favourites
+            .iter()
+            .chain(self.status.as_ref().map(|s| &s.station))
+            .chain(self.last.as_ref())
+            .chain(self.list.iter().flat_map(|l| l.rows.iter()))
+            .find(|s| s.key() == key)
+            .cloned()
+    }
+}
+
+impl<S: Screen> Ui<S> {
+    /// At the start: the favourites and the last station from the settings.
+    pub(super) fn radio_init(&self) {
+        let Some(s) = &self.settings else { return };
+        let mut r = self.radio.borrow_mut();
+        r.favourites = s.radio_favourites();
+        r.last = s.radio_last();
+    }
+
+    pub(super) fn radio_source(&self) -> RadioSource {
+        let l = self.locale.borrow();
+        let r = self.radio.borrow();
+        radio_view::source(r.status.as_ref(), &r.favourites, &|k| l.text(k).to_string())
+    }
+
+    /// An event of the radio.
+    pub(super) fn on_radio_event(&self, e: Event) {
+        match e {
+            Event::Status(s) => {
+                {
+                    let mut r = self.radio.borrow_mut();
+                    if let Some(s) = &s {
+                        r.last = Some(s.station.clone());
+                    }
+                    r.status = s;
+                }
+                self.refresh_radio();
+                self.refresh_widget();
+                self.refresh_tiles();
+            }
+            Event::Favourites(v) => {
+                self.radio.borrow_mut().favourites = v;
+                self.refresh_radio();
+                self.refresh_widget();
+                self.refresh_widget_settings();
+            }
+            Event::List {
+                request, result, ..
+            } => {
+                let came = self
+                    .radio
+                    .borrow_mut()
+                    .list
+                    .as_mut()
+                    .is_some_and(|l| l.answer(request, &result, Instant::now()));
+                if came {
+                    self.refresh_stations();
+                }
+            }
+            Event::Tags { .. } => {}
+            Event::Refused(Refusal::FavouritesFull) => {
+                let line = self.locale.borrow().text("radio_full").to_string();
+                self.screen.set_radio_notice(&line);
+                let w = self.this.borrow().clone();
+                self.radio.borrow().notice_timer.start(
+                    slint::TimerMode::SingleShot,
+                    NOTICE_FOR,
+                    move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.screen.set_radio_notice("");
+                        }
+                    },
+                );
+            }
+            Event::Refused(why) => {
+                log::info!(event = "radio_ui"; "radio: refused {why:?}");
+            }
+        }
+    }
+
+    /// A control of the widget, the Radio page or the Stations page.
+    pub(super) fn radio_action(&self, action: &str, arg: &str) {
+        let cmd = {
+            let mut r = self.radio.borrow_mut();
+            let index = arg.parse::<usize>().ok();
+            let favourites = r.favourites.clone();
+            let row = |r: &RadioUi| {
+                index.and_then(|i| r.list.as_ref().and_then(|l| l.station(i, &favourites)))
+            };
+            match action {
+                "play" => r.station(arg).map(Command::PlayStation),
+                "toggle" => Some(Command::Toggle),
+                "next" => Some(Command::Next),
+                "previous" => Some(Command::Previous),
+                "row" => row(&r).map(Command::PlayStation),
+                "heart" => row(&r).map(|st| {
+                    if favourites.iter().any(|f| f.key() == st.key()) {
+                        Command::RemoveFavourite(st.key().to_string())
+                    } else {
+                        Command::AddFavourite(st)
+                    }
+                }),
+                "chip" => {
+                    let now = Instant::now();
+                    index.and_then(|i| r.list.as_mut().and_then(|l| l.choose(i, now)))
+                }
+                "retry" => r.list.as_mut().and_then(StationList::retry),
+                _ => None,
+            }
+        };
+        log::info!(event = "radio_ui"; "radio: {action} {arg}");
+        if matches!(action, "chip" | "retry") {
+            self.refresh_stations();
+        }
+        if let Some(c) = cmd {
+            self.send(UiEvent::Radio(c));
+        }
+    }
+
+    /// The Stations page opened: its list made at the first open (the device's country read
+    /// then), on the favourites (on the country's when there are none); later on the chip it
+    /// was left on, its list again (from the cache while fresh, else asked).
+    pub(super) fn radio_stations_opened(&self) {
+        let ask = {
+            let mut r = self.radio.borrow_mut();
+            let demo = self.opts.demo.is_some();
+            let first = r.list.is_none();
+            let none = r.favourites.is_empty();
+            let list = r.list.get_or_insert_with(|| {
+                // The demo's screenshots never depend on the machine they are taken on.
+                let country = if demo {
+                    Some("IT".to_string())
+                } else {
+                    radio_view::device_country()
+                };
+                StationList::new(radio_view::cats(country.as_deref()))
+            });
+            let now = Instant::now();
+            if first {
+                if none { list.choose(1, now) } else { None }
+            } else if list.chosen != 0 && list.state != radio_view::ListState::Loading {
+                list.choose(list.chosen, now)
+            } else {
+                None
+            }
+        };
+        self.refresh_stations();
+        if let Some(c) = ask {
+            self.send(UiEvent::Radio(c));
+        }
+    }
+
+    /// The Radio page and More's Widgets tile.
+    pub(super) fn refresh_radio(&self) {
+        let l = self.locale.borrow();
+        let t = |k: &str| l.text(k).to_string();
+        let r = self.radio.borrow();
+        let page = radio_view::radio_page(r.status.as_ref(), r.last.as_ref(), &r.favourites, &t);
+        self.screen.set_radio(r.on(), &page);
+        let line = radio_view::tile_line(self.widget_on.borrow().len(), r.status.as_ref(), &t);
+        self.screen.set_tile_widgets(&line);
+        drop(r);
+        drop(l);
+        if self.screen.get_page() == "stations" {
+            self.refresh_stations();
+        }
+    }
+
+    pub(super) fn refresh_stations(&self) {
+        let l = self.locale.borrow();
+        let r = self.radio.borrow();
+        if let Some(list) = &r.list {
+            let p = list.page(r.status.as_ref(), &r.favourites, &|k| l.text(k).to_string());
+            self.screen.set_stations(&p);
+        }
+    }
+
+    /// The widget holds on the radio while it sounds.
+    pub(super) fn radio_pin(&self) {
+        let pinned = self.radio.borrow().pinned();
+        let shown = self.widget.borrow_mut().pin(pinned, Instant::now());
+        if let Some(s) = shown {
+            self.show_widget(&s);
+        }
+    }
+}

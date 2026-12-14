@@ -337,6 +337,8 @@ fn status(host: &dyn PanelHost, page: Page, word: &dyn Fn(&str) -> String) -> St
         Kind::Weather => word("panel_status_weather"),
         Kind::Check => word("panel_status_check"),
         Kind::Custom => word("panel_status_custom"),
+        // Its stations are chosen on the device (Widgets → Radio) for now.
+        Kind::Radio => word("radio_stations"),
     }
 }
 

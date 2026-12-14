@@ -68,10 +68,14 @@ pub enum Kind {
     /// is a page of its own ("custom" is the canvas `w1`, "custom-2" `w2`…: [`Page::n`]), with its
     /// own place in the turn and its own switch; one with no tiles has nothing to show.
     Custom,
+    /// The internet radio (crate::radio): the favourites, and what plays with its controls.
+    /// Present with a favourite or a station on; while one plays (or connects) the turn holds
+    /// on it ([`Band::pin`]).
+    Radio,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Next,
         Kind::Quotes,
         Kind::Weather,
@@ -83,6 +87,7 @@ impl Kind {
         Kind::Playing,
         Kind::Home,
         Kind::Custom,
+        Kind::Radio,
     ];
 
     /// The pages the first version knew: a `[widgets]` section without `seen` was written by it.
@@ -102,6 +107,7 @@ impl Kind {
             Kind::Playing => "playing",
             Kind::Home => "home",
             Kind::Custom => "custom",
+            Kind::Radio => "radio",
         }
     }
 
@@ -142,8 +148,20 @@ impl Kind {
     pub fn windowed(self) -> bool {
         matches!(
             self,
-            Kind::Quotes | Kind::Sensors | Kind::Notes | Kind::Check | Kind::Cities | Kind::Home
+            Kind::Quotes
+                | Kind::Sensors
+                | Kind::Notes
+                | Kind::Check
+                | Kind::Cities
+                | Kind::Home
+                | Kind::Radio
         )
+    }
+
+    /// What it shows is alive (what plays, its buttons): the page on screen takes new data at
+    /// once instead of waiting for its next turn.
+    pub fn live(self) -> bool {
+        self == Kind::Radio
     }
 }
 
@@ -366,6 +384,8 @@ pub struct WidgetRow {
     pub curve: Vec<f32>,
     /// Chosen but its data not here yet (the browser panel draws "…"; never on the screen).
     pub wait: bool,
+    /// What a tap on the row acts on (the radio: the station's key); "" none.
+    pub key: String,
 }
 
 /// A page of the widget.
@@ -386,6 +406,9 @@ pub struct WidgetView {
     pub window: String,
     /// The weather's big block (now or tomorrow) above its columns; None on other pages.
     pub hero: Option<super::weather::WeatherHero>,
+    /// The radio's station on: initials (`left`), name, subtitle (`right`), state (`note`);
+    /// None on other pages and while the radio is off.
+    pub live: Option<WidgetRow>,
 }
 
 impl WidgetView {
@@ -421,6 +444,8 @@ pub struct Words<'a> {
     /// "home", "away" (who is home; a zone is said by its name).
     pub at_home: &'a str,
     pub away: &'a str,
+    /// The radio's page title.
+    pub radio: &'a str,
     /// The decimal separator and the thousands' one ("." and "," in English).
     pub decimal: char,
     pub group: char,
@@ -544,6 +569,8 @@ pub struct Sources<'a> {
     pub people: &'a [Person],
     /// The board's custom widgets that have tiles (each with its page's number).
     pub custom: &'a [CustomPage],
+    /// The radio: what plays and the favourites (None: no radio).
+    pub radio: Option<&'a super::radio_view::RadioSource>,
     /// What each page of the kinds that repeat shows (`quotes`, `cities` and `sensors` hold
     /// every page's items); a page without its picks shows every item of its kind.
     pub picks: &'a [Picks],
@@ -638,7 +665,40 @@ fn kind_page(
         Kind::Playing => s.playing.and_then(|p| playing_page(p, w)),
         Kind::Home => home_page(s.people, w),
         Kind::Custom => custom_page(s, 1),
+        Kind::Radio => s.radio.and_then(|r| radio_page(r, w)),
     }
+}
+
+/// The radio: while a station is on, the station with its controls (`live`) and the first
+/// favourites as chips (`rows`, the one on air with `trend` 1); off, the favourites as rows
+/// in windows. One line: the station on, else the first favourite.
+fn radio_page(r: &super::radio_view::RadioSource, w: &Words) -> Option<WidgetView> {
+    let line = r.live.clone().or_else(|| r.favourites.first().cloned())?;
+    let on = r.live.is_some();
+    Some(WidgetView {
+        kind: Kind::Radio,
+        n: 1,
+        title: w.radio.to_string(),
+        aside: if on { r.aside.clone() } else { String::new() },
+        rows: if on {
+            r.favourites
+                .iter()
+                .take(super::radio_view::CHIPS)
+                .cloned()
+                .collect()
+        } else {
+            r.favourites.clone()
+        },
+        columns: false,
+        line: Some(line),
+        window: if on {
+            String::new()
+        } else {
+            w.window.to_string()
+        },
+        hero: None,
+        live: r.live.clone(),
+    })
 }
 
 /// The custom widget of page `n` (the board's canvas `w<n>`) as a page of the turn, when it has
@@ -656,6 +716,7 @@ fn custom_page(s: &Sources, n: u8) -> Option<WidgetView> {
         line: Some(first),
         window: String::new(),
         hero: None,
+        live: None,
     })
 }
 
@@ -738,6 +799,7 @@ pub fn waiting(p: Page, page: Option<WidgetView>, picks: &Picks, w: &Words) -> W
         line: None,
         window: w.window.to_string(),
         hero: None,
+        live: None,
     });
     let mut have = std::mem::take(&mut v.rows);
     for n in names {
@@ -806,6 +868,7 @@ fn next_page(
         line,
         window: String::new(),
         hero: None,
+        live: None,
     })
 }
 
@@ -828,6 +891,7 @@ fn weather_page(
         line: None,
         window: String::new(),
         hero: hero.cloned(),
+        live: None,
     })
 }
 
@@ -860,6 +924,7 @@ fn shopping_page(lists: &[ShopList], w: &Words) -> Option<WidgetView> {
         }),
         window: String::new(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1138,6 +1203,7 @@ fn trend_page(
         columns: false,
         window: w.window.to_string(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1170,6 +1236,7 @@ fn cities_page(
         columns: false,
         window: w.window.to_string(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1201,6 +1268,7 @@ fn notes_page(notes: &[String], w: &Words) -> Option<WidgetView> {
         }),
         window: w.window.to_string(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1240,6 +1308,7 @@ fn check_page(items: &[CheckRow], w: &Words) -> Option<WidgetView> {
         columns: false,
         window: w.window.to_string(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1276,6 +1345,7 @@ fn playing_page(p: &Playing, w: &Words) -> Option<WidgetView> {
         line: Some(line),
         window: String::new(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1328,6 +1398,7 @@ fn home_page(people: &[Person], w: &Words) -> Option<WidgetView> {
         columns: false,
         window: w.window.to_string(),
         hero: None,
+        live: None,
     })
 }
 
@@ -1455,6 +1526,8 @@ pub struct Band {
     turns: HashMap<Page, u32>,
     /// What the screen was last told (to say nothing twice).
     told: Option<Shown>,
+    /// The page the turn holds on while it is there (the radio while it plays).
+    pinned: Option<Page>,
 }
 
 impl Band {
@@ -1469,7 +1542,30 @@ impl Band {
             held: false,
             turns: HashMap::new(),
             told: None,
+            pinned: None,
         }
+    }
+
+    /// The turn holds on `page` while it is in the turn (None: it turns again). Pinned anew, it
+    /// comes on screen at once; a swipe still turns away from it, and after the hold the turn
+    /// comes back to it.
+    pub fn pin(&mut self, page: Option<Page>, now: Instant) -> Option<Shown> {
+        if self.pinned == page {
+            return None;
+        }
+        self.pinned = page;
+        let i = self.pinned_index()?;
+        if self.position() == Some(i) {
+            return None;
+        }
+        self.hold_until = None;
+        self.take(i, now);
+        self.tell().map(|s| self.log(s, Why::Data))
+    }
+
+    fn pinned_index(&self) -> Option<usize> {
+        let p = self.pinned?;
+        self.latest.iter().position(|v| v.page() == p)
     }
 
     /// The slots the page on screen is cut to.
@@ -1540,8 +1636,13 @@ impl Band {
         self.latest = pages;
         self.slots = slots;
         match (self.page(), self.position()) {
-            // Still there: the photograph stays, its place may have moved.
-            (Some(_), Some(_)) => {}
+            // Still there: the photograph stays, its place may have moved; a live page (what
+            // plays) shows its new data at once.
+            (Some(_), Some(i)) => {
+                if self.latest[i].kind.live() {
+                    self.current = Some(self.latest[i].clone());
+                }
+            }
             (Some(_), None) => {
                 // Gone: the page that came after it (the first if it was the last).
                 let next = before.unwrap_or(0).min(self.latest.len().saturating_sub(1));
@@ -1572,6 +1673,18 @@ impl Band {
         self.hold_until = None;
         if std::mem::take(&mut self.held) {
             self.since = now;
+        }
+        // Held on a page (the radio on air): back to it after a swipe's hold, no turn.
+        if let Some(i) = self.pinned_index() {
+            if self.position() != Some(i) {
+                self.take(i, now);
+                return self.tell().map(|s| self.log(s, Why::Tick));
+            }
+            if minute {
+                self.current = self.latest.get(i).cloned();
+                return self.tell().map(|s| self.log(s, Why::Data));
+            }
+            return None;
         }
         let n = self.latest.len();
         if let Some(every) = every
@@ -1666,6 +1779,7 @@ mod tests {
             check_line: "{n} open · {b} batteries",
             at_home: "home",
             away: "away",
+            radio: "Radio",
             decimal: '.',
             group: ',',
         }
@@ -1697,6 +1811,7 @@ mod tests {
             line: None,
             window: String::new(),
             hero: None,
+            live: None,
         }
     }
 
@@ -2455,5 +2570,124 @@ mod tests {
         );
         assert_eq!(cards[1].detail, "data from 08:00");
         assert!(curve_path_in(&cards[0].curve, 520.0, 96.0).starts_with("M 0.0 94.0 L"));
+    }
+
+    fn radio_source(on: bool, favourites: usize) -> crate::ui::radio_view::RadioSource {
+        let fav = |i: usize| WidgetRow {
+            left: format!("S{i}"),
+            text: format!("Station {i}"),
+            right: "Jazz".into(),
+            key: format!("key-{i}"),
+            trend: i8::from(on && i == 0),
+            ..Default::default()
+        };
+        crate::ui::radio_view::RadioSource {
+            live: on.then(|| WidgetRow {
+                left: "S0".into(),
+                text: "Station 0".into(),
+                right: "A track".into(),
+                note: "playing".into(),
+                key: "key-0".into(),
+                ..Default::default()
+            }),
+            aside: if on { "On air".into() } else { String::new() },
+            favourites: (0..favourites).map(fav).collect(),
+        }
+    }
+
+    #[test]
+    fn the_radio_page_has_its_shapes() {
+        let page = |r: &crate::ui::radio_view::RadioSource| {
+            let s = Sources {
+                radio: Some(r),
+                ..Default::default()
+            };
+            pages(&s, &[Kind::Radio], &words(), NOW, &local)
+        };
+        // Nothing to play: no page.
+        assert!(page(&radio_source(false, 0)).is_empty());
+        // Silent: the favourites in windows of four, a tap on a row plays it.
+        let off = page(&radio_source(false, 6)).remove(0);
+        assert!(off.live.is_none() && off.kind.tappable());
+        let full = fit(&off, 3, 0).unwrap();
+        assert_eq!(full.rows.len(), 4);
+        assert_eq!(full.aside, "1-4 of 6");
+        assert_eq!(full.rows[2].key, "key-2");
+        assert_eq!(fit(&off, 3, 1).unwrap().aside, "5-6 of 6");
+        let line = fit(&off, 1, 0).unwrap();
+        assert_eq!(line.rows.len(), 1);
+        assert_eq!(line.rows[0].key, "key-0");
+        // On air: the station with its controls, four chips, no window; one line = the station.
+        let on = page(&radio_source(true, 6)).remove(0);
+        let full = fit(&on, 3, 0).unwrap();
+        assert_eq!(full.live.as_ref().unwrap().note, "playing");
+        assert_eq!(full.rows.len(), 4);
+        assert_eq!(full.rows[0].trend, 1);
+        assert_eq!(full.aside, "On air");
+        let line = fit(&on, 1, 0).unwrap();
+        assert_eq!(line.rows[0].text, "Station 0");
+        assert_eq!(line.rows[0].note, "playing");
+        // A station on that is not a favourite, with none: still a page.
+        let alone = page(&radio_source(true, 0));
+        assert_eq!(alone.len(), 1);
+        assert!(alone[0].rows.is_empty());
+    }
+
+    #[test]
+    fn the_turn_holds_on_the_radio_while_it_plays() {
+        let t0 = Instant::now();
+        let s = |n: u64| t0 + Duration::from_secs(n);
+        let radio_view = |on: bool| {
+            let r = radio_source(on, 3);
+            let s = Sources {
+                radio: Some(&r),
+                ..Default::default()
+            };
+            pages(&s, &[Kind::Radio], &words(), NOW, &local).remove(0)
+        };
+        let mut b = Band::new(t0);
+        b.offer(
+            vec![
+                view(Kind::Next, 2),
+                radio_view(false),
+                view(Kind::Weather, 2),
+            ],
+            3,
+            t0,
+        );
+        assert_eq!(b.kind(), Some(Kind::Next));
+        // A station starts: the radio at once.
+        let shown = b.pin(Some(Kind::Radio.into()), s(1)).unwrap();
+        assert_eq!(shown.view.unwrap().kind, Kind::Radio);
+        assert!(b.pin(Some(Kind::Radio.into()), s(1)).is_none());
+        // It does not turn while it plays.
+        for n in 2..200 {
+            assert!(b.tick(s(n), false, EVERY, false).is_none(), "{n}");
+        }
+        // What plays changes: shown at once (a live page), not at its next turn.
+        let shown = b
+            .offer(
+                vec![
+                    view(Kind::Next, 2),
+                    radio_view(true),
+                    view(Kind::Weather, 2),
+                ],
+                3,
+                s(200),
+            )
+            .unwrap();
+        assert_eq!(shown.view.unwrap().live.unwrap().note, "playing");
+        // A swipe turns away; after the hold the turn comes back to the radio.
+        let away = b.swipe(1, s(201)).unwrap();
+        assert_eq!(away.view.unwrap().kind, Kind::Weather);
+        assert!(b.tick(s(230), false, EVERY, false).is_none());
+        let back = b.tick(s(201) + HOLD, false, EVERY, false).unwrap();
+        assert_eq!(back.view.unwrap().kind, Kind::Radio);
+        // Stopped: it turns again.
+        assert!(b.pin(None, s(400)).is_none());
+        let next = b
+            .tick(s(400) + Duration::from_secs(20), false, EVERY, false)
+            .unwrap();
+        assert_eq!(next.view.unwrap().kind, Kind::Weather);
     }
 }
