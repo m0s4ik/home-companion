@@ -185,6 +185,8 @@ fn config(a: &Args) -> Result<AudioConfig, String> {
         period_ms: a.period_ms,
         keep_open: a.keep_open,
         idle_close: Duration::from_secs(1),
+        aec: false,
+        noise_suppression: false,
         agc: a.agc,
         realtime: a.rt,
         volume: a.volume,

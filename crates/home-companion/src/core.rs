@@ -140,6 +140,11 @@ pub enum CoreEvent {
         on: bool,
         initial: bool,
     },
+    BargeIn {
+        pre_roll: Vec<CaptureFrame>,
+        rms_db: f32,
+        speech_ms: u32,
+    },
     /// SIGTERM/SIGINT, `--exit-after`, the window closed.
     Quit,
 }
@@ -292,6 +297,8 @@ pub struct MicControl {
     stop: AtomicBool,
     /// A wake word sensitivity to apply before the next frame (0: none; 1 + the stepper's -1..=1).
     sensitivity: AtomicU8,
+    /// Barge-in VAD listens while the character speaks (with AEC enabled).
+    barge_in: AtomicBool,
 }
 
 impl MicControl {
@@ -335,6 +342,14 @@ impl MicControl {
             0 => None,
             v => Some(WakeSensitivity::from_step(v as i32 - 2)),
         }
+    }
+
+    pub fn set_barge_in_listening(&self, on: bool) {
+        self.barge_in.store(on, Ordering::Release);
+    }
+
+    pub fn barge_in_listening(&self) -> bool {
+        self.barge_in.load(Ordering::Acquire)
     }
 }
 
@@ -392,6 +407,8 @@ pub struct CoreConfig {
     /// Conversation mode (Settings, off by default): how long the microphone stays open after
     /// a spoken answer that is not a question (zero: never).
     pub follow_up_window: Duration,
+    /// Allow VAD barge-in during playback (requires WebRTC AEC).
+    pub barge_in: bool,
 }
 
 impl CoreConfig {
@@ -420,6 +437,7 @@ impl Default for CoreConfig {
             sounds_dir: None,
             usage_prices: Default::default(),
             follow_up_window: Duration::from_secs(6),
+            barge_in: false,
         }
     }
 }
@@ -1016,6 +1034,11 @@ impl Core {
             CoreEvent::Music(e) => self.on_music(e),
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
+            CoreEvent::BargeIn {
+                pre_roll,
+                rms_db,
+                speech_ms,
+            } => self.on_barge_in(pre_roll, rms_db, speech_ms),
             CoreEvent::Quit => self.quit = true,
         }
     }
@@ -1050,6 +1073,7 @@ impl Core {
         }
         let stop = self.stop_wanted(p);
         self.d.mic.set_stop_listening(stop);
+        self.d.mic.set_barge_in_listening(self.barge_in_wanted(p));
         if let Some(m) = &self.d.music {
             // Music goes down under the character's voice, a ringing timer and the user's.
             m.duck(p.in_conversation() || p == Phase::Ringing);
@@ -1537,9 +1561,20 @@ impl Core {
             || self.confirming_now().is_some()
     }
 
+    fn barge_in_wanted(&self, p: Phase) -> bool {
+        self.cfg.barge_in
+            && p == Phase::Speaking
+            && self.asking_voice.is_none()
+            && !self.mic_muted
+            && !self.mic_switch_off
+    }
+
     /// The stop word detector follows [`Self::stop_wanted`] now.
     fn refresh_stop_listening(&self) {
         self.d.mic.set_stop_listening(self.stop_wanted(self.phase));
+        self.d
+            .mic
+            .set_barge_in_listening(self.barge_in_wanted(self.phase));
     }
 
     /// The question whose spoken yes is in its confirming second, if it still is.
@@ -4104,6 +4139,53 @@ impl Core {
         }
     }
 
+    /// User spoke over the character's voice: abort playback and immediately listen.
+    fn on_barge_in(&mut self, pre_roll: Vec<CaptureFrame>, rms_db: f32, speech_ms: u32) {
+        if self.phase == Phase::Listening {
+            self.d.mic.set(MicMode::Stream);
+            for f in pre_roll {
+                self.on_mic(f);
+            }
+            return;
+        }
+        if self.phase != Phase::Speaking {
+            self.mic_idle();
+            self.d.mic.request_reset();
+            return;
+        }
+        log::info!(
+            event = "barge_in",
+            rms_db = rms_db as f64,
+            speech_ms = speech_ms;
+            "barge-in detected ({rms_db:.1} dBFS for {speech_ms} ms)"
+        );
+        if self.local_until.take().is_some() {
+            if let Some(s) = self.replay.take() {
+                s.abort();
+            }
+            self.voice_wait = None;
+            self.close("barge_in");
+        } else {
+            if let Some(c) = &mut self.conv {
+                if let Some(s) = c.stream.take() {
+                    s.abort();
+                }
+            }
+            self.send_played();
+            self.close("barge_in");
+        }
+        self.follow_window = false;
+        self.start_conversation(Trigger::FollowUp);
+        if self.phase == Phase::Listening {
+            for f in pre_roll {
+                self.on_mic(f);
+            }
+        } else {
+            self.mic_idle();
+            self.d.mic.request_reset();
+        }
+    }
+
     /// The current conversation's answer will not be heard: its turn ends now with nothing
     /// said (or, before the transcript, when Home Assistant's words come).
     fn silence_turn(&mut self) {
@@ -4754,6 +4836,16 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mic_control_barge_in_flag_toggles() {
+        let m = MicControl::default();
+        assert!(!m.barge_in_listening());
+        m.set_barge_in_listening(true);
+        assert!(m.barge_in_listening());
+        m.set_barge_in_listening(false);
+        assert!(!m.barge_in_listening());
+    }
 
     #[test]
     fn a_run_may_last_a_window_and_a_whole_turn() {
