@@ -288,6 +288,7 @@ pub(crate) struct PlayThreadCfg {
     pub realtime_prio: bool,
     /// false only for the file backend in non-real-time mode.
     pub realtime_pacing: bool,
+    pub apm: Option<Arc<crate::apm::Apm>>,
 }
 
 /// The single owner of the speaker. Never returns early except on stop or a device error.
@@ -332,6 +333,7 @@ fn playback_loop(
     let ch = be.channels();
     let rate = mixer.rate();
     let mut buf = vec![0i16; be.period_frames() * ch];
+    let mut mono = Vec::new();
     let mut open = be.is_open();
     stats.pcm_open.store(open, Ordering::Relaxed);
     let mut written: u64 = 0;
@@ -392,6 +394,21 @@ fn playback_loop(
         let r = mixer.render(&mut buf, ch);
         if r.starved {
             stats.stream_starved.fetch_add(1, Ordering::Relaxed);
+        }
+        if let Some(apm) = cfg.apm.as_ref() {
+            let mono_ref: &[i16] = if ch == 1 {
+                &buf
+            } else {
+                mono.clear();
+                mono.extend(
+                    buf.chunks_exact(ch)
+                        .map(|f| (f.iter().map(|&s| s as i32).sum::<i32>() / ch as i32) as i16),
+                );
+                &mono
+            };
+            if let Err(e) = apm.render_mono_i16(mono_ref, rate) {
+                log::warn!("apm render: {e}");
+            }
         }
         be.write(&buf)?;
         written += (buf.len() / ch) as u64;

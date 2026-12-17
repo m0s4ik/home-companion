@@ -528,13 +528,14 @@ fn go<S: Screen>(
         }
     }
     let wake_stats = Arc::new(Mutex::new(None));
-    let wake = match wake_thread::spawn(
+    let wake = match wake_thread::spawn_with_barge_in(
         frames,
         Some(detector),
         stop_detectors,
         mic.clone(),
         core_tx.clone(),
         wake_stats.clone(),
+        cfg.barge_in_config(),
     ) {
         Ok(h) => h,
         Err(e) => {
@@ -609,6 +610,7 @@ fn go<S: Screen>(
         sounds_dir: Some(std::path::Path::new(&cfg.character.dir).join("sounds")),
         usage_prices: cfg.usage,
         follow_up_window: cfg.conversation.follow_up_window(),
+        barge_in: cfg.audio.barge_in && cfg.audio.aec,
         ..Default::default()
     };
     // Local reflexes: the helper starts now (its model loads in a few seconds) and the core holds

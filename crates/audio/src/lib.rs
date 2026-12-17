@@ -149,6 +149,10 @@ pub struct AudioConfig {
     /// true: write silence when idle (decided in M0); false: close after `idle_close`.
     pub keep_open: bool,
     pub idle_close: Duration,
+    /// WebRTC AEC3 echo cancellation (features `webrtc` / `webrtc-system`); `Error::Feature` without them.
+    pub aec: bool,
+    /// WebRTC noise suppression (features `webrtc` / `webrtc-system`); `Error::Feature` without them.
+    pub noise_suppression: bool,
     /// WebRTC AGC2 (features `webrtc` / `webrtc-system`); `Error::Feature` without them.
     pub agc: bool,
     /// Try SCHED_FIFO 10 on the playback thread; a refusal is logged, not fatal.
@@ -173,6 +177,8 @@ impl Default for AudioConfig {
             period_ms: 20,
             keep_open: true,
             idle_close: Duration::from_secs(30),
+            aec: false,
+            noise_suppression: false,
             agc: false,
             realtime: true,
             volume: 0.8,
@@ -272,8 +278,15 @@ impl Audio {
                 cfg.capture_channels
             )));
         }
-        let agc = if cfg.agc {
-            Some(apm::Agc::new(CAPTURE_RATE)?)
+        let apm = if cfg.aec || cfg.noise_suppression || cfg.agc {
+            Some(apm::Apm::new(
+                CAPTURE_RATE,
+                apm::ApmConfig {
+                    aec: cfg.aec,
+                    noise_suppression: cfg.noise_suppression,
+                    agc: cfg.agc,
+                },
+            )?)
         } else {
             None
         };
@@ -294,6 +307,7 @@ impl Audio {
                 idle_close: cfg.idle_close,
                 realtime_prio: cfg.realtime,
                 realtime_pacing: opened.realtime,
+                apm: apm.clone(),
             };
             let (m, s, st, ev) = (mixer.clone(), stats.clone(), stop.clone(), events.clone());
             let be = opened.playback;
@@ -309,7 +323,7 @@ impl Audio {
             let (done_tx, done_rx) = sync_channel(1);
             let ccfg = capture::CapThreadCfg {
                 pick: cfg.capture_channel,
-                agc,
+                apm,
             };
             let (c, s, st, ev, rec) = (
                 capture.clone(),
@@ -328,11 +342,13 @@ impl Audio {
             threads.push((h, done_rx));
         }
         log::info!(
-            "audio: started ({}), output {} Hz, capture {} ch -> {:?}, agc {}, keep_open {}",
+            "audio: started ({}), output {} Hz, capture {} ch -> {:?}, aec {}, ns {}, agc {}, keep_open {}",
             opened.description,
             output_rate,
             cfg.capture_channels,
             cfg.capture_channel,
+            cfg.aec,
+            cfg.noise_suppression,
             cfg.agc,
             cfg.keep_open
         );

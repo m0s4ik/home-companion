@@ -185,6 +185,20 @@ pub struct AudioCfg {
     pub playback_file: String,
     /// backend = file only: pace like a card (false = as fast as there is something to play).
     pub file_realtime: bool,
+    /// WebRTC AEC3 acoustic echo cancellation (`webrtc` / `webrtc-system` feature).
+    pub aec: bool,
+    /// WebRTC noise suppression (`webrtc` / `webrtc-system` feature).
+    pub noise_suppression: bool,
+    /// Interrupt playback by speaking over the character's voice (requires `aec = true`).
+    pub barge_in: bool,
+    /// Sustained speech duration (ms) required to trigger a barge-in.
+    pub barge_in_ms: u32,
+    /// Grace period (ms) at start of speaking for AEC3 convergence.
+    pub barge_in_grace_ms: u32,
+    /// Minimum dB above the adaptive noise floor to count as speech.
+    pub barge_in_margin_db: f32,
+    /// Absolute minimum RMS (dBFS) to count as speech.
+    pub barge_in_min_db: f32,
     pub record: RecordCfg,
 }
 
@@ -373,6 +387,13 @@ impl Default for AudioCfg {
             capture_file: String::new(),
             playback_file: String::new(),
             file_realtime: true,
+            aec: false,
+            noise_suppression: false,
+            barge_in: false,
+            barge_in_ms: 160,
+            barge_in_grace_ms: 350,
+            barge_in_margin_db: 10.0,
+            barge_in_min_db: -58.0,
             record: RecordCfg::default(),
         }
     }
@@ -765,6 +786,27 @@ impl Config {
                 self.audio.capture_channels
             ));
         }
+        if !(40..=5000).contains(&a.barge_in_ms) {
+            return Err(format!("audio.barge_in_ms = {}: 40 to 5000", a.barge_in_ms));
+        }
+        if a.barge_in_grace_ms > 5000 {
+            return Err(format!(
+                "audio.barge_in_grace_ms = {}: 0 to 5000",
+                a.barge_in_grace_ms
+            ));
+        }
+        if !a.barge_in_margin_db.is_finite() || a.barge_in_margin_db < 0.0 {
+            return Err(format!(
+                "audio.barge_in_margin_db = {}: finite and >= 0.0",
+                a.barge_in_margin_db
+            ));
+        }
+        if !a.barge_in_min_db.is_finite() {
+            return Err(format!(
+                "audio.barge_in_min_db = {}: must be finite",
+                a.barge_in_min_db
+            ));
+        }
         if self.ui.fps == 0 || self.ui.fps > 60 {
             return Err(format!("ui.fps = {}: 1 to 60", self.ui.fps));
         }
@@ -940,6 +982,8 @@ impl Config {
             period_ms: a.period_ms,
             keep_open: a.keep_open,
             idle_close: Duration::from_secs(30),
+            aec: a.aec,
+            noise_suppression: a.noise_suppression,
             agc: a.agc,
             realtime: a.realtime,
             volume: a.volume,
@@ -949,6 +993,17 @@ impl Config {
                 pre_roll_ms: a.record.pre_roll_ms,
                 wake_context_ms: a.record.wake_context_ms,
             }),
+        }
+    }
+
+    /// Barge-in configuration for the wake word thread.
+    pub fn barge_in_config(&self) -> crate::wake_thread::BargeInConfig {
+        crate::wake_thread::BargeInConfig {
+            enabled: self.audio.barge_in && self.audio.aec,
+            min_speech_ms: self.audio.barge_in_ms,
+            grace_ms: self.audio.barge_in_grace_ms,
+            margin_db: self.audio.barge_in_margin_db,
+            min_db: self.audio.barge_in_min_db,
         }
     }
 

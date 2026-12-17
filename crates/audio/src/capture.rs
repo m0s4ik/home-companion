@@ -4,7 +4,6 @@
 //! The capture thread: channel pick, re-chunking to 20 ms, optional AGC, level, recorder tap,
 //! fan-out to the subscribers.
 
-use crate::apm::Agc;
 use crate::backend::Capture;
 use crate::stats::{StatsShared, thread_cpu_seconds};
 use crate::wav::pick_frame;
@@ -130,7 +129,7 @@ impl Injector {
 
 pub(crate) struct CapThreadCfg {
     pub pick: ChannelPick,
-    pub agc: Option<Agc>,
+    pub apm: Option<Arc<crate::apm::Apm>>,
 }
 
 pub(crate) fn capture_thread(
@@ -220,8 +219,8 @@ fn capture_loop(
             if let Some(i) = inject.as_mut() {
                 i.replace(&mut samples);
             }
-            if let Some(agc) = cfg.agc.as_mut() {
-                agc.process(&mut samples)?;
+            if let Some(apm) = cfg.apm.as_ref() {
+                apm.capture_16k(&mut samples)?;
             }
             let level = Level::of(&samples);
             if let Some(r) = recorder {
@@ -247,6 +246,13 @@ fn capture_loop(
                 events(AudioEvent::CaptureDropped {
                     total: dropped_total,
                 });
+            }
+            if index % 100 == 0
+                && let Some(apm) = cfg.apm.as_ref()
+                && let Some((delay_ms, erl, erle)) = apm.aec_stats()
+                && erle.is_some()
+            {
+                log::debug!("aec: delay={delay_ms:?} ms erl={erl:?} dB erle={erle:?} dB");
             }
             if index % 25 == 0 {
                 stats.capture_cpu_s.set(thread_cpu_seconds());
