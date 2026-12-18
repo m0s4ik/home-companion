@@ -76,7 +76,8 @@ file = "animations/loading.png"
 size = [288, 604]
 frames = [0, 64]
 fps = 16
-pause = 5
+# Once every 24 s while the screen is awake (4 s of clip, 20 s still): every 9 s he never stood still.
+pause = 20
 rect = [292.4, 40.2, 742.7, 985.1]
 
 [animations.wake]
