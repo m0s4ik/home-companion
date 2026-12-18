@@ -80,6 +80,40 @@ fps = 16
 pause = 20
 rect = [292.4, 40.2, 742.7, 985.1]
 
+# More idle gestures, in turn with `idle` (same pause): the pocket watch (out of the waistcoat pocket
+# and back, no chain), the moustache, a speck of dust on the sleeve, the waistcoat. Poses drawn with
+# gpt-image-2.5-flare from poses/idle.png, clips by Wan 2.2, the brightness evened out between start
+# and end; tools/make-animation.py --threshold 4 --fill 2. Only gestures and smiles: the mouth never
+# moves (he would seem to talk), and nothing is held still or repeated (a stuck film, a tic). The
+# watch and the waistcoat are one movement, the way there slowed down on the pose and mirrored back.
+[animations.idle_2]
+file = "animations/idle_watch.png"
+size = [263, 604]
+frames = [0, 64]
+fps = 16
+rect = [267.4, 41.7, 678.6, 986.7]
+
+[animations.idle_3]
+file = "animations/idle_moustache.png"
+size = [251, 605]
+frames = [0, 64]
+fps = 16
+rect = [286.1, 40.2, 678.6, 986.7]
+
+[animations.idle_4]
+file = "animations/idle_sleeve.png"
+size = [288, 605]
+frames = [0, 80]
+fps = 16
+rect = [289.3, 38.6, 739.6, 985.1]
+
+[animations.idle_5]
+file = "animations/idle_waistcoat.png"
+size = [290, 615]
+frames = [0, 58]
+fps = 16
+rect = [286.1, 22.9, 739.6, 985.1]
+
 [animations.wake]
 file = "animations/loading.png"
 size = [288, 604]
