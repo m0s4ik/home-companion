@@ -4179,8 +4179,9 @@ impl<S: Screen> Ui<S> {
     fn frame_rect(&self, a: &Animation) -> (f32, f32, f32, f32) {
         let state = match a.name.as_str() {
             // The night clips are aligned on idle too (they start or end there).
-            "loading" | "wake" | "idle" | "fall_asleep" | "sleeping" | "wake_from_sleep"
-            | "settings_in" | "settings_hold" | "settings_out" => State::Idle,
+            "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5"
+            | "fall_asleep" | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold"
+            | "settings_out" => State::Idle,
             // The earmuffs and the laptop start from idle (same crop as the muted pose).
             "muted_in" | "muted_out" | "ha_in" | "ha_hold" | "ha_type_in" | "ha_type"
             | "ha_type_out" | "ha_out" | "link_in" | "link_hold" | "link_out" | "satisfied_in"

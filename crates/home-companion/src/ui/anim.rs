@@ -9,7 +9,8 @@
 //!   in a loop;
 //! - **home, awake** (touch, keys, movement, end of a conversation): `wake` once, then still on its
 //!   last frame for `pause` seconds (the idle animation's), then `idle` once, still, `idle`… until
-//!   the awake time ends; a clip under way is finished, a pause is cut short; then the still pose;
+//!   the awake time ends (a character with `idle_2`…`idle_5` too: one after the other in turn,
+//!   going on from where the last awake time stopped); a clip under way is finished, a pause is cut short; then the still pose;
 //! - **listening / thinking / speaking / error** (and the ringing timer, like `error`): the state's
 //!   animation in a loop from its first frame;
 //! - **night, the home at rest**: the home clip under way is finished, then `fall_asleep` once,
@@ -376,7 +377,13 @@ pub struct Sequencer {
     fade_in: Option<(&'static str, Instant)>,
     /// The round of a lingering act's hold that must play whole (`Act::linger`).
     protect: Option<(&'static str, Instant)>,
+    /// The idle gesture played last ([`IDLES`]): the next one is another, in turn.
+    last_idle: Option<&'static str>,
 }
+
+/// The idle gestures, played in turn on the home while the screen is awake: `idle` and the
+/// ones a character may add. They share `idle`'s pause.
+const IDLES: [&str; 5] = ["idle", "idle_2", "idle_3", "idle_4", "idle_5"];
 
 impl Sequencer {
     pub fn new(now: Instant) -> Sequencer {
@@ -390,7 +397,22 @@ impl Sequencer {
             once: None,
             fade_in: None,
             protect: None,
+            last_idle: None,
         }
+    }
+
+    /// The idle gesture to play now: the one after the last played among those the character
+    /// has (the same again with one only; None without any).
+    fn next_idle(&mut self) -> Option<&'static str> {
+        let from = self
+            .last_idle
+            .and_then(|l| IDLES.iter().position(|n| *n == l))
+            .map_or(0, |i| i + 1);
+        let next = (0..IDLES.len())
+            .map(|k| IDLES[(from + k) % IDLES.len()])
+            .find(|n| self.has(n))?;
+        self.last_idle = Some(next);
+        Some(next)
     }
 
     /// A house command went through: `done` (a bow) once, as [`Sequencer::once`].
@@ -752,7 +774,8 @@ impl Sequencer {
             Mode::Loading => self.has("loading"),
             Mode::Loop(name) => self.has(name),
             Mode::Home => {
-                (awake && (self.has("idle") || self.has("wake"))) || self.home != Home::Still
+                (awake && (self.has("wake") || IDLES.iter().any(|n| self.has(n))))
+                    || self.home != Home::Still
             }
             Mode::Night => !matches!(self.night, Night::Still { .. }),
             Mode::Settings
@@ -892,7 +915,14 @@ impl Sequencer {
         loop {
             match self.home {
                 Home::Still => {
-                    let (true, Some(first)) = (awake, first) else {
+                    if !awake {
+                        return Show::Pose;
+                    }
+                    let first = if self.has("wake") {
+                        "wake"
+                    } else if let Some(idle) = self.next_idle() {
+                        idle
+                    } else {
                         return Show::Pose;
                     };
                     self.home = Home::Clip {
@@ -956,11 +986,7 @@ impl Sequencer {
                         };
                     }
                     self.home = Home::Clip {
-                        clip: if self.has("idle") {
-                            "idle"
-                        } else {
-                            first.unwrap_or(clip)
-                        },
+                        clip: self.next_idle().or(first).unwrap_or(clip),
                         start: until,
                     };
                 }
@@ -1217,6 +1243,31 @@ mod tests {
         let mut s = seq(t0);
         assert_eq!(s.show(t0, false), Show::Pose);
         assert!(!s.moving(false));
+    }
+
+    #[test]
+    fn idle_gestures_take_turns() {
+        let t0 = Instant::now();
+        let mut s = seq(t0);
+        let t = Timing {
+            frames: 4,
+            fps: 16.0,
+            pause: 9.0, // not used: the pause is idle's
+        };
+        s.add("idle_2", t);
+        s.add("idle_4", t);
+        // wake (0.5 s), idle's pause (1 s), then a gesture (0.25 s) every 1.25 s.
+        assert_eq!(s.show(t0, true), frame("wake", 0));
+        assert_eq!(s.show(t0 + ms(1500), true), frame("idle", 0));
+        assert_eq!(s.show(t0 + ms(2000), true), frame("idle", 3)); // pause
+        assert_eq!(s.show(t0 + ms(2750), true), frame("idle_2", 0));
+        assert_eq!(s.show(t0 + ms(3500), true), frame("idle_2", 3)); // pause
+        assert_eq!(s.show(t0 + ms(4000), true), frame("idle_4", 0)); // no idle_3: skipped
+        assert_eq!(s.show(t0 + ms(5250), true), frame("idle", 0));
+        // One that went (its sheet freed) is left out.
+        s.remove("idle_2");
+        assert_eq!(s.show(t0 + ms(6500), true), frame("idle_4", 0));
+        assert!(s.moving(true));
     }
 
     #[test]
