@@ -38,7 +38,9 @@ retries by itself; timers and alarms go on working.
 
 Alfred takes a pose for the moment (linking, working, satisfied, a nod). On the settings pages he takes out his
 toolbox, on More he looks at the tiles, with the microphone off he wears earmuffs, and on the Home Assistant page he
-types on a laptop while it checks: each comes and goes without a cut.
+types on a laptop while it checks: each comes and goes without a cut. While he waits on the home he does not stand
+like a statue: every twenty seconds or so he looks at his pocket watch, smooths his moustache, brushes a sleeve or
+straightens his waistcoat, in turn.
 
 <p align="center">
 <img src="docs/images/night.png" width="400" alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00"> <!-- state: night -->
@@ -575,9 +577,9 @@ v0.5** (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), 
 system image is where the Wi-Fi and your ssh key are set. Then, on the device:
 
 ```sh
-curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.4.0/home-companion-0.4.0-arm64.tar.gz
-tar xzf home-companion-0.4.0-arm64.tar.gz
-cd home-companion-0.4.0-arm64 && ./install.sh
+curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.5.0/home-companion-0.5.0-arm64.tar.gz
+tar xzf home-companion-0.5.0-arm64.tar.gz
+cd home-companion-0.5.0-arm64 && ./install.sh
 ```
 
 The installer asks nothing: it checks the system (it never lets apt replace the image's Mesa), installs the
@@ -601,7 +603,8 @@ Italian, English, Dutch and German, complete: the screen (`locales/`), the refle
 Italian for now: in Dutch and German the radio by voice goes through Home Assistant's agent). With any other
 language set in Home Assistant, the device still works (Home Assistant answers in its language) without the local reflexes. The German
 and Dutch texts of 0.4's new parts (the widgets, the browser panel, the poses, the board) are machine translations for now:
-corrections welcome.
+corrections welcome. The texts of 0.5's new parts (the radio, the background sounds) are in English and Italian: in
+German and Dutch they show in English.
 
 Adding a language: a `locales/<lang>.toml`, a `characters/alfred/grammar/<lang>.toml`, the number words in
 `crates/reflex/src/slots.rs`, and the [Vosk model](https://alphacephei.com/vosk/models) in the installer's
@@ -617,7 +620,7 @@ Cross-compiled from an amd64 Debian 13 with the arm64 multiarch libraries:
 ```sh
 cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu
 cargo run -p home-companion -- --simulator          # the screen in a window on a laptop
-tools/release/build-bundle.sh 0.4.0                 # the release bundle
+tools/release/build-bundle.sh 0.5.0                 # the release bundle
 ```
 
 Contributing, with or without a coding assistant: [AGENTS.md](AGENTS.md).
