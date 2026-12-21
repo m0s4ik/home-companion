@@ -261,22 +261,49 @@ impl Settings {
         self.save_logged("widgets", t.into());
     }
 
-    /// Settings → Screen → Widgets: the order of every page in the turn (`[widgets] order`):
+    /// The pages listed under `key` of `[widgets]` (unknown keys left out; None: no such key).
+    fn widget_keys(t: &toml::Table, key: &str) -> Option<Vec<crate::ui::widgets::Page>> {
+        use crate::ui::widgets::Page;
+        Some(
+            t.get(key)?
+                .as_array()?
+                .iter()
+                .filter_map(|v| v.as_str().and_then(Page::from_key))
+                .collect(),
+        )
+    }
+
+    /// The kinds this file has seen (`seen`): their default never applies again. Without it,
+    /// the first version's file: its three, or every kind if it turned every page off (the user
+    /// turned the widget off: a new page must not turn it back on).
+    fn widgets_seen(t: &toml::Table) -> Vec<crate::ui::widgets::Kind> {
+        use crate::ui::widgets::Kind;
+        Self::widget_keys(t, "seen")
+            .map(|s| s.iter().map(|p| p.kind).collect())
+            .unwrap_or_else(|| match Self::widget_keys(t, "on") {
+                Some(on) if on.is_empty() => Kind::ALL.to_vec(),
+                _ => Kind::FIRST.to_vec(),
+            })
+    }
+
+    /// A page this file has not seen that turns on by itself (its kind's default, once).
+    fn widget_new_on(p: crate::ui::widgets::Page, seen: &[crate::ui::widgets::Kind]) -> bool {
+        p.n == 1 && !seen.contains(&p.kind) && p.kind.default_on()
+    }
+
+    /// More → Widgets: the order of every page in the turn (`[widgets] order`):
     /// the pages listed, unknown and repeated keys left out, then the first page of every
     /// other kind in the default order. Without it: the pages that are on in their order, then
-    /// the rest. The second page of a kind ("quotes-2") is there only when listed.
+    /// the rest. A page new to the file that turns on by itself ([`Self::widgets`]) takes its
+    /// place right after the last page that is on (the first place if none is), so it is
+    /// seen among them and not at the end of the list. The second page of a kind
+    /// ("quotes-2") is there only when listed.
     pub fn widget_order(&self) -> Vec<crate::ui::widgets::Page> {
         use crate::ui::widgets::Page;
         let t = self.widgets_table();
         let listed = |key: &str| -> Vec<Page> {
             let mut out: Vec<Page> = Vec::new();
-            for p in t
-                .get(key)
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().and_then(Page::from_key))
-            {
+            for p in Self::widget_keys(&t, key).into_iter().flatten() {
                 if !out.contains(&p) {
                     out.push(p);
                 }
@@ -287,8 +314,25 @@ impl Settings {
         if order.is_empty() {
             order = listed("on");
         }
+        if order.is_empty() {
+            return Page::all();
+        }
+        let seen = Self::widgets_seen(&t);
+        // What is on as the file says (without `on`, every page on by default).
+        let on = Self::widget_keys(&t, "on");
+        let is_on = |p: &Page| match &on {
+            Some(on) => on.contains(p),
+            None => p.kind.default_on(),
+        };
+        let mut after = order.iter().rposition(is_on).map_or(0, |i| i + 1);
         for p in Page::all() {
-            if !order.contains(&p) {
+            if order.contains(&p) {
+                continue;
+            }
+            if Self::widget_new_on(p, &seen) {
+                order.insert(after, p);
+                after += 1;
+            } else {
                 order.push(p);
             }
         }
@@ -302,41 +346,22 @@ impl Settings {
         });
     }
 
-    /// Settings → Screen → Widgets: the pages of the home's widget that are on, in the turn's
+    /// More → Widgets: the pages of the home's widget that are on, in the turn's
     /// order, and its interval in seconds (0 = by hand only). `[widgets] on = ["next", ...]`,
     /// `every = 20`; without the section every page is on but who is home, every 20 s. A page
     /// this file has not seen yet (`seen`; without it: the first version's three) takes its
     /// default once. An interval that is not one of the choices is the default.
     pub fn widgets(&self) -> (Vec<crate::ui::widgets::Page>, u32) {
-        use crate::ui::widgets::{DEFAULT_EVERY, EVERY_CHOICES, Kind, Page};
+        use crate::ui::widgets::{DEFAULT_EVERY, EVERY_CHOICES, Page};
         let default_every = DEFAULT_EVERY.as_secs() as u32;
         let t = self.widgets_table();
         let order = self.widget_order();
-        let keys = |key: &str| -> Option<Vec<Page>> {
-            Some(
-                t.get(key)?
-                    .as_array()?
-                    .iter()
-                    .filter_map(|v| v.as_str().and_then(Page::from_key))
-                    .collect(),
-            )
-        };
-        // Without `seen`: the first version's file. One with every page off stays so (the user
-        // turned the widget off: a new page must not turn it back on).
-        let seen: Vec<Kind> = keys("seen")
-            .map(|s| s.iter().map(|p| p.kind).collect())
-            .unwrap_or_else(|| match keys("on") {
-                Some(on) if on.is_empty() => Kind::ALL.to_vec(),
-                _ => Kind::FIRST.to_vec(),
-            });
-        let on: Vec<Page> = match keys("on") {
+        let seen = Self::widgets_seen(&t);
+        let on: Vec<Page> = match Self::widget_keys(&t, "on") {
             Some(listed) => order
                 .iter()
                 .copied()
-                .filter(|p| {
-                    listed.contains(p)
-                        || (p.n == 1 && !seen.contains(&p.kind) && p.kind.default_on())
-                })
+                .filter(|p| listed.contains(p) || Self::widget_new_on(*p, &seen))
                 .collect(),
             None => order
                 .iter()
@@ -618,10 +643,11 @@ impl Settings {
         use crate::ui::widgets::Kind;
         let keys: Vec<toml::Value> = on.iter().map(|k| k.key().into()).collect();
         let seen: Vec<toml::Value> = Kind::ALL.iter().map(|k| k.key().into()).collect();
-        // The places of the pages turned off are kept: the whole order is written once.
+        // The whole order is written with `seen`: the places of the pages turned off are kept,
+        // and a new page's place (widget_order) sticks once its default no longer applies.
         let order: Vec<toml::Value> = self.widget_order().iter().map(|k| k.key().into()).collect();
         self.save_widgets_keys(|t| {
-            t.entry("order").or_insert(order.into());
+            t.insert("order".into(), order.into());
             t.insert("on".into(), keys.into());
             t.insert("every".into(), (every as i64).into());
             t.insert("seen".into(), seen.into());
@@ -698,6 +724,159 @@ impl Settings {
 
     pub fn save_airplay_on(&self, on: bool) {
         self.save_logged("airplay", on.into());
+    }
+
+    /// The radio's favourites (`[[radio.stations]]`): malformed or repeated ones left out, at
+    /// most [`crate::radio::MAX_FAVOURITES`].
+    pub fn radio_favourites(&self) -> Vec<crate::radio::Station> {
+        let mut out: Vec<crate::radio::Station> = Vec::new();
+        let t = self.radio_table();
+        for v in t
+            .get("stations")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(s) = v
+                .clone()
+                .try_into::<crate::radio::Station>()
+                .ok()
+                .and_then(crate::radio::Station::cleaned)
+                && !out.iter().any(|o| o.key() == s.key())
+            {
+                out.push(s);
+            }
+        }
+        out.truncate(crate::radio::MAX_FAVOURITES);
+        out
+    }
+
+    /// Writes the favourites; false when the file could not be written.
+    pub fn save_radio_favourites(&self, list: &[crate::radio::Station]) -> bool {
+        let v: Vec<toml::Value> = list
+            .iter()
+            .take(crate::radio::MAX_FAVOURITES)
+            .filter_map(|s| toml::Value::try_from(s).ok())
+            .collect();
+        self.save_radio_key("stations", v.into())
+    }
+
+    /// The station played last (`[radio.last]`), for a play with nothing chosen.
+    pub fn radio_last(&self) -> Option<crate::radio::Station> {
+        self.radio_table()
+            .get("last")?
+            .clone()
+            .try_into::<crate::radio::Station>()
+            .ok()?
+            .cleaned()
+    }
+
+    pub fn save_radio_last(&self, s: &crate::radio::Station) {
+        if self.radio_last().as_ref() == Some(s) {
+            return;
+        }
+        if let Ok(v) = toml::Value::try_from(s) {
+            let _ = self.save_radio_key("last", v);
+        }
+    }
+
+    fn radio_table(&self) -> toml::Table {
+        self.table()
+            .and_then(|t| t.get("radio")?.as_table().cloned())
+            .unwrap_or_default()
+    }
+
+    /// One key of `[radio]`, the others (unknown ones too) kept, in one locked
+    /// read-modify-write.
+    fn save_radio_key(&self, key: &str, value: toml::Value) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("radio")
+                .and_then(|r| r.as_table().cloned())
+                .unwrap_or_default();
+            t.insert(key.into(), value);
+            table.insert("radio".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
+    }
+
+    /// The background sounds' order (`[sounds] order`), as saved: unknown keys are the
+    /// catalogue's business.
+    pub fn sounds_order(&self) -> Vec<String> {
+        self.sounds_table()
+            .get("order")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect()
+    }
+
+    /// The background sounds' levels (`[sounds.levels]`, 0-100; others left out).
+    pub fn sounds_levels(&self) -> std::collections::HashMap<String, u8> {
+        self.sounds_table()
+            .get("levels")
+            .and_then(|v| v.as_table())
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| {
+                let l = v.as_integer()?;
+                (0..=100).contains(&l).then(|| (k.clone(), l as u8))
+            })
+            .collect()
+    }
+
+    /// Writes the order and the levels in one locked read-modify-write: the other keys of
+    /// `[sounds]` and of `[sounds.levels]` are kept, and keys of the old order this body does
+    /// not know stay at its end (a newer version's sounds survive an older one). False when the
+    /// file could not be written.
+    pub fn save_sounds(
+        &self,
+        order: &[&str],
+        levels: &std::collections::HashMap<&'static str, u8>,
+    ) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("sounds")
+                .and_then(|r| r.as_table().cloned())
+                .unwrap_or_default();
+            let mut o: Vec<toml::Value> = order.iter().map(|k| (*k).into()).collect();
+            for old in t
+                .get("order")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if old.as_str().is_some_and(|k| !order.contains(&k)) && !o.contains(old) {
+                    o.push(old.clone());
+                }
+            }
+            t.insert("order".into(), o.into());
+            let mut l = t
+                .get("levels")
+                .and_then(|v| v.as_table().cloned())
+                .unwrap_or_default();
+            let mut keys: Vec<_> = levels.iter().collect();
+            keys.sort();
+            for (k, v) in keys {
+                l.insert((*k).into(), (*v as i64).into());
+            }
+            t.insert("levels".into(), l.into());
+            table.insert("sounds".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
+    }
+
+    fn sounds_table(&self) -> toml::Table {
+        self.table()
+            .and_then(|t| t.get("sounds")?.as_table().cloned())
+            .unwrap_or_default()
     }
 
     /// The `todo.*` lists shown on the screen (Home Assistant page → Lists and calendars);
@@ -846,30 +1025,41 @@ impl Settings {
     }
 
     fn save(&self, key: &str, value: toml::Value) -> std::io::Result<()> {
+        self.update(|t| {
+            t.insert(key.into(), value);
+        })
+    }
+
+    /// Read, change, write: under one lock for the whole process (the core, the screen and
+    /// the radio's threads all write here: without it one change could be lost), through a
+    /// temporary file of its own, renamed over (never half a file).
+    fn update(&self, change: impl FnOnce(&mut toml::Table)) -> std::io::Result<()> {
+        static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        static TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
         let mut table: toml::Table = std::fs::read_to_string(&self.path)
             .ok()
             .and_then(|t| toml::from_str(&t).ok())
             .unwrap_or_default();
-        table.insert(key.into(), value);
+        change(&mut table);
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("toml.new");
-        std::fs::write(&tmp, toml::to_string(&table).unwrap_or_default())?;
+        let n = TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .path
+            .with_extension(format!("toml.new.{}.{n}", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, toml::to_string(&table).unwrap_or_default()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
         std::fs::rename(&tmp, &self.path)
     }
 
     pub fn save_language(&self, lang: &str) {
-        let mut table: toml::Table = std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|t| toml::from_str(&t).ok())
-            .unwrap_or_default();
-        table.insert("language".into(), lang.into());
-        let result = self
-            .path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&self.path, toml::to_string(&table).unwrap_or_default()));
+        let result = self.update(|t| {
+            t.insert("language".into(), lang.into());
+        });
         match result {
             Ok(()) => {
                 log::info!(event = "language", language = lang; "language {lang} saved in {}", self.path.display())
@@ -948,6 +1138,111 @@ mod tests {
         assert_eq!(WakeSensitivity::from_step(-5), Less);
         assert_eq!(WakeSensitivity::from_step(7), More);
         assert_eq!(WakeSensitivity::from_key("loud"), None);
+    }
+
+    /// The screen, the core and the radio write at once: every change stays (m8 of the
+    /// review).
+    #[test]
+    fn concurrent_writers_keep_every_change() {
+        let dir = std::env::temp_dir().join(format!("hc-settings-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        let st = |n: u32| crate::radio::Station {
+            name: format!("Example {n}"),
+            url: format!("https://radio.example/{n}"),
+            ..Default::default()
+        };
+        std::thread::scope(|sc| {
+            let a = &s;
+            sc.spawn(move || {
+                for n in 0..60 {
+                    a.save_radio_favourites(&[st(n)]);
+                }
+            });
+            sc.spawn(move || {
+                for n in 0..60 {
+                    a.save_radio_last(&st(100 + n));
+                }
+            });
+            sc.spawn(move || {
+                for n in 0..60u32 {
+                    a.save_logged("volume", (n as i64).into());
+                }
+            });
+        });
+        assert_eq!(s.radio_favourites(), [st(59)]);
+        assert_eq!(s.radio_last(), Some(st(159)));
+        assert_eq!(s.table().unwrap()["volume"].as_integer(), Some(59));
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".new"))
+            .collect();
+        assert!(left.is_empty(), "no temporary file left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn radio_favourites_read_tolerantly() {
+        use crate::radio::Station;
+        let dir = std::env::temp_dir().join(format!("home-companion-radio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert!(s.radio_favourites().is_empty() && s.radio_last().is_none());
+        // An older or hand-edited file: unknown keys, a broken entry, a repeat, a bad address.
+        std::fs::write(
+            &s.path,
+            r#"volume = 40
+[radio]
+future = "kept"
+[[radio.stations]]
+uuid = "0a1b2c3d-0000-4000-8000-000000000001"
+name = "Example One"
+url = "https://radio.example/one"
+codec = "MP3"
+bitrate = 128
+tags = ["jazz"]
+country = "IT"
+colour = "blue"
+[[radio.stations]]
+name = "No address"
+[[radio.stations]]
+name = "Bad"
+url = "file:///etc/passwd"
+[[radio.stations]]
+uuid = "0A1B2C3D-0000-4000-8000-000000000001"
+name = "Repeat"
+url = "https://radio.example/again"
+[[radio.stations]]
+name = "By hand"
+url = "http://radio.example:8000/live"
+bitrate = "fast"
+"#,
+        )
+        .unwrap();
+        let l = s.radio_favourites();
+        let names: Vec<&str> = l.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Example One"],
+            "a wrongly typed field drops its entry"
+        );
+        let mut l2 = l.clone();
+        l2.push(Station::from_url("http://radio.example:8000/live").unwrap());
+        s.save_radio_favourites(&l2);
+        assert_eq!(s.radio_favourites(), l2);
+        s.save_radio_last(&l2[1]);
+        assert_eq!(s.radio_last().as_ref(), Some(&l2[1]));
+        let text = std::fs::read_to_string(&s.path).unwrap();
+        assert!(text.contains("future = \"kept\""), "{text}");
+        assert!(text.contains("volume = 40"));
+        let many: Vec<Station> = (0..30)
+            .map(|n| Station::from_url(&format!("http://radio.example/{n}")).unwrap())
+            .collect();
+        s.save_radio_favourites(&many);
+        assert_eq!(s.radio_favourites().len(), crate::radio::MAX_FAVOURITES);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1070,6 +1365,8 @@ mod tests {
                 Kind::Sensors,
                 Kind::Check,
                 Kind::Playing,
+                Kind::Radio,
+                Kind::Sounds,
                 Kind::Custom
             ]
         );
@@ -1088,6 +1385,67 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A file saved before a page existed (0.4.0 and the radio): the new page, on by default,
+    /// comes right after the last page that is on, not at the end of More → Widgets; saved
+    /// once, its place sticks.
+    #[test]
+    fn a_new_page_takes_its_place_among_the_pages_on() {
+        use crate::ui::widgets::{Kind, Page};
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-newpage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let before = "[widgets]\nevery = 20\non = [\"weather\", \"quotes\"]\n\
+             order = [\"next\", \"weather\", \"quotes\", \"notes\", \"cities\", \"shopping\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n";
+        std::fs::write(&s.path, before).unwrap();
+        let radio: Page = Kind::Radio.into();
+        let sounds: Page = Kind::Sounds.into();
+        let order = s.widget_order();
+        assert_eq!(
+            order[..6],
+            [
+                Kind::Next.into(),
+                Kind::Weather.into(),
+                Kind::Quotes.into(),
+                radio,
+                sounds,
+                Kind::Notes.into()
+            ]
+        );
+        assert_eq!(order.len(), Kind::ALL.len());
+        assert_eq!(
+            s.widgets().0,
+            [Kind::Weather.into(), Kind::Quotes.into(), radio, sounds]
+        );
+        // Saved (a switch, the panel): order and seen written, the place sticks; turned off,
+        // it stays where it is.
+        let (on, every) = s.widgets();
+        s.save_widgets(&on, every);
+        assert_eq!(s.widget_order(), order);
+        s.save_widgets(&on[..2], every);
+        assert_eq!(s.widget_order(), order);
+        assert_eq!(s.widgets().0, on[..2]);
+        // Every page off, the radio and the sounds not seen: the pages on, first.
+        std::fs::write(
+            &s.path,
+            before.replace("on = [\"weather\", \"quotes\"]", "on = []"),
+        )
+        .unwrap();
+        assert_eq!(s.widget_order()[..2], [radio, sounds]);
+        assert_eq!(s.widgets().0, [radio, sounds]);
+        // The first version's file with every page off stays untouched.
+        std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
+        assert_eq!(s.widget_order(), Page::all());
+        assert!(s.widgets().0.is_empty());
+        // Without the section: Radio next to what plays.
+        let all = Page::all();
+        let at = |k: Kind| all.iter().position(|p| *p == k).unwrap();
+        assert_eq!(at(Kind::Radio), at(Kind::Playing) + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A file of before several pages of a kind: its one list is the first page's, nothing to
     /// do; a second page has its own list, its place, its name; removed, it leaves nothing.
     #[test]
@@ -1101,7 +1459,7 @@ mod tests {
             &s.path,
             "[widgets]\nevery = 20\non = [\"quotes\", \"weather\"]\n\
              order = [\"next\", \"quotes\", \"weather\"]\n\
-             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\"]\n\
              sensors = [\"sensor.a\"]\n\
              [[widgets.quotes]]\nid = \"bitcoin\"\nname = \"Bitcoin\"\nsource = \"coingecko\"\n",
         )
@@ -1361,6 +1719,38 @@ mod tests {
         );
         assert_eq!(cfg.character.language, "it");
         assert_eq!(cfg.home_assistant.url, "http://192.0.2.10:8123");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `[sounds]`: order and levels round-trip; what this body does not know (a key of
+    /// `[sounds]`, a level, a sound in the order) is kept; a level out of range is left out.
+    #[test]
+    fn sounds_round_trip_keeping_what_is_unknown() {
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-sounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert!(s.sounds_order().is_empty() && s.sounds_levels().is_empty());
+        std::fs::write(
+            &s.path,
+            "volume = 40\n[sounds]\nfuture = \"kept\"\norder = [\"city\", \"rain\"]\n[sounds.levels]\ncity = 30\nrain = 200\nwind = \"loud\"\n",
+        )
+        .unwrap();
+        assert_eq!(s.sounds_order(), ["city", "rain"]);
+        assert!(
+            !s.sounds_levels().contains_key("rain"),
+            "200 is not a level"
+        );
+        assert_eq!(s.sounds_levels()["city"], 30);
+        let levels = std::collections::HashMap::from([("rain", 70u8), ("wind", 20)]);
+        assert!(s.save_sounds(&["wind", "rain"], &levels));
+        assert_eq!(s.sounds_order(), ["wind", "rain", "city"]);
+        let l = s.sounds_levels();
+        assert_eq!((l["rain"], l["wind"], l["city"]), (70, 20, 30));
+        let t = s.table().unwrap();
+        assert_eq!(t["volume"].as_integer(), Some(40));
+        assert_eq!(t["sounds"]["future"].as_str(), Some("kept"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

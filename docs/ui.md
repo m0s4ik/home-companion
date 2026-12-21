@@ -79,7 +79,9 @@ these sizes (thin holes covered by anti-alias fringes); resvg rasterizes them cl
 draws a textured quad. Sizes: 48 the action band and tiles, 44 inside the gold disc, 40 the page header, 32 cards and
 weather, 28 rows and the HUD, 24 inside the timer ring. Glyphs: dock `view-dashboard` (HA), `microphone`,
 `dots-horizontal` (More); `home` only means "back to the character" (the button over Home Assistant);
-`timer-sand-full` for a heavy view, `plus` for "+1 minute", `timer-plus`/`alarm-plus` for new timers and alarms.
+`timer-sand-full` for a heavy view, `plus` for "+1 minute", `timer-plus`/`alarm-plus` for new timers and alarms,
+`radio` for the radio, `equalizer` for the station on air, `heart` (gold) and `heart-plus` (`text-3`) for a
+favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for More's Widgets tile, `stop` for the radio off.
 `Path` stays only for shapes that are data (the timer ring, the curves) and for the board's tiles, whose icons are
 the user's choice among the whole set (§7): drawn from their path data at their size.
 
@@ -88,7 +90,9 @@ the user's choice among the whole set (§7): drawn from their path data at their
 `Icon`, `BareButton`, `PrimaryButton` (96 px disc; `stop` draws the square; Stop takes the state colour),
 `PillButton` (64 px; gold only in dialogs), `RingButton`, `GlyphButton`, `Toggle`, `TimerRing` (empties clockwise from
 12 o'clock, one short path a second), cards (`Card`, `InfoCard`, `TimerCard`, `NowPlayingCard`), `PageHeader`,
-`Tile`, `SectionTitle`, `Group` + `Row` (chevron, check or switch), `Stepper`, `Chip`, `TimerLine` (24 px between
+`Tile`, `SectionTitle`, `Group` + `Row` (chevron, check, switch, or a switch whose row opens a page: `toggle-page`, the
+chevron left of the switch), `Stepper`, `Chip`, `StationTile` (a station's initials in gold on a rounded tile, the
+radio's icon when the fonts cannot draw them; nothing is fetched), `TimerLine` (24 px between
 pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their text) / `ChatSeparator`, `Step`,
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
@@ -123,8 +127,8 @@ its ring and the gold fill) and No stays a target that wins.
   the header, one item a row), **Notes** (the board, a note a row), **Sensors** (Home Assistant's numbers chosen from
   the browser: name, the last 24 hours' curve, value, change against 24 hours ago), **To check** (doors and windows
   open, then batteries under 20 % from the emptiest; only when there is something), **Now playing** (a chosen media
-  player, only while it plays; never Alfred's own AirPlay, which has its card) and **At home** (who is home, away or
-  in a zone; off by default: anyone in the room reads it). Markets, Other cities and Sensors can be in the turn
+  player, only while it plays; never Alfred's own AirPlay, which has its card), **At home** (who is home, away or
+  in a zone; off by default: anyone in the room reads it) and **Radio** (below). Markets, Other cities and Sensors can be in the turn
   **more than once** (up to 4 each: "Markets", "Markets 2", or a name given in the browser), each page with its own
   list and its own place; the feeds fetch every page's items once. It comes in **two sizes only**, the same for every
   page (`widgets::size`): **full** when the cards leave 3 slots free or more (4 on the compact home with no card:
@@ -143,7 +147,7 @@ its ring and the gold fill) and No stays a target that wins.
   next reminder and the shopping list are pages of the widget, not cards; everything that asks for attention or a
   gesture stays a card and wins its slot. A page with nothing to say is not in the turn (no "No events today"); one
   page: no dots, no turn. The invitation shows only with neither a card nor a widget.
-  **The turn**: every 20 s (Settings → Screen → Widgets: 20 s, 30 s, 1 min or by hand), driven by the body's
+  **The turn**: every 20 s (More → Widgets: 20 s, 30 s, 1 min or by hand), driven by the body's
   one-second tick, never by an animation of the screen; it stands still while the home is not what is on screen
   (another page, Home Assistant's view, a mirrored screen, a conversation, a ring, a reminder full screen, the
   night, the screen off, the control centre, a dialog) and the page stays a whole interval when the home is back.
@@ -152,9 +156,25 @@ its ring and the gold fill) and No stays a target that wins.
   its own page (Reminders, Weather, Shopping, the trends, the city, Notes); To check, Now playing and At home
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
-  Settings → Screen → Widgets: the interval, then a switch per page in the turn's order (scrolls), with a line in
-  `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the browser"). The
-  order, the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
+  **Radio** (`Kind::Radio`, `ui/radio_view.rs`; always in the turn when on: with no favourite and nothing on it
+  invites, the radio's tile, "Choose a station" and "From here or from the browser" in `text-3`, a chevron, full
+  or on one line, and a tap opens the Stations page, back to the home): the
+  turn **holds on it while it plays or connects** (`Band::pin`; a swipe still turns away, and after the minute's
+  hold it comes back), and what plays is drawn as it changes (the one page that is not a photograph). Its controls
+  take their taps in the widget (a drag across still turns it); a tap elsewhere opens the Radio page. **Full, on
+  air**: the header (radio icon, "Radio", at the right "On air" after a gold dot, or "Paused", "Connecting…", "Not
+  reachable" in `danger`), the station's tile 104 px, its name 34, the StreamTitle 24 `text-2` (or what goes on),
+  previous · the gold disc 72 · next, and the first four favourites as chips (52 px, the one on air gold; a tap
+  plays it). **Full, silent**: the favourites as rows of 52 (play glyph, name, genre on the right; a tap plays it),
+  windowed as the other lists ("1-4 of 6"). **One line**: the station's tile 56, its name and title, the disc 56
+  (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
+  line. While the radio is what plays and its page is on, it is the widget, not the music's card.
+  More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
+  with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
+  browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
+  chevron left of it) opens the Stations page; back goes to More. The
+  order (a page new to settings.toml and on by default, as the radio after 0.4.0, comes right after the last page
+  on, not at the end), the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
   here); saved as `[widgets]` in settings.toml (`order`, `on`, `seen`, `quotes`, `cities`, `currency`, `sensors`,
   `player`, `people`, `check_openings`, `check_batteries`; a second page's list under its key, `[[widgets.quotes-2]]`,
   `sensors-2 = [...]`, its name in `names`).
@@ -162,7 +182,9 @@ its ring and the gold fill) and No stays a target that wins.
   Shopping, Settings, with Access as the last group of Settings; a tab bar at the bottom on a phone, a rail on the
   left on a desk). Home draws the device's screen whole with the chosen widget in its slot, the rotation as a
   numbered strip under it and the chosen widget's editor beside it (on a desk one screen with no scrolling: the
-  device as large as the height left by the strip, the strip's tiles one line each, only the editor scrolls); Screen is the remote screen (off unless switched
+  device as large as the height left by the strip, the strip's tiles one line each, only the editor scrolls; the Radio's editor: what plays now with Stop, a search by name whose hits have Listen and
+  Add, the favourites with a handle, Listen or Stop and remove with Undo, an address by hand; Listen plays on the device,
+  never in the browser); Screen is the remote screen (off unless switched
   on on the device; each start asked on the device first, dialog `remote-ask` with Deny · Allow, 30 s then refused,
   unless Ask on the screen first is switched off there after the warning `remote-confirm-off`; one controller at a
   time, the device's sign with Stop; every page classified shown or hidden in `remote_ui.rs` `REMOTE_PAGES`, hidden
@@ -177,7 +199,7 @@ its ring and the gold fill) and No stays a target that wins.
   three keys), as wide as there is room and never past 1:1; the widgets in columns of at least 440 px. Alfred's
   portrait and poses (tools/make-art.py, ~110 KB of WebP and PNG) give the header, the pairing pages (the
   screen's access dialog drawn on the device) and a few empty states their face; the icon is his face.
-- **The widget's pages** (opened by a tap): **trends** (the markets or the sensors: a card each, read only: name,
+- **The widget's pages** (opened by a tap; the radio's is the Radio page above): **trends** (the markets or the sensors: a card each, read only: name,
   symbol or "data from…", value 40 Tnum, change, the day's curve 520 x 96, high and low; the sources' credit under
   them), **city** (the weather page with another city's data in its own time zone: "local time 15:02" in the
   condition's line; the cities as chips above; "Weather data by Open-Meteo.com (CC BY 4.0)" under the forecast),
@@ -197,10 +219,12 @@ its ring and the gold fill) and No stays a target that wins.
   stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`.
 - **More**: tiles in the order of use: Timers and alarms, Reminders (when the brain answers), Music (while something
-  plays), Shopping (when a list is configured), Memories (when the brain answers; "2 to confirm" when something
-  waits), Conversations, Home Assistant, and Settings last in the bottom right corner; each says what is going on
-  there. With more than four tiles they become compact (two columns, the icon left of the words), with more than six
-  dense. HA stays in the left slot, Talk in the middle.
+  plays; the radio's page while the radio is what plays), Shopping (when a list is configured), Memories (when the
+  brain answers; "2 to confirm" when something waits), Conversations, Home Assistant, **Widgets** ("5 on the home ·
+  Radio on air"), and Settings last in the bottom right corner; each says what is going on there. With more than four
+  tiles they become compact (two columns, the icon left of the words), with more than six dense (four rows on the
+  page). Past eight (Music with every other tile there) the tiles scroll in the desk column, with the bottom
+  `ScrollFade` as Widgets; Settings stays the last tile. HA stays in the left slot, Talk in the middle.
 - **Conversations**: sessions separated by "Today · 14:02 · Home Assistant", the user's lines in bubbles on the right,
   the answers on the left with a gold rule, newest at the bottom, scrolling. Band: **Start over** (the next exchange
   starts a new session), Talk, **Clear** (asks first). The history (`crates/home-companion/src/history.rs`): text only,
@@ -229,7 +253,31 @@ its ring and the gold fill) and No stays a target that wins.
   who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line;
   band: "Set up" or "Check and repair", and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
-  album; transport in the action band. Without a title from the sender: "Audio playing".
+  album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
+  page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
+  open **Radio**, and the Music page (still reachable) shows "Radio · <station>" with the radio's icon in its bar.
+- **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
+  ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
+  failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
+  up to six favourites in two columns of 84 px tiles (the one on air `accent-deep` with a gold line and the
+  `equalizer` glyph; a tap plays it); the Music page's bar at the bottom ("Radio · <station>", previous ·
+  play/pause · next), with a **stop** key (`stop`, 36) before previous while the radio is on: play/pause only
+  pauses, stop turns the radio off. In that bar the device volume (the control centre's `LevelBar`, 72 px, the same
+  volume as the Vol± keys) stands in for "Radio · <station>", which the page already shows above. A radio paused or failed for five minutes turns itself off; a stream that is a
+  file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
+  the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
+  station yet · Choose some in All stations".
+- **Stations** (`page == "stations"`, from the Radio page and from More → Widgets → Radio; no keyboard): chips
+  scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
+  rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
+  favourite, a tap adds or removes it). A tap on a row plays it. The country comes from the time zone's country in
+  tzdata's `zone.tab`, else the locale's region; the chip says "Your country" (no table of country names), and
+  without a country it is "Popular" (the most voted everywhere). Lists come from Radio Browser through the core
+  (`Command::Search`, at most 40), each with its request number: an answer to an older one is dropped; a list is
+  kept 10 minutes. States: looking (a line), empty, the favourites' chip empty ("No favourites yet…"), offline or
+  failed with **Try again**. 24 favourites at most: the heart then says so in a short line for 4 s.
+  Radio and Stations stay while the radio plays (as the Music page with music on); else, left alone, they go home
+  after a minute.
 - **Screen mirroring** (AirPlay from a phone or a tablet, `page == "mirror"`, `crates/home-companion/src/ui/mirror.rs`):
   opens by itself when a session starts (over any page; Home Assistant's view and the control centre close) and
   closes back to that page when it ends. The sender's video centred on the character's background, as large as it
@@ -358,7 +406,7 @@ browser panel. Named "Board" ("Plancia" in Italian).
   board.
 - **The custom widgets** (`widgets::Kind::Custom`): each of the board's widget canvases (`w1`…`w4`) is a page of
   the widget's turn of its own ("custom", "custom-2"…), with its place, its switch and its name (the canvas's) in
-  Settings → Widgets and the browser's Home; added and removed with its canvas in the browser's Board; one without
+  More → Widgets and the browser's Home; added and removed with its canvas in the browser's Board; one without
   tiles has nothing to show. **4 x 2 cells of
   193 x 130** drawn in the slot itself (no panel around them; 272 px, the dots in the last 16). With one free slot:
   row 0 only, in one 88 px line, each tile its icon (32), name (20 Medium) and value or state (18). Its tiles take
@@ -412,8 +460,9 @@ browser panel. Named "Board" ("Plancia" in Italian).
 ```
                  ┌───────────── More ─────────────┐
  Home ──tap───▶  │ Conversations  Timers  Settings │ ──tap──▶ page ──back / 60 s alone──▶ home
-  │  │           │ Home Assistant (Music, Memories…)│
-  │  └─card──▶ the page of that card                └──────────────────────────────┘
+  │  │           │ Home Assistant  Widgets (Music…) │   (Widgets ──Radio's row──▶ Stations)
+  │  ├─card──▶ the page of that card                └──────────────────────────────┘
+  │  └─the widget ──tap──▶ its page (the radio's: Radio ──All stations──▶ Stations)
   ├─pull from the top──▶ control centre
   ├─swipe in from the right edge──▶ the board ──back / swipe right──▶ home (never alone)
   ├─HA──▶ Home Assistant's view ──swipe in / home button / Vol+ Vol−──▶ Home

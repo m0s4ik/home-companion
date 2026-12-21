@@ -71,6 +71,23 @@ USED.update({"weather-sunset-up": [24], "weather-sunset-down": [24]})
 USED.update({"chart-line": [28], "earth": [28], "note-text": [28], "gauge": [28],
              "door-open": [28], "account-group": [28]})
 USED["music-note"] = [48, 32, 28]
+# the radio: the widget's header and the page's bar, the transport in the widget, the
+# favourites' playing mark, the stations' heart (filled: kept; with a plus: not yet); More's
+# Widgets tile and its row
+USED.update({"radio": [32, 28], "equalizer": [28], "heart": [36], "heart-plus": [36],
+             "widgets": [48, 28]})
+# the Radio page's bar: the radio off
+USED["stop"] = [36]
+USED["pause"] = [44, 36, 28, 24]
+USED["play"] = [44, 36, 28]
+# the background sounds: each sound's glyph (the widget's pads, the page's tiles), the widget's
+# header, the widget's sleep timer and its key that turns them all off
+for _k in ["weather-pouring", "fireplace", "weather-lightning", "weather-windy", "waves", "water",
+           "bird", "weather-night", "coffee", "train", "waveform", "sine-wave"]:
+    USED[_k] = sorted(set(USED.get(_k, [])) | {36}, reverse=True)
+USED["waveform"] = sorted(set(USED["waveform"]) | {28}, reverse=True)
+USED["stop"] = [36, 28]
+USED["timer"] = [48, 32, 28, 24]
 
 
 def main():

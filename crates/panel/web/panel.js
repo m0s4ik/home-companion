@@ -87,13 +87,33 @@ const IC = {
   sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4',
   cloud: 'M7 18h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 18z', rain: 'M7 15h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 15z M9 18l-1 2 M13 18l-1 2 M17 18l-1 2',
   snow: 'M7 15h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 15z M9 19h.1 M13 19h.1 M17 19h.1',
-  moon: 'M19 14A7 7 0 0110 5a7 7 0 109 9z', partly: 'M7 20h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 20z M12 4v1.5 M6 6.5l1 1 M18 6.5l-1 1',
+  moon: 'M19 14A7 7 0 0110 5a7 7 0 109 9z',
+  sounds: 'M3 12h2 M7 9v6 M11 5v14 M15 8v8 M19 10.5v3 M21 12h0', timer: 'M12 7a7 7 0 100 14 7 7 0 000-14z M12 10.5V14 M10 3h4',
+  radio: 'M4 9h16v11H4z M7 9l10-5 M8.5 12.5a2 2 0 100 4 2 2 0 000-4z M14 13h3 M14 16h3',
+  play: 'M12 3a9 9 0 100 18 9 9 0 000-18z M10 8.5v7l5.5-3.5z', stopc: 'M12 3a9 9 0 100 18 9 9 0 000-18z M9.5 9.5h5v5h-5z',
+  link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1 M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
+  skipprev: 'M7 6v12 M18 6l-8 6 8 6z', skipnext: 'M17 6v12 M6 6l8 6-8 6z', pause: 'M9.5 8v8 M14.5 8v8', grip: 'M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01', partly: 'M7 20h10a3.5 3.5 0 000-7 5 5 0 00-9.6-1A4 4 0 007 20z M12 4v1.5 M6 6.5l1 1 M18 6.5l-1 1',
 };
 // The device's dock, filled (Material Design Icons, as the screen draws them).
 const MDI = {
   dash: 'M13,3V9H21V3M13,21H21V11H13M3,21H11V15H3M3,13H11V3H3V13Z',
   mic: 'M12,2A3,3 0 0,1 15,5V11A3,3 0 0,1 12,14A3,3 0 0,1 9,11V5A3,3 0 0,1 12,2M19,11C19,14.53 16.39,17.44 13,17.93V21H11V17.93C7.61,17.44 5,14.53 5,11H7A5,5 0 0,0 12,16A5,5 0 0,0 17,11H19Z',
   more: 'M16,12A2,2 0 0,1 18,10A2,2 0 0,1 20,12A2,2 0 0,1 18,14A2,2 0 0,1 16,12M10,12A2,2 0 0,1 12,10A2,2 0 0,1 14,12A2,2 0 0,1 12,14A2,2 0 0,1 10,12M4,12A2,2 0 0,1 6,10A2,2 0 0,1 8,12A2,2 0 0,1 6,14A2,2 0 0,1 4,12Z',
+};
+// The background sounds' glyphs (Material Design Icons, filled, as the screen draws them).
+const SND = {
+  rain: 'M9,12C9.53,12.14 9.85,12.69 9.71,13.22L8.41,18.05C8.27,18.59 7.72,18.9 7.19,18.76C6.65,18.62 6.34,18.07 6.5,17.54L7.78,12.71C7.92,12.17 8.47,11.86 9,12M13,12C13.53,12.14 13.85,12.69 13.71,13.22L11.64,20.95C11.5,21.5 10.95,21.8 10.41,21.66C9.88,21.5 9.56,20.97 9.7,20.43L11.78,12.71C11.92,12.17 12.47,11.86 13,12M17,12C17.53,12.14 17.85,12.69 17.71,13.22L16.41,18.05C16.27,18.59 15.72,18.9 15.19,18.76C14.65,18.62 14.34,18.07 14.5,17.54L15.78,12.71C15.92,12.17 16.47,11.86 17,12M17,10V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11C3,12.11 3.6,13.08 4.5,13.6V13.59C5,13.87 5.14,14.5 4.87,14.96C4.59,15.43 4,15.6 3.5,15.32V15.33C2,14.47 1,12.85 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12C23,13.5 22.2,14.77 21,15.46V15.46C20.5,15.73 19.91,15.57 19.63,15.09C19.36,14.61 19.5,14 20,13.72V13.73C20.6,13.39 21,12.74 21,12A2,2 0 0,0 19,10H17Z',
+  fireplace: 'M22,22H2V20H22V22M22,6H2V3H22V6M20,7V19H17V11C17,11 14.5,10 12,10C9.5,10 7,11 7,11V19H4V7H20M14.5,14.67H14.47L14.81,15.22L14.87,15.34C15.29,16.35 15,17.5 14.21,18.24C13.5,18.9 12.5,19.07 11.58,18.95C10.71,18.84 9.9,18.29 9.45,17.53C9.3,17.3 9.19,17.03 9.13,16.77L9,16.11C8.96,15.15 9.34,14.14 10.06,13.54C9.73,14.26 9.81,15.16 10.3,15.79L10.36,15.87C10.44,15.94 10.55,15.97 10.64,15.92C10.73,15.89 10.8,15.8 10.8,15.7L10.76,15.56C10.23,14.17 10.68,12.55 11.79,11.63C12.1,11.38 12.5,11.15 12.87,11.05C12.46,11.87 12.61,12.93 13.25,13.57L14.14,14.3L14.5,14.67M13.11,17.44V17.44C13.37,17.2 13.53,16.8 13.5,16.44V16.25C13.38,15.65 12.85,15.46 12.5,15L12.26,14.55C12.13,14.85 12.12,15.13 12.17,15.46C12.23,15.8 12.37,16.09 12.29,16.44C12.2,16.83 11.9,17.22 11.37,17.35C11.67,17.64 12.15,17.87 12.64,17.71L13.11,17.44Z',
+  storm: 'M6,16A5,5 0 0,1 1,11A5,5 0 0,1 6,6C7,3.65 9.3,2 12,2C15.43,2 18.24,4.66 18.5,8.03L19,8A4,4 0 0,1 23,12A4,4 0 0,1 19,16H18A1,1 0 0,1 17,15A1,1 0 0,1 18,14H19A2,2 0 0,0 21,12A2,2 0 0,0 19,10H17V9A5,5 0 0,0 12,4C9.5,4 7.45,5.82 7.06,8.19C6.73,8.07 6.37,8 6,8A3,3 0 0,0 3,11A3,3 0 0,0 6,14H7A1,1 0 0,1 8,15A1,1 0 0,1 7,16H6M12,11H15L13,15H15L11.25,22L12,17H9.5L12,11Z',
+  wind: 'M4,10A1,1 0 0,1 3,9A1,1 0 0,1 4,8H12A2,2 0 0,0 14,6A2,2 0 0,0 12,4C11.45,4 10.95,4.22 10.59,4.59C10.2,5 9.56,5 9.17,4.59C8.78,4.2 8.78,3.56 9.17,3.17C9.9,2.45 10.9,2 12,2A4,4 0 0,1 16,6A4,4 0 0,1 12,10H4M19,12A1,1 0 0,0 20,11A1,1 0 0,0 19,10C18.72,10 18.47,10.11 18.29,10.29C17.9,10.68 17.27,10.68 16.88,10.29C16.5,9.9 16.5,9.27 16.88,8.88C17.42,8.34 18.17,8 19,8A3,3 0 0,1 22,11A3,3 0 0,1 19,14H5A1,1 0 0,1 4,13A1,1 0 0,1 5,12H19M18,18H4A1,1 0 0,1 3,17A1,1 0 0,1 4,16H18A3,3 0 0,1 21,19A3,3 0 0,1 18,22C17.17,22 16.42,21.66 15.88,21.12C15.5,20.73 15.5,20.1 15.88,19.71C16.27,19.32 16.9,19.32 17.29,19.71C17.47,19.89 17.72,20 18,20A1,1 0 0,0 19,19A1,1 0 0,0 18,18Z',
+  waves: 'M20,12H22V14H20C18.62,14 17.26,13.65 16,13C13.5,14.3 10.5,14.3 8,13C6.74,13.65 5.37,14 4,14H2V12H4C5.39,12 6.78,11.53 8,10.67C10.44,12.38 13.56,12.38 16,10.67C17.22,11.53 18.61,12 20,12M20,6H22V8H20C18.62,8 17.26,7.65 16,7C13.5,8.3 10.5,8.3 8,7C6.74,7.65 5.37,8 4,8H2V6H4C5.39,6 6.78,5.53 8,4.67C10.44,6.38 13.56,6.38 16,4.67C17.22,5.53 18.61,6 20,6M20,18H22V20H20C18.62,20 17.26,19.65 16,19C13.5,20.3 10.5,20.3 8,19C6.74,19.65 5.37,20 4,20H2V18H4C5.39,18 6.78,17.53 8,16.67C10.44,18.38 13.56,18.38 16,16.67C17.22,17.53 18.61,18 20,18Z',
+  stream: 'M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z',
+  birds: 'M23 11.5L19.95 10.37C19.69 9.22 19.04 8.56 19.04 8.56C17.4 6.92 14.75 6.92 13.11 8.56L11.63 10.04L5 3C4 7 5 11 7.45 14.22L2 19.5C2 19.5 10.89 21.5 16.07 17.45C18.83 15.29 19.45 14.03 19.84 12.7L23 11.5M17.71 11.72C17.32 12.11 16.68 12.11 16.29 11.72C15.9 11.33 15.9 10.7 16.29 10.31C16.68 9.92 17.32 9.92 17.71 10.31C18.1 10.7 18.1 11.33 17.71 11.72Z',
+  'summer-night': 'M17.75,4.09L15.22,6.03L16.13,9.09L13.5,7.28L10.87,9.09L11.78,6.03L9.25,4.09L12.44,4L13.5,1L14.56,4L17.75,4.09M21.25,11L19.61,12.25L20.2,14.23L18.5,13.06L16.8,14.23L17.39,12.25L15.75,11L17.81,10.95L18.5,9L19.19,10.95L21.25,11M18.97,15.95C19.8,15.87 20.69,17.05 20.16,17.8C19.84,18.25 19.5,18.67 19.08,19.07C15.17,23 8.84,23 4.94,19.07C1.03,15.17 1.03,8.83 4.94,4.93C5.34,4.53 5.76,4.17 6.21,3.85C6.96,3.32 8.14,4.21 8.06,5.04C7.79,7.9 8.75,10.87 10.95,13.06C13.14,15.26 16.1,16.22 18.97,15.95M17.33,17.97C14.5,17.81 11.7,16.64 9.53,14.5C7.36,12.31 6.2,9.5 6.04,6.68C3.23,9.82 3.34,14.64 6.35,17.66C9.37,20.67 14.19,20.78 17.33,17.97Z',
+  'coffee-shop': 'M2,21H20V19H2M20,8H18V5H20M20,3H4V13A4,4 0 0,0 8,17H14A4,4 0 0,0 18,13V10H20A2,2 0 0,0 22,8V5C22,3.89 21.1,3 20,3Z',
+  train: 'M12,2C8,2 4,2.5 4,6V15.5A3.5,3.5 0 0,0 7.5,19L6,20.5V21H8.23L10.23,19H14L16,21H18V20.5L16.5,19A3.5,3.5 0 0,0 20,15.5V6C20,2.5 16.42,2 12,2M7.5,17A1.5,1.5 0 0,1 6,15.5A1.5,1.5 0 0,1 7.5,14A1.5,1.5 0 0,1 9,15.5A1.5,1.5 0 0,1 7.5,17M11,10H6V6H11V10M13,10V6H18V10H13M16.5,17A1.5,1.5 0 0,1 15,15.5A1.5,1.5 0 0,1 16.5,14A1.5,1.5 0 0,1 18,15.5A1.5,1.5 0 0,1 16.5,17Z',
+  'pink-noise': 'M16.5,21C13.5,21 12.31,16.76 11.05,12.28C10.14,9.04 9,5 7.5,5C4.11,5 4,11.93 4,12H2C2,11.63 2.06,3 7.5,3C10.5,3 11.71,7.25 12.97,11.74C13.83,14.8 15,19 16.5,19C19.94,19 20.03,12.07 20.03,12H22.03C22.03,12.37 21.97,21 16.5,21Z',
+  'white-noise': 'M22 12L20 13L19 14L18 13L17 16L16 13L15 21L14 13L13 15L12 13L11 17L10 13L9 22L8 13L7 19L6 13L5 14L4 13L2 12L4 11L5 10L6 11L7 5L8 11L9 2L10 11L11 7L12 11L13 9L14 11L15 3L16 11L17 8L18 11L19 10L20 11L22 12Z',
 };
 // Home Assistant's conditions → an icon.
 const SKY = { 'sunny': 'sun', 'clear-night': 'moon', 'partlycloudy': 'partly', 'cloudy': 'cloud', 'fog': 'cloud', 'windy': 'cloud',
@@ -426,6 +446,8 @@ function row(label, helpText, ctl, cls) {
 
 function drawCard(kind, model, win, emptyText, label, p) {
   if (kind === 'custom') { const g = customCard(p); if (g) return g; }
+  if (kind === 'radio') return radioCard(model, win, emptyText, label);
+  if (kind === 'sounds') return soundsCard(model, emptyText, label);
   const c = el('div', 'wc');
   const hd = el('div', 'hd');
   const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
@@ -452,6 +474,83 @@ function drawCard(kind, model, win, emptyText, label, p) {
     }
     c.append(line);
   }
+  return wrapCard(c);
+}
+
+// The radio as the screen draws it: on, the station (its initials in a tile, its name, the
+// title or what goes on), the controls and the first favourites as chips, the one on air gold;
+// off, the favourites as rows. Only a drawing: the device's own controls are on the device.
+function radioCard(model, win, emptyText, label) {
+  const c = el('div', 'wc radio');
+  const hd = el('div', 'hd');
+  const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
+  hd.append(ico('radio'), el('span', 't', model ? model.title : label || ''));
+  if (w && w.aside) {
+    const a = el('span', 'a');
+    if (model.live) a.append(el('i', 'onair' + (model.live.note === 'playing' ? '' : ' idle')));
+    a.append(document.createTextNode(w.aside));
+    hd.append(a);
+  }
+  c.append(hd);
+  const tile = r => el('span', 'ini', r.left || '');
+  if (model && model.live) {
+    const l = model.live;
+    const on = el('div', 'live');
+    const words = el('div', 'grow');
+    words.append(el('b', null, l.text || ''), el('span', null, l.right || ''));
+    const ctl = el('div', 'tp');
+    const disc = el('span', 'disc');
+    disc.append(ico(l.note === 'playing' || l.note === 'connecting' ? 'pause' : 'play', ''));
+    ctl.append(ico('skipprev', ''), disc, ico('skipnext', ''));
+    on.append(tile(l), words, ctl);
+    c.append(on);
+    const chips = el('div', 'chips');
+    for (const r of (w ? w.rows : [])) chips.append(el('span', r.trend > 0 ? 'on' : null, r.text || ''));
+    c.append(chips);
+    return wrapCard(c);
+  }
+  if (!w || !w.rows.length) { c.append(el('div', 'empty', emptyText)); return wrapCard(c); }
+  for (const r of w.rows) {
+    const line = el('div', 'rw rd');
+    line.append(el('i', 'tri'), el('span', null, r.text), el('span', 'v dim', r.right || ''));
+    c.append(line);
+  }
+  return wrapCard(c);
+}
+
+// The background sounds as the screen draws them: the pads in a row (glyph and name, the ones on
+// gold), then, while something is on, the sleep timer's minutes and All off. Only a drawing.
+function soundsCard(model, emptyText, label) {
+  const c = el('div', 'wc snd');
+  const hd = el('div', 'hd');
+  const w = model && model.windows && model.windows.length ? model.windows[0] : null;
+  hd.append(ico('sounds'), el('span', 't', model ? model.title : label || ''));
+  if (w && w.aside) {
+    const a = el('span', 'a');
+    if (model.live) a.append(el('i', 'onair'));
+    a.append(document.createTextNode(w.aside));
+    hd.append(a);
+  }
+  c.append(hd);
+  if (!w || !w.rows.length) { c.append(el('div', 'empty', emptyText)); return wrapCard(c); }
+  const pads = el('div', 'pads');
+  for (const r of w.rows) {
+    const pad = el('div', r.trend > 0 ? 'on' : null);
+    const sq = el('span', 'sq');
+    sq.append(svg(SND[r.note] || SND['white-noise'], 'g'));
+    pad.append(sq, el('em', null, r.text || ''));
+    pads.append(pad);
+  }
+  c.append(pads);
+  const foot = el('div', 'foot');
+  if (model.live) {
+    const tm = el('span', 'tm');
+    if (model.live.right) tm.append(ico('timer', ''), document.createTextNode(model.live.right));
+    const off = el('span', 'off');
+    off.append(ico('stop', ''), document.createTextNode(t('sounds_all_off')));
+    foot.append(tm, off);
+  }
+  c.append(foot);
   return wrapCard(c);
 }
 
@@ -547,7 +646,7 @@ function deviceScreen(p, model, win) {
     const w = model && model.windows && model.windows.length ? model.windows[(win || 0) % model.windows.length] : null;
     const n = w ? w.rows.length : 0;
     const form = model && model.layout === 'weather' && model.hero ? 'wx' : model && model.layout === 'hours' && n ? 'hours'
-      : 'n' + Math.min(4, Math.max(1, n || 2));
+      : model && model.layout === 'radio' ? 'on' : model && model.layout === 'sounds' ? 'sd' : 'n' + Math.min(4, Math.max(1, n || 2));
     card.firstChild.classList.add(form);
     slot.append(card);
   }
@@ -1162,7 +1261,9 @@ async function undo() {
 // A tap adds it; the hits stay, the chosen one marked. The state outlives the page's drawing.
 const finds = {};
 
-function finder(what, labelKey, has, add) {
+// `opt.actions(h, li, search)`: the row's own buttons instead of a tap on the row (the radio:
+// listen, add).
+function finder(what, labelKey, has, add, opt) {
   const id = 'find-' + what;
   const f = el('div', 'find');
   const i = el('input');
@@ -1207,6 +1308,7 @@ function finder(what, labelKey, has, add) {
         }
         li.append(val);
       }
+      if (opt && opt.actions) { opt.actions(h, li, st.id); out.append(li); continue; }
       const a = el('span', 'add');
       if (has(h)) {
         a.classList.add('have');
@@ -1255,7 +1357,11 @@ function finder(what, labelKey, has, add) {
         st.rows = s.rows;
         st.show();
         if (s.rows || (what !== 'quote' && what !== 'city') || n > 70) { st.rows = true; st.show(); return; }
-      } else if (s.status !== 'waiting') break;
+      } else if (s.status !== 'waiting') {
+        // The reason, when the body gives one in words the panel has (the radio's directory).
+        if (s.why && T['panel_radio_why_' + s.why]) { st.hits = t('panel_radio_why_' + s.why); st.show(); return; }
+        break;
+      }
     }
     if (st.hits === null) { st.hits = t('panel_search_failed'); st.show(); }
   };
@@ -1377,6 +1483,8 @@ const EDIT = {
     listBlock('sensors', 'sensor', 'panel_shown_sensors', 'panel_add_sensor', 'panel_src_sensors')(c, p);
   },
   notes: c => notesBlock(c),
+  sounds: c => soundsBlock(c),
+  radio: c => { radioBlock(c); RD.last = radioSeen(radioState()); clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 3000); },
   check: c => {
     const ul = el('ul', 'group');
     for (const key of ['check_openings', 'check_batteries']) {
@@ -1428,6 +1536,299 @@ const EDIT = {
     c.append(label(t('panel_who')), ul, help('panel_people_hint'));
   },
 };
+
+// ---- The background sounds: their order (drag by the handle or arrow keys; the first six are
+// the home widget's) and the level each one starts at, saved on the device at once; the
+// recordings' credits. Turning them on and off stays on the device.
+
+function soundsState() { return (D.widgets && D.widgets.sounds) || { list: [], credits: [], pads: 6 }; }
+
+function tookSounds(r) {
+  if (!took(r)) { toast(errorText(r && r.error), true); render(true); return false; }
+  if (r.sounds && D.widgets) D.widgets.sounds = r.sounds;
+  return true;
+}
+
+function soundsBlock(c) {
+  const S = soundsState();
+  if (S.enabled === false) { c.append(el('p', 'lead', t('panel_sounds_off'))); return; }
+  const list = S.list || [];
+  const pads = S.pads || 6;
+  c.append(label(t('panel_sounds_mine')));
+  const ul = el('ul', 'group mine sounds');
+  if (!list.length) ul.append(el('li', 'row empty', t('panel_sounds_empty')));
+  list.forEach((s, i) => {
+    const li = el('li', 'row' + (i < pads ? ' pad' : ''));
+    li.dataset.id = s.key;
+    const g = ibtn('grip', t('panel_move', { w: s.name }), null, 'ibtn grip');
+    const nm = el('div', 'txt');
+    const b = el('b');
+    const gl = el('span', 'gl');
+    gl.append(svg(SND[s.key] || SND['white-noise'], 'g'));
+    b.append(gl, el('span', 'nm', s.name));
+    if (s.on) b.append(el('span', 'onnow', t('panel_sounds_on')));
+    const w = el('span', 'range');
+    const r = el('input');
+    r.type = 'range';
+    r.min = 0; r.max = 100; r.step = 5;
+    r.value = s.level;
+    r.id = 'snd-' + s.key;
+    r.setAttribute('aria-label', t('panel_sounds_level_x', { w: s.name }));
+    const out = el('output', null, String(s.level));
+    r.addEventListener('input', () => { out.textContent = r.value; });
+    r.addEventListener('change', async () => {
+      const a = await api('/api/sounds/level', { key: s.key, level: Number(r.value) });
+      if (tookSounds(a)) { toast(t('panel_saved')); render(true); }
+    });
+    w.append(r, out);
+    nm.append(b, w);
+    li.append(g, nm);
+    ul.append(li);
+    if (i === pads - 1 && list.length > pads) {
+      const d = el('li', 'divider');
+      d.append(el('span', null, t('panel_sounds_home')));
+      ul.append(d);
+    }
+  });
+  sortable(ul, async (ids, id, keys) => {
+    const a = await api('/api/sounds/order', { order: ids });
+    if (tookSounds(a)) render(true);
+    if (keys) refocus(id);
+  });
+  c.append(ul, help('panel_sounds_help'));
+  // The recordings' credits: the CC BY ones need their authors seen.
+  const credits = S.credits || [];
+  if (!credits.length) return;
+  c.append(label(t('panel_sounds_credits')));
+  const cl = el('ul', 'group credits');
+  for (const x of credits) {
+    const li = el('li', 'row');
+    const txt = el('div', 'txt');
+    txt.append(el('b', null, x.name));
+    const line = el('span');
+    const src = el('a', null, t('panel_sounds_by', { t: x.title, a: x.author }));
+    src.href = x.source;
+    src.target = '_blank';
+    src.rel = 'noopener noreferrer';
+    line.append(src, document.createTextNode(' · '));
+    if (x.edited) line.append(document.createTextNode(t('panel_sounds_edited', { a: x.edited }) + ' · '));
+    if (x.licence_url) {
+      const lic = el('a', null, x.licence);
+      lic.href = x.licence_url;
+      lic.target = '_blank';
+      lic.rel = 'noopener noreferrer license';
+      line.append(lic);
+    } else line.append(document.createTextNode(x.licence));
+    txt.append(line);
+    li.append(txt);
+    cl.append(li);
+  }
+  c.append(cl, help('panel_sounds_credits_help'));
+}
+
+// ---- The radio: what plays on the device (with Stop), a search by name (each hit with Listen
+// and Add), the favourites (drag by the handle or arrow keys; Listen or Stop; remove with Undo),
+// an address by hand. Listen plays on the device, never in this browser: the body has the
+// station; the page sends its ref (an address only when typed here).
+
+const RD = { hand: false, url: '', name: '', last: '', refused: null };
+
+function radioState() { return (D.widgets && D.widgets.radio) || { status: null, favourites: [], limits: {} }; }
+
+// Sounding: playing or about to (what Stop is for).
+function sounding(ref) {
+  const st = radioState().status;
+  return !!st && st.ref === ref && (st.state === 'playing' || st.state === 'connecting');
+}
+
+// What the poll compares: what plays and the favourites (a refused change puts them right).
+function radioSeen(r) { return JSON.stringify([r.status, (r.favourites || []).map(s => s.ref)]); }
+
+function tookRadio(r) {
+  if (!r || !r.ok) return false;
+  if (r.radio && D.widgets) D.widgets.radio = r.radio;
+  RD.last = radioSeen(radioState());
+  return true;
+}
+
+async function radioPlay(body, label) {
+  const r = await api('/api/radio/play', body);
+  if (!tookRadio(r)) { toast(errorText(r.error), true); render(true); return r; }
+  toast(t('panel_radio_starting', { w: short(label) }));
+  radioSoon();
+  render(true);
+  return r;
+}
+
+async function radioStop() {
+  const r = await api('/api/radio/stop', {});
+  if (!tookRadio(r)) { toast(errorText(r.error), true); return; }
+  toast(t('panel_radio_stopped'));
+  radioSoon();
+  render(true);
+}
+
+// Listen or Stop for a station, as it plays now.
+function listenButton(ref, label, body) {
+  if (sounding(ref)) {
+    const b = ibtn('stopc', t('panel_radio_stop_x', { w: label }), radioStop, 'ibtn on');
+    return b;
+  }
+  return ibtn('play', t('panel_radio_listen_x', { w: label }), ev => { ev.currentTarget.disabled = true; radioPlay(body, label); });
+}
+
+async function radioAdd(body, label) {
+  const a = await api('/api/radio/add', body);
+  if (!took(a)) return a;
+  tookRadio(a);
+  // The radio does the change a moment later: a refusal comes with the next status.
+  radioSoon();
+  toast(t('panel_added', { w: short(label) }), {
+    undo: async () => { const r = await api('/api/radio/remove', { ref: a.added }); if (took(r)) { tookRadio(r); render(true); } },
+  });
+  render(true);
+  return a;
+}
+
+function radioBlock(c) {
+  const R = radioState();
+  // Turned off in the body's configuration: nothing to edit here.
+  if (R.enabled === false) { c.append(el('p', 'lead', t('panel_radio_off'))); return; }
+  const mine = R.favourites || [];
+  const st = R.status;
+  // What plays on the device now.
+  if (st) {
+    const box = el('div', 'nowon');
+    const words = el('div', 'grow');
+    const top = el('span', 'k');
+    if (st.state === 'playing') top.append(el('i', 'onair'));
+    top.append(document.createTextNode(t('panel_radio_now') + ' · ' + st.aside));
+    words.append(top, el('b', null, st.name), el('span', null, st.line || ''));
+    box.append(words);
+    if (st.state !== 'paused' && st.state !== 'failed') box.append(button('btn quiet', t('panel_radio_stop'), radioStop, 'stopc'));
+    else box.append(listenButton(st.ref, st.name, { ref: st.ref }));
+    c.append(box);
+  }
+  c.append(label(t('panel_add_radio'), 'find-radio'));
+  c.append(finder('radio', 'panel_add_radio', () => false, () => null, {
+    actions: (h, li, search) => {
+      li.append(listenButton(h.ref, h.name, { search, ref: h.ref }));
+      if (mine.some(x => x.ref === h.ref)) {
+        const a = el('span', 'add have');
+        a.append(ico('ok'), el('span', 'sr', t('panel_already')));
+        a.title = t('panel_already');
+        li.append(a);
+      } else {
+        li.append(ibtn('plus', t('panel_radio_add_x', { w: h.name }), async ev => {
+          const b = ev.currentTarget;
+          b.disabled = true;
+          const r = await radioAdd({ search, ref: h.ref }, h.name);
+          if (r && !r.ok) { b.disabled = false; toast(errorText(r.error), true); }
+        }, 'ibtn add'));
+      }
+    },
+  }));
+  c.append(help('panel_radio_on_device'));
+  // Your stations, in the order of the widget.
+  const head = el('div', 'turnhead');
+  head.append(el('span', 'lab grow', t('panel_radio_mine')));
+  if (mine.length) head.append(el('span', 'fine num', mine.length + '/' + (R.limits.favourites || 24)));
+  c.append(head);
+  const ul = el('ul', 'group mine');
+  if (!mine.length) ul.append(el('li', 'row empty', t('panel_empty_radio')));
+  for (const s of mine) {
+    const li = el('li', 'row');
+    li.dataset.id = s.ref;
+    const g = ibtn('grip', t('panel_move', { w: s.name }), null, 'ibtn grip');
+    const nm = el('div', 'txt');
+    nm.append(el('b', null, s.name), el('span', null, s.detail || ''));
+    if (sounding(s.ref)) li.classList.add('playing');
+    li.append(g, nm, listenButton(s.ref, s.name, { ref: s.ref }), ibtn('close', t('panel_remove_x', { w: s.name }), async () => {
+      const a = await api('/api/radio/remove', { ref: s.ref });
+      if (!took(a)) { toast(errorText(a.error), true); return; }
+      tookRadio(a);
+      render(true);
+      toast(t('panel_removed', { w: short(s.name) }), a.undo ? { undo: async () => { await undo(); } } : {});
+    }));
+    ul.append(li);
+  }
+  sortable(ul, async (ids, id, keys) => {
+    const a = await api('/api/radio/move', { ref: id, to: ids.indexOf(id) });
+    if (took(a)) tookRadio(a); else toast(errorText(a.error), true);
+    render(true);
+    if (keys) refocus(id);
+  });
+  c.append(ul);
+  if (mine.length >= (R.limits.favourites || 24)) c.append(help('panel_list_full'));
+  // An address by hand: a link that opens two fields.
+  const hand = el('div', 'byhand');
+  const open = button('btn quiet inl', t('panel_radio_by_hand'), () => { RD.hand = !RD.hand; render(true); setTimeout(() => { const f = document.getElementById('rd-url'); if (f && RD.hand) f.focus(); }, 0); }, 'link');
+  open.setAttribute('aria-expanded', String(RD.hand));
+  open.id = 'rd-hand';
+  hand.append(open);
+  if (RD.hand) {
+    const form = el('form', 'handform');
+    const u = el('input');
+    u.type = 'url';
+    u.id = 'rd-url';
+    u.maxLength = R.limits.url || 512;
+    u.placeholder = 'https://';
+    u.autocomplete = 'off';
+    u.spellcheck = false;
+    u.value = RD.url;
+    u.addEventListener('input', () => { RD.url = u.value; });
+    const n = el('input');
+    n.type = 'text';
+    n.id = 'rd-name';
+    n.maxLength = R.limits.name || 80;
+    n.autocomplete = 'off';
+    n.value = RD.name;
+    n.addEventListener('input', () => { RD.name = n.value; });
+    const body = () => ({ url: u.value.trim(), name: n.value.trim() });
+    const listen = button('btn quiet', t('panel_radio_listen'), () => { if (u.value.trim()) radioPlay(body(), n.value.trim() || u.value.trim()); }, 'play');
+    listen.id = 'rd-listen';
+    const add = button('btn primary', t('panel_add'), null, 'plus');
+    add.type = 'submit';
+    add.id = 'rd-add';
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      if (!u.value.trim()) { u.focus(); return; }
+      add.disabled = true;
+      const r = await radioAdd(body(), n.value.trim() || u.value.trim());
+      add.disabled = false;
+      if (r && !r.ok) { toast(errorText(r.error), true); return; }
+      RD.url = ''; RD.name = ''; RD.hand = false;
+      render(true);
+    });
+    const bar = el('div', 'bar');
+    bar.append(listen, add);
+    form.append(label(t('panel_radio_address'), 'rd-url'), u, label(t('panel_radio_name'), 'rd-name'), n, bar);
+    hand.append(form);
+  }
+  c.append(hand);
+  c.append(help('panel_radio_src'));
+}
+
+// What plays, asked every 3 s while the radio's editor is open (and sooner after Listen or
+// Stop); a change draws the page again, the preview with it.
+let radioTimer = 0;
+function radioSoon() { clearTimeout(radioTimer); radioTimer = setTimeout(radioPoll, 1200); }
+async function radioPoll() {
+  clearTimeout(radioTimer);
+  // Only while the radio's editor is on the page.
+  if (!inside || route().p !== 'home' || !document.getElementById('find-radio')) return;
+  radioTimer = setTimeout(radioPoll, 3000);
+  if (document.hidden || busyHere()) return;
+  const r = await api('/api/radio');
+  if (!r.ok || !D.widgets) return;
+  // A change the radio refused after the answer had said yes: say it once.
+  if (r.radio.refused && r.radio.refused !== RD.refused) toast(errorText(r.radio.refused), true);
+  RD.refused = r.radio.refused || null;
+  const now = radioSeen(r.radio);
+  if (now === RD.last) return;
+  const w = await api('/api/widgets');
+  if (took(w) && route().p === 'home' && !busyHere()) render(true);
+}
 
 // The board: a note per line, the pencil puts it back in the box, the bin removes it (Undo
 // writes it again); 280 characters at most.

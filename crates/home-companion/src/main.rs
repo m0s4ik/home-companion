@@ -100,6 +100,14 @@ fn main() -> ExitCode {
         Command::AudioProbe => subcommands::audio_probe(&cfg),
         Command::MicLevels { seconds } => subcommands::mic_levels(&cfg, seconds),
         Command::WakeTest { ref files } => subcommands::wake_test(&cfg, files).map(|_| ()),
+        Command::Radio {
+            ref action,
+            ref arg,
+            seconds,
+        } => subcommands::radio(&cfg, action, arg, seconds),
+        Command::Sounds { ref play, seconds } => {
+            subcommands::sounds(&cfg, play.as_deref(), seconds)
+        }
         Command::Run => {
             let code = run(&a, cfg, first);
             if signals::restart_requested() {
@@ -230,6 +238,8 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
             .then(|| cfg.update.clone()),
         first_start: first,
         panel: a.state.is_none().then(|| cfg.panel.clone()),
+        radio: cfg.radio.enabled,
+        sounds: cfg.sounds.enabled,
         link: (a.state.is_none() && !cfg.home_assistant.url.is_empty()).then(|| {
             home_companion::ha::link::LinkSetup {
                 hass_url: cfg.home_assistant.url.clone(),
@@ -656,6 +666,54 @@ fn go<S: Screen>(
     } else {
         None
     };
+    // The internet radio: silent until asked (never on a demo screen).
+    let radio = (cfg.radio.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
+        let tx = core_tx.clone();
+        home_companion::radio::Radio::start(
+            &cfg.radio,
+            player.clone(),
+            Some(Settings::in_dir(&cfg.state_dir())),
+            move |e| {
+                let _ = tx.send(CoreEvent::Radio(e));
+            },
+        )
+    });
+    // The background sounds: silent until asked (never on a demo screen).
+    let sounds = (cfg.sounds.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
+        let tx = core_tx.clone();
+        home_companion::sounds::Sounds::start(
+            &cfg.sounds,
+            std::path::Path::new(&cfg.sounds.dir),
+            player.clone(),
+            Some(Settings::in_dir(&cfg.state_dir())),
+            move |e| {
+                let _ = tx.send(CoreEvent::Sounds(e));
+            },
+        )
+    });
+    // The brain's sounds tool: the body answers its `sounds` events (sounds/asks.rs); with the
+    // sounds off there is no subscription, and the brain does not offer the tool.
+    if let Some(s) = &sounds {
+        let tx = core_tx.clone();
+        home_companion::sounds::asks::start(
+            s.clone(),
+            move |c| {
+                let _ = tx.send(CoreEvent::Ui(UiEvent::Sounds(c)));
+            },
+            home_companion::brain_link::socket_path(),
+        );
+    }
+    // The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
+    if let Some(r) = &radio {
+        let tx = core_tx.clone();
+        home_companion::radio::asks::start(
+            r.clone(),
+            move |c| {
+                let _ = tx.send(CoreEvent::Ui(UiEvent::Radio(c)));
+            },
+            home_companion::brain_link::socket_path(),
+        );
+    }
     // The reflexes' answers in the pipeline's voice (Home Assistant's TTS, cached on disk).
     let voice = (a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty())
         .then(|| {
@@ -691,6 +749,8 @@ fn go<S: Screen>(
         stop_flag: Some(&signals::STOP),
         reflexes,
         music,
+        radio,
+        sounds,
         voice,
         // The turns and the answers to the brain's questions, in order (dropped while the brain
         // is away).

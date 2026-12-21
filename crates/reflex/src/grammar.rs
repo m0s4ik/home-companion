@@ -77,7 +77,30 @@ pub enum Command {
     DoNotDisturbOff,
     /// The screen off and do not disturb until the morning.
     GoodNight,
+    /// The internet radio on: the station current, else the last one played, else the first
+    /// favourite ("radio", "metti la radio"); nothing changes when it already plays.
+    RadioOn,
+    /// The next favourite station ("cambia stazione").
+    RadioNext,
+    /// The radio off ("spegni la radio"); AirPlay's music is left alone.
+    RadioOff,
+    /// One background sound on, by its key ("metti la pioggia": `rain`); the others stay.
+    SoundOn {
+        sound: String,
+    },
+    /// One background sound off ("togli la pioggia").
+    SoundOff {
+        sound: String,
+    },
+    /// Every background sound off ("spegni i suoni").
+    SoundsOff,
+    /// The background sounds' sleep timer, minutes from now (one of [`SLEEP_MINUTES`]).
+    SoundsTimer {
+        minutes: u32,
+    },
 }
+
+pub use crate::slots::SLEEP_MINUTES;
 
 /// One word of a Vosk result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -110,6 +133,27 @@ struct File {
     /// names (`{name:the}` → `the = "la pasta"`).
     #[serde(default)]
     timer_names: BTreeMap<String, BTreeMap<String, String>>,
+    /// Background sounds: the sound's key → its spoken forms by the key a template names
+    /// (`{sound:the}` → `the = ["la pioggia"]`); a form may be one phrase or a list (synonyms).
+    #[serde(default)]
+    sound_names: BTreeMap<String, BTreeMap<String, Forms>>,
+}
+
+/// One spoken form, or several that mean the same.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Forms {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Forms {
+    fn list(&self) -> Vec<String> {
+        match self {
+            Forms::One(s) => vec![s.clone()],
+            Forms::Many(v) => v.clone(),
+        }
+    }
 }
 
 /// What the slots of one expanded phrase are worth.
@@ -119,15 +163,63 @@ struct Bound {
     time: Option<(u8, u8)>,
     percent: Option<u8>,
     name: Option<String>,
+    sound: Option<String>,
+}
+
+/// Phrases with what their slots are worth.
+type Phrases = Vec<(String, Bound)>;
+
+/// The values of a `{<slot>:<key>}` of a table (timer names, sounds): every label with the form
+/// `key`, each of its phrases.
+fn table_values<'a>(
+    t: &str,
+    slot: &str,
+    what: &str,
+    table: impl Iterator<Item = (&'a String, Option<Vec<String>>)>,
+    bind: impl Fn(&str) -> Bound,
+) -> Result<Option<(String, Phrases)>, String> {
+    let open = format!("{{{slot}:");
+    let Some(i) = t.find(&open) else {
+        return Ok(None);
+    };
+    let key = &t[i + open.len()..];
+    let key = &key[..key
+        .find('}')
+        .ok_or_else(|| format!("{t:?}: unclosed {open}"))?];
+    let values: Vec<(String, Bound)> = table
+        .flat_map(|(label, forms)| {
+            forms
+                .into_iter()
+                .flatten()
+                .map(|f| (f, bind(label)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let whole = format!("{open}{key}}}");
+    if values.is_empty() {
+        return Err(format!("{t:?}: no {what} has the form {key:?}"));
+    }
+    Ok(Some((whole, values)))
+}
+
+/// The key a template's `{<slot>:<key>}` names ("" when there is none).
+fn table_key<'a>(t: &'a str, slot: &str) -> &'a str {
+    let open = format!("{{{slot}:");
+    t.find(&open)
+        .map(|i| &t[i + open.len()..])
+        .and_then(|k| k.find('}').map(|j| &k[..j]))
+        .unwrap_or("")
 }
 
 /// A template with every slot replaced by each of its spoken forms. Slots: `{duration}`,
-/// `{whole_duration}`, `{time}`, `{percent}`, `{name:<key>}` (the timer names that have that
-/// form; one name per template).
+/// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{time}`, `{percent}`,
+/// `{name:<key>}` (the timer names that have that form; one name per template),
+/// `{sound:<key>}` (the background sounds that have that form; one per template).
 fn expand(
     t: &str,
     slots: &slots::Slots,
     names: &BTreeMap<String, BTreeMap<String, String>>,
+    sounds: &BTreeMap<String, BTreeMap<String, Forms>>,
 ) -> Result<Vec<(String, Bound)>, String> {
     let mut out = vec![(t.to_string(), Bound::default())];
     let mut cross = |slot: &str, values: Vec<(String, Bound)>| {
@@ -143,6 +235,7 @@ fn expand(
                     b.time = v.time.or(b.time);
                     b.percent = v.percent.or(b.percent);
                     b.name = v.name.clone().or(b.name);
+                    b.sound = v.sound.clone().or(b.sound);
                     (p.replace(slot, s), b)
                 })
             })
@@ -153,8 +246,10 @@ fn expand(
         time: t,
         percent: p,
         name: None,
+        sound: None,
     };
-    if t.contains("{duration}") && t.contains("{whole_duration}") {
+    let durations = ["{duration}", "{whole_duration}", "{sleep}"];
+    if durations.iter().filter(|d| t.contains(**d)).count() > 1 {
         return Err(format!("{t:?}: two durations"));
     }
     cross(
@@ -169,6 +264,14 @@ fn expand(
         "{whole_duration}",
         slots
             .whole_durations
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
+            .collect(),
+    );
+    cross(
+        "{sleep}",
+        slots
+            .sleep
             .iter()
             .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
             .collect(),
@@ -189,29 +292,32 @@ fn expand(
             .map(|(s, v)| (s.clone(), bind(None, None, Some(*v))))
             .collect(),
     );
-    if let Some(i) = t.find("{name:") {
-        let key = &t[i + 6..];
-        let key = &key[..key
-            .find('}')
-            .ok_or_else(|| format!("{t:?}: unclosed {{name:"))?];
-        let slot = format!("{{name:{key}}}");
-        let values: Vec<(String, Bound)> = names
+    let key = table_key(t, "name");
+    if let Some((slot, values)) = table_values(
+        t,
+        "name",
+        "timer name",
+        names
             .iter()
-            .filter_map(|(label, forms)| {
-                forms.get(key).map(|f| {
-                    (
-                        f.clone(),
-                        Bound {
-                            name: Some(label.clone()),
-                            ..Bound::default()
-                        },
-                    )
-                })
-            })
-            .collect();
-        if values.is_empty() {
-            return Err(format!("{t:?}: no timer name has the form {key:?}"));
-        }
+            .map(|(l, f)| (l, f.get(key).map(|s| vec![s.clone()]))),
+        |l| Bound {
+            name: Some(l.to_string()),
+            ..Bound::default()
+        },
+    )? {
+        cross(&slot, values);
+    }
+    let key = table_key(t, "sound");
+    if let Some((slot, values)) = table_values(
+        t,
+        "sound",
+        "sound",
+        sounds.iter().map(|(l, f)| (l, f.get(key).map(Forms::list))),
+        |l| Bound {
+            sound: Some(l.to_string()),
+            ..Bound::default()
+        },
+    )? {
         cross(&slot, values);
     }
     if let Some((p, _)) = out.iter().find(|(p, _)| p.contains('{')) {
@@ -223,7 +329,19 @@ fn expand(
 /// The command a phrase of `name` means, from its slots; an error for a slot the command does
 /// not take or a slot it needs and has not.
 fn command(name: &str, b: Bound) -> Result<Command, String> {
-    let named = |b: &Bound| b.duration.is_none() && b.time.is_none() && b.percent.is_none();
+    let named = |b: &Bound| {
+        b.duration.is_none() && b.time.is_none() && b.percent.is_none() && b.sound.is_none()
+    };
+    let only_sound = |b: &Bound| match b {
+        Bound {
+            sound: Some(s),
+            duration: None,
+            time: None,
+            percent: None,
+            name: None,
+        } => Ok(s.clone()),
+        _ => Err("needs a {sound:...} and nothing else".to_string()),
+    };
     let plain = |b: &Bound, c: Command| {
         if *b == Bound::default() {
             Ok(c)
@@ -252,6 +370,30 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "dnd_morning" => plain(&b, Command::DoNotDisturbMorning)?,
         "dnd_off" => plain(&b, Command::DoNotDisturbOff)?,
         "good_night" => plain(&b, Command::GoodNight)?,
+        "radio_on" => plain(&b, Command::RadioOn)?,
+        "radio_next" => plain(&b, Command::RadioNext)?,
+        "radio_off" => plain(&b, Command::RadioOff)?,
+        "sound_on" => Command::SoundOn {
+            sound: only_sound(&b)?,
+        },
+        "sound_off" => Command::SoundOff {
+            sound: only_sound(&b)?,
+        },
+        "sounds_off" => plain(&b, Command::SoundsOff)?,
+        "sounds_timer" => match b {
+            Bound {
+                duration: Some(d),
+                time: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } if d % 60 == 0 && SLEEP_MINUTES.contains(&((d / 60) as u32)) => {
+                Command::SoundsTimer {
+                    minutes: (d / 60) as u32,
+                }
+            }
+            _ => return Err("needs a {sleep} only".into()),
+        },
         "timer_cancel" if named(&b) => Command::TimerCancel { name: b.name },
         "timer_left" if named(&b) => Command::TimerLeft { name: b.name },
         "timer_start" => match b {
@@ -260,6 +402,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 time: None,
                 percent: None,
                 name,
+                sound: None,
             } => Command::TimerStart { seconds, name },
             _ => return Err("needs a {duration} and nothing else but a name".into()),
         },
@@ -269,6 +412,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 time: None,
                 percent: None,
                 name: None,
+                sound: None,
             } => Command::DoNotDisturb { seconds: duration },
             _ => return Err("takes a {whole_duration} only".into()),
         },
@@ -278,6 +422,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 duration: None,
                 percent: None,
                 name: None,
+                sound: None,
             } => Command::AlarmSet { hour, minute },
             _ => return Err("needs a {time} only".into()),
         },
@@ -287,6 +432,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 duration: None,
                 time: None,
                 name: None,
+                sound: None,
             } => Command::VolumeSet { percent },
             _ => return Err("needs a {percent} only".into()),
         },
@@ -318,8 +464,8 @@ impl Grammar {
         let mut phrases: BTreeMap<String, Command> = BTreeMap::new();
         for (name, templates) in &f.commands {
             for t in templates {
-                for (p, b) in
-                    expand(t, &slots, &f.timer_names).map_err(|e| format!("{name}: {e}"))?
+                for (p, b) in expand(t, &slots, &f.timer_names, &f.sound_names)
+                    .map_err(|e| format!("{name}: {e}"))?
                 {
                     let c = command(name, b).map_err(|e| format!("{name}: {t:?} {e}"))?;
                     let p = normalize(&p);
@@ -1177,6 +1323,346 @@ Uova = { bare = "uova" }
             .unwrap();
         assert_eq!(words.classify("Ja, bitte."), Some(true));
         assert_eq!(words.classify("nein"), Some(false));
+    }
+
+    /// The radio's phrases in Italian and English; the music phrases (phase 1 wired them to the
+    /// radio) still mean the music; Dutch and German have none yet.
+    #[test]
+    fn alfred_radio_reflexes() {
+        let it = alfred("it");
+        for p in ["radio", "metti la radio", "accendi la radio"] {
+            assert_eq!(it.command(p), Some(Command::RadioOn), "{p}");
+        }
+        for p in [
+            "cambia stazione",
+            "prossima stazione",
+            "stazione successiva",
+        ] {
+            assert_eq!(it.command(p), Some(Command::RadioNext), "{p}");
+        }
+        for p in ["ferma la radio", "spegni la radio"] {
+            assert_eq!(it.command(p), Some(Command::RadioOff), "{p}");
+        }
+        assert_eq!(it.command("ferma la musica"), Some(Command::MusicPause));
+        assert_eq!(it.command("riprendi la musica"), Some(Command::MusicPlay));
+        assert_eq!(it.command("prossima canzone"), Some(Command::MusicNext));
+        let en = alfred("en");
+        for p in [
+            "radio",
+            "play the radio",
+            "turn on the radio",
+            "turn the radio on",
+        ] {
+            assert_eq!(en.command(p), Some(Command::RadioOn), "{p}");
+        }
+        for p in ["change station", "change the station", "next station"] {
+            assert_eq!(en.command(p), Some(Command::RadioNext), "{p}");
+        }
+        for p in ["stop the radio", "turn off the radio", "turn the radio off"] {
+            assert_eq!(en.command(p), Some(Command::RadioOff), "{p}");
+        }
+        assert_eq!(en.command("stop the music"), Some(Command::MusicPause));
+        assert_eq!(en.command("next song"), Some(Command::MusicNext));
+        for lang in ["nl", "de"] {
+            assert_eq!(alfred(lang).command("radio"), None, "{lang}");
+        }
+    }
+
+    /// "radio" alone is a reflex only as the whole, sure utterance: a sentence that mentions the
+    /// radio comes from Vosk's closed grammar with `[unk]` around the word, or (when Vosk drops
+    /// the words it cannot place) as the word alone inside longer speech; neither is acted on.
+    #[test]
+    fn radio_alone_and_sentences_that_mention_it() {
+        let vad_with_speech = |from: f32, to: f32| {
+            let mut v = crate::vad::Vad::new();
+            let mut t = 0.0f32;
+            let mut seed = 1u32;
+            while t < to + 1.0 {
+                let speaking = t + 0.01 >= from && t + 0.01 < to;
+                let f: Vec<i16> = (0..crate::vad::FRAME)
+                    .map(|i| {
+                        if speaking {
+                            ((i as f32 * 0.2).sin() * 0.05 * 32767.0) as i16
+                        } else {
+                            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                            (((seed >> 16) as f32 / 32768.0 - 1.0) * 0.001 * 32767.0) as i16
+                        }
+                    })
+                    .collect();
+                v.push(&f);
+                t += 0.02;
+            }
+            v
+        };
+        let word = |w: &str, conf: f32, start: f32, end: f32| Word {
+            word: w.into(),
+            conf,
+            start,
+            end,
+        };
+        for lang in ["it", "en"] {
+            let g = alfred(lang);
+            // The word alone, sure, the speech it covers: the radio.
+            let alone = [word("radio", 0.97, 0.6, 1.0)];
+            assert_eq!(
+                g.decide_covered("radio", &alone, 0.8, &vad_with_speech(0.6, 1.0)),
+                Decision::Accept(Command::RadioOn),
+                "{lang}"
+            );
+            // Unsure: Home Assistant's.
+            let unsure = [word("radio", 0.6, 0.6, 1.0)];
+            assert_eq!(
+                g.decide_covered("radio", &unsure, 0.8, &vad_with_speech(0.6, 1.0)),
+                Decision::Reject("unsure")
+            );
+            // A sentence around the word: [unk] before and after.
+            let around = [
+                word("[unk]", 0.9, 0.6, 1.4),
+                word("radio", 1.0, 1.5, 1.9),
+                word("[unk]", 0.9, 2.0, 2.8),
+            ];
+            assert_eq!(
+                g.decide_covered(
+                    "[unk] radio [unk]",
+                    &around,
+                    0.8,
+                    &vad_with_speech(0.6, 2.8)
+                ),
+                Decision::Reject("not in the grammar")
+            );
+            // Only the words before it: [unk] after the wake tail stays.
+            let before = [word("[unk]", 0.9, 0.6, 1.4), word("radio", 1.0, 1.5, 1.9)];
+            assert_eq!(
+                g.decide_covered("[unk] radio", &before, 0.8, &vad_with_speech(0.6, 1.9)),
+                Decision::Reject("not in the grammar")
+            );
+            // Vosk dropped the rest and wrote only "radio": the speech goes on around it.
+            for (from, to) in [(0.6, 2.8), (1.5, 3.2), (0.6, 1.9)] {
+                let only = [word("radio", 1.0, 1.5, 1.9)];
+                assert_eq!(
+                    g.decide_covered("radio", &only, 0.8, &vad_with_speech(from, to)),
+                    Decision::Reject("speech outside the words"),
+                    "{lang} speech {from}..{to}"
+                );
+            }
+        }
+        // The sentences themselves are no phrase of the grammar.
+        let it = alfred("it");
+        for s in [
+            "ho sentito alla radio che domani piove",
+            "cosa danno alla radio",
+            "la radio",
+            "radio radio",
+        ] {
+            assert_eq!(it.command(s), None, "{s}");
+        }
+        let en = alfred("en");
+        for s in ["what is on the radio tonight", "the radio", "radio station"] {
+            assert_eq!(en.command(s), None, "{s}");
+        }
+    }
+
+    /// The background sounds by voice in Italian and English: one on or off by any of its
+    /// names, all off, the sleep timer at the screen's choices only; Dutch and German have none.
+    #[test]
+    fn alfred_sounds_reflexes() {
+        let on = |s: &str| Some(Command::SoundOn { sound: s.into() });
+        let off = |s: &str| Some(Command::SoundOff { sound: s.into() });
+        let timer = |m| Some(Command::SoundsTimer { minutes: m });
+        let it = alfred("it");
+        for (p, c) in [
+            ("metti la pioggia", on("rain")),
+            ("metti il camino", on("fireplace")),
+            ("aggiungi le onde", on("waves")),
+            ("metti il mare", on("waves")),
+            ("aggiungi gli uccellini", on("birds")),
+            ("metti il rumore della pioggia", on("rain")),
+            ("metti il rumore del treno", on("train")),
+            ("metti la notte d'estate", on("summer-night")),
+            ("aggiungi i grilli", on("summer-night")),
+            ("metti il bar", on("coffee-shop")),
+            ("metti il temporale", on("storm")),
+            ("metti il vento", on("wind")),
+            ("metti il ruscello", on("stream")),
+            ("metti il rumore bianco", on("white-noise")),
+            ("metti il rumore rosa", on("pink-noise")),
+            ("togli la pioggia", off("rain")),
+            ("togli il camino", off("fireplace")),
+            ("ferma le onde", off("waves")),
+            ("spegni il suono del vento", off("wind")),
+            ("togli il rumore bianco", off("white-noise")),
+            ("spegni i suoni", Some(Command::SoundsOff)),
+            ("ferma i suoni", Some(Command::SoundsOff)),
+            ("spegni tutti i suoni", Some(Command::SoundsOff)),
+            ("spegni i suoni fra mezz'ora", timer(30)),
+            ("spegni i suoni tra trenta minuti", timer(30)),
+            ("spegni i suoni fra un'ora", timer(60)),
+            ("ferma i suoni fra sessanta minuti", timer(60)),
+            ("spegni i suoni fra un'ora e mezza", timer(90)),
+            ("spegni i suoni fra novanta minuti", timer(90)),
+        ] {
+            assert_eq!(it.command(p), c, "{p}");
+        }
+        let en = alfred("en");
+        for (p, c) in [
+            ("play the rain", on("rain")),
+            ("add the fireplace", on("fireplace")),
+            ("put on the waves", on("waves")),
+            ("play ocean sounds", on("waves")),
+            ("add the birds", on("birds")),
+            ("play the sound of the rain", on("rain")),
+            ("play cricket sounds", on("summer-night")),
+            ("play the coffee shop", on("coffee-shop")),
+            ("play the thunderstorm", on("storm")),
+            ("play white noise", on("white-noise")),
+            ("play the pink noise", on("pink-noise")),
+            ("stop the rain", off("rain")),
+            ("stop the fireplace", off("fireplace")),
+            ("remove the train", off("train")),
+            ("stop rain sounds", off("rain")),
+            ("turn the sounds off", Some(Command::SoundsOff)),
+            ("stop the sounds", Some(Command::SoundsOff)),
+            ("turn off all sounds", Some(Command::SoundsOff)),
+            ("turn the sounds off in half an hour", timer(30)),
+            ("stop the sounds in thirty minutes", timer(30)),
+            ("turn off the sounds in an hour", timer(60)),
+            ("turn the sounds off in sixty minutes", timer(60)),
+            ("turn the sounds off in an hour and a half", timer(90)),
+            ("turn the sounds off in ninety minutes", timer(90)),
+        ] {
+            assert_eq!(en.command(p), c, "{p}");
+        }
+        for lang in ["nl", "de"] {
+            assert_eq!(alfred(lang).command("metti la pioggia"), None, "{lang}");
+        }
+    }
+
+    /// The sounds' phrases take nothing from the commands that were there: the house stays
+    /// Home Assistant's ("accendi/spegni il camino", "turn off the fireplace" may be a stove: no
+    /// sound is turned on or off with the house's verbs), the music, the radio, the timers and a bare stop mean what they meant,
+    /// and a sleep timer the screen does not offer is no phrase.
+    #[test]
+    fn sounds_phrases_leave_the_others_alone() {
+        let it = alfred("it");
+        for p in [
+            "accendi la luce",
+            "spegni la luce",
+            "spegni il fuoco",
+            "accendi il fuoco",
+            "accendi il camino",
+            "spegni il camino",
+            "spegni il vento",
+            "accendi il rumore bianco",
+            "metti la pioggia in cucina",
+            "la pioggia",
+            "pioggia",
+            "metti il caffè",
+            "spegni i suoni fra dieci minuti",
+            "spegni i suoni fra due ore",
+            "spegni i suoni fra quarantacinque minuti",
+        ] {
+            assert!(
+                !matches!(
+                    it.command(p),
+                    Some(
+                        Command::SoundOn { .. }
+                            | Command::SoundOff { .. }
+                            | Command::SoundsOff
+                            | Command::SoundsTimer { .. }
+                    )
+                ),
+                "{p}"
+            );
+        }
+        assert_eq!(it.command("accendi la luce"), None);
+        assert_eq!(it.command("stop"), Some(Command::MusicPause));
+        assert_eq!(it.command("ferma"), Some(Command::MusicPause));
+        assert_eq!(it.command("ferma la musica"), Some(Command::MusicPause));
+        assert_eq!(it.command("spegni la radio"), Some(Command::RadioOff));
+        assert_eq!(it.command("metti la radio"), Some(Command::RadioOn));
+        assert_eq!(
+            it.command("timer cinque minuti"),
+            Some(Command::TimerStart {
+                seconds: 300,
+                name: None
+            })
+        );
+        assert_eq!(
+            it.command("spegni il timer"),
+            Some(Command::TimerCancel { name: None })
+        );
+        assert_eq!(it.command("spegni lo schermo"), Some(Command::ScreenOff));
+        let en = alfred("en");
+        for p in [
+            "turn on the light",
+            "turn off the fire",
+            "turn off the fireplace",
+            "turn on the fireplace",
+            "turn on the rain",
+            "play the rain in the kitchen",
+            "rain",
+            "turn the sounds off in ten minutes",
+            "turn the sounds off in two hours",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+        assert_eq!(en.command("stop"), Some(Command::MusicPause));
+        assert_eq!(en.command("stop the music"), Some(Command::MusicPause));
+        assert_eq!(en.command("play the music"), Some(Command::MusicPlay));
+        assert_eq!(en.command("turn on the radio"), Some(Command::RadioOn));
+        assert_eq!(
+            en.command("stop the timer"),
+            Some(Command::TimerCancel { name: None })
+        );
+    }
+
+    /// Every word the sounds' phrases add is in the vocabulary of vosk-model-small-it-0.22 and
+    /// vosk-model-small-en-us-0.15 (checked against the word tables in their graph/Gr.fst, as
+    /// tools/slim-vosk-model.py reads them, when this was written): listed here so that a change
+    /// adding a word shows up and gets checked.
+    #[test]
+    fn sounds_words_are_the_known_ones() {
+        let words = |lang: &str| {
+            let g = alfred(lang);
+            let mut w = std::collections::BTreeSet::new();
+            for (p, c) in &g.phrases {
+                if matches!(
+                    c,
+                    Command::SoundOn { .. }
+                        | Command::SoundOff { .. }
+                        | Command::SoundsOff
+                        | Command::SoundsTimer { .. }
+                ) {
+                    w.extend(p.split(' ').map(String::from));
+                }
+            }
+            w.into_iter().collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            words("it"),
+            "aggiungi bar bianco caffetteria camino d'estate degli dei del della delle di \
+             ferma fra gli grilli i il la le mare metti mezz'ora mezza notte novanta \
+             onde pioggia rosa rumore ruscello sessanta sottofondo spegni suoni suono \
+             temporale togli tra treno trenta tutti uccelli uccellini un'ora \
+             vento e minuti"
+                .split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        assert_eq!(
+            words("en"),
+            "a add all an and background bird birds cafe coffee cricket crickets fireplace half \
+             hour in minutes night ninety noise ocean of off on one pink play put rain remove river \
+             sea shop sixty sound sounds stop storm stream summer the thirty thunder \
+             thunderstorm train turn wave waves white wind"
+                .split_whitespace()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
     }
 
     #[test]

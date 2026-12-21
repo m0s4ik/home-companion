@@ -113,6 +113,10 @@ pub enum UiEvent {
     /// same as the reflex.
     DoNotDisturb(Option<u64>),
     MusicPrevious,
+    /// The radio (crate::radio, its contract at the top): play, pause, lists, favourites.
+    Radio(crate::radio::Command),
+    /// The background sounds (crate::sounds, its contract at the top).
+    Sounds(crate::sounds::Command),
 }
 
 pub enum CoreEvent {
@@ -131,6 +135,10 @@ pub enum CoreEvent {
     Reflex(ReflexEvent),
     /// AirPlay: what plays (crates/home-companion/src/airplay.rs).
     Music(crate::airplay::MusicEvent),
+    /// The radio: what plays, the lists asked for, the favourites (crate::radio).
+    Radio(crate::radio::Event),
+    /// The background sounds: what is on, refusals (crate::sounds).
+    Sounds(crate::sounds::Event),
     /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
     Voice(crate::voice::VoiceReply),
     /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how
@@ -236,8 +244,14 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
-    /// What AirPlay plays (None: nothing); `playing` false while paused or muted here.
+    /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
+    /// muted here.
     Music(Option<crate::airplay::NowPlaying>),
+    /// The radio's own events as they come (crate::radio::Event): its pages' lists, favourites
+    /// and states. What plays reaches the music page through `Music` too.
+    Radio(crate::radio::Event),
+    /// The background sounds' events as they come (crate::sounds::Event).
+    Sounds(crate::sounds::Event),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
@@ -460,6 +474,10 @@ pub struct Deps {
     pub reflexes: Option<Reflexes>,
     /// AirPlay (None: off).
     pub music: Option<crate::airplay::Music>,
+    /// The internet radio (None: off).
+    pub radio: Option<crate::radio::Radio>,
+    /// The background sounds (None: off, `[sounds] enabled = false`).
+    pub sounds: Option<crate::sounds::Sounds>,
     /// The reflexes' answers said aloud in Home Assistant's voice (None: their sounds only).
     pub voice: Option<Box<dyn crate::voice::VoiceLink>>,
     /// home-companion-brain, in order: the turns of the conversations and the answers to its
@@ -659,7 +677,10 @@ pub struct Core {
     /// What the cloud services did, by day (`<state_dir>/usage.json`).
     usage: Option<crate::usage::Usage>,
     airplay_on: bool,
+    /// What AirPlay plays (the radio's is asked of the radio: [`Core::shown_music`]).
     now_playing: Option<crate::airplay::NowPlaying>,
+    /// The music last sent to the screen.
+    music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
     tape: crate::repeat::Tape,
     /// "Ripeti": the last answer playing again.
@@ -888,6 +909,7 @@ impl Core {
             usage: None,
             airplay_on: true,
             now_playing: None,
+            music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,
             dnd_until: None,
@@ -1014,6 +1036,8 @@ impl Core {
             CoreEvent::Volume(r) => self.on_volume(r),
             CoreEvent::Reflex(e) => self.on_reflex(e),
             CoreEvent::Music(e) => self.on_music(e),
+            CoreEvent::Radio(e) => self.on_radio(e),
+            CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
@@ -1050,9 +1074,16 @@ impl Core {
         }
         let stop = self.stop_wanted(p);
         self.d.mic.set_stop_listening(stop);
+        // Music goes down under the character's voice, a ringing timer and the user's.
+        let duck = p.in_conversation() || p == Phase::Ringing;
         if let Some(m) = &self.d.music {
-            // Music goes down under the character's voice, a ringing timer and the user's.
-            m.duck(p.in_conversation() || p == Phase::Ringing);
+            m.duck(duck);
+        }
+        if let Some(r) = &self.d.radio {
+            r.duck(duck);
+        }
+        if let Some(s) = &self.d.sounds {
+            s.duck(duck);
         }
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
@@ -2126,6 +2157,14 @@ impl Core {
                 self.act(cmd, heard);
             }
             (Reflex::Yes, None) => self.release(true, "yes without a question"),
+            // The background sounds turned off on the device: their phrases are no reflex.
+            (
+                Reflex::SoundOn { .. }
+                | Reflex::SoundOff { .. }
+                | Reflex::SoundsOff
+                | Reflex::SoundsTimer { .. },
+                _,
+            ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
             _ => self.act(cmd, heard),
         }
     }
@@ -2426,18 +2465,45 @@ impl Core {
                     Reflex::MusicNext => (Remote::Next, "reflex_music_next"),
                     _ => (Remote::Previous, "reflex_music_previous"),
                 };
-                match self.d.music.as_ref().filter(|m| m.session()) {
-                    Some(m) => {
-                        // "Play" after Alfred's own Stop: the local mute goes too.
-                        if remote == Remote::Play && m.muted() {
-                            m.toggle_mute();
+                // A bare "stop" silences what sounds, as the Stop key at home: the music first,
+                // else the background sounds (all off, their own confirmation).
+                let music_sounds = self.d.radio.as_ref().is_some_and(|r| r.sounding())
+                    || self.d.music.as_ref().is_some_and(|m| m.playing());
+                if remote == Remote::Pause
+                    && !music_sounds
+                    && self.d.sounds.as_ref().is_some_and(|s| s.sounding())
+                {
+                    log::info!(event = "sounds_stop", by = "reflex"; "\"stop\" with only the background sounds: all off");
+                    self.sounds_reflex(&Reflex::SoundsOff)
+                } else if self.radio_is_music() {
+                    // The radio is the music: pause closes the stream, play opens it again,
+                    // next and previous walk the favourites.
+                    self.radio_command(match remote {
+                        Remote::Pause => crate::radio::Command::Pause,
+                        Remote::Play => crate::radio::Command::Resume,
+                        Remote::Next => crate::radio::Command::Next,
+                        _ => crate::radio::Command::Previous,
+                    });
+                    self.reflex_text(key, &[])
+                } else {
+                    match self.d.music.as_ref().filter(|m| m.session()) {
+                        Some(m) => {
+                            // "Play" after Alfred's own Stop: the local mute goes too.
+                            if remote == Remote::Play && m.muted() {
+                                m.toggle_mute();
+                            }
+                            m.remote(remote);
+                            self.reflex_text(key, &[])
                         }
-                        m.remote(remote);
-                        self.reflex_text(key, &[])
+                        None => self.reflex_text("reflex_no_music", &[]),
                     }
-                    None => self.reflex_text("reflex_no_music", &[]),
                 }
             }
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
+            Reflex::SoundOn { .. }
+            | Reflex::SoundOff { .. }
+            | Reflex::SoundsOff
+            | Reflex::SoundsTimer { .. } => self.sounds_reflex(&cmd),
             Reflex::Repeat => match self.tape.last(Instant::now()) {
                 Some(a) => {
                     let s = self.d.player.open_stream(a.format);
@@ -2510,6 +2576,11 @@ impl Core {
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {
                 Some("done")
             }
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
+            Reflex::SoundOn { .. }
+            | Reflex::SoundOff { .. }
+            | Reflex::SoundsOff
+            | Reflex::SoundsTimer { .. } => Some("done"),
             // The voice itself is the answer; with nothing to repeat, the done sound.
             Reflex::Repeat if replay_for.is_some() => None,
             Reflex::Repeat => Some("done"),
@@ -2568,6 +2639,64 @@ impl Core {
         self.set_phase(Phase::Speaking);
         for c in after {
             self.ui(c);
+        }
+    }
+
+    /// "Radio", "cambia stazione", "spegni la radio": the radio's reflexes ([`radio_plan`]), and
+    /// the answer they show and say.
+    fn radio_reflex(&mut self, cmd: &Reflex) -> String {
+        let Some(r) = self.d.radio.clone() else {
+            return self.reflex_text("reflex_radio_unavailable", &[]);
+        };
+        let playing = r.status().filter(|s| s.sounding()).map(|s| s.station);
+        let target = match cmd {
+            Reflex::RadioNext => r.next_target(),
+            _ => r.resume_target(),
+        };
+        match radio_plan(cmd, r.is_on(), playing.as_ref(), target.as_ref()) {
+            RadioPlan::Do(c, key, station) => {
+                self.radio_command(c);
+                self.reflex_text(key, &[("station", &station)])
+            }
+            RadioPlan::Say(key, station) => self.reflex_text(key, &[("station", &station)]),
+        }
+    }
+
+    /// "Metti la pioggia", "togli il camino", "spegni i suoni", "spegni i suoni fra mezz'ora":
+    /// the background sounds' reflexes ([`sounds_plan`]); the command takes the screen's road
+    /// ([`Self::sounds_command`]), so a refusal reaches the screen as the engine's own.
+    fn sounds_reflex(&mut self, cmd: &Reflex) -> String {
+        let Some(s) = self.d.sounds.clone() else {
+            // Not offered with the sounds off (`reflex` sends these to Home Assistant).
+            return String::new();
+        };
+        let plan = sounds_plan(cmd, &s.status());
+        let (key, sound, minutes) = match &plan {
+            SoundsPlan::Do(_, key, sound, minutes) | SoundsPlan::Say(key, sound, minutes) => {
+                (*key, sound.clone(), minutes.to_string())
+            }
+        };
+        let name = if sound.is_empty() {
+            String::new()
+        } else {
+            self.reflex_text(&sound_name_key(&sound), &[])
+        };
+        if let SoundsPlan::Do(c, ..) = plan {
+            self.sounds_command(c);
+        }
+        self.reflex_text(key, &[("sound", &name), ("minutes", &minutes)])
+    }
+
+    /// A command for the background sounds, from the screen, the panel or a reflex.
+    fn sounds_command(&mut self, c: crate::sounds::Command) {
+        match &self.d.sounds {
+            Some(s) => s.command(c),
+            None => {
+                log::info!(event = "sounds_off"; "sounds: not enabled, {c:?} refused");
+                self.ui(UiCommand::Sounds(crate::sounds::Event::Refused(
+                    crate::sounds::Refusal::Disabled,
+                )));
+            }
         }
     }
 
@@ -3227,7 +3356,10 @@ impl Core {
                     let mic_off = self.mic_muted || self.mic_switch_off;
                     // Nor while AirPlay music plays: it is only ducked, and a window would
                     // hear it as speech.
-                    let music = self.now_playing.as_ref().is_some_and(|n| n.playing);
+                    // The background sounds neither (rain is heard as speech too).
+                    let music = self.now_playing.as_ref().is_some_and(|n| n.playing)
+                        || self.d.radio.as_ref().is_some_and(|r| r.sounding())
+                        || self.d.sounds.as_ref().is_some_and(|s| s.sounding());
                     let windows = (self.conversation_mode
                         && !mic_off
                         && !music
@@ -3548,6 +3680,17 @@ impl Core {
                 self.follow_up_max = n;
             }
             UiEvent::ControlTile(k) => self.on_control_tile(&k),
+            UiEvent::MusicToggle if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Toggle)
+            }
+            UiEvent::MusicNext if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Next)
+            }
+            UiEvent::MusicPrevious if self.radio_is_music() => {
+                self.radio_command(crate::radio::Command::Previous)
+            }
+            UiEvent::Radio(c) => self.radio_command(c),
+            UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => {
@@ -4096,8 +4239,15 @@ impl Core {
             }
             Phase::Ringing => self.stop_bell(),
             Phase::Home | Phase::Offline => {
-                if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
+                // Stop at home silences what sounds: the music first (paused), else the
+                // background sounds (off, with their fade). In a conversation it touches neither.
+                if let Some(r) = self.d.radio.as_ref().filter(|r| r.sounding()) {
+                    r.command(crate::radio::Command::Pause);
+                } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
                     m.mute();
+                } else if let Some(s) = self.d.sounds.as_ref().filter(|s| s.sounding()) {
+                    log::info!(event = "sounds_stop", by = "stop"; "Stop at home: the background sounds off");
+                    s.command(crate::sounds::Command::AllOff);
                 }
             }
             _ => {}
@@ -4186,7 +4336,7 @@ impl Core {
                 }
                 if !self.airplay_on {
                     self.now_playing = None;
-                    self.ui(UiCommand::Music(None));
+                    self.send_music();
                 }
             }
             _ => return,
@@ -4217,9 +4367,7 @@ impl Core {
         if let Some(n) = &mut self.now_playing {
             n.playing = !muted;
         }
-        if let Some(n) = self.now_playing.clone() {
-            self.ui(UiCommand::Music(Some(n)));
-        }
+        self.send_music();
         self.send_control();
     }
 
@@ -4229,8 +4377,12 @@ impl Core {
                 if self.d.music.as_ref().is_some_and(|m| m.muted()) {
                     n.playing = false;
                 }
+                // AirPlay started after the radio: the last one started plays.
+                if n.playing {
+                    self.radio_off("airplay");
+                }
                 self.now_playing = Some(n.clone());
-                self.ui(UiCommand::Music(Some(n.clone())));
+                self.send_music();
                 log::info!(event = "airplay_now", playing = n.playing, title = n.title.as_str(), artist = n.artist.as_str(), source = n.source.as_str(); "AirPlay: {} \"{}\" {} ({})", if n.playing { "playing" } else { "paused" }, n.title, n.artist, n.source)
             }
             crate::airplay::MusicEvent::Spectrum(b, p) => {
@@ -4258,17 +4410,79 @@ impl Core {
                 return;
             }
             crate::airplay::MusicEvent::Mirror(m) => {
+                // A mirrored screen brings its own sound: the radio goes.
+                if m.is_some() {
+                    self.radio_off("mirroring");
+                }
                 // The mirroring page is wired with the screen (ui/mirror.rs).
                 self.ui(UiCommand::MirrorVideo(m));
                 return;
             }
             crate::airplay::MusicEvent::Gone => {
                 self.now_playing = None;
-                self.ui(UiCommand::Music(None));
+                self.send_music();
                 log::info!(event = "airplay_now", playing = false; "AirPlay: session over")
             }
         }
         self.send_control();
+    }
+
+    // ---- the radio ------------------------------------------------------------------------
+
+    /// The radio is what the music page shows (and its buttons drive): a station is current.
+    fn radio_is_music(&self) -> bool {
+        self.d.radio.as_ref().is_some_and(|r| r.is_on())
+    }
+
+    /// A command for the radio. One music at a time: one that starts sound ends an AirPlay
+    /// session first, as the mirroring page's Stop does.
+    fn radio_command(&mut self, c: crate::radio::Command) {
+        let Some(r) = self.d.radio.clone() else {
+            log::info!(event = "radio_off"; "radio: not enabled, {c:?} ignored");
+            return;
+        };
+        let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
+        if starts && let Some(m) = self.d.music.as_ref().filter(|m| m.session()) {
+            log::info!(event = "radio_over_airplay"; "radio: the AirPlay session ends");
+            m.drop_session();
+            self.now_playing = None;
+        }
+        r.command(c);
+        self.send_music();
+    }
+
+    /// AirPlay started: the radio stops (off: the music page shows AirPlay's).
+    fn radio_off(&mut self, why: &str) {
+        if let Some(r) = self.d.radio.as_ref().filter(|r| r.is_on()) {
+            log::info!(event = "radio_stop", by = why; "radio: off for {why}");
+            r.command(crate::radio::Command::Stop);
+        }
+    }
+
+    fn on_radio(&mut self, e: crate::radio::Event) {
+        if let crate::radio::Event::Status(s) = &e {
+            log::debug!("radio: {s:?}");
+            self.send_music();
+            self.send_control();
+        }
+        self.ui(UiCommand::Radio(e));
+    }
+
+    /// What the music page shows: the radio while a station is current, else AirPlay's.
+    fn shown_music(&self) -> Option<crate::airplay::NowPlaying> {
+        if let Some(s) = self.d.radio.as_ref().and_then(|r| r.status()) {
+            return Some(radio_now_playing(&s));
+        }
+        self.now_playing.clone()
+    }
+
+    /// The music to the screen, when it changed.
+    fn send_music(&mut self) {
+        let now = self.shown_music();
+        if now != self.music_shown {
+            self.music_shown = now.clone();
+            self.ui(UiCommand::Music(now));
+        }
     }
 
     // ---- volume ---------------------------------------------------------------------------
@@ -4335,6 +4549,11 @@ impl Core {
             self.ui(UiCommand::DoNotDisturb(None));
         }
         self.tape.expire(now);
+        // A station left paused or failed is not the music for ever (its status goes, the
+        // card, the tile and the music reflexes with it).
+        if let Some(r) = &self.d.radio {
+            r.expire(now);
+        }
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,
@@ -4555,6 +4774,12 @@ impl Core {
         if let Some(m) = self.d.music.take() {
             m.shutdown();
         }
+        if let Some(r) = self.d.radio.take() {
+            r.shutdown();
+        }
+        if let Some(s) = self.d.sounds.take() {
+            s.shutdown();
+        }
         if let Some(a) = self.d.audio.take() {
             a.stop();
         }
@@ -4562,6 +4787,121 @@ impl Core {
             s.shutdown();
         }
         log::info!(event = "core_stopped"; "core stopped");
+    }
+}
+
+/// What a radio reflex does: a command for the radio and the answer's key, or only an answer
+/// (with the station's name for `{station}`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RadioPlan {
+    Do(crate::radio::Command, &'static str, String),
+    Say(&'static str, String),
+}
+
+/// The radio's reflexes: `on` = a station is current, `playing` = the one sounding, `target` =
+/// what the command would play (the radio's [`crate::radio::Radio::resume_target`] or
+/// `next_target`). "Radio" while a station plays changes nothing (no restart of its stream);
+/// with nothing to play (no favourite, none played yet) it says where to choose them; "spegni
+/// la radio" leaves AirPlay's music alone.
+pub fn radio_plan(
+    cmd: &Reflex,
+    on: bool,
+    playing: Option<&crate::radio::Station>,
+    target: Option<&crate::radio::Station>,
+) -> RadioPlan {
+    use crate::radio::Command;
+    let say = |key| RadioPlan::Say(key, String::new());
+    match cmd {
+        Reflex::RadioOff if on => RadioPlan::Do(Command::Stop, "reflex_radio_off", String::new()),
+        Reflex::RadioOff => say("reflex_radio_not_on"),
+        _ => {
+            let next = *cmd == Reflex::RadioNext;
+            match (target, playing) {
+                (None, _) => say("reflex_radio_none"),
+                (Some(t), Some(p)) if !next || t.key() == p.key() => {
+                    RadioPlan::Say("reflex_radio_already", p.name.clone())
+                }
+                (Some(t), _) => RadioPlan::Do(
+                    if next { Command::Next } else { Command::Resume },
+                    "reflex_radio_on",
+                    t.name.clone(),
+                ),
+            }
+        }
+    }
+}
+
+/// What a background sounds' reflex does: a command and the answer's key, or only an answer;
+/// with the sound's key (for `{sound}`, "" for none) and the timer's minutes (`{minutes}`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SoundsPlan {
+    Do(crate::sounds::Command, &'static str, String, u32),
+    Say(&'static str, String, u32),
+}
+
+/// The background sounds' reflexes against what is on now. A sound already on, or off when it
+/// is turned off, changes nothing; a fifth sound still goes to the sounds (they refuse it, and
+/// the screen shows their refusal) and the answer is the screen's words for it; a sleep timer
+/// with nothing on is only said.
+pub fn sounds_plan(cmd: &Reflex, st: &crate::sounds::Status) -> SoundsPlan {
+    use crate::sounds::{Command, MAX_ON};
+    let say = |key, sound: &str| SoundsPlan::Say(key, sound.to_string(), 0);
+    let is_on = |k: &str| st.sounds.iter().find(|s| s.key == k).map(|s| s.on);
+    match cmd {
+        Reflex::SoundOn { sound } => match is_on(sound) {
+            None => say("reflex_sound_missing", ""),
+            Some(true) => say("reflex_sound_already", sound),
+            Some(false) => SoundsPlan::Do(
+                Command::On(sound.clone()),
+                if st.on >= MAX_ON {
+                    "sounds_too_many"
+                } else {
+                    "reflex_sound_on"
+                },
+                sound.clone(),
+                0,
+            ),
+        },
+        Reflex::SoundOff { sound } => match is_on(sound) {
+            None => say("reflex_sound_missing", ""),
+            Some(true) => SoundsPlan::Do(
+                Command::Off(sound.clone()),
+                "reflex_sound_off",
+                sound.clone(),
+                0,
+            ),
+            Some(false) => say("reflex_sound_not_on", sound),
+        },
+        Reflex::SoundsOff if st.on > 0 => {
+            SoundsPlan::Do(Command::AllOff, "reflex_sounds_off", String::new(), 0)
+        }
+        Reflex::SoundsOff => say("reflex_sounds_none_on", ""),
+        Reflex::SoundsTimer { minutes } if st.on > 0 => SoundsPlan::Do(
+            Command::Timer(Some(*minutes)),
+            "reflex_sounds_timer",
+            String::new(),
+            *minutes,
+        ),
+        Reflex::SoundsTimer { .. } => say("reflex_sounds_timer_nothing", ""),
+        _ => say("", ""),
+    }
+}
+
+/// The locale key of a sound's name ("summer-night" → "sound_summer_night").
+pub fn sound_name_key(key: &str) -> String {
+    format!("sound_{}", key.replace('-', "_"))
+}
+
+/// The radio's status on the music road: the station is the source, its StreamTitle the
+/// title and artist; playing while it plays or connects.
+pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying {
+    crate::airplay::NowPlaying {
+        kind: crate::airplay::MusicSource::Radio,
+        title: s.title.clone(),
+        artist: s.artist.clone(),
+        source: s.station.name.clone(),
+        playing: s.sounding(),
+        ..Default::default()
     }
 }
 
@@ -4754,6 +5094,160 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_sounds_reflexes_plan() {
+        use crate::sounds::{Command, SoundStatus, Status};
+        let status = |on: &[&str]| {
+            let keys = ["rain", "fireplace", "waves", "wind", "birds", "train"];
+            Status {
+                sounds: keys
+                    .iter()
+                    .map(|k| SoundStatus {
+                        key: k.to_string(),
+                        on: on.contains(k),
+                        level: 50,
+                    })
+                    .collect(),
+                on: on.len(),
+                timer: None,
+                timer_minutes: None,
+            }
+        };
+        let on = |s: &str| Reflex::SoundOn { sound: s.into() };
+        let off = |s: &str| Reflex::SoundOff { sound: s.into() };
+        let say = |k: &'static str, s: &str| SoundsPlan::Say(k, s.into(), 0);
+        assert_eq!(
+            sounds_plan(&on("rain"), &status(&[])),
+            SoundsPlan::Do(
+                Command::On("rain".into()),
+                "reflex_sound_on",
+                "rain".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&on("rain"), &status(&["rain"])),
+            say("reflex_sound_already", "rain")
+        );
+        // A recording not on this device.
+        assert_eq!(
+            sounds_plan(&on("storm"), &status(&[])),
+            say("reflex_sound_missing", "")
+        );
+        // The fifth: the sounds refuse it, the answer is their refusal's words.
+        assert_eq!(
+            sounds_plan(
+                &on("train"),
+                &status(&["rain", "fireplace", "waves", "wind"])
+            ),
+            SoundsPlan::Do(
+                Command::On("train".into()),
+                "sounds_too_many",
+                "train".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&off("rain"), &status(&["rain"])),
+            SoundsPlan::Do(
+                Command::Off("rain".into()),
+                "reflex_sound_off",
+                "rain".into(),
+                0
+            )
+        );
+        assert_eq!(
+            sounds_plan(&off("rain"), &status(&["waves"])),
+            say("reflex_sound_not_on", "rain")
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsOff, &status(&["waves"])),
+            SoundsPlan::Do(Command::AllOff, "reflex_sounds_off", String::new(), 0)
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsOff, &status(&[])),
+            say("reflex_sounds_none_on", "")
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsTimer { minutes: 30 }, &status(&["waves"])),
+            SoundsPlan::Do(
+                Command::Timer(Some(30)),
+                "reflex_sounds_timer",
+                String::new(),
+                30
+            )
+        );
+        assert_eq!(
+            sounds_plan(&Reflex::SoundsTimer { minutes: 30 }, &status(&[])),
+            say("reflex_sounds_timer_nothing", "")
+        );
+        assert_eq!(sound_name_key("summer-night"), "sound_summer_night");
+    }
+
+    /// The voice's sleep timer offers what the screen offers.
+    #[test]
+    fn the_voice_s_sleep_timer_is_the_screen_s() {
+        assert_eq!(
+            reflex::grammar::SLEEP_MINUTES,
+            crate::ui::sounds_view::TIMER_CHOICES
+        );
+    }
+
+    #[test]
+    fn the_radio_reflexes_plan() {
+        use crate::radio::{Command, Station};
+        let st = |n: &str| Station {
+            name: n.into(),
+            url: format!("https://radio.example/{n}"),
+            ..Station::default()
+        };
+        let (a, b) = (st("Example FM"), st("Jazz Example"));
+        let plan =
+            |c: Reflex, on, p: Option<&Station>, t: Option<&Station>| radio_plan(&c, on, p, t);
+        let say = |k: &'static str, n: &str| RadioPlan::Say(k, n.into());
+        // "Radio" from off, from paused: the target plays.
+        assert_eq!(
+            plan(Reflex::RadioOn, false, None, Some(&a)),
+            RadioPlan::Do(Command::Resume, "reflex_radio_on", "Example FM".into())
+        );
+        assert_eq!(
+            plan(Reflex::RadioOn, true, None, Some(&a)),
+            RadioPlan::Do(Command::Resume, "reflex_radio_on", "Example FM".into())
+        );
+        // Said while it plays: nothing restarts.
+        assert_eq!(
+            plan(Reflex::RadioOn, true, Some(&a), Some(&a)),
+            say("reflex_radio_already", "Example FM")
+        );
+        // Nothing to play.
+        assert_eq!(
+            plan(Reflex::RadioOn, false, None, None),
+            say("reflex_radio_none", "")
+        );
+        assert_eq!(
+            plan(Reflex::RadioNext, false, None, None),
+            say("reflex_radio_none", "")
+        );
+        // The next favourite; the only one already playing: nothing restarts.
+        assert_eq!(
+            plan(Reflex::RadioNext, true, Some(&a), Some(&b)),
+            RadioPlan::Do(Command::Next, "reflex_radio_on", "Jazz Example".into())
+        );
+        assert_eq!(
+            plan(Reflex::RadioNext, true, Some(&a), Some(&a)),
+            say("reflex_radio_already", "Example FM")
+        );
+        // Off, or not on.
+        assert_eq!(
+            plan(Reflex::RadioOff, true, None, Some(&a)),
+            RadioPlan::Do(Command::Stop, "reflex_radio_off", String::new())
+        );
+        assert_eq!(
+            plan(Reflex::RadioOff, false, None, Some(&a)),
+            say("reflex_radio_not_on", "")
+        );
+    }
 
     #[test]
     fn a_run_may_last_a_window_and_a_whole_turn() {

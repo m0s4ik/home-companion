@@ -553,6 +553,8 @@ pub fn run_setup(setup: Setup) -> Run {
         stop_flag: None,
         reflexes,
         music: None,
+        radio: None,
+        sounds: None,
         voice: None,
         brain: Some(Box::new(brain.clone())),
     };
@@ -573,6 +575,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {
+            kind: home_companion::airplay::MusicSource::AirPlay,
             title: "Song".into(),
             artist: "Band".into(),
             album: String::new(),

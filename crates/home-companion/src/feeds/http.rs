@@ -19,6 +19,9 @@ pub enum Host {
     CoinGecko,
     OpenMeteo,
     OpenMeteoGeo,
+    /// Radio Browser's directory of stations (crate::radio::directory): the name that lists its
+    /// servers; a request goes to one of them ([`Url::on_server`]).
+    RadioBrowser,
 }
 
 impl Host {
@@ -29,6 +32,7 @@ impl Host {
             Host::CoinGecko => "api.coingecko.com",
             Host::OpenMeteo => "api.open-meteo.com",
             Host::OpenMeteoGeo => "geocoding-api.open-meteo.com",
+            Host::RadioBrowser => "all.api.radio-browser.info",
         }
     }
 }
@@ -70,9 +74,31 @@ impl Url {
         Url { host, text }
     }
 
+    /// The same, on one server of a host that has several: only Radio Browser's, whose servers are
+    /// `<name>.api.radio-browser.info` ([`radio_browser_server`]); None for anything else.
+    pub fn on_server(host: Host, server: &str, path: &str, query: &[(&str, &str)]) -> Option<Url> {
+        if host != Host::RadioBrowser || !radio_browser_server(server) {
+            return None;
+        }
+        let mut u = Url::new(host, path, query);
+        u.text = u.text.replacen(host.name(), server, 1);
+        Some(u)
+    }
+
     pub fn as_str(&self) -> &str {
         &self.text
     }
+}
+
+/// One of Radio Browser's servers, as its list names them: `<letters, digits, ->.api.radio-browser.info`.
+pub fn radio_browser_server(name: &str) -> bool {
+    name.strip_suffix(".api.radio-browser.info")
+        .is_some_and(|n| {
+            !n.is_empty()
+                && n.len() <= 32
+                && n.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }
 
 /// Percent-encoding of a query value or a path segment: only `A-Z a-z 0-9 - . _ ~` stay.
@@ -167,11 +193,58 @@ pub fn outcome(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Outcome {
     Outcome::Http(status, retry)
 }
 
+/// `cmd.spawn()`, again a few times while the program is "busy" (ETXTBSY: another thread of
+/// this process was forking while the program's file was still open for writing, as when a
+/// test has just written its fake curl).
+pub fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Ends a [`Curl`]'s work from another thread: the curl running is killed, every later
+/// request fails at once (a body that is stopping does not wait on the network).
+#[derive(Default)]
+pub struct Cancel {
+    closing: std::sync::atomic::AtomicBool,
+    /// The curl running, until it has stopped writing (never after it was reaped: its pid
+    /// cannot have been given to another process yet).
+    pid: std::sync::Mutex<Option<u32>>,
+}
+
+impl Cancel {
+    pub fn closing(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.closing
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(pid) = *self.pid.lock().unwrap_or_else(|e| e.into_inner()) {
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            }
+        }
+    }
+
+    fn running(&self, pid: Option<u32>) {
+        *self.pid.lock().unwrap_or_else(|e| e.into_inner()) = pid;
+    }
+}
+
 /// The real thing: one curl per request.
 pub struct Curl {
     ua: String,
     /// The program run (`curl` in PATH; a fake one in the tests).
     program: String,
+    cancel: Option<std::sync::Arc<Cancel>>,
 }
 
 impl Default for Curl {
@@ -179,17 +252,25 @@ impl Default for Curl {
         Curl {
             ua: user_agent(),
             program: "curl".into(),
+            cancel: None,
         }
     }
 }
 
 impl Curl {
-    #[cfg(test)]
+    /// Another program than `curl` (the tests' fake ones).
     pub fn with_program(program: &str) -> Curl {
         Curl {
             ua: user_agent(),
             program: program.into(),
+            cancel: None,
         }
+    }
+
+    /// The same, stopped by `cancel`.
+    pub fn with_cancel(mut self, cancel: std::sync::Arc<Cancel>) -> Curl {
+        self.cancel = Some(cancel);
+        self
     }
 }
 
@@ -199,19 +280,30 @@ impl Fetch for Curl {
     /// hundredfold; past the cap curl is killed and nothing is kept.
     fn get(&mut self, url: &Url) -> Outcome {
         use std::io::Read;
+        if self.cancel.as_ref().is_some_and(|c| c.closing()) {
+            return Outcome::Failed("closing".into());
+        }
         let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-        let child = Command::new(&self.program)
-            .args(curl_args(&self.ua, url))
-            .env_clear()
-            .env("PATH", path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+        let child = spawn(
+            Command::new(&self.program)
+                .args(curl_args(&self.ua, url))
+                .env_clear()
+                .env("PATH", path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
         let mut child = match child {
             Ok(c) => c,
             Err(e) => return Outcome::Failed(format!("curl: {e}")),
         };
+        if let Some(c) = &self.cancel {
+            c.running(Some(child.id()));
+            // Cancelled between the check and the spawn.
+            if c.closing() {
+                let _ = child.kill();
+            }
+        }
         // stderr: its first lines kept, the rest drained (curl never blocks on it).
         let err_reader = child.stderr.take().map(|mut e| {
             std::thread::spawn(move || {
@@ -227,6 +319,9 @@ impl Fetch for Curl {
             .stdout
             .take()
             .map(|o| o.take(cap + 1).read_to_end(&mut out));
+        if let Some(c) = &self.cancel {
+            c.running(None);
+        }
         if out.len() as u64 > cap {
             let _ = child.kill();
             let _ = child.wait();
@@ -282,6 +377,7 @@ mod tests {
             Host::CoinGecko,
             Host::OpenMeteo,
             Host::OpenMeteoGeo,
+            Host::RadioBrowser,
         ] {
             assert!(
                 Url::new(host, "x", &[])
@@ -289,6 +385,33 @@ mod tests {
                     .starts_with(&format!("https://{}/", host.name()))
             );
         }
+    }
+
+    #[test]
+    fn radio_browser_servers() {
+        let u = Url::on_server(
+            Host::RadioBrowser,
+            "de1.api.radio-browser.info",
+            "json/stations/search",
+            &[("name", "jazz & blues")],
+        )
+        .unwrap();
+        assert_eq!(
+            u.as_str(),
+            "https://de1.api.radio-browser.info/json/stations/search?name=jazz%20%26%20blues"
+        );
+        for bad in [
+            "evil.example",
+            "api.radio-browser.info",
+            ".api.radio-browser.info",
+            "x.evil.example/.api.radio-browser.info",
+            "a.b.api.radio-browser.info",
+            "DE1.api.radio-browser.info",
+        ] {
+            assert!(!radio_browser_server(bad), "{bad}");
+            assert!(Url::on_server(Host::RadioBrowser, bad, "x", &[]).is_none());
+        }
+        assert!(Url::on_server(Host::Yahoo, "de1.api.radio-browser.info", "x", &[]).is_none());
     }
 
     #[test]

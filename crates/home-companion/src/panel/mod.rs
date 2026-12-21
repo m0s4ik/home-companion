@@ -8,10 +8,12 @@
 
 pub mod board_ops;
 pub mod protocol;
+pub mod radio_ops;
 pub mod remote;
 pub mod sessions;
 pub mod sha256;
 pub mod socket;
+pub mod sounds_ops;
 pub mod widget_ops;
 
 use serde::{Deserialize, Serialize};

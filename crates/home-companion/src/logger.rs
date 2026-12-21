@@ -66,6 +66,11 @@ fn levels(level: &str, rust_log: Option<&str>) -> (LevelFilter, Vec<(String, Lev
             }
         }
     }
+    // The decoders tell at info every new Ogg stream ("selected vorbis mapper"): a radio's
+    // songs, every loop of a background sound. Warnings only, unless RUST_LOG says otherwise.
+    if !targets.iter().any(|(t, _)| t.starts_with("symphonia")) {
+        targets.push(("symphonia".into(), LevelFilter::Warn));
+    }
     // Longest prefix first.
     targets.sort_by_key(|t| std::cmp::Reverse(t.0.len()));
     (default, targets)
@@ -334,11 +339,19 @@ mod tests {
         assert_eq!(d, LevelFilter::Warn);
         assert_eq!(
             t,
-            vec![("home_companion::core".to_string(), LevelFilter::Debug)]
+            vec![
+                ("home_companion::core".to_string(), LevelFilter::Debug),
+                ("symphonia".to_string(), LevelFilter::Warn)
+            ]
         );
         let (d, t) = levels("debug", None);
         assert_eq!(d, LevelFilter::Debug);
-        assert!(t.is_empty());
+        assert_eq!(t, vec![("symphonia".to_string(), LevelFilter::Warn)]);
+        let (_, t) = levels("info", Some("symphonia_format_ogg=debug"));
+        assert_eq!(
+            t,
+            vec![("symphonia_format_ogg".to_string(), LevelFilter::Debug)]
+        );
     }
 
     #[test]

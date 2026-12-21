@@ -545,3 +545,67 @@ body.out .toast { left: 50%; max-width: calc(100vw - 32px); }
   .pair img { height: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---------- The radio: its widget in the preview (as ui/radio_view.rs draws it) and its editor. */
+.wc .hd .a .onair { display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: var(--accent); margin-right: .45em; vertical-align: .12em; }
+.wc .hd .a .onair.idle { background: var(--text-3); }
+.wc.radio .live { display: flex; align-items: center; gap: 1.4em; height: 6.5em; }
+.wc.radio .ini { font-size: 2.1em; width: 3.1em; height: 3.1em; border-radius: .5em; flex: none; display: grid; place-items: center; background: var(--surface-2); border: max(1px, .03em) solid #2a2b31; color: var(--accent); }
+.wc.radio .live .grow b { display: block; font-weight: 400; font-size: 2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc.radio .live .grow span { display: block; font-size: 1.4em; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: .1em; }
+.wc.radio .tp { display: flex; align-items: center; gap: 1.6em; color: var(--text-2); }
+.wc.radio .tp > svg { width: 1.6em; height: 1.6em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.wc.radio .disc { width: 4.5em; height: 4.5em; border-radius: 50%; display: grid; place-items: center; background: var(--accent-deep); border: max(1px, .12em) solid var(--accent); color: var(--text); }
+.wc.radio .disc svg { width: 1.9em; height: 1.9em; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; }
+.wc.radio .chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75em; margin-top: 1.25em; }
+.wc.radio .chips span { height: 2.5em; line-height: 2.4em; text-align: center; border-radius: 999px; display: block; padding: 0 1em; background: var(--surface-2); color: var(--text-2); font-size: 1.3em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: max(1px, .05em) solid transparent; }
+.wc.radio .chips span.on { background: var(--accent-deep); border-color: #6b5432; color: var(--accent); }
+.wc .rw.rd { grid-template-columns: 1.8em minmax(0, 1fr) auto; }
+.wc .rw.rd .tri { font-size: 1em; width: 0; height: 0; border-style: solid; border-width: .45em 0 .45em .7em; border-color: transparent transparent transparent var(--text-3); }
+.scr .slot .wc.on { display: flex; flex-direction: column; justify-content: space-between; padding-bottom: 1.4em; }
+.nowon { display: flex; align-items: center; gap: 12px; background: #16130e; border: 1px solid #3c2f1c; border-radius: var(--r); padding: 12px 12px 12px 16px; margin-bottom: 18px; }
+.nowon .k { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: var(--fs-cap); }
+.nowon b { display: block; font-weight: 500; font-size: var(--fs-row); margin-top: 2px; overflow-wrap: anywhere; }
+.nowon .grow > span:last-child { display: block; color: var(--text-2); font-size: var(--fs-lab); overflow-wrap: anywhere; }
+.onair { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.ibtn svg.i { width: 22px; height: 22px; }
+.ibtn.on { color: var(--accent); }
+.ibtn.add { color: var(--accent); }
+.hits .add.have { padding: 0 9px; }
+.group.mine .row { gap: 10px; padding-left: 6px; }
+.group.mine .row.playing .txt b { color: var(--accent); }
+.byhand { margin-top: 14px; }
+.byhand > .btn.inl { padding: 0 6px; color: var(--accent); }
+.byhand > .btn.inl svg.i { width: 18px; height: 18px; }
+.handform { margin-top: 6px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line-soft); border-radius: var(--r); }
+.handform input { width: 100%; }
+.handform input[type=url] { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-s); min-height: 40px; padding: 0 12px; font-size: var(--fs-body); }
+.handform .lab:first-child { margin-top: 0; }
+.handform .lab { margin-top: 14px; }
+.handform .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+
+/* ---------- The background sounds: their widget in the preview (as ui/sounds_view.rs draws it) and their editor. */
+.wc.snd .pads { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .9em; margin-top: .9em; }
+.wc.snd .pads > div { display: grid; justify-items: center; gap: .45em; color: var(--text-3); min-width: 0; }
+.wc.snd .pads .sq { width: 5.2em; height: 5.2em; border-radius: 1.1em; display: grid; place-items: center; background: var(--surface-2); border: max(1px, .06em) solid #2a2b31; color: var(--text-2); }
+.wc.snd .pads em { font-style: normal; font-size: 1.35em; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc.snd .pads .on .sq { background: var(--accent-deep); border-color: #6b5432; color: var(--accent); }
+.wc.snd .pads .on em { color: var(--text); }
+.wc svg.g { width: 2.25em; height: 2.25em; fill: currentColor; stroke: none; }
+.wc.snd .foot { display: flex; align-items: center; justify-content: space-between; height: 3em; margin-top: auto; color: var(--text-2); }
+.wc.snd .foot span { display: flex; align-items: center; gap: .5em; font-size: 1.35em; }
+.wc.snd .foot svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.wc.snd .foot .off { background: var(--surface-2); border-radius: 999px; padding: .35em .9em; color: var(--text); }
+.wc.snd .foot .off svg { fill: currentColor; stroke: none; width: .9em; height: .9em; }
+.scr .slot .wc.sd { display: flex; flex-direction: column; padding-bottom: .6em; }
+.group.sounds .row { flex-wrap: nowrap; padding-top: 8px; padding-bottom: 6px; }
+.group.sounds .row .txt b { display: flex; align-items: center; gap: 10px; }
+.group.sounds .row .txt b .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group.sounds .row .range { width: 100%; }
+.group.sounds .gl { display: flex; flex: none; }
+.group.sounds .gl svg.g { width: 20px; height: 20px; fill: currentColor; stroke: none; color: var(--text-2); }
+.group.sounds .row.pad .gl svg.g { color: var(--accent); }
+.group.sounds .onnow { color: var(--accent); font-size: var(--fs-lab); flex: none; }
+.group.sounds .divider { display: flex; align-items: center; gap: 10px; padding: 6px 12px; color: var(--accent); font-size: var(--fs-cap); }
+.group.sounds .divider::after { content: ""; flex: 1; border-top: 1px dashed #6b5432; }
+.group.credits .txt span a { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }

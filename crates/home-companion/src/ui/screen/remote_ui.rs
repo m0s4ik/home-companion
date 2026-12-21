@@ -457,6 +457,11 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("city", None),
     ("trends", None),
     ("music", None),
+    // The radio: what plays and the stations, as the music page.
+    ("radio", None),
+    ("stations", None),
+    // The background sounds: what is on and the sleep timer.
+    ("sounds", None),
     ("what", None),
     ("settings", None),
     ("language", None),

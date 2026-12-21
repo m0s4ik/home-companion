@@ -21,10 +21,12 @@ pub mod mirror;
 pub mod mirror_video;
 pub mod next;
 pub mod platform_fb;
+pub mod radio_view;
 pub mod remote_input;
 pub mod renderer;
 pub mod screen;
 pub mod sensors;
+pub mod sounds_view;
 pub mod touch;
 pub mod weather;
 pub mod webview;
@@ -235,7 +237,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_cards(&self, cards: &[CardView]);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
-    /// Settings → Screen → Widgets: every page in the turn's order (kind, label, on, the line
+    /// More → Widgets: every page in the turn's order (kind, label, on, the line
     /// under it), the interval in seconds (0 = by hand), and the Screen page's line ("3 on").
     fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str);
     fn on_widget_toggled(&self, f: impl Fn(String, bool) + 'static);
@@ -314,6 +316,27 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
+    /// More's Widgets tile: "5 on the home · Radio on air".
+    fn set_tile_widgets(&self, line: &str);
+    /// The radio (radio_view.rs): it is what plays (the music's ways open its page), the Radio
+    /// page.
+    fn set_radio(&self, on: bool, p: &radio_view::RadioPage);
+    /// The Stations page: its chips, its list.
+    fn set_stations(&self, p: &radio_view::StationsPage);
+    /// A short line over the Stations page ("" none).
+    fn set_radio_notice(&self, line: &str);
+    /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
+    fn set_more_at_end(&self, end: bool);
+    /// The radio's controls, anywhere: (action, key or index), see companion.slint.
+    fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
+    /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
+    fn set_sounds(&self, p: &sounds_view::SoundsPage);
+    /// A short line over the home and the Sounds page ("" none): a refusal.
+    fn set_sounds_notice(&self, line: &str);
+    /// The sounds' controls: ("toggle", key), ("timer", minutes), ("all-off", "").
+    fn on_sounds_action(&self, f: impl Fn(String, String) + 'static);
+    /// A sound's level bar: (key, 0-100).
+    fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static);
     fn set_settings_values(&self, v: &SettingsView);
     fn set_setup(&self, wifi: &str, ha: &str);
     /// The link page: its QR code (None = leave it), a status line, linked.
@@ -768,6 +791,22 @@ macro_rules! impl_screen {
                     widgets_every,
                     widgets_by_hand,
                     widgets_hint,
+                    radio,
+                    radio_favourites,
+                    radio_all_stations,
+                    radio_stations,
+                    radio_none,
+                    radio_none_text,
+                    radio_loading,
+                    radio_empty,
+                    radio_empty_favourites,
+                    radio_offline,
+                    radio_offline_text,
+                    radio_failed,
+                    radio_retry,
+                    sounds,
+                    sounds_all,
+                    sounds_all_off,
                     panel_access,
                     panel_access_on,
                     panel_access_off,
@@ -1130,6 +1169,7 @@ macro_rules! impl_screen {
                     .rows
                     .iter()
                     .map(|r| $m::WidgetRow {
+                        key: r.key.as_str().into(),
                         left: r.left.as_str().into(),
                         text: r.text.as_str().into(),
                         right: r.right.as_str().into(),
@@ -1160,6 +1200,19 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_widget_count(self, w.count as i32);
                 $m::CompanionWindow::set_widget_seq(self, w.seq as i32);
                 $m::CompanionWindow::set_widget_tappable(self, v.kind.tappable());
+                let live = v.live.clone().unwrap_or_default();
+                $m::CompanionWindow::set_widget_live_shown(self, v.live.is_some());
+                $m::CompanionWindow::set_widget_live(
+                    self,
+                    $m::WidgetRow {
+                        key: live.key.into(),
+                        left: live.left.into(),
+                        text: live.text.into(),
+                        right: live.right.into(),
+                        note: live.note.into(),
+                        ..Default::default()
+                    },
+                );
                 $m::CompanionWindow::set_widget_shown(self, true);
             }
             fn set_widget_settings(
@@ -1302,6 +1355,105 @@ macro_rules! impl_screen {
             }
             fn on_note_delete(&self, f: impl Fn(i64) + 'static) {
                 $m::CompanionWindow::on_note_delete(self, move |id| f(id as i64))
+            }
+            fn set_tile_widgets(&self, line: &str) {
+                $m::CompanionWindow::set_tile_widgets(self, line.into());
+            }
+            fn set_radio(&self, on: bool, p: &radio_view::RadioPage) {
+                let st = |v: &radio_view::StationView| $m::RadioStation {
+                    key: v.key.as_str().into(),
+                    initials: v.initials.as_str().into(),
+                    name: v.name.as_str().into(),
+                    detail: v.detail.as_str().into(),
+                    playing: v.playing,
+                    favourite: v.favourite,
+                };
+                let favs: Vec<$m::RadioStation> = p.favourites.iter().map(st).collect();
+                $m::CompanionWindow::set_radio_on(self, on);
+                $m::CompanionWindow::set_radio_empty(self, p.empty);
+                $m::CompanionWindow::set_radio_now(self, st(&p.now));
+                $m::CompanionWindow::set_radio_subtitle(self, p.subtitle.as_str().into());
+                $m::CompanionWindow::set_radio_detail(self, p.detail.as_str().into());
+                $m::CompanionWindow::set_radio_state(self, p.state.as_str().into());
+                $m::CompanionWindow::set_radio_sounding(self, p.sounding);
+                $m::CompanionWindow::set_radio_favourites(self, model!(favs));
+                $m::CompanionWindow::set_radio_bar(self, p.bar.as_str().into());
+            }
+            fn set_stations(&self, p: &radio_view::StationsPage) {
+                let chips: Vec<slint::SharedString> =
+                    p.chips.iter().map(|c| c.as_str().into()).collect();
+                let rows: Vec<$m::RadioStation> = p
+                    .rows
+                    .iter()
+                    .map(|v| $m::RadioStation {
+                        key: v.key.as_str().into(),
+                        initials: v.initials.as_str().into(),
+                        name: v.name.as_str().into(),
+                        detail: v.detail.as_str().into(),
+                        playing: v.playing,
+                        favourite: v.favourite,
+                    })
+                    .collect();
+                $m::CompanionWindow::set_stations_chips(self, model!(chips));
+                $m::CompanionWindow::set_stations_chosen(self, p.chosen as i32);
+                $m::CompanionWindow::set_stations_state(self, p.state.as_str().into());
+                $m::CompanionWindow::set_stations_rows(self, model!(rows));
+            }
+            fn set_radio_notice(&self, line: &str) {
+                $m::CompanionWindow::set_radio_notice(self, line.into());
+            }
+            fn set_more_at_end(&self, end: bool) {
+                $m::CompanionWindow::set_more_at_end(self, end);
+            }
+            fn on_radio_action(&self, f: impl Fn(String, String) + 'static) {
+                $m::CompanionWindow::on_radio_action(self, move |a, k| f(a.into(), k.into()))
+            }
+            fn set_sounds(&self, p: &sounds_view::SoundsPage) {
+                let tiles: Vec<$m::SoundTile> = p
+                    .tiles
+                    .iter()
+                    .map(|t| $m::SoundTile {
+                        key: t.key.as_str().into(),
+                        name: t.name.as_str().into(),
+                        on: t.on,
+                        level: t.level as i32,
+                    })
+                    .collect();
+                // Row by row while the sounds are the same (a level bar being dragged keeps
+                // its finger: a new model would make its tile again).
+                let current = $m::CompanionWindow::get_sounds_tiles(self);
+                let same = current
+                    .as_any()
+                    .downcast_ref::<VecModel<$m::SoundTile>>()
+                    .filter(|vm| {
+                        vm.row_count() == tiles.len()
+                            && tiles
+                                .iter()
+                                .enumerate()
+                                .all(|(i, t)| vm.row_data(i).is_some_and(|r| r.key == t.key))
+                    });
+                match same {
+                    Some(vm) => {
+                        for (i, t) in tiles.into_iter().enumerate() {
+                            if vm.row_data(i).as_ref() != Some(&t) {
+                                vm.set_row_data(i, t);
+                            }
+                        }
+                    }
+                    None => $m::CompanionWindow::set_sounds_tiles(self, model!(tiles)),
+                }
+                $m::CompanionWindow::set_sounds_on_count(self, p.on as i32);
+                $m::CompanionWindow::set_sounds_bar(self, p.bar.as_str().into());
+                $m::CompanionWindow::set_sounds_timer(self, p.timer as i32);
+            }
+            fn set_sounds_notice(&self, line: &str) {
+                $m::CompanionWindow::set_sounds_notice(self, line.into());
+            }
+            fn on_sounds_action(&self, f: impl Fn(String, String) + 'static) {
+                $m::CompanionWindow::on_sounds_action(self, move |a, k| f(a.into(), k.into()))
+            }
+            fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static) {
+                $m::CompanionWindow::on_sounds_level(self, move |k, v| f(k.into(), v))
             }
             fn set_tiles(&self, chat: &str, timers: &str, settings: &str) {
                 $m::CompanionWindow::set_tile_chat(self, chat.into());

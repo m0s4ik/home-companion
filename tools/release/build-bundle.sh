@@ -80,6 +80,9 @@ file "$STAGE/opt/airplay/uxplay" | grep -q 'ARM aarch64' || { echo "uxplay: not 
 echo "== data, packaging, docs"
 cp -R characters "$STAGE/opt/characters"
 cp -R locales "$STAGE/opt/locales"
+# The background sounds (sounds/ambient, credits in its CREDITS.md): beside the locales, as the body
+# looks for them.
+cp -R sounds "$STAGE/opt/sounds"
 # The board's icons (every MDI icon as path data, read by the body only for a tile's icon that is
 # not built in): beside the locales, as the body looks for them.
 if [ -z "${MDI_JS:-}" ]; then
@@ -121,6 +124,9 @@ cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.s
     echo "- TensorFlow Lite Micro, microfrontend, FlatBuffers (Apache-2.0) and KISS FFT (BSD-3-Clause) in
   opt/home-companion (the wake word): licenses/wakeword-THIRD_PARTY.md.
 - femtovg 0.27.0 (in opt/home-companion): MIT OR Apache-2.0, with source/femtovg-0.27.0-rotation.patch."
+    echo "- opt/sounds/ambient: ten recordings from Blanket's sounds (freesound.org, soundbible.com): CC0-1.0,"
+    echo "  public domain, CC-BY-4.0 and CC-BY-3.0, each one's author, source and changes in"
+    echo "  opt/sounds/ambient/CREDITS.md (mono, 48 kHz, levelled, re-encoded)."
     echo "- opt/icons/mdi.json and the board's built-in icons in opt/home-companion: Material Design Icons 7.4.47"
     echo "  (Pictogrammers, https://pictogrammers.com/library/mdi/), path data from @mdi/js, Apache-2.0"
     echo "  (licenses/Apache-2.0.txt); the screen's other icons are the same set."

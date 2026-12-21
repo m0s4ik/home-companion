@@ -55,6 +55,11 @@ enabled = @AIRPLAY@
 # [conversation]
 # follow_up_seconds = 6
 
+[sounds]
+# Background sounds (rain, a fireplace... up to four at once): false = never offered. Their
+# recordings are /opt/home-companion/sounds/ambient (dir = "" finds them beside the locales).
+enabled = true
+
 [audio.record]
 # Keep the phrases said after the wake word (to tune the wake word and the reflexes)
 enabled = false

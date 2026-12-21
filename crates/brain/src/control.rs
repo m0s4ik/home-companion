@@ -18,7 +18,10 @@
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
-//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection |
+//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`) |
+//! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]`, its background sounds for `["sounds"]` |
+//! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
+//! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
 //! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…]}` | `{"ok":true}`: the body's Home Assistant link; `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
 //! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`) |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
@@ -41,33 +44,83 @@ use serde_json::{Value, json};
 use crate::agent::Brain;
 use crate::question::Via;
 
+/// Events a subscription gets only when it names them in `only`.
+pub const ON_REQUEST: &[&str] = &["radio", "sounds"];
+
+/// One subscription: everything but [`ON_REQUEST`] (None), or only the events named.
+struct Subscriber {
+    stream: UnixStream,
+    only: Option<Vec<String>>,
+}
+
+impl Subscriber {
+    fn wants(&self, event: &str) -> bool {
+        match &self.only {
+            None => !ON_REQUEST.contains(&event),
+            Some(names) => names.iter().any(|n| n == event),
+        }
+    }
+}
+
 /// The connections that asked for events.
 #[derive(Default)]
 pub struct Hub {
-    subscribers: Mutex<Vec<UnixStream>>,
+    subscribers: Mutex<Vec<Subscriber>>,
 }
 
 impl Hub {
-    /// Sends each event to every subscriber; a subscriber that cannot take it is dropped.
+    /// Sends each event to every subscriber that wants it; a subscriber that cannot take one
+    /// is dropped.
     pub fn broadcast(&self, events: &[Value]) {
         if events.is_empty() {
             return;
         }
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
-        subs.retain_mut(|s| events.iter().all(|e| writeln!(s, "{e}").is_ok()));
+        subs.retain_mut(|s| {
+            events.iter().all(|e| {
+                let name = e.get("event").and_then(Value::as_str).unwrap_or("");
+                !s.wants(name) || writeln!(s.stream, "{e}").is_ok()
+            })
+        });
     }
 
     /// A subscriber added by hand (tests: one end of a `UnixStream::pair`).
     #[doc(hidden)]
     pub fn add_subscriber(&self, s: UnixStream) {
+        self.add(s, None);
+    }
+
+    /// The same for a subscription to the events named only.
+    #[doc(hidden)]
+    pub fn add_subscriber_only(&self, s: UnixStream, only: &[&str]) {
+        self.add(s, Some(only.iter().map(|n| n.to_string()).collect()));
+    }
+
+    fn add(&self, stream: UnixStream, only: Option<Vec<String>>) {
         self.subscribers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(s);
+            .push(Subscriber { stream, only });
     }
 
+    /// The body's full subscriptions (its screen).
     pub fn subscribers(&self) -> usize {
-        self.subscribers.lock().map_or(0, |s| s.len())
+        self.subscribers
+            .lock()
+            .map_or(0, |s| s.iter().filter(|s| s.only.is_none()).count())
+    }
+
+    /// The subscriptions that asked for `event` by name (the body's radio for `radio`).
+    pub fn subscribers_of(&self, event: &str) -> usize {
+        self.subscribers.lock().map_or(0, |s| {
+            s.iter()
+                .filter(|s| {
+                    s.only
+                        .as_ref()
+                        .is_some_and(|o| o.iter().any(|n| n == event))
+                })
+                .count()
+        })
     }
 }
 
@@ -198,6 +251,14 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                 Err(e) => err(e.key()),
             }
         }
+        "radio.result" => {
+            let taken = brain.radio_result(id, req.get("result").cloned().unwrap_or(Value::Null));
+            json!({"ok": true, "taken": taken})
+        }
+        "sounds.result" => {
+            let taken = brain.sounds_result(id, req.get("result").cloned().unwrap_or(Value::Null));
+            json!({"ok": true, "taken": taken})
+        }
         "subscribe" => return (json!({"ok": true}), true),
         other => err(format!("unknown command {other:?}")),
     };
@@ -229,15 +290,22 @@ fn serve(brain: &Brain, hub: &Hub, stream: UnixStream) -> std::io::Result<()> {
         let (a, subscribe) = answer(brain, &req);
         writeln!(w, "{a}")?;
         if subscribe {
-            for e in brain.replay() {
-                writeln!(w, "{e}")?;
+            let only: Option<Vec<String>> = req.get("only").and_then(Value::as_array).map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .take(8)
+                    .collect()
+            });
+            // The reminders and the board are for the full subscription (the screen).
+            if only.is_none() {
+                for e in brain.replay() {
+                    writeln!(w, "{e}")?;
+                }
             }
             // From now on the connection only receives; the body keeps it open.
             stream.set_read_timeout(None)?;
-            hub.subscribers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(w);
+            hub.add(w, only);
             return Ok(());
         }
     }
@@ -287,12 +355,48 @@ mod tests {
             assert!(!subscribe);
             let error = a["error"].as_str().unwrap_or("");
             assert!(!error.starts_with("unknown command"), "{line}: {a}");
-            if req["cmd"] == "ha.token" {
+            if matches!(
+                req["cmd"].as_str(),
+                Some("ha.token" | "radio.result" | "sounds.result")
+            ) {
                 assert_eq!(a["ok"], true, "{a}");
             }
         }
         let (a, _) = answer(&brain, &json!({"cmd": "confirm.answer", "id": 1}));
         assert_eq!(a["ok"], false);
+        // A radio result nobody waits for: taken by no one.
+        let (a, _) = answer(
+            &brain,
+            &json!({"cmd": "radio.result", "id": 99, "result": {}}),
+        );
+        assert_eq!(
+            (a["ok"].clone(), a["taken"].clone()),
+            (json!(true), json!(false))
+        );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The radio's events go only to the subscription that asked for them; the screen's gets
+    /// everything else.
+    #[test]
+    fn subscriptions_by_event() {
+        use std::io::Read;
+        let hub = Hub::default();
+        let (mut screen, theirs) = UnixStream::pair().unwrap();
+        hub.add_subscriber(theirs);
+        let (mut radio, theirs) = UnixStream::pair().unwrap();
+        hub.add_subscriber_only(theirs, &["radio"]);
+        assert_eq!((hub.subscribers(), hub.subscribers_of("radio")), (1, 1));
+        hub.broadcast(&[
+            crate::events::timer(60, None),
+            crate::events::radio(3, "stop", None),
+        ]);
+        drop(hub);
+        let mut got = String::new();
+        screen.read_to_string(&mut got).unwrap();
+        assert!(got.contains("\"timer\"") && !got.contains("radio"), "{got}");
+        got.clear();
+        radio.read_to_string(&mut got).unwrap();
+        assert!(got.contains("\"radio\"") && !got.contains("timer"), "{got}");
     }
 }

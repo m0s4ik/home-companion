@@ -11,6 +11,7 @@ use super::{
     DEMO_DATE, DEMO_NOW, demo_cities, demo_events, demo_ha, demo_quotes, local_hm, widget_words,
 };
 use crate::ha::weather::Weather;
+use crate::radio::{PlayState, Station, Status};
 use crate::ui::lists::ShopList;
 use crate::ui::next::{self, NextItem};
 use crate::ui::widgets::{self, CheckRow, CityRow, Person, Playing, Sources, Trend, WidgetRow};
@@ -33,6 +34,10 @@ pub struct Samples {
     pub people: Vec<Person>,
     /// The demo board's custom widget.
     pub custom: Vec<widgets::CustomPage>,
+    /// The radio on air with the sample favourites.
+    pub radio: crate::ui::radio_view::RadioSource,
+    /// The background sounds with two on and the sleep timer.
+    pub sounds: crate::ui::sounds_view::SoundsSource,
 }
 
 impl Samples {
@@ -51,6 +56,8 @@ impl Samples {
             people: &self.people,
             custom: &self.custom,
             picks: &[],
+            radio: Some(&self.radio),
+            sounds: Some(&self.sounds),
         }
     }
 }
@@ -224,7 +231,93 @@ pub fn samples(l: &Locale) -> Samples {
                 rows: super::board_ui::custom_rows(&v),
             }]
         },
+        radio: crate::ui::radio_view::source(Some(&radio_status(l)), &radio_favourites(l), &|k| {
+            l.text(k).to_string()
+        }),
+        sounds: crate::ui::sounds_view::source(&sounds_status(true), &|k| l.text(k).to_string())
+            .unwrap_or_default(),
     }
+}
+
+/// The background sounds in their default order: rain (70) and the fireplace (45) on with
+/// the sleep timer at 42 minutes (`on`), or all off.
+pub fn sounds_status(on: bool) -> crate::sounds::Status {
+    let keys = crate::sounds::catalogue::FILE_KEYS
+        .into_iter()
+        .chain(["white-noise", "pink-noise"]);
+    let sounds: Vec<crate::sounds::SoundStatus> = keys
+        .map(|k| crate::sounds::SoundStatus {
+            key: k.to_string(),
+            on: on && matches!(k, "rain" | "fireplace"),
+            level: match k {
+                "rain" => 70,
+                "fireplace" => 45,
+                _ => 50,
+            },
+        })
+        .collect();
+    crate::sounds::Status {
+        on: sounds.iter().filter(|x| x.on).count(),
+        sounds,
+        timer: on.then(|| std::time::Duration::from_secs(41 * 60 + 30)),
+        timer_minutes: on.then_some(60),
+    }
+}
+
+/// An invented station of the samples (no real broadcaster; addresses on radio.example).
+fn station(n: u32, name: &str, tags: &[&str], codec: &str, bitrate: u32) -> Station {
+    Station {
+        uuid: format!("0a1b2c3d-0000-4000-8000-{n:012}"),
+        name: name.into(),
+        url: format!("https://radio.example/{n}"),
+        codec: codec.into(),
+        bitrate,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        country: String::new(),
+    }
+}
+
+/// The sample favourites, named in the locale (`[sample] radio_names`).
+pub fn radio_favourites(l: &Locale) -> Vec<Station> {
+    const TAGS: [(&[&str], &str, u32); 6] = [
+        (&["jazz"], "MP3", 128),
+        (&["lofi", "chillhop"], "AAC", 96),
+        (&["classical"], "MP3", 192),
+        (&["news"], "MP3", 64),
+        (&["rock"], "MP3", 128),
+        (&["pop"], "OGG", 160),
+    ];
+    l.sample("radio_names")
+        .split('|')
+        .zip(TAGS)
+        .enumerate()
+        .map(|(i, (name, (tags, codec, rate)))| station(i as u32 + 1, name, tags, codec, rate))
+        .collect()
+}
+
+/// The first favourite on air with a title.
+pub fn radio_status(l: &Locale) -> Status {
+    Status {
+        station: radio_favourites(l).remove(0),
+        state: PlayState::Playing,
+        artist: l.sample("radio_artist").into(),
+        title: l.sample("radio_track").into(),
+    }
+}
+
+/// A genre's list as Radio Browser would send it (the Stations page's sample): the first is
+/// a favourite.
+pub fn radio_list(l: &Locale) -> Vec<Station> {
+    let mut v = vec![radio_favourites(l).remove(0)];
+    v.extend([
+        station(11, "Smooth Corner", &["jazz", "lounge"], "MP3", 192),
+        station(12, "Blue Hour", &["jazz", "bebop"], "MP3", 128),
+        station(13, "Swing Avenue", &["swing"], "AAC", 96),
+        station(14, "Bossa Mare", &["bossa nova"], "MP3", 128),
+        station(15, "Late Night Trio", &["jazz"], "MP3", 320),
+        station(16, "Quiet Keys", &["jazz", "piano"], "OGG", 128),
+    ]);
+    v
 }
 
 #[cfg(test)]

@@ -10,7 +10,9 @@
 //! `shopping.list|add|done|remove`, `sessions.list|revoke`, and the widget's (widget_ops.rs:
 //! `widgets.get|order|samples`, `search.start|status`, `quotes|cities|sensors.add|remove|move`,
 //! `player.set`, `people.set`, `notes.list|add|edit|remove`, `undo`; their answers carry the pages'
-//! previews as the screen draws them, `pages`), and the remote screen's (remote.rs:
+//! previews as the screen draws them, `pages`), the radio's (radio_ops.rs:
+//! `radio.add|remove|move|play|stop|status`), the background sounds' (sounds_ops.rs:
+//! `sounds.status|order|level`), and the remote screen's (remote.rs:
 //! `screen.status|start|frame|input|home|stop`). With the panel switched off every
 //! op but `hello` and `strings` answers `off`.
 //!
@@ -133,6 +135,50 @@ pub trait PanelHost: model::Host {
     /// ones only).
     fn board_icons_file(&self) -> Option<std::path::PathBuf> {
         None
+    }
+    /// The radio's station on (None: off) and the favourites, as the screen holds them.
+    fn radio_status(&self) -> Option<crate::radio::Status> {
+        None
+    }
+    fn radio_favourites(&self) -> Vec<crate::radio::Station> {
+        Vec::new()
+    }
+    /// A command for the radio, sent to the core as the screen's own (already checked); a
+    /// change of the favourites shows on the screen at once (radio_ops::favourites_after).
+    fn radio_do(&self, c: crate::radio::Command) {
+        let _ = c;
+    }
+    /// Starts search `id` of the radio's stations by name (`q` checked); false while another
+    /// one still waits.
+    fn radio_search(&self, id: &str, q: &str) -> bool {
+        let _ = (id, q);
+        false
+    }
+    fn radio_search_state(&self, id: &str) -> super::radio_ops::Search {
+        let _ = id;
+        super::radio_ops::Search::Unknown
+    }
+    /// `[radio] enabled` of this body: off, every radio request is refused (`radio_off`).
+    fn radio_enabled(&self) -> bool {
+        true
+    }
+    /// What the radio refused a moment ago (`list_full`, `bad_address`, `not_saved`): the
+    /// panel's answers come before the radio has done the change, its next status says so.
+    fn radio_refused(&self) -> Option<&'static str> {
+        None
+    }
+    /// `[sounds] enabled` of this body: off, every sounds request is refused (`sounds_off`).
+    fn sounds_enabled(&self) -> bool {
+        true
+    }
+    /// The background sounds as the screen holds them (every sound in the user's order).
+    fn sounds_status(&self) -> crate::sounds::Status {
+        Default::default()
+    }
+    /// A command for the sounds, sent to the core as the screen's own (already checked); an
+    /// order or a level shows on the screen at once (sounds_ops::status_after).
+    fn sounds_do(&self, c: crate::sounds::Command) {
+        let _ = c;
     }
     /// Settings → Access from the browser → Remote screen is on (on the device only).
     fn remote_enabled(&self) -> bool {
@@ -295,6 +341,8 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_empty_playing",
     "panel_empty_home",
     "panel_empty_custom",
+    "panel_empty_radio",
+    "panel_empty_sounds",
     "panel_preview_sample",
     "panel_rows_prev",
     "panel_rows_next",
@@ -325,6 +373,42 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_what_playing",
     "panel_what_home",
     "panel_what_custom",
+    "panel_what_radio",
+    "panel_what_sounds",
+    "panel_search_radio",
+    "panel_add_radio",
+    "panel_radio_mine",
+    "panel_radio_listen_x",
+    "panel_radio_stop_x",
+    "panel_radio_add_x",
+    "panel_radio_on_device",
+    "panel_radio_now",
+    "panel_radio_stop",
+    "panel_radio_starting",
+    "panel_radio_stopped",
+    "panel_radio_by_hand",
+    "panel_radio_address",
+    "panel_radio_name",
+    "panel_radio_listen",
+    "panel_bad_address",
+    "panel_radio_why_offline",
+    "panel_radio_why_busy",
+    "panel_radio_why_bad_query",
+    "panel_radio_why_bad_answer",
+    "panel_radio_src",
+    "panel_radio_off",
+    "panel_not_saved",
+    "sounds_all_off",
+    "panel_sounds_mine",
+    "panel_sounds_help",
+    "panel_sounds_home",
+    "panel_sounds_level_x",
+    "panel_sounds_on",
+    "panel_sounds_empty",
+    "panel_sounds_off",
+    "panel_sounds_credits",
+    "panel_sounds_by",
+    "panel_sounds_credits_help",
     "panel_bought",
     "panel_bought_label",
     "panel_add_to",
@@ -638,6 +722,21 @@ pub fn handle(
             req,
         );
     }
+    if super::radio_ops::OPS.contains(&op) {
+        let alive: Vec<String> = sessions.list(now).iter().map(|s| s.hash.clone()).collect();
+        sessions.searches.keep_only(&alive);
+        let lang = lang_of(host, req);
+        let who = super::widget_ops::Caller {
+            me: &me,
+            lang: &lang,
+            now,
+        };
+        return super::radio_ops::handle(host, &mut sessions.searches, &who, op, req);
+    }
+    if super::sounds_ops::OPS.contains(&op) {
+        let lang = lang_of(host, req);
+        return super::sounds_ops::handle(host, op, req, &lang);
+    }
     if super::widget_ops::OPS.contains(&op) {
         let alive: Vec<String> = sessions.list(now).iter().map(|s| s.hash.clone()).collect();
         sessions.searches.keep_only(&alive);
@@ -946,6 +1045,17 @@ mod tests {
         touches: RefCell<Vec<crate::panel::remote::Touch>>,
         signs: RefCell<Vec<Option<String>>>,
         board: RefCell<crate::ui::board::Board>,
+        radio_favs: RefCell<Vec<crate::radio::Station>>,
+        radio_on: RefCell<Option<crate::radio::Status>>,
+        radio_cmds: RefCell<Vec<crate::radio::Command>>,
+        radio_searches: RefCell<crate::panel::radio_ops::Searches>,
+        /// What the directory answers a search at once (None: no answer yet).
+        radio_answer: RefCell<Option<Result<Vec<crate::radio::Station>, crate::radio::DirError>>>,
+        radio_enabled: Cell<bool>,
+        radio_refused: Cell<Option<&'static str>>,
+        sounds: RefCell<crate::sounds::Status>,
+        sounds_cmds: RefCell<Vec<crate::sounds::Command>>,
+        sounds_enabled: Cell<bool>,
     }
 
     impl model::Host for Host {
@@ -1173,9 +1283,25 @@ mod tests {
                 &|id| id.to_string(),
                 &|k| l.text(k).to_string(),
             );
+            let radio = crate::ui::radio_view::source(
+                self.radio_on.borrow().as_ref(),
+                &self.radio_favs.borrow(),
+                &|k| l.text(k).to_string(),
+            );
+            let sounds = self
+                .sounds_enabled
+                .get()
+                .then(|| {
+                    crate::ui::sounds_view::source(&self.sounds.borrow(), &|k| {
+                        l.text(k).to_string()
+                    })
+                })
+                .flatten();
             let real = crate::ui::widgets::Sources {
                 notes: &notes,
                 picks: &picks,
+                radio: Some(&radio),
+                sounds: sounds.as_ref(),
                 ..Default::default()
             };
             let chosen = crate::ui::widgets::Chosen {
@@ -1233,6 +1359,53 @@ mod tests {
                 _ => None,
             }
         }
+        fn radio_status(&self) -> Option<crate::radio::Status> {
+            self.radio_on.borrow().clone()
+        }
+        fn radio_favourites(&self) -> Vec<crate::radio::Station> {
+            self.radio_favs.borrow().clone()
+        }
+        fn radio_do(&self, c: crate::radio::Command) {
+            let after = crate::panel::radio_ops::favourites_after(&self.radio_favs.borrow(), &c);
+            if let Some(v) = after {
+                *self.radio_favs.borrow_mut() = v;
+            }
+            self.radio_cmds.borrow_mut().push(c);
+        }
+        fn radio_search(&self, id: &str, _q: &str) -> bool {
+            let mut s = self.radio_searches.borrow_mut();
+            let Some(r) = s.start(id, std::time::Instant::now()) else {
+                return false;
+            };
+            if let Some(a) = self.radio_answer.borrow().as_ref() {
+                s.answer(r, a);
+            }
+            true
+        }
+        fn radio_search_state(&self, id: &str) -> crate::panel::radio_ops::Search {
+            self.radio_searches
+                .borrow()
+                .state(id, std::time::Instant::now())
+        }
+        fn radio_enabled(&self) -> bool {
+            self.radio_enabled.get()
+        }
+        fn radio_refused(&self) -> Option<&'static str> {
+            self.radio_refused.get()
+        }
+        fn sounds_enabled(&self) -> bool {
+            self.sounds_enabled.get()
+        }
+        fn sounds_status(&self) -> crate::sounds::Status {
+            self.sounds.borrow().clone()
+        }
+        fn sounds_do(&self, c: crate::sounds::Command) {
+            let after = crate::panel::sounds_ops::status_after(&self.sounds.borrow(), &c);
+            if let Some(v) = after {
+                *self.sounds.borrow_mut() = v;
+            }
+            self.sounds_cmds.borrow_mut().push(c);
+        }
     }
 
     fn host(name: &str) -> Host {
@@ -1257,6 +1430,16 @@ mod tests {
             touches: RefCell::new(Vec::new()),
             signs: RefCell::new(Vec::new()),
             board: RefCell::new(Default::default()),
+            radio_favs: RefCell::new(Vec::new()),
+            radio_on: RefCell::new(None),
+            radio_cmds: RefCell::new(Vec::new()),
+            radio_searches: RefCell::new(Default::default()),
+            radio_answer: RefCell::new(None),
+            radio_enabled: Cell::new(true),
+            radio_refused: Cell::new(None),
+            sounds: RefCell::new(crate::ui::screen::samples::sounds_status(false)),
+            sounds_cmds: RefCell::new(Vec::new()),
+            sounds_enabled: Cell::new(true),
         }
     }
 
@@ -1333,6 +1516,15 @@ mod tests {
         "widgets.samples",
         "widgets.showing",
         "undo",
+        "radio.add",
+        "radio.remove",
+        "radio.move",
+        "radio.play",
+        "radio.stop",
+        "radio.status",
+        "sounds.status",
+        "sounds.order",
+        "sounds.level",
         "board.get",
         "board.set",
         "board.page.add",
@@ -1848,7 +2040,7 @@ mod tests {
             json!({"id": "next", "kind": "next", "on": true, "label": "Prossimi"})
         );
         assert_eq!(w["pages"][0]["kind"], "next");
-        assert_eq!(w["order"][9]["on"], false);
+        assert_eq!(w["order"][11]["on"], false);
         assert_eq!(w["lists"]["quotes"], json!([]));
         assert_eq!(w["limits"]["quotes"], 8);
         // The order: a permutation of every page, nothing else.
@@ -2179,6 +2371,513 @@ mod tests {
             call(&h, &mut s, json!({"op": "notes.list", "token": t}))["error"],
             "no_brain"
         );
+    }
+
+    fn station(n: u32) -> crate::radio::Station {
+        crate::radio::Station {
+            uuid: format!("0a1b2c3d-0000-4000-8000-{n:012}"),
+            name: format!("Station {n}"),
+            url: format!("https://radio.example/{n}"),
+            codec: "MP3".into(),
+            bitrate: 128,
+            tags: vec!["jazz".into(), "lounge".into()],
+            country: String::new(),
+        }
+    }
+
+    /// The background sounds from the browser: their order (a permutation of the sounds there
+    /// are, nothing else) and their levels reach the sounds as the screen's own commands, the
+    /// preview and the list follow at once; the credits of the recordings; `[sounds] enabled =
+    /// false` refuses everything.
+    #[test]
+    fn the_sounds_from_the_browser() {
+        use crate::sounds::Command;
+        let h = host("sounds");
+        let mut s = Sessions::default();
+        let t = pair(&h, &mut s);
+        let clock = Cell::new(0);
+        let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+            clock.set(clock.get() + 3);
+            req["token"] = json!(t);
+            handle(h, s, &req, at(clock.get()), &mut rng)
+        };
+        let r = go(&h, &mut s, json!({"op": "sounds.status"}));
+        let snd = &r["sounds"];
+        assert_eq!(snd["enabled"], true);
+        assert_eq!(snd["pads"], 6);
+        assert_eq!(snd["list"].as_array().unwrap().len(), 12);
+        assert_eq!(
+            snd["list"][0],
+            json!({"key": "rain", "name": "Rain", "level": 70, "on": false})
+        );
+        assert_eq!(snd["credits"].as_array().unwrap().len(), 10);
+        let rain = &snd["credits"][0];
+        assert_eq!(
+            (rain["author"].as_str(), rain["licence"].as_str()),
+            (Some("alex36917"), Some("CC BY 4.0"))
+        );
+        // The rotation lists the Sounds page, with its preview.
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert!(
+            w["order"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["kind"] == "sounds"),
+            "{w}"
+        );
+        assert_eq!(w["sounds"]["list"][0]["key"], "rain");
+        let pads = |w: &Value| -> Vec<String> {
+            let p = w["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["kind"] == "sounds")
+                .cloned()
+                .unwrap();
+            p["model"]["windows"][0]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["note"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(pads(&w)[0], "rain");
+        assert_eq!(pads(&w).len(), 6, "the widget's six");
+        let sp = w["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "sounds")
+            .cloned()
+            .unwrap();
+        assert_eq!(sp["model"]["layout"], "sounds");
+        // A new order: the pads of the preview follow it at once.
+        let mut keys: Vec<String> = snd["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["key"].as_str().unwrap().to_string())
+            .collect();
+        keys.reverse();
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "sounds.order", "order": keys.clone()}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["sounds"]["list"][0]["key"], "pink-noise");
+        assert_eq!(pads(&r)[..2], ["pink-noise", "white-noise"]);
+        assert_eq!(
+            h.sounds_cmds.borrow().last(),
+            Some(&Command::Order(keys.clone()))
+        );
+        // Anything but a permutation of the sounds there are: refused, nothing sent.
+        let n = h.sounds_cmds.borrow().len();
+        let mut dup = keys.clone();
+        dup[1] = dup[0].clone();
+        let mut alien = keys.clone();
+        alien[0] = "city".into();
+        for bad in [
+            json!(keys[..11]),
+            json!(dup),
+            json!(alien),
+            json!([keys.clone(), vec!["x".to_string()]].concat()),
+            json!("rain"),
+            Value::Null,
+        ] {
+            let r = go(&h, &mut s, json!({"op": "sounds.order", "order": bad}));
+            assert_eq!(r["error"], "invalid", "{bad}");
+        }
+        // A level: a sound there is, 0-100.
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "sounds.level", "key": "storm", "level": 15}),
+        );
+        assert_eq!(r["ok"], true);
+        let storm = r["sounds"]["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["key"] == "storm")
+            .cloned()
+            .unwrap();
+        assert_eq!(storm["level"], 15);
+        for (k, l) in [
+            (json!("storm"), json!(101)),
+            (json!("storm"), json!(-3)),
+            (json!("storm"), json!("15")),
+            (json!("city"), json!(15)),
+            (Value::Null, json!(15)),
+        ] {
+            let r = go(
+                &h,
+                &mut s,
+                json!({"op": "sounds.level", "key": k, "level": l}),
+            );
+            assert_eq!(r["error"], "invalid", "{k} {l}");
+        }
+        assert_eq!(h.sounds_cmds.borrow().len(), n + 1);
+        // Off on this device: every request refused, nothing sent, no preview.
+        h.sounds_enabled.set(false);
+        for req in [
+            json!({"op": "sounds.status"}),
+            json!({"op": "sounds.order", "order": keys}),
+            json!({"op": "sounds.level", "key": "storm", "level": 20}),
+        ] {
+            assert_eq!(go(&h, &mut s, req.clone())["error"], "sounds_off", "{req}");
+        }
+        assert_eq!(h.sounds_cmds.borrow().len(), n + 1);
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert_eq!(w["sounds"]["enabled"], false);
+        // Without a device let in: nothing.
+        let r = handle(
+            &h,
+            &mut s,
+            &json!({"op": "sounds.level", "key": "storm", "level": 20}),
+            at(clock.get() + 3),
+            &mut rng,
+        );
+        assert_eq!(r["error"], "no_session");
+    }
+
+    /// `[radio] enabled = false`: the panel hears so and every request is refused at once,
+    /// nothing reaches the radio (M3 of the review); a refusal that came after an answer is
+    /// in the next status (m12).
+    #[test]
+    fn the_radio_turned_off_and_refusals() {
+        let h = host("radio-off");
+        let mut s = Sessions::default();
+        let t = pair(&h, &mut s);
+        let clock = Cell::new(0);
+        let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+            clock.set(clock.get() + 3);
+            req["token"] = json!(t);
+            handle(h, s, &req, at(clock.get()), &mut rng)
+        };
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(
+            (r["radio"]["enabled"].clone(), r["radio"]["refused"].clone()),
+            (json!(true), Value::Null)
+        );
+        h.radio_refused.set(Some("list_full"));
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(r["radio"]["refused"], "list_full");
+        h.radio_refused.set(None);
+        h.radio_enabled.set(false);
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert_eq!(w["radio"]["enabled"], false, "{w}");
+        for req in [
+            json!({"op": "radio.status"}),
+            json!({"op": "radio.add", "url": "https://radio.example/x"}),
+            json!({"op": "radio.play", "url": "https://radio.example/x"}),
+            json!({"op": "radio.stop"}),
+            json!({"op": "radio.remove", "ref": "x"}),
+            json!({"op": "radio.move", "ref": "x", "to": 0}),
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        ] {
+            let r = go(&h, &mut s, req.clone());
+            assert_eq!(r["error"], "radio_off", "{req}: {r}");
+        }
+        assert!(h.radio_cmds.borrow().is_empty());
+        assert!(h.radio_favs.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_radio_from_the_browser() {
+        use crate::radio::{Command, DirError, PlayState, Status};
+        let h = host("radio");
+        let mut s = Sessions::default();
+        let t = pair(&h, &mut s);
+        let clock = Cell::new(0);
+        let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+            clock.set(clock.get() + 3);
+            req["token"] = json!(t);
+            handle(h, s, &req, at(clock.get()), &mut rng)
+        };
+        // Nothing yet: the radio off, no favourites, the limits.
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(r["radio"]["status"], Value::Null);
+        assert_eq!(r["radio"]["favourites"], json!([]));
+        assert_eq!(r["radio"]["limits"]["favourites"], 24);
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        assert_eq!(w["radio"]["favourites"], json!([]));
+        // A search by name: checked words, an id, waiting, then the stations.
+        for bad in ["", "a<b>", &"x".repeat(41), "a/b", "a\nb"] {
+            let r = go(
+                &h,
+                &mut s,
+                json!({"op": "search.start", "what": "radio", "q": bad}),
+            );
+            assert_eq!(r["error"], "invalid", "{bad}");
+        }
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "search.start", "what": "radio", "q": "Rock'n'Roll FM"}),
+        );
+        let id = r["id"].as_str().unwrap().to_string();
+        let st = go(&h, &mut s, json!({"op": "search.status", "id": id}));
+        assert_eq!(st["status"], "waiting");
+        // Another one while it waits: busy (the directory answers one at a time).
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        );
+        assert_eq!(r["error"], "search_busy");
+        // Offline: the reason in words the panel says.
+        let req = h
+            .radio_searches
+            .borrow()
+            .state(&id, std::time::Instant::now());
+        assert_eq!(req, crate::panel::radio_ops::Search::Waiting);
+        *h.radio_searches.borrow_mut() = Default::default();
+        *h.radio_answer.borrow_mut() = Some(Err(DirError::Unreachable("no route".into())));
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        );
+        let off = r["id"].as_str().unwrap().to_string();
+        let st = go(&h, &mut s, json!({"op": "search.status", "id": off}));
+        assert_eq!(
+            (st["status"].as_str(), st["why"].as_str()),
+            (Some("failed"), Some("offline"))
+        );
+        *h.radio_answer.borrow_mut() = Some(Err(DirError::Busy));
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        );
+        let busy = r["id"].as_str().unwrap().to_string();
+        let st = go(&h, &mut s, json!({"op": "search.status", "id": busy}));
+        assert_eq!(st["why"], "busy");
+        *h.radio_answer.borrow_mut() = Some(Ok(vec![station(1), station(2), station(3)]));
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "search.start", "what": "radio", "q": "jazz"}),
+        );
+        let id = r["id"].as_str().unwrap().to_string();
+        let st = go(&h, &mut s, json!({"op": "search.status", "id": id}));
+        assert_eq!(st["status"], "done");
+        assert_eq!(st["hits"][0]["ref"], station(1).uuid);
+        assert_eq!(st["hits"][0]["name"], "Station 1");
+        assert_eq!(st["hits"][0]["detail"], "Jazz, lounge · MP3 128 kbps");
+        // Add from the hits: the ref of this device's search only.
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": id, "ref": station(1).uuid}),
+        );
+        assert_eq!(r["added"], station(1).uuid);
+        assert_eq!(r["radio"]["favourites"][0]["name"], "Station 1");
+        assert_eq!(r["radio"]["favourites"][0]["detail"], "Jazz, lounge");
+        assert!(r["pages"].as_array().is_some());
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": id, "ref": station(1).uuid}),
+        );
+        assert_eq!(r["error"], "exists");
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": id, "ref": station(9).uuid}),
+        );
+        assert_eq!(r["error"], "invalid");
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": "f".repeat(32), "ref": station(2).uuid}),
+        );
+        assert_eq!(r["error"], "invalid");
+        go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": id, "ref": station(2).uuid}),
+        );
+        // By hand: http(s) only, a name cleaned, too long refused.
+        for (url, e) in [
+            ("ftp://radio.example/x", "bad_address"),
+            ("file:///etc/passwd", "bad_address"),
+            ("radio.example/x", "bad_address"),
+            ("", "bad_address"),
+        ] {
+            let r = go(
+                &h,
+                &mut s,
+                json!({"op": "radio.add", "url": url, "name": "X"}),
+            );
+            assert_eq!(r["error"], e, "{url}");
+        }
+        let long = format!("https://radio.example/{}", "a".repeat(600));
+        assert_eq!(
+            go(&h, &mut s, json!({"op": "radio.add", "url": long}))["error"],
+            "invalid"
+        );
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "url": "https://radio.example/mine.mp3",
+                                      "name": " My <b>own</b>\u{202e} "}),
+        );
+        assert_eq!(r["added"], "https://radio.example/mine.mp3");
+        assert_eq!(r["radio"]["favourites"][2]["name"], "My <b>own</b>");
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "url": "https://radio.example/bare"}),
+        );
+        assert_eq!(r["radio"]["favourites"][3]["name"], "radio.example");
+        // Reorder, remove and undo.
+        let key = |n: u32| station(n).uuid;
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.move", "ref": key(2), "to": 0}),
+        );
+        assert_eq!(r["radio"]["favourites"][0]["name"], "Station 2");
+        for bad in [
+            json!({"ref": key(2), "to": 4}),
+            json!({"ref": key(9), "to": 0}),
+            json!({"ref": key(2)}),
+        ] {
+            let mut q = bad.clone();
+            q["op"] = json!("radio.move");
+            assert_eq!(go(&h, &mut s, q)["error"], "invalid");
+        }
+        let r = go(&h, &mut s, json!({"op": "radio.remove", "ref": key(1)}));
+        assert_eq!(r["undo"], true);
+        assert_eq!(r["radio"]["favourites"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            go(&h, &mut s, json!({"op": "radio.remove", "ref": key(1)}))["error"],
+            "invalid"
+        );
+        let r = go(&h, &mut s, json!({"op": "undo"}));
+        assert_eq!(
+            r["radio"]["favourites"][1]["name"], "Station 1",
+            "back where it was"
+        );
+        // Full: a clear word.
+        *h.radio_favs.borrow_mut() = (100..124).map(station).collect();
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.add", "search": id, "ref": key(3)}),
+        );
+        assert_eq!(r["error"], "list_full");
+        assert_eq!(
+            go(
+                &h,
+                &mut s,
+                json!({"op": "radio.add", "url": "https://radio.example/z"})
+            )["error"],
+            "list_full"
+        );
+        *h.radio_favs.borrow_mut() = vec![station(1)];
+        // Listen on the device: a hit, a favourite, an address; never two in a second.
+        h.radio_cmds.borrow_mut().clear();
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.play", "search": id, "ref": key(3)}),
+        );
+        assert_eq!(r["ok"], true);
+        let r = go(&h, &mut s, json!({"op": "radio.play", "ref": key(1)}));
+        assert_eq!(r["ok"], true);
+        let r = go(
+            &h,
+            &mut s,
+            json!({"op": "radio.play", "url": "https://radio.example/try"}),
+        );
+        assert_eq!(r["ok"], true);
+        let now = handle(
+            &h,
+            &mut s,
+            &json!({"op": "radio.play", "ref": key(1), "token": t}),
+            at(clock.get()),
+            &mut rng,
+        );
+        assert_eq!(now["error"], "slow_down");
+        assert_eq!(
+            go(&h, &mut s, json!({"op": "radio.play", "ref": key(7)}))["error"],
+            "invalid"
+        );
+        assert_eq!(
+            go(&h, &mut s, json!({"op": "radio.play", "url": "ftp://x"}))["error"],
+            "bad_address"
+        );
+        assert_eq!(
+            go(&h, &mut s, json!({"op": "radio.play"}))["error"],
+            "bad_address"
+        );
+        let played: Vec<String> = h
+            .radio_cmds
+            .borrow()
+            .iter()
+            .map(|c| match c {
+                Command::PlayStation(st) => st.url.clone(),
+                c => format!("{c:?}"),
+            })
+            .collect();
+        assert_eq!(
+            played,
+            [
+                "https://radio.example/3",
+                "https://radio.example/1",
+                "https://radio.example/try"
+            ]
+        );
+        // What plays, in the screen's words; stop.
+        *h.radio_on.borrow_mut() = Some(Status {
+            station: station(1),
+            state: PlayState::Playing,
+            artist: "Miles".into(),
+            title: "Blue".into(),
+        });
+        let r = go(&h, &mut s, json!({"op": "radio.status"}));
+        assert_eq!(
+            r["radio"]["status"],
+            json!({"ref": key(1), "name": "Station 1", "state": "playing",
+                                                "aside": "On air", "line": "Blue · Miles"})
+        );
+        let r = go(&h, &mut s, json!({"op": "radio.stop"}));
+        assert_eq!(r["ok"], true);
+        assert_eq!(h.radio_cmds.borrow().last(), Some(&Command::Stop));
+        // The preview: the radio's page drawn from the body's model.
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        let p = w["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "radio")
+            .cloned()
+            .unwrap();
+        assert_eq!(p["status"], "1 chosen · Radio Browser");
+        let m = &p["model"];
+        assert_eq!(m["layout"], "radio");
+        assert_eq!(m["live"]["text"], "Station 1");
+        assert_eq!(m["live"]["right"], "Blue · Miles");
+        assert_eq!(m["live"]["note"], "playing");
+        assert_eq!(m["windows"][0]["aside"], "On air");
+        assert_eq!(m["windows"][0]["rows"][0]["trend"], 1, "the chip on air");
+        // Off: the favourites as rows, nothing live.
+        *h.radio_on.borrow_mut() = None;
+        let w = go(&h, &mut s, json!({"op": "widgets.get"}));
+        let p = w["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "radio")
+            .cloned()
+            .unwrap();
+        assert_eq!(p["model"]["layout"], "rows");
+        assert!(p["model"].get("live").is_none());
+        assert_eq!(p["model"]["windows"][0]["rows"][0]["text"], "Station 1");
     }
 
     #[test]

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `check-config`. None of
-//! them plays a sound.
+//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `check-config`, `radio`, `sounds`.
+//! None of them plays a sound but `radio play`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -247,4 +247,143 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
         _ => unreachable!(),
     }
     Ok(())
+}
+
+/// `radio search|country|tag <words>`: a list from Radio Browser, one station a line;
+/// `radio play <url>`: the address through the configured audio for `seconds` (its states and
+/// titles printed), as the body would play it.
+pub fn radio(cfg: &Config, action: &str, arg: &str, seconds: f64) -> Result<(), String> {
+    use crate::radio::{Command, Event, PlayState, Query, directory::Directory};
+    let query = match action {
+        "search" => Some(Query::Name(arg.into())),
+        "country" => Some(Query::Country(arg.into())),
+        "tag" => Some(Query::Tag(arg.into())),
+        _ => None,
+    };
+    if let Some(q) = query {
+        let mut d = Directory::new(crate::feeds::http::Curl::default());
+        let list = d.stations(&q, 30).map_err(|e| format!("radio: {e}"))?;
+        for s in &list {
+            println!(
+                "{}\t{} {}k\t{}\t{}\t{}\t{}",
+                s.name,
+                s.codec,
+                s.bitrate,
+                s.country,
+                s.tags.join(","),
+                s.uuid,
+                s.url
+            );
+        }
+        eprintln!("{} stations", list.len());
+        return Ok(());
+    }
+    let audio = audio::Audio::start(&cfg.audio_config(), Box::new(|_| {}))
+        .map_err(|e| format!("audio: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let radio = crate::radio::Radio::start(&cfg.radio, audio.player(), None, move |e| {
+        let _ = tx.send(e);
+    });
+    radio.command(Command::PlayUrl(arg.into()));
+    let until = std::time::Instant::now() + Duration::from_secs_f64(seconds);
+    let mut failed = None;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(Event::Status(Some(s))) => {
+                println!(
+                    "{:?} {} | {} - {}",
+                    s.state, s.station.name, s.artist, s.title
+                );
+                if let PlayState::Failed(f) = s.state {
+                    failed = Some(f);
+                    break;
+                }
+            }
+            Ok(Event::Refused(r)) => return Err(format!("radio: {r:?}")),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    radio.shutdown();
+    audio.stop();
+    match failed {
+        Some(f) => Err(format!("radio: {f:?}")),
+        None => Ok(()),
+    }
+}
+
+/// `sounds list` (the catalogue) or `sounds play KEY[:LEVEL]...` (through the configured audio,
+/// `[audio] playback = "null"` for a measurement without a speaker): the CPU it took is printed.
+pub fn sounds(
+    cfg: &Config,
+    play: Option<&[(String, Option<u8>)]>,
+    seconds: f64,
+) -> Result<(), String> {
+    use crate::sounds::{Catalogue, Command, Event, catalogue::Kind};
+    let dir = std::path::Path::new(&cfg.sounds.dir);
+    let Some(play) = play else {
+        for e in Catalogue::load(dir).entries() {
+            let what = match &e.kind {
+                Kind::File(p) => p.display().to_string(),
+                Kind::White => "made: white noise".into(),
+                Kind::Pink => "made: pink noise".into(),
+            };
+            println!("{}\t{}\t{}", e.key, e.level, what);
+        }
+        return Ok(());
+    };
+    let audio = audio::Audio::start(&cfg.audio_config(), Box::new(|_| {}))
+        .map_err(|e| format!("audio: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let sounds = crate::sounds::Sounds::start(&cfg.sounds, dir, audio.player(), None, move |e| {
+        let _ = tx.send(e);
+    });
+    let cpu0 = audio::process_cpu_seconds();
+    let t0 = std::time::Instant::now();
+    for (k, l) in play {
+        if let Some(l) = l {
+            sounds.command(Command::Level {
+                key: k.clone(),
+                level: *l,
+            });
+        }
+        sounds.command(Command::On(k.clone()));
+    }
+    let until = t0 + Duration::from_secs_f64(seconds);
+    let mut refused = None;
+    while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(Event::Refused(r)) => {
+                eprintln!("sounds: refused: {r:?}");
+                refused.get_or_insert(r);
+            }
+            Ok(Event::Status(_)) => {}
+            Err(_) => break,
+        }
+    }
+    let on: Vec<String> = sounds
+        .status()
+        .sounds
+        .into_iter()
+        .filter(|s| s.on)
+        .map(|s| format!("{}:{}", s.key, s.level))
+        .collect();
+    let wall = t0.elapsed().as_secs_f64();
+    let cpu = audio::process_cpu_seconds() - cpu0;
+    let t = std::time::Instant::now();
+    sounds.shutdown();
+    let stop = t.elapsed();
+    audio.stop();
+    println!(
+        "sounds {}: {:.1} s, CPU {:.2} s = {:.1}% of a core (the whole process); stopped in {} ms",
+        on.join(" "),
+        wall,
+        cpu,
+        100.0 * cpu / wall,
+        stop.as_millis()
+    );
+    match refused {
+        Some(r) => Err(format!("sounds: {r:?}")),
+        None => Ok(()),
+    }
 }

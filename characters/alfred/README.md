@@ -24,6 +24,10 @@ of home-companion.
 - **Done**: `animations/done.png` (48 frames, 3 s), a courteous bow with the right hand on the chest after a house
   command: from `idle.png` to the bow (0-19), held (20-28), back to `idle.png` (29-47). The bow's pose was drawn with
   gpt-image-2.5-flare from `idle.png`, the two clips (idle to bow, bow to idle) with Wan 2.2 like the others.
+- **Idle gestures**: `animations/idle_watch.png`, `idle_moustache.png`, `idle_sleeve.png`, `idle_waistcoat.png` (3.6 to
+  5 s each): `idle_2`…`idle_5`, played in turn with the idle loop while the screen is awake. Each goes from `idle.png` to
+  its pose and back without stopping there; the watch comes out of the waistcoat pocket and goes back, nothing stays on
+  him, and his mouth stays closed. Poses drawn with gpt-image-2.5-flare from `idle.png`, clips with Wan 2.2 like the others.
 - **Night**: `poses/sleeping.png` (drawn with gpt-image-2 from `idle.png`: eyes closed, a nightcap) at 60 % on the
   background, as the night clips are. `animations/night.png` (224 frames, made from 440x760 16 fps clips
   generated from the poses) holds `fall_asleep` (0-79, idle to sleeping, he puts on the cap while dimming to 60 %),

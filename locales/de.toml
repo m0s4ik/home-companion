@@ -105,7 +105,7 @@ home_compact = "Kompakter Start"
 false_wake = "Fehlalarm"
 home_compact_off = "3 Karten"
 home_compact_on = "4 Karten"
-# Settings → Screen → Widgets (the home's widget).
+# More → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Wechselt alle"
 widgets_by_hand = "Von Hand"
@@ -285,7 +285,7 @@ widget_away = "unterwegs"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = ","
 number_group = "."
-# Settings → Screen → Widgets: the line under a page.
+# More → Widgets: the line under a page.
 widgets_hint_browser = "Im Browser gewählt"
 widgets_hint_notes = "Per Stimme oder im Browser geschrieben"
 widgets_hint_quotes = "{n} gewählt"

@@ -367,6 +367,10 @@ if [ "$WEB_AVAILABLE" = yes ]; then
 fi
 tree "$HERE/opt/characters" "$PREFIX/characters"
 tree "$HERE/opt/locales" "$PREFIX/locales"
+# The background sounds (Ogg recordings with their credits), read beside the locales.
+if [ -d "$HERE/opt/sounds" ]; then
+    tree "$HERE/opt/sounds" "$PREFIX/sounds"
+fi
 # The board's icons (Material Design Icons), read beside the locales.
 if [ -d "$HERE/opt/icons" ]; then
     tree "$HERE/opt/icons" "$PREFIX/icons"

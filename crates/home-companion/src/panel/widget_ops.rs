@@ -24,6 +24,7 @@
 //! | `people.set` | `refs:[person.*]` (empty: everyone) | as `widgets.get` |
 //! | `notes.list` | — | `{notes:[{id,text}]}`; `no_brain` without the brain |
 //! | `notes.add` / `notes.edit` / `notes.remove` | `text`, `id` | `{}` (the brain answers, the list follows); `invalid`, `list_full`, `no_brain` |
+//! | `search.start` | `what: "radio"`, `q` | the radio's stations by name (radio_ops.rs, with the radio's own ops) |
 //!
 //! The lists' ops take `page`, the id of the page whose list it is (none: the kind's first page).
 //!
@@ -104,6 +105,8 @@ pub enum Removed {
     Player(String),
     /// A page: where it was in the whole order, on or not, its name, its list.
     Page(Page, bool, String, PageItems),
+    /// A favourite station of the radio.
+    Station(crate::radio::Station),
 }
 
 /// A removed page's list.
@@ -155,6 +158,14 @@ pub fn clean_query(what: What, q: &str) -> Option<String> {
         What::Sensor | What::Player | What::Person | What::Tile(_) => {
             c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '.' | '_' | '(' | ')')
         }
+        // Stations' names: "Jazz 24", "Rock'n'Roll FM", "R&B + Soul", "1.FM: Lounge".
+        What::Radio => {
+            c.is_alphanumeric()
+                || matches!(
+                    c,
+                    ' ' | '-' | '\'' | '.' | '_' | '(' | ')' | '&' | '+' | '!' | ':' | ','
+                )
+        }
     };
     q.chars().all(ok).then(|| q.to_string())
 }
@@ -168,6 +179,8 @@ pub struct SearchBook {
     owners: HashMap<String, (String, What, Instant)>,
     /// Per device: the last thing it removed, where it was, when.
     removed: HashMap<String, (Removed, usize, Instant)>,
+    /// Per device: when it last played a station on the device (radio_ops.rs).
+    plays: HashMap<String, Instant>,
 }
 
 impl SearchBook {
@@ -177,9 +190,23 @@ impl SearchBook {
         self.times.retain(|k, _| alive.contains(k));
         self.owners.retain(|_, (m, _, _)| alive.contains(m));
         self.removed.retain(|k, _| alive.contains(k));
+        self.plays.retain(|k, _| alive.contains(k));
     }
 
-    fn remember(&mut self, me: &str, what: Removed, at: usize, now: Instant) {
+    /// A station played from this device: at most one every [`super::radio_ops::PLAY_EVERY`].
+    pub(super) fn allow_play(&mut self, me: &str, now: Instant) -> Result<(), &'static str> {
+        if self
+            .plays
+            .get(me)
+            .is_some_and(|l| now.duration_since(*l) < super::radio_ops::PLAY_EVERY)
+        {
+            return Err("slow_down");
+        }
+        self.plays.insert(me.to_string(), now);
+        Ok(())
+    }
+
+    pub(super) fn remember(&mut self, me: &str, what: Removed, at: usize, now: Instant) {
         self.removed.insert(me.to_string(), (what, at, now));
     }
 
@@ -208,8 +235,16 @@ impl SearchBook {
         self.owners.insert(id.into(), (me.into(), what, now));
     }
 
+    /// What a search of this device looks for (None: not its own, or too old).
+    fn what_of(&self, id: &str, me: &str, now: Instant) -> Option<What> {
+        self.owners
+            .get(id)
+            .filter(|(m, _, at)| m == me && now.duration_since(*at) < crate::feeds::SEARCH_KEPT)
+            .map(|(_, w, _)| *w)
+    }
+
     /// The search is this device's, for `what`, and not too old.
-    fn owned(&self, id: &str, me: &str, what: Option<What>, now: Instant) -> bool {
+    pub(super) fn owned(&self, id: &str, me: &str, what: Option<What>, now: Instant) -> bool {
         self.owners.get(id).is_some_and(|(m, w, at)| {
             m == me
                 && what.is_none_or(|x| x == *w)
@@ -273,8 +308,9 @@ fn row_json(r: &WidgetRow) -> Value {
     Value::Object(o)
 }
 
-/// A page as the panel draws it: its title, its layout ("rows", "hours", or "weather" with the
-/// weather's big block in `hero`), the windows the screen turns through with [`PREVIEW_SLOTS`]
+/// A page as the panel draws it: its title, its layout ("rows", "hours", "weather" with the
+/// weather's big block in `hero`, "radio" with the station on in `live`, or "sounds": the pads
+/// as rows, `note` the sound's key, `trend` 1 on, `live` what is on), the windows the screen turns through with [`PREVIEW_SLOTS`]
 /// free (each with its header's right side and its rows), whether it is an example.
 pub fn model(v: &WidgetView, sample: bool) -> Value {
     let windows: Vec<Value> = (0..widgets::windows(v, PREVIEW_SLOTS))
@@ -283,6 +319,11 @@ pub fn model(v: &WidgetView, sample: bool) -> Value {
         .collect();
     let layout = if v.hero.is_some() {
         "weather"
+    } else if v.kind == Kind::Sounds {
+        // The pads in a row, what is on and the timer under them (`live`).
+        "sounds"
+    } else if v.live.is_some() {
+        "radio"
     } else if v.columns {
         "hours"
     } else {
@@ -292,6 +333,11 @@ pub fn model(v: &WidgetView, sample: bool) -> Value {
     if let Some(h) = &v.hero {
         m["hero"] = json!({"label": h.label, "kind": h.kind, "temp": h.temp, "range": h.range,
             "tomorrow": h.tomorrow});
+    }
+    // The radio on: the station with its controls; the rows are then the favourites' chips
+    // (`trend` 1 the one on air).
+    if let Some(l) = &v.live {
+        m["live"] = row_json(l);
     }
     m
 }
@@ -337,6 +383,8 @@ fn status(host: &dyn PanelHost, page: Page, word: &dyn Fn(&str) -> String) -> St
         Kind::Weather => word("panel_status_weather"),
         Kind::Check => word("panel_status_check"),
         Kind::Custom => word("panel_status_custom"),
+        Kind::Radio => count(host.radio_favourites().len(), "radio"),
+        Kind::Sounds => word("panel_status_sounds"),
     }
 }
 
@@ -435,7 +483,8 @@ pub fn state(host: &dyn PanelHost, lang: &str) -> Value {
     json!({"ok": true, "order": order, "showing": showing, "pages": pages(host, lang),
            "lists": lists, "more": more, "currency": currency, "player": player,
            "people": {"all": all_people, "chosen": ha.people.unwrap_or_default()},
-           "ha": !catalog.is_empty(),
+           "ha": !catalog.is_empty(), "radio": super::radio_ops::radio_json(host, lang),
+           "sounds": super::sounds_ops::sounds_json(host, lang),
            "limits": {"quotes": MAX_QUOTES, "cities": MAX_CITIES, "sensors": crate::ha::widgets::MAX_SENSORS,
                       "query": MAX_QUERY, "same": widgets::MAX_SAME, "name": widgets::MAX_PAGE_NAME}})
 }
@@ -568,8 +617,12 @@ pub fn handle(
                 "sensor" => What::Sensor,
                 "player" => What::Player,
                 "person" => What::Person,
+                "radio" => What::Radio,
                 _ => return err("invalid"),
             };
+            if what == What::Radio && !host.radio_enabled() {
+                return err("radio_off");
+            }
             let Some(q) = clean_query(what, str_of(req, "q")) else {
                 return err("invalid");
             };
@@ -579,7 +632,12 @@ pub fn handle(
             let Some(id) = new_id(rng) else {
                 return err("error");
             };
-            if !host.search_start(&id, what, &q, lang) {
+            let started = if what == What::Radio {
+                host.radio_search(&id, &q)
+            } else {
+                host.search_start(&id, what, &q, lang)
+            };
+            if !started {
                 return err("search_busy");
             }
             book.own(&id, me, what, t);
@@ -587,8 +645,25 @@ pub fn handle(
         }
         "search.status" => {
             let id = str_of(req, "id");
-            if !book.owned(id, me, None, t) {
+            let Some(what) = book.what_of(id, me, t) else {
                 return err("invalid");
+            };
+            if what == What::Radio {
+                let word = host.words(lang);
+                return match host.radio_search_state(id) {
+                    super::radio_ops::Search::Waiting => json!({"ok": true, "status": "waiting"}),
+                    super::radio_ops::Search::Done(v) => {
+                        let hits: Vec<Value> = v
+                            .iter()
+                            .map(|s| super::radio_ops::hit_json(s, &|k: &str| word(k)))
+                            .collect();
+                        json!({"ok": true, "status": "done", "rows": true, "hits": hits})
+                    }
+                    super::radio_ops::Search::Failed(e) => {
+                        json!({"ok": true, "status": "failed", "why": super::radio_ops::why(&e)})
+                    }
+                    super::radio_ops::Search::Unknown => json!({"ok": true, "status": "failed"}),
+                };
             }
             match host.search_state(id) {
                 SearchState::Waiting => json!({"ok": true, "status": "waiting"}),
@@ -892,6 +967,18 @@ pub fn handle(
                     let mut ha = host.widget_ha();
                     ha.player = id;
                     model::commit(host, Change::WidgetHa(ha));
+                }
+                Removed::Station(st) => {
+                    use crate::radio::Command;
+                    let list = host.radio_favourites();
+                    if !list.iter().any(|x| x.key() == st.key()) {
+                        if list.len() >= crate::radio::MAX_FAVOURITES {
+                            return err("list_full");
+                        }
+                        let key = st.key().to_string();
+                        host.radio_do(Command::AddFavourite(st));
+                        host.radio_do(Command::MoveFavourite { key, to: at });
+                    }
                 }
                 Removed::Page(p, on, name, items) => {
                     if there(p.kind, p.n) {

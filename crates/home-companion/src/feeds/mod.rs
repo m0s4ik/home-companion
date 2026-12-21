@@ -49,6 +49,11 @@ pub fn sane_temp(v: f64) -> bool {
 /// A name from a source or Home Assistant, made safe to show: no control characters, spaces
 /// squeezed, at most [`MAX_NAME`] characters.
 pub fn clean_name(s: &str) -> String {
+    clean_text(s, MAX_NAME)
+}
+
+/// The same with another length: at most `max` characters.
+pub fn clean_text(s: &str, max: usize) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in s.chars() {
@@ -68,7 +73,7 @@ pub fn clean_name(s: &str) -> String {
         out.push(c);
     }
     out.chars()
-        .take(MAX_NAME)
+        .take(max)
         .collect::<String>()
         .trim_end()
         .to_string()
@@ -248,6 +253,9 @@ pub enum What {
     Person,
     /// An entity for a tile of the board (ui/board.rs), of this kind.
     Tile(crate::ui::board::TileKind),
+    /// Radio stations by name, answered by the radio's directory thread (crate::radio) through
+    /// the core, never by this thread (panel/radio_ops.rs).
+    Radio,
 }
 
 impl What {
@@ -887,7 +895,7 @@ impl Worker {
                     }));
                 }
             }
-            What::Sensor | What::Player | What::Person | What::Tile(_) => {}
+            What::Sensor | What::Player | What::Person | What::Tile(_) | What::Radio => {}
             What::City => {
                 let lang = if lang.len() == 2 && lang.bytes().all(|b| b.is_ascii_lowercase()) {
                     lang

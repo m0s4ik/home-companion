@@ -580,18 +580,98 @@ export component PageHeader inherits Rectangle {
     }
 }
 
+// A level the finger drags (volume, brightness): the filled part warm, the icon and the value
+// inside the bar, 72 px tall so it is easy to hit from the sofa.
+export component LevelBar inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <int> level;
+    in property <string> value;
+    in property <bool> dim: false;
+    callback changed(int);
+    height: 72px;
+    border-radius: 36px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
+        height: parent.height;
+        border-radius: 36px;
+        background: root.dim ? Theme.surface-2 : Theme.accent-deep;
+    }
+    Icon {
+        x: 24px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.dim ? Theme.text-3 : Theme.accent;
+    }
+    // A name inside the bar, after the icon (or in its place without one): a sound's.
+    if root.label != "": Text {
+        x: root.icon.width > 0 ? 64px : 24px;
+        width: parent.width - self.x - 24px - 72px;
+        height: parent.height;
+        text: root.label;
+        font-size: 23px;
+        color: root.dim ? Theme.text-2 : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 24px - self.width;
+        width: 120px;
+        height: parent.height;
+        text: root.value;
+        font-family: "Inter Tnum";
+        font-size: 24px;
+        color: root.dim ? Theme.text-3 : Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    // Only a finger that pressed here moves it: not the pull that opened the control center
+    // passing over it, nor a hover.
+    touch := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+    }
+}
+
 // The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
-// mirrored screen's bottom bar and the music page's, so they look the same).
+// mirrored screen's bottom bar and the music page's, so they look the same). The Radio page's
+// has a stop key too, before the others (`stoppable`): AirPlay is stopped from the phone.
 export component MusicBar inherits Rectangle {
     in property <string> source;
+    // Where the sound comes from: AirPlay (the default), the radio.
+    in property <image> icon: Icons.cast-connected-28;
     // A title and a second line in place of the source (the music page may show them here).
     in property <string> title;
     in property <string> detail;
     in property <bool> paused;
+    in property <bool> stoppable;
+    // The device volume in place of the icon and the source (the Radio page: the radio plays on
+    // the device's own volume; off for AirPlay, where the phone owns it).
+    in property <bool> volume-shown: false;
+    in property <int> volume;
+    callback volume-changed(int);
     callback poked();
+    callback stop();
     callback previous();
     callback toggle();
     callback next();
+    // The width the keys take at the right.
+    property <length> keys: root.stoppable ? 320px : 248px;
     width: 760px;
     height: 88px;
     border-radius: 44px;
@@ -603,17 +683,31 @@ export component MusicBar inherits Rectangle {
             root.poked();
         }
     }
-    Icon {
+    if !root.volume-shown: Icon {
         x: 24px;
         y: 30px;
         width: 28px;
         height: 28px;
-        source: Icons.cast-connected-28;
+        source: root.icon;
         color: Theme.accent;
     }
-    if root.title == "": Text {
+    // As tall as the play key, 16 px clear of the first key.
+    if root.volume-shown: LevelBar {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 8px - root.keys - 4px;
+        icon: root.volume == 0 ? Icons.volume-off-28
+            : root.volume >= 67 ? Icons.volume-high-28
+            : root.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        level: root.volume;
+        value: root.volume + "%";
+        changed(v) => {
+            root.volume-changed(v);
+        }
+    }
+    if root.title == "" && !root.volume-shown: Text {
         x: 64px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         height: parent.height;
         text: root.source;
         font-size: 24px;
@@ -624,7 +718,7 @@ export component MusicBar inherits Rectangle {
     if root.title != "": Text {
         x: 64px;
         y: 14px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         text: root.title;
         font-size: 26px;
         color: Theme.text;
@@ -633,11 +727,19 @@ export component MusicBar inherits Rectangle {
     if root.title != "": Text {
         x: 64px;
         y: 48px;
-        width: parent.width - 64px - 248px;
+        width: parent.width - 64px - root.keys;
         text: root.detail;
         font-size: 20px;
         color: Theme.text-2;
         overflow: elide;
+    }
+    if root.stoppable: GlyphButton {
+        x: parent.width - 308px;
+        y: 12px;
+        icon: Icons.stop-36;
+        clicked => {
+            root.stop();
+        }
     }
     GlyphButton {
         x: parent.width - 236px;
@@ -800,14 +902,16 @@ export component Row inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <bool> first: false;
-    // "page" (chevron), "check", "toggle", "busy" (a turning sign where the toggle goes, while
-    // what it switches is under way) or "" (information only).
+    // "page" (chevron), "check", "toggle", "toggle-page" (a switch, and a tap on the rest of the
+    // row opens a page: a chevron left of the switch), "busy" (a turning sign where the toggle
+    // goes, while what it switches is under way) or "" (information only).
     in property <string> kind: "page";
     in property <bool> on: false;
     callback clicked();
     callback toggled(bool);
     height: 76px;
     background: touch.pressed && root.kind != "" && root.kind != "toggle" ? Theme.surface-2 : transparent;
+    property <bool> switch: root.kind == "toggle" || root.kind == "toggle-page";
     if !root.first: Separator {
         y: 0;
         width: parent.width - 72px;
@@ -830,7 +934,8 @@ export component Row inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    property <length> end: root.kind == "" ? 28px : root.kind == "toggle" || root.kind == "busy" ? 116px : 64px;
+    property <length> end: root.kind == "" ? 28px : root.kind == "toggle-page" ? 164px
+        : root.switch || root.kind == "busy" ? 116px : 64px;
     if root.value != "": Text {
         x: parent.width - root.end - self.width;
         width: min(self.preferred-width, 320px);
@@ -842,8 +947,8 @@ export component Row inherits Rectangle {
         horizontal-alignment: right;
         overflow: elide;
     }
-    if root.kind == "page": Icon {
-        x: parent.width - 52px;
+    if root.kind == "page" || root.kind == "toggle-page": Icon {
+        x: root.kind == "page" ? parent.width - 52px : parent.width - 12px - 96px - 36px;
         y: 24px;
         width: 28px;
         height: 28px;
@@ -859,7 +964,7 @@ export component Row inherits Rectangle {
         color: Theme.accent;
     }
     touch := TouchArea {
-        enabled: root.kind == "page" || root.kind == "check";
+        enabled: root.kind == "page" || root.kind == "check" || root.kind == "toggle-page";
         clicked => {
             Feedback.tap();
             root.clicked();
@@ -875,7 +980,7 @@ export component Row inherits Rectangle {
         color: Theme.accent;
         transform-rotation: -mod(animation-tick() / 1ms, 1400) / 1400 * 360deg;
     }
-    if root.kind == "toggle": Toggle {
+    if root.switch: Toggle {
         x: parent.width - 12px - self.width;
         y: 6px;
         on: root.on;
@@ -1588,61 +1693,6 @@ export component ControlTile inherits Rectangle {
     }
 }
 
-// A level the finger drags (volume, brightness): the filled part warm, the icon and the value
-// inside the bar, 72 px tall so it is easy to hit from the sofa.
-export component LevelBar inherits Rectangle {
-    in property <image> icon;
-    in property <int> level;
-    in property <string> value;
-    in property <bool> dim: false;
-    callback changed(int);
-    height: 72px;
-    border-radius: 36px;
-    background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.line;
-    clip: true;
-    Rectangle {
-        x: 0;
-        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
-        height: parent.height;
-        border-radius: 36px;
-        background: root.dim ? Theme.surface-2 : Theme.accent-deep;
-    }
-    Icon {
-        x: 24px;
-        y: 22px;
-        width: 28px;
-        height: 28px;
-        source: root.icon;
-        color: root.dim ? Theme.text-3 : Theme.accent;
-    }
-    Text {
-        x: parent.width - 24px - self.width;
-        width: 120px;
-        height: parent.height;
-        text: root.value;
-        font-family: "Inter Tnum";
-        font-size: 24px;
-        color: root.dim ? Theme.text-3 : Theme.text;
-        horizontal-alignment: right;
-        vertical-alignment: center;
-    }
-    // Only a finger that pressed here moves it: not the pull that opened the control center
-    // passing over it, nor a hover.
-    touch := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
-            }
-        }
-        moved => {
-            if self.pressed {
-                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
-            }
-        }
-    }
-}
 
 // --- The board (ui/board.rs, ui/board/draw.rs): tiles of Home Assistant's entities on a grid of
 // cells, on the board's pages (6 x 4 cells of 195 x 157) and in the custom widget (4 x 2 of
@@ -2186,6 +2236,8 @@ export component BoardGrid inherits Rectangle {
 // else moves.
 
 export struct WidgetRow {
+    // What a tap on the row acts on (the radio: a station's key); "" none.
+    key: string,
     left: string,
     text: string,
     right: string,
@@ -2271,6 +2323,115 @@ export component WeatherBig inherits Icon {
         : Icons.weather-cloudy-112);
 }
 
+// A station's "logo": its initials in gold on a rounded tile (ui/radio_view.rs: initials),
+// the radio's icon when there are none. Nothing is fetched.
+export component StationTile inherits Rectangle {
+    in property <string> initials;
+    in property <length> size: 52px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.16;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.line;
+    if root.initials != "": Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.initials;
+        font-size: round(root.size * 0.36 / 1px) * 1px;
+        font-weight: 500;
+        color: Theme.accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.initials == "": Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: Icons.radio-28;
+        color: Theme.accent;
+    }
+}
+
+// A control inside the widget (the radio's chips, rows and buttons): a tap acts, a drag across
+// (more than 48 px) still turns the widget, as on the rest of it.
+component WidgetKey inherits Rectangle {
+    callback act();
+    callback swiped(int);
+    out property <bool> down: touch.pressed;
+    touch := TouchArea {
+        clicked => {
+            if (abs(self.mouse-x - self.pressed-x) > 48px) {
+                root.swiped(self.mouse-x < self.pressed-x ? 1 : -1);
+            } else {
+                Feedback.tap();
+                root.act();
+            }
+        }
+    }
+}
+
+// The radio's play/pause in gold (the music page's disc), at a size.
+component RadioDisc inherits Rectangle {
+    in property <bool> playing;
+    in property <bool> pressed;
+    in property <length> size: 72px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    border-width: 2px;
+    border-color: Theme.accent.with-alpha(0.9);
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size >= 72px ? 36px : 28px;
+        height: self.width;
+        source: root.size >= 72px ? (root.playing ? Icons.pause-36 : Icons.play-36)
+            : (root.playing ? Icons.pause-28 : Icons.play-28);
+        color: Theme.text;
+    }
+}
+
+// A short line that says why something was refused, on a pill (the sounds: four at most).
+export component SoundsNotice inherits Rectangle {
+    in property <string> text;
+    width: notice-text.preferred-width + 56px;
+    height: 64px;
+    border-radius: 32px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.line;
+    notice-text := Text {
+        x: 28px;
+        height: parent.height;
+        text: root.text;
+        font-size: 22px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+// A background sound's glyph (crate::sounds' keys), 36 px.
+export component SoundGlyph inherits Icon {
+    in property <string> key;
+    width: 36px;
+    height: 36px;
+    source: root.key == "rain" ? Icons.weather-pouring-36
+        : root.key == "fireplace" ? Icons.fireplace-36
+        : root.key == "storm" ? Icons.weather-lightning-36
+        : root.key == "wind" ? Icons.weather-windy-36
+        : root.key == "waves" ? Icons.waves-36
+        : root.key == "stream" ? Icons.water-36
+        : root.key == "birds" ? Icons.bird-36
+        : root.key == "summer-night" ? Icons.weather-night-36
+        : root.key == "coffee-shop" ? Icons.coffee-36
+        : root.key == "train" ? Icons.train-36
+        : root.key == "pink-noise" ? Icons.sine-wave-36
+        : Icons.waveform-36;
+}
+
 export component WidgetPanel inherits Rectangle {
     // "next", "quotes", "weather", "cities", "shopping", "notes", "sensors", "check", "playing",
     // "home", "custom" (the board's tiles).
@@ -2292,11 +2453,31 @@ export component WidgetPanel inherits Rectangle {
     in property <[BoardTileData]> tiles;
     callback tile-tapped(int);
     callback tile-level(int, int, bool);
+    // "radio": the station on (initials `left`, name `text`, subtitle `right`, state `note`:
+    // "playing", "paused", "connecting", "failed"), shown while one is on; `rows` are then the
+    // first favourites as chips (`trend` 1 the one on air), else the favourites as rows.
+    // Its controls act here: ("play", key), ("toggle", ""), ("next", ""), ("previous", "").
+    in property <WidgetRow> live;
+    in property <bool> live-shown: false;
+    callback radio-action(string, string);
+    // "sounds": `rows` the first six sounds as pads (`key`, `text` the name, `trend` 1 on);
+    // `live` shown while one is on (`right` the sleep timer's minutes left, "" none). Its pads
+    // act here: ("toggle", key), ("all-off", "").
+    in property <string> sounds-all-off: "All off";
+    in property <string> sounds-all: "All sounds";
+    callback sounds-action(string, string);
     callback tapped();
     // +1 the next page (a swipe to the left), -1 the previous one.
     callback swiped(int);
     width: Grid.col-width;
     property <bool> custom: root.kind == "custom";
+    property <bool> radio: root.kind == "radio";
+    property <bool> sounds: root.kind == "sounds";
+    property <bool> sounding: root.live.note == "playing" || root.live.note == "connecting";
+    // No favourite yet, nothing on: one row that invites (note "invite", widgets::RADIO_INVITE);
+    // no controls, a tap anywhere opens the Stations page.
+    property <bool> invite: root.radio && !root.live-shown && root.rows.length == 1
+        && root.rows[0].note == "invite";
     property <bool> big: root.hero.shown && !root.line;
     property <bool> line: root.slots <= 1;
     property <bool> dots: root.count > 1 && !root.line;
@@ -2314,6 +2495,8 @@ export component WidgetPanel inherits Rectangle {
         : root.kind == "check" ? Icons.door-open-28
         : root.kind == "playing" ? Icons.music-note-28
         : root.kind == "home" ? Icons.account-group-28
+        : root.kind == "radio" ? Icons.radio-28
+        : root.kind == "sounds" ? Icons.waveform-28
         : Icons.calendar-clock-28;
     // The change's colour: up and down mean something on the markets only.
     function change-color(trend: int) -> color {
@@ -2334,7 +2517,7 @@ export component WidgetPanel inherits Rectangle {
         if !root.custom: Rectangle {
             opacity: root.alpha;
             // One row, as a card: the page's icon, then the row.
-            if root.line && !root.columns: Rectangle {
+            if root.line && !root.columns && !root.radio && !root.sounds: Rectangle {
                 Icon {
                     x: 28px;
                     y: 30px;
@@ -2553,7 +2736,7 @@ export component WidgetPanel inherits Rectangle {
                 }
             }
             // A header and rows.
-            if !root.line && !root.big: Rectangle {
+            if !root.line && !root.big && !root.radio && !root.sounds: Rectangle {
                 Icon {
                     x: 24px;
                     y: 24px;
@@ -2709,6 +2892,684 @@ export component WidgetPanel inherits Rectangle {
                     Feedback.tap();
                     root.tapped();
                 }
+            }
+        }
+        // The radio, over the panel's own touch (its controls act; a tap elsewhere opens the
+        // Radio page, a swipe turns the widget).
+        if root.radio: Rectangle {
+            opacity: root.alpha;
+            if !root.line: Rectangle {
+                Icon {
+                    x: 24px;
+                    y: 24px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.radio-28;
+                    color: Theme.accent;
+                }
+                Text {
+                    x: 64px;
+                    y: 16px;
+                    width: parent.width - 64px - 240px;
+                    height: 44px;
+                    text: root.title;
+                    font-size: 20px;
+                    font-weight: 500;
+                    letter-spacing: 1px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                radio-aside := Text {
+                    x: parent.width - 24px - self.width;
+                    y: 16px;
+                    height: 44px;
+                    text: root.aside;
+                    font-size: 20px;
+                    color: root.live-shown && root.live.note == "failed" ? Theme.danger : Theme.text-3;
+                    vertical-alignment: center;
+                }
+                // On air: a gold dot before the words.
+                if root.live-shown && root.live.note == "playing": Rectangle {
+                    x: radio-aside.x - 16px;
+                    y: 34px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.accent;
+                }
+            }
+            // On air: the station, its controls, the first favourites as chips.
+            if !root.line && root.live-shown: Rectangle {
+                StationTile {
+                    x: 24px;
+                    y: 72px;
+                    size: 104px;
+                    initials: root.live.left;
+                }
+                Text {
+                    x: 148px;
+                    y: 84px;
+                    width: 568px - 16px - 148px;
+                    height: 42px;
+                    text: root.live.text;
+                    font-size: 34px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 148px;
+                    y: 128px;
+                    width: 568px - 16px - 148px;
+                    height: 32px;
+                    text: root.live.right;
+                    font-size: 24px;
+                    color: root.live.note == "failed" ? Theme.danger : Theme.text-2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                prev-key := WidgetKey {
+                    x: 568px;
+                    y: 92px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("previous", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                Icon {
+                    x: prev-key.x + 14px;
+                    y: prev-key.y + 14px;
+                    width: 36px;
+                    height: 36px;
+                    source: Icons.skip-previous-36;
+                    color: prev-key.down ? Theme.text : Theme.text-2;
+                }
+                disc-key := WidgetKey {
+                    x: 640px;
+                    y: 88px;
+                    width: 72px;
+                    height: 72px;
+                    RadioDisc {
+                        playing: root.sounding;
+                        pressed: disc-key.down;
+                    }
+                    act => {
+                        root.radio-action("toggle", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                next-key := WidgetKey {
+                    x: 720px;
+                    y: 92px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("next", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                Icon {
+                    x: next-key.x + 14px;
+                    y: next-key.y + 14px;
+                    width: 36px;
+                    height: 36px;
+                    source: Icons.skip-next-36;
+                    color: next-key.down ? Theme.text : Theme.text-2;
+                }
+                // The device volume, a step down and a step up: keys, not a bar, because a drag
+                // across the widget turns its page.
+                vol-down := WidgetKey {
+                    x: root.width - 24px - 2 * 64px - 8px;
+                    y: 190px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("volume-down", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                vol-up := WidgetKey {
+                    x: root.width - 24px - 64px;
+                    y: 190px;
+                    width: 64px;
+                    height: 64px;
+                    act => {
+                        root.radio-action("volume-up", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                Rectangle {
+                    x: vol-down.x + 6px;
+                    y: vol-down.y + 6px;
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    background: vol-down.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 12px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.volume-low-28;
+                        color: Theme.text-2;
+                    }
+                }
+                Rectangle {
+                    x: vol-up.x + 6px;
+                    y: vol-up.y + 6px;
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 26px;
+                    background: vol-up.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 12px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.volume-high-28;
+                        color: Theme.text-2;
+                    }
+                }
+                for c[i] in root.rows: chip-key := WidgetKey {
+                    property <length> w: (root.width - 48px - 2 * 64px - 8px - 12px - 2 * 12px) / 3;
+                    x: 24px + i * (self.w + 12px);
+                    y: 190px;
+                    width: self.w;
+                    height: 64px;
+                    Rectangle {
+                        y: 6px;
+                        height: 52px;
+                        border-radius: 26px;
+                        background: c.trend > 0 ? Theme.accent-deep : chip-key.down ? Theme.line : Theme.surface-2;
+                        border-width: c.trend > 0 ? 1px : 0px;
+                        border-color: Theme.accent.with-alpha(0.35);
+                        Text {
+                            x: 16px;
+                            width: parent.width - 32px;
+                            height: parent.height;
+                            text: c.text;
+                            font-size: 22px;
+                            color: c.trend > 0 ? Theme.accent : Theme.text-2;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    act => {
+                        root.radio-action("play", c.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+            }
+            // No favourite yet: the radio's tile, the invitation and where to choose, a chevron
+            // (the shape of the station on air, still).
+            if !root.line && root.invite: Rectangle {
+                StationTile {
+                    x: 24px;
+                    y: 72px;
+                    size: 104px;
+                    initials: "";
+                }
+                Text {
+                    x: 148px;
+                    y: 84px;
+                    width: parent.width - 148px - 72px;
+                    height: 42px;
+                    text: root.rows[0].text;
+                    font-size: 34px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 148px;
+                    y: 128px;
+                    width: parent.width - 148px - 72px;
+                    height: 32px;
+                    text: root.rows[0].right;
+                    font-size: 24px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    x: parent.width - 24px - 28px;
+                    y: 72px + (104px - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+            }
+            // Silent: the favourites as large tiles, two a row, in the room their rows had (thin
+            // rows were hard to hit with a finger); a tap on one plays it.
+            if !root.line && !root.live-shown && !root.invite: Rectangle {
+                for r[i] in root.rows: row-key := WidgetKey {
+                    property <int> lines: max(1, ceil(root.rows.length / 2));
+                    property <length> th: root.rows.length * 52px / self.lines - 12px;
+                    property <length> tw: root.rows.length == 1 ? parent.width - 48px : (parent.width - 48px - 12px) / 2;
+                    property <length> badge: min(64px, self.th - 16px);
+                    x: 24px + mod(i, 2) * (self.tw + 12px);
+                    y: 64px + floor(i / 2) * (self.th + 12px);
+                    width: self.tw;
+                    height: self.th;
+                    Rectangle {
+                        border-radius: 16px;
+                        background: row-key.down ? Theme.line : Theme.surface-2;
+                    }
+                    StationTile {
+                        x: 12px;
+                        y: (parent.height - self.height) / 2;
+                        size: row-key.badge;
+                        initials: r.left;
+                    }
+                    Text {
+                        x: 12px + row-key.badge + 16px;
+                        y: row-key.th >= 80px ? parent.height / 2 - 36px : 0px;
+                        width: parent.width - self.x - 12px;
+                        height: row-key.th >= 80px ? 40px : parent.height;
+                        text: r.text;
+                        font-size: 28px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if row-key.th >= 80px: Text {
+                        x: 12px + row-key.badge + 16px;
+                        y: parent.height / 2 + 4px;
+                        width: parent.width - self.x - 12px;
+                        height: 28px;
+                        text: r.right;
+                        font-size: 20px;
+                        color: Theme.text-3;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    act => {
+                        root.radio-action("play", r.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+            }
+            // One line, no favourite yet: the radio's tile, the invitation, a chevron.
+            if root.line && root.invite: Rectangle {
+                StationTile {
+                    x: 24px;
+                    y: 16px;
+                    size: 56px;
+                }
+                Text {
+                    x: 100px;
+                    y: 12px;
+                    width: parent.width - 100px - 68px;
+                    height: 36px;
+                    text: root.rows[0].text;
+                    font-size: 28px;
+                    font-weight: 500;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: 100px;
+                    y: 48px;
+                    width: parent.width - 100px - 68px;
+                    height: 26px;
+                    text: root.rows[0].right;
+                    font-size: 20px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    x: parent.width - 24px - 28px;
+                    y: (88px - 28px) / 2;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+            }
+            // One line: the station on (pause, next), else the first favourite (play).
+            if root.line && root.rows.length > 0 && !root.invite: Rectangle {
+                property <length> words-end: root.live-shown ? 656px - 16px : root.width - 24px - 64px - 16px;
+                StationTile {
+                    x: 24px;
+                    y: 16px;
+                    size: 56px;
+                    initials: root.rows[0].left;
+                }
+                Text {
+                    x: 100px;
+                    y: root.rows[0].right != "" ? 12px : 0px;
+                    width: parent.words-end - self.x;
+                    height: root.rows[0].right != "" ? 36px : parent.height;
+                    text: root.rows[0].text;
+                    font-size: 28px;
+                    font-weight: 500;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.rows[0].right != "": Text {
+                    x: 100px;
+                    y: 48px;
+                    width: parent.words-end - self.x;
+                    height: 26px;
+                    text: root.rows[0].right;
+                    font-size: 20px;
+                    color: root.rows[0].note == "failed" ? Theme.danger : Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                line-disc := WidgetKey {
+                    x: root.live-shown ? 656px : root.width - 24px - 60px;
+                    y: 12px;
+                    width: 64px;
+                    height: 64px;
+                    RadioDisc {
+                        x: 4px;
+                        y: 4px;
+                        size: 56px;
+                        playing: root.live-shown && (root.rows[0].note == "playing" || root.rows[0].note == "connecting");
+                        pressed: line-disc.down;
+                    }
+                    act => {
+                        if (root.live-shown) {
+                            root.radio-action("toggle", "");
+                        } else {
+                            root.radio-action("play", root.rows[0].key);
+                        }
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                if root.live-shown: line-next := WidgetKey {
+                    x: 728px;
+                    y: 12px;
+                    width: 64px;
+                    height: 64px;
+                    Icon {
+                        x: 14px;
+                        y: 14px;
+                        width: 36px;
+                        height: 36px;
+                        source: Icons.skip-next-36;
+                        color: line-next.down ? Theme.text : Theme.text-2;
+                    }
+                    act => {
+                        root.radio-action("next", "");
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+            }
+        }
+        // The sounds, over the panel's own touch (a pad turns its sound on or off, All off
+        // turns them all off; a tap elsewhere opens the Sounds page, a swipe turns the widget).
+        if root.sounds && !root.line: Rectangle {
+            opacity: root.alpha;
+            Icon {
+                x: 24px;
+                y: 24px;
+                width: 28px;
+                height: 28px;
+                source: Icons.waveform-28;
+                color: Theme.accent;
+            }
+            Text {
+                x: 64px;
+                y: 16px;
+                width: parent.width - 64px - 360px;
+                height: 44px;
+                text: root.title;
+                font-size: 20px;
+                font-weight: 500;
+                letter-spacing: 1px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            sounds-aside := Text {
+                x: parent.width - 24px - self.width;
+                y: 16px;
+                height: 44px;
+                text: root.aside;
+                font-size: 20px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            if root.live-shown: Rectangle {
+                x: sounds-aside.x - 16px;
+                y: 34px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.accent;
+            }
+            for p[i] in root.rows: sound-pad := WidgetKey {
+                property <length> w: (root.width - 48px - 5 * 12px) / 6;
+                x: 24px + i * (self.w + 12px);
+                y: 64px;
+                width: self.w;
+                height: 124px;
+                Rectangle {
+                    x: (parent.width - 84px) / 2;
+                    y: 4px;
+                    width: 84px;
+                    height: 84px;
+                    border-radius: 24px;
+                    background: p.trend > 0 ? (sound-pad.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
+                        : sound-pad.down ? Theme.line : Theme.surface-2;
+                    border-width: 1px;
+                    border-color: p.trend > 0 ? Theme.accent : Theme.line;
+                    SoundGlyph {
+                        x: (parent.width - 36px) / 2;
+                        y: (parent.height - 36px) / 2;
+                        key: p.note;
+                        color: p.trend > 0 ? Theme.accent : Theme.text-2;
+                    }
+                }
+                Text {
+                    x: -6px;
+                    y: 96px;
+                    width: parent.width + 12px;
+                    height: 26px;
+                    text: p.text;
+                    font-size: 19px;
+                    color: p.trend > 0 ? Theme.text : Theme.text-3;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                act => {
+                    root.sounds-action("toggle", p.key);
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            // The foot, 20 px off the bottom: the sleep timer and All off while one is on, else
+            // the way to every sound.
+            if root.live-shown && root.live.right != "": Rectangle {
+                x: 24px;
+                y: parent.height - 20px - 40px;
+                width: 200px;
+                height: 40px;
+                Icon {
+                    x: 0;
+                    y: 6px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.timer-28;
+                    color: Theme.text-2;
+                }
+                Text {
+                    x: 36px;
+                    height: parent.height;
+                    text: root.live.right;
+                    font-family: "Inter Tnum";
+                    font-size: 21px;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+            if root.live-shown: sounds-off-key := WidgetKey {
+                x: parent.width - 24px - self.width;
+                y: parent.height - 20px - 48px;
+                width: sounds-off-text.preferred-width + 12px + 28px + 8px + 18px;
+                height: 48px;
+                Rectangle {
+                    y: 4px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: sounds-off-key.down ? Theme.line : Theme.surface-2;
+                    Icon {
+                        x: 12px;
+                        y: 6px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.stop-28;
+                        color: Theme.text;
+                    }
+                    sounds-off-text := Text {
+                        x: 12px + 28px + 8px;
+                        height: parent.height;
+                        text: root.sounds-all-off;
+                        font-size: 21px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                act => {
+                    root.sounds-action("all-off", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            if !root.live-shown: Rectangle {
+                x: 24px;
+                y: parent.height - 20px - 40px;
+                width: 300px;
+                height: 40px;
+                sounds-all-text := Text {
+                    height: parent.height;
+                    text: root.sounds-all;
+                    font-size: 21px;
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    x: sounds-all-text.preferred-width + 8px;
+                    y: 8px;
+                    width: 24px;
+                    height: 24px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-2;
+                }
+            }
+        }
+        // One line: what is on and when it ends (or "Off"), All off while one is on.
+        if root.sounds && root.line && root.rows.length > 0: Rectangle {
+            opacity: root.alpha;
+            Rectangle {
+                x: 24px;
+                y: 16px;
+                width: 56px;
+                height: 56px;
+                border-radius: 9px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.line;
+                Icon {
+                    x: 14px;
+                    y: 14px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.waveform-28;
+                    color: Theme.accent;
+                }
+            }
+            Text {
+                x: 100px;
+                y: 12px;
+                width: parent.width - 100px - 24px - 64px - 16px;
+                height: 36px;
+                text: root.rows[0].text;
+                font-size: 28px;
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 100px;
+                y: 48px;
+                width: parent.width - 100px - 24px - 64px - 16px;
+                height: 26px;
+                text: root.rows[0].right;
+                font-size: 20px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.live-shown: sounds-line-off := WidgetKey {
+                x: parent.width - 24px - 60px;
+                y: 12px;
+                width: 64px;
+                height: 64px;
+                Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 28px;
+                    background: sounds-line-off.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+                    border-width: 2px;
+                    border-color: Theme.accent.with-alpha(0.9);
+                    Icon {
+                        x: 14px;
+                        y: 14px;
+                        width: 28px;
+                        height: 28px;
+                        source: Icons.stop-28;
+                        color: Theme.text;
+                    }
+                }
+                act => {
+                    root.sounds-action("all-off", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            if !root.live-shown: Icon {
+                x: parent.width - 24px - 28px;
+                y: 30px;
+                width: 28px;
+                height: 28px;
+                source: Icons.chevron-right-28;
+                color: Theme.text-3;
             }
         }
         if root.custom: BoardGrid {

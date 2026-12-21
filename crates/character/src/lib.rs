@@ -171,10 +171,15 @@ pub struct Character {
 }
 
 /// The animations a character may have (characters/README.md, "Animations").
-pub const ANIMATIONS: [&str; 34] = [
+pub const ANIMATIONS: [&str; 38] = [
     "loading",
     "wake",
     "idle",
+    // More idle gestures, played in turn with `idle` (each from the idle pose and back to it).
+    "idle_2",
+    "idle_3",
+    "idle_4",
+    "idle_5",
     // Once, back on the home after a house command went through (a bow).
     "done",
     "listening",

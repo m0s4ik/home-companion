@@ -73,6 +73,10 @@ pub struct Brain {
     done_controls: Mutex<Vec<DoneControl>>,
     /// The people registered in Home Assistant (`person.*`) and when they were read.
     residents: Mutex<Option<(Instant, Vec<String>)>>,
+    /// The radio tool's questions to the body, waiting for their `radio.result`.
+    radio_wait: crate::radio::Waiting,
+    /// The sounds tool's questions to the body, waiting for their `sounds.result`.
+    sounds_wait: crate::radio::Waiting,
 }
 
 /// A fact the end-of-conversation model was shown (known or to confirm): the only ids its
@@ -706,6 +710,8 @@ impl Brain {
             seq: std::sync::atomic::AtomicI64::new(now_ms() % 1_000_000),
             done_controls: Mutex::new(Vec::new()),
             residents: Mutex::new(None),
+            radio_wait: crate::radio::Waiting::default(),
+            sounds_wait: crate::radio::Waiting::default(),
             clock,
             cfg,
         })
@@ -1542,6 +1548,8 @@ impl Brain {
                 }
             }
             "home_control" => self.home_control(&call.args),
+            "radio" => self.radio(&call.args),
+            "sounds" => self.sounds(&call.args),
             other => Err(format!("unknown tool {other}")),
         };
         r.unwrap_or_else(|e| json!({"error": e}))
@@ -1900,7 +1908,7 @@ impl Brain {
         v.push(ToolSpec {
             name: "timer_cancel",
             description: "Stop and remove a countdown timer on the device (also one that is ringing): \
-                          'togli il timer', 'interrompi il timer', 'basta timer'. all=false: the one \
+                          'togli il timer', 'interrompi il timer', 'basta timer'. Only when the user names a timer: a bare 'stop' is not this. all=false: the one \
                           set last (the only one, most of the time); all=true: every timer. Never \
                           home_control for timers.",
             parameters: obj(
@@ -1960,6 +1968,48 @@ impl Brain {
                           sentence), never that the photo was taken.",
             parameters: obj(json!({}), &[]),
         });
+        v.push(ToolSpec {
+            name: "radio",
+            description: "The device's internet radio. action play: a station by name ('metti Radio \
+                          Example', 'play Jazz Example'): the user's favourite stations first, then \
+                          the public station directory (not added to the favourites); without a name \
+                          ('metti la radio', 'turn on the radio') the one heard last. action stop: \
+                          the radio off. action status: what is playing and the favourites, to \
+                          answer 'cosa sta suonando?'. Only when the user asked for the radio or a \
+                          station; never home_control or media players for this. Say the result in \
+                          a few words.",
+            parameters: obj(
+                json!({
+                    "action": {"type": "string", "enum": ["play", "stop", "status"]},
+                    "name": {"type": "string", "description": "the station's name as the user said it; omit for the last one heard"}
+                }),
+                &["action"],
+            ),
+        });
+        // Only while the body's sounds listen (enabled on the device).
+        if self
+            .hub
+            .get()
+            .is_some_and(|h| h.subscribers_of("sounds") > 0)
+        {
+            v.push(ToolSpec {
+                name: "sounds",
+                description: "The device's background sounds (rain, fireplace, waves...), up to four \
+                              at once: 'metti la pioggia', 'play ocean sounds', 'spegni i suoni fra \
+                              mezz'ora'. action on/off: one sound; all_off; level: one sound's \
+                              level 0-100; timer: all off in N minutes (0 cancels); list: what is on. \
+                              Not the radio, not media players. Say the result in a few words.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": ["list", "on", "off", "all_off", "level", "timer"]},
+                        "sound": {"type": "string", "enum": crate::sounds::KEYS},
+                        "level": {"type": "integer", "minimum": 0, "maximum": 100},
+                        "minutes": {"type": "integer", "minimum": 0, "maximum": crate::sounds::MAX_TIMER_MINUTES}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
         if self.ha().is_some() {
             v.push(ToolSpec {
                 name: "announce",
@@ -2073,14 +2123,17 @@ impl Brain {
     /// one of `words`: the writing tools run only then. Nothing heard (Home Assistant's text
     /// chat, a script): allowed, there is nothing to judge by.
     fn asked(&self, words: &[&str]) -> bool {
+        self.asked_by(|t| asked_in(t, words))
+    }
+
+    /// [`Self::asked`] with a test of its own on the user's sentence.
+    fn asked_by(&self, test: impl Fn(&str) -> bool) -> bool {
         let t = {
             let t = lock(&self.turns);
             t.open.clone().or_else(|| t.last.clone())
         };
         match t {
-            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < 120_000 => {
-                asked_in(&t.text, words)
-            }
+            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < 120_000 => test(&t.text),
             _ => true,
         }
     }
@@ -2481,6 +2534,68 @@ impl Brain {
             st.last = Some(ev.clone());
             Some(ev)
         }
+    }
+
+    /// The `radio` tool: the body is asked (a `radio` event to its radio's subscription) and its
+    /// `radio.result` becomes the fact the agent says (radio.rs). Playing only when the user
+    /// asked for it: a model must not start music nobody wanted.
+    fn radio(&self, args: &Value) -> Result<Value, String> {
+        use crate::radio::{ASK_PLAY, Action};
+        let action = Action::parse(args)?;
+        if matches!(action, Action::Play(_)) && !self.asked(ASK_PLAY) {
+            return Err("the user did not ask for the radio: nothing plays".into());
+        }
+        let hub = self
+            .hub
+            .get()
+            .filter(|h| h.subscribers_of("radio") > 0)
+            .ok_or("the device's radio is not available (turned off on the device, or the device is not connected)")?;
+        let id = self.next_id();
+        let name = match &action {
+            Action::Play(n) => n.as_deref(),
+            _ => None,
+        };
+        self.radio_wait.expect(id);
+        hub.broadcast(&[crate::events::radio(id, action.name(), name)]);
+        log::info!(event = "brain_radio", action = action.name(), named = name.is_some(); "radio: {} to the device", action.name());
+        match self.radio_wait.wait(id, action.wait()) {
+            Some(r) => crate::radio::fact(&action, &r),
+            None => Err("the device did not answer in time: nothing was changed".into()),
+        }
+    }
+
+    /// The `sounds` tool: the body is asked (a `sounds` event to its sounds' subscription) and
+    /// its `sounds.result` becomes the fact the agent says (sounds.rs). A sound on, a level or
+    /// the sleep timer only when the user's sentence asked for it (`sounds::asked_for`).
+    fn sounds(&self, args: &Value) -> Result<Value, String> {
+        use crate::sounds::{Action, WAIT, asked_for};
+        let action = Action::parse(args)?;
+        if !self.asked_by(|t| asked_for(&action, t)) {
+            return Err("the user did not ask for that: the sounds were not changed".into());
+        }
+        let hub = self
+            .hub
+            .get()
+            .filter(|h| h.subscribers_of("sounds") > 0)
+            .ok_or("the device's background sounds are not available (turned off on the device, or the device is not connected)")?;
+        let id = self.next_id();
+        self.sounds_wait.expect(id);
+        hub.broadcast(&[action.event(id)]);
+        log::info!(event = "brain_sounds", action = action.name(); "sounds: {} to the device", action.name());
+        match self.sounds_wait.wait(id, WAIT) {
+            Some(r) => crate::sounds::fact(&action, &r),
+            None => Err("the device did not answer in time: nothing was changed".into()),
+        }
+    }
+
+    /// The body's `sounds.result` for the `sounds` event `id`: true when the tool still waits.
+    pub fn sounds_result(&self, id: i64, result: Value) -> bool {
+        self.sounds_wait.deliver(id, result)
+    }
+
+    /// The body's `radio.result` for the `radio` event `id`: true when the tool still waits.
+    pub fn radio_result(&self, id: i64, result: Value) -> bool {
+        self.radio_wait.deliver(id, result)
     }
 
     /// The `take_photo` tool: the body opens its camera page with the countdown.

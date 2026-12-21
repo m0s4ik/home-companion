@@ -16,6 +16,8 @@ pub const USAGE: &str =
        home-companion web-login [--config FILE]
        home-companion web-url [--config FILE]
        home-companion ha-setup check|repair [ROW]|unlink [--config FILE]
+       home-companion radio search TEXT...|country CC|tag GENRE|play URL [--seconds N] [--config FILE]
+       home-companion sounds list|play KEY[:LEVEL]... [--seconds N] [--config FILE]
 
   --simulator     a window and the laptop's microphone and speaker; Home Assistant may also
                   connect from 127.0.0.1; the repository's characters and locales
@@ -28,18 +30,41 @@ pub const USAGE: &str =
                   fails while [web] enabled is false
   ha-setup        Home Assistant set up for the body, as Settings → Home Assistant does it:
                   check (read only), repair (what is missing; ROW = also that row's choice),
-                  unlink (remove what the body made, then the link)";
+                  unlink (remove what the body made, then the link)
+  radio           the internet radio from the shell: a list from Radio Browser (search by name,
+                  a country's or a genre's most voted), or play an address for N seconds (30)
+                  through the configured audio
+  sounds          the background sounds from the shell: the list (key, file or made, default level),
+                  or up to four played together at their levels (0-100) for N seconds (30)";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Run,
     AudioProbe,
-    MicLevels { seconds: f64 },
-    WakeTest { files: Vec<PathBuf> },
+    MicLevels {
+        seconds: f64,
+    },
+    WakeTest {
+        files: Vec<PathBuf>,
+    },
     CheckConfig,
     WebLogin,
     WebUrl,
-    HaSetup { action: String, row: Option<String> },
+    HaSetup {
+        action: String,
+        row: Option<String>,
+    },
+    /// `radio search|country|tag|play <words>`.
+    Radio {
+        action: String,
+        arg: String,
+        seconds: f64,
+    },
+    /// `sounds list` / `sounds play rain:70 fireplace:40`.
+    Sounds {
+        play: Option<Vec<(String, Option<u8>)>>,
+        seconds: f64,
+    },
     PrintConfig,
     Version,
     ResetConsole,
@@ -70,7 +95,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         auto_talk_at: None,
     };
     let mut it = args.into_iter().peekable();
-    let mut seconds = 10.0;
+    let mut seconds: Option<f64> = None;
     let mut files = Vec::new();
     let mut sub: Option<String> = None;
     if let Some(first) = it.peek() {
@@ -110,13 +135,16 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--screenshot" => a.screenshot = Some(value()?.into()),
             "--exit-after" => a.exit_after = Some(num(value()?, "--exit-after")?),
             "--auto-talk-at" => a.auto_talk_at = Some(num(value()?, "--auto-talk-at")?),
-            "--seconds" => seconds = num(value()?, "--seconds")?,
+            "--seconds" => seconds = Some(num(value()?, "--seconds")?),
             "--print-config" => a.command = Command::PrintConfig,
             "--version" | "-V" => a.command = Command::Version,
             "--reset-console" => a.command = Command::ResetConsole,
             "--help" | "-h" => return Err(String::new()),
             f if !f.starts_with('-')
-                && matches!(sub.as_deref(), Some("wake-test" | "ha-setup")) =>
+                && matches!(
+                    sub.as_deref(),
+                    Some("wake-test" | "ha-setup" | "radio" | "sounds")
+                ) =>
             {
                 files.push(PathBuf::from(f))
             }
@@ -126,7 +154,58 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if let Some(s) = sub {
         a.command = match s.as_str() {
             "audio-probe" => Command::AudioProbe,
-            "mic-levels" => Command::MicLevels { seconds },
+            "mic-levels" => Command::MicLevels {
+                seconds: seconds.unwrap_or(10.0),
+            },
+            "radio" => {
+                let words: Vec<String> = files
+                    .iter()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .collect();
+                match words.split_first() {
+                    Some((a, rest))
+                        if ["search", "country", "tag", "play"].contains(&a.as_str())
+                            && !rest.is_empty() =>
+                    {
+                        Command::Radio {
+                            action: a.clone(),
+                            arg: rest.join(" "),
+                            seconds: seconds.unwrap_or(30.0),
+                        }
+                    }
+                    _ => return Err("radio search TEXT|country CC|tag GENRE|play URL".into()),
+                }
+            }
+            "sounds" => {
+                let words: Vec<String> = files
+                    .iter()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .collect();
+                let usage = || "sounds list|play KEY[:LEVEL]...".to_string();
+                match words.split_first() {
+                    Some((a, [])) if a == "list" => Command::Sounds {
+                        play: None,
+                        seconds: 0.0,
+                    },
+                    Some((a, rest)) if a == "play" && !rest.is_empty() => {
+                        let mut play = Vec::new();
+                        for w in rest {
+                            let (k, l) = match w.split_once(':') {
+                                Some((k, l)) => {
+                                    (k, Some(l.parse::<u8>().map_err(|_| usage())?.min(100)))
+                                }
+                                None => (w.as_str(), None),
+                            };
+                            play.push((k.to_string(), l));
+                        }
+                        Command::Sounds {
+                            play: Some(play),
+                            seconds: seconds.unwrap_or(30.0),
+                        }
+                    }
+                    _ => return Err(usage()),
+                }
+            }
             "wake-test" if files.is_empty() => {
                 return Err("wake-test needs at least one WAV file".into());
             }
@@ -188,6 +267,44 @@ mod tests {
             p("mic-levels --seconds 5").unwrap().command,
             Command::MicLevels { seconds: 5.0 }
         );
+        assert_eq!(
+            p("radio search jazz radio").unwrap().command,
+            Command::Radio {
+                action: "search".into(),
+                arg: "jazz radio".into(),
+                seconds: 30.0
+            }
+        );
+        assert_eq!(
+            p("radio play http://radio.example/live --seconds 5")
+                .unwrap()
+                .command,
+            Command::Radio {
+                action: "play".into(),
+                arg: "http://radio.example/live".into(),
+                seconds: 5.0
+            }
+        );
+        assert!(p("radio play").is_err());
+        assert_eq!(
+            p("sounds play rain:70 fireplace --seconds 5")
+                .unwrap()
+                .command,
+            Command::Sounds {
+                play: Some(vec![("rain".into(), Some(70)), ("fireplace".into(), None)]),
+                seconds: 5.0
+            }
+        );
+        assert_eq!(
+            p("sounds list").unwrap().command,
+            Command::Sounds {
+                play: None,
+                seconds: 0.0
+            }
+        );
+        assert!(p("sounds play").is_err());
+        assert!(p("sounds play rain:x").is_err());
+        assert!(p("radio dance x").is_err());
         assert_eq!(
             p("wake-test a.wav b.wav --config c.toml").unwrap().command,
             Command::WakeTest {

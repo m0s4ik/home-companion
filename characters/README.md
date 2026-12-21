@@ -82,6 +82,7 @@ All optional; without one the still pose is shown.
 | `loading` | in a loop while the body starts, until Home Assistant connects | `idle` |
 | `wake` | once when the home screen wakes up (touch, volume key, movement, end of a conversation) | `idle` |
 | `idle` | after `wake`, again and again while the screen is awake, still on its last frame for `pause` seconds in between | `idle` |
+| `idle_2` … `idle_5` | more idle gestures, optional: played in turn with `idle` (never the same twice in a row), with `idle`'s `pause` in between; each starts and ends on the idle pose | `idle` |
 | `listening`, `thinking`, `speaking`, `error` | in a loop while the state lasts, still on its last frame for `pause` seconds between two rounds when it has one (`speaking` also while a timer rings, unless the character has `timer_finished`) | that state's pose |
 | `offline`, `muted` | in a loop while the state lasts, still on its last frame for `pause` seconds between two rounds when it has one | that state's pose |
 | `done` | once on the home after a house command went through (if it came during the conversation, when the home comes back, within 15 s); its last frame is the `idle` pose | `idle` |

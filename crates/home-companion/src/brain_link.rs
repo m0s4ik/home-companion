@@ -548,6 +548,48 @@ fn subscribe_loop(path: &std::path::Path, tx: &Sender<BrainMsg>) {
     }
 }
 
+/// A subscription to the events named only (`{"cmd":"subscribe","only":[…]}`), on a thread of
+/// its own, reconnecting every 10 s while the brain is away: each event goes to `on` as it
+/// comes (the body's radio answers the brain's `radio` events this way, radio/asks.rs).
+pub fn subscribe_only(path: PathBuf, only: &[&str], on: impl Fn(Value) + Send + 'static) {
+    let names: Vec<String> = only.iter().map(|n| n.to_string()).collect();
+    let _ = std::thread::Builder::new()
+        .name("brain-sub-only".into())
+        .spawn(move || {
+            loop {
+                let up = (|| -> std::io::Result<()> {
+                    let mut s = UnixStream::connect(&path)?;
+                    writeln!(s, "{}", json!({"cmd": "subscribe", "only": names}))?;
+                    let mut r = BufReader::new(s);
+                    let mut line = String::new();
+                    r.read_line(&mut line)?;
+                    let ok: Value = serde_json::from_str(line.trim()).unwrap_or(Value::Null);
+                    if ok.get("ok") != Some(&Value::Bool(true)) {
+                        return Err(std::io::Error::other("subscribe refused"));
+                    }
+                    loop {
+                        line.clear();
+                        if r.read_line(&mut line)? == 0 {
+                            return Ok(());
+                        }
+                        // An older brain sends every event: only the ones asked for.
+                        if let Ok(v) = serde_json::from_str::<Value>(line.trim())
+                            && v.get("event")
+                                .and_then(Value::as_str)
+                                .is_some_and(|e| names.iter().any(|n| n == e))
+                        {
+                            on(v);
+                        }
+                    }
+                })();
+                if let Err(e) = up {
+                    log::debug!("brain link ({names:?}): {e}");
+                }
+                std::thread::sleep(Duration::from_secs(10));
+            }
+        });
+}
+
 /// A timer's name as the screen shows the reflexes' ones: trimmed, first letter capital
 /// ("pasta" → "Pasta"); None when empty.
 pub fn timer_name(n: Option<&str>) -> Option<String> {
@@ -618,8 +660,11 @@ mod tests {
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
     fn contract_events_parse() {
+        // The radio's and the sounds' events go to their own subscriptions (radio/asks.rs and
+        // sounds/asks.rs test them).
         let got: Vec<BrainMsg> = contract(include_str!("../../brain/contract/events.jsonl"))
             .into_iter()
+            .filter(|v| v["event"] != "radio" && v["event"] != "sounds")
             .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
             .collect();
         assert_eq!(
@@ -719,7 +764,10 @@ mod tests {
         assert_eq!(note_add("The plumber comes on Tuesday"), req[9]);
         assert_eq!(note_edit(1, "The plumber comes on Wednesday"), req[10]);
         assert_eq!(note_delete(1), req[11]);
-        assert_eq!(req.len(), 12);
+        // Then the radio's and the sounds' answers (radio/asks.rs, sounds/asks.rs test them).
+        assert!(req[12..14].iter().all(|r| r["cmd"] == "radio.result"));
+        assert!(req[14..].iter().all(|r| r["cmd"] == "sounds.result"));
+        assert_eq!(req.len(), 16);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.
