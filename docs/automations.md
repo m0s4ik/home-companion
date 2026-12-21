@@ -1,0 +1,181 @@
+# From your automations
+
+What Home Assistant's automations and scripts can do with the device, and what the device tells them.
+The features themselves are in [features.md](features.md).
+
+An automation or a script can put a card on the home screen with Home Assistant's built-in `event` action, nothing
+to install:
+
+```yaml
+action: event
+event: home_companion_card
+event_data:
+  id: washing          # optional: a card with the same id replaces the old one
+  title: Laundry       # optional
+  text: The washing machine is done
+  icon: mdi:washing-machine   # optional
+  seconds: 600         # optional: the card goes away by itself
+  device: Alfred       # optional: only the device with this name (default: every device)
+  pose: working        # optional: a pose of the character instead of its home pose while the card shows
+  quiet: true          # optional: no sound and no waking the screen
+```
+
+The card plays the soft reminder sound by day and goes away with its OK. `home_companion_card_dismiss` with an `id`
+takes a card away.
+
+A card that is sent again and again with fresh values under the same `id` (the barbecue's probes every minute, the hot
+tub warming up) takes `quiet: true`: it replaces the card in its place without the sound and without waking the screen.
+Send the first one without it, so the card is noticed once:
+
+```yaml
+- event: home_companion_card
+  event_data: {id: barbecue, title: Barbecue, text: Heating up, icon: mdi:grill}
+- repeat:
+    while: [{condition: state, entity_id: input_boolean.barbecue, state: "on"}]
+    sequence:
+      - event: home_companion_card
+        event_data:
+          id: barbecue
+          title: Barbecue
+          text: "Probe {{ states('sensor.probe_1_temperature') }} °C"
+          icon: mdi:grill
+          quiet: true
+      - delay: {minutes: 1}
+```
+
+With `pose`, the character takes that pose on the home for as long as the card shows, with its animation if it has a
+looping one (the deck chair of `offline`), also while an announcement is said over it; not at night, and the
+conversation's poses stay as they are. The settings and More pages keep their own animation. The name is either a pose
+you downloaded (below), looked for first, or one of the character's own by its state name (`working`, `satisfied`,
+`link`, `nod`, `muted`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
+and `_`; any other name, and the card shows alone.
+
+**Settings → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
+release of `[update] repo` (the updates' repository, from the root-owned configuration only) whose tag starts with
+`poses-` lists them in its `poses.json` (drafts and pre-releases are skipped); a switch per pose of the character
+downloads it (every file checked against its size and SHA-256) into `/var/lib/home-companion/poses/<character>/`, or
+takes it away. A card then asks for it by its name. Making such a release:
+[tools/make-pose-catalogue.py](../tools/make-pose-catalogue.py). The updates never take a `poses-` release for a version,
+but publish it with `--latest=false` so the repository's "Latest" stays the newest home-companion, and keep it among
+the newest 500 releases (the device looks through them page by page).
+
+The screen can be put to sleep and woken the same way, for example from a presence sensor:
+
+```yaml
+automation:
+  - alias: Kitchen display follows the room
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.kitchen_presence
+        to: "off"
+        for: "00:05:00"
+        id: empty
+      - trigger: state
+        entity_id: binary_sensor.kitchen_presence
+        to: "on"
+        id: present
+    actions:
+      - action: event
+        event: home_companion_screen
+        event_data:
+          state: "{{ \"off\" if trigger.id == \"empty\" else \"on\" }}"
+          device: Alfred   # optional, as for cards
+```
+
+`state: "off"` does what "screen off" does by voice (the backlight goes dark); `state: "on"` wakes it like a touch.
+Touching the screen or moving in front of it still wakes it, and the screen's own idle timeout still applies.
+
+Tapping **OK** on a card tells Home Assistant: the body fires `home_companion_card_ok` with the `id` the card was
+sent with (a card without an `id`, one that expires by itself, and one taken away with `home_companion_card_dismiss`
+fire nothing). An automation can then act on it. For example, one card per overdue to-do item, and the OK ticks
+the item off (the card's `id` is the item's uid, with a prefix so that the second automation can tell these cards
+from others):
+
+```yaml
+automation:
+  - alias: Overdue chores as cards
+    triggers:
+      - trigger: time_pattern
+        minutes: "/30"
+      - trigger: state
+        entity_id: todo.household
+    actions:
+      - action: todo.get_items
+        target: {entity_id: todo.household}
+        data: {status: needs_action}
+        response_variable: chores
+      - repeat:
+          for_each: >-
+            {{ (chores['todo.household']['items']
+                | selectattr('due', 'defined') | selectattr('due', 'string')
+                | selectattr('due', 'lt', (now() + timedelta(days=1)).date().isoformat())
+                | sort(attribute='due') | list)[:3] }}
+          sequence:
+            - action: event
+              event: home_companion_card
+              event_data:
+                id: "todo-{{ repeat.item.uid }}"
+                title: "{{ repeat.item.summary }}"
+                text: Overdue
+                seconds: 2700   # gone by itself if the item is done elsewhere
+                device: Alfred
+
+  - alias: OK on a chore card ticks it off
+    triggers:
+      - trigger: event
+        event_type: home_companion_card_ok
+        event_data: {device: Alfred}
+    conditions:
+      - "{{ trigger.event.data.id.startswith('todo-') }}"
+    actions:
+      - action: todo.update_item
+        target: {entity_id: todo.household}
+        data:
+          item: "{{ trigger.event.data.id[5:] }}"
+          status: completed
+```
+
+The body fires an event too, `home_companion_conversation`, when a conversation starts and when it ends, so an
+automation can make room for the voice (lower a speaker, dim a light, pause a TV):
+
+```yaml
+event_type: home_companion_conversation
+event_data:
+  device: Alfred          # the character's name
+  state: started          # started | ended
+  trigger: wake           # wake | talk (a touch) | follow_up (Alfred asked a question, or conversation mode)
+  handled_by: reflex      # only on "ended": reflex | home_assistant | none
+```
+
+`started` comes as soon as the wake word (or the touch) opens the microphone, before anything is sent to Home Assistant,
+so it is there for reflexes too. Announcements do not fire it. Firing an event needs an administrator user (the one of
+the QR link normally is); if Home Assistant refuses, one line in the log says so and the conversation goes on.
+
+```yaml
+automation:
+  - alias: Lower the kitchen speaker while Alfred listens
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: home_companion_conversation
+        event_data: {state: started, device: Alfred}
+    conditions:
+      - condition: state
+        entity_id: media_player.kitchen
+        state: "playing"
+    actions:
+      - variables:
+          before: "{{ state_attr('media_player.kitchen', 'volume_level') }}"
+      - action: media_player.volume_set
+        target: {entity_id: media_player.kitchen}
+        data: {volume_level: 0.15}
+      - wait_for_trigger:
+          - trigger: event
+            event_type: home_companion_conversation
+            event_data: {state: ended, device: Alfred}
+        timeout: "00:01:00"
+        continue_on_timeout: true
+      - action: media_player.volume_set
+        target: {entity_id: media_player.kitchen}
+        data: {volume_level: "{{ before }}"}
+```
