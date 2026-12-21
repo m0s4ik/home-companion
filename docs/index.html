@@ -1,360 +1,563 @@
-<!doctype html>
+<!DOCTYPE html>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Andrea Mattera -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion</title>
-<meta name="description" content="home-companion turns a Lenovo ThinkSmart View into a voice companion for Home Assistant, with Alfred the butler on the screen.">
-<meta property="og:title" content="Alfred · home-companion">
-<meta property="og:description" content="home-companion turns a Lenovo ThinkSmart View into a voice companion for Home Assistant, with Alfred the butler on the screen.">
+<title>Alfred · home-companion 0.5</title>
+<meta name="description" content="home-companion turns a Lenovo ThinkSmart View into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.5: internet radio and background sounds.">
+<meta property="og:title" content="Alfred · home-companion 0.5">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.5: internet radio and background sounds.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/device-home.png">
 <meta name="theme-color" content="#03050d">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
-/* Layout: the page is Alfred's own screen, grown. One dark ground (the character's), one gold primary per view,
-   a light clock-weight headline; screenshots sit on the ground like the device's cards. Single look on purpose. */
+/* Direction: the household's own paperwork. Warm paper, black ink, a claret seal and brass;
+   the device's dark screens are mounted on the paper like photographic plates.
+   The centrepiece is a servants' bell board: ring a bell, the screen answers. */
 :root {
   color-scheme: dark;
-  --bg: #03050d;
-  --surface: #111318;
-  --surface-2: #1b1c22;
-  --line: #2a2824;
-  --text: #efe9df;
-  --text-2: #a39b8f;
-  --text-3: #8a8479;
-  --accent: #d4ab63;
-  --accent-deep: #35281a;
+  /* the device's own palette, from docs/ui.md: the page is the screen continued */
+  --paper: #03050d;      /* bg */
+  --paper-2: #111318;    /* surface */
+  --paper-3: #1b1c22;    /* surface-2 */
+  --ink: #efe9df;        /* text */
+  --ink-2: #a39b8f;      /* text-2 */
+  --ink-3: #8a8479;      /* text-3 */
+  --rule: #2a2824;       /* line */
+  --claret: #d4ab63;     /* accent (the name stays from the first draft) */
+  --claret-2: #e8c37d;
   --on-accent: #1f170c;
-  --ok: #8cc084;
-  --display: "Instrument Serif", "Iowan Old Style", Georgia, serif;
-  --body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --wrap: 1120px;
+  --accent-deep: #35281a;
+  --brass: #d4ab63;
+  --brass-ink: #d4ab63;
+  --night: #111318;
+  --night-2: #1b1c22;
+  --night-text: #efe9df;
+  --night-text-2: #a39b8f;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", P052, "URW Palladio L", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --wrap: 1200px;
+  --gut: clamp(20px, 4vw, 48px);
 }
 * { box-sizing: border-box; }
-img { max-width: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 400 17px/1.6 var(--body); -webkit-font-smoothing: antialiased; }
-a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-.wrap { max-width: var(--wrap); margin-inline: auto; padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
-h1, h2, h3 { margin: 0; font-weight: 400; text-wrap: balance; }
-p { margin: 0; }
-::selection { background: var(--accent); color: var(--on-accent); }
-html { scrollbar-color: var(--line) var(--bg); }
-
-/* top bar */
-.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
-.brand { display: flex; align-items: baseline; gap: 10px; color: var(--text); text-decoration: none; }
-.brand b { font: 400 26px/1 var(--display); }
-.brand span { color: var(--text-3); font-size: 14px; }
-.top nav { display: flex; gap: 22px; font-size: 15px; }
-.top nav a { color: var(--text-2); text-decoration: none; }
-.top nav a:hover { color: var(--text); }
-
-/* hero */
-.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 48px; align-items: center; padding-block: 40px 72px; }
-.hero h1 { font: 400 clamp(46px, 7vw, 88px)/.98 var(--display); letter-spacing: -.01em; }
-.hero h1 em { color: var(--accent); }
-.hero p.lede { margin-top: 26px; max-width: 34em; color: var(--text-2); font-size: 19px; }
-.cta { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 34px; }
-.btn { display: inline-flex; align-items: center; height: 52px; padding: 0 26px; border-radius: 26px; font: 500 16px/1 var(--body); text-decoration: none; border: 1px solid var(--line); color: var(--text); }
-.btn:hover { border-color: var(--text-3); }
-.btn.gold { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.btn.gold:hover { filter: brightness(1.07); }
-.hero figure { margin: 0; }
-.hero figure img { display: block; width: 100%; height: auto; }
-.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); }
-.facts div { padding: 26px 24px 28px 0; }
-.facts div + div { padding-left: 24px; border-left: 1px solid var(--line); }
-.facts b { display: block; font: 400 28px/1.15 var(--display); margin-bottom: 8px; }
-.facts span { color: var(--text-2); font-size: 15.5px; }
-
-/* sections */
-section { padding-block: 88px 0; }
-.head { margin-bottom: 40px; }
-.head p { max-width: 38em; }
-.head h2 { font: 400 clamp(34px, 4.6vw, 54px)/1.04 var(--display); }
-.head p { margin-top: 16px; color: var(--text-2); }
-
-/* say it: the screen changes with what you say */
-.say { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 40px; align-items: start; }
-.say figure { margin: 0; }
-.say ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.say button { width: 100%; text-align: left; padding: 13px 18px; border-radius: 16px; background: transparent; border: 1px solid transparent; color: var(--text-2); font: inherit; cursor: pointer; }
-.say button q { display: block; font: 400 22px/1.2 var(--display); color: var(--text); quotes: "\201C" "\201D"; }
-.say button small { display: none; margin-top: 6px; font-size: 14.5px; line-height: 1.45; }
-.say button[aria-pressed="true"] small { display: block; }
-.say button[aria-pressed="true"] { padding-block: 16px; }
-.say button:hover { background: var(--surface); }
-.say button[aria-pressed="true"] { background: var(--surface); border-color: var(--line); }
-.say button[aria-pressed="true"] q { color: var(--accent); }
-.screen { margin: 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); aspect-ratio: 1280 / 800; max-width: 100%; }
-.screen img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.say figcaption { margin-top: 12px; color: var(--text-3); font-size: 14px; }
-
-/* feature rows */
-.feature { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 40px; align-items: center; padding-block: 40px; border-top: 1px solid var(--line); }
-.feature h3 { font: 400 32px/1.1 var(--display); }
-.feature .copy p { margin-top: 14px; color: var(--text-2); }
-.feature .copy p strong { color: var(--text); font-weight: 500; }
-.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.shots img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
-
-/* how it works */
-.flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); }
-.node { padding: 28px 28px 0 0; }
-.node + .node { padding-left: 28px; border-left: 1px solid var(--line); }
-.node h3 { font: 400 30px/1.1 var(--display); }
-.node .where { margin-top: 6px; color: var(--text-3); font-size: 14.5px; }
-.node ul { list-style: none; margin: 18px 0 0; padding: 0; color: var(--text-2); font-size: 15.5px; display: grid; gap: 8px; }
-.node .link { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--text); font-size: 14.5px; }
-.node .link b { color: var(--accent); font-weight: 500; }
-
-/* install */
-.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; counter-reset: step; }
-.steps li { counter-increment: step; border-top: 1px solid var(--accent); padding-top: 18px; min-width: 0; }
-.steps li::before { content: counter(step); font: 400 40px/1 var(--display); color: var(--accent); }
-.steps h3 { font: 500 18px/1.3 var(--body); margin-top: 10px; }
-.steps p { margin-top: 8px; color: var(--text-2); font-size: 15.5px; }
-pre { margin: 24px 0 0; padding: 20px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow-x: auto; font: 400 14px/1.7 var(--mono); color: var(--text); }
-.codebar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; color: var(--text-3); font-size: 14px; }
-.copy-btn { height: 36px; padding: 0 16px; border-radius: 18px; background: transparent; border: 1px solid var(--line); color: var(--text-2); font: 500 14px/1 var(--body); cursor: pointer; }
-.copy-btn:hover { color: var(--text); border-color: var(--text-3); }
-
-/* closing */
-.close { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 36px; align-items: end; padding-block: 88px 0; }
-.close img { width: 220px; height: auto; display: block; }
-.close h2 { font: 400 clamp(34px, 4.6vw, 54px)/1.04 var(--display); }
-.close p { margin-top: 14px; color: var(--text-2); max-width: 36em; }
-footer { margin-top: 0; border-top: 1px solid var(--line); padding-block: 28px 44px; color: var(--text-3); font-size: 14px; display: grid; gap: 10px; }
-footer a { color: var(--text-2); }
-
-@media (max-width: 860px) {
-  .hero, .say, .feature, .close { grid-template-columns: minmax(0, 1fr); }
-  .hero { gap: 28px; padding-block: 16px 48px; }
-  .facts, .steps { grid-template-columns: minmax(0, 1fr); }
-  .facts div, .facts div + div { padding: 20px 0; border-left: 0; }
-  .facts div + div { border-top: 1px solid var(--line); }
-  .flow { grid-template-columns: minmax(0, 1fr); border-top: 0; }
-  .node, .node + .node { padding: 24px 0; border-left: 0; border-top: 1px solid var(--line); }
-  .say figure { order: -1; position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2; background: var(--bg); padding-block: 8px; }
-  .say { gap: 16px; }
-  .shots { grid-template-columns: minmax(0, 1fr); }
-  .feature { gap: 20px; padding-block: 32px; }
-  .say figcaption { min-height: 3.2em; }
-  .cta .btn { flex: 1 1 100%; justify-content: center; }
-  .top nav a:not(.keep) { display: none; }
-  .close img { width: 150px; }
-  section { padding-block: 64px 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; color: var(--ink); font: 400 18px/1.6 var(--serif);
+  background-color: var(--paper);
+  -webkit-font-smoothing: antialiased;
 }
+img { max-width: 100%; height: auto; display: block; }
+a { color: var(--claret); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { color: var(--claret-2); text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--claret); outline-offset: 3px; border-radius: 2px; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-weight: 400; text-wrap: balance; }
+p { text-wrap: pretty; }
+::selection { background: var(--claret); color: var(--on-accent); }
+html { scrollbar-color: var(--rule) var(--paper); accent-color: var(--claret); }
+.wrap { max-width: var(--wrap); margin-inline: auto; padding-inline: var(--gut); }
+.sc { font: 600 12.5px/1.2 var(--sans); letter-spacing: .16em; text-transform: uppercase; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--ink); color: var(--paper); padding: 8px 14px; z-index: 10; }
+.skip:focus { left: 8px; }
+
+/* ── masthead ─────────────────────────────── */
+.mast { border-bottom: 1px solid var(--rule); }
+.mast .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 18px; }
+.mark { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
+.seal { width: 38px; height: 38px; border-radius: 50%; background: var(--claret); color: var(--on-accent); display: grid; place-items: center; font: italic 400 22px/1 var(--serif); box-shadow: inset 0 0 0 2px var(--claret), inset 0 0 0 3px rgba(31,23,12,.45); flex: none; }
+.mark b { font: 400 22px/1 var(--serif); letter-spacing: .01em; }
+.mark small { display: block; color: var(--ink-3); font: 500 12px/1.3 var(--sans); letter-spacing: .08em; margin-top: 3px; }
+.mast nav { display: flex; gap: 26px; }
+.mast nav a { color: var(--ink-2); text-decoration: none; font: 500 14px/1 var(--sans); letter-spacing: .04em; }
+.mast nav a:hover { color: var(--claret); }
+
+/* ── hero ─────────────────────────────── */
+.hero { padding-block: clamp(40px, 7vw, 88px) clamp(48px, 7vw, 96px); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
+.edition { display: flex; align-items: center; gap: 12px; color: var(--claret); }
+.edition::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.hero h1 { margin-top: 0; font: 400 clamp(44px, 5.6vw, 84px)/.98 var(--serif); letter-spacing: -.015em; }
+.hero h1 i { color: var(--claret); }
+.lede { margin-top: 26px; font-size: clamp(18px, 1.6vw, 21px); color: var(--ink-2); max-width: 31em; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px 14px; margin-top: 34px; align-items: center; }
+.btn { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 24px; font: 600 15px/1 var(--sans); letter-spacing: .02em; text-decoration: none; border: 1.5px solid var(--ink-3); color: var(--ink); border-radius: 999px; background: transparent; }
+.btn:hover { background: var(--ink); color: var(--paper); }
+.btn.primary { background: var(--claret); border-color: var(--claret); color: var(--on-accent); }
+.btn.primary:hover { background: var(--claret-2); border-color: var(--claret-2); color: var(--on-accent); }
+.btn svg { width: 16px; height: 16px; flex: none; }
+.hero-note { margin-top: 18px; color: var(--ink-3); font: 400 14px/1.5 var(--sans); }
+.hero figure { margin: 0; position: relative; }
+.hero figure img { width: 100%;  }
+.hero figcaption { margin-top: 14px; text-align: right; color: var(--ink-3); font: italic 400 15px/1.4 var(--serif); }
+
+/* ── terms of employment ─────────────────────────────── */
+.terms { border-block: 1px solid var(--rule); }
+.terms .wrap { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.term { padding: 26px 22px 30px; border-left: 1px solid var(--rule); }
+.term:first-child { border-left: 0; padding-left: 0; }
+.term .sc { color: var(--claret); }
+.term p { margin-top: 10px; font-size: 16.5px; line-height: 1.5; color: var(--ink-2); }
+.term p b { color: var(--ink); font-weight: 600; }
+
+/* ── section heads ─────────────────────────────── */
+section { padding-block: clamp(64px, 9vw, 120px) 0; }
+.head { display: block; margin-bottom: clamp(32px, 4vw, 52px); }
+.num { font: italic 400 clamp(48px, 6vw, 80px)/.85 var(--serif); color: var(--brass); }
+.head h2 { font: 400 clamp(34px, 4.4vw, 58px)/1.04 var(--serif); letter-spacing: -.01em; }
+.head p { margin-top: 16px; color: var(--ink-2); max-width: 36em; }
+.head .sc { color: var(--claret); margin-bottom: 12px; display: block; }
+
+/* ── the bell board ─────────────────────────────── */
+.board { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(24px, 4vw, 56px); align-items: start; }
+.panel { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 14px; padding: 18px; }
+.panel-title { text-align: center; color: var(--ink-3); font: 600 11.5px/1 var(--sans); letter-spacing: .3em; text-transform: uppercase; padding: 6px 0 16px; }
+.bells { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.bell { width: 100%; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; text-align: left; padding: 12px 12px 12px 10px; background: var(--paper-3); border: 1px solid transparent; border-radius: 10px; color: var(--ink); cursor: pointer; font: inherit; min-height: 76px; transition: background-color .18s, border-color .18s; }
+.bell:hover { border-color: var(--rule); background: #22232a; }
+.bell .ico { width: 44px; height: 44px; transform-origin: 50% 8%; }
+.bell { --bell-body: #5a554c; --bell-line: #a39b8f; --bell-shine: #8a8479; }
+.bell .what { display: block; font: 400 17px/1.2 var(--serif); }
+.bell .kind { display: block; margin-top: 4px; color: var(--ink-3); font: 600 11px/1.25 var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+.bell[aria-pressed="true"] { background: var(--accent-deep); border-color: rgba(212,171,99,.35); }
+.bell[aria-pressed="true"] .kind { color: var(--ink-2); }
+.bell[aria-pressed="true"] { --bell-body: #d4ab63; --bell-line: #1f170c; --bell-shine: #f0d9a6; }
+.kind.new::after { content: " · new"; color: var(--claret); }
+.panel-foot { color: var(--ink-3); font: italic 400 14px/1.45 var(--serif); padding: 16px 4px 4px; text-align: center; }
+
+/* the device, drawn around a screenshot */
+.device { position: relative; display: grid; grid-template-columns: 19% minmax(0, 1fr); background: #17181b; border-radius: clamp(12px, 1.8vw, 22px); padding: clamp(6px, .9vw, 12px); box-shadow: inset 0 0 0 1px #2c2e33, inset 0 2px 0 #34363b, 0 30px 40px -18px rgba(0,0,0,.6); }
+.grille { border-radius: clamp(8px, 1.2vw, 14px) 0 0 clamp(8px, 1.2vw, 14px); background-color: #202125; background-image: radial-gradient(circle, #0d0e10 1.1px, transparent 1.4px); background-size: 6px 6px; margin-right: clamp(4px, .6vw, 8px); }
+.glass { background: #000; border-radius: 0 clamp(6px, 1vw, 12px) clamp(6px, 1vw, 12px) 0; padding: clamp(6px, 1.2vw, 16px); overflow: hidden; }
+.glass .screen { aspect-ratio: 1280 / 800; position: relative; overflow: hidden; background: var(--night); }
+.glass img { width: 100%; height: 100%; object-fit: cover; }
+.slip { margin-top: 18px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 14px 0 0; border-top: 1px solid var(--rule); }
+.slip .sc { color: var(--claret); }
+.slip p { color: var(--ink-2); font-size: 16.5px; line-height: 1.5; min-height: 3em; }
+.slip p q { color: var(--ink); font-style: italic; quotes: "\201C" "\201D"; }
+
+/* ── the music room (0.5) ─────────────────────────────── */
+.night { margin-top: clamp(64px, 9vw, 120px); background: var(--night); color: var(--night-text); padding-block: clamp(64px, 8vw, 110px); position: relative; }
+.night::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: repeating-linear-gradient(90deg, var(--brass) 0 18px, transparent 18px 26px); opacity: .5; }
+.night section { padding-top: 0; }
+.night .num { color: #d4ab63; }
+.night .head h2 { color: var(--night-text); }
+.night .head p { color: var(--night-text-2); }
+.night .head .sc { color: #d4ab63; }
+.night a { color: #e8c37d; }
+.duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(28px, 4vw, 56px); }
+.room h3 { font: 400 clamp(28px, 3vw, 38px)/1.1 var(--serif); color: var(--night-text); }
+.room h3 i { color: #d4ab63; }
+.room > p { margin-top: 14px; color: var(--night-text-2); font-size: 17px; }
+.room > p b { color: var(--night-text); font-weight: 600; }
+.plates { margin-top: 26px; display: grid; gap: 14px; }
+.plate { margin: 0; }
+.plate img { border-radius: 10px; box-shadow: 0 0 0 1px #262832; }
+.plate figcaption { margin-top: 8px; color: #8f8775; font: 400 13.5px/1.45 var(--sans); }
+.night .plate figcaption b { color: #c9bfa9; font-weight: 600; }
+.room .saying { margin-top: 20px; padding: 16px 18px; border: 1px solid var(--rule); border-radius: 10px; background: var(--night-2); color: var(--night-text); font: italic 400 18px/1.45 var(--serif); }
+.saying span { display: block; margin-top: 6px; color: #8f8775; font: 400 13.5px/1.45 var(--sans); font-style: normal; }
+.twelve { margin: 22px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.twelve li { padding: 6px 12px; border: 1px solid #343744; border-radius: 999px; color: var(--night-text-2); font: 500 13.5px/1.2 var(--sans); }
+.twelve li.gen { border-style: dashed; }
+.room .small-print { margin-top: 18px; color: #8f8775; font: 400 13.5px/1.55 var(--sans); }
+
+/* ── the rest of the duties: a ledger ─────────────────────────────── */
+.ledger { border-top: 1px solid var(--rule); }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: clamp(16px, 3vw, 40px); padding-block: clamp(28px, 3.4vw, 44px); border-bottom: 1px solid var(--rule); align-items: start; }
+.entry .no { font: italic 400 30px/1 var(--serif); color: var(--brass-ink); padding-top: 4px; }
+.entry h3 { font: 400 clamp(26px, 2.6vw, 34px)/1.1 var(--serif); }
+.entry p { margin-top: 12px; color: var(--ink-2); font-size: 17px; }
+.entry p b { color: var(--ink); font-weight: 600; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pair figure { margin: 0; }
+.pair img, .single img { border-radius: 6px; box-shadow: 0 0 0 1px var(--rule); }
+.pair figcaption, .single figcaption { margin-top: 12px; color: var(--ink-3); font: italic 400 14.5px/1.4 var(--serif); }
+.single { margin: 0; }
+
+/* ── upstairs, downstairs ─────────────────────────────── */
+.house { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; background: var(--paper-2); }
+.floor { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 24px; padding: clamp(20px, 3vw, 34px); }
+.floor + .floor { border-top: 1px dashed var(--ink-3); }
+.floor .sc { color: var(--claret); padding-top: 6px; }
+.floor h3 { font: 400 clamp(24px, 2.4vw, 30px)/1.15 var(--serif); }
+.floor ul { margin: 12px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 28px; color: var(--ink-2); font-size: 16.5px; }
+.floor li { padding-left: 18px; position: relative; }
+.floor li::before { content: ""; position: absolute; left: 2px; top: .7em; width: 6px; height: 6px; background: var(--brass); transform: rotate(45deg); }
+.stairs { display: flex; flex-wrap: wrap; gap: 10px 28px; justify-content: center; padding: 14px 20px; background: var(--paper-3); border-top: 1px dashed var(--ink-3); font: 500 14.5px/1.4 var(--sans); color: var(--ink-2); }
+.stairs b { color: var(--claret); font-weight: 700; }
+.house-note { margin-top: 18px; color: var(--ink-3); font-size: 16px; max-width: 46em; }
+
+/* ── accounts (memory) ─────────────────────────────── */
+.accounts { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(24px, 4vw, 56px); align-items: center; }
+.accounts .lead { font: 400 clamp(22px, 2.2vw, 28px)/1.35 var(--serif); }
+.accounts .lead + p { margin-top: 14px; color: var(--ink-2); font-size: 16.5px; }
+.bar { display: flex; height: 54px; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--paper-2); }
+.bar span { display: block; height: 100%; border-right: 1px solid var(--rule); }
+.bar .s { background: var(--ink-3); }
+.bar .b { background: var(--claret); }
+.bar .r { background: #8a6a2f; }
+.bar .d { background: #3b4a5a; }
+.sums { margin: 16px 0 0; padding: 0; list-style: none; font: 400 15.5px/1.4 var(--sans); }
+.sums li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px dotted var(--rule); color: var(--ink-2); }
+.sums li i { width: 14px; height: 14px; display: block; border: 1px solid var(--rule); }
+.sums li b { font: 600 15.5px/1 var(--mono); color: var(--ink); }
+.sums li.free i { background: transparent; }
+.sums .total { border-bottom: 0; border-top: 1px solid var(--rule); color: var(--ink); }
+
+/* ── engagement (install) ─────────────────────────────── */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 2.4vw, 32px); counter-reset: s; }
+.steps li { counter-increment: s; padding-top: 16px; border-top: 1px solid var(--rule); min-width: 0; }
+.steps li::before { content: counter(s); font: italic 400 26px/1 var(--serif); color: var(--claret); }
+.steps h3 { margin-top: 10px; font: 400 23px/1.2 var(--serif); }
+.steps p { margin-top: 8px; color: var(--ink-2); font-size: 16.5px; }
+.cmd { margin-top: 36px; background: var(--paper-2); color: var(--ink); border: 1px solid var(--rule); border-radius: 14px; }
+.cmd-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px 10px 20px; border-bottom: 1px solid var(--rule); }
+.cmd-bar span { color: #b3a993; font: 500 13px/1.3 var(--sans); letter-spacing: .03em; }
+.copy-btn { min-height: 40px; padding: 0 18px; border: 1px solid #6b6151; background: transparent; color: #efe7d6; border-radius: 3px; font: 600 14px/1 var(--sans); cursor: pointer; letter-spacing: .02em; }
+.copy-btn:hover { background: var(--ink); color: var(--paper); }
+.cmd pre { margin: 0; padding: 20px; overflow-x: auto; font: 400 14px/1.75 var(--mono); }
+.cmd pre .p { color: #d4ab63; user-select: none; }
+.after { margin-top: 16px; color: var(--ink-3); font-size: 16px; }
+
+/* ── closing ─────────────────────────────── */
+.close { margin-top: clamp(64px, 9vw, 120px); border-top: 1px solid var(--rule); padding-block: clamp(48px, 6vw, 80px); }
+.close .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(24px, 4vw, 60px); align-items: center; }
+.cameo { width: clamp(170px, 22vw, 280px); }
+.cameo img { width: 100%; height: auto; }
+.close h2 { font: 400 clamp(32px, 4vw, 52px)/1.05 var(--serif); }
+.close p { margin-top: 14px; color: var(--ink-2); max-width: 38em; }
+.close .cta { margin-top: 26px; }
+footer { border-top: 1px solid var(--rule); padding-block: 24px 40px; font: 400 14px/1.6 var(--sans); color: var(--ink-3); }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 28px; }
+footer a { color: var(--ink-2); }
+
+/* ── motion ─────────────────────────────── */
 @media (prefers-reduced-motion: no-preference) {
-  .screen img { transition: opacity .25s ease; }
-  .screen img.swap { opacity: 0; }
+  .bell.ring .ico { animation: ring .7s cubic-bezier(.3,.6,.4,1); }
+  @keyframes ring { 0% { transform: rotate(0); } 15% { transform: rotate(16deg); } 35% { transform: rotate(-12deg); } 55% { transform: rotate(8deg); } 75% { transform: rotate(-4deg); } 100% { transform: rotate(0); } }
+  .glass img { transition: opacity .22s ease; }
+  .glass img.swap { opacity: 0; }
+  .btn, .bell { transition: background-color .15s, color .15s, transform .15s, box-shadow .15s; }
 }
+
+/* ── narrow screens ─────────────────────────────── */
+@media (max-width: 980px) {
+  .terms .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .term:nth-child(3) { border-left: 0; padding-left: 0; }
+  .term:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .board { grid-template-columns: minmax(0, 1fr); }
+  .board .stage { order: -1; }
+  .accounts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 860px) {
+  .hero-grid { grid-template-columns: minmax(0, 1fr); }
+  .hero figure { order: -1; }
+  .duo { grid-template-columns: minmax(0, 1fr); gap: 56px; }
+  .entry { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .entry .no { font-size: 24px; }
+  .floor { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .mast nav a:not(.keep) { display: none; }
+}
+@media (max-width: 560px) {
+  body { font-size: 17px; }
+  .head { grid-template-columns: minmax(0, 1fr); }
+  .num { font-size: 44px; }
+  .terms .wrap { grid-template-columns: minmax(0, 1fr); }
+  .term, .term:nth-child(3) { border-left: 0; padding: 20px 0; }
+  .term + .term { border-top: 1px solid var(--rule); }
+  .bells { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .bell { min-height: 60px; padding-block: 9px; }
+  .bell .ico { width: 36px; height: 36px; }
+  .bell { grid-template-columns: 36px minmax(0, 1fr); }
+  .pair { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .floor ul { grid-template-columns: minmax(0, 1fr); }
+  .cta .btn { flex: 1 1 100%; justify-content: center; }
+  .close .wrap { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .cameo { width: clamp(170px, 22vw, 280px); }
+  .slip { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .board .stage { position: sticky; top: 0; z-index: 3; background: var(--paper); padding-block: 8px 0; margin-inline: calc(var(--gut) * -1); padding-inline: var(--gut); }
+  .board .slip { margin-top: 10px; padding-top: 10px; padding-bottom: 10px; }
+  .board .slip p { min-height: 4.5em; font-size: 15px; }
+  .mark small { display: none; }
+}
+a.btn:hover, .night a.btn:hover, .close a.btn:hover { color: var(--paper); }
+a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <a class="brand" href="#top"><b>Alfred</b><span>home-companion</span></a>
-    <nav>
-      <a href="#say">What he does</a>
-      <a href="#how">How it works</a>
-      <a href="#install">Install</a>
-      <a class="keep" href="https://github.com/m0s4ik/home-companion">GitHub</a>
-    </nav>
-  </header>
+<a class="skip" href="#main">Skip to the content</a>
 
-  <main id="top">
-    <div class="hero">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="bell" viewBox="0 0 44 44">
+    <path style="fill:none;stroke:var(--bell-line);stroke-width:1.4" d="M22 1.5c4 0 4 3 0 3s-4 3 0 3 4 3 0 3"/>
+    <path style="fill:var(--bell-body);stroke:var(--bell-line);stroke-width:1.2" d="M22 10c-7 0-11 5.5-11 13v7.5L7.5 35h29L33 30.5V23c0-7.5-4-13-11-13z"/>
+    <path style="fill:var(--bell-shine);opacity:.75" d="M15.5 22c0-4.5 2.2-7.6 5.2-8.6-1.6 2.2-2.6 5-2.6 8.6v8h-2.6z"/>
+    <circle style="fill:var(--bell-line)" cx="22" cy="38.5" r="3"/>
+  </symbol>
+</svg>
+
+<header class="mast">
+  <div class="wrap">
+    <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
+    <nav aria-label="Sections">
+      <a href="#ring">Ring for him</a>
+      <a href="#new">New in 0.5</a>
+      <a href="#how">How it works</a>
+      <a class="keep" href="#install">Install</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="hero" id="top">
+    <div class="wrap hero-grid">
       <div>
-        <h1>An old smart display, with a <em>butler</em> in it.</h1>
-        <p class="lede">home-companion turns a Lenovo ThinkSmart View into a desk assistant with a face. Alfred hears his name on the device, runs timers and alarms by himself, shows your Home Assistant, and leaves the thinking to the AI you already set up there.</p>
+        <h1>An old smart display, with a <i>butler</i> in&nbsp;it.</h1>
+        <p class="lede">home-companion turns a Lenovo ThinkSmart View into a desk companion for Home Assistant. Alfred hears his name on the device, keeps your timers and alarms himself, shows your dashboard, and leaves the thinking to the AI you already set up in Home Assistant.</p>
         <div class="cta">
-          <a class="btn gold" href="https://github.com/m0s4ik/home-companion/releases/latest">Get the latest release</a>
+          <a class="btn primary" href="https://github.com/m0s4ik/home-companion/releases/latest">Get the latest release
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
           <a class="btn" href="https://github.com/m0s4ik/home-companion">Read the source</a>
         </div>
+        <p class="hero-note">Release 0.5 adds the radio and background sounds. Free software, GPL-3.0-or-later. Runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>.</p>
       </div>
       <figure>
-        <img src="images/device-home.png" width="943" height="525" alt="A ThinkSmart View showing Alfred's home screen: the clock, the date and the weather, a reminder, a timer and AirPlay music, the HA, Talk and More buttons">
+        <img src="images/device-home.png" width="943" height="525" alt="A ThinkSmart View on a desk showing Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather, a laundry reminder, an egg timer, AirPlay music, and the HA, Talk and More buttons">
+        <figcaption>The home screen, with sample data. A render of the device.</figcaption>
       </figure>
     </div>
+  </div>
 
-    <div class="facts">
-      <div><b>No key on the device</b><span>Your speech-to-text, your AI agent and your voice stay where you set them up: in Home Assistant.</span></div>
-      <div><b>The wake word stays home</b><span>“Okay Alfred” is heard on the device. No audio leaves it before that.</span></div>
-      <div><b>Works with the Wi-Fi down</b><span>The time, timers, alarms, the volume and the music are understood locally.</span></div>
+  <div class="terms" aria-label="The terms he works on">
+    <div class="wrap">
+      <div class="term"><span class="sc">He keeps no key</span><p>Speech-to-text, the AI agent and the voice are <b>the ones you chose in Home Assistant</b>. No API key on the device.</p></div>
+      <div class="term"><span class="sc">He hears his name</span><p>“Okay Alfred” is heard <b>on the device</b>. No audio leaves it before that.</p></div>
+      <div class="term"><span class="sc">He works offline</span><p>Time, timers, alarms, volume and the background sounds are understood <b>locally</b>, with the Wi-Fi down.</p></div>
+      <div class="term"><span class="sc">He asks first</span><p>Blinds and valves wait for a yes. <b>Locks, alarms, doors and gates</b> are never moved by voice.</p></div>
     </div>
+  </div>
 
-    <section id="say">
-      <div class="head">
-        <h2>Say it, and the screen answers.</h2>
-        <p>Pick a sentence. These are the device's own screens, on sample data.</p>
-      </div>
-      <div class="say">
-        <ul id="lines">
-          <li><button type="button" aria-pressed="true" data-img="listening" data-alt="Alfred with a hand to his ear: I'm listening, with the Stop and False alarm buttons" data-cap="Listening. Stop ends it; False alarm keeps the recording on the device to train the wake word."><q>Okay Alfred…</q><small>Heard on the device. Tap Talk if you'd rather not say it.</small></button></li>
-          <li><button type="button" aria-pressed="false" data-img="speaking" data-alt="Alfred answering on the screen: how long to boil eggs" data-cap="The answer comes from Home Assistant's pipeline, on the screen and out loud."><q>How long do I boil eggs for?</q><small>Goes to your Home Assistant agent, with your voice.</small></button></li>
-          <li><button type="button" aria-pressed="false" data-img="timers" data-alt="Timers and alarms: two timers, one paused, and two alarms with their days" data-cap="Timers and alarms live on the device and ring with Home Assistant down."><q>Set a pasta timer for ten minutes.</q><small>A reflex: understood locally, done at once.</small></button></li>
-          <li><button type="button" aria-pressed="false" data-img="house-ask" data-alt="Living room blind: close it? No and Yes, and the time left to answer" data-cap="Covers and valves ask first. Locks, alarms, doors and gates are never moved by voice."><q>Close the living room blind.</q><small>He asks before moving anything that moves.</small></button></li>
-          <li><button type="button" aria-pressed="false" data-img="dnd" data-alt="The home with do not disturb on, and a bell asleep on a cushion at Alfred's feet" data-cap="Do not disturb: a bell asleep on a cushion at his feet. Timers and alarms still ring."><q>Do not disturb for an hour.</q><small>Cards and announcements go quiet.</small></button></li>
-          <li><button type="button" aria-pressed="false" data-img="night" data-alt="The night screen: Alfred asleep in his nightcap, the dimmed clock and the next alarm" data-cap="At night he sleeps; the clock stays, dimmed, with the next alarm."><q>Good night.</q><small>Nightcap on, clock dimmed.</small></button></li>
-        </ul>
-        <figure>
-          <div class="screen"><img id="screen" src="images/listening.png" width="1280" height="800" alt="Alfred with a hand to his ear: I'm listening, with the Stop and False alarm buttons"></div>
-          <figcaption id="cap">Listening. Stop ends it; False alarm keeps the recording on the device to train the wake word.</figcaption>
-        </figure>
-      </div>
-    </section>
-
-    <section id="does">
-      <div class="head">
-        <h2>More than a voice.</h2>
-      </div>
-
-      <div class="feature">
-        <div class="copy">
-          <h3>The house, with a safety net</h3>
-          <p>Lights and switches act at once, with a card and <strong>Undo</strong> that puts back what changed, a whole room at a time. A blind or a valve asks first, out loud and on the screen; after a spoken yes you have two seconds to take it back.</p>
-        </div>
-        <div class="shots">
-          <img loading="lazy" src="images/house-ask.png" width="1280" height="800" alt="Living room blind: close it? No and Yes">
-          <img loading="lazy" src="images/house-done-asked.png" width="1280" height="800" alt="The same window after the yes: Closed, with Undo and its time">
-        </div>
-      </div>
-
-      <div class="feature">
-        <div class="copy">
-          <h3>Your Home Assistant, one tap away</h3>
-          <p>Your dashboard full screen, kept loaded so it opens at once. Or the <strong>board</strong>: pages of tiles drawn by the device itself, no browser, set up from a phone. “Okay Alfred” still works over both.</p>
-        </div>
-        <div class="shots">
-          <img loading="lazy" src="images/home-assistant-3d.png" width="1280" height="800" alt="A 3D floor plan in Home Assistant on the device, with the gold home button">
-          <img loading="lazy" src="images/board.png" width="1280" height="800" alt="The board: lights, a fan, a shutter, a scene, a temperature with its curve and a slider">
-        </div>
-      </div>
-
-      <div class="feature">
-        <div class="copy">
-          <h3>A widget for what is around</h3>
-          <p>Under the cards, one widget at a time: what comes next, the weather, the shopping, markets with the day's curve, other cities in their own time, a board of notes, Home Assistant's sensors with their last 24 hours.</p>
-        </div>
-        <div class="shots">
-          <img loading="lazy" src="images/widget-quotes.png" width="1280" height="800" alt="The Markets widget: four rows with a curve, the price and the change">
-          <img loading="lazy" src="images/widget-sensors.png" width="1280" height="800" alt="The Sensors widget: temperatures, humidity and power with their curves">
-        </div>
-      </div>
-
-      <div class="feature">
-        <div class="copy">
-          <h3>AirPlay, music and mirroring</h3>
-          <p>Pick the device from an iPhone, an iPad or a Mac. Music shows its cover and goes quiet while Alfred listens, with a gramophone at his feet. Screen mirroring uses the hardware video decoder.</p>
-        </div>
-        <div class="shots">
-          <img loading="lazy" src="images/music.png" width="1280" height="800" alt="AirPlay music: the cover, the title, the controls, the gramophone at Alfred's feet">
-          <img loading="lazy" src="images/airplay.png" width="1280" height="800" alt="A phone mirrored over AirPlay, Alfred and the controls at the sides">
-        </div>
-      </div>
-
-      <div class="feature">
-        <div class="copy">
-          <h3>Reminders that insist, politely</h3>
-          <p>“Remind me to call mum at five.” Alfred keeps it on the device and, when it is due, shows it full screen with a chime until you tap OK, say “stop”, or put it off ten minutes.</p>
-        </div>
-        <div class="shots">
-          <img loading="lazy" src="images/reminder-due.png" width="1280" height="800" alt="A due reminder full screen: Call mum, with OK and In 10 minutes">
-          <img loading="lazy" src="images/control.png" width="1280" height="800" alt="The control centre: tiles, volume and brightness, the song that is playing">
-        </div>
-      </div>
-    </section>
-
-    <section id="how">
-      <div class="head">
-        <h2>The body is here.<br>The thinking is yours.</h2>
-        <p>The device is a light body: ears, a face, a clock. It is a standard voice satellite for Home Assistant and lends your agent a few tools of its own, through what a normal installation already has.</p>
-      </div>
-      <div class="flow">
-        <div class="node">
-          <h3>Alfred</h3>
-          <p class="where">On the device</p>
-          <ul>
-            <li>The wake word and the stop words</li>
-            <li>Reflexes: time, timers, alarms, volume</li>
-            <li>Memories, reminders, the screen</li>
-          </ul>
-          <p class="link">Talks to Home Assistant over <b>Wyoming</b> and <b>MCP</b>, with the token of the QR link.</p>
-        </div>
-        <div class="node">
-          <h3>Home Assistant</h3>
-          <p class="where">On your network</p>
-          <ul>
-            <li>The voice pipeline you chose</li>
-            <li>Lights, covers, lists, calendars</li>
-            <li>No add-on, no MQTT</li>
-          </ul>
-          <p class="link">Asks your AI <b>as you set it up there</b>. Nothing changes on that side.</p>
-        </div>
-        <div class="node">
-          <h3>Your AI</h3>
-          <p class="where">Your choice</p>
-          <ul>
-            <li>Google Gemini, OpenAI, Anthropic</li>
-            <li>Or a local model</li>
-            <li>Its key never reaches the device</li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <section id="install">
-      <div class="head">
-        <h2>Three steps, nothing to type on the screen.</h2>
-      </div>
-      <ol class="steps">
-        <li><h3>Put Debian on the display</h3><p>A Lenovo ThinkSmart View running <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>: a very light Debian 13 made for this device.</p></li>
-        <li><h3>Run the installer</h3><p>It asks nothing: it checks the system, installs the programs and the speech models, and starts.</p></li>
-        <li><h3>Scan the QR code</h3><p>The screen finds Home Assistant and shows a code. Open it with a phone logged in there and the device sets itself up.</p></li>
-      </ol>
-      <pre id="cmd">curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.4.0/home-companion-0.4.0-arm64.tar.gz
-tar xzf home-companion-0.4.0-arm64.tar.gz
-cd home-companion-0.4.0-arm64 &amp;&amp; ./install.sh</pre>
-      <div class="codebar"><span>On the device, over ssh. Later versions install from Settings → Info.</span><button class="copy-btn" id="copy" type="button">Copy</button></div>
-    </section>
-
-    <div class="close">
-      <img src="images/alfred-idle.png" width="512" height="512" alt="Alfred, an elderly butler in a tailcoat, hands behind his back">
+  <section id="ring" class="wrap" aria-labelledby="ring-h">
+    <div class="head">
       <div>
-        <h2>Free software, made at home.</h2>
-        <p>GPL-3.0-or-later; Alfred himself is CC0, with his sources, so you can redraw him or bring a character of your own. Italian, English, Dutch and German. If it saved you some time, you can <a href="https://buymeacoffee.com/m0s4ik">buy me a coffee</a>.</p>
+        <h2 id="ring-h">Ring, and the screen answers.</h2>
+        <p>Each bell is something you might say to him. The screen that answers is the device's own, on sample data.</p>
       </div>
     </div>
-  </main>
+    <div class="board">
+      <div class="panel">
+        <p class="panel-title" aria-hidden="true">Ring for Alfred</p>
+        <ul class="bells" id="bells">
+          <li><button class="bell" type="button" aria-pressed="true" data-img="listening" data-alt="Alfred with a hand to his ear: I'm listening, with the Stop and False alarm buttons" data-cap="<q>Okay Alfred…</q> The wake word is heard on the device. Stop ends it; False alarm keeps the recording on the device to train the wake word better."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Okay Alfred”</span><span class="kind">Wake word</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="speaking" data-alt="Alfred answering on the screen how long to boil eggs for" data-cap="<q>How long do I boil eggs for?</q> Goes to Home Assistant's voice pipeline: your speech-to-text, your agent, your voice. He answers on the screen and out loud."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A question</span><span class="kind">Home Assistant</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="timers" data-alt="Timers and alarms: two timers, one paused, and two alarms with their days" data-cap="<q>Set a pasta timer for 10 minutes.</q> A reflex: understood on the device and done at once. Timers and alarms ring even with Home Assistant down."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A pasta timer</span><span class="kind">On the device</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="house-ask" data-alt="Living room blind: close it? No and Yes, and the time left to answer" data-cap="<q>Close the living room blind.</q> Covers and valves ask first, out loud and on the screen. After a spoken yes you have two seconds to take it back."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The blind</span><span class="kind">Asks first</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="reminder-due" data-alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes" data-cap="<q>Remind me to call mum at five.</q> Kept on the device; when it is due it fills the screen with a chime until you tap OK, say “stop”, or put it off ten minutes."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A reminder</span><span class="kind">Insists, politely</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="widget-radio" data-alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys" data-cap="<q>Okay Alfred, radio.</q> Plays the station heard last, or the first favourite. The widget stays on the radio while it plays, with its controls inside."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Radio”</span><span class="kind new">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="sounds" data-alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the 30, 60 and 90 minute timer" data-cap="<q>Play the rain.</q> Then “add the fireplace”. Up to four sounds together, each at its own level, without the internet."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The rain</span><span class="kind new">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="night" data-alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00" data-cap="<q>Good night.</q> Do not disturb goes on. At night he sleeps in his nightcap; the clock stays, dimmed, with the next alarm."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">Good night</span><span class="kind">Do not disturb</span></span></button></li>
+        </ul>
+        <p class="panel-foot">Say them, or tap. Tap Talk if you would rather not say his name.</p>
+      </div>
+      <div class="stage">
+        <div class="device">
+          <div class="grille" aria-hidden="true"></div>
+          <div class="glass"><div class="screen"><img id="screen" src="images/listening.png" width="1280" height="800" alt="Alfred with a hand to his ear: I'm listening, with the Stop and False alarm buttons"></div></div>
+        </div>
+        <div class="slip" aria-live="polite">
+          <span class="sc">Rung</span>
+          <p id="cap"><q>Okay Alfred…</q> The wake word is heard on the device. Stop ends it; False alarm keeps the recording on the device to train the wake word better.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="night" id="new">
+    <section class="wrap" aria-labelledby="new-h">
+      <div class="head">
+        <div>
+          <h2 id="new-h">New in 0.5: the music room.</h2>
+          <p>Two new things to keep the house company: internet radio stations from a free directory, and twelve sounds for the background. Both have a widget on the home and a page of their own, and both answer to the voice.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>Internet <i>radio</i></h3>
+          <p>Stations come from <a href="https://www.radio-browser.info">Radio Browser</a>, a free, community-run directory. Search by name, country or genre on the device or from the browser panel, and keep up to <b>24 favourites</b>. One music at a time: a station stops when AirPlay starts.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/widget-radio.png" width="1280" height="800" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys"><figcaption><b>The widget.</b> On the home while a station plays.</figcaption></figure>
+            <figure class="plate"><img loading="lazy" src="images/radio.png" width="1280" height="800" alt="The Radio page: the station, the song it sends and the bar with stop, play and the volume"><figcaption><b>The page.</b> The station and the song it sends.</figcaption></figure>
+          </div>
+          <p class="saying">“Okay Alfred, radio.”<span>Also “change station”, “turn off the radio”. Anything longer goes to your agent's <code>radio</code> tool.</span></p>
+          <p class="small-print">MP3, AAC, Ogg Vorbis and FLAC streams play; HE-AAC, Opus and HLS do not, and are left out of the searches.</p>
+        </article>
+        <article class="room">
+          <h3>Background <i>sounds</i></h3>
+          <p>Twelve sounds in the manner of <a href="https://github.com/rafaelmardojai/blanket">Blanket</a>. Up to <b>four together</b>, each at its own level, with a timer of 30, 60 or 90 minutes that fades them out. The recordings come in the bundle, so they play <b>without the internet</b>.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/widget-sounds.png" width="1280" height="800" alt="The Sounds widget on the home: six keys, two of them playing, the sleep timer and All off"><figcaption><b>The widget.</b> Six keys, the ones playing first.</figcaption></figure>
+            <figure class="plate"><img loading="lazy" src="images/sounds.png" width="1280" height="800" alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the timer"><figcaption><b>The page.</b> All twelve, a level each.</figcaption></figure>
+          </div>
+          <ul class="twelve" aria-label="The twelve sounds">
+            <li>Rain</li><li>Storm</li><li>Wind</li><li>Waves</li><li>Stream</li><li>Birds</li><li>Summer night</li><li>Fireplace</li><li>Coffee shop</li><li>Train</li><li class="gen">White noise</li><li class="gen">Pink noise</li>
+          </ul>
+          <p class="saying">“Play the rain. Add the fireplace.”<span>And “turn the sounds off in half an hour”. They go quiet while Alfred listens and speaks.</span></p>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <section class="wrap" aria-labelledby="duties-h">
+    <div class="head">
+      <div>
+        <h2 id="duties-h">The rest of the household book.</h2>
+      </div>
+    </div>
+    <div class="ledger">
+      <div class="entry">
+        <div><h3>The house, with a safety net</h3><p>“Turn off the kitchen light” acts at once, with a card and <b>Undo</b> that puts back what changed, a whole room at a time. A blind asks first; the same window then says what was done.</p></div>
+        <div class="pair">
+          <figure><img loading="lazy" src="images/house-ask.png" width="1280" height="800" alt="Living room blind: close it? No and Yes, and the time left to answer"><figcaption>He asks.</figcaption></figure>
+          <figure><img loading="lazy" src="images/house-done-asked.png" width="1280" height="800" alt="The same window after the yes: Living room blind, Closed, with Undo and its time"><figcaption>He says what he did.</figcaption></figure>
+        </div>
+      </div>
+      <div class="entry">
+        <div><h3>Your Home Assistant, one tap away</h3><p>Your dashboard full screen, kept loaded so it opens at once. Or the <b>board</b>: pages of tiles drawn by the device itself, no browser, set up from a phone. “Okay Alfred” still works over both.</p></div>
+        <div class="pair">
+          <figure><img loading="lazy" src="images/home-assistant-3d.png" width="1280" height="800" alt="A 3D floor plan of a house in Home Assistant on the device, with the gold home button"><figcaption>A test Home Assistant, demo devices.</figcaption></figure>
+          <figure><img loading="lazy" src="images/board.png" width="1280" height="800" alt="The board: lights, a fan, a shutter, a scene, a temperature with its day's curve, the power drawn and a light's slider, under Alfred's portrait"><figcaption>The board, sample devices.</figcaption></figure>
+        </div>
+      </div>
+      <div class="entry">
+        <div><h3>A widget for what is around</h3><p>Under the cards, one widget at a time: what comes next, the weather, the shopping, markets with the day's curve, other cities in their own time, a board of notes, Home Assistant's sensors with their last 24 hours. Swipe to turn it.</p></div>
+        <figure class="single"><img loading="lazy" src="images/widget-quotes.png" width="1280" height="800" alt="The home with the Markets widget: four rows with a name, a small curve of the day, the price and the change in green or red"><figcaption>The Markets widget.</figcaption></figure>
+      </div>
+      <div class="entry">
+        <div><h3>AirPlay, music and mirroring</h3><p>Pick the device from an iPhone, an iPad or a Mac. Music shows its cover and goes quiet while Alfred listens, with a gramophone at his feet. Screen mirroring uses the hardware video decoder.</p></div>
+        <div class="pair">
+          <figure><img loading="lazy" src="images/music.png" width="1280" height="800" alt="AirPlay music: the cover, the title and the artist, the bar with previous, pause and next, the gramophone at Alfred's feet"><figcaption>Music.</figcaption></figure>
+          <figure><img loading="lazy" src="images/airplay.png" width="1280" height="800" alt="A phone mirrored over AirPlay: the home button and Alfred on the left, the phone in the middle, the time, the controls and the volume on the right"><figcaption>A phone, mirrored.</figcaption></figure>
+        </div>
+      </div>
+      <div class="entry">
+        <div><h3>Set up from the screen</h3><p>At the first start the screen asks the language, finds Home Assistant on the network and shows a QR code. Open it with a phone logged in to Home Assistant and the device sets itself up there. Nothing to type, nothing to copy.</p></div>
+        <figure class="single"><img loading="lazy" src="images/setup-qr.png" width="1280" height="800" alt="Let's link Home Assistant: a QR code and three steps, scan, allow, done"><figcaption>The link page.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="how" class="wrap" aria-labelledby="how-h">
+    <div class="head">
+      <div>
+        <h2 id="how-h">The body on the desk. The thinking upstairs.</h2>
+        <p>The device is a standard voice satellite for Home Assistant, and lends your agent a few tools of its own. Only what a normal installation already has: no add-ons, no MQTT, no second key.</p>
+      </div>
+    </div>
+    <div class="house">
+      <div class="floor">
+        <span class="sc">Upstairs</span>
+        <div><h3>Home Assistant, and the AI you chose there</h3>
+          <ul><li>The voice pipeline: speech-to-text, agent, voice</li><li>Gemini, OpenAI, Anthropic or another agent</li><li>Lights, covers, lists, calendars</li><li>Your automations' sentence triggers, first</li></ul></div>
+      </div>
+      <div class="stairs" aria-label="How the two talk">
+        <span>Device → Home Assistant: <b>Wyoming</b></span>
+        <span>Home Assistant → device's tools: <b>MCP</b></span>
+        <span>Token from the <b>QR link</b></span>
+      </div>
+      <div class="floor">
+        <span class="sc">On the desk</span>
+        <div><h3>home-companion, on the ThinkSmart View</h3>
+          <ul><li>Wake word and stop words</li><li>Reflexes: time, timers, alarms, volume, music</li><li>Memories, reminders, the safety gates</li><li>The screen, the audio, AirPlay, radio, sounds</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" aria-labelledby="acc-h">
+    <div class="head">
+      <div>
+        <h2 id="acc-h">Kept within a 2&nbsp;GB household.</h2>
+      </div>
+    </div>
+    <div class="accounts">
+      <div>
+        <p class="lead">Written in Rust for a phone-class Snapdragon with 2 GB of memory.</p>
+        <p>Measured on the ThinkSmart View. The dashboard is the biggest line because it is kept loaded, so it opens at once.</p>
+      </div>
+      <div>
+        <div class="bar" role="img" aria-label="Memory on a 2 GB device: system about 190 MB, body about 120 MB, reflexes about 140 MB, preloaded dashboard about 450 MB, the rest free">
+          <span class="s" style="width:9.3%"></span><span class="b" style="width:5.9%"></span><span class="r" style="width:6.8%"></span><span class="d" style="width:22%"></span>
+        </div>
+        <ul class="sums">
+          <li><i style="background:var(--ink-3)"></i><span>The system, thinksmart-view-debian</span><b>190 MB</b></li>
+          <li><i style="background:var(--claret)"></i><span>Alfred's body</span><b>~120 MB</b></li>
+          <li><i style="background:var(--brass)"></i><span>The reflexes, on the device</span><b>~140 MB</b></li>
+          <li><i style="background:#3b4a5a"></i><span>The preloaded Home Assistant dashboard</span><b>~450 MB</b></li>
+          <li class="free total"><i></i><span>Of the device's memory</span><b>2 GB</b></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="wrap" aria-labelledby="inst-h">
+    <div class="head">
+      <div>
+        <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
+      </div>
+    </div>
+    <ol class="steps">
+      <li><h3>Put Debian on the display</h3><p>A Lenovo ThinkSmart View running <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device. The Wi-Fi and your ssh key are set in its image.</p></li>
+      <li><h3>Run the installer</h3><p>On the device, the three lines below. It asks nothing: it checks the system, installs the programs and the speech models, and starts.</p></li>
+      <li><h3>Scan the QR code</h3><p>The screen asks the language, finds Home Assistant and shows a code. Open it with a phone logged in there.</p></li>
+    </ol>
+    <div class="cmd">
+      <div class="cmd-bar"><span>On the device, over ssh · v0.5.0</span><button class="copy-btn" id="copy" type="button">Copy</button></div>
+      <pre id="cmd">curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.5.0/home-companion-0.5.0-arm64.tar.gz
+tar xzf home-companion-0.5.0-arm64.tar.gz
+cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
+    </div>
+    <p class="after">Later versions install from the screen: Settings → Info says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
+  </section>
+</main>
+
+<div class="close">
+  <div class="wrap">
+    <div class="cameo"><img src="images/alfred-idle.png" width="512" height="512" alt="Portrait of Alfred, an elderly butler with grey hair and a moustache, smiling, in a tailcoat and bow tie"></div>
+    <div>
+      <h2>Free software, made at home.</h2>
+      <p>home-companion is GPL-3.0-or-later. Alfred himself (pictures, phrases, sounds) is CC0, so you can redraw him or bring a character of your own. In English, Italian, German and Dutch. If it saved you some time, you can buy me a coffee: it keeps the next one coming.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/m0s4ik/home-companion/releases/latest">Get the latest release</a>
+        <a class="btn" href="https://buymeacoffee.com/m0s4ik">Buy me a coffee</a>
+      </div>
+    </div>
+  </div>
 </div>
 
-<div class="wrap">
-  <footer>
-    <span><a href="https://github.com/m0s4ik/home-companion">home-companion</a> · <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a> · <a href="https://github.com/m0s4ik/home-companion/releases">Releases</a></span>
+<footer>
+  <div class="wrap">
+    <span><a href="https://github.com/m0s4ik/home-companion">home-companion</a> · <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a> · <a href="https://github.com/m0s4ik/home-companion/releases">Releases</a> · <a href="https://buymeacoffee.com/m0s4ik">Buy me a coffee</a></span>
     <span>Unofficial: not affiliated with Home Assistant, Nabu Casa, the Open Home Foundation or Lenovo. ThinkSmart is a trademark of its owner.</span>
-  </footer>
-</div>
+  </div>
+</footer>
 
 <script>
 (function () {
   var img = document.getElementById('screen'), cap = document.getElementById('cap');
-  var buttons = document.querySelectorAll('#lines button');
-  buttons.forEach(function (b) {
+  var bells = Array.prototype.slice.call(document.querySelectorAll('#bells .bell'));
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  bells.forEach(function (b) {
     b.addEventListener('click', function () {
-      buttons.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+      bells.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+      b.classList.remove('ring'); void b.offsetWidth; b.classList.add('ring');
       var next = 'images/' + b.dataset.img + '.png';
-      img.classList.add('swap');
+      if (!still) img.classList.add('swap');
       var pre = new Image();
       pre.onload = pre.onerror = function () {
-        img.src = next; img.alt = b.dataset.alt; cap.textContent = b.dataset.cap;
+        img.src = next; img.alt = b.dataset.alt; cap.innerHTML = b.dataset.cap;
         img.classList.remove('swap');
       };
       pre.src = next;
@@ -363,7 +566,7 @@ cd home-companion-0.4.0-arm64 &amp;&amp; ./install.sh</pre>
   var copy = document.getElementById('copy'), cmd = document.getElementById('cmd');
   copy.addEventListener('click', function () {
     var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1600); };
-    var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected'; };
+    var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected: press Ctrl+C'; };
     try { navigator.clipboard.writeText(cmd.textContent).then(done, select); } catch (e) { select(); }
   });
 })();
