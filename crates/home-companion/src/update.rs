@@ -203,10 +203,18 @@ const NOTES_MAX: usize = 4000;
 /// GitHub's Markdown release notes as plain text for the screen: no headings' #, no emphasis,
 /// links as their text, `> [!NOTE]` markers dropped, list items as "• ", no characters outside
 /// the Basic Multilingual Plane (emoji: not in the screen's fonts), blank lines kept single.
+/// Lines of HTML (the pictures of a release: `<p align="center">`, `<img …>`) are dropped, and
+/// so is a heading left with nothing under it.
 pub fn notes_text(md: &str) -> String {
     let mut out: Vec<String> = Vec::new();
+    // The headings among `out`, to drop the ones that end up empty.
+    let mut headings: Vec<usize> = Vec::new();
     for raw in md.lines() {
         let mut l = raw.trim_end().to_string();
+        let html = l.trim_start();
+        if html.starts_with('<') && html.ends_with('>') {
+            continue;
+        }
         // Quotes and alerts.
         let t = l.trim_start();
         if t.starts_with("> [!") {
@@ -218,6 +226,7 @@ pub fn notes_text(md: &str) -> String {
         let t = l.trim_start();
         let indent = l.len() - t.len();
         // Headings in capitals: plain text has no bold to set them apart.
+        let heading = t.starts_with('#');
         let mut line = if let Some(h) = t.strip_prefix('#') {
             h.trim_start_matches('#').trim().to_uppercase()
         } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
@@ -232,7 +241,22 @@ pub fn notes_text(md: &str) -> String {
         if blank && out.last().is_none_or(|p| p.is_empty()) {
             continue;
         }
+        if heading && !blank {
+            // A heading right after a heading: the first one had nothing under it.
+            if let Some(&h) = headings.last()
+                && out[h + 1..].iter().all(|l| l.is_empty())
+            {
+                out.truncate(h);
+                headings.pop();
+            }
+            headings.push(out.len());
+        }
         out.push(if blank { String::new() } else { line });
+    }
+    if let Some(&h) = headings.last()
+        && out[h + 1..].iter().all(|l| l.is_empty())
+    {
+        out.truncate(h);
     }
     while out.last().is_some_and(|l| l.is_empty()) {
         out.pop();
@@ -758,10 +782,17 @@ mod tests {
 
     #[test]
     fn notes_for_the_screen() {
-        let md = "Second release: **memories** and [German](https://x/4).\n\n> [!IMPORTANT]\n> **Update the system too.**\n\n## New\n\n- **Camera** 📷 tile\n  - nested `code`\n\n\n## Fixed\n";
+        let md = "Second release: **memories** and [German](https://x/4).\n\n> [!IMPORTANT]\n> **Update the system too.**\n\n## New\n\n- **Camera** 📷 tile\n  - nested `code`\n\n\n## Fixed\n\nThe clock.\n";
         assert_eq!(
             notes_text(md),
-            "Second release: memories and German.\n\nUpdate the system too.\n\nNEW\n\n• Camera  tile\n  • nested code\n\nFIXED"
+            "Second release: memories and German.\n\nUpdate the system too.\n\nNEW\n\n• Camera  tile\n  • nested code\n\nFIXED\n\nThe clock."
+        );
+        // A release's pictures are HTML: not on the screen, nor the heading that only held them.
+        let md = "## New\n\n- Radio\n\n<p align=\"center\">\n<img src=\"https://x/a.png\" width=\"400\" alt=\"A\">\n</p>\n\n- Sounds\n\n## Empty\n\n## Pictures\n\n<p align=\"center\">\n  <img src=\"https://x/b.png\">\n</p>\n";
+        assert_eq!(notes_text(md), "NEW\n\n• Radio\n\n• Sounds");
+        assert_eq!(
+            notes_text("a < b and c > d\n<b>bold</b> text"),
+            "a < b and c > d\n<b>bold</b> text"
         );
         let long = "x".repeat(5000);
         assert_eq!(notes_text(&long).chars().count(), NOTES_MAX + 1);
