@@ -121,6 +121,13 @@ pub(super) struct HaPage {
 impl<S: Screen> Ui<S> {
     /// Home Assistant's connections now.
     pub(super) fn link_now(&self, now: Instant) -> Link {
+        if let Some(d) = &self.opts.demo {
+            return match d.phase {
+                _ if d.lost => Link::Lost,
+                Phase::Offline => Link::Away,
+                _ => Link::Fine,
+            };
+        }
         let loading = self.motion.borrow().loading_until.is_some();
         link_of(
             self.phase.get() == Phase::Offline && !loading,
@@ -407,9 +414,11 @@ impl<S: Screen> Ui<S> {
             },
             repair: r.repair,
         };
-        // What needs the user first, right under the line that says so (from a first setup on).
+        // What needs the user (or is not as set up) first, right under the line that says so (from a first setup on).
         let first = p.tried || p.demo_configured || self.ha_configured();
-        let (urgent, rows): (Vec<_>, Vec<_>) = rows.iter().partition(|r| first && needs(r));
+        let (urgent, rows): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .partition(|r| first && (needs(r) || r.level == Level::Warn));
         let urgent = urgent.into_iter().map(line).collect();
         let lines = rows
             .into_iter()

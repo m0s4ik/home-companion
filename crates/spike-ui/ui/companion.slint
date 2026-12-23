@@ -352,6 +352,10 @@ export struct Words {
     lists_calendars: string,
     lists_empty: string,
     lists_hint: string,
+    widget_check: string,
+    check_page_openings: string,
+    check_page_batteries: string,
+    check_page_empty: string,
     ha_intro: string,
     ha_configure: string,
     ha_check: string,
@@ -786,6 +790,9 @@ export component CompanionWindow inherits Window {
     in property <image> frame;
     in property <length> frame-x;
     in property <length> frame-y;
+    in property <float> pose-scale: 1;
+    in property <length> pose-dx: 0;
+    in property <length> pose-dy: 0;
     in property <length> frame-width;
     in property <length> frame-height;
     in property <string> character-name: "Alfred";
@@ -1028,6 +1035,7 @@ export component CompanionWindow inherits Window {
     in-out property <string> stations-back: "radio";
     // More opens scrolled to its end (the demo's more-nine only).
     in property <bool> more-at-end;
+    in property <bool> settings-at-end;
     in property <[string]> stations-chips;
     in property <int> stations-chosen: 0;
     // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
@@ -1114,6 +1122,9 @@ export component CompanionWindow inherits Window {
     in property <[MemoryRow]> confirm-rows: [];
     in property <[JobRow]> job-rows: [];
     // The board's notes (the brain), oldest first; a note removed waits 5 s for Undo.
+    // The To check page: what is open, which batteries are low (text, right).
+    in property <[WidgetRow]> check-openings: [];
+    in property <[WidgetRow]> check-batteries: [];
     in property <[JobRow]> note-rows: [];
     in property <string> notes-title: "";
     in property <string> notes-hint: "";
@@ -1607,9 +1618,10 @@ export component CompanionWindow inherits Window {
 
     // ---- The stage: the character, 740 px tall, centred in x 0..512. Nothing else is drawn here.
     Image {
-        x: root.character-cx - self.width / 2;
-        y: root.character-top;
-        height: root.character-height;
+        // A scene wider than the stage is drawn smaller, on the same floor (Rust: stage::place).
+        x: root.character-cx + root.pose-dx - self.width / 2;
+        y: root.character-top + root.pose-dy;
+        height: root.character-height * root.pose-scale;
         width: root.pose.height > 0 ? self.height * root.pose.width / root.pose.height : 0px;
         source: root.pose;
         image-fit: fill;
@@ -2026,12 +2038,9 @@ export component CompanionWindow inherits Window {
         // The widget, in the slots the cards leave free.
         if root.widget-shown && !root.notifications-hidden && root.widget-slots > 0: WidgetPanel {
             x: Grid.col-x;
-            // Midway between what is above it (the date line, or the last card) and the action
-            // band, never over a card.
-            property <length> above: root.cards.length == 0 ? Grid.date-bottom
-                : Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap) - Grid.card-gap;
-            y: max(Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap),
-                self.above + (Grid.band-y - self.above - self.height) / 2);
+            // One column: right under the last card, with the cards' own gap (without cards, in the
+            // first one's place under the date). What is left stays free above the action band.
+            y: Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap);
             // Two sizes only, the same for every page (widgets::size): one line as a card, or
             // the whole of its slots (three), its content from the top; the dots inside.
             height: root.widget-slots <= 1 ? Grid.card-height
@@ -2092,6 +2101,8 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "notes") {
                     root.page-back = "home";
                     root.page = "notes";
+                } else if (root.widget-kind == "check") {
+                    root.page = "to-check";
                 } else if (root.widget-kind == "radio" && !root.widget-live-shown
                     && root.widget-rows.length == 1 && root.widget-rows[0].note == "invite") {
                     // No favourite yet: where to choose one.
@@ -3129,6 +3140,7 @@ export component CompanionWindow inherits Window {
             // No action band here: the rows go down to the bottom of the screen.
             height: root.height - Grid.page-y - 16px;
             content-height: max(self.height, settings-col.preferred-height);
+            viewport-y: root.settings-at-end ? self.height - self.content-height : 0px;
             settings-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
@@ -3263,21 +3275,21 @@ export component CompanionWindow inherits Window {
                     Row {
                         y: 228px;
                         width: parent.width;
-                        icon: Icons.information-28;
-                        label: root.t.info;
-                        value: root.version;
-                        clicked => {
-                            root.page = "update";
-                        }
-                    }
-                    Row {
-                        y: 304px;
-                        width: parent.width;
                         icon: Icons.power-sleep-28;
                         label: root.t.suspend-row;
                         value: root.t.suspend-hint;
                         clicked => {
                             root.dialog = "suspend";
+                        }
+                    }
+                    Row {
+                        y: 304px;
+                        width: parent.width;
+                        icon: Icons.information-28;
+                        label: root.t.info;
+                        value: root.version;
+                        clicked => {
+                            root.page = "update";
                         }
                     }
                 }
@@ -3618,6 +3630,85 @@ export component CompanionWindow inherits Window {
             width: notes-flick.width;
             more: notes-flick.content-height > notes-flick.height + 1px
                 && notes-flick.content-y > notes-flick.height - notes-flick.content-height + 1px;
+        }
+        PrimaryButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.microphone-44;
+            label: root.t.talk;
+            clicked => {
+                root.talk-clicked();
+            }
+        }
+    }
+
+    // ---- What to check in the house (from the widget): the doors and windows that are open, the
+    // batteries that are low, a group each. Read only, as Home Assistant says it now.
+    if root.desk && root.desk-page == "to-check": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.t.widget-check;
+            clock: root.clock;
+            back => {
+                root.page = "home";
+            }
+        }
+        check-flick := Flickable {
+            x: Grid.col-x;
+            y: Grid.page-y;
+            width: Grid.col-width;
+            height: Grid.page-height;
+            content-height: max(self.height, check-col.preferred-height + 16px);
+            check-col := VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+                if root.check-openings.length > 0: SectionTitle {
+                    text: root.t.check-page-openings.to-uppercase();
+                }
+                if root.check-openings.length > 0: Group {
+                    height: root.check-openings.length * 76px;
+                    for r[i] in root.check-openings: Row {
+                        y: i * 76px;
+                        width: parent.width;
+                        first: i == 0;
+                        kind: "";
+                        icon: Icons.door-open-28;
+                        label: r.text;
+                        value: r.right;
+                    }
+                }
+                if root.check-batteries.length > 0: SectionTitle {
+                    text: root.t.check-page-batteries.to-uppercase();
+                }
+                if root.check-batteries.length > 0: Group {
+                    height: root.check-batteries.length * 76px;
+                    for r[i] in root.check-batteries: Row {
+                        y: i * 76px;
+                        width: parent.width;
+                        first: i == 0;
+                        kind: "";
+                        icon: Icons.battery-alert-28;
+                        label: r.text;
+                        value: r.right;
+                    }
+                }
+                if root.check-openings.length + root.check-batteries.length == 0: Text {
+                    height: 72px;
+                    text: root.t.check-page-empty;
+                    font-size: 24px;
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        ScrollFade {
+            x: check-flick.x;
+            y: check-flick.y + check-flick.height - self.height;
+            width: check-flick.width;
+            more: check-flick.content-height > check-flick.height + 1px
+                && check-flick.content-y > check-flick.height - check-flick.content-height + 1px;
         }
         PrimaryButton {
             x: root.slot-mid;
@@ -5447,31 +5538,32 @@ export component CompanionWindow inherits Window {
     if root.desk && root.desk-page == "welcome": Rectangle {
         Text {
             x: Grid.col-x;
-            y: 48px;
-            width: Grid.col-width;
+            y: 40px;
+            // The clock and the Wi-Fi are on the right.
+            width: Grid.col-width - 168px;
             text: root.welcome-title;
-            font-size: 48px;
+            font-size: 40px;
             color: Theme.text;
             wrap: word-wrap;
         }
         Flickable {
             x: Grid.col-x;
-            y: 200px;
+            y: 168px;
             width: Grid.col-width;
             height: 776px - self.y;
             content-height: max(self.height, welcome-col.preferred-height);
             welcome-col := VerticalLayout {
                 alignment: start;
-                spacing: 16px;
+                spacing: Grid.card-gap;
                 for l in root.welcome-rows: Rectangle {
-                    height: 112px;
+                    height: Grid.card-height;
                     border-radius: Grid.card-radius;
                     background: welcome-touch.pressed ? Theme.surface-2 : Theme.surface;
                     border-width: 1px;
                     border-color: Theme.line;
                     Icon {
                         x: 34px;
-                        y: 42px;
+                        y: 30px;
                         width: 28px;
                         height: 28px;
                         source: Icons.translate-28;
@@ -5482,14 +5574,14 @@ export component CompanionWindow inherits Window {
                         width: parent.width - 88px - 72px;
                         height: parent.height;
                         text: l.name;
-                        font-size: 34px;
+                        font-size: 28px;
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
                     }
                     Icon {
                         x: parent.width - 60px;
-                        y: 42px;
+                        y: 30px;
                         width: 28px;
                         height: 28px;
                         source: Icons.chevron-right-28;

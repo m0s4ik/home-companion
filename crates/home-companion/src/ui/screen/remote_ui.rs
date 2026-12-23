@@ -453,6 +453,7 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("reminders", None),
     ("shopping", None),
     ("notes", None),
+    ("to-check", None),
     ("weather", None),
     ("city", None),
     ("trends", None),

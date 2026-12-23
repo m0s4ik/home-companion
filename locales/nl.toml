@@ -292,7 +292,11 @@ widget_data_from = "gegevens van {t}"
 # The rows shown of more: "5-8 of 8".
 widget_window = "{a}-{b} van {n}"
 widget_open = "open"
-widget_check_line = "{n} open · {b} batterijen"
+widget_battery = "batterij {p} %"
+# The page of what to check, and what its widget counts ("Deuren en ramen open: 1")
+check_page_openings = "Deuren en ramen open"
+check_page_batteries = "Lege batterijen"
+check_page_empty = "Alles is dicht en opgeladen."
 widget_at_home = "thuis"
 widget_away = "weg"
 # Numbers on the screen: the decimal separator and the thousands' one.

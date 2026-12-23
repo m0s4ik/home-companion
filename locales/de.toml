@@ -279,7 +279,11 @@ widget_data_from = "Stand {t}"
 # The rows shown of more: "5-8 of 8".
 widget_window = "{a}-{b} von {n}"
 widget_open = "offen"
-widget_check_line = "{n} offen · {b} Batterien"
+widget_battery = "Batterie {p} %"
+# The page of what to check, and what its widget counts ("Offene Türen und Fenster: 1")
+check_page_openings = "Offene Türen und Fenster"
+check_page_batteries = "Schwache Batterien"
+check_page_empty = "Alles geschlossen und geladen."
 widget_at_home = "zu Hause"
 widget_away = "unterwegs"
 # Numbers on the screen: the decimal separator and the thousands' one.

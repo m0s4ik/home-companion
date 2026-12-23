@@ -27,6 +27,7 @@ pub mod renderer;
 pub mod screen;
 pub mod sensors;
 pub mod sounds_view;
+mod stage;
 pub mod touch;
 pub mod weather;
 pub mod webview;
@@ -210,6 +211,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_dialog(&self) -> String;
     fn set_dialog(&self, s: &str);
     fn set_pose(&self, i: Image);
+    /// Its size against the character's height, and how far from its place (stage::place).
+    fn set_pose_place(&self, scale: f32, dx: f32, dy: f32);
     fn set_error_pose(&self, i: Image);
     fn set_dnd_prop(&self, i: Image);
     /// An announcement plays (a due reminder stays on the screen under its voice).
@@ -322,6 +325,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The board's page: its notes (id, text, date), its words (title, hint, empty, the
     /// reminders' chip).
     fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
+    /// The To check page: (name, "open"), (name, "12 %").
+    fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
     /// More's Widgets tile: "5 on the home · Radio on air".
@@ -335,6 +340,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_radio_notice(&self, line: &str);
     /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
     fn set_more_at_end(&self, end: bool);
+    fn set_settings_at_end(&self, end: bool);
     /// The radio's controls, anywhere: (action, key or index), see companion.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
@@ -686,6 +692,11 @@ macro_rules! impl_screen {
             fn set_dialog(&self, s: &str) {
                 $m::CompanionWindow::set_dialog(self, s.into())
             }
+            fn set_pose_place(&self, scale: f32, dx: f32, dy: f32) {
+                $m::CompanionWindow::set_pose_scale(self, scale);
+                $m::CompanionWindow::set_pose_dx(self, dx);
+                $m::CompanionWindow::set_pose_dy(self, dy);
+            }
             fn set_pose(&self, i: Image) {
                 $m::CompanionWindow::set_pose(self, i)
             }
@@ -888,6 +899,10 @@ macro_rules! impl_screen {
                     lists_calendars,
                     lists_empty,
                     lists_hint,
+                    widget_check,
+                    check_page_openings,
+                    check_page_batteries,
+                    check_page_empty,
                     ha_intro,
                     ha_configure,
                     ha_check,
@@ -1365,6 +1380,19 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_notes_empty(self, words[2].into());
                 $m::CompanionWindow::set_reminders_chip(self, words[3].into());
             }
+            fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]) {
+                let rows = |v: &[(String, String)]| -> Vec<$m::WidgetRow> {
+                    v.iter()
+                        .map(|(name, right)| $m::WidgetRow {
+                            text: name.as_str().into(),
+                            right: right.as_str().into(),
+                            ..Default::default()
+                        })
+                        .collect()
+                };
+                $m::CompanionWindow::set_check_openings(self, model!(rows(openings)));
+                $m::CompanionWindow::set_check_batteries(self, model!(rows(batteries)));
+            }
             fn on_note_delete(&self, f: impl Fn(i64) + 'static) {
                 $m::CompanionWindow::on_note_delete(self, move |id| f(id as i64))
             }
@@ -1413,6 +1441,9 @@ macro_rules! impl_screen {
             }
             fn set_radio_notice(&self, line: &str) {
                 $m::CompanionWindow::set_radio_notice(self, line.into());
+            }
+            fn set_settings_at_end(&self, end: bool) {
+                $m::CompanionWindow::set_settings_at_end(self, end);
             }
             fn set_more_at_end(&self, end: bool) {
                 $m::CompanionWindow::set_more_at_end(self, end);

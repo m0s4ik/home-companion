@@ -125,14 +125,11 @@ impl Kind {
         self != Kind::Home
     }
 
-    /// A tap on the page opens a page of its own (what to check, now playing and who is home
-    /// have none: the widget's window already goes through every row).
+    /// A tap on the page opens a page of its own (now playing and who is home have none: the
+    /// widget's window already goes through every row).
     /// The custom widget's tiles take their own taps.
     pub fn tappable(self) -> bool {
-        !matches!(
-            self,
-            Kind::Check | Kind::Playing | Kind::Home | Kind::Custom
-        )
+        !matches!(self, Kind::Playing | Kind::Home | Kind::Custom)
     }
 
     /// Its content is a list the user chooses: it can be on the home more than once, each page
@@ -443,9 +440,12 @@ pub struct Words<'a> {
     pub data_from: &'a str,
     /// "{a}-{b} of {n}": the rows shown of more.
     pub window: &'a str,
-    /// "open", "{n} open · {b} batteries" (to check).
+    /// To check: "open" and "battery {p} %" after a name; what the numbers count ("Doors and
+    /// windows open", "Low batteries"), on the one-line card and over the page's groups.
     pub open: &'a str,
-    pub check_line: &'a str,
+    pub battery: &'a str,
+    pub openings: &'a str,
+    pub batteries: &'a str,
     /// "home", "away" (who is home; a zone is said by its name).
     pub at_home: &'a str,
     pub away: &'a str,
@@ -1330,19 +1330,46 @@ fn notes_page(notes: &[String], w: &Words) -> Option<WidgetView> {
     })
 }
 
-/// Openings first, then batteries from the emptiest; in one row how many of each.
+/// Openings first, then batteries from the emptiest.
+fn check_sorted(items: &[CheckRow]) -> Vec<&CheckRow> {
+    let mut sorted: Vec<&CheckRow> = items.iter().collect();
+    sorted.sort_by_key(|c| (c.battery.is_some(), c.battery.unwrap_or(0)));
+    sorted
+}
+
+/// The To check page: (name, "open") of the openings, (name, "12 %") of the batteries.
+#[allow(clippy::type_complexity)]
+pub fn check_lists(
+    items: &[CheckRow],
+    open: &str,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let (batteries, openings): (Vec<_>, Vec<_>) = check_sorted(items)
+        .into_iter()
+        .partition(|c| c.battery.is_some());
+    (
+        openings
+            .iter()
+            .map(|c| (c.name.clone(), open.to_string()))
+            .collect(),
+        batteries
+            .iter()
+            .map(|c| (c.name.clone(), format!("{} %", c.battery.unwrap_or(0))))
+            .collect(),
+    )
+}
+
+/// What to check, a row each; in one row how many of each kind there are (only the kinds with
+/// some, each number with what it counts), or the thing itself when it is only one.
 fn check_page(items: &[CheckRow], w: &Words) -> Option<WidgetView> {
     if items.is_empty() {
         return None;
     }
-    let mut sorted: Vec<&CheckRow> = items.iter().collect();
-    sorted.sort_by_key(|c| (c.battery.is_some(), c.battery.unwrap_or(0)));
-    let rows: Vec<WidgetRow> = sorted
+    let rows: Vec<WidgetRow> = check_sorted(items)
         .iter()
         .map(|c| WidgetRow {
             text: c.name.clone(),
             right: match c.battery {
-                Some(p) => format!("{p} %"),
+                Some(p) => w.battery.replace("{p}", &p.to_string()),
                 None => w.open.to_string(),
             },
             ..Default::default()
@@ -1350,18 +1377,25 @@ fn check_page(items: &[CheckRow], w: &Words) -> Option<WidgetView> {
         .collect();
     let open = items.iter().filter(|c| c.battery.is_none()).count();
     let batteries = items.len() - open;
+    let line = if let [only] = &rows[..] {
+        only.clone()
+    } else {
+        let counts: Vec<String> = [(w.openings, open), (w.batteries, batteries)]
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(what, n)| format!("{what}: {n}"))
+            .collect();
+        WidgetRow {
+            text: counts.join(" · "),
+            ..Default::default()
+        }
+    };
     Some(WidgetView {
         kind: Kind::Check,
         n: 1,
         title: w.check.to_string(),
         aside: String::new(),
-        line: Some(WidgetRow {
-            text: w
-                .check_line
-                .replace("{n}", &open.to_string())
-                .replace("{b}", &batteries.to_string()),
-            ..Default::default()
-        }),
+        line: Some(line),
         rows,
         columns: false,
         window: w.window.to_string(),
@@ -1844,7 +1878,9 @@ mod tests {
             data_from: "data from {t}",
             window: "{a}-{b} of {n}",
             open: "open",
-            check_line: "{n} open · {b} batteries",
+            battery: "battery {p} %",
+            openings: "Doors and windows open",
+            batteries: "Low batteries",
             at_home: "home",
             away: "away",
             radio: "Radio",
@@ -2590,13 +2626,30 @@ mod tests {
             c,
             [
                 ("Kitchen window", "open"),
-                ("Remote", "5 %"),
-                ("Hall sensor", "12 %")
+                ("Remote", "battery 5 %"),
+                ("Hall sensor", "battery 12 %")
             ]
         );
         assert_eq!(
             fit(&p[2], 1, 0).unwrap().rows[0].text,
-            "1 open · 2 batteries"
+            "Doors and windows open: 1 · Low batteries: 2"
+        );
+        // Only the kinds with something; one thing alone says itself.
+        let flat = [check[0].clone(), check[2].clone()];
+        let line = check_page(&flat, &words()).unwrap().line.unwrap();
+        assert_eq!(line.text, "Low batteries: 2");
+        let line = check_page(&check[1..2], &words()).unwrap().line.unwrap();
+        assert_eq!((&*line.text, &*line.right), ("Kitchen window", "open"));
+        // The page a tap opens.
+        assert!(Kind::Check.tappable());
+        let (openings, batteries) = check_lists(&check, "open");
+        assert_eq!(openings, [("Kitchen window".into(), "open".into())]);
+        assert_eq!(
+            batteries,
+            [
+                ("Remote".to_string(), "5 %".to_string()),
+                ("Hall sensor".into(), "12 %".into())
+            ]
         );
         assert_eq!(p[3].aside, "Living room speaker");
         assert_eq!(fit(&p[3], 1, 0).unwrap().rows[0].text, "Song · Band");

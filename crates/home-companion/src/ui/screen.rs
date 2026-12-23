@@ -26,6 +26,7 @@ use super::house::{self, Dnd, HouseCards};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
+use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
@@ -569,6 +570,8 @@ pub struct Demo {
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set".
     pub ha: u8,
+    /// Home Assistant answers but does not find the satellite.
+    pub lost: bool,
     /// `--state cards-setup`: the "Complete" card of the setup in Home Assistant on top.
     pub setup_card: bool,
     /// `--state reminder-due`: a reminder due now, full screen.
@@ -636,13 +639,15 @@ pub struct Demo {
     pub radio: u8,
     /// `--state more-nine`: More scrolled to its end.
     pub more_end: bool,
+    /// Settings scrolled to its last row.
+    pub settings_end: bool,
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
     pub sounds: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 134] = [
+pub const DEMO_STATES: [&str; 139] = [
     "home",
     "cards",
     "cards-setup",
@@ -652,6 +657,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "speaking",
     "error",
     "offline",
+    "home-lost",
     "audio-down",
     "ringing",
     "reminder-due",
@@ -660,6 +666,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "chat",
     "timers",
     "settings",
+    "settings-end",
     "language",
     "screen",
     "music",
@@ -669,6 +676,8 @@ pub const DEMO_STATES: [&str; 134] = [
     "usage-precise",
     "ha-working",
     "ha-done",
+    "ha-fix",
+    "ha-left",
     "ha-pick",
     "memories",
     "shopping",
@@ -736,6 +745,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "city",
     "widget-notes",
     "notes",
+    "to-check",
     "widget-sensors",
     "widget-check",
     "widget-playing",
@@ -1104,6 +1114,10 @@ impl Demo {
                 ..page("altro")
             },
             // Nine tiles (what plays with everything else): More scrolls, Settings last.
+            "settings-end" => Demo {
+                settings_end: true,
+                ..page("settings")
+            },
             "more-nine" => Demo {
                 radio: 1,
                 more_end: true,
@@ -1175,6 +1189,10 @@ impl Demo {
                 widget: Some(WidgetKind::Notes),
                 ..page("notes")
             },
+            "to-check" => Demo {
+                widget: Some(WidgetKind::Check),
+                ..page("to-check")
+            },
             "trends-sensors" => Demo {
                 widget: Some(WidgetKind::Sensors),
                 ..page("trends")
@@ -1207,7 +1225,11 @@ impl Demo {
                 dialog: "update",
                 ..page("update")
             },
-            "first-language" => page("welcome"),
+            // (No Home Assistant yet: the offline scene is on the stage.)
+            "first-language" => Demo {
+                phase: Phase::Offline,
+                ..page("welcome")
+            },
             "first-ha-searching" => Demo {
                 find: "searching",
                 ..page("find-ha")
@@ -1227,6 +1249,21 @@ impl Demo {
             "ha-done" => Demo {
                 ha: 2,
                 ..page("ha")
+            },
+            // Two rows to fix, at an old address; what a repair could not fix.
+            "ha-fix" => Demo {
+                ha: 3,
+                ..page("ha")
+            },
+            "ha-left" => Demo {
+                ha: 4,
+                ..page("ha")
+            },
+            // The body reaches Home Assistant, which does not find the satellite.
+            "home-lost" => Demo {
+                phase: Phase::Offline,
+                lost: true,
+                ..home.clone()
             },
             "ha-pick" => Demo {
                 pick: "ai",
@@ -1597,6 +1634,8 @@ pub struct Ui<S: Screen> {
     settings: Option<Settings>,
     /// Linked to Home Assistant (a token of either kind); starts as `opts.ha_linked`.
     ha_linked: Cell<bool>,
+    /// What is drawn in the poses without frames (stage.rs).
+    figures: RefCell<HashMap<State, Option<[f32; 4]>>>,
     presence: RefCell<crate::ha::presence::Presence>,
     /// The core's phase; `view` is the one shown (not `Offline` when only Home Assistant's side
     /// of the satellite is missing: ha_ui.rs).
@@ -2246,7 +2285,9 @@ fn widget_words(l: &Locale) -> widgets::Words<'_> {
         data_from: l.text("widget_data_from"),
         window: l.text("widget_window"),
         open: l.text("widget_open"),
-        check_line: l.text("widget_check_line"),
+        battery: l.text("widget_battery"),
+        openings: l.text("check_page_openings"),
+        batteries: l.text("check_page_batteries"),
         at_home: l.text("widget_at_home"),
         away: l.text("widget_away"),
         radio: l.text("widget_radio"),
@@ -2479,6 +2520,7 @@ impl<S: Screen> Ui<S> {
             history: RefCell::new(history),
             settings,
             ha_linked: Cell::new(opts_linked),
+            figures: Default::default(),
             presence: Default::default(),
             phase: Cell::new(Phase::Offline),
             hub_up: Cell::new(None),
@@ -3244,10 +3286,44 @@ impl<S: Screen> Ui<S> {
         });
     }
 
+    fn stage(&self) -> stage::Stage {
+        stage::Stage {
+            width: self.screen.get_character_cx() * 2.0,
+            top: self.screen.get_character_top(),
+            height: self.screen.get_character_height(),
+        }
+    }
+
+    /// Where the character's pose of a state stands, its own frames with it.
+    fn place_of(&self, state: State) -> (character::Crop, stage::Place) {
+        let (_, crop) = self.character.pose(state);
+        // Its frames are the same scene. Idle, and what starts from it, stand where the crop
+        // puts them.
+        let figure = if state == State::Idle || !self.character.has_pose(state) {
+            None
+        } else {
+            *self.figures.borrow_mut().entry(state).or_insert_with(|| {
+                stage::figure(&self.pose(state), crop, self.character.background)
+            })
+        };
+        (crop, stage::place(self.stage(), crop, figure))
+    }
+
+    fn put_pose(&self, app: &S, state: State, image: Image) {
+        let s = self.stage();
+        let (crop, p) = self.place_of(state);
+        app.set_pose_place(
+            p.scale * crop.height() as f32 / s.height,
+            p.left + crop.width() as f32 * p.scale / 2.0 - s.width / 2.0,
+            p.top - s.top,
+        );
+        app.set_pose(image);
+    }
+
     fn set_pose(&self, app: &S, state: State) {
         if state == State::Idle && self.desk.borrow().night_shown {
             let night = self.night_pose();
-            app.set_pose(night);
+            self.put_pose(app, State::Idle, night);
             return;
         }
         // The home's pose (a card's, or the moment's), and a card's while an announcement is
@@ -3263,9 +3339,10 @@ impl<S: Screen> Ui<S> {
             // A pose with its own clips in and out (the earmuffs, the plug, satisfied) is drawn
             // by them (they start from idle, their loop holds it): under them, and before
             // them, the idle pose.
-            Some(Look::Own(s)) if self.moves(s).is_some() => app.set_pose(self.pose(State::Idle)),
-            Some(l) => app.set_pose(self.look_image(&l)),
-            None => app.set_pose(self.pose(state)),
+            Some(Look::Own(s)) if self.moves(s).is_none() => self.put_pose(app, s, self.pose(s)),
+            Some(Look::Own(_)) => self.put_pose(app, State::Idle, self.pose(State::Idle)),
+            Some(l) => self.put_pose(app, State::Idle, self.look_image(&l)),
+            None => self.put_pose(app, state, self.pose(state)),
         }
     }
 
@@ -4117,17 +4194,8 @@ impl<S: Screen> Ui<S> {
             name if self.view.get() == Phase::Home => state_named(name).unwrap_or(State::Idle),
             _ => view(self.view.get()).1,
         };
-        let (_, crop) = self.character.pose(state);
-        let scale = self.screen.get_character_height() / crop.height() as f32;
-        let left = self.screen.get_character_cx() - crop.width() as f32 * scale / 2.0;
-        let top = self.screen.get_character_top();
-        let [x0, y0, x1, y1] = a.rect;
-        (
-            left + (x0 - crop.x0 as f32) * scale,
-            top + (y0 - crop.y0 as f32) * scale,
-            (x1 - x0) * scale,
-            (y1 - y0) * scale,
-        )
+        let (crop, p) = self.place_of(state);
+        p.rect(crop, a.rect)
     }
 
     /// v0.2's Home Assistant screens on sample data (`Demo::v02`): the home with a card from
@@ -4561,6 +4629,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_sounds();
         }
         self.screen.set_more_at_end(d.more_end);
+        self.screen.set_settings_at_end(d.settings_end);
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {
@@ -4745,7 +4814,7 @@ impl<S: Screen> Ui<S> {
         if matches!(d.page, "poses" | "settings") {
             self.render_poses_demo();
         }
-        if (d.page == "ha" && d.ha <= 2) || d.page == "ha-pick" {
+        if d.page == "ha" || d.page == "ha-pick" {
             use crate::ha::setup::{Level, Row};
             let row = |id: &str, level, what: &str, args: &[(&str, &str)], repair| Row {
                 id: id.into(),
@@ -4840,6 +4909,17 @@ impl<S: Screen> Ui<S> {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
             }
+            if d.ha >= 3 {
+                let old = [("address", "http://192.0.2.10:10701/mcp")];
+                let what = if d.ha == 3 { "elsewhere" } else { "refused" };
+                p.rows[2] = row("mcp", Level::Bad, what, &old, false);
+                p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
+                p.tried = d.ha == 4;
+                if d.ha == 3 {
+                    let old = [("address", "192.0.2.10")];
+                    p.rows[1] = row("wyoming", Level::Bad, "elsewhere", &old, false);
+                }
+            }
             drop(p);
             self.render_ha();
             self.screen.set_ha_linked(true);
@@ -4872,6 +4952,7 @@ impl<S: Screen> Ui<S> {
             }
             "city" => self.refresh_city(),
             "notes" | "reminders" => self.refresh_notes(),
+            "to-check" => self.refresh_to_check(),
             "radio" => self.refresh_radio(),
             "stations" => self.demo_stations(&l),
             "sounds" => self.refresh_sounds(),
@@ -6606,6 +6687,7 @@ impl<S: Screen> Ui<S> {
             }
             "usage" => self.tick_usage(true),
             "trends" => self.refresh_trends(),
+            "to-check" => self.refresh_to_check(),
             "city" => self.refresh_city(),
             _ => {}
         }
@@ -7671,6 +7753,14 @@ impl<S: Screen> Ui<S> {
         self.refresh_widget();
     }
 
+    /// The page of what to check: which doors and windows are open, which batteries are low.
+    fn refresh_to_check(&self) {
+        let l = self.locale.borrow();
+        let (openings, batteries) =
+            widgets::check_lists(&self.widget_data.borrow().check, l.text("widget_open"));
+        self.screen.set_to_check(&openings, &batteries);
+    }
+
     /// The markets' or the sensors' page, as the data is now.
     fn refresh_trends(&self) {
         let l = self.locale.borrow();
@@ -8087,6 +8177,9 @@ impl<S: Screen> Ui<S> {
         data.people = d.people.clone();
         drop(data);
         drop(curves);
+        if self.screen.get_page() == "to-check" {
+            self.refresh_to_check();
+        }
         self.refresh_widget();
     }
 
@@ -11199,6 +11292,7 @@ mod tests {
                 .dispatch_event(WindowEvent::PointerReleased { position, button });
             slint::platform::update_timers_and_animations();
         };
+        // Under the card "Home Assistant is not answering", with the cards' own gap: one line.
         let show = |kind: WidgetKind| {
             *ui.widget_on.borrow_mut() = vec![kind.into()];
             ui.refresh_home();
@@ -11220,7 +11314,7 @@ mod tests {
         let demo: Vec<_> = demo_quotes().iter().map(choice).collect();
         *ui.widget_quotes.borrow_mut() = Lists::one(demo.clone());
         show(WidgetKind::Quotes);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "trends");
         assert_eq!(w.get_trends_kind(), "quotes");
         ui.on_page("trends");
@@ -11241,7 +11335,7 @@ mod tests {
         }
         assert_eq!(ui.widget.borrow().page(), Some(second));
         assert_eq!(w.get_widget_title(), "Markets 2");
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "trends");
         ui.on_page("trends");
         assert_eq!(slint::Model::row_count(&w.get_trend_rows()), 2);
@@ -11254,13 +11348,22 @@ mod tests {
         *ui.widget_cities.borrow_mut() = Lists::one(choices);
         *ui.city_weather.borrow_mut() = weather;
         show(WidgetKind::Cities);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "city");
         ui.on_page("city");
         assert_eq!(w.get_city_title(), "Berlin");
         // The second chip: Tokyo.
         tap(796.0, 144.0);
         assert_eq!(w.get_city_title(), "Tokyo");
+        // What to check: the windows and the batteries, each in its group.
+        ui.widget_data.borrow_mut().check = demo_ha(&ui.locale.borrow().clone()).0.check;
+        show(WidgetKind::Check);
+        tap(800.0, 456.0);
+        assert_eq!(w.get_page(), "to-check");
+        ui.on_page("to-check");
+        assert_eq!(slint::Model::row_count(&w.get_check_openings()), 1);
+        let low = slint::Model::row_data(&w.get_check_batteries(), 0).unwrap();
+        assert!(low.right.ends_with('%'), "{}", low.right);
         // The board: its page from the widget, a note removed waits for Undo.
         *ui.board.borrow_mut() = vec![
             brain_link::Note {
@@ -11276,7 +11379,7 @@ mod tests {
         ];
         ui.refresh_notes();
         show(WidgetKind::Notes);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "notes");
         assert_eq!(slint::Model::row_count(&w.get_note_rows()), 2);
         ui.remove_later(Undo::Note(4));
@@ -11293,7 +11396,7 @@ mod tests {
         });
         show(WidgetKind::Playing);
         assert!(!w.get_widget_tappable());
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "home");
         let _ = std::fs::remove_dir_all(&dir);
     }

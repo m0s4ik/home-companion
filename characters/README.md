@@ -70,7 +70,8 @@ Rules for the pictures:
   it). With RGBA, transparent pixels show that colour.
 - `crop` in `character.toml` is the part of the picture that holds the figure; the body draws it as tall as the
   character area of the screen (740 px in landscape), keeping the scale the same for every pose. A pose that needs
-  more room (Alfred's deck chair) gets its own crop in `[crop_override]`, with the same height.
+  more room (Alfred's deck chair) gets its own crop in `[crop_override]`, with the same height;
+  if its figure is wider than the stage (424 px) the body draws it smaller, whole, on the same floor.
 - No text in the pictures (the body writes in the user's language).
 
 ## Animations
