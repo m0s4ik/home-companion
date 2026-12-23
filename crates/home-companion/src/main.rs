@@ -450,6 +450,7 @@ fn go<S: Screen>(
                     weather: None,
                     hub: None,
                     ha_setup: None,
+                    presence: Default::default(),
                     fps: cfg.ui.fps,
                     exit_after: Some(home_companion::audio_down::SHOWN_FOR.as_secs_f64()),
                     screenshot: None,
@@ -557,6 +558,8 @@ fn go<S: Screen>(
     // Wyoming. Home Assistant's own addresses, learned by the setup after the QR link, may
     // connect too (no `satellite.allowed` to write by hand).
     let learned: home_companion::ha::setup::Learned = Default::default();
+    // Whether it is connected: told by the core, read by the setup's check and the screen.
+    let presence = home_companion::ha::presence::Presence::default();
     home_companion::ha::setup::set_learned(
         &Some(learned.clone()),
         &home_companion::ha::setup::State::load(
@@ -734,6 +737,7 @@ fn go<S: Screen>(
         .flatten()
         .map(|v| Box::new(v) as Box<dyn home_companion::voice::VoiceLink>);
     let deps = Deps {
+        presence: presence.clone(),
         sender,
         player,
         recorder,
@@ -846,6 +850,7 @@ fn go<S: Screen>(
                 .map_err(|e| log::warn!("Home Assistant setup: {e}"))
                 .ok()?;
             sc.learned = Some(learned.clone());
+            sc.presence = presence.clone();
             home_companion::ha::setup::spawn(sc, signals::stop_requested)
                 .map_err(|e| log::warn!("Home Assistant setup thread: {e}"))
                 .ok()
@@ -876,6 +881,7 @@ fn go<S: Screen>(
         weather,
         hub,
         ha_setup,
+        presence,
         fps: cfg.ui.fps,
         exit_after: a.exit_after,
         screenshot: a.screenshot.clone(),

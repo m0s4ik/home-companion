@@ -222,6 +222,7 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
     // The amplifier at 61 (40 %), nothing saved yet.
     let volume = Volume::with_output(curve, Output::Memory(61), settings.volume());
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
@@ -299,6 +300,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
     let settings = home_companion::settings::Settings::in_dir(&dir);
     let mic = Arc::new(MicControl::default());
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
@@ -569,6 +571,7 @@ fn reflex_run_with(
         s
     });
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
@@ -1172,6 +1175,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
     );
     let mic = Arc::new(MicControl::default());
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
@@ -1348,6 +1352,7 @@ fn the_radio_is_the_music_until_airplay_starts() {
         },
     );
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
@@ -1476,6 +1481,7 @@ fn background_sounds_beside_the_music() {
             )
         });
         let deps = Deps {
+            presence: Default::default(),
             sender: server.sender(),
             player: audio.player(),
             recorder: None,

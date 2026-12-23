@@ -889,6 +889,7 @@ impl Config {
             language: self.character.language.clone(),
             brain: crate::brain_link::brain_info,
             learned: None,
+            presence: Default::default(),
             settings: crate::settings::Settings::in_dir(&self.state_dir()),
         })
     }

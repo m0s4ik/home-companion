@@ -455,6 +455,41 @@ component HaCheck inherits Rectangle {
     }
 }
 
+// Where Home Assistant's page stands: a line and what to do about it, over its rows.
+component HaSummary inherits Rectangle {
+    in property <int> level;
+    in property <string> title;
+    in property <string> text;
+    height: line.preferred-height + (root.text != "" ? why.preferred-height + 6px : 0px) + 24px;
+    Icon {
+        x: 16px;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        source: root.level == 0 ? Icons.check-circle-32 : Icons.alert-circle-32;
+        color: root.level == 0 ? Theme.ok : root.level == 1 ? Theme.warn
+            : root.level == 2 ? Theme.danger : Theme.text-3;
+    }
+    line := Text {
+        x: 60px;
+        y: 8px;
+        width: parent.width - self.x - 24px;
+        text: root.title;
+        font-size: 28px;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    why := Text {
+        x: 60px;
+        y: line.y + line.preferred-height + 6px;
+        width: line.width;
+        text: root.text;
+        font-size: 22px;
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
 // A line of the "Ricordi" page with a delete control: the first tap on the cross asks
 // "Elimina?" in the row itself, the second deletes (no modal).
 component DeletableRow inherits Rectangle {
@@ -1101,7 +1136,13 @@ export component CompanionWindow inherits Window {
     callback choice-toggled(string);
     // Settings → Home Assistant: the checks, a status line, working, set up once.
     in property <[HaRow]> ha-rows: [];
+    in property <[HaRow]> ha-urgent: [];
     in property <string> ha-line: "";
+    // Where it stands, over the rows, and whether the button repairs or is an OK.
+    in property <int> ha-summary-level: 4;
+    in property <string> ha-summary-title: "";
+    in property <string> ha-summary-text: "";
+    in property <bool> ha-to-repair: false;
     in property <bool> ha-busy: false;
     // What the setup does right now (the pop-up while busy).
     in property <string> ha-step: "";
@@ -1429,6 +1470,7 @@ export component CompanionWindow inherits Window {
     // Settings → Home Assistant: "Set up" / "Check and repair", a row's "Repair", "Unlink".
     callback ha-check();
     callback ha-repair(string);
+    callback ha-fix();
     callback ha-unlink();
     callback ha-ok();
     // The failure's pop-up closed.
@@ -1911,7 +1953,7 @@ export component CompanionWindow inherits Window {
                 }
                 if c.kind != "timer" && c.kind != "music": InfoCard {
                     icon: c.kind == "done" || c.kind == "done-undo" ? Icons.check-circle-32
-                        : c.kind == "status" ? Icons.cloud-off-32
+                        : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
                         : c.kind == "setup" ? Icons.view-dashboard-32
                         : c.kind == "message" ? Icons.bell-32
                         : c.kind == "reminder" ? Icons.calendar-clock-32
@@ -1932,7 +1974,7 @@ export component CompanionWindow inherits Window {
                         : c.kind == "hc-rain" ? Icons.weather-rainy-32
                         : c.kind == "hc-sun" ? Icons.weather-sunny-32
                         : Icons.forum-32;
-                    icon-color: c.kind == "status" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
+                    icon-color: c.kind == "status" || c.kind == "link" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
                         : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
                     title: c.title;
                     text: c.text;
@@ -1956,9 +1998,8 @@ export component CompanionWindow inherits Window {
                     tapped => {
                         if (c.kind == "more") {
                             root.page = "timers";
-                        } else if (c.kind == "setup") {
-                            root.page-back = "home";
-                            root.page = "ha";
+                        } else if (c.kind == "setup" || c.kind == "link") {
+                            root.ha-fix();
                         } else if (c.kind == "answer") {
                             root.page = "chat";
                         } else if (c.kind == "shopping") {
@@ -2080,7 +2121,7 @@ export component CompanionWindow inherits Window {
             y: Grid.band-y;
             icon: Icons.view-dashboard-48;
             label: root.t.ha-short;
-            enabled: !root.offline;
+            // Never dead: with Home Assistant away it opens its page, checking.
             clicked => {
                 root.home-assistant-clicked();
             }
@@ -3264,14 +3305,27 @@ export component CompanionWindow inherits Window {
             ha-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
-                // Only the introduction, before the first setup: what the setup is doing is in
-                // the pop-up, "all set" is said by the character, a failure is a pop-up (nothing
-                // here changes size, the rows stay put).
-                if !root.ha-configured: Text {
-                    text: root.t.ha-intro;
+                // Where it stands: the introduction before the first setup, checking, all set,
+                // or how many things need fixing (their rows right under it, each with its why).
+                // What the setup is doing is in the pop-up.
+                if root.ha-summary-title == "" && root.ha-summary-text != "": Text {
+                    text: root.ha-summary-text;
                     font-size: 22px;
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+                if root.ha-summary-title != "": HaSummary {
+                    level: root.ha-summary-level;
+                    title: root.ha-summary-title;
+                    text: root.ha-summary-text;
+                }
+                for r in root.ha-urgent: HaCheck {
+                    check: r;
+                    repair-label: root.t.ha-repair;
+                    enabled: !root.ha-busy;
+                    repair => {
+                        root.ha-repair(r.id);
+                    }
                 }
                 if root.ha-picks.length > 0: Group {
                     height: root.ha-picks.length * 76px;
@@ -3347,11 +3401,13 @@ export component CompanionWindow inherits Window {
             y: Grid.band-y;
             spinning: root.ha-busy;
             enabled: !root.ha-busy;
-            icon: root.ha-busy || (root.ha-configured && !root.ha-done) ? Icons.refresh-44 : Icons.check-44;
-            label: root.ha-busy ? root.t.ha-working-short : root.ha-done ? root.t.ok
-                : root.ha-configured ? root.t.ha-check : root.t.ha-configure;
+            property <bool> ok: root.ha-done || (root.ha-configured && !root.ha-to-repair);
+            icon: root.ha-busy || (root.ha-to-repair && !self.ok) ? Icons.refresh-44 : Icons.check-44;
+            label: root.ha-busy ? root.t.ha-working-short : self.ok ? root.t.ok
+                : root.ha-to-repair ? root.t.ha-check : root.t.ha-configure;
             clicked => {
-                if root.ha-done {
+                if self.ok {
+                    root.page = root.page-back;
                     root.ha-ok();
                 } else if !root.ha-busy {
                     root.ha-check();
@@ -6832,10 +6888,9 @@ export component CompanionWindow inherits Window {
     // ---- Home Assistant's setup at work (after a choice, Configure, Check and repair): the
     // pop-up with a turning icon over the page, nothing to touch until it is done.
     // ---- Home Assistant's setup ended badly: its reason, until OK.
-    // Its end: "All set" (done) with the gold check, or what went wrong in red.
     if !root.ha-busy && root.ha-line != "" && root.desk && (root.desk-page == "ha" || root.desk-page == "ha-pick"): Dialog {
-        icon: root.ha-done ? Icons.check-circle-48 : Icons.alert-circle-64;
-        icon-color: root.ha-done ? Theme.accent : Theme.danger;
+        icon: Icons.alert-circle-64;
+        icon-color: Theme.danger;
         title: root.ha-line;
         confirm: root.t.ok;
         answered(yes) => {

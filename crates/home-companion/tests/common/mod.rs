@@ -538,6 +538,7 @@ pub fn run_setup(setup: Setup) -> Run {
     });
     let brain = FakeBrain::default();
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player,
         recorder: None,

@@ -468,6 +468,9 @@ pub struct Deps {
     pub volume: Option<Volume>,
     /// Updated by the wake word thread (for the stats line).
     pub wake_stats: Arc<Mutex<Option<wakeword::Stats>>>,
+    /// Whether Home Assistant is connected to the satellite, told as it changes (the screen's
+    /// card and the setup's check read it).
+    pub presence: crate::ha::presence::Presence,
     /// Checked on every wake-up (the signal handler sets it).
     pub stop_flag: Option<&'static AtomicBool>,
     /// Local reflexes (None: every utterance streams to Home Assistant at once).
@@ -2861,18 +2864,24 @@ impl Core {
 
     // ---- Home Assistant -----------------------------------------------------------------
 
+    /// Home Assistant's side of the satellite changed: told before the screen redraws.
+    fn set_ha(&mut self, ha: HaLink) {
+        self.ha = ha;
+        self.d.presence.set(self.ha_ready());
+    }
+
     fn on_server(&mut self, e: ServerEvent) {
         match e {
             ServerEvent::Connected(peer) => {
-                self.ha = HaLink::Connected {
+                self.set_ha(HaLink::Connected {
                     paused: false,
                     ready: false,
-                };
+                });
                 log::info!(event = "connected", peer = peer.to_string().as_str(); "connected from {peer}");
             }
             ServerEvent::Disconnected(peer, reason) => {
                 let was_ready = matches!(self.ha, HaLink::Connected { ready: true, .. });
-                self.ha = HaLink::Disconnected;
+                self.set_ha(HaLink::Disconnected);
                 let reason = match reason {
                     Disconnect::Io(s) => format!("io: {s}"),
                     r => format!("{r:?}").to_lowercase(),
@@ -2954,10 +2963,10 @@ impl Core {
             }
             Message::RunSatellite => {
                 if let HaLink::Connected { .. } = self.ha {
-                    self.ha = HaLink::Connected {
+                    self.set_ha(HaLink::Connected {
                         paused: false,
                         ready: true,
-                    };
+                    });
                 }
                 log::info!(event = "run_satellite"; "run-satellite");
                 if matches!(self.phase, Phase::Offline | Phase::Home) {
@@ -2966,10 +2975,10 @@ impl Core {
             }
             Message::PauseSatellite => {
                 if let HaLink::Connected { ready, .. } = self.ha {
-                    self.ha = HaLink::Connected {
+                    self.set_ha(HaLink::Connected {
                         paused: true,
                         ready,
-                    };
+                    });
                 }
                 log::info!(event = "pause_satellite"; "pause-satellite");
                 if self.conv.is_some() {

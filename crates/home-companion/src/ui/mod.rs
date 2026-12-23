@@ -164,8 +164,16 @@ pub struct UsageView {
 /// What Settings → Home Assistant shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HaPageView {
+    /// What needs the user, right under the line that says so.
+    pub urgent: Vec<HaLine>,
     pub rows: Vec<HaLine>,
-    /// The line over the rows ("" = the introduction).
+    /// Where it stands, over the rows: its dot (0 ok, 1 differs, 2 to fix, 4 none), title, text.
+    pub summary_level: i32,
+    pub summary_title: String,
+    pub summary_text: String,
+    /// There is something to repair: the button repairs (else it is an OK).
+    pub to_repair: bool,
+    /// A failure to tell in a pop-up ("" = none).
     pub status: String,
     pub busy: bool,
     pub configured: bool,
@@ -483,6 +491,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Linked: the Home Assistant row of Settings opens its page, else the QR code.
     fn set_ha_linked(&self, linked: bool);
     fn on_ha_check(&self, f: impl Fn() + 'static);
+    /// A card of the home about Home Assistant: its page, repairing at once.
+    fn on_ha_fix(&self, f: impl Fn() + 'static);
+    /// Where the open page's back goes.
+    fn set_page_back(&self, page: &str);
     fn on_ha_repair(&self, f: impl Fn(String) + 'static);
     fn on_ha_unlink(&self, f: impl Fn() + 'static);
     /// A choice of the Home Assistant page: its title, a line, (id, name, in use) of each option.
@@ -1923,19 +1935,24 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::on_find_pick(self, move |u| f(u.into()))
             }
             fn set_ha_page(&self, v: &HaPageView) {
-                let rows: Vec<$m::HaRow> = v
-                    .rows
-                    .iter()
-                    .map(|r| $m::HaRow {
-                        id: r.id.as_str().into(),
-                        label: r.label.as_str().into(),
-                        detail: r.detail.as_str().into(),
-                        level: r.level,
-                        repair: r.repair,
-                    })
-                    .collect();
-                $m::CompanionWindow::set_ha_rows(self, model!(rows));
+                let rows = |v: &[HaLine]| -> Vec<$m::HaRow> {
+                    v.iter()
+                        .map(|r| $m::HaRow {
+                            id: r.id.as_str().into(),
+                            label: r.label.as_str().into(),
+                            detail: r.detail.as_str().into(),
+                            level: r.level,
+                            repair: r.repair,
+                        })
+                        .collect()
+                };
+                $m::CompanionWindow::set_ha_urgent(self, model!(rows(&v.urgent)));
+                $m::CompanionWindow::set_ha_rows(self, model!(rows(&v.rows)));
                 $m::CompanionWindow::set_ha_line(self, v.status.as_str().into());
+                $m::CompanionWindow::set_ha_summary_level(self, v.summary_level);
+                $m::CompanionWindow::set_ha_summary_title(self, v.summary_title.as_str().into());
+                $m::CompanionWindow::set_ha_summary_text(self, v.summary_text.as_str().into());
+                $m::CompanionWindow::set_ha_to_repair(self, v.to_repair);
                 $m::CompanionWindow::set_ha_busy(self, v.busy);
                 $m::CompanionWindow::set_ha_step(self, v.step.as_str().into());
                 $m::CompanionWindow::set_ha_popup(self, v.popup);
@@ -1973,6 +1990,12 @@ macro_rules! impl_screen {
             }
             fn set_ha_linked(&self, linked: bool) {
                 $m::CompanionWindow::set_ha_linked(self, linked)
+            }
+            fn on_ha_fix(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_ha_fix(self, f)
+            }
+            fn set_page_back(&self, page: &str) {
+                $m::CompanionWindow::set_page_back(self, page.into())
             }
             fn on_ha_check(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_ha_check(self, f)

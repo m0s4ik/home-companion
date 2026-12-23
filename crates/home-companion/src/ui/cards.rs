@@ -33,6 +33,9 @@ pub struct Alive<'a> {
     pub done: Option<(String, String, bool)>,
     /// (title, text) when the body has a problem to tell.
     pub status: Option<(String, String)>,
+    /// (title, text) when Home Assistant does not answer, or cannot find the satellite: a tap
+    /// opens its page and repairs.
+    pub link: Option<(String, String)>,
     /// (title, text) when the setup in Home Assistant needs the user.
     pub setup: Option<(String, String)>,
     /// (title, text) while browser access requests are stopped (too many unanswered).
@@ -94,6 +97,9 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     }
     if let Some((t, x)) = &a.status {
         out.push(card("status", t, x));
+    }
+    if let Some((t, x)) = &a.link {
+        out.push(card("link", t, x));
     }
     if let Some((t, x)) = &a.setup {
         out.push(card("setup", t, x));
@@ -391,7 +397,8 @@ mod tests {
         let timers = vec![timer("Uova", "07:42")];
         let a = Alive {
             done: None,
-            status: Some(("Home Assistant non risponde".into(), "Riprovo".into())),
+            status: None,
+            link: Some(("Home Assistant non risponde".into(), "Riprovo".into())),
             setup: None,
             panel: None,
             messages: &msgs,
@@ -409,10 +416,10 @@ mod tests {
             music_in_widget: false,
         };
         let c = pick(&a, &w);
-        assert_eq!(kinds(&c), ["status", "reminder", "timer"]);
+        assert_eq!(kinds(&c), ["link", "reminder", "timer"]);
         // The compact home: one more.
         let c = pick_n(&a, &w, MAX_CARDS_COMPACT);
-        assert_eq!(kinds(&c), ["status", "reminder", "timer", "music"]);
+        assert_eq!(kinds(&c), ["link", "reminder", "timer", "music"]);
         let a = Alive {
             setup: Some(("Completa".into(), "Tocca".into())),
             messages: &msgs,

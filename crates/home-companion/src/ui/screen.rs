@@ -43,6 +43,7 @@ use crate::settings::{
 use crate::settings_model::{self as model, Change};
 
 mod board_ui;
+mod ha_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
@@ -1596,6 +1597,13 @@ pub struct Ui<S: Screen> {
     settings: Option<Settings>,
     /// Linked to Home Assistant (a token of either kind); starts as `opts.ha_linked`.
     ha_linked: Cell<bool>,
+    presence: RefCell<crate::ha::presence::Presence>,
+    /// The core's phase; `view` is the one shown (not `Offline` when only Home Assistant's side
+    /// of the satellite is missing: ha_ui.rs).
+    phase: Cell<Phase>,
+    /// The hub's connection to Home Assistant: up since.
+    hub_up: Cell<Option<Instant>>,
+    link_state: Cell<ha_ui::Link>,
     /// The camera (camera.rs): there is one, a photo is being taken (its result comes here),
     /// and the timer that hides the preview.
     camera: bool,
@@ -1645,7 +1653,7 @@ pub struct Ui<S: Screen> {
     card_kinds: RefCell<Vec<&'static str>>,
     /// The setup of Home Assistant (crate::ha::setup) and what its page shows.
     ha_setup: RefCell<Option<crate::ha::setup::Setup>>,
-    ha_page: RefCell<HaPage>,
+    ha_page: RefCell<ha_ui::HaPage>,
     /// The AI's use: the core's estimate, the integration's precise numbers (when it counts
     /// them) and when those were last asked for (crate::ha::usage).
     usage_estimate: RefCell<Option<crate::usage::View>>,
@@ -1881,30 +1889,6 @@ impl<S: Screen> model::Host for Ui<S> {
         // A change from the panel shows on the open page; the screen's own as well.
         self.refresh_settings();
     }
-}
-
-/// Settings → Home Assistant, as the setup thread last told it.
-#[derive(Default)]
-struct HaPage {
-    rows: Vec<crate::ha::setup::Row>,
-    status: String,
-    busy: bool,
-    /// The page opened right after the QR link: "All set" opens Home Assistant's view.
-    after_link: bool,
-    /// "All set" is on screen, waiting for its OK (then, after the link, the view opens).
-    done: bool,
-    /// The last run asked by the user (to say "All set" only after one).
-    asked: bool,
-    /// Something needs the user (checked by itself): a line on Settings.
-    attention: bool,
-    /// What may be chosen (the AI, speech-to-text, voice) and the choice open on screen.
-    choices: crate::ha::setup::Choices,
-    picking: String,
-    /// What the setup is doing right now, for the pop-up while it works ("Passo a ChatGPT…",
-    /// then each row as it is done).
-    step: String,
-    /// `--state ha`: set up already (no state file).
-    demo_configured: bool,
 }
 
 /// The nightly tidy-up's line on the "Ricordi" page.
@@ -2495,6 +2479,10 @@ impl<S: Screen> Ui<S> {
             history: RefCell::new(history),
             settings,
             ha_linked: Cell::new(opts_linked),
+            presence: Default::default(),
+            phase: Cell::new(Phase::Offline),
+            hub_up: Cell::new(None),
+            link_state: Cell::new(ha_ui::Link::Fine),
             camera: has_camera,
             photo_rx: RefCell::new(None),
             photo_timer: Timer::default(),
@@ -2524,7 +2512,7 @@ impl<S: Screen> Ui<S> {
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
             ha_setup: RefCell::new(None),
-            ha_page: RefCell::new(HaPage::default()),
+            ha_page: RefCell::new(ha_ui::HaPage::default()),
             usage_estimate: RefCell::new(None),
             usage_precise: RefCell::new(None),
             usage_asked: Cell::new(None),
@@ -3154,83 +3142,7 @@ impl<S: Screen> Ui<S> {
                 ui.refresh_desk();
             }
         });
-        // Settings → Home Assistant: the setup thread does the work, the page shows its rows.
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_check(move || {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_send(crate::ha::setup::SetupCmd::Repair, true);
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_repair(move |id| {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_send(crate::ha::setup::SetupCmd::RepairRow(id), true);
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_pick(move |kind| {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_page.borrow_mut().picking = kind;
-                ui.render_ha();
-                ui.screen.set_page("ha-pick");
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_picked(move |id| {
-            if let Some(ui) = ui.upgrade() {
-                let kind = std::mem::take(&mut ui.ha_page.borrow_mut().picking);
-                let same = ui.ha_page.borrow().choices.current_of(&kind) == id;
-                if !kind.is_empty() && !same {
-                    log::info!(event = "ha_setup"; "{kind} chosen on the screen: {id}");
-                    {
-                        let mut p = ui.ha_page.borrow_mut();
-                        let name = p
-                            .choices
-                            .of(&kind)
-                            .iter()
-                            .find(|o| o.id == id)
-                            .map(|o| o.name.clone())
-                            .unwrap_or_default();
-                        p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
-                            .replace("{what}", &name);
-                    }
-                    ui.ha_send(crate::ha::setup::SetupCmd::Choose(kind, id), true);
-                }
-            }
-        });
-        let ui = Rc::downgrade(self);
-        let ui2 = Rc::downgrade(self);
-        self.screen.on_ha_dismiss(move || {
-            if let Some(ui) = ui2.upgrade() {
-                ui.ha_page.borrow_mut().status.clear();
-                ui.render_ha();
-            }
-        });
-        self.screen.on_ha_ok(move || {
-            if let Some(ui) = ui.upgrade() {
-                let after_link = {
-                    let mut p = ui.ha_page.borrow_mut();
-                    p.done = false;
-                    p.status.clear();
-                    std::mem::take(&mut p.after_link)
-                };
-                ui.render_ha();
-                // Right after the QR link: back to the home, where a card says it is done and
-                // opens Home Assistant's view.
-                if after_link {
-                    ui.desk.borrow_mut().setup_ready = true;
-                    ui.screen.set_page("home");
-                    ui.refresh_home();
-                }
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_unlink(move || {
-            if let Some(ui) = ui.upgrade() {
-                log::info!(event = "ha_setup"; "unlink asked on the screen");
-                ui.ha_send(crate::ha::setup::SetupCmd::Unlink, true);
-            }
-        });
+        self.bind_ha();
         let ui = Rc::downgrade(self);
         self.screen.on_save_chat_toggled(move |keep| {
             if let Some(ui) = ui.upgrade() {
@@ -3537,8 +3449,19 @@ impl<S: Screen> Ui<S> {
 
     /// Shows a phase: screen state, pose, idle phrase, animation, backlight.
     pub fn show(&self, p: Phase) {
-        let prev = self.view.replace(p);
         let now = Instant::now();
+        self.phase.set(p);
+        let link = self.link_now(now);
+        self.link_state.set(link);
+        // Home Assistant is up, only its connection to the satellite is missing: a card says
+        // so on the home as it is, not the scene of a Home Assistant that is away.
+        let p = if p == Phase::Offline && matches!(link, ha_ui::Link::Settling | ha_ui::Link::Lost)
+        {
+            Phase::Home
+        } else {
+            p
+        };
+        let prev = self.view.replace(p);
         {
             let mut m = self.motion.borrow_mut();
             if m.loading_until.is_some() && p != Phase::Offline {
@@ -3817,7 +3740,7 @@ impl<S: Screen> Ui<S> {
             m.awake.wake(now);
         }
         if self.update_night(now) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
             return;
         }
         self.step();
@@ -3923,7 +3846,7 @@ impl<S: Screen> Ui<S> {
                 Self::drop_loading_clip(&mut m);
             }
             self.wake(WakeSource::Start);
-            self.show(self.view.get());
+            self.show(self.phase.get());
         } else if added {
             self.step();
         }
@@ -4916,7 +4839,6 @@ impl<S: Screen> Ui<S> {
             if d.ha == 2 {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
-                p.status = word(&l, "ha_ready", &self.character.name);
             }
             drop(p);
             self.render_ha();
@@ -5482,7 +5404,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         if self.update_night(now) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
         } else if !self.frame_timer.running() {
             self.step();
         }
@@ -5519,11 +5441,13 @@ impl<S: Screen> Ui<S> {
             && page != super::mirror::PAGE
             && page != "board"
             && !(page == "update" && self.update_going())
+            && !(page == "ha" && self.ha_page_waits(touched, now))
             && self.screen.get_dialog().is_empty()
             && touched.is_none_or(|t| now.duration_since(t) >= PAGE_IDLE)
         {
             self.screen.set_page("home");
         }
+        self.tick_link(now);
         self.tick_widget(now, new_minute);
         if self.view.get() == Phase::Ringing {
             self.refresh_ringing();
@@ -6374,29 +6298,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A page was opened: its data, fresh.
     /// The setup page opened: listen for Home Assistant's answer and show the QR code.
-    /// The Home Assistant button while Home Assistant is not linked (no token of either kind):
-    /// the link page with its QR code instead of a view that cannot log in. True = handled.
-    pub fn link_instead_of_home_assistant(&self) -> bool {
-        if self.opts.demo.is_some() {
-            return false;
-        }
-        if !self.ha_linked.get() {
-            log::info!("Home Assistant button while not linked: the link page");
-            self.screen.set_page("setup");
-            return true;
-        }
-        // No view on this device (an image without WPE WebKit, `[web] enabled = false`): the
-        // body's own Home Assistant page instead of a button that does nothing.
-        if !super::webview::present() {
-            log::info!("Home Assistant button without the view: the Home Assistant page");
-            self.screen.set_page("ha");
-            return true;
-        }
-        false
-    }
-
     fn start_link(&self) {
         if self.link.borrow().is_some() || self.opts.demo.is_some() {
             return;
@@ -6470,7 +6372,7 @@ impl<S: Screen> Ui<S> {
             Self::drop_loading_clip(&mut m);
         }
         self.wake(WakeSource::Start);
-        self.show(self.view.get());
+        self.show(self.phase.get());
     }
 
     /// The welcome page's languages: every locale file, each named in itself, and "Welcome"
@@ -6699,7 +6601,7 @@ impl<S: Screen> Ui<S> {
             "memories" => self.refresh_memories(),
             "what" => self.refresh_what(),
             "ha" => {
-                self.ha_send(crate::ha::setup::SetupCmd::Check, false);
+                self.ha_page_opened();
                 self.tick_usage(true);
             }
             "usage" => self.tick_usage(true),
@@ -6712,7 +6614,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         if page == "home" && self.update_night(Instant::now()) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
         }
     }
 
@@ -7121,22 +7023,26 @@ impl<S: Screen> Ui<S> {
                 (w("next_alarm").replace("{when}", &when), days)
             });
         // The setup in Home Assistant needs the user (found by the check by itself): "Complete"
-        // when an AI appeared since, otherwise something to fix. Not while offline.
+        // when an AI appeared since, otherwise something to fix. Not while Home Assistant is away
+        // or cannot find the satellite: that card leads to the same page.
+        let link = self.link_state.get();
         let setup = {
             let p = self.ha_page.borrow();
-            (p.attention && self.ha_linked.get() && !offline).then(|| {
-                let complete = p.rows.iter().any(|r| r.key == "ha_agent_missing");
-                let k = if complete {
-                    "setup_card_complete"
-                } else {
-                    "setup_card_fix"
-                };
-                let name = &self.character.name;
-                (
-                    word(&l, &format!("{k}_title"), name),
-                    word(&l, &format!("{k}_text"), name),
-                )
-            })
+            (p.attention && self.ha_linked.get() && link != ha_ui::Link::Lost && !offline).then(
+                || {
+                    let complete = p.rows.iter().any(|r| r.key == "ha_agent_missing");
+                    let k = if complete {
+                        "setup_card_complete"
+                    } else {
+                        "setup_card_fix"
+                    };
+                    let name = &self.character.name;
+                    (
+                        word(&l, &format!("{k}_title"), name),
+                        word(&l, &format!("{k}_text"), name),
+                    )
+                },
+            )
         };
         // The way back to a mirrored screen, while the user is elsewhere.
         let mirror = d
@@ -7159,7 +7065,12 @@ impl<S: Screen> Ui<S> {
             status: if self.audio_down.get() {
                 Some((w("audio_down_title"), w("audio_down_text")))
             } else {
-                offline.then(|| (w("offline_title"), w("offline_text")))
+                None
+            },
+            link: if offline {
+                Some((w("offline_title"), w("offline_text")))
+            } else {
+                (link == ha_ui::Link::Lost).then(|| self.lost_words(&l))
             },
             setup,
             panel: self.panel_card(),
@@ -7607,7 +7518,7 @@ impl<S: Screen> Ui<S> {
                 // The brain's texts ("6 memories", the reminders' tile) are written when its
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
-                self.show(self.view.get());
+                self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {
                     self.language_pending.set(false);
@@ -8049,7 +7960,7 @@ impl<S: Screen> Ui<S> {
         let (on, start, end) = self.desk.borrow().night;
         let ha = if !self.ha_linked.get() {
             l.text("ha_not_linked")
-        } else if self.view.get() == Phase::Offline {
+        } else if self.link_state.get() == ha_ui::Link::Away {
             l.text("ha_not_answering")
         } else {
             l.text("ha_connected")
@@ -8085,220 +7996,6 @@ impl<S: Screen> Ui<S> {
             night_start: start,
             night_end: end,
         });
-    }
-
-    // ---- Settings → Home Assistant ----------------------------------------------------------
-
-    pub fn set_ha_setup(&self, s: crate::ha::setup::Setup) {
-        *self.ha_setup.borrow_mut() = Some(s);
-        self.refresh_settings();
-    }
-
-    fn ha_configured(&self) -> bool {
-        self.opts.state_dir.as_ref().is_some_and(|d| {
-            crate::ha::setup::State::load(&d.join(crate::ha::setup::STATE_FILE)).configured
-        })
-    }
-
-    /// A run of the setup thread; `asked` = by the user ("Set up", "Check and repair", "Repair").
-    fn ha_send(&self, cmd: crate::ha::setup::SetupCmd, asked: bool) {
-        // One run at a time: taps while one runs are ignored (the button is off too).
-        if asked && self.ha_page.borrow().busy {
-            return;
-        }
-        if let Some(s) = self.ha_setup.borrow().as_ref() {
-            if asked {
-                // Busy at once, before the thread says so: a second tap finds it busy.
-                self.ha_page.borrow_mut().busy = true;
-                let mut p = self.ha_page.borrow_mut();
-                p.asked = true;
-                p.done = false;
-                p.status.clear();
-            }
-            let _ = s.tx.send(cmd);
-        }
-        self.render_ha();
-    }
-
-    fn render_ha(&self) {
-        use crate::ha::setup::Level;
-        let l = self.locale.borrow();
-        let name = &self.character.name;
-        let p = self.ha_page.borrow();
-        let rows = if p.rows.is_empty() {
-            crate::ha::setup::ROWS
-                .iter()
-                .map(|id| crate::ha::setup::Row {
-                    id: id.to_string(),
-                    level: Level::Unknown,
-                    key: format!("ha_{id}_unknown"),
-                    args: Vec::new(),
-                    repair: false,
-                })
-                .collect()
-        } else {
-            p.rows.clone()
-        };
-        let lines = rows
-            .iter()
-            .filter(|r| r.id != "link" || r.level != Level::Ok)
-            .map(|r| super::HaLine {
-                id: r.id.clone(),
-                label: word(&l, &format!("ha_row_{}", r.id), name),
-                detail: r.detail(|k| word(&l, k, name)),
-                level: match r.level {
-                    Level::Ok => 0,
-                    Level::Warn => 1,
-                    Level::Bad => 2,
-                    Level::Skipped => 3,
-                    Level::Unknown => 4,
-                },
-                repair: r.repair,
-            })
-            .collect();
-        // The line is only a failure now (the pop-up says what it is doing).
-        let status = if p.busy {
-            String::new()
-        } else {
-            p.status.clone()
-        };
-        let picks = ha_picks(&p.choices, |k| word(&l, k, name));
-        if !p.picking.is_empty() {
-            let rows: Vec<(String, String, bool)> = p
-                .choices
-                .of(&p.picking)
-                .iter()
-                .map(|o| {
-                    let on = o.id == p.choices.current_of(&p.picking);
-                    (o.id.clone(), o.name.clone(), on)
-                })
-                .collect();
-            self.screen.set_ha_pick(
-                &word(&l, &format!("ha_choice_{}", p.picking), name),
-                &word(&l, &format!("ha_choice_{}_hint", p.picking), name),
-                &rows,
-            );
-        }
-        self.screen.set_ha_page(&super::HaPageView {
-            rows: lines,
-            status,
-            busy: p.busy,
-            configured: p.demo_configured || self.ha_configured(),
-            done: p.done && !p.busy,
-            picks,
-            step: p.step.clone(),
-            // The pop-up only for what the user asked (a check when the page opens is silent).
-            popup: p.busy && p.asked,
-        });
-    }
-
-    fn poll_ha(&self) {
-        use crate::ha::setup::{Level, SetupEvent};
-        let mut got = Vec::new();
-        if let Some(s) = self.ha_setup.borrow().as_ref() {
-            got.extend(s.rx.try_iter());
-        }
-        self.tick_usage(false);
-        // The precise use is quiet: no wake, no page to redraw.
-        got.retain(|ev| {
-            let SetupEvent::Usage(p) = ev else {
-                return true;
-            };
-            *self.usage_precise.borrow_mut() = p.clone();
-            self.render_usage();
-            false
-        });
-        if got.is_empty() {
-            return;
-        }
-        // A step of the setup moved the page on: bright again.
-        self.wake(WakeSource::Setup);
-        let mut settings = false;
-        for ev in got {
-            let mut p = self.ha_page.borrow_mut();
-            match ev {
-                SetupEvent::Busy(b) => {
-                    let was = p.busy;
-                    p.busy = b;
-                    if !b {
-                        p.step.clear();
-                    }
-                    if was && !b && p.asked {
-                        p.asked = false;
-                        let fine = !p.rows.iter().any(|r| r.level == Level::Bad);
-                        if p.status.is_empty() && fine {
-                            // No line over the rows (it moved them): the character bows and
-                            // says it.
-                            p.done = true;
-                            drop(p);
-                            // On the page the hands leave the keys (the laptop's clips); left
-                            // already: the bow, then the satisfied pose on the home.
-                            if self.screen.get_page() != "ha" {
-                                let now = Instant::now();
-                                self.motion.borrow_mut().seq.done(now);
-                                // After the bow (anim's `done`, 3 s).
-                                self.satisfied
-                                    .set(Some((now + BOW, now + BOW + SATISFIED_FOR)));
-                            }
-                            let said =
-                                word(&self.locale.borrow(), "ha_ready_say", &self.character.name);
-                            self.send(UiEvent::Say(said));
-                        }
-                    }
-                }
-                SetupEvent::Rows(rows) => {
-                    // While it works: the row that just changed says what it did.
-                    if p.busy {
-                        if let Some(r) = rows.iter().find(|r| !p.rows.contains(r)) {
-                            let l = self.locale.borrow();
-                            let name = &self.character.name;
-                            p.step = format!(
-                                "{} · {}",
-                                word(&l, &format!("ha_row_{}", r.id), name),
-                                r.detail(|k| word(&l, k, name))
-                            );
-                        }
-                    }
-                    p.rows = rows;
-                }
-                SetupEvent::Choices(c) => p.choices = c,
-                SetupEvent::Failed(why) => {
-                    let (key, err) = why.split_once('\u{1f}').unwrap_or((why.as_str(), ""));
-                    p.status = word(&self.locale.borrow(), key, &self.character.name)
-                        .replace("{error}", err);
-                }
-                SetupEvent::Attention(a) => {
-                    p.attention = a;
-                    settings = true;
-                }
-                // Taken above.
-                SetupEvent::Usage(_) => {}
-                SetupEvent::Unlinked => {
-                    *p = HaPage::default();
-                    drop(p);
-                    *self.usage_precise.borrow_mut() = None;
-                    self.render_usage();
-                    log::info!(event = "ha_setup"; "unlinked: what the body made is removed, the link too");
-                    self.ha_linked.set(false);
-                    settings = true;
-                    // Back to Altro: the Home Assistant tile says "not linked" and opens the QR code.
-                    if self.screen.get_page() == "ha" {
-                        self.screen.set_page("altro");
-                    }
-                }
-            }
-        }
-        self.render_ha();
-        // A job started or ended on the page: the laptop's keys.
-        if self.screen.get_page() == "ha" {
-            self.page_motion();
-        }
-        if settings {
-            self.refresh_settings();
-            self.refresh_tiles();
-            // The home's "to fix" card follows the attention at once.
-            self.refresh_home();
-        }
     }
 
     // ---- the shopping list --------------------------------------------------------------------
@@ -8424,6 +8121,7 @@ impl<S: Screen> Ui<S> {
             HubMsg::Link { up, last_seen } => {
                 super::webview::set_ha_link(up, last_seen);
                 self.board_link(up);
+                self.hub_link(up);
             }
             HubMsg::Screen(true) => self.wake(WakeSource::HomeAssistant),
             HubMsg::Screen(false) => self.screen_off_by("Home Assistant"),
@@ -9669,6 +9367,120 @@ mod tests {
         }
     }
 
+    /// Home Assistant up but not connected to the satellite: not "not answering", its own card;
+    /// the card and the Home Assistant button repair at once, and the page never ends mute.
+    #[test]
+    fn home_assistant_that_cannot_find_the_satellite() {
+        use crate::ha::presence::{GRACE, Presence};
+        use crate::ha::setup::{Level, Row, Setup, SetupCmd, SetupEvent};
+        use slint::Model;
+        let row = |level, key: &str| Row {
+            id: key.split('_').nth(1).unwrap().into(),
+            level,
+            key: key.into(),
+            args: vec![("address".into(), "192.0.2.99:10700".into())],
+            repair: false,
+        };
+        let (ui, dir, rx) = headless_ui_rx("ha-lost");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.widget_on.borrow_mut().clear();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.set_presence(Presence::away_for(GRACE));
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let card = || {
+            let c = w.get_cards().row_data(0);
+            c.map(|c| c.title.to_string()).unwrap_or_default()
+        };
+
+        // Away: the scene and today's card.
+        ui.show(Phase::Offline);
+        assert_eq!(card(), "Home Assistant is not answering");
+        assert!(w.get_offline() && ui.view.get() == Phase::Offline);
+        // It is back, its integrations are starting: nothing to say yet.
+        ui.hub_link(true);
+        assert_eq!((card().as_str(), ui.view.get()), ("", Phase::Home));
+        assert!(!w.get_offline());
+        // It does not find the satellite.
+        ui.hub_up
+            .set(Instant::now().checked_sub(Duration::from_secs(60)));
+        ui.tick_link(Instant::now());
+        assert_eq!(card(), "Home Assistant cannot find Alfred");
+        assert_eq!(ui.view.get(), Phase::Home, "not the scene of an absence");
+
+        // The card: the page, repairing already, once.
+        w.invoke_ha_fix();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        ui.on_page("ha");
+        assert_eq!(asked(), []);
+        assert_eq!(w.get_page(), "ha");
+        assert!(w.get_ha_busy() && w.get_ha_popup());
+
+        // It could not: the page says so with the row's why, and stays.
+        let bad = row(Level::Bad, "ha_wyoming_refused");
+        events
+            .send(SetupEvent::Rows(vec![
+                bad.clone(),
+                row(Level::Ok, "ha_mcp_ok"),
+            ]))
+            .unwrap();
+        events.send(SetupEvent::Attention(true)).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        let _ = rx.try_iter().count();
+        ui.poll_ha();
+        assert_eq!(w.get_ha_summary_title(), "One thing needs fixing");
+        assert!(w.get_ha_summary_text().starts_with("I tried"));
+        let why = w.get_ha_urgent().row_data(0).unwrap();
+        assert!(why.detail.contains("192.0.2.99"), "{}", why.detail);
+        assert_eq!(w.get_ha_rows().row_count(), 1);
+        assert!(w.get_ha_to_repair() && !w.get_ha_done());
+        assert!(
+            rx.try_iter()
+                .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Say(_))))
+        );
+        assert!(ui.ha_page_waits(None, Instant::now()), "not home by itself");
+
+        // Repaired: all set, the button is an OK that goes back.
+        crate::ha::setup::State {
+            configured: true,
+            ..Default::default()
+        }
+        .save(&dir.join(crate::ha::setup::STATE_FILE))
+        .unwrap();
+        w.invoke_ha_check();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        events
+            .send(SetupEvent::Rows(vec![row(Level::Ok, "ha_wyoming_moved")]))
+            .unwrap();
+        events.send(SetupEvent::Attention(false)).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_ha_summary_title(), "All set");
+        assert!(w.get_ha_done() && !w.get_ha_to_repair());
+        assert_eq!(w.get_ha_urgent().row_count(), 0);
+        assert!(!ui.ha_page_waits(None, Instant::now()));
+        ui.presence.borrow().set(true);
+        ui.show(Phase::Home);
+        assert_eq!(card(), "");
+
+        // The Home Assistant button with something broken: the same, and then the view.
+        ui.ha_page.borrow_mut().attention = true;
+        assert!(ui.link_instead_of_home_assistant());
+        assert!(ui.ha_page.borrow().wanted);
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        // Asked while a check by itself runs: after it.
+        ui.ha_page.borrow_mut().asked = false;
+        w.invoke_ha_fix();
+        assert_eq!(asked(), []);
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The first-start pages' controls on a headless window: each one does what it says.
     #[test]
     fn first_start_controls_do_something() {
@@ -10864,7 +10676,7 @@ mod tests {
         ui.refresh_home();
         assert!(!w.get_widget_shown());
         // (Home Assistant is not linked: its status card is first.)
-        assert_eq!(*ui.card_kinds.borrow(), ["status", "upcoming", "shopping"]);
+        assert_eq!(*ui.card_kinds.borrow(), ["link", "upcoming", "shopping"]);
         // All pages on: those two cards become the widget's pages, in the two slots left
         // (the radio's invitation left out: a third page).
         *ui.widget_on.borrow_mut() = WidgetPage::all()
@@ -10872,7 +10684,7 @@ mod tests {
             .filter(|p| p.kind != WidgetKind::Radio)
             .collect();
         ui.refresh_home();
-        assert_eq!(*ui.card_kinds.borrow(), ["status"]);
+        assert_eq!(*ui.card_kinds.borrow(), ["link"]);
         assert!(w.get_widget_shown());
         assert_eq!(w.get_widget_kind(), "next");
         // Two slots free: the one-line size (never a shorter full widget, widgets::size).

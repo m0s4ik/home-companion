@@ -319,6 +319,8 @@ pub struct UiContext {
     )>,
     /// The setup of Home Assistant (crate::ha::setup): Settings → Home Assistant.
     pub ha_setup: Option<crate::ha::setup::Setup>,
+    /// Whether Home Assistant is connected to the satellite.
+    pub presence: crate::ha::presence::Presence,
     pub fps: u32,
     pub exit_after: Option<f64>,
     pub screenshot: Option<PathBuf>,
@@ -378,6 +380,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
             ui.set_hub(tx, lists);
             rx
         });
+        ui.set_presence(ctx.presence);
         if let Some(s) = ctx.ha_setup {
             ui.set_ha_setup(s);
         }

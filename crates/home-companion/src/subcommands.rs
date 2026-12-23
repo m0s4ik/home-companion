@@ -207,6 +207,8 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
         choice: sc.settings.assistant(),
         voices: sc.voices.clone(),
         language: sc.language.clone(),
+        // The body is another process: its connections are the system's.
+        presence: crate::ha::presence::Presence::of_port(sc.wyoming_port),
     };
     let token = auth.access_token().map_err(|e| e.to_string())?;
     let mut api = setup::HaApi::connect(url, &token)?;

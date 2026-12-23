@@ -24,7 +24,12 @@
 //! voice engine's voices (`tts/engine/voices`) may be chosen too; until one is, a voice engine the
 //! body puts in speaks with the character's preferred voice when it has one.
 //!
-//! What exists is never changed by itself: what the body made is in `<state_dir>/ha-setup.json`
+//! The Wyoming and the MCP integration hold the body's address: when they point at another one
+//! (the device installed again, a new lease), the run brings them here, whoever made them
+//! ([`address`]). A satellite whose integration is "loaded" but that Home Assistant is not connected to
+//! is red ([`Presence`]).
+//!
+//! Otherwise what exists is never changed by itself: what the body made is in `<state_dir>/ha-setup.json`
 //! (with the satellite's options as they were) and [`unlink`] removes exactly that. A row that
 //! differs because of the user's choice in Home Assistant (another pipeline on the satellite, the
 //! agent's tools changed) is yellow, and only its own "Repair" puts it back.
@@ -42,7 +47,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod address;
+
 use super::auth::{self, Auth};
+use super::presence::Presence;
 use super::ws::{Message, WebSocket};
 use super::{Endpoint, endpoint};
 
@@ -178,6 +186,16 @@ pub struct State {
     /// prompt ([`speech_hints`]): while they are still there, a newer text may replace them.
     pub tts_hint_written: String,
     pub stt_hint_written: String,
+    /// The body's address as it wrote it into the Wyoming ("host:port") and MCP (url)
+    /// integrations; empty = made by someone else, or before 0.6: not known.
+    pub wyoming_address: String,
+    pub mcp_address: String,
+    /// The MCP integration is another one than the agent knows: its tools are still to be
+    /// attached to it.
+    pub retool: bool,
+    /// What this run did to an address, for its row ([`address`]).
+    #[serde(skip)]
+    pub notes: Vec<address::Note>,
 }
 
 /// What the user chose on the screen (`[assistant]` in the body's settings): an AI integration's
@@ -305,6 +323,26 @@ pub fn set_learned(learned: &Option<Learned>, addrs: &[String]) {
 }
 
 impl State {
+    fn note(&mut self, row: &str, what: &str, address: &str) {
+        self.notes.push((row.into(), what.into(), address.into()));
+    }
+
+    /// Another satellite in Home Assistant: its selects are to be set as the first time.
+    fn forget_satellite(&mut self) {
+        self.wyoming_entry.clear();
+        self.wyoming_ours = false;
+        self.wyoming_address.clear();
+        for x in [
+            &mut self.satellite,
+            &mut self.satellite_select,
+            &mut self.satellite_before,
+            &mut self.vad_select,
+            &mut self.vad_before,
+        ] {
+            x.clear();
+        }
+    }
+
     pub fn load(path: &Path) -> State {
         std::fs::read_to_string(path)
             .ok()
@@ -351,6 +389,8 @@ pub struct Body {
     pub voices: Vec<String>,
     /// The character's language ("it"): what the voice and the transcription are told to use.
     pub language: String,
+    /// Whether Home Assistant is connected to the satellite.
+    pub presence: Presence,
 }
 
 impl Body {
@@ -410,6 +450,13 @@ impl Seen {
         self.state(entity)
             .map(|st| s(st, "state").to_string())
             .unwrap_or_default()
+    }
+
+    /// The satellite of a Wyoming entry is switched off in Home Assistant (its mute switch):
+    /// it does not connect to it meanwhile.
+    fn is_muted(&self, entry: &str) -> bool {
+        self.entity_of(entry, "-mute")
+            .is_some_and(|e| self.current(&e) == "on")
     }
 
     fn pipeline(&self, id: &str) -> Option<&Value> {
@@ -539,24 +586,35 @@ fn entry_state(e: &Value) -> &str {
 /// The Wyoming entry of this satellite: the one the body made, else one titled with its name
 /// that has a satellite.
 fn find_wyoming(seen: &Seen, st: &State, body: &Body) -> Option<String> {
-    if seen.entry(&st.wyoming_entry).is_some() {
-        return Some(st.wyoming_entry.clone());
+    let mut others = named(seen, "wyoming", &body.name)
+        .into_iter()
+        .filter(|id| seen.entity_of(id, "-assist_satellite").is_some());
+    match seen.entry(&st.wyoming_entry) {
+        // It does not work and yet Home Assistant is connected: through another one.
+        Some(e) if entry_state(e) != "loaded" && !body.presence.is_away() => others
+            .find(|id| seen.entry(id).is_some_and(|e| entry_state(e) == "loaded"))
+            .or(Some(st.wyoming_entry.clone())),
+        Some(_) => Some(st.wyoming_entry.clone()),
+        None => others.next(),
     }
-    seen.entries
+}
+
+/// The entries of a domain with the body's name, the ones that work first.
+fn named(seen: &Seen, domain: &str, name: &str) -> Vec<String> {
+    let mut v: Vec<&Value> = seen
+        .entries
         .iter()
-        .filter(|e| s(e, "domain") == "wyoming" && s(e, "title") == body.name)
-        .map(|e| s(e, "entry_id").to_string())
-        .find(|id| seen.entity_of(id, "-assist_satellite").is_some())
+        .filter(|e| s(e, "domain") == domain && s(e, "title") == name)
+        .collect();
+    v.sort_by_key(|e| entry_state(e) != "loaded");
+    v.iter().map(|e| s(e, "entry_id").to_string()).collect()
 }
 
 fn find_mcp(seen: &Seen, st: &State, body: &Body) -> Option<String> {
     if seen.entry(&st.mcp_entry).is_some() {
         return Some(st.mcp_entry.clone());
     }
-    seen.entries
-        .iter()
-        .find(|e| s(e, "domain") == "mcp" && s(e, "title") == body.name)
-        .map(|e| s(e, "entry_id").to_string())
+    named(seen, "mcp", &body.name).into_iter().next()
 }
 
 /// The AI to use: the one chosen on the screen while it exists, else the one the agent lives
@@ -845,6 +903,17 @@ pub fn check(api: &mut dyn Api, st: &State, body: &Body, brain: BrainFn) -> Vec<
     check_all(api, st, body, brain).0
 }
 
+/// Home Assistant could not be asked: why, and nothing else known.
+fn unreachable_rows(error: String) -> Vec<Row> {
+    let mut rows = vec![Row::new("link", Level::Bad, "unreachable").arg("error", error)];
+    rows.extend(
+        ROWS[1..]
+            .iter()
+            .map(|id| Row::new(id, Level::Unknown, "unknown")),
+    );
+    rows
+}
+
 /// Every row and what may be chosen on the screen (None: Home Assistant could not be read).
 pub fn check_all(
     api: &mut dyn Api,
@@ -852,16 +921,11 @@ pub fn check_all(
     body: &Body,
     brain: BrainFn,
 ) -> (Vec<Row>, Option<Choices>) {
+    body.presence.settle();
     let seen = match read(api) {
         Ok(s) => s,
         Err(e) => {
-            let mut rows = vec![Row::new("link", Level::Bad, "unreachable").arg("error", e)];
-            rows.extend(
-                ROWS[1..]
-                    .iter()
-                    .map(|id| Row::new(id, Level::Unknown, "unknown")),
-            );
-            return (rows, None);
+            return (unreachable_rows(e), None);
         }
     };
     let mut cache = AgentCache::default();
@@ -890,35 +954,43 @@ fn rows_of(
         Row::new("link", Level::Bad, "not_admin")
     });
 
-    // The satellite.
+    // The satellite: what its integration says, and whether Home Assistant is really connected.
     let wy = find_wyoming(seen, st, body);
-    let wy_entry = wy.as_deref().and_then(|id| seen.entry(id));
-    rows.push(match wy_entry {
-        None => {
-            Row::new("wyoming", Level::Bad, "missing").arg("port", body.wyoming_port.to_string())
+    let here = address::satellite_address(body);
+    let elsewhere =
+        |e: &Value, written: &str, here: &str| address::known(e, written).filter(|at| at != here);
+    rows.push(match wy.as_deref().and_then(|id| seen.entry(id)) {
+        None => Row::new("wyoming", Level::Bad, "missing"),
+        Some(e) if !s(e, "disabled_by").is_empty() => Row::new("wyoming", Level::Bad, "disabled"),
+        Some(e) if entry_state(e) == "loaded" && !body.presence.is_away() => {
+            Row::new("wyoming", Level::Ok, "ok")
         }
-        Some(e) if entry_state(e) == "loaded" => Row::new("wyoming", Level::Ok, "ok").arg(
-            "satellite",
-            wy.as_deref()
-                .and_then(|w| seen.entity_of(w, "-assist_satellite"))
-                .unwrap_or_default(),
-        ),
-        Some(e) => Row::new("wyoming", Level::Bad, "not_loaded")
-            .arg("state", entry_state(e))
-            .arg("port", body.wyoming_port.to_string()),
+        Some(e) if seen.is_muted(s(e, "entry_id")) => Row::new("wyoming", Level::Bad, "muted"),
+        Some(e) => match elsewhere(e, &st.wyoming_address, &here) {
+            Some(at) => Row::new("wyoming", Level::Bad, "elsewhere").arg("address", at),
+            None if entry_state(e) == "loaded" => {
+                Row::new("wyoming", Level::Bad, "not_connected").arg("address", here.clone())
+            }
+            None => Row::new("wyoming", Level::Bad, "not_loaded").arg("address", here.clone()),
+        },
     });
+    let hears = rows
+        .last()
+        .is_some_and(|r| r.level == Level::Ok || r.key == "ha_wyoming_muted");
 
     // The tools.
     let mcp = find_mcp(seen, st, body);
     rows.push(match mcp.as_deref().and_then(|id| seen.entry(id)) {
         None => Row::new("mcp", Level::Bad, "missing"),
-        Some(e) if entry_state(e) != "loaded" => Row::new("mcp", Level::Bad, "not_loaded")
-            .arg("state", entry_state(e))
-            .arg("port", body.mcp_port.to_string()),
-        Some(_) => match &brain {
-            None => Row::new("mcp", Level::Warn, "no_brain"),
-            Some(b) if b.tools_listed_at == 0 => Row::new("mcp", Level::Ok, "ok_not_read"),
-            Some(b) => Row::new("mcp", Level::Ok, "ok").arg("time", hm(b.tools_listed_at)),
+        Some(e) if !s(e, "disabled_by").is_empty() => Row::new("mcp", Level::Bad, "disabled"),
+        Some(e) => match (elsewhere(e, &st.mcp_address, &body.mcp_url()), &brain) {
+            (Some(at), _) => Row::new("mcp", Level::Bad, "elsewhere").arg("address", at),
+            (None, _) if entry_state(e) != "loaded" => {
+                Row::new("mcp", Level::Bad, "not_loaded").arg("address", body.mcp_url())
+            }
+            (None, None) => Row::new("mcp", Level::Warn, "no_brain"),
+            (None, Some(b)) if b.tools_listed_at == 0 => Row::new("mcp", Level::Ok, "ok_not_read"),
+            (None, Some(b)) => Row::new("mcp", Level::Ok, "ok").arg("time", hm(b.tools_listed_at)),
         },
     });
 
@@ -1015,7 +1087,11 @@ fn rows_of(
         ("satellite", "-pipeline", pipe_name.as_str()),
         ("vad", "-vad_sensitivity", "relaxed"),
     ] {
-        let sel = wy.as_deref().and_then(|w| seen.entity_of(w, suffix));
+        // Of a satellite Home Assistant does not reach, its options say nothing.
+        let sel = wy
+            .as_deref()
+            .filter(|_| hears)
+            .and_then(|w| seen.entity_of(w, suffix));
         rows.push(match sel {
             None => Row::new(id, Level::Unknown, "no_satellite"),
             Some(sel) => {
@@ -1076,6 +1152,14 @@ fn rows_of(
         Some(t) => Row::new("ai_task", Level::Ok, "ok").arg("entity", seen.friendly(&t)),
         None => Row::new("ai_task", Level::Skipped, "none"),
     });
+    // What this run did to an address, or could not.
+    for (id, what, at) in &st.notes {
+        let applies = |l: Level| (what == "moved") == (l == Level::Ok);
+        if let Some(r) = rows.iter_mut().find(|r| r.id == *id && applies(r.level)) {
+            r.key = format!("ha_{id}_{what}");
+            r.args.push(("address".into(), at.clone()));
+        }
+    }
     rows
 }
 
@@ -1257,67 +1341,14 @@ pub fn repair(
     let mut cache = AgentCache::default();
     progress(&rows_of(api, &seen, st, body, brain, &mut cache));
 
-    // 1. Wyoming.
-    match find_wyoming(&seen, st, body) {
-        Some(id) => {
-            if st.wyoming_entry != id {
-                st.wyoming_entry = id;
-                save(st);
-            }
-        }
-        None => {
-            let r = flow(
-                api,
-                "wyoming",
-                json!({"host": body.host, "port": body.wyoming_port}),
-            )?;
-            if s(&r, "type") == "create_entry" {
-                st.wyoming_entry = r
-                    .pointer("/result/entry_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .into();
-                st.wyoming_ours = true;
-                log::info!(event = "ha_setup"; "Wyoming integration created");
-            } else {
-                // "already_configured": made by hand, under another title.
-                log::info!(event = "ha_setup"; "Wyoming: {}", s(&r, "reason"));
-            }
-            save(st);
-        }
-    }
-
-    // 2. MCP.
-    match find_mcp(&seen, st, body) {
-        Some(id) => {
-            if st.mcp_entry != id {
-                st.mcp_entry = id;
-                save(st);
-            }
-            // Home Assistant reads the tools again now (by itself only every 30 minutes).
-            let _ = api.rest(
-                "POST",
-                &format!("/api/config/config_entries/entry/{}/reload", st.mcp_entry),
-                None,
-            );
-        }
-        None => {
-            let r = flow(api, "mcp", json!({"url": body.mcp_url()}))?;
-            match s(&r, "type") {
-                "create_entry" => {
-                    st.mcp_entry = r
-                        .pointer("/result/entry_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .into();
-                    st.mcp_ours = true;
-                    log::info!(event = "ha_setup"; "MCP integration created: {}", body.mcp_url());
-                }
-                _ => return Err(format!("mcp: {}", s(&r, "reason"))),
-            }
-            save(st);
-        }
-    }
+    // 1 and 2. The satellite and the tools, at the address the body has now.
+    st.notes.clear();
+    let r = address::wyoming(api, &seen, st, body);
+    save(st);
+    r?;
+    let r = address::mcp(api, &seen, st, body);
+    save(st);
+    r?;
     if let Some(b) = brain() {
         st.tools_hash = b.tools_hash;
         save(st);
@@ -1326,8 +1357,12 @@ pub fn repair(
     progress(&rows_of(api, &seen, st, body, brain, &mut cache));
 
     // 3. The agent, under the AI (if there is one).
+    // Without the tools' integration there is nothing to give it yet: the next run makes it.
     let mut agent: Option<String> = None;
-    if let Some(ai) = find_ai(&seen, st, &body.choice.ai).cloned() {
+    if let Some(ai) = find_ai(&seen, st, &body.choice.ai)
+        .filter(|_| !st.mcp_entry.is_empty())
+        .cloned()
+    {
         let ai_id = s(&ai, "entry_id").to_string();
         if ai_id != st.ai_entry {
             // Another AI (chosen on the screen, or the first): a new agent under it, the
@@ -1357,6 +1392,8 @@ pub fn repair(
                 .find(|x| s(x, "subentry_type") == "conversation" && s(x, "title") == body.name)
             {
                 st.agent_sub = s(sub, "subentry_id").to_string();
+                // Its tools may be those of an earlier installation.
+                st.retool = true;
                 let retired = (ai_id.clone(), st.agent_sub.clone());
                 if st.retired_agents.contains(&retired) {
                     st.retired_agents.retain(|r| *r != retired);
@@ -1367,13 +1404,23 @@ pub fn repair(
                 st.agent_ours = true;
                 st.prompt_written = body.prompt.clone();
                 st.web_search_done = true;
+                st.retool = false;
                 log::info!(event = "ha_setup"; "agent created under {}", s(&ai, "title"));
             }
             save(st);
-        } else {
-            if forced("agent") {
-                add_tools(api, &ai_id, &st.agent_sub, &st.mcp_entry)?;
-            }
+        }
+        if forced("agent") || st.retool {
+            let mcps: Vec<String> = seen
+                .entries
+                .iter()
+                .filter(|e| s(e, "domain") == "mcp")
+                .map(|e| mcp_api(s(e, "entry_id")))
+                .collect();
+            add_tools(api, &ai_id, &st.agent_sub, &st.mcp_entry, &mcps)?;
+            st.retool = false;
+            save(st);
+        }
+        {
             if refresh_prompt(api, st, body)? {
                 save(st);
             }
@@ -1957,14 +2004,26 @@ fn subentries(api: &mut dyn Api, ai: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// "Repair" on the agent: the MCP tools attached again (the rest of its settings kept).
-fn add_tools(api: &mut dyn Api, ai: &str, sub: &str, mcp: &str) -> Result<(), String> {
+/// The body's tools attached to the agent, the rest of its settings kept: "Repair" on its row,
+/// or the MCP integration was made again. The tools of MCP integrations that are gone go
+/// (`mcps`: the ones there are), or Home Assistant refuses the settings.
+fn add_tools(
+    api: &mut dyn Api,
+    ai: &str,
+    sub: &str,
+    mcp: &str,
+    mcps: &[String],
+) -> Result<(), String> {
     reconfigure_agent(api, ai, sub, |data| {
         let mut apis: Vec<Value> = match data.get("llm_hass_api") {
             Some(Value::Array(a)) => a.clone(),
             Some(Value::String(v)) => vec![json!(v)],
             _ => vec![],
         };
+        apis.retain(|a| {
+            a.as_str()
+                .is_none_or(|a| !a.starts_with("mcp-") || mcps.iter().any(|m| m == a))
+        });
         let ours = json!(mcp_api(mcp));
         if !apis.contains(&ours) {
             apis.push(ours);
@@ -2454,6 +2513,8 @@ pub struct SetupConfig {
     pub brain: BrainFn,
     /// Home Assistant's addresses as the satellite's server lets them in.
     pub learned: Option<Learned>,
+    /// Whether Home Assistant is connected to the satellite (the core tells it).
+    pub presence: Presence,
     /// The body's settings: the choices made on the screen ([`Choice`]).
     pub settings: crate::settings::Settings,
 }
@@ -2462,6 +2523,21 @@ pub struct Setup {
     pub tx: Sender<SetupCmd>,
     pub rx: Receiver<SetupEvent>,
     _thread: JoinHandle<()>,
+}
+
+#[cfg(test)]
+impl Setup {
+    /// Without the thread: what the screen asks, and a way to answer it.
+    pub fn by_hand() -> (Setup, Receiver<SetupCmd>, Sender<SetupEvent>) {
+        let (tx, cmds) = channel();
+        let (events, rx) = channel();
+        let s = Setup {
+            tx,
+            rx,
+            _thread: std::thread::spawn(|| {}),
+        };
+        (s, cmds, events)
+    }
 }
 
 /// Starts the thread: it answers the screen, and once a day (and at start, after a minute)
@@ -2489,6 +2565,7 @@ fn body_of(cfg: &SetupConfig) -> Result<Body, String> {
         choice: cfg.settings.assistant(),
         voices: cfg.voices.clone(),
         language: cfg.language.clone(),
+        presence: cfg.presence.clone(),
     })
 }
 
@@ -2556,7 +2633,16 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
         let t0 = Instant::now();
         let result = (|| -> Result<(), String> {
             let mut body = body_of(&cfg)?;
-            let mut api = connect(&cfg)?;
+            let mut api = match connect(&cfg) {
+                Ok(api) => api,
+                // Said on the page, in its first row; nothing else is known.
+                Err(e) if cmd != SetupCmd::Unlink && e != "not_admin" => {
+                    log::warn!(event = "ha_setup"; "{cmd:?}: {e}");
+                    let _ = ev.send(SetupEvent::Rows(unreachable_rows(e)));
+                    return Ok(());
+                }
+                Err(e) => return Err(e),
+            };
             if cmd != SetupCmd::Unlink && learn_addresses(&mut api, &mut st, &cfg.learned) {
                 let _ = st.save(&cfg.state_file);
             }
@@ -2797,9 +2883,131 @@ mod tests {
         /// their open reconfigure flows.
         speech: HashMap<String, Value>,
         speech_flows: HashMap<String, String>,
+        /// Where each Wyoming ("host:port") and MCP (url) entry points.
+        points: HashMap<String, String>,
+        /// Another body with the same name, alive at this address.
+        other_body: Option<&'static str>,
+        /// The body cannot be reached (a firewall, its network).
+        body_down: bool,
+        /// The Wyoming integration can be reconfigured (Home Assistant 2027).
+        reconfigure: bool,
+        reconfigure_flows: HashMap<String, String>,
+        /// A failed setup says which address it tried.
+        says_why: bool,
+    }
+
+    const HERE: &str = "192.0.2.7:10700";
+    const HERE_MCP: &str = "http://192.0.2.7:10701/mcp";
+    const OLD: &str = "192.0.2.99:10700";
+    const OLD_MCP: &str = "http://192.0.2.99:10701/mcp";
+
+    thread_local! {
+        /// Whether the fake is connected to the satellite (a test has its own thread), away
+        /// for long at first.
+        static PRESENCE: Presence = Presence::away_for(super::super::presence::GRACE);
     }
 
     impl FakeHa {
+        fn reachable(&self, at: &str) -> bool {
+            (!self.body_down && at.contains("192.0.2.7:"))
+                || self.other_body.is_some_and(|h| at.contains(h))
+        }
+
+        /// Sets an entry up: loaded where its address answers, as the real one.
+        fn start_entry(&mut self, id: &str) {
+            let Some(at) = self.points.get(id).cloned() else {
+                return;
+            };
+            let up = self.reachable(&at);
+            let why = self.says_why;
+            let e = self
+                .entries
+                .iter_mut()
+                .find(|e| e["entry_id"] == id)
+                .unwrap();
+            e["state"] = json!(if up { "loaded" } else { "setup_retry" });
+            e["error_reason_translation_placeholders"] = match at.rsplit_once(':') {
+                Some((h, p)) if !up && why && e["domain"] == "wyoming" => {
+                    json!({"host": h, "port": p})
+                }
+                _ => Value::Null,
+            };
+            self.connect();
+        }
+
+        /// Connects to the satellite through any of its entries that works.
+        fn connect(&self) {
+            let muted = self
+                .states
+                .iter()
+                .any(|e| e["entity_id"] == "switch.alfred_mute" && e["state"] == "on");
+            let up = !self.body_down
+                && !muted
+                && self.entries.iter().any(|e| {
+                    e["domain"] == "wyoming"
+                        && e["state"] == "loaded"
+                        && self.points[e["entry_id"].as_str().unwrap()] == HERE
+                });
+            PRESENCE.with(|p| {
+                if up {
+                    p.set(true);
+                } else if !p.is_away() {
+                    p.set(false);
+                    p.backdate(super::super::presence::GRACE);
+                }
+            });
+        }
+
+        /// An integration of an earlier installation, pointing at `at` (the entry's id).
+        fn left_behind(&mut self, domain: &str, at: &str) -> String {
+            let id = self.id();
+            self.entries.push(
+                json!({"entry_id": id, "domain": domain, "title": "Alfred",
+                "state": "loaded", "supports_reconfigure": self.reconfigure && domain == "wyoming"}),
+            );
+            self.points.insert(id.clone(), at.into());
+            if domain == "wyoming" {
+                self.add_satellite(&id);
+            }
+            self.start_entry(&id);
+            id
+        }
+
+        fn add_satellite(&mut self, entry: &str) {
+            self.add_entity(
+                entry,
+                None,
+                "assist_satellite.alfred",
+                &format!("{entry}-assist_satellite"),
+                json!({}),
+            );
+            self.add_entity(
+                entry,
+                None,
+                "switch.alfred_mute",
+                &format!("{entry}-mute"),
+                json!({"state": "off"}),
+            );
+            let names = self.pipeline_names();
+            self.add_entity(
+                entry,
+                None,
+                "select.alfred_assistant",
+                &format!("{entry}-pipeline"),
+                json!({"state": "preferred", "attributes": {"options": names}}),
+            );
+            self.add_entity(entry, None, "select.alfred_vad", &format!("{entry}-vad_sensitivity"),
+                json!({"state": "default", "attributes": {"options": ["default", "aggressive", "relaxed"]}}));
+        }
+
+        fn of_domain(&self, domain: &str) -> Vec<String> {
+            self.entries
+                .iter()
+                .filter(|e| e["domain"] == domain)
+                .map(|e| e["entry_id"].as_str().unwrap().to_string())
+                .collect()
+        }
+
         fn new() -> FakeHa {
             let mut ha = FakeHa {
                 admin: true,
@@ -2929,6 +3137,8 @@ mod tests {
             self.registry.retain(|e| e["config_entry_id"] != id);
             self.states
                 .retain(|s| !gone.iter().any(|g| s["entity_id"] == g.as_str()));
+            self.points.remove(id);
+            self.connect();
         }
 
         fn current(&self, entity: &str) -> String {
@@ -3141,6 +3351,32 @@ mod tests {
                 200,
                 match (method, p.as_slice()) {
                     ("GET", ["entry"]) => Value::Array(self.entries.clone()),
+                    ("POST", ["flow"]) if body["entry_id"].is_string() => {
+                        let entry = body["entry_id"].as_str().unwrap().to_string();
+                        let id = self.id();
+                        let (h, p) = self.points[&entry].rsplit_once(':').unwrap();
+                        let schema = json!([
+                            {"name": "host", "description": {"suggested_value": h}},
+                            {"name": "port",
+                             "description": {"suggested_value": p.parse::<u16>().unwrap()}}
+                        ]);
+                        self.reconfigure_flows.insert(id.clone(), entry);
+                        json!({"type": "form", "flow_id": id, "data_schema": schema})
+                    }
+                    ("POST", ["flow", id]) if self.reconfigure_flows.contains_key(*id) => {
+                        let at = format!("{}:{}", body["host"].as_str().unwrap(), body["port"]);
+                        if !self.reachable(&at) {
+                            return Ok((
+                                200,
+                                json!({"type": "form", "errors": {"base": "cannot_connect"}}),
+                            ));
+                        }
+                        let entry = self.reconfigure_flows.remove(*id).unwrap();
+                        self.writes += 1;
+                        self.points.insert(entry.clone(), at);
+                        self.start_entry(&entry);
+                        json!({"type": "abort", "reason": "reconfigure_successful"})
+                    }
                     ("POST", ["flow"]) => {
                         let id = self.id();
                         let h = body["handler"].as_str().unwrap().to_string();
@@ -3148,47 +3384,42 @@ mod tests {
                         json!({"type": "form", "flow_id": id})
                     }
                     ("POST", ["flow", id]) => {
-                        let (h, _) = self.flows.remove(*id).ok_or("no flow")?;
-                        self.writes += 1;
-                        let entry = self.id();
-                        match h.as_str() {
+                        let (h, _) = self.flows.get(*id).cloned().ok_or("no flow")?;
+                        let at = match h.as_str() {
+                            "wyoming" if body["host"].is_null() => HERE.to_string(),
                             "wyoming" => {
-                                self.entries.push(json!({"entry_id": entry, "domain": "wyoming", "title": "Alfred", "state": "loaded"}));
-                                self.add_entity(
-                                    &entry,
-                                    None,
-                                    "assist_satellite.alfred",
-                                    &format!("{entry}-assist_satellite"),
-                                    json!({}),
-                                );
-                                let names = self.pipeline_names();
-                                self.add_entity(
-                                    &entry,
-                                    None,
-                                    "select.alfred_assistant",
-                                    &format!("{entry}-pipeline"),
-                                    json!({"state": "preferred", "attributes": {"options": names}}),
-                                );
-                                self.add_entity(&entry, None, "select.alfred_vad", &format!("{entry}-vad_sensitivity"),
-                                json!({"state": "default", "attributes": {"options": ["default", "aggressive", "relaxed"]}}));
+                                format!("{}:{}", body["host"].as_str().unwrap(), body["port"])
                             }
-                            "mcp" => {
-                                assert_eq!(body["url"], "http://192.0.2.7:10701/mcp");
-                                self.entries.push(json!({"entry_id": entry, "domain": "mcp", "title": "Alfred", "state": "loaded",
-                                "supported_subentry_types": {}}));
-                            }
+                            "mcp" => body["url"].as_str().unwrap().to_string(),
                             _ => return Err("fake: handler".into()),
+                        };
+                        if !self.reachable(&at) {
+                            return Ok((
+                                200,
+                                json!({"type": "form", "errors": {"base": "cannot_connect"}}),
+                            ));
                         }
+                        self.flows.remove(*id);
+                        if h == "mcp" && self.points.values().any(|p| *p == at) {
+                            return Ok((
+                                200,
+                                json!({"type": "abort", "reason": "already_configured"}),
+                            ));
+                        }
+                        self.writes += 1;
+                        let entry = self.left_behind(&h, &at);
                         json!({"type": "create_entry", "result": {"entry_id": entry}})
                     }
                     ("DELETE", ["flow", id] | ["subentries", "flow", id]) => {
                         self.flows.remove(*id);
+                        self.reconfigure_flows.remove(*id);
                         self.speech_flows.remove(*id);
                         self.steps.remove(*id);
                         json!(null)
                     }
                     ("POST", ["entry", id, "reload"]) => {
                         self.reloads.push(id.to_string());
+                        self.start_entry(id);
                         json!(null)
                     }
                     ("DELETE", ["entry", id]) => {
@@ -3326,6 +3557,7 @@ mod tests {
             choice: Choice::default(),
             voices: Vec::new(),
             language: "it".into(),
+            presence: PRESENCE.with(Clone::clone),
         }
     }
 
@@ -4059,6 +4291,259 @@ mod tests {
         );
     }
 
+    // ---- the integrations of an earlier installation, or of the body before its address changed
+
+    /// Every open row's level.
+    fn wrong(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .filter(|r| !matches!(r.level, Level::Ok | Level::Skipped))
+            .map(|r| r.key.clone())
+            .collect()
+    }
+
+    /// Home Assistant as an earlier installation left it: its agent with its tools, its
+    /// pipeline, the integrations moved to `wyoming` and `mcp`. (The AI.)
+    fn earlier_installation(ha: &mut FakeHa, wyoming: &str, mcp: &str) -> String {
+        let ai = ha.add_ai();
+        run(ha, &mut State::default(), &tmp("earlier"), Scope::Missing);
+        for (domain, at) in [("wyoming", wyoming), ("mcp", mcp)] {
+            let id = ha.of_domain(domain)[0].clone();
+            ha.points.insert(id.clone(), at.into());
+            ha.start_entry(&id);
+        }
+        ai
+    }
+
+    fn agents_tools(ha: &FakeHa, ai: &str) -> Value {
+        assert_eq!(ha.subs[ai].len(), 1, "one agent");
+        ha.subs[ai][0]["data"]["llm_hass_api"].clone()
+    }
+
+    #[test]
+    fn installed_again_both_integrations_at_the_old_address() {
+        for reconfigure in [false, true] {
+            let mut ha = FakeHa::new();
+            ha.reconfigure = reconfigure;
+            let ai = earlier_installation(&mut ha, OLD, OLD_MCP);
+            let old = (ha.of_domain("wyoming"), ha.of_domain("mcp"));
+            let file = tmp("both-stale");
+            let mut st = State::default();
+            // The check does not call it fine, and writes nothing.
+            let writes = ha.writes;
+            let rows = check(&mut ha, &st, &body(), brain);
+            assert_eq!(level(&rows, "wyoming").0, Level::Bad, "{rows:?}");
+            assert_eq!(level(&rows, "mcp").0, Level::Bad);
+            assert_eq!(level(&rows, "satellite").1, "ha_satellite_no_satellite");
+            assert!(attention(&rows));
+            assert_eq!(ha.writes, writes);
+
+            let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+            assert_eq!(wrong(&rows), Vec::<String>::new(), "{reconfigure}");
+            assert_eq!(level(&rows, "wyoming").1, "ha_wyoming_moved");
+            assert_eq!(level(&rows, "mcp").1, "ha_mcp_moved");
+            // One of each, here; Wyoming's changed in place where Home Assistant can.
+            let now = (ha.of_domain("wyoming"), ha.of_domain("mcp"));
+            assert_eq!((now.0.len(), now.1.len()), (1, 1));
+            assert_eq!(now.0 == old.0, reconfigure);
+            assert_eq!(st.wyoming_ours, !reconfigure);
+            assert_ne!(now.1, old.1);
+            assert_eq!(ha.points[&now.0[0]], HERE);
+            assert_eq!(ha.points[&now.1[0]], HERE_MCP);
+            assert!(!body().presence.is_away());
+            // What hangs on them: the agent's tools, the satellite's options.
+            assert_eq!(agents_tools(&ha, &ai), json!([mcp_api(&now.1[0])]));
+            assert_eq!(ha.current("select.alfred_assistant"), "Alfred");
+            assert_eq!(ha.current("select.alfred_vad"), "relaxed");
+            assert_eq!(st.satellite, "assist_satellite.alfred", "its name kept");
+
+            // Said once; nothing more to do.
+            let mut st = State::load(&file);
+            let rows = check(&mut ha, &st, &body(), brain);
+            assert_eq!(level(&rows, "wyoming"), (Level::Ok, "ha_wyoming_ok".into()));
+            let writes = ha.writes;
+            run(&mut ha, &mut st, &file, Scope::Missing);
+            assert_eq!(ha.writes, writes);
+        }
+    }
+
+    #[test]
+    fn only_the_tools_at_the_old_address() {
+        let mut ha = FakeHa::new();
+        let ai = earlier_installation(&mut ha, HERE, OLD_MCP);
+        let wyoming = ha.of_domain("wyoming");
+        let mut st = State::default();
+        let file = tmp("mcp-stale");
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(wrong(&rows), Vec::<String>::new());
+        assert_eq!(level(&rows, "mcp").1, "ha_mcp_moved");
+        assert_eq!(level(&rows, "wyoming").1, "ha_wyoming_ok");
+        assert_eq!(ha.of_domain("wyoming"), wyoming, "not touched");
+        assert!(!st.wyoming_ours);
+        assert_eq!(ha.of_domain("mcp").len(), 1);
+        assert_eq!(agents_tools(&ha, &ai), json!([mcp_api(&st.mcp_entry)]));
+    }
+
+    #[test]
+    fn a_satellite_added_by_hand_with_a_name_that_no_longer_resolves() {
+        for says_why in [false, true] {
+            let mut ha = FakeHa::new();
+            ha.says_why = says_why;
+            ha.add_ai();
+            let id = ha.left_behind("wyoming", HERE);
+            let file = tmp("hostname");
+            let mut st = State::default();
+            run(&mut ha, &mut st, &file, Scope::Missing);
+            assert_eq!(
+                (st.wyoming_entry.as_str(), st.wyoming_ours),
+                (id.as_str(), false)
+            );
+            ha.points.insert(id.clone(), "alfred.example:10700".into());
+            ha.start_entry(&id);
+            let rows = check(&mut ha, &st, &body(), brain);
+            let key = if says_why { "elsewhere" } else { "not_loaded" };
+            assert_eq!(
+                level(&rows, "wyoming"),
+                (Level::Bad, format!("ha_wyoming_{key}"))
+            );
+            let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+            assert_eq!(wrong(&rows), Vec::<String>::new());
+            assert_eq!(level(&rows, "wyoming").1, "ha_wyoming_moved");
+            assert_eq!(ha.points[&st.wyoming_entry], HERE);
+            assert_eq!(ha.of_domain("wyoming").len(), 1);
+            assert_eq!(ha.current("select.alfred_assistant"), "Alfred");
+        }
+    }
+
+    #[test]
+    fn the_address_changed_while_everything_still_says_loaded() {
+        let mut ha = FakeHa::new();
+        let ai = ha.add_ai();
+        let file = tmp("lease");
+        let mut st = State::default();
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        for (domain, at) in [("wyoming", OLD), ("mcp", OLD_MCP)] {
+            let id = ha.of_domain(domain)[0].clone();
+            ha.points.insert(id, at.into());
+        }
+        (st.wyoming_address, st.mcp_address) = (OLD.into(), OLD_MCP.into());
+        ha.connect();
+        let rows = check(&mut ha, &st, &body(), brain);
+        let old = rows.iter().find(|r| r.id == "wyoming").unwrap();
+        assert_eq!(old.key, "ha_wyoming_elsewhere");
+        assert_eq!(old.detail(|_| "{address}".into()), OLD);
+        assert_eq!(level(&rows, "mcp").1, "ha_mcp_elsewhere");
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(wrong(&rows), Vec::<String>::new());
+        assert_eq!(agents_tools(&ha, &ai), json!([mcp_api(&st.mcp_entry)]));
+        assert_eq!(
+            (ha.of_domain("wyoming").len(), ha.of_domain("mcp").len()),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn loaded_is_not_connected() {
+        let mut ha = FakeHa::new();
+        ha.add_ai();
+        let file = tmp("not-connected");
+        let mut st = State::default();
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        PRESENCE.with(|p| {
+            p.set(false);
+            p.backdate(super::super::presence::GRACE);
+        });
+        let rows = check(&mut ha, &st, &body(), brain);
+        assert_eq!(
+            level(&rows, "wyoming"),
+            (Level::Bad, "ha_wyoming_not_connected".into())
+        );
+        assert!(attention(&rows));
+        // The integration started again connects.
+        let (entry, writes) = (st.wyoming_entry.clone(), ha.writes);
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(wrong(&rows), Vec::<String>::new());
+        assert_eq!((st.wyoming_entry, ha.writes), (entry, writes), "kept");
+    }
+
+    #[test]
+    fn switched_off_in_home_assistant_is_the_users() {
+        let mut ha = FakeHa::new();
+        let file = tmp("muted");
+        let mut st = State::default();
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        let sw = ha
+            .states
+            .iter_mut()
+            .find(|e| e["entity_id"] == "switch.alfred_mute")
+            .unwrap();
+        sw["state"] = json!("on");
+        PRESENCE.with(|p| {
+            p.set(false);
+            p.backdate(super::super::presence::GRACE);
+        });
+        let entry = st.wyoming_entry.clone();
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(
+            level(&rows, "wyoming"),
+            (Level::Bad, "ha_wyoming_muted".into())
+        );
+        assert_eq!(level(&rows, "satellite").0, Level::Ok);
+        assert_eq!(st.wyoming_entry, entry);
+    }
+
+    #[test]
+    fn another_body_with_the_same_name_keeps_its_integrations() {
+        let mut ha = FakeHa::new();
+        ha.other_body = Some("192.0.2.99:");
+        ha.add_ai();
+        let theirs = (
+            ha.left_behind("wyoming", OLD),
+            ha.left_behind("mcp", OLD_MCP),
+        );
+        let mut st = State::default();
+        let rows = run(&mut ha, &mut st, &tmp("twins"), Scope::Missing);
+        assert_eq!(level(&rows, "wyoming").0, Level::Ok, "{rows:?}");
+        assert_eq!(ha.points[&theirs.0], OLD);
+        assert_eq!(ha.points[&theirs.1], OLD_MCP);
+        assert_eq!(ha.points[&st.wyoming_entry], HERE);
+        assert_eq!(ha.points[&st.mcp_entry], HERE_MCP);
+        assert!(st.wyoming_ours && st.mcp_ours);
+        // Unlinked, only its own go.
+        unlink(&mut ha, &st, "Alfred");
+        assert_eq!(ha.of_domain("mcp"), [theirs.1]);
+    }
+
+    #[test]
+    fn a_body_home_assistant_cannot_reach_stays_red_and_says_so() {
+        // Nothing there yet.
+        let mut ha = FakeHa::new();
+        ha.add_ai();
+        ha.body_down = true;
+        let file = tmp("down");
+        let mut st = State::default();
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(
+            level(&rows, "wyoming"),
+            (Level::Bad, "ha_wyoming_refused".into())
+        );
+        assert_eq!(level(&rows, "mcp"), (Level::Bad, "ha_mcp_refused".into()));
+        assert!(ha.of_domain("mcp").is_empty() && attention(&rows));
+        // Reachable again: the next run makes everything.
+        ha.body_down = false;
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(wrong(&rows), Vec::<String>::new());
+        // Down again: at the right address, nothing is made or removed.
+        ha.body_down = true;
+        for id in ha.points.clone().keys() {
+            ha.start_entry(id);
+        }
+        let (writes, n) = (ha.writes, ha.entries.len());
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(level(&rows, "wyoming").1, "ha_wyoming_refused");
+        assert_eq!(level(&rows, "mcp").1, "ha_mcp_refused");
+        assert_eq!((ha.writes, ha.entries.len()), (writes, n));
+    }
+
     #[test]
     fn not_an_administrator() {
         let mut ha = FakeHa::new();
@@ -4183,6 +4668,10 @@ mod tests {
                 ]
                 .map(String::from),
             );
+            // What a run did to an address (address.rs).
+            for id in ["wyoming", "mcp"] {
+                keys.extend(["moved", "refused"].map(|w| format!("ha_{id}_{w}")));
+            }
             assert!(keys.len() > 30, "{keys:?}");
             for key in keys {
                 assert_ne!(l.text(&key), key, "{lang}: {key}");
