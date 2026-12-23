@@ -1079,7 +1079,7 @@ mod tests {
         let ear = ["muted_in", "muted_out"].map(|n| c.animation(n).unwrap());
         assert_eq!(ear[0].file, ear[1].file);
         assert_eq!(ear.map(|a| (a.first, a.end)), [(0, 73), (73, 146)]);
-        // The laptop: one sheet, the holding and the typing in a loop (no pause).
+        // The laptop: one sheet; he rests between two rounds of the holding and of the typing.
         let ha = [
             "ha_in",
             "ha_hold",
@@ -1089,7 +1089,8 @@ mod tests {
             "ha_out",
         ]
         .map(|n| c.animation(n).unwrap());
-        assert!(ha.iter().all(|a| a.file == ha[0].file && a.pause == 0.0));
+        assert!(ha.iter().all(|a| a.file == ha[0].file));
+        assert_eq!(ha.map(|a| a.pause), [0.0, 12.0, 0.0, 8.0, 0.0, 0.0]);
         assert_eq!(
             ha.map(|a| (a.first, a.end)),
             [

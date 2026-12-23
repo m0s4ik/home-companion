@@ -3421,9 +3421,7 @@ impl<S: Screen> Ui<S> {
         let s = home_state_of(HomeMoment {
             mic_off: self.mic_off.get(),
             linking: page.as_str() == "setup",
-            working: self.update_going()
-                || self.ha_page.borrow().busy
-                || matches!(page.as_str(), "welcome" | "find-ha"),
+            working: self.update_going() || self.ha_page.borrow().busy,
             satisfied: self
                 .satisfied
                 .get()
@@ -3662,6 +3660,11 @@ impl<S: Screen> Ui<S> {
                     }
                     Look::Own(State::Idle) if matches!(page.as_str(), "altro" | "widgets") => {
                         Mode::More
+                    }
+                    // The first start's pages: at work on the laptop, as while the Home
+                    // Assistant page checks.
+                    Look::Own(State::Idle) if matches!(page.as_str(), "welcome" | "find-ha") => {
+                        Mode::HaBusy
                     }
                     Look::Own(State::Idle) if page.as_str() == "ha" => {
                         if self.ha_page.borrow().busy {

@@ -167,6 +167,7 @@ file = "animations/muted.png"
 size = [450, 882]
 frames = [0, 80]
 fps = 16
+pause = 15
 rect = [277.8, 45.7, 756.9, 984.7]
 
 # The microphone switch (../README.md, "Animations"): one sheet, he takes the earmuffs from behind
@@ -276,8 +277,8 @@ fps = 16
 rect = [336.2, 40.2, 680.2, 985.1]
 
 # The Home Assistant page (../README.md, "Animations"): one sheet, the laptop comes out from behind
-# his back and opens (0-34), he holds it, breathing (35-98, in a loop), fingers to the keys while the
-# screen lights his face (99-117), types (118-165, in a loop while a job runs), the reverse of the
+# his back and opens (0-34), he holds it, breathing (35-98, then still for 12 s), fingers to the keys while the
+# screen lights his face (99-117), types (118-165, then still for 8 s, while a job runs), the reverse of the
 # keys (166-184), the laptop closed and back behind him to the idle pose (185-219). Made like the
 # earmuffs (3 fading frames after ha_in, ha_type_in and ha_out).
 [animations.ha_in]
@@ -292,6 +293,7 @@ file = "animations/ha.png"
 size = [370, 607]
 frames = [35, 99]
 fps = 16
+pause = 12
 rect = [247.1, 37.0, 825.6, 986.7]
 
 [animations.ha_type_in]
@@ -306,6 +308,7 @@ file = "animations/ha.png"
 size = [370, 607]
 frames = [118, 166]
 fps = 16
+pause = 8
 rect = [247.1, 37.0, 825.6, 986.7]
 
 [animations.ha_type_out]
@@ -324,7 +327,7 @@ rect = [247.1, 37.0, 825.6, 986.7]
 
 # The moment's poses (../README.md, "Animations"), made like the laptop from DGX clips that start
 # and end on idle.png. The link pages: the plug comes out with its cable (link_in, 0-38, 3 frames
-# fading into the loop), held (link_hold, 39-102, a 4 s loop), put away (link_out, 103-143, 3 frames
+# fading into the loop), held (link_hold, 39-102, a 4 s loop, then still for 30 s: the page is read, he waits), put away (link_out, 103-143, 3 frames
 # fading from the loop before it and 3 into idle after it). A job gone well: a hand on the chest,
 # a thumbs-up (satisfied_in, 0-19), held (satisfied_hold, 20-51, a 2 s loop), the same backwards
 # (satisfied_out, 52-70). A reflex done: a small nod, idle to idle (nod).
@@ -340,6 +343,7 @@ file = "animations/link.png"
 size = [327, 605]
 frames = [39, 103]
 fps = 16
+pause = 30
 rect = [265.8, 38.6, 777.1, 985.1]
 
 [animations.link_out]
