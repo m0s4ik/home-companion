@@ -919,6 +919,7 @@ macro_rules! impl_screen {
                     first_welcome,
                     find_title,
                     find_searching,
+                    find_restart_title,
                     find_found,
                     find_none,
                     find_again,

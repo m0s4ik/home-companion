@@ -507,6 +507,12 @@ struct HomeMoment {
 
 /// The home's pose for the moment, the most lasting first: the microphone off, the link pages,
 /// a job under way, one gone well, a reflex's nod; else idle.
+/// The pages that set Home Assistant up: the first start's (language, where it is) and the QR
+/// link.
+fn config_page(page: &str) -> bool {
+    matches!(page, "welcome" | "find-ha" | "setup")
+}
+
 fn home_state_of(m: HomeMoment) -> State {
     if m.mic_off {
         State::Muted
@@ -647,7 +653,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 139] = [
+pub const DEMO_STATES: [&str; 140] = [
     "home",
     "cards",
     "cards-setup",
@@ -697,6 +703,7 @@ pub const DEMO_STATES: [&str; 139] = [
     "first-language",
     "first-ha-searching",
     "first-ha-found",
+    "first-ha-saving",
     "first-ha-none",
     "house-done",
     "house-done-card",
@@ -1236,6 +1243,10 @@ impl Demo {
             },
             "first-ha-found" => Demo {
                 find: "found",
+                ..page("find-ha")
+            },
+            "first-ha-saving" => Demo {
+                find: "saving",
                 ..page("find-ha")
             },
             "first-ha-none" => Demo {
@@ -3409,8 +3420,10 @@ impl<S: Screen> Ui<S> {
         let page = self.screen.get_page();
         let s = home_state_of(HomeMoment {
             mic_off: self.mic_off.get(),
-            linking: matches!(page.as_str(), "setup" | "find-ha"),
-            working: self.update_going() || self.ha_page.borrow().busy,
+            linking: page.as_str() == "setup",
+            working: self.update_going()
+                || self.ha_page.borrow().busy
+                || matches!(page.as_str(), "welcome" | "find-ha"),
             satisfied: self
                 .satisfied
                 .get()
@@ -3532,7 +3545,11 @@ impl<S: Screen> Ui<S> {
         self.link_state.set(link);
         // Home Assistant is up, only its connection to the satellite is missing: a card says
         // so on the home as it is, not the scene of a Home Assistant that is away.
-        let p = if p == Phase::Offline && matches!(link, ha_ui::Link::Settling | ha_ui::Link::Lost)
+        // The same on the pages that set Home Assistant up (the first start, the QR link): it is
+        // not away, it was never there; the character has the page's own pose (`home_state`).
+        let p = if p == Phase::Offline
+            && (matches!(link, ha_ui::Link::Settling | ha_ui::Link::Lost)
+                || config_page(&self.screen.get_page()))
         {
             Phase::Home
         } else {
@@ -4934,6 +4951,11 @@ impl<S: Screen> Ui<S> {
             ];
             match d.find {
                 "found" => self.screen.set_find("found", &rows, ""),
+                "saving" => self.screen.set_find(
+                    "saving",
+                    &[],
+                    &word(&l, "find_saving", &self.character.name),
+                ),
                 "none" => self.screen.set_find(
                     "none",
                     &[],
@@ -6524,7 +6546,7 @@ impl<S: Screen> Ui<S> {
             &word(&l, "find_saving", &self.character.name),
         );
         self.restart_timer
-            .start(TimerMode::SingleShot, Duration::from_millis(1500), || {
+            .start(TimerMode::SingleShot, Duration::from_millis(3500), || {
                 crate::signals::request_restart();
             });
     }
@@ -6599,6 +6621,13 @@ impl<S: Screen> Ui<S> {
     fn on_page(self: &Rc<Self>, page: &str) {
         // Before anything is drawn: the remote screen's capture learns what may be sent.
         self.sync_remote();
+        // No scene of a Home Assistant that is away on the pages that set it up, and back to it
+        // when they are left without one.
+        if self.phase.get() == Phase::Offline
+            && (self.view.get() == Phase::Offline) == config_page(page)
+        {
+            self.show(Phase::Offline);
+        }
         // The link pages have their pose ("plug it in").
         self.refresh_home_pose();
         if self

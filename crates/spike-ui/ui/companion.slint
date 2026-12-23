@@ -372,6 +372,7 @@ export struct Words {
     first_welcome: string,
     find_title: string,
     find_searching: string,
+    find_restart_title: string,
     find_found: string,
     find_none: string,
     find_again: string,
@@ -5536,33 +5537,48 @@ export component CompanionWindow inherits Window {
     // character on his stage, "Welcome" in each language, one big button per language named in
     // itself; a tap applies it at once (as Settings → Language) and goes on.
     if root.desk && root.desk-page == "welcome": Rectangle {
+        // Title, a grey line under it and the content from 140 px: the same on the three pages of
+        // the first start (this one, Home Assistant, the QR link).
         Text {
             x: Grid.col-x;
-            y: 40px;
-            // The clock and the Wi-Fi are on the right.
+            y: 36px;
             width: Grid.col-width - 168px;
-            text: root.welcome-title;
-            font-size: 40px;
+            text: root.character-name;
+            font-size: 34px;
             color: Theme.text;
-            wrap: word-wrap;
+            overflow: elide;
+        }
+        Text {
+            x: Grid.col-x;
+            y: 84px;
+            width: Grid.col-width;
+            text: root.welcome-title;
+            font-size: 24px;
+            color: Theme.text-2;
+            overflow: elide;
         }
         Flickable {
             x: Grid.col-x;
-            y: 168px;
+            y: 140px;
             width: Grid.col-width;
             height: 776px - self.y;
-            content-height: max(self.height, welcome-col.preferred-height);
-            welcome-col := VerticalLayout {
-                alignment: start;
-                spacing: Grid.card-gap;
-                for l in root.welcome-rows: Rectangle {
-                    height: Grid.card-height;
-                    border-radius: Grid.card-radius;
-                    background: welcome-touch.pressed ? Theme.surface-2 : Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.line;
+            content-height: max(self.height, welcome-group.height);
+            welcome-group := Group {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: root.welcome-rows.length * 88px;
+                for l[i] in root.welcome-rows: Rectangle {
+                    y: i * 88px;
+                    width: parent.width;
+                    height: 88px;
+                    background: welcome-touch.pressed ? Theme.surface-2 : transparent;
+                    if i > 0: Separator {
+                        y: 0;
+                        width: parent.width - 72px;
+                    }
                     Icon {
-                        x: 34px;
+                        x: 24px;
                         y: 30px;
                         width: 28px;
                         height: 28px;
@@ -5570,8 +5586,8 @@ export component CompanionWindow inherits Window {
                         color: Theme.accent;
                     }
                     Text {
-                        x: 88px;
-                        width: parent.width - 88px - 72px;
+                        x: 72px;
+                        width: parent.width - 72px - 64px;
                         height: parent.height;
                         text: l.name;
                         font-size: 28px;
@@ -5580,7 +5596,7 @@ export component CompanionWindow inherits Window {
                         overflow: elide;
                     }
                     Icon {
-                        x: parent.width - 60px;
+                        x: parent.width - 52px;
                         y: 30px;
                         width: 28px;
                         height: 28px;
@@ -5701,7 +5717,7 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        if root.find-line != "": VerticalLayout {
+        if root.find-line != "" && root.find-state != "saving": VerticalLayout {
             x: Grid.col-x;
             y: 140px;
             width: Grid.col-width;
@@ -6012,6 +6028,15 @@ export component CompanionWindow inherits Window {
         }
     }
     // Ask first switched off: what it means, before it is.
+    // Home Assistant picked at the first start: the body starts again with it, and says so first
+    // (a few seconds of dark screen follow).
+    if root.page == "find-ha" && root.find-state == "saving": Dialog {
+        icon: Icons.refresh-48;
+        spinning: !root.still;
+        busy-bar: true;
+        title: root.t.find-restart-title;
+        text: root.find-line;
+    }
     if root.dialog == "remote-confirm-off": Dialog {
         icon: Icons.monitor-cellphone-48;
         icon-color: Theme.danger;
