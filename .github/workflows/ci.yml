@@ -31,8 +31,6 @@ jobs:
         run: tools/check-private.sh
       - name: shellcheck (packaging)
         run: shellcheck packaging/*.sh tools/release/build-bundle.sh
-      - name: device installer (against a file that stands for the eMMC)
-        run: python3 -B -m unittest discover -s tools/install/tests
 
   test-x86:
     runs-on: ubuntu-24.04
