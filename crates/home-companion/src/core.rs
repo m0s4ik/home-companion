@@ -123,7 +123,7 @@ pub enum CoreEvent {
     Server(ServerEvent),
     /// A detection and the audio before it (wake_thread::CHECK_SAMPLES), for the wake check.
     WakeWord(wakeword::Detection, Vec<i16>),
-    /// The wake word almost heard: the window's mean probability at its peak (near_wake).
+    /// The wake word faintly heard: the highest probability of the stretch (near_wake).
     WakeNear(f32),
     /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.
     StopWord(wakeword::Detection),
@@ -611,6 +611,8 @@ const PREVIOUS_RUN_CAP: Duration = Duration::from_secs(3);
 
 /// Home Assistant's error code for speech-to-text that found no words in the audio.
 const NO_TEXT_RECOGNIZED: &str = "stt-no-text-recognized";
+/// Home Assistant's speech-to-text gave no result: a real failure, or (OpenAI's) an empty text.
+const STT_STREAM_FAILED: &str = "stt-stream-failed";
 /// Home Assistant's code for a pipeline whose speech-to-text entity is not there (yet).
 const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
 /// How long after an `stt-provider-missing` the run is tried again (an integration reload).
@@ -1795,7 +1797,16 @@ impl Core {
             .map_or("", |w| w.phrase.as_str());
         let waited_ms = c.asked.elapsed().as_secs_f64() * 1000.0;
         let (text, known) = heard.unwrap_or(("", false));
-        let keep = heard.is_none() || !known || reflex::wake_check::heard_name(phrase, text);
+        // Under the device's own music the check hears nothing at all where the detector did:
+        // no words is then "could not check", not "somebody said something else".
+        let covered = known && text.is_empty() && self.music_sounds();
+        let why = if covered {
+            "nothing heard under music"
+        } else {
+            why
+        };
+        let keep =
+            heard.is_none() || !known || covered || reflex::wake_check::heard_name(phrase, text);
         log::info!(
             event = "wake_check", kept = keep, heard = text, known = known, why = why,
             probability = c.det.probability as f64, helper_ms = ms, waited_ms = waited_ms;
@@ -2306,6 +2317,7 @@ impl Core {
                 c.sent.extend_from_slice(&g.buf);
             }
             c.frames_sent += frames;
+            c.no_words = why == "no words yet";
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).
             c.first_frame = None;
@@ -3356,6 +3368,24 @@ impl Core {
                 // found no words in it. Nobody asked for the window, so it ends as one nobody
                 // spoke in, not as a failed request.
                 log::info!(event = "follow_up_window_closed", heard = true; "conversation mode: no words in what was heard, back to the wake word");
+                self.mic_idle();
+                self.d.mic.request_reset();
+                self.stop_recorder();
+                self.close("no speech");
+                self.listen_deadline = None;
+                self.think_deadline = None;
+                self.wave.clear();
+                self.go_idle();
+            }
+            Some(c)
+                if c.no_words
+                    && (code == NO_TEXT_RECOGNIZED || code == STT_STREAM_FAILED)
+                    && self.phase.in_conversation() =>
+            {
+                // The wake word and then nothing: the body heard no words either. Some
+                // speech-to-text engines answer an empty text with a failure (OpenAI's:
+                // `stt-stream-failed`). Nobody asked anything, so nothing failed.
+                log::info!(event = "no_speech", code = code.as_str(); "no words after the wake word: back to it, no error shown");
                 self.mic_idle();
                 self.d.mic.request_reset();
                 self.stop_recorder();

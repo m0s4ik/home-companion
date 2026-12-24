@@ -237,7 +237,10 @@ impl Detector {
                     let hit = self.rules.push(prob, at_samples);
                     if let Some(mean) = self.rules.window.take_near() {
                         log::info!("wake word {}: near miss, window mean {mean:.3}", self.name);
-                        self.near = Some(mean);
+                    }
+                    if let Some(peak) = self.rules.window.take_faint() {
+                        log::info!("wake word {}: faintly heard, peak {peak:.3}", self.name);
+                        self.near = Some(peak);
                     }
                     if hit {
                         self.stats.detections += 1;
@@ -285,8 +288,8 @@ impl Detector {
         self.near = None;
     }
 
-    /// The last near miss since the previous call, once: the window's mean probability (0..1) at
-    /// its peak, from 70% of the cutoff up, when it fell back without a detection.
+    /// The word faintly heard since the previous call, once: the highest single probability
+    /// (0..1, from 0.5 up) of a stretch that ended without a detection.
     pub fn take_near(&mut self) -> Option<f32> {
         self.near.take()
     }
