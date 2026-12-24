@@ -4036,13 +4036,13 @@ impl Core {
             return;
         }
         let now = now_unix();
-        let next = self.d.timers.next_due();
+        let next = crate::suspend::next_ring(&self.d.timers, &self.d.alarms, now);
         let alarm = crate::suspend::alarm_in(now, next);
         let dry = crate::suspend::dry_run();
         log::info!(
             event = "suspend", rtc_alarm_s = alarm.map_or(-1, |a| a as i64), dry_run = dry;
             "suspend: going to sleep{}{}",
-            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer")),
+            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer or alarm")),
             if dry { " (dry run)" } else { "" }
         );
         self.ui(UiCommand::Suspending);

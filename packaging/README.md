@@ -105,8 +105,8 @@ home-companion runs as the `home-companion` user, not root: `audio` for ALSA, `v
 the udev rule) the backlight, `render` for the camera's debayering on the GPU, `input` for touch and keys, `tty` plus `CAP_SYS_TTY_CONFIG` to switch the console to graphics
 mode while it draws. The accelerometer (`/sys/bus/iio/devices/*/in_accel_*_raw`) is readable by everybody.
 Settings → Suspend puts the whole device to sleep (s2idle; Vol+ or Vol− wakes it, touch does not): the body writes
-`mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending,
-so the RTC wakes the device 10 s before it rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
+`mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending
+or an alarm is on, so the RTC wakes the device 10 s before the first of them rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
 the governors) gives group `home-companion` write access to both files at every start (sysfs modes do not survive a reboot).
 `Environment=HOME_COMPANION_SUSPEND_DRY_RUN=1` (e.g. in a drop-in) checks both files and logs what would be written instead.
 

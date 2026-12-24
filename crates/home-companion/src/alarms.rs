@@ -90,6 +90,26 @@ impl Now {
     }
 }
 
+/// `hour`:`minute` on the local clock, `days` after the day of `t` (seconds since the epoch).
+fn local_time(t: i64, days: i32, hour: u8, minute: u8) -> Option<i64> {
+    // SAFETY: localtime_r and mktime only read and write the struct we pass.
+    let at = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let tt = t as libc::time_t;
+        if libc::localtime_r(&tt, &mut tm).is_null() {
+            return None;
+        }
+        tm.tm_mday += days;
+        tm.tm_hour = hour as libc::c_int;
+        tm.tm_min = minute as libc::c_int;
+        tm.tm_sec = 0;
+        // Summer time or not: as it is on that day.
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm)
+    };
+    (at != -1).then_some(at as i64)
+}
+
 #[derive(Debug, Default)]
 pub struct Alarms {
     list: Vec<Alarm>,
@@ -195,6 +215,25 @@ impl Alarms {
             .filter_map(|a| Some((a, a.minutes_until(now.weekday, now.minute_of_day())?)))
             .filter(|(_, m)| *m <= within)
             .min_by_key(|(_, m)| *m)
+    }
+
+    /// When the next alarm rings (seconds since the epoch), after the minute of `now`: its time
+    /// on the local clock of that day, whatever the clocks do in between.
+    pub fn next_ring(&self, now: i64) -> Option<i64> {
+        self.list
+            .iter()
+            .filter(|a| a.on)
+            .filter_map(|a| {
+                (0..=8).find_map(|days| {
+                    let at = local_time(now, days, a.hour, a.minute)?;
+                    let n = Now::at(at);
+                    // The hour the clocks skip is no time of that day: `due` does not see it.
+                    let shown = (n.hour, n.minute) == (a.hour as u32, a.minute as u32);
+                    let today = a.days == 0 || a.days & (1 << n.weekday) != 0;
+                    (at > now && shown && today).then_some(at)
+                })
+            })
+            .min()
     }
 
     fn save(&self) {
