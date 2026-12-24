@@ -219,8 +219,11 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .copy-btn { min-height: 40px; padding: 0 18px; border: 1px solid #6b6151; background: transparent; color: #efe7d6; border-radius: 3px; font: 600 14px/1 var(--sans); cursor: pointer; letter-spacing: .02em; }
 .copy-btn:hover { background: var(--ink); color: var(--paper); }
 .cmd pre { margin: 0; padding: 20px; overflow-x: auto; font: 400 14px/1.75 var(--mono); }
+.cmd pre.wrap-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cmd pre .p { color: #d4ab63; user-select: none; }
 .after { margin-top: 16px; color: var(--ink-3); font-size: 16px; }
+.by-hand { margin-top: 48px; font: 400 23px/1.2 var(--serif); }
+.by-hand ~ .cmd { margin-top: 20px; }
 
 /* ── closing ─────────────────────────────── */
 .close { margin-top: clamp(64px, 9vw, 120px); border-top: 1px solid var(--rule); padding-block: clamp(48px, 6vw, 80px); }
@@ -506,18 +509,26 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="head">
       <div>
         <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
+        <p>One command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable and about 12&nbsp;GB of free disk.</p>
       </div>
     </div>
     <ol class="steps">
-      <li><h3>Put Debian on the display</h3><p>A Lenovo ThinkSmart View running <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device. The Wi-Fi and your ssh key are set in its image.</p></li>
-      <li><h3>Run the installer</h3><p>On the device, the three lines below. It asks nothing: it checks the system, installs the programs and the speech models, and starts.</p></li>
-      <li><h3>Scan the QR code</h3><p>The screen asks the language, finds Home Assistant and shows a code. Open it with a phone logged in there.</p></li>
+      <li><h3>Run one command</h3><p>On the computer, the line below. It says how to connect the display, asks, copies everything on it to the computer, and then writes <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device.</p></li>
+      <li><h3>Give it the Wi-Fi</h3><p>The display restarts and shows a QR code. From a phone you choose the network and a login; Alfred is already ticked, and is downloaded and installed.</p></li>
+      <li><h3>Link Home Assistant</h3><p>The screen asks the language, finds Home Assistant and shows a second code. Open it with a phone logged in there.</p></li>
     </ol>
     <div class="cmd">
-      <div class="cmd-bar"><span>On the device, over ssh · v0.5.0</span><button class="copy-btn" id="copy" type="button">Copy</button></div>
-      <pre id="cmd">curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.5.0/home-companion-0.5.0-arm64.tar.gz
-tar xzf home-companion-0.5.0-arm64.tar.gz
-cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
+      <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- --app home-companion</pre>
+    </div>
+    <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. To look before you install, add <code>--dry-run</code> (nothing is written) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
+    <h3 class="by-hand">Already on Debian? By hand</h3>
+    <p class="after">On a display that already runs thinksmart-view-debian, three lines. The installer asks nothing: it checks the system, installs the programs and the speech models, and starts.</p>
+    <div class="cmd">
+      <div class="cmd-bar"><span>On the device, over ssh · v0.6.0</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre>curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.6.0/home-companion-0.6.0-arm64.tar.gz
+tar xzf home-companion-0.6.0-arm64.tar.gz
+cd home-companion-0.6.0-arm64 &amp;&amp; ./install.sh</pre>
     </div>
     <p class="after">Later versions install from the screen: Settings → Info says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
   </section>
@@ -563,11 +574,13 @@ cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
       pre.src = next;
     });
   });
-  var copy = document.getElementById('copy'), cmd = document.getElementById('cmd');
-  copy.addEventListener('click', function () {
-    var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1600); };
-    var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected: press Ctrl+C'; };
-    try { navigator.clipboard.writeText(cmd.textContent).then(done, select); } catch (e) { select(); }
+  Array.prototype.slice.call(document.querySelectorAll('.copy-btn')).forEach(function (copy) {
+    var cmd = copy.parentNode.parentNode.querySelector('pre');
+    copy.addEventListener('click', function () {
+      var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1600); };
+      var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected: press Ctrl+C'; };
+      try { navigator.clipboard.writeText(cmd.textContent).then(done, select); } catch (e) { select(); }
+    });
   });
 })();
 </script>

@@ -90,20 +90,43 @@ intents" off. Only the answer to a follow-up question goes straight to the agent
 
 ## Install
 
+### In one command, from a computer
+
+On Linux or macOS, with a **Lenovo ThinkSmart View** (CD-18781Y), its power supply, a USB-A to USB-C cable and about
+12 GB of free disk:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- --app home-companion
+```
+
+It puts [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) on the device over USB (Qualcomm's
+EDL mode), with home-companion chosen in its setup. It says which buttons to press and asks before writing. ⚠️ It
+**replaces everything on the device**: it first copies all of it to the computer (8 GB), the only way back to Lenovo's
+software, so keep that copy. Add `--dry-run` to see every step with nothing written, `--demo` to try it without a
+device. The details are in the system's
+[flashing guide](https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command).
+
+The device then restarts and shows a QR code: from a phone you give it the Wi-Fi and a login, and it downloads and
+installs home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
+
+### By hand, on a device that already runs Debian
+
 You need a **Lenovo ThinkSmart View with [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian)
 v0.5** (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), `AIRPLAY=1` (AirPlay) and `CAMERA=1` (the camera) if you want them. The
 system image is where the Wi-Fi and your ssh key are set. Then, on the device:
 
 ```sh
-curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.5.0/home-companion-0.5.0-arm64.tar.gz
-tar xzf home-companion-0.5.0-arm64.tar.gz
-cd home-companion-0.5.0-arm64 && ./install.sh
+curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.6.0/home-companion-0.6.0-arm64.tar.gz
+tar xzf home-companion-0.6.0-arm64.tar.gz
+cd home-companion-0.6.0-arm64 && ./install.sh
 ```
 
 The installer asks nothing: it checks the system (it never lets apt replace the image's Mesa), installs the
-programs and the services, downloads the speech models of every language and starts. Then follow the screen:
-language → Home Assistant (found on the network) → QR code. Options (`--language`, `--ha-url`, `--no-airplay`,
-`--uninstall`, `--dry-run`…) and the manual steps are in [packaging/README.md](packaging/README.md).
+programs and the services, downloads the speech models of every language and starts. Then follow the screen, as above.
+Options (`--language`, `--ha-url`, `--no-airplay`, `--uninstall`, `--dry-run`…) and the manual steps are in
+[packaging/README.md](packaging/README.md).
+
+### Updating, and the Wi-Fi
 
 **Updating**, from 0.3.0 on: Settings → Info says when a newer release is out, and **Install** installs it (the
 device restarts by itself, its settings stay; if the new version does not start, the one before comes back). It
