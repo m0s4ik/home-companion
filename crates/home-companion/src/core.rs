@@ -3682,7 +3682,8 @@ impl Core {
                     self.speaking_text = text;
                     self.ring_wait = Some((id, Instant::now() + RING_VOICE_WAIT));
                 }
-                _ => self.start_bell(),
+                // Not at once: the bell plays only in the ringing phase, set below.
+                _ => self.bell_at = Some(Instant::now()),
             }
         }
         self.show_ringing();
