@@ -97,6 +97,24 @@ pub fn quiet(minute: u32, start: u32, end: u32) -> bool {
     }
 }
 
+/// The same local time `days` later: the hour of the clock stays, whatever the clocks did in
+/// between. None when that day has no such time (the hour skipped in spring).
+pub fn days_later(ts: i64, days: i32) -> Option<i64> {
+    let t = ts as libc::time_t;
+    // SAFETY: localtime_r and mktime only read and write the struct we pass.
+    let at = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            return Some(ts + days as i64 * 86400);
+        }
+        tm.tm_mday += days;
+        // Summer time or not: as it is on that day.
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm)
+    };
+    (at != -1 && local(at as i64).minute == local(ts).minute).then_some(at as i64)
+}
+
 /// The next moment the local clock shows `minute` (after `ts`), to the minute.
 pub fn next_at(ts: i64, minute: u32) -> i64 {
     let l = local(ts);

@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS jobs (
 pub struct Job {
     pub id: i64,
     pub due_at: i64,
-    /// "" (once), "daily" or "weekly": the same local time again.
+    /// "" (once), "daily" or "weekly": the same local time again (a day without it, the hour
+    /// the clocks skip in spring, is left out).
     pub repeat: String,
     pub text: String,
     /// "card", "card_then_voice" or "voice".
@@ -187,16 +188,13 @@ pub fn pass(
     for mut j in due {
         let lateness = at - j.due_at;
         if !j.repeat.is_empty() {
-            let step = if j.repeat == "weekly" {
-                7 * 86400
-            } else {
-                86400
-            };
-            let mut next = j.due_at + step;
-            while next <= at {
-                next += step;
+            let step = if j.repeat == "weekly" { 7 } else { 1 };
+            let next = (1..)
+                .filter_map(|n| crate::clock::days_later(j.due_at, n * step))
+                .find(|t| *t > at);
+            if let Some(next) = next {
+                add(db, next, &j.repeat, &j.text, &j.how, &j.source, at)?;
             }
-            add(db, next, &j.repeat, &j.text, &j.how, &j.source, at)?;
         }
         if lateness > LATE_MAX {
             db.execute(
