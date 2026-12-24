@@ -431,7 +431,8 @@ browser panel. Named "Board" ("Plancia" in Italian).
 - **States**: off (`surface`, the icon `text-2`); **on** (`accent-deep`, a border of `accent` at 35 %, the icon and
   the state in gold; a level shows it with its bar); **waiting** after a tap until Home Assistant's new state (at
   most 4 s: the icon dims to 55 % once, in 180 ms, and stays so); **unavailable** (the icon `#4a4740`, the name
-  `text-3`, no touch); **failed** (a `danger` border and "Didn't work" for 3 s, with the error sound); **stale**
+  `text-3`, no touch; an "unknown" state is so only for a sensor: a scene or a button never used yet, a cover or a
+  switch that tells no state are off, without a state in words, and work); **failed** (a `danger` border and "Didn't work" for 3 s, with the error sound); **stale**
   while the hub has lost Home Assistant (`HubMsg::Link`): the last state known, the whole tile at 45 %, a button's
   or a level's state "Not answering", no touch. Nothing moves
   at rest; a tile is redrawn only when its data changes, and only while it is seen (the page on screen, or the

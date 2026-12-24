@@ -622,8 +622,10 @@ fn domain_action(domain: &str) -> Option<&'static str> {
     })
 }
 
+/// Nothing to do with this entity: not there, or not known yet. "unknown" is not that: it is a
+/// scene or a button nobody used yet, or a cover or a switch that never tells its state.
 fn unavailable(st: Option<&State>) -> bool {
-    st.is_none_or(|s| crate::ha::weather::is_unavailable(&s.state))
+    st.is_none_or(|s| matches!(s.state.as_str(), "unavailable" | ""))
 }
 
 fn never(tile: &Tile, st: Option<&State>) -> bool {
@@ -967,12 +969,13 @@ impl BoardWords {
     }
 }
 
-/// A state in words: by the domain (and a binary sensor's class); an unknown state as it is.
+/// A state in words: by the domain (and a binary sensor's class); one it has no words for as it
+/// is, "" for "unknown".
 pub fn state_words(domain: &str, class: &str, state: &str, w: &BoardWords) -> String {
     let pick = |s: &String| s.clone();
     match (domain, state) {
-        (_, s) if crate::ha::weather::is_unavailable(s) => pick(&w.unavailable),
-        ("scene" | "button" | "input_button", _) => String::new(),
+        (_, "unavailable" | "") => pick(&w.unavailable),
+        ("scene" | "button" | "input_button", _) | (_, "unknown") => String::new(),
         ("script", "on") => pick(&w.running),
         ("binary_sensor", s) => {
             let on = s == "on";
@@ -1288,7 +1291,9 @@ pub fn view(
             let st = states.by_id.get(&t.entity_id);
             let domain = t.domain();
             let class = st.map_or("", |s| s.device_class.as_str());
-            let gone = unavailable(st);
+            // A sensor's tile is its reading: without one there is nothing to show.
+            let gone = unavailable(st)
+                || (t.kind == TileKind::Sensor && st.is_some_and(|s| s.state == "unknown"));
             let name = if !t.name.is_empty() {
                 t.name.clone()
             } else if let Some(n) = st.map(|s| s.name.clone()).filter(|n| !n.is_empty()) {
@@ -1301,10 +1306,10 @@ pub fn view(
             } else {
                 t.icon.clone()
             };
-            let mut status = st.map_or_else(
-                || w.unavailable.clone(),
-                |s| state_words(domain, class, &s.state, w),
-            );
+            let mut status = match st {
+                Some(s) if !gone => state_words(domain, class, &s.state, w),
+                _ => w.unavailable.clone(),
+            };
             if domain == "scene" && !gone {
                 status = w.scene.clone();
             }

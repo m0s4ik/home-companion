@@ -996,3 +996,72 @@ fn with_home_assistant_away_the_tiles_are_dimmed_and_not_tappable() {
     assert_eq!(v[2].state, TileState::Unavailable);
     assert_eq!(draw::state_key(TileState::Stale), "stale");
 }
+
+/// "unknown" is what Home Assistant says of a scene or a button nobody used yet, and of a cover
+/// or a switch that never tells its state: they work, and only their state is not known.
+#[test]
+fn an_unknown_state_is_not_unavailable() {
+    use TileKind::*;
+    let unknown = st("unknown");
+    for (id, want) in [
+        ("scene.a", "scene.turn_on"),
+        ("button.a", "button.press"),
+        ("input_button.a", "input_button.press"),
+        ("script.a", "script.turn_on"),
+        ("switch.a", "homeassistant.toggle"),
+        ("cover.a", "cover.toggle"),
+    ] {
+        let t = tile(Button, id, 0, 0, 1, 1);
+        let c = action_for(&t, Some(&unknown)).map(|c| format!("{}.{}", c.domain, c.service));
+        assert_eq!(c.as_deref(), Some(want), "{id}");
+        for gone in [Some(&st("unavailable")), Some(&st("")), None] {
+            assert_eq!(action_for(&t, gone), None, "{id}: {gone:?}");
+        }
+    }
+    assert!(set_level(&tile(Level, "cover.a", 0, 0, 2, 1), Some(&unknown), 40).is_some());
+
+    let canvas = page(vec![
+        tile(Button, "scene.a", 0, 0, 1, 1),
+        tile(Button, "input_button.a", 1, 0, 1, 1),
+        tile(Button, "cover.a", 2, 0, 1, 1),
+        tile(Level, "cover.a", 0, 1, 2, 1),
+        tile(Sensor, "sensor.a", 3, 0, 1, 1),
+        tile(Sensor, "input_number.a", 4, 0, 1, 1),
+        tile(Button, "button.gone", 3, 1, 1, 1),
+    ]);
+    let s = states(&[
+        ("input_number.a", st("unknown")),
+        ("scene.a", st("unknown")),
+        ("input_button.a", st("unknown")),
+        ("cover.a", st("unknown")),
+        ("sensor.a", st("unknown")),
+        ("button.gone", st("unavailable")),
+    ]);
+    let v = view(
+        &canvas,
+        &s,
+        &HashMap::new(),
+        &Pending::default(),
+        &words(),
+        Instant::now(),
+    );
+    let seen: Vec<_> = v
+        .iter()
+        .map(|t| (t.state, t.tappable, t.status.as_str()))
+        .collect();
+    use TileState::{Off, Unavailable};
+    assert_eq!(
+        seen,
+        [
+            (Off, true, "Scene"),
+            (Off, true, ""),
+            (Off, true, ""),
+            (Off, true, ""),
+            // A sensor without a reading has nothing to show.
+            (Unavailable, false, "Unavailable"),
+            (Unavailable, false, "Unavailable"),
+            (Unavailable, false, "Unavailable"),
+        ]
+    );
+    assert_eq!((v[3].level, v[3].value.as_str()), (None, ""));
+}
