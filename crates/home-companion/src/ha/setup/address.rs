@@ -182,6 +182,25 @@ fn unreachable(error: &str) -> bool {
         .any(|k| error.contains(k))
 }
 
+/// Home Assistant is connected to the satellite through an entry with another name (the body had
+/// no room in its name yet): the one whose form has this address.
+fn wyoming_here(api: &mut dyn Api, seen: &Seen, body: &Body) -> Option<String> {
+    if body.presence.is_away() {
+        return None;
+    }
+    let here = satellite_address(body);
+    seen.entries
+        .iter()
+        .filter(|e| s(e, "domain") == "wyoming")
+        .find(|e| {
+            open_reconfigure(api, e).is_some_and(|(f, at)| {
+                close_flow(api, &f);
+                at.as_deref() == Some(here.as_str())
+            })
+        })
+        .map(|e| s(e, "entry_id").to_string())
+}
+
 /// The satellite's integration at the body's address; `st` and its notes say what was done.
 pub(super) fn wyoming(
     api: &mut dyn Api,
@@ -192,7 +211,7 @@ pub(super) fn wyoming(
     let here = satellite_address(body);
     let data = json!({"host": body.host, "port": body.wyoming_port});
     let mut had_one = false;
-    if let Some(id) = find_wyoming(seen, st, body) {
+    if let Some(id) = find_wyoming(seen, st, body).or_else(|| wyoming_here(api, seen, body)) {
         if st.wyoming_entry != id {
             st.wyoming_entry = id.clone();
             st.wyoming_ours = false;

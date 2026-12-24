@@ -836,6 +836,16 @@ pub fn choose(
     Ok(())
 }
 
+/// The first setup waits for the room: neither chosen nor left out by the user, and Home
+/// Assistant has some. Whatever started the setup: with the plain name it would find another
+/// device's things.
+fn room_wanted(api: &mut dyn Api, st: &State, settings: &crate::settings::Settings) -> bool {
+    !st.configured
+        && settings.room().is_none_or(|r| r.called.is_empty())
+        && !settings.room_left_out()
+        && !rooms(api).is_empty()
+}
+
 /// Another device is called `name` in Home Assistant already: its satellite, tools, agent,
 /// pipeline or memory. (Home Assistant connected to this one through an entry of that name, and
 /// none with the name it has now: its own, from before an installation from scratch.)
@@ -2518,6 +2528,10 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
             note(what, r.map(|_| ()));
         }
     }
+    // Never set up: nothing was published, that state is another device's.
+    if !st.configured && st.mcp_entry.is_empty() {
+        return errors;
+    }
     // What the agent knew (ha/memory.rs): gone with the link; already gone is fine.
     let path = format!("/api/states/{}", super::memory::entity_id(name));
     match api.rest("DELETE", &path, None) {
@@ -2669,6 +2683,8 @@ pub enum SetupEvent {
     Failed(String),
     /// After a check by itself: something needs the user (a home card).
     Attention(bool),
+    /// Nothing was done: the room comes before the first setup.
+    AskRoom,
     /// The device has a new name (its room is in it): the body starts again with it.
     Renamed,
     /// Done: what the body made is gone, the link too.
@@ -2858,6 +2874,12 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                         cfg.settings.save_assistant(&body.choice);
                         let _ = st.save(&cfg.state_file);
                         log::info!(event = "ha_setup"; "chosen on the screen: {kind} {id}");
+                    }
+                    if room_wanted(&mut api, &st, &cfg.settings) {
+                        let c = choices(&mut api, &st, &body)?;
+                        send_choices(&cfg, &ev, c);
+                        let _ = ev.send(SetupEvent::AskRoom);
+                        return Ok(());
                     }
                     let scope = match &cmd {
                         SetupCmd::RepairRow(id) => Scope::Row(id.clone()),
@@ -3883,6 +3905,49 @@ mod tests {
             .unwrap()
         );
         assert_eq!(settings.room().unwrap().called, "Study 2");
+    }
+
+    /// The first setup does not start before the room is chosen or left out.
+    #[test]
+    fn the_first_setup_waits_for_the_room() {
+        let mut ha = FakeHa::new();
+        let file = tmp("room-wanted");
+        let settings = crate::settings::Settings::in_dir(file.parent().unwrap());
+        let _ = std::fs::remove_file(&settings.path);
+        let mut st = State::default();
+        assert!(!room_wanted(&mut ha, &st, &settings), "no areas");
+        ha.areas = vec![json!({"area_id": "kitchen", "name": "Kitchen"})];
+        assert!(room_wanted(&mut ha, &st, &settings));
+        settings.save_room_left_out(true);
+        assert!(!room_wanted(&mut ha, &st, &settings));
+        settings.save_room_left_out(false);
+        PRESENCE.with(|p| p.set(false));
+        assert!(choose_room(&mut ha, &mut st, &mut body(), &settings, "kitchen").unwrap());
+        assert!(!room_wanted(&mut ha, &st, &settings));
+        let _ = std::fs::remove_file(&settings.path);
+        st.configured = true;
+        assert!(!room_wanted(&mut ha, &st, &settings));
+    }
+
+    /// Accepted in Home Assistant with the plain name, then given a room: the same entry, not a
+    /// second one for the same satellite.
+    #[test]
+    fn an_entry_from_before_the_room_is_found_by_its_address() {
+        let mut ha = FakeHa::new();
+        ha.reconfigure = true;
+        let b = Body {
+            name: "Alfred Kitchen".into(),
+            ..body()
+        };
+        let other = ha.left_behind("wyoming", "192.0.2.77:10700");
+        let mine = ha.left_behind("wyoming", &address::satellite_address(&b));
+        PRESENCE.with(|p| p.set(true));
+        let mut st = State::default();
+        let seen = read(&mut ha).unwrap();
+        address::wyoming(&mut ha, &seen, &mut st, &b).unwrap();
+        assert_eq!(st.wyoming_entry, mine);
+        assert!(!st.wyoming_ours);
+        assert_eq!(ha.of_domain("wyoming"), [other, mine]);
     }
 
     /// A device set up in its room.

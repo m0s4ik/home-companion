@@ -9535,6 +9535,21 @@ mod tests {
         assert_eq!(w.get_page(), "ha-pick");
         assert_eq!(asked(), []);
 
+        // Left without a choice, "Set up" again: the plain name is wanted.
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_check();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        assert!(ui.settings.as_ref().unwrap().room_left_out());
+        ui.settings.as_ref().unwrap().save_room_left_out(false);
+        // Started some other way: the setup sends back to the room, without a word.
+        events.send(SetupEvent::Busy(true)).unwrap();
+        events.send(SetupEvent::AskRoom).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha-pick");
+        assert!(!w.get_ha_busy());
+
         w.invoke_ha_picked("kitchen".into());
         assert_eq!(asked(), [SetupCmd::Choose("room".into(), "kitchen".into())]);
         w.set_page("ha".into());

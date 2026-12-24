@@ -816,6 +816,7 @@ fn go<S: Screen>(
             std::sync::Arc::new(cfg.ha_auth()),
             cfg.home_assistant.url.clone(),
             cfg.satellite.name.clone(),
+            cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
         );
     }
 

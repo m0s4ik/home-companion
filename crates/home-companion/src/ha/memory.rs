@@ -68,7 +68,15 @@ pub fn should_post(rev: i64, last_rev: Option<i64>, since_last_ok: Option<Durati
 }
 
 /// The publishing thread (`memory-publish`).
-pub fn spawn(brain_socket: PathBuf, auth: Arc<Auth>, url: String, name: String) {
+/// Nothing while the device is linked and not set up (`setup_state`): its name may still change,
+/// and with the plain one the state may be another device's.
+pub fn spawn(
+    brain_socket: PathBuf,
+    auth: Arc<Auth>,
+    url: String,
+    name: String,
+    setup_state: PathBuf,
+) {
     let entity = entity_id(&name);
     let _ = std::thread::Builder::new()
         .name("memory-publish".into())
@@ -81,6 +89,9 @@ pub fn spawn(brain_socket: PathBuf, auth: Arc<Auth>, url: String, name: String) 
             loop {
                 std::thread::sleep(ASK_EVERY);
                 if refused_at.is_some_and(|t| t.elapsed() < REFUSED_WAIT) {
+                    continue;
+                }
+                if auth.is_linked() && !super::setup::State::load(&setup_state).configured {
                     continue;
                 }
                 let Some(ctx) = crate::brain_link::request(

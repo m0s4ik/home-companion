@@ -158,6 +158,17 @@ impl Settings {
         self.save("room", t.into())
     }
 
+    /// "Set up" pressed with the room's question left without a choice: the plain name is wanted.
+    pub fn save_room_left_out(&self, on: bool) {
+        if self.room_left_out() != on {
+            self.save_logged("room_left_out", on.into());
+        }
+    }
+
+    pub fn room_left_out(&self) -> bool {
+        self.flag("room_left_out").unwrap_or(false)
+    }
+
     /// Back on Home Assistant's page after the next start (its first setup goes on there).
     pub fn save_ha_resume(&self, on: bool) {
         self.save_logged("ha_resume", on.into());

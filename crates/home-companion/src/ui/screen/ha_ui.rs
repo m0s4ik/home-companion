@@ -236,6 +236,9 @@ impl<S: Screen> Ui<S> {
             if let Some(ui) = ui.upgrade()
                 && !ui.ask_room()
             {
+                if let Some(s) = ui.settings.as_ref().filter(|_| !ui.ha_configured()) {
+                    s.save_room_left_out(ui.ha_page.borrow().room_asked);
+                }
                 ui.ha_send(SetupCmd::Repair, true);
             }
         });
@@ -272,8 +275,12 @@ impl<S: Screen> Ui<S> {
                         p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
                             .replace("{what}", &name);
                     }
-                    // The room is no run of the setup: no pop-up, no "all set".
+                    // The room is no run of the setup: no pop-up, no "all set". Not kept (Home
+                    // Assistant away just then): asked again.
                     let run = kind != "room";
+                    if !run {
+                        ui.ha_page.borrow_mut().room_asked = false;
+                    }
                     ui.ha_send(SetupCmd::Choose(kind, id), run);
                 }
             }
@@ -624,6 +631,12 @@ impl<S: Screen> Ui<S> {
                     p.choices = c;
                     ask_room |= p.after_link;
                 }
+                SetupEvent::AskRoom => {
+                    p.asked = false;
+                    p.room_asked = false;
+                    p.status.clear();
+                    ask_room = true;
+                }
                 SetupEvent::Renamed => {
                     // The pop-up stays until the body starts again.
                     p.busy = true;
@@ -645,6 +658,9 @@ impl<S: Screen> Ui<S> {
                 // Taken above.
                 SetupEvent::Usage(_) => {}
                 SetupEvent::Unlinked => {
+                    if let Some(s) = &self.settings {
+                        s.save_room_left_out(false);
+                    }
                     *p = HaPage::default();
                     drop(p);
                     *self.usage_precise.borrow_mut() = None;
