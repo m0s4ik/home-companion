@@ -180,10 +180,12 @@ export struct WelcomeRow {
     name: string,
 }
 
-// A Home Assistant found on the network (first start): the name it announces, its address.
+// A Home Assistant found on the network (first start): the name it announces, its address;
+// usable = false: an https one, shown but not to be picked (find-line says why).
 export struct FindRow {
     name: string,
     url: string,
+    usable: bool,
 }
 
 // Settings → Poses: one pose of the catalogue (src/poses.rs); `on` = installed, `busy` = being
@@ -5727,7 +5729,8 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x;
             y: 140px;
             width: Grid.col-width;
-            height: 600px - self.y;
+            // Room for the line under the rows, when there is one.
+            height: root.find-line != "" ? min(found-group.height, 312px) : 600px - self.y;
             content-height: max(self.height, found-group.height);
             found-group := Group {
                 x: 0;
@@ -5749,7 +5752,7 @@ export component CompanionWindow inherits Window {
                         width: 28px;
                         height: 28px;
                         source: Icons.view-dashboard-28;
-                        color: Theme.accent;
+                        color: f.usable ? Theme.accent : Theme.text-3;
                     }
                     Text {
                         x: 72px;
@@ -5757,7 +5760,7 @@ export component CompanionWindow inherits Window {
                         width: parent.width - 72px - 64px;
                         text: f.name;
                         font-size: 28px;
-                        color: Theme.text;
+                        color: f.usable ? Theme.text : Theme.text-2;
                         overflow: elide;
                     }
                     Text {
@@ -5769,7 +5772,7 @@ export component CompanionWindow inherits Window {
                         color: Theme.text-2;
                         overflow: elide;
                     }
-                    Icon {
+                    if f.usable: Icon {
                         x: parent.width - 52px;
                         y: 38px;
                         width: 28px;
@@ -5778,6 +5781,7 @@ export component CompanionWindow inherits Window {
                         color: Theme.text-3;
                     }
                     found-touch := TouchArea {
+                        enabled: f.usable;
                         clicked => {
                             Feedback.tap();
                             root.find-pick(f.url);
@@ -5788,9 +5792,9 @@ export component CompanionWindow inherits Window {
         }
         if root.find-line != "" && root.find-state != "saving": VerticalLayout {
             x: Grid.col-x;
-            y: 140px;
+            y: 140px + (root.find-state == "found" ? min(root.find-rows.length * 104px, 312px) + 24px : 0px);
             width: Grid.col-width;
-            height: Grid.band-y - 160px;
+            height: Grid.band-y - 20px - self.y;
             alignment: start;
             SetupRow {
                 icon: root.find-state == "saving" ? Icons.check-28 : Icons.information-28;

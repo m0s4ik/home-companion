@@ -1424,6 +1424,10 @@ impl Demo {
                 find: "found",
                 ..page("find-ha")
             },
+            "first-ha-https" => Demo {
+                find: "https",
+                ..page("find-ha")
+            },
             "first-ha-saving" => Demo {
                 find: "saving",
                 ..page("find-ha")
@@ -5196,6 +5200,12 @@ impl<S: Screen> Ui<S> {
             ];
             match d.find {
                 "found" => self.screen.set_find("found", &rows, ""),
+                "https" => {
+                    let mut rows = rows;
+                    rows[1].1 = "https://192.0.2.20:8123".to_string();
+                    let why = word(&l, "setup_https", &self.character.name);
+                    self.screen.set_find("found", &rows, &why);
+                }
                 "saving" => self.screen.set_find(
                     "saving",
                     &[],
@@ -9494,7 +9504,12 @@ pub fn find_view(
         Outcome::Found(f) if !f.is_empty() => (
             "found",
             f.iter().map(|f| (f.name.clone(), f.url.clone())).collect(),
-            String::new(),
+            // Shown, but not to be picked (`set_find`): why.
+            if f.iter().any(|f| f.url.starts_with("https://")) {
+                word("setup_https")
+            } else {
+                String::new()
+            },
         ),
         Outcome::Found(_) => ("none", Vec::new(), word("find_none_text")),
         Outcome::NotInstalled => ("none", Vec::new(), word("find_missing")),
@@ -12613,12 +12628,24 @@ mod tests {
         let found = Outcome::Found(vec![Found {
             name: "Home".into(),
             url: "http://192.0.2.10:8123".into(),
+            https: None,
         }]);
         let (st, rows, line) = find_view(&found, &w);
         assert_eq!((st, line.as_str()), ("found", ""));
         assert_eq!(
             rows,
             vec![("Home".to_string(), "http://192.0.2.10:8123".to_string())]
+        );
+        // One that speaks https only is shown with the reason it cannot be picked.
+        let https = Outcome::Found(vec![Found {
+            name: "Home".into(),
+            url: "https://ha.example:8123".into(),
+            https: Some("https://ha.example:8123".into()),
+        }]);
+        let (st, rows, line) = find_view(&https, &w);
+        assert_eq!(
+            (st, rows.len(), line.as_str()),
+            ("found", 1, "setup_https {error}")
         );
         assert_eq!(
             find_view(&Outcome::Found(vec![]), &w).2,

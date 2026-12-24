@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 pub const SERVICE: &str = "_home-assistant._tcp";
 /// avahi-browse is killed after this long (it normally ends in a second or two).
 pub const TIMEOUT: Duration = Duration::from_secs(12);
+/// How long an address is waited for that may not answer http.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One Home Assistant on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +26,10 @@ pub struct Found {
     /// The name it announces (its location's name, "Home").
     pub name: String,
     /// The address the body will use: its http `internal_url`, else `http://<address>:<port>`.
+    /// After [`checked`], its https one when nothing else answers: the body cannot use it.
     pub url: String,
+    /// The https `internal_url` it announces: [`Found::url`] is then a guess.
+    pub https: Option<String>,
 }
 
 /// How a search ended.
@@ -99,6 +104,48 @@ fn clean_url(u: &str) -> Option<String> {
     (!rest.is_empty()).then(|| u.to_string())
 }
 
+/// The https `internal_url` announced, if any.
+fn announced_https(txt: &str) -> Option<String> {
+    let u = txt_value(txt, "internal_url")?;
+    let u = u.trim().trim_end_matches('/');
+    u.strip_prefix("https://")
+        .is_some_and(|rest| !rest.is_empty())
+        .then(|| u.to_string())
+}
+
+/// An https address may be a proxy's, with Home Assistant answering http behind it, or Home
+/// Assistant's own (`ssl_certificate`): its port then speaks TLS only. Whoever announces one keeps
+/// its http address only if `plain` says that Home Assistant answers there.
+fn checked(found: Vec<Found>, plain: impl Fn(&str) -> bool) -> Vec<Found> {
+    found
+        .into_iter()
+        .map(|mut f| {
+            if let Some(https) = f.https.clone().filter(|_| !plain(&f.url)) {
+                f.url = https;
+            }
+            f
+        })
+        .collect()
+}
+
+/// Home Assistant answers http at `url` (a page of its own that needs no login; a redirect to
+/// https is no answer).
+fn answers_http(url: &str) -> bool {
+    let r = super::auth::http_bytes(
+        url,
+        "GET",
+        "/manifest.json",
+        None,
+        None,
+        256 * 1024,
+        PROBE_TIMEOUT,
+    );
+    if let Err(e) = &r {
+        log::info!(event = "ha_discover"; "{url}: no http there ({e})");
+    }
+    r.is_ok_and(|(status, _)| status == 200)
+}
+
 /// The URL of one resolved line: `internal_url` when Home Assistant announces an http one, else the
 /// address and the port (IPv6 in brackets; link-local IPv6 is useless without its interface).
 pub fn choose_url(address: &str, port: &str, txt: &str) -> Option<String> {
@@ -125,6 +172,7 @@ pub fn parse(output: &str) -> Vec<Found> {
         v4: bool,
         name: String,
         url: String,
+        https: Option<String>,
     }
     let lines: Vec<Line> = output
         .lines()
@@ -133,11 +181,13 @@ pub fn parse(output: &str) -> Vec<Found> {
             if f.len() < 9 || f[0] != "=" {
                 return None;
             }
-            let url = choose_url(f[7], f[8], f.get(9).copied().unwrap_or(""))?;
+            let txt = f.get(9).copied().unwrap_or("");
+            let url = choose_url(f[7], f[8], txt)?;
             Some(Line {
                 v4: f[2] == "IPv4",
                 name: unescape(f[3]),
                 url,
+                https: announced_https(txt),
             })
         })
         .collect();
@@ -152,6 +202,7 @@ pub fn parse(output: &str) -> Vec<Found> {
         found.push(Found {
             name: l.name.clone(),
             url: l.url.clone(),
+            https: l.https.clone(),
         });
     }
     found
@@ -199,7 +250,7 @@ pub fn browse() -> Outcome {
     };
     let out = out.and_then(|h| h.join().ok()).unwrap_or_default();
     let err = err.and_then(|h| h.join().ok()).unwrap_or_default();
-    let found = parse(&out);
+    let found = checked(parse(&out), answers_http);
     match status {
         Some(s) if !s.success() && found.is_empty() => {
             let msg = err
@@ -261,11 +312,13 @@ mod tests {
             vec![
                 Found {
                     name: "Home".into(),
-                    url: "http://192.0.2.10:8123".into()
+                    url: "http://192.0.2.10:8123".into(),
+                    https: None,
                 },
                 Found {
                     name: "My Cottage".into(),
-                    url: "http://ha.example:8123".into()
+                    url: "http://ha.example:8123".into(),
+                    https: None,
                 },
             ]
         );
@@ -313,6 +366,44 @@ mod tests {
         );
         assert_eq!(choose_url("nonsense", "8123", ""), None);
         assert_eq!(choose_url("192.0.2.1", "port", ""), None);
+    }
+
+    /// Home Assistant with its own certificate: its port speaks TLS only.
+    #[test]
+    fn an_https_only_home_assistant_is_not_offered_as_http() {
+        let line = "=;wlan0;IPv4;Home;_home-assistant._tcp;local;ha.example;192.0.2.10;8123;\"internal_url=https://ha.example:8123/\"\n";
+        let url = |plain: bool| checked(parse(line), |_| plain)[0].url.clone();
+        assert_eq!(url(true), "http://192.0.2.10:8123", "a proxy's https");
+        assert_eq!(url(false), "https://ha.example:8123");
+        // An http address announced is taken as it is.
+        let asked = |_: &str| panic!("nothing to check");
+        assert_eq!(checked(parse(SAMPLE), asked).len(), 2);
+    }
+
+    #[test]
+    fn answers_http_or_not() {
+        use std::io::Write;
+        // One connection, answered with `bytes`.
+        let serve = |bytes: &'static [u8]| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let t = std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let _ = s.read(&mut [0; 1024]);
+                let _ = s.write_all(bytes);
+            });
+            let r = answers_http(&url);
+            t.join().unwrap();
+            r
+        };
+        assert!(serve(b"HTTP/1.1 200 OK\r\n\r\n{}"));
+        // A TLS alert, a proxy's complaint, a redirect to https, nothing at all.
+        assert!(!serve(b"\x15\x03\x01\x00\x02\x02\x46"));
+        assert!(!serve(b"HTTP/1.1 400 Bad Request\r\n\r\n"));
+        assert!(!serve(
+            b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://ha.example/\r\n\r\n"
+        ));
+        assert!(!serve(b""));
     }
 
     #[test]

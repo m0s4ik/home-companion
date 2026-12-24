@@ -564,6 +564,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_welcome(&self, title: &str, rows: &[(String, String)]);
     /// The first start's Home Assistant page: "searching", "found", "none" or "saving"; the
     /// instances (name, URL); a line of explanation ("" none).
+    /// The first start's search; a row whose address is https is shown but cannot be picked.
     fn set_find(&self, state: &str, rows: &[(String, String)], line: &str);
     fn on_find_search(&self, f: impl Fn() + 'static);
     fn on_find_pick(&self, f: impl Fn(String) + 'static);
@@ -2098,6 +2099,7 @@ macro_rules! impl_screen {
                     .map(|(n, u)| $m::FindRow {
                         name: n.into(),
                         url: u.into(),
+                        usable: !u.starts_with("https://"),
                     })
                     .collect();
                 $m::CompanionWindow::set_find_state(self, state.into());

@@ -354,7 +354,8 @@ its ring and the gold fill) and No stays a target that wins.
   applies it at once as Settings → Language does (the reflexes' model and the brain included) and goes on. Then
   **Where is Home Assistant?** (`page == "find-ha"`, when the configuration has no `[home_assistant] url` and none
   was picked): `avahi-browse -rpt _home-assistant._tcp` (`crates/home-companion/src/ha/discover.rs`) while a sliding
-  line runs, then one row per instance (its name 28, its address 24 in `text-2`), or why nothing was found (not on
+  line runs, then one row per instance (its name 28, its address 24 in `text-2`; one that answers https only is dimmed, cannot be picked, and a line under the rows says
+  why), or why nothing was found (not on
   the same network or zeroconf off; avahi-utils missing; the address by hand: the installer's `--ha-url` or the
   configuration). Band: the language · gold **Search again** · **Later**. A tap on a row saves it (`ha_url` in
   `settings.toml`; the configuration's address wins when set) and the body starts again (exit 5 for systemd's
