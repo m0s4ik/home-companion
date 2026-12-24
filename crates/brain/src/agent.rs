@@ -112,9 +112,10 @@ struct Turn {
     tools: Vec<&'static str>,
 }
 
-/// The sentences before a turn that it is judged with: "remind me", "what?", "to call Luca",
-/// "when?", "tomorrow at nine" are three.
-const TURNS_BEFORE: usize = 2;
+/// The sentences before a turn that may hold the request it completes: "remind me", "what?",
+/// "to call Luca", "when?", "tomorrow at nine". As many as the windows of conversation mode at
+/// its most (the body's `conversation_max`, 1 to 10).
+const TURNS_BEFORE: usize = 10;
 /// How long a turn counts as what the user just said.
 const TURN_MS: i64 = 120_000;
 
@@ -1403,7 +1404,7 @@ impl Brain {
             }
             // Writing tools only when the user asked for them (a model without web search once
             // put "ask the temperature in Rome" on the shopping list and in a reminder).
-            "note_add" if !self.asked(ASK_NOTE) => Err(NOT_ASKED.into()),
+            "note_add" if !self.asked_going_on(ASK_NOTE) => Err(NOT_ASKED.into()),
             "note_remove" if !self.asked(ASK_REMOVE) => Err(NOT_ASKED.into()),
             "note_add" => self
                 .note_add(&s("text"))
@@ -1440,9 +1441,9 @@ impl Brain {
                     ),
                 }
             }
-            "list_add" if !self.asked(ASK_ADD) => Err(NOT_ASKED.into()),
+            "list_add" if !self.asked_going_on(ASK_ADD) => Err(NOT_ASKED.into()),
             "list_done" | "list_remove" if !self.asked(ASK_REMOVE) => Err(NOT_ASKED.into()),
-            "schedule" if !self.asked(ASK_REMIND) => Err(NOT_ASKED.into()),
+            "schedule" if !self.asked_going_on(ASK_REMIND) => Err(NOT_ASKED.into()),
             "list_add" | "list_read" | "list_done" | "list_remove" => match self.ha() {
                 Some(ha) => self.pick_list(&s("list")).and_then(|(entity, name)| {
                     let l = crate::lists::Lists {
@@ -2183,23 +2184,33 @@ impl Brain {
     }
 
     /// Whether the sentence the user just said (the open or last turn, within two minutes) has
-    /// one of `words`, or one it goes on from has ("remind me to call Luca", "when?", "tomorrow
-    /// at nine"): the writing tools run only then. Nothing heard (Home Assistant's text
+    /// one of `words`: the writing tools run only then. Nothing heard (Home Assistant's text
     /// chat, a script): allowed, there is nothing to judge by.
     fn asked(&self, words: &[&str]) -> bool {
         self.asked_by(|t| asked_in(t, words))
     }
 
-    /// [`Self::asked`] with a test of its own on each of the user's sentences.
+    /// [`Self::asked`] with a test of its own on the user's sentence.
     fn asked_by(&self, test: impl Fn(&str) -> bool) -> bool {
+        self.asked_in_turn(|t| test(&t.text))
+    }
+
+    /// [`Self::asked`], or one of the sentences this one goes on from has them ("remind me to
+    /// call Luca", "when?", "tomorrow at nine"). Only for what an answer completes: a reminder,
+    /// a list, a note. What is remembered or forgotten is asked for in its own sentence.
+    fn asked_going_on(&self, words: &[&str]) -> bool {
+        self.asked_in_turn(|t| {
+            asked_in(&t.text, words) || t.before.iter().any(|s| asked_in(s, words))
+        })
+    }
+
+    fn asked_in_turn(&self, test: impl Fn(&Turn) -> bool) -> bool {
         let t = {
             let t = lock(&self.turns);
             t.open.clone().or_else(|| t.last.clone())
         };
         match t {
-            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < TURN_MS => {
-                test(&t.text) || t.before.iter().any(|s| test(s))
-            }
+            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < TURN_MS => test(&t),
             _ => true,
         }
     }
