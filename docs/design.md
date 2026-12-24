@@ -201,7 +201,7 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   by its own clock, whether or not `timer-finished` arrives; when it does, it is matched by id and not rung twice.
   Pausing or cancelling one of Home Assistant's timers on the screen is local only (Wyoming cannot tell Home
   Assistant).
-- **Alarms** (hour, minute, days) belong to the body only and ring like a timer.
+- **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
 - Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart.
 - Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
   `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
@@ -271,7 +271,7 @@ models, training the stop words).
 
 - **Finding Home Assistant**: at the first start the body looks for `_home-assistant._tcp` over mDNS (avahi) and lists
   what it finds (`crates/home-companion/src/ha/discover.rs`); the installer's `--ha-url` or the configuration's
-  `[home_assistant] url` win. Only http addresses are listed, the body does not speak TLS: a Home Assistant that
+  `[home_assistant] url` win. Only an http address can be picked, the body does not speak TLS: a Home Assistant that
   announces an https one is reached at its address and port, if it answers http there (with a certificate of its own
   it does not: it is listed as https, not to be picked, with the reason). The one picked is kept in the settings, and the QR
   page's "Search again" picks another (a wrong pick, a Home Assistant that moved); linked, "Unlink" comes first.

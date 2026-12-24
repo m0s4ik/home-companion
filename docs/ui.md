@@ -279,7 +279,7 @@ its ring and the gold fill) and No stays a target that wins.
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
   only (Wyoming cannot tell Home Assistant). Alarms are the body's (`crates/home-companion/src/alarms.rs`,
-  `<state_dir>/alarms.json`) and ring like a timer.
+  `<state_dir>/alarms.json`) and ring on the same screen as a timer, for up to five minutes.
 - **Settings** (grouped rows, scrolling): the character's group (Language → its page, Keep
   conversations, "Answers to his name" with − and +: Less often · Normal · More often, a step around the wake word's
   cutoff — the configuration's `wake_word.cutoff`, else the model's — of +0.02 or −0.04, applied at once and kept in
