@@ -25,6 +25,7 @@ use slint::{LogicalPosition, Timer, TimerMode};
 
 use super::Screen;
 use super::backlight::WakeSource;
+use super::fit;
 use super::platform_fb::{self, Framebuffer, Output, VtGuard};
 use super::screen::{Ui, UiOptions, save_png};
 use super::touch::{TouchEvent, TouchKind};
@@ -195,11 +196,36 @@ pub struct Prepared<S: Screen> {
     _vt: Option<VtGuard>,
 }
 
+impl<S: Screen> Prepared<S> {
+    /// The window in logical pixels, what touches are in (the GPU path has the reference panel).
+    pub fn logical_size(&self) -> (f32, f32) {
+        match &self.fb {
+            Some((_, out)) => {
+                let size = out.window_size();
+                let fit = fit::fit(size.width, size.height);
+                (fit.width, fit.height)
+            }
+            None => (fit::LAYOUT_W, fit::LAYOUT_H),
+        }
+    }
+}
+
 /// Software, headless: our platform, the `sw` build of the screen.
 pub fn prepare_fb(
     kind: Kind,
     framebuffer: &Path,
     rotation: u32,
+) -> Result<Prepared<super::sw::CompanionWindow>, String> {
+    let size = (platform_fb::SCREEN_W, platform_fb::SCREEN_H);
+    prepare_fb_sized(kind, framebuffer, rotation, size)
+}
+
+/// As `prepare_fb`; `headless` is the screen's size (landscape, pixels) without a framebuffer.
+pub fn prepare_fb_sized(
+    kind: Kind,
+    framebuffer: &Path,
+    rotation: u32,
+    headless: (u32, u32),
 ) -> Result<Prepared<super::sw::CompanionWindow>, String> {
     let fb = if kind == Kind::Software {
         match Framebuffer::open(framebuffer) {
@@ -225,10 +251,26 @@ pub fn prepare_fb(
         None
     };
     let window = platform_fb::install()?;
-    let out = Output::new(fb, rotation);
-    window.set_size(out.window_size());
+    let out = Output::sized(fb, rotation, headless);
+    let size = out.window_size();
+    let fit = fit::fit(size.width, size.height);
+    if fit.scale != 1.0 {
+        log::info!(
+            "layout {:.0}x{:.0} at scale {:.3} on {}x{}",
+            fit.width,
+            fit.height,
+            fit.scale,
+            size.width,
+            size.height
+        );
+    }
+    window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+        scale_factor: fit.scale,
+    });
+    window.set_size(size);
     let screen =
         <super::sw::CompanionWindow as Screen>::create().map_err(|e| format!("window: {e}"))?;
+    screen.set_screen_size(fit.width, fit.height);
     Ok(Prepared {
         screen,
         kind,

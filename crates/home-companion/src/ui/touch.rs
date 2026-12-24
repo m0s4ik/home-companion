@@ -98,10 +98,11 @@ pub fn map(u: f32, v: f32, rotation: u32, w: f32, h: f32) -> (f32, f32) {
     }
 }
 
-/// Starts the reader thread. Returns the device used.
+/// Starts the reader thread; `size` is the window in logical pixels. Returns the device used.
 pub fn spawn(
     path: &Path,
     rotation: u32,
+    size: (f32, f32),
     tx: Sender<TouchEvent>,
     wake: impl Fn() + Send + 'static,
 ) -> Result<PathBuf, String> {
@@ -158,7 +159,7 @@ pub fn spawn(
                         (EV_SYN, SYN_REPORT) => {
                             let u = (x - ix.minimum) as f32 / (ix.maximum - ix.minimum) as f32;
                             let v = (y - iy.minimum) as f32 / (iy.maximum - iy.minimum) as f32;
-                            let (lx, ly) = map(u, v, rotation, 1280.0, 800.0);
+                            let (lx, ly) = map(u, v, rotation, size.0, size.1);
                             let kind = match (was_down, down) {
                                 (false, true) => Some(TouchKind::Down),
                                 (true, false) => Some(TouchKind::Up),

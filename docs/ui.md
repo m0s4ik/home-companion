@@ -31,6 +31,11 @@ The words quoted below are the English locale's (`locales/en.toml`); every langu
 
 The panel is 1280 x 800 (landscape).
 
+Another panel shows the same layout scaled (`ui/fit.rs`, software renderer): 800 logical pixels high, at least 1280
+wide. A panel wider than 16:10 gives the extra width to the desk column and the board: 960 x 480 (the first Echo Show
+5) is 1600 x 800 at 0.6. So nothing in the desk column may assume 808 px: place from `Grid.col-*` or the parent's
+width, and give 1 px lines a height of `max(1px, 1phx)` (at 0.6 a plain `1px` comes and goes). To see a page at a size: `--renderer headless --size 960x480`.
+
 - **Stage** x 0-424 (a third of the screen, `Grid.stage-width`): the character's own, nothing is drawn over it. A
   tap wakes the screen; a double tap on the mouth opens the settings.
 - **Desk column** x 424-1232: 808 px, centre 828 (`Grid.col-x`, `col-width`, `col-cx`); 48 px from the right edge.

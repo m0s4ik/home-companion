@@ -23,6 +23,7 @@ use home_companion::settings::Settings;
 use home_companion::timers::{Timers, now_unix};
 use home_companion::ui::Screen;
 use home_companion::ui::backlight::Levels;
+use home_companion::ui::platform_fb::{SCREEN_H, SCREEN_W};
 use home_companion::ui::renderer::{self, Kind, Prepared, UiContext};
 use home_companion::ui::screen::{Demo, ScreenOptions, UiOptions};
 use home_companion::{exit, logger, signals, subcommands, wake_thread};
@@ -288,7 +289,9 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
             }
         },
         Kind::Software | Kind::Headless => {
-            match renderer::prepare_fb(kind, Path::new(&cfg.ui.framebuffer), rotation) {
+            let size = a.size.unwrap_or((SCREEN_W, SCREEN_H));
+            let fb = Path::new(&cfg.ui.framebuffer);
+            match renderer::prepare_fb_sized(kind, fb, rotation, size) {
                 Ok(p) => go(
                     a, &cfg, p, character, opts, model, info, bind, allowed, settings,
                 ),
@@ -335,7 +338,8 @@ fn go<S: Screen>(
         match dev {
             Some(d) => {
                 let (tx, rx) = mpsc::channel();
-                match home_companion::ui::touch::spawn(&d, prepared.rotation, tx, || {}) {
+                let size = prepared.logical_size();
+                match home_companion::ui::touch::spawn(&d, prepared.rotation, size, tx, || {}) {
                     Ok(_) => Some(rx),
                     Err(e) => {
                         log::warn!("touch: {e}");

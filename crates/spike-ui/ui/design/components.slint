@@ -891,7 +891,7 @@ export component Group inherits Rectangle {
 // A hairline between rows of a group, from x 72 (after the icon column).
 export component Separator inherits Rectangle {
     x: 72px;
-    height: 1px;
+    height: max(1px, 1phx);
     background: Theme.line;
 }
 
@@ -2702,7 +2702,7 @@ export component WidgetPanel inherits Rectangle {
                     height: 48px;
                     Rectangle {
                         y: -8px;
-                        height: 1px;
+                        height: max(1px, 1phx);
                         background: Theme.line;
                     }
                     for c[i] in root.rows: HorizontalLayout {
@@ -2950,7 +2950,7 @@ export component WidgetPanel inherits Rectangle {
                 Text {
                     x: 148px;
                     y: 84px;
-                    width: 568px - 16px - 148px;
+                    width: parent.width - 240px - 16px - 148px;
                     height: 42px;
                     text: root.live.text;
                     font-size: 34px;
@@ -2961,7 +2961,7 @@ export component WidgetPanel inherits Rectangle {
                 Text {
                     x: 148px;
                     y: 128px;
-                    width: 568px - 16px - 148px;
+                    width: parent.width - 240px - 16px - 148px;
                     height: 32px;
                     text: root.live.right;
                     font-size: 24px;
@@ -2970,7 +2970,7 @@ export component WidgetPanel inherits Rectangle {
                     overflow: elide;
                 }
                 prev-key := WidgetKey {
-                    x: 568px;
+                    x: parent.width - 240px;
                     y: 92px;
                     width: 64px;
                     height: 64px;
@@ -2990,7 +2990,7 @@ export component WidgetPanel inherits Rectangle {
                     color: prev-key.down ? Theme.text : Theme.text-2;
                 }
                 disc-key := WidgetKey {
-                    x: 640px;
+                    x: parent.width - 168px;
                     y: 88px;
                     width: 72px;
                     height: 72px;
@@ -3006,7 +3006,7 @@ export component WidgetPanel inherits Rectangle {
                     }
                 }
                 next-key := WidgetKey {
-                    x: 720px;
+                    x: parent.width - 88px;
                     y: 92px;
                     width: 64px;
                     height: 64px;
@@ -3249,7 +3249,7 @@ export component WidgetPanel inherits Rectangle {
             }
             // One line: the station on (pause, next), else the first favourite (play).
             if root.line && root.rows.length > 0 && !root.invite: Rectangle {
-                property <length> words-end: root.live-shown ? 656px - 16px : root.width - 24px - 64px - 16px;
+                property <length> words-end: root.live-shown ? root.width - 152px - 16px : root.width - 24px - 64px - 16px;
                 StationTile {
                     x: 24px;
                     y: 16px;
@@ -3280,7 +3280,7 @@ export component WidgetPanel inherits Rectangle {
                     overflow: elide;
                 }
                 line-disc := WidgetKey {
-                    x: root.live-shown ? 656px : root.width - 24px - 60px;
+                    x: root.live-shown ? root.width - 152px : root.width - 24px - 60px;
                     y: 12px;
                     width: 64px;
                     height: 64px;
@@ -3303,7 +3303,7 @@ export component WidgetPanel inherits Rectangle {
                     }
                 }
                 if root.live-shown: line-next := WidgetKey {
-                    x: 728px;
+                    x: parent.width - 80px;
                     y: 12px;
                     width: 64px;
                     height: 64px;

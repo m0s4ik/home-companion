@@ -766,8 +766,11 @@ component PhotoFrame inherits Rectangle {
 }
 
 export component CompanionWindow inherits Window {
-    width: 1280px;
-    height: 800px;
+    // 1280 on the reference panel, more on a wider one (Grid.screen-width).
+    in-out property <length> screen-width <=> Grid.screen-width;
+    in-out property <length> screen-height <=> Grid.screen-height;
+    width: Grid.screen-width;
+    height: Grid.screen-height;
     title: root.character-name;
     default-font-family: "Inter";
     background: root.character-background;
@@ -1261,7 +1264,7 @@ export component CompanionWindow inherits Window {
     // The way home, as over Home Assistant's view: the same round button at the same place
     // (top left; Rust keeps it, shared with the view), shown for a few seconds after a touch.
     // A drag moves it; where it was let go (top left) Rust snaps to the nearest edge.
-    in property <length> board-home-x: 1280px - 16px - 96px;
+    in property <length> board-home-x: Grid.screen-width - 16px - 96px;
     in property <length> board-home-y: 800px - 24px - 96px;
     in property <bool> board-home-shown: false;
     callback board-home-moved(length, length);
@@ -1291,6 +1294,8 @@ export component CompanionWindow inherits Window {
         duration: root.board-finger ? 0ms : 400ms;
         easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
     }
+    // Six cells and five gaps of 12 between margins of 25 (195 at 1280).
+    property <length> board-cell: floor((root.width - 110px) / 6 / 1px) * 1px;
     property <float> board-cover: clamp(1 - root.board-x / root.width, 0, 1);
     // The pages' offset: the finger's, then animated to the next page or back to 0.
     property <length> board-shift: root.board-slide;
@@ -2161,7 +2166,7 @@ export component CompanionWindow inherits Window {
         // tiles. The strip (40 px, under the control center's pull at the top) is right of the
         // desk column, where nothing else takes a touch; the board follows the finger in from it.
         if root.board-handle: Rectangle {
-            x: 1262px;
+            x: root.width - 18px;
             y: 376px;
             width: 4px;
             height: 48px;
@@ -3491,7 +3496,7 @@ export component CompanionWindow inherits Window {
             }
             if root.usage-max != "": Rectangle {
                 y: chart.top;
-                height: 1px;
+                height: max(1px, 1phx);
                 background: Theme.line.with-alpha(0.6);
             }
             if root.usage-max != "": Text {
@@ -5225,7 +5230,7 @@ export component CompanionWindow inherits Window {
                 }
                 Separator {
                     x: 0;
-                    y: parent.height - 1px;
+                    y: parent.height - self.height;
                     width: parent.width;
                 }
             }
@@ -5831,7 +5836,7 @@ export component CompanionWindow inherits Window {
         VerticalLayout {
             x: Grid.col-x;
             y: 476px;
-            width: 1232px - Grid.col-x;
+            width: Grid.col-width;
             height: Grid.band-y - 476px;
             spacing: 8px;
             alignment: start;
@@ -6353,7 +6358,7 @@ export component CompanionWindow inherits Window {
             color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
         }
         board-clock := Text {
-            x: 1255px - self.width;
+            x: root.width - 25px - self.width;
             y: 20px;
             width: self.preferred-width;
             height: 56px;
@@ -6375,7 +6380,7 @@ export component CompanionWindow inherits Window {
                 y: 0;
                 tiles: root.board-tiles;
                 columns: 6;
-                cell-width: 195px;
+                cell-width: root.board-cell;
                 // Nothing on it yet: three rows of places, the fourth says where tiles come from.
                 rows: root.board-empty ? 3 : 4;
                 empty-cells: root.board-empty;
@@ -6395,7 +6400,7 @@ export component CompanionWindow inherits Window {
             if root.board-empty && root.board-hint != "": Text {
                 x: 25px;
                 y: 3 * (157px + 12px);
-                width: 1230px;
+                width: root.width - 50px;
                 height: 157px;
                 text: root.board-hint;
                 font-size: 24px;
@@ -6410,7 +6415,7 @@ export component CompanionWindow inherits Window {
                 visible: root.board-shift > 0.5px && root.board-index > 0;
                 tiles: root.board-prev-tiles;
                 columns: 6;
-                cell-width: 195px;
+                cell-width: root.board-cell;
             }
             BoardGrid {
                 x: 25px + root.width;
@@ -6418,7 +6423,7 @@ export component CompanionWindow inherits Window {
                 visible: root.board-shift < -0.5px && root.board-index < root.board-count - 1;
                 tiles: root.board-next-tiles;
                 columns: 6;
-                cell-width: 195px;
+                cell-width: root.board-cell;
             }
         }
         if root.board-count > 1: Rectangle {

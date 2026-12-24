@@ -68,7 +68,7 @@ export global CasaBridge {
     in property <bool> controls-shown: false;
     // The home button: where it is (top left, set by Rust, which also hits-tests it), whether a
     // finger is on it, and whether it is being dragged (it follows the finger, no animation).
-    in property <length> home-x: 1280px - 16px - 96px;
+    in property <length> home-x: Grid.screen-width - 16px - 96px;
     in property <length> home-y: 800px - 24px - 96px;
     in property <bool> home-pressed: false;
     in property <bool> home-dragging: false;

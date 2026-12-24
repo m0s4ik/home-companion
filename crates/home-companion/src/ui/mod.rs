@@ -13,6 +13,7 @@ pub mod camera;
 pub mod capture;
 pub mod cards;
 pub mod control;
+pub mod fit;
 pub mod house;
 pub mod keycombo;
 pub mod light;
@@ -537,6 +538,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Trying layouts of the music page (0..3).
     fn set_music_layout(&self, layout: i32);
     /// The compact home (the clock higher, four cards) or the normal one.
+    /// The layout's size in logical pixels (ui/fit.rs).
+    fn set_screen_size(&self, w: f32, h: f32);
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
     /// Settings → how readily the character answers to his wake word (-1 less, 0, 1 more).
@@ -2081,6 +2084,10 @@ macro_rules! impl_screen {
             }
             fn set_music_layout(&self, layout: i32) {
                 $m::CompanionWindow::set_music_layout(self, layout);
+            }
+            fn set_screen_size(&self, w: f32, h: f32) {
+                $m::CompanionWindow::set_screen_width(self, w);
+                $m::CompanionWindow::set_screen_height(self, h);
             }
             fn set_home_compact(&self, on: bool) {
                 self.global::<$m::Grid>().set_compact(on);
