@@ -9,13 +9,13 @@
 #   tools/release/build-bundle.sh <version> [out-dir]        # out-dir defaults to out/release
 #
 # Runs on amd64 Debian 13 with the arm64 multiarch libraries, Rust's aarch64-unknown-linux-gnu target and
-# aarch64-linux-gnu-gcc, like the device builds. Environment:
+# aarch64-linux-gnu-gcc, like the device builds, and npm (Debian's package npm) unless MDI_JS is set. Environment:
 #   WEB_HELPER=<file>  the web helper home-companion-web (web/, C) already built for arm64: it needs
 #                      libwpewebkit-2.0-dev 2.54, which an amd64 cross setup does not have; built here with
 #                      `make -C web/home-companion-web` when its pkg-config file is found
 #   UXPLAY=<file>      UxPlay already built by tools/airplay/build-uxplay.sh (else it is built now)
 #   MDI_JS=<file>      @mdi/js 7.4.47's mdi.js, for the board's icons (opt/icons/mdi.json, made by
-#                      tools/make-board-icons.py); without it `npm pack @mdi/js@7.4.47` fetches it
+#                      tools/make-board-icons.py); without it npm is needed: `npm pack @mdi/js@7.4.47` fetches it
 #   JOBS=<n>           cargo's jobs (default 6)
 # The Vosk language models are not in the bundle (~50-90 MB each): install.sh downloads them.
 set -eu
@@ -31,6 +31,14 @@ STRIP=aarch64-linux-gnu-strip
 
 case "$VERSION" in *[!0-9A-Za-z.~+-]*) echo "version: letters, digits and . ~ + - only" >&2; exit 2 ;; esac
 cd "$ROOT"
+# Asked now and not after the long builds: the board's icons need one of the two.
+if [ -n "${MDI_JS:-}" ]; then
+    [ -r "$MDI_JS" ] || { echo "MDI_JS=$MDI_JS: no such file" >&2; exit 1; }
+elif ! command -v npm >/dev/null 2>&1; then
+    echo "npm is needed for the board's icons and was not found: install it (Debian: apt install npm)," >&2
+    echo "or set MDI_JS=<mdi.js of @mdi/js 7.4.47>" >&2
+    exit 1
+fi
 COMMIT=$(git rev-parse --short HEAD)
 DIRTY=
 if git status --porcelain --untracked-files=no | grep -q .; then DIRTY=+dirty; fi
