@@ -184,3 +184,28 @@ automation:
         target: {entity_id: media_player.kitchen}
         data: {volume_level: "{{ before }}"}
 ```
+
+## The intercom's signals
+
+Two companions tell each other about their messages and calls with the event `home_companion_intercom` on Home
+Assistant's bus ("From room to room" in [features](features.md)). It is theirs, but an automation may listen to it, for
+example to turn the music down when a room is called:
+
+```yaml
+event_type: home_companion_intercom
+event_data:
+  kind: ring                        # see below
+  from: assist_satellite.kitchen    # the satellite that says it
+  from_name: Kitchen                # its room
+  to: [assist_satellite.office]     # who it is for: the others ignore it
+  call: 19b1c2d3e4f-12              # the call's own id ("" for messages)
+  why: ""                           # with busy and missed: dnd | busy
+```
+
+`message` comes just before a recorded message is played, `missed` tells its sender that it was not (do not disturb, a
+conversation). A call goes `ring`, `ringing` (the other device shows it), then `accept`, `decline` or `busy`; in it
+`talk` comes before each recording, `pass` is a turn in which nobody spoke, `hangup` ends it. The recordings themselves
+are never in the event.
+
+To say something in a room from an automation use Home Assistant's own `assist_satellite.announce`: Alfred is a
+satellite like the others.

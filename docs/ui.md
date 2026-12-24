@@ -105,6 +105,9 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
+The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
+listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
+
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken
 yes is taken back for one second: meanwhile the gold Yes button pulses (`confirm-blink`, about three pulses between
@@ -184,12 +187,19 @@ its ring and the gold fill) and No stays a target that wins.
   left on). **One line**: the station's tile 56, its name and title, the disc 56
   (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
+  **Intercom** (`ui/intercom_view.rs`, `IntercomPage`): in the header "Tell everyone" as an outlined key; the last
+  message on a row of its own (whose, when, "not heard yet" in gold; Listen, gold until it is heard, and Reply); the
+  rooms on `surface-2` tiles, two a row (the only one takes the whole width), each with Message (the microphone) and
+  Call (the phone, gold). Where a tile is tall enough (126 px) the keys stand under the name with their words, else
+  beside it as icons; six rooms (four under a message), then windows ("1-4 of 7"). Nobody else in the house: a
+  sentence says so. **One line**: the last message with its two keys, else the only room with its own, else "Tell
+  everyone". A tap elsewhere does nothing; a drag across, also from a key, turns the page.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
   with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
   browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
   chevron left of it) opens the Stations page; back goes to More. The
   default order (`Kind::ALL`) goes by how little a page needs to have something to say: Coming up, Weather, Radio,
-  Sounds, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
+  Sounds, Intercom, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
   for pages without a saved place, a saved order never changes. The
   order (a page new to settings.toml and on by default, as the radio after 0.4.0, comes right after the last page
   on, not at the end), the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard

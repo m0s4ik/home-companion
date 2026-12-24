@@ -116,6 +116,40 @@ memories, reminders, lists, timers and alarms, do not disturb, the radio, the ba
 
 More → **What to say** lists examples of each kind on the screen.
 
+## 🏠 From room to room: the intercom
+
+With more than one voice satellite in the house, Alfred speaks to the other rooms. A room is called by the name of its
+**area** in Home Assistant (or one of the area's aliases); more nicknames go in `brain.toml` (`[intercom.names]`).
+
+- **Tell the house**: "tell everyone dinner is ready" is said, in Alfred's voice, on every other satellite; the one
+  you are speaking to stays quiet.
+- **Tell a room, in your own voice**: "tell the kitchen I'll be down in five minutes" plays **your recording** there,
+  after two soft notes, and the screen there says where it comes from. **Reply** (the button, or "reply" by voice)
+  opens the microphone for the answer, which goes back the same way. "Send a message to the kitchen" opens the
+  microphone first, for what you have to say.
+- **Call a room**: "call the kitchen" rings there, on the screen and aloud; **Answer** (touched, or "answer") opens
+  the call. One room speaks at a time: speak after the sound, and when you stop your words are played there and it is
+  their turn. **Over** passes the turn at once, **Hang up** or "hang up" closes the call; two silent turns in a row
+  close it too.
+
+You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, or during a
+conversation, a message is not played: its card stays on the screen, and the sender is told. The microphone of the
+other room never opens until someone there answers.
+
+The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
+(the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.
+A message that came with do not disturb on waits there, still to be heard. The last message is kept in memory only,
+for twelve hours at most. The rooms appear by themselves; with no other device in the house the widget says so. It is
+turned off, like the others, in More → Widgets.
+
+Everything goes through Home Assistant, so the two devices may be on different networks. Any voice satellite can
+hear announcements and messages; replies and calls need home-companion at both ends.
+
+<p align="center">
+<img src="images/intercom-incoming.png" width="400" alt="Call from Kitchen: Decline and Answer"> <!-- state: intercom-incoming -->
+<img src="images/widget-intercom-two.png" width="400" alt="The Intercom widget: Kitchen and Living room, each with Message and Call, and Tell everyone"> <!-- state: widget-intercom-two -->
+</p>
+
 ## ⏱️ Timers, alarms and reminders, on the device
 
 Timers and alarms live **on the device**: "set a pasta timer for 10 minutes", "wake me up at 7", "what timers do I

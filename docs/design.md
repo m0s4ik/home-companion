@@ -122,6 +122,32 @@ among them, before the wake word is needed again: the count starts over only wit
 television cannot keep it going. No window opens over a ringing timer, a reminder on the screen, playing music or
 with the microphone off.
 
+### The intercom
+
+Messages in the user's own voice and calls between the rooms (`crates/brain/src/intercom.rs`,
+`crates/home-companion/src/intercom.rs`, `core/intercom.rs`).
+
+- **Everything goes through Home Assistant**, which both devices already reach: they may be on networks that do not
+  see each other, and no port is opened between them. The **signals** (who sends, ringing, accepted, over) are
+  `home_companion_intercom` events on its bus, fired by the brain and followed by the body's connection
+  (`ha/hub.rs`). The **voice** is an `assist_satellite.announce` with a `media_id`: a WAV the sender's brain serves on
+  the port of its tools (10701, open to Home Assistant only) under a random 128-bit name, kept two minutes at most and
+  in memory only. The service returns once the other satellite has played it: that is how the sender knows.
+- **The rooms** are the areas of Home Assistant's `assist_satellite` entities, read when needed. A room nobody has,
+  two that fit, or this device's own: the agent gets the reason and the names, and asks.
+- **Who does what**: Home Assistant's agent understands the sentence and calls the tool `intercom` (message, record,
+  call, reply, hang_up); the brain finds the room and hands it to the body, which has the microphone, the speaker and
+  the last utterance. "Answer" and "hang up" are reflexes too. `announce` is for the whole house; asked for a room the
+  user named, it answers that the intercom is the way, because models reach for it all the same.
+- **One speaks at a time.** Full duplex would need the echo of the speaker cancelled from the microphone, on each
+  device; and an announcement is a whole file, so a stream would need another transport. A turn ends about a second
+  after the words do and is heard there a moment later.
+- **The state machine is pure** (`Intercom`: requests, signals, buttons, recordings and the time in; signals,
+  recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
+  switched off in the middle of a call leaves nobody waiting.
+- **Privacy**: the microphone of the room that is called opens only when someone there accepts, always with the sound
+  and the screen of listening; a request from another device can only make it ring.
+
 ## 4. Characters
 
 ```
@@ -328,7 +354,10 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 
 ## 11. Privacy
 
-- Audio leaves the device **only after the wake word**, only to Home Assistant, and is never saved on the device.
+- Audio leaves the device **only after the wake word** (or a touch, or an accepted call), only to Home Assistant, and
+  is never saved on the device. The intercom's recordings pass through Home Assistant to the other room and are gone
+  after two minutes; the device that receives a message keeps the last one in memory, for twelve hours at most, for
+  its widget.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,
