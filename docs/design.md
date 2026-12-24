@@ -271,7 +271,9 @@ models, training the stop words).
 
 - **Finding Home Assistant**: at the first start the body looks for `_home-assistant._tcp` over mDNS (avahi) and lists
   what it finds (`crates/home-companion/src/ha/discover.rs`); the installer's `--ha-url` or the configuration's
-  `[home_assistant] url` win.
+  `[home_assistant] url` win. Only http addresses are listed, the body does not speak TLS: a Home Assistant that
+  announces an https one is reached at its address and port. The one picked is kept in the settings, and the QR
+  page's "Search again" picks another (a wrong pick, a Home Assistant that moved); linked, "Unlink" comes first.
 - **Linking with a QR code** (`crates/home-companion/src/ha/{auth,link}.rs`): the body shows a QR code; the phone opens
   Home Assistant's own authorisation page (`/auth/authorize`, the standard flow its app and integrations use), where
   the user is usually logged in already, and confirms. Home Assistant redirects the phone to a small page served by

@@ -136,6 +136,7 @@ setup_already = "{name} è già collegato: inquadri il codice per collegarlo di 
 setup_failed = "Il collegamento non è riuscito: inquadri di nuovo il codice."
 setup_no_url = "Manca l'indirizzo di Home Assistant nella configurazione di {name}."
 setup_cannot = "Non riesco ad aprire il collegamento: controlli la rete e riprovi."
+setup_https = "L'indirizzo di Home Assistant comincia con https://, che {name} non sa usare: serve quello http:// della rete di casa."
 link_page_done = "{name} è collegato a Home Assistant. Può chiudere questa pagina."
 link_page_failed = "Il collegamento di {name} non è riuscito. Inquadri di nuovo il codice sullo schermo."
 wifi_on = "Wi-Fi collegato"

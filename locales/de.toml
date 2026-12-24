@@ -133,6 +133,7 @@ setup_already = "{name} ist schon verknüpft: Code scannen, um neu zu verknüpfe
 setup_failed = "Die Verknüpfung hat nicht geklappt: Code noch einmal scannen."
 setup_no_url = "In der Konfiguration von {name} fehlt die Adresse von Home Assistant."
 setup_cannot = "Die Verknüpfung kann nicht starten: Netzwerk prüfen und noch einmal versuchen."
+setup_https = "Die Adresse von Home Assistant beginnt mit https://, das {name} nicht nutzen kann: Nötig ist die http://-Adresse im Heimnetz."
 link_page_done = "{name} ist mit Home Assistant verknüpft. Sie können diese Seite schließen."
 link_page_failed = "Die Verknüpfung von {name} hat nicht geklappt. Scannen Sie den Code auf dem Bildschirm noch einmal."
 wifi_on = "WLAN verbunden"

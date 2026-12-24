@@ -1209,6 +1209,8 @@ export component CompanionWindow inherits Window {
     // A line under the steps: linked (gold) or what went wrong (danger); "" = none.
     in property <string> setup-status: "";
     in property <bool> setup-linked: false;
+    // Home Assistant's address was picked on the screen, not configured: "Search again" is there.
+    in property <bool> setup-search: false;
     // ---- v0.2: what the brain's house commands show (crates/home-companion/src/ui/house.rs).
     // A command went through: its line ("Kitchen light: off") and Undo, for 8 s.
     in property <bool> done-shown: false;
@@ -5927,6 +5929,15 @@ export component CompanionWindow inherits Window {
             clicked => {
                 root.language-back = "setup";
                 root.page = "language";
+            }
+        }
+        if root.setup-search && !root.setup-linked: BareButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.refresh-48;
+            label: root.t.find-again;
+            clicked => {
+                root.page = "find-ha";
             }
         }
         BareButton {

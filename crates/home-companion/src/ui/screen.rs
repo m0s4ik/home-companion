@@ -514,6 +514,15 @@ fn config_page(page: &str) -> bool {
     matches!(page, "welcome" | "find-ha" | "setup")
 }
 
+/// Why the link page has no code to show: an https address the body cannot use, or the network.
+fn cannot_link(hass_url: &str) -> &'static str {
+    if hass_url.trim().starts_with("https://") {
+        "setup_https"
+    } else {
+        "setup_cannot"
+    }
+}
+
 fn home_state_of(m: HomeMoment) -> State {
     if m.mic_off {
         State::Muted
@@ -2858,6 +2867,8 @@ impl<S: Screen> Ui<S> {
         ui.refresh_remote();
         ui.start_wifi();
         ui.screen.set_error_pose(ui.pose(State::Error));
+        ui.screen
+            .set_setup_search(ui.opts.first_start.pick || ui.opts.demo.is_some());
         ui.screen.set_dnd_prop(load_prop(
             &ui.character.dir.join("poses/dnd.png"),
             ui.character.background,
@@ -6683,6 +6694,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_setup_link(None, &no_url, false);
             return;
         };
+        let cannot = cannot_link(&setup.hass_url);
         match crate::ha::link::Link::start(setup) {
             Ok(link) => {
                 let qr = qr_image(&link.authorize_url);
@@ -6698,7 +6710,7 @@ impl<S: Screen> Ui<S> {
                 log::warn!(event = "ha_link"; "Home Assistant link: {e}");
                 let l = self.locale.borrow();
                 self.screen
-                    .set_setup_link(None, &word(&l, "setup_cannot", &name), false);
+                    .set_setup_link(None, &word(&l, cannot, &name), false);
             }
         }
     }
@@ -9988,6 +10000,7 @@ mod tests {
             first_start: crate::settings::FirstStart {
                 language: true,
                 home_assistant: true,
+                pick: true,
             },
             link: None,
             update: None,
@@ -10086,6 +10099,44 @@ mod tests {
             })
             .collect();
         assert_eq!(sent, [4, 1, 10]);
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The link page goes back to the search: the Home Assistant picked was the wrong one, moved,
+    /// or cannot be used. Not when its address is the configuration's, nor once linked.
+    #[test]
+    fn the_link_page_searches_again() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir) = headless_ui("setup-search");
+        let w = &ui.screen;
+        let tap = || {
+            // The band's middle button.
+            let position = slint::LogicalPosition::new(830.0, 708.0);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        w.set_page("setup".into());
+        assert_eq!(w.get_page(), "setup", "an address is there");
+        w.set_setup_search(false);
+        tap();
+        assert_eq!(w.get_page(), "setup", "the configuration's address");
+        w.set_setup_search(true);
+        w.set_setup_link(None, "", true);
+        tap();
+        assert_eq!(w.get_page(), "setup", "linked");
+        w.set_setup_link(None, "", false);
+        tap();
+        assert_eq!(w.get_page(), "find-ha");
+        assert_eq!(w.get_find_state(), "searching");
+        // An https address (saved before, or the configuration's) is not blamed on the network.
+        assert_eq!(cannot_link("https://ha.example"), "setup_https");
+        assert_eq!(cannot_link("http://ha.example:8123"), "setup_cannot");
         drop(ui);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -10755,6 +10806,7 @@ mod tests {
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,
@@ -12277,6 +12329,7 @@ mod tests {
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,
@@ -12366,6 +12419,7 @@ mod tests {
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,

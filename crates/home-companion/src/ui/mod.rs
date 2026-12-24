@@ -440,6 +440,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_setup(&self, wifi: &str, ha: &str);
     /// The link page: its QR code (None = leave it), a status line, linked.
     fn set_setup_link(&self, qr: Option<Image>, status: &str, linked: bool);
+    /// The link page's "Search again" (the address was picked on the screen).
+    fn set_setup_search(&self, on: bool);
     fn set_music(&self, m: Option<&MusicView>);
     /// The control center: open or not, its tiles, the brightness (percent) and "Auto".
     fn set_control(
@@ -1665,6 +1667,9 @@ macro_rules! impl_screen {
                 }
                 $m::CompanionWindow::set_setup_status(self, status.into());
                 $m::CompanionWindow::set_setup_linked(self, linked);
+            }
+            fn set_setup_search(&self, on: bool) {
+                $m::CompanionWindow::set_setup_search(self, on);
             }
             fn set_music(&self, m: Option<&MusicView>) {
                 $m::CompanionWindow::set_music_playing(self, m.is_some());

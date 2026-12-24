@@ -343,7 +343,8 @@ its ring and the gold fill) and No stays a target that wins.
   "Later"): a QR code (dark modules on ivory, whole pixels per module) with Home Assistant's authorisation page for
   this body ([design.md](design.md) section 8, `crates/home-companion/src/ha/link.rs`), three steps (scan, confirm
   in Home Assistant, done), a status line under them (gold when linked, or what went wrong in `danger`), the Wi-Fi
-  and Home Assistant lines; band: the language and "Later" ("Close" once linked). Linked, the steps turn gold and the
+  and Home Assistant lines; band: the language, "Search again" (back to the search below, when the address was picked
+  there and not configured; not once linked) and "Later" ("Close" once linked). Linked, the steps turn gold and the
   code dims; after the first setup the home shows a "Setup complete" card.
 - **First start** (the device; the installer asks nothing): **Welcome** (`page == "welcome"`, when neither the
   configuration nor the settings have a language): the character on his stage, each locale's `first_welcome` side by

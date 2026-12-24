@@ -23,7 +23,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(12);
 pub struct Found {
     /// The name it announces (its location's name, "Home").
     pub name: String,
-    /// The address the body will use: its `internal_url`, else `http://<address>:<port>`.
+    /// The address the body will use: its http `internal_url`, else `http://<address>:<port>`.
     pub url: String,
 }
 
@@ -91,16 +91,15 @@ fn txt_value(txt: &str, key: &str) -> Option<String> {
     })
 }
 
-/// A usable http(s) address without its trailing slash.
+/// An address the body can use, without its trailing slash: http, it does not speak TLS
+/// ([`super::endpoint`]).
 fn clean_url(u: &str) -> Option<String> {
     let u = u.trim().trim_end_matches('/');
-    let rest = u
-        .strip_prefix("http://")
-        .or_else(|| u.strip_prefix("https://"))?;
+    let rest = u.strip_prefix("http://")?;
     (!rest.is_empty()).then(|| u.to_string())
 }
 
-/// The URL of one resolved line: `internal_url` when Home Assistant announces one, else the
+/// The URL of one resolved line: `internal_url` when Home Assistant announces an http one, else the
 /// address and the port (IPv6 in brackets; link-local IPv6 is useless without its interface).
 pub fn choose_url(address: &str, port: &str, txt: &str) -> Option<String> {
     if let Some(u) = txt_value(txt, "internal_url")
@@ -287,8 +286,17 @@ mod tests {
     #[test]
     fn url_choice() {
         assert_eq!(
+            choose_url(
+                "192.0.2.1",
+                "8123",
+                "\"internal_url=http://ha.example:8123\""
+            ),
+            Some("http://ha.example:8123".into())
+        );
+        // The body does not speak TLS: an https one would leave it unable to link.
+        assert_eq!(
             choose_url("192.0.2.1", "8123", "\"internal_url=https://ha.example\""),
-            Some("https://ha.example".into())
+            Some("http://192.0.2.1:8123".into())
         );
         // An empty or odd internal_url falls back to the address.
         assert_eq!(

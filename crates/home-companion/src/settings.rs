@@ -1139,6 +1139,9 @@ pub struct FirstStart {
     pub language: bool,
     /// No Home Assistant address in either: the page that finds it on the network.
     pub home_assistant: bool,
+    /// The address is the screen's to pick (none in the configuration), so the setup page lets
+    /// the user pick another.
+    pub pick: bool,
 }
 
 /// The language and Home Assistant's address in use: the language chosen on screen wins over
@@ -1174,6 +1177,7 @@ pub fn apply(cfg: &mut crate::config::Config, s: &Settings) -> FirstStart {
     let first = FirstStart {
         language: language.is_none(),
         home_assistant: url.is_empty(),
+        pick: cfg.home_assistant.url.is_empty(),
     };
     cfg.character.language = language.unwrap_or_else(|| locale::DEFAULT.to_string());
     cfg.home_assistant.url = url;
@@ -1888,7 +1892,8 @@ bitrate = "fast"
             apply(&mut cfg, &s),
             FirstStart {
                 language: true,
-                home_assistant: false
+                home_assistant: false,
+                pick: true
             }
         );
         assert_eq!(cfg.character.language, locale::DEFAULT);
@@ -1900,7 +1905,8 @@ bitrate = "fast"
             apply(&mut cfg, &s),
             FirstStart {
                 language: false,
-                home_assistant: false
+                home_assistant: false,
+                pick: false
             }
         );
         assert_eq!(cfg.character.language, "it");
