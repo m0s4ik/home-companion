@@ -215,6 +215,8 @@ pub enum UiCommand {
     Timers(Vec<TimerView>),
     /// The alarms, by time of day.
     Alarms(Vec<Alarm>),
+    /// This alarm ("07:00") rang to its end and nobody stopped it.
+    AlarmMissed(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.
@@ -402,6 +404,8 @@ pub struct CoreConfig {
     pub wake_check: Option<WakeCheckCfg>,
     pub bell_repeats: u32,
     pub bell_gap: Duration,
+    /// How long an alarm nobody stops rings.
+    pub alarm_ring: Duration,
     pub listen_timeout: Duration,
     pub think_timeout: Duration,
     pub error_show: Duration,
@@ -434,6 +438,7 @@ impl Default for CoreConfig {
             wake_check: None,
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
+            alarm_ring: Duration::from_secs(300),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
             error_show: Duration::from_secs(3),
@@ -672,6 +677,8 @@ pub struct Core {
     last_rows: Vec<TimerView>,
     /// Local timers that are alarms ringing (the screen says "Sveglia").
     alarm_ids: Vec<String>,
+    /// An alarm rings: its bell starts again until then.
+    alarm_until: Option<Instant>,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -930,6 +937,7 @@ impl Core {
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
             alarm_ids: Vec::new(),
+            alarm_until: None,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -1057,7 +1065,8 @@ impl Core {
                 self.ring_wait = None;
                 self.bell_at = Some(now);
             }
-            if self.bell_at.is_some_and(|t| now >= t) {
+            // Only in the ringing phase the bell plays: after an error shown over it, too.
+            if self.phase == Phase::Ringing && self.bell_at.is_some_and(|t| now >= t) {
                 self.bell_at = None;
                 self.start_bell();
             }
@@ -3607,7 +3616,14 @@ impl Core {
                     }
                 } else if self.bell == Some(id) {
                     self.bell = None;
-                    self.clear_ringing();
+                    let now = Instant::now();
+                    if self.alarm_until.is_some_and(|t| now < t) {
+                        // An alarm is there to wake somebody: the bell again.
+                        self.bell_at = Some(now + self.cfg.bell_gap);
+                    } else {
+                        self.tell_missed_alarms();
+                        self.clear_ringing();
+                    }
                 } else if self.ring_speech.as_ref().is_some_and(|s| s.id() == id) {
                     self.ring_speech = None;
                 } else if self.replay.as_ref().is_some_and(|s| s.id() == id) {
@@ -3664,6 +3680,9 @@ impl Core {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
             self.summary.rung.push(id.clone());
+            if self.alarm_ids.contains(&id) {
+                self.alarm_until = Some(Instant::now() + self.cfg.alarm_ring);
+            }
             if !self.ringing.contains(&id) {
                 self.ringing.push(id);
             }
@@ -3753,6 +3772,16 @@ impl Core {
         self.ui(UiCommand::Messages(cards));
     }
 
+    /// Nobody stopped the alarms that rang to their end: a card says so.
+    fn tell_missed_alarms(&self) {
+        for id in self.ringing.iter().filter(|id| self.alarm_ids.contains(id)) {
+            if let Some(t) = self.d.timers.get(id) {
+                log::warn!(event = "alarm_missed", id = id.as_str(); "alarm {} rang to its end, nobody stopped it", t.label());
+                self.ui(UiCommand::AlarmMissed(t.label()));
+            }
+        }
+    }
+
     fn stop_bell(&mut self) {
         if let Some(b) = self.bell.take() {
             self.d.player.stop(b);
@@ -3767,6 +3796,7 @@ impl Core {
         }
         self.ring_wait = None;
         self.bell_at = None;
+        self.alarm_until = None;
         if let Some(s) = self.ring_speech.take() {
             s.abort();
         }

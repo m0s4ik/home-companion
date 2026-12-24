@@ -256,7 +256,8 @@ its ring and the gold fill) and No stays a target that wins.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
   stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
-  The character uses `timer_finished`, falling back to `speaking`.
+  The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
+  card with an OK on the home.
 - **More**: tiles in the order of use: Timers and alarms, Reminders (when the brain answers), Music (while something
   plays; the radio's page while the radio is what plays), Shopping (when a list is configured), Memories (when the
   brain answers; "2 to confirm" when something waits), Conversations, Home Assistant, **Widgets** ("5 on the home ·

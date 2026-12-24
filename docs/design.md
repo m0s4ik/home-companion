@@ -203,7 +203,9 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   Assistant).
 - **Alarms** (hour, minute, days) belong to the body only and ring like a timer.
 - Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart.
-- Stopped by the stop words, by touching the screen, or by Home Assistant.
+- Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
+  `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
+  leaves a card on the home ("The 07:00 alarm · It rang, but nobody stopped it") until its OK.
 
 ## 6. Language and native parts
 

@@ -155,8 +155,9 @@ hear announcements and messages; replies and calls need home-companion at both e
 Timers and alarms live **on the device**: "set a pasta timer for 10 minutes", "wake me up at 7", "what timers do I
 have", "how long is left for the pasta", "cancel the timer" are reflexes, understood locally and done at once, and
 they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, each with its name, pause and
-resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
-Assistant sees them as the satellite's timers.
+resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. An
+alarm rings for up to five minutes, and leaves a card if nobody stopped it. Home Assistant sees them as the
+satellite's timers.
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.

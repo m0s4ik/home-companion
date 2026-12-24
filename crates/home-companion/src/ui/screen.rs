@@ -1746,7 +1746,8 @@ struct Desk {
     shopping: Option<Vec<ShopList>>,
     /// Calendar events from the brain (`BrainMsg::Upcoming`), soonest first.
     events: Vec<Upcoming>,
-    /// Cards sent by Home Assistant (`home_companion_card`).
+    /// Cards sent by Home Assistant (`home_companion_card`), and the missed alarms'
+    /// ([`MISSED_ALARM`]).
     ha_cards: cards::HaCards,
     /// home-companion-brain's reminders still to come (due, seconds since the epoch; text), soonest first.
     upcoming: Vec<(i64, String)>,
@@ -5498,6 +5499,24 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
             }
+            UiCommand::AlarmMissed(time) => {
+                let card = {
+                    let l = self.locale.borrow();
+                    crate::ha::events::HaCard {
+                        // The same alarm missed again takes the place of its card.
+                        id: Some(format!("{MISSED_ALARM}{time}")),
+                        title: Some(l.text("alarm_missed_title").replace("{time}", &time)),
+                        text: l.text("alarm_missed_text").to_string(),
+                        icon: Some("mdi:alarm".into()),
+                        ..Default::default()
+                    }
+                };
+                self.desk
+                    .borrow_mut()
+                    .ha_cards
+                    .apply(crate::ha::events::CardEvent::Show(card), Instant::now());
+                self.refresh_home();
+            }
             UiCommand::Messages(rows) => {
                 self.desk.borrow_mut().ringing = rows;
                 self.refresh_ringing();
@@ -8555,8 +8574,11 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         // Told to Home Assistant (an automation may tick a task off, say): only a real OK, and
-        // only for a card that has an id; a channel send, nothing waits for it.
-        if let Some(id) = taken.and_then(|card| card.id)
+        // only for a card that has an id; a channel send, nothing waits for it. The body's own
+        // (a missed alarm) is none of its business.
+        if let Some(id) = taken
+            .and_then(|card| card.id)
+            .filter(|id| !id.starts_with(MISSED_ALARM))
             && let Some(tx) = self.hub_tx.borrow().as_ref()
         {
             let _ = tx.send(HubCmd::Fire {
@@ -9372,6 +9394,9 @@ impl<S: Screen> Ui<S> {
 pub(crate) const BAR_ANSWER: usize = 70;
 /// Who answers (one brain for now: Home Assistant's Assist pipeline).
 const BRAIN: &str = "Home Assistant";
+/// How the id of a missed alarm's card starts (its time follows): the body's own card among
+/// Home Assistant's.
+const MISSED_ALARM: &str = "home-companion-missed-alarm-";
 /// "Now" in demo mode: 2026-11-03 14:25 UTC (tools/shoot-golden.sh runs with TZ=UTC).
 const DEMO_NOW: f64 = 1_793_715_900.0;
 /// The evening demos' "now": DEMO_NOW + 4 h 45 min = 19:10, after the sample's sunset.
@@ -12102,6 +12127,38 @@ mod tests {
         let kinds = ui.card_kinds.borrow().clone();
         assert_eq!(kinds.iter().filter(|k| **k == "status").count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An alarm nobody stopped leaves its card until the OK, which Home Assistant is not told.
+    #[test]
+    fn a_missed_alarm_leaves_a_card() {
+        let (ui, dir) = headless_ui("missed-alarm");
+        let (hub, fired) = std::sync::mpsc::channel();
+        ui.set_hub(hub, Vec::new());
+        let missed = |t: &str| ui.apply(UiCommand::AlarmMissed(t.into()));
+        let cards = || ui.desk.borrow().ha_cards.views("");
+        missed("07:00");
+        missed("07:10");
+        // The day after: the same card, not one more.
+        missed("07:00");
+        assert_eq!(
+            cards(),
+            ["07:00", "07:10"].map(|t| (
+                format!("The {t} alarm"),
+                "It rang, but nobody stopped it.".to_string(),
+                "hc-alarm"
+            ))
+        );
+        let i = ui
+            .card_kinds
+            .borrow()
+            .iter()
+            .position(|k| *k == "hc-alarm")
+            .expect("the card on the home");
+        assert!(ui.ha_card_ok(i));
+        assert_eq!(cards().len(), 1);
+        assert!(!fired.try_iter().any(|c| matches!(c, HubCmd::Fire { .. })));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The OK on one of Home Assistant's cards fires `home_companion_card_ok` with the card's id:

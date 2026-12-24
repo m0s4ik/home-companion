@@ -371,6 +371,10 @@ pub struct Setup {
     pub music: bool,
     /// The wake word is detected once, at the first home view.
     pub wake: bool,
+    /// An alarm set once for this very minute.
+    pub alarm: bool,
+    /// How long an alarm nobody stops rings (None: the core's own).
+    pub alarm_ring: Option<Duration>,
 }
 
 impl Setup {
@@ -385,7 +389,14 @@ impl Setup {
             listen_timeout: None,
             music: false,
             wake: false,
+            alarm: false,
+            alarm_ring: None,
         }
+    }
+    /// An alarm set once for this very minute: it rings at the first tick.
+    pub fn alarm(mut self) -> Setup {
+        self.alarm = true;
+        self
     }
     /// The conversation starts from the wake word, not from a button.
     pub fn wake(mut self) -> Setup {
@@ -576,6 +587,16 @@ pub fn run_setup(setup: Setup) -> Run {
         )
     });
     let brain = FakeBrain::default();
+    let mut alarms = home_companion::alarms::Alarms::in_memory();
+    if setup.alarm {
+        // Not in a minute's last seconds: the core must see the same one.
+        let left = 60 - now_ms() / 1000 % 60;
+        if left <= 5 {
+            std::thread::sleep(Duration::from_secs(left));
+        }
+        let now = home_companion::alarms::Now::local();
+        alarms.add(now.hour as u8, now.minute as u8, 0);
+    }
     let deps = Deps {
         presence: Default::default(),
         sender: server.sender(),
@@ -586,7 +607,7 @@ pub fn run_setup(setup: Setup) -> Run {
         audio: Some(audio),
         server: Some(server),
         timers: Timers::in_memory(),
-        alarms: home_companion::alarms::Alarms::in_memory(),
+        alarms,
         settings: None,
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
@@ -612,6 +633,9 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     if let Some(window) = setup.follow_up {
         core_cfg.follow_up_window = window;
+    }
+    if let Some(t) = setup.alarm_ring {
+        core_cfg.alarm_ring = t;
     }
     if let Some(t) = setup.listen_timeout {
         core_cfg.listen_timeout = t;
