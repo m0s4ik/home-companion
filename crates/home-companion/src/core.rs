@@ -464,6 +464,8 @@ pub struct Summary {
     pub detections_sent: u32,
     /// The cues played, by name ("success", "wake"…), in order.
     pub cues: Vec<&'static str>,
+    /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
+    pub suspends: Vec<Option<u64>>,
 }
 
 /// Everything the core drives. `audio` and `server` are owned so the core can stop them at
@@ -4096,6 +4098,7 @@ impl Core {
             alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer or alarm")),
             if dry { " (dry run)" } else { "" }
         );
+        self.summary.suspends.push(alarm);
         self.ui(UiCommand::Suspending);
         // Let the screen go dark first.
         std::thread::sleep(Duration::from_millis(400));

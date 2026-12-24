@@ -373,6 +373,8 @@ pub struct Setup {
     pub wake: bool,
     /// An alarm set once for this very minute.
     pub alarm: bool,
+    /// An alarm set once for this minute (seconds since the epoch).
+    pub alarm_at: Option<i64>,
     /// How long an alarm nobody stops rings (None: the core's own).
     pub alarm_ring: Option<Duration>,
     /// The timers kept in this file (None: in memory).
@@ -392,6 +394,7 @@ impl Setup {
             music: false,
             wake: false,
             alarm: false,
+            alarm_at: None,
             alarm_ring: None,
             timers: None,
         }
@@ -599,6 +602,10 @@ pub fn run_setup(setup: Setup) -> Run {
         }
         let now = home_companion::alarms::Now::local();
         alarms.add(now.hour as u8, now.minute as u8, 0);
+    }
+    if let Some(t) = setup.alarm_at {
+        let at = home_companion::alarms::Now::at(t);
+        alarms.add(at.hour as u8, at.minute as u8, 0);
     }
     let deps = Deps {
         presence: Default::default(),
