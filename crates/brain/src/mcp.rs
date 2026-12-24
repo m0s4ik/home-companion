@@ -119,6 +119,14 @@ fn serve(brain: &Brain, stream: TcpStream) -> std::io::Result<()> {
             };
         }
     };
+    if matches!(req.method.as_str(), "GET" | "HEAD") {
+        // A recorded voice on its way to another room (intercom.rs).
+        if let Some(wav) = brain.clip(req.path()) {
+            return httpd::Response::new(200)
+                .body("audio/wav", wav.as_ref().clone())
+                .write_to(&mut w, req.method == "HEAD");
+        }
+    }
     if req.method != "POST" {
         // No server-to-client stream: the client goes on with POSTs only.
         return respond(&mut w, 405, "");
@@ -309,6 +317,8 @@ mod tests {
         let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
         assert!(ask(post(note)).starts_with("HTTP/1.1 202"));
         assert!(ask(b"GET /mcp HTTP/1.1\r\n\r\n".to_vec()).starts_with("HTTP/1.1 405"));
+        // A recorded voice of the intercom: only under its random name.
+        assert!(ask(b"GET /intercom/00.wav HTTP/1.1\r\n\r\n".to_vec()).starts_with("HTTP/1.1 405"));
         assert!(ask(post("{nope")).starts_with("HTTP/1.1 400"));
         let big = format!(
             "POST /mcp HTTP/1.1\r\nContent-Length: {}\r\n\r\n",

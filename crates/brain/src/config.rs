@@ -30,6 +30,16 @@ pub struct Config {
     pub jobs: JobsCfg,
     pub briefing: BriefingCfg,
     pub lists: ListsCfg,
+    pub intercom: IntercomCfg,
+}
+
+/// The intercom between the house's voice satellites (intercom.rs).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct IntercomCfg {
+    /// More names for a room, besides its name and its aliases in Home Assistant:
+    /// `[intercom.names]`, `"Living room" = ["lounge", "downstairs"]`.
+    pub names: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// Lists in Home Assistant the brain may change by voice.
@@ -153,6 +163,7 @@ impl Default for Config {
             jobs: JobsCfg::default(),
             briefing: BriefingCfg::default(),
             lists: ListsCfg::default(),
+            intercom: IntercomCfg::default(),
         }
     }
 }
@@ -267,6 +278,8 @@ mod tests {
         let bad: Config = toml::from_str("[ai]\ntimeout_seconds = 0.0").unwrap();
         assert!(bad.validate().is_err());
         // The key-on-the-device way is gone (branch standby/brain-direct-llm): refused, not ignored.
+        let c: Config = toml::from_str("[intercom.names]\n\"Living room\" = [\"lounge\"]").unwrap();
+        assert_eq!(c.intercom.names["Living room"], ["lounge"]);
         assert!(toml::from_str::<Config>("[llm]\nprovider = \"gemini\"").is_err());
     }
 }

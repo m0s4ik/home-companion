@@ -282,6 +282,33 @@ impl Ha {
         ))
     }
 
+    /// The house's voice satellites with the rooms they are in; `own`: this device's.
+    pub fn satellites(
+        &self,
+        own: &str,
+        timeout: Duration,
+    ) -> Result<crate::intercom::Satellites, String> {
+        let mut r = self
+            .call_many(
+                vec![
+                    json!({"type": "get_states"}),
+                    json!({"type": "config/entity_registry/list_for_display"}),
+                    json!({"type": "config/device_registry/list"}),
+                    json!({"type": "config/area_registry/list"}),
+                ],
+                timeout,
+            )?
+            .into_iter();
+        let mut next = || r.next().unwrap_or_else(|| Err("no answer".into()));
+        let states = next()?;
+        let registry = next().unwrap_or(Value::Null);
+        let devices = next().unwrap_or(Value::Null);
+        let areas = next().unwrap_or(Value::Null);
+        Ok(crate::intercom::Satellites::from(
+            &states, &registry, &devices, &areas, own,
+        ))
+    }
+
     /// A service of the entity's own domain on one entity (`light.turn_on`, `cover.open_cover`…).
     pub fn control(
         &self,

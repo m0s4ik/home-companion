@@ -20,3 +20,5 @@
 {"event":"sounds","id":11,"action":"on","sound":"rain"}
 {"event":"sounds","id":12,"action":"timer","minutes":30}
 {"event":"sounds","id":13,"action":"list"}
+{"event":"intercom","id":14,"action":"call","to":["assist_satellite.kitchen"],"room":"Kitchen"}
+{"event":"intercom","id":15,"action":"hang_up","to":[],"room":""}

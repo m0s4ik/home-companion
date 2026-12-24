@@ -703,6 +703,32 @@ fn announce_goes_to_every_satellite_or_the_named_ones() {
         last(&f)["target"]["entity_id"],
         json!(["assist_satellite.hall"])
     );
+    // A room by its name in Home Assistant (areas), as the user says it.
+    let (r, err) = tool(
+        &b,
+        "announce",
+        json!({"message": "Ciao", "rooms": ["the kitchen"]}),
+    );
+    assert!(!err && r.to_string().contains("Kitchen"), "{r}");
+    assert_eq!(
+        last(&f)["target"]["entity_id"],
+        json!(["assist_satellite.kitchen"])
+    );
+    // This device's own satellite never announces for the whole house: the user is there.
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.kitchen"))
+        .unwrap();
+    let (_, err) = tool(&b, "announce", json!({"message": "Ciao"}));
+    assert!(!err);
+    assert_eq!(
+        last(&f)["target"]["entity_id"],
+        json!(["assist_satellite.hall"])
+    );
+    let (r, err) = tool(
+        &b,
+        "announce",
+        json!({"message": "Ciao", "rooms": ["attic"]}),
+    );
+    assert!(err && r.to_string().contains("Hall"), "{r}");
     // Unknown satellite, empty message: refused; long text is cut.
     let (_, err) = tool(
         &b,
@@ -722,6 +748,148 @@ fn announce_goes_to_every_satellite_or_the_named_ones() {
             .count()
             <= 201
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The body's side of the intercom: its subscription, a request and its answer.
+fn body(dir: &std::path::Path) -> std::os::unix::net::UnixStream {
+    let s = std::os::unix::net::UnixStream::connect(dir.join("c.sock")).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(8)))
+        .unwrap();
+    s
+}
+
+fn line(r: &mut impl std::io::BufRead) -> Value {
+    let mut l = String::new();
+    r.read_line(&mut l).unwrap();
+    serde_json::from_str(l.trim()).unwrap()
+}
+
+#[test]
+fn the_intercom_finds_the_room_and_asks_the_body() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![
+            ("assist_satellite.kitchen", "Alfred"),
+            ("assist_satellite.hall", "Hall"),
+        ],
+        areas: vec![("assist_satellite.kitchen", "Cucina")],
+        ..Fake::default()
+    };
+    let (cfg, dir) = setup("intercom", &fake_ha(f.clone()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.hall"))
+        .unwrap();
+    let (r, err) = tool(&b, "intercom", json!({"action": "call", "room": "cucina"}));
+    assert!(err && r.to_string().contains("not connected"), "{r}");
+    let _screen = Screen::connect(&b, &dir);
+    let mut s = body(&dir);
+    s.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"intercom\"]}\n")
+        .unwrap();
+    let mut sub = BufReader::new(s);
+    assert_eq!(line(&mut sub)["ok"], true);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let d = dir.clone();
+    let body_side = std::thread::spawn(move || {
+        let ev = line(&mut sub);
+        let mut s = body(&d);
+        writeln!(
+            s,
+            "{}",
+            json!({"cmd": "intercom.result", "id": ev["id"], "result": {}})
+        )
+        .unwrap();
+        assert_eq!(line(&mut BufReader::new(s))["taken"], true);
+        ev
+    });
+    let (r, err) = tool(
+        &b,
+        "intercom",
+        json!({"action": "call", "room": "la cucina"}),
+    );
+    assert!(!err && r["to"] == "Cucina", "{r}");
+    let ev = body_side.join().unwrap();
+    assert_eq!(ev["to"], json!(["assist_satellite.kitchen"]));
+    assert_eq!(
+        (ev["action"].as_str(), ev["room"].as_str()),
+        (Some("call"), Some("Cucina"))
+    );
+    // Its own room, a room that is not there, no room: said, nothing asked of the body.
+    for room in ["hall", "garage", ""] {
+        let (r, err) = tool(&b, "intercom", json!({"action": "message", "room": room}));
+        assert!(err, "{room}: {r}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_recorded_voice_goes_out_as_an_announcement_after_its_signal() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![
+            ("assist_satellite.kitchen", "Alfred"),
+            ("assist_satellite.hall", "Hall"),
+        ],
+        areas: vec![("assist_satellite.hall", "Ingresso")],
+        ..Fake::default()
+    };
+    let (cfg, dir) = setup("voice", &fake_ha(f.clone()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.hall"))
+        .unwrap();
+    let _screen = Screen::connect(&b, &dir);
+    let send = |head: Value, pcm: &[u8]| {
+        let mut s = body(&dir);
+        writeln!(s, "{head}").unwrap();
+        s.write_all(pcm).unwrap();
+        line(&mut BufReader::new(s))
+    };
+    // Longer than a request's line may be.
+    let pcm = vec![7u8; 100_000];
+    let r = send(
+        json!({"cmd": "intercom.send", "kind": "message", "to": ["assist_satellite.kitchen"],
+               "bytes": pcm.len()}),
+        &pcm,
+    );
+    assert_eq!(r["ok"], true, "{r}");
+    let calls = f.calls.lock().unwrap().clone();
+    let i = calls
+        .iter()
+        .position(|c| c["type"] == "fire_event")
+        .unwrap();
+    assert_eq!(calls[i]["event_type"], "home_companion_intercom");
+    assert_eq!(
+        calls[i]["event_data"],
+        json!({"kind": "message", "from": "assist_satellite.hall", "from_name": "Ingresso",
+               "to": ["assist_satellite.kitchen"], "call": "", "why": ""})
+    );
+    let a = &calls[i + 1];
+    assert_eq!(a["service"], "announce");
+    assert_eq!(
+        a["target"]["entity_id"],
+        json!(["assist_satellite.kitchen"])
+    );
+    let url = a["service_data"]["media_id"].as_str().unwrap();
+    assert!(
+        url.starts_with("http://127.0.0.1:10701/intercom/") && url.ends_with(".wav"),
+        "{url}"
+    );
+    // Played: gone.
+    assert!(b.clip(url.split(":10701").nth(1).unwrap()).is_none());
+    // Odd or too many bytes, a kind that is none, nobody to send to.
+    for bad in [
+        json!({"cmd": "intercom.send", "kind": "message", "to": ["assist_satellite.kitchen"], "bytes": 3}),
+        json!({"cmd": "intercom.send", "kind": "message", "to": ["assist_satellite.kitchen"], "bytes": 99_000_000}),
+        json!({"cmd": "intercom.send", "kind": "shell", "to": ["assist_satellite.kitchen"], "bytes": 2}),
+        json!({"cmd": "intercom.send", "kind": "message", "to": ["light.kitchen"], "bytes": 2}),
+    ] {
+        assert_eq!(send(bad.clone(), &[0, 0])["ok"], false, "{bad}");
+    }
+    let r = send(
+        json!({"cmd": "intercom.signal", "kind": "ring", "call": "c1", "to": ["assist_satellite.kitchen"]}),
+        &[],
+    );
+    assert_eq!(r["ok"], true, "{r}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

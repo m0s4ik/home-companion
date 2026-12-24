@@ -14,3 +14,5 @@
 {"cmd":"radio.result","id":10,"result":{"state":"off","station":"","artist":"","title":"","favourites":["Jazz Example"]}}
 {"cmd":"sounds.result","id":11,"result":{"on":"rain","already":false}}
 {"cmd":"sounds.result","id":13,"result":{"sounds":[{"key":"rain","on":true,"level":70}],"timer_minutes":null}}
+{"cmd":"intercom.result","id":14,"result":{"to":"Kitchen"}}
+{"cmd":"intercom.signal","kind":"ring","call":"1a2b","to":["assist_satellite.kitchen"]}

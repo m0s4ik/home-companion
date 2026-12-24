@@ -23,6 +23,7 @@
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
 //! | `radio` | `id`, `action` (`play`, `stop`, `status`), `name` (with `play`, optional) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
+//! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
 
 use serde_json::{Value, json};
 
@@ -128,6 +129,11 @@ pub fn radio(id: i64, action: &str, name: Option<&str>) -> Value {
     }
 }
 
+/// The intercom tool's question to the body (intercom.rs): it answers with `intercom.result`.
+pub fn intercom(id: i64, action: &str, to: &[String], room: &str) -> Value {
+    json!({"event": "intercom", "id": id, "action": action, "to": to, "room": room})
+}
+
 /// The board's notes, all of them.
 pub fn notes(items: &[crate::notes::Note]) -> Value {
     json!({"event": "notes", "items": items})
@@ -192,6 +198,8 @@ mod tests {
             crate::sounds::Action::On("rain".into()).event(11),
             crate::sounds::Action::Timer(30).event(12),
             crate::sounds::Action::List.event(13),
+            intercom(14, "call", &["assist_satellite.kitchen".into()], "Kitchen"),
+            intercom(15, "hang_up", &[], ""),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

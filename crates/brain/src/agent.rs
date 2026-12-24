@@ -79,6 +79,11 @@ pub struct Brain {
     radio_wait: crate::radio::Waiting,
     /// The sounds tool's questions to the body, waiting for their `sounds.result`.
     sounds_wait: crate::radio::Waiting,
+    /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
+    intercom_wait: crate::radio::Waiting,
+    clips: crate::intercom::Clips,
+    /// This device's satellite, its room and when it was asked.
+    own_room: Mutex<Option<(String, String, std::time::Instant)>>,
 }
 
 /// A fact the end-of-conversation model was shown (known or to confirm): the only ids its
@@ -715,6 +720,9 @@ impl Brain {
             residents: Mutex::new(None),
             radio_wait: crate::radio::Waiting::default(),
             sounds_wait: crate::radio::Waiting::default(),
+            intercom_wait: crate::radio::Waiting::default(),
+            clips: crate::intercom::Clips::default(),
+            own_room: Mutex::new(None),
             clock,
             cfg,
         })
@@ -1461,6 +1469,7 @@ impl Brain {
             "show_view" => self.show_view(&call.args),
             "take_photo" => self.take_photo(),
             "announce" => self.announce_tool(&call.args),
+            "intercom" => self.intercom(&call.args),
             "schedule" => self.schedule(&call.args),
             "list_jobs" => {
                 let m = self.mem();
@@ -2034,19 +2043,41 @@ impl Brain {
         if self.ha().is_some() {
             v.push(ToolSpec {
                 name: "announce",
-                description: "Say a short message aloud on the house's voice satellites, for everyone: \
-                              'dì a tutti che la cena è pronta', 'tell everyone dinner is ready'. \
-                              Plain text, one or two sentences, in the language of the house. By \
-                              default on every satellite; satellites (assist_satellite.* entities) \
-                              limits it. Not for reminders (schedule).",
+                description: "Say a short message aloud on the house's other voice satellites, in the \
+                              assistant's voice: 'avvisa casa che è pronto a tavola', 'tell everyone \
+                              dinner is ready'. Plain text, one or two sentences, in the language of \
+                              the house. Without rooms it goes to every other satellite of the house \
+                              (never this one: the user is here); rooms limits it to the rooms the \
+                              user named. To tell ONE room something use intercom (it sends the \
+                              user's own voice). Not for reminders (schedule).",
                 parameters: obj(
                     json!({
                         "message": {"type": "string", "description": "what to say, plain text, at most 200 characters"},
-                        "satellites": {"type": "array", "items": {"type": "string"}, "description": "assist_satellite.* entities (default: all)"}
+                        "rooms": {"type": "array", "items": {"type": "string"}, "description": "the rooms as the user said them (default: the whole house)"}
                     }),
                     &["message"],
                 ),
             });
+            {
+                v.push(ToolSpec {
+                    name: "intercom",
+                    description: "Talk with another room through its voice satellite, in the user's own \
+                                  voice. message: the user just said what to tell a room ('di' al salone \
+                                  che scendo', 'tell the office lunch is ready'): their recording is \
+                                  sent, at once. record: they want to send a message to a room but have \
+                                  not said it yet: the microphone opens. call: a live call with a room \
+                                  ('chiama il salone', 'call the kitchen'). reply: answer the call or \
+                                  the message that came ('rispondi'). hang_up: close or refuse the call. \
+                                  Rooms only, never phone numbers or people outside the house.",
+                    parameters: obj(
+                        json!({
+                            "action": {"type": "string", "enum": ["message", "record", "call", "reply", "hang_up"]},
+                            "room": {"type": "string", "description": "the room as the user said it (message, record, call)"}
+                        }),
+                        &["action"],
+                    ),
+                });
+            }
             v.push(ToolSpec {
                 name: "home_entities",
                 description: "The house: the devices and sensors the user exposed, one per line with \
@@ -2739,7 +2770,14 @@ impl Brain {
         )
     }
 
-    /// The `announce` tool: a message said by the voice satellites.
+    /// The house's voice satellites and their rooms.
+    fn satellites(&self) -> Result<crate::intercom::Satellites, String> {
+        self.ha()
+            .ok_or("Home Assistant is not configured")?
+            .satellites(&self.satellite(), Duration::from_secs(10))
+    }
+
+    /// The `announce` tool: a message said by the other rooms' voice satellites.
     fn announce_tool(&self, args: &Value) -> Result<Value, String> {
         let message = sanitize(
             args.get("message")
@@ -2752,32 +2790,184 @@ impl Brain {
             return Err("message: what to say".into());
         }
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
-        let named: Vec<String> = args
-            .get("satellites")
-            .and_then(Value::as_array)
-            .into_iter()
+        // `satellites`: entities, as an agent that read the older tool still says.
+        let rooms: Vec<String> = ["rooms", "satellites"]
+            .iter()
+            .filter_map(|k| args.get(*k).and_then(Value::as_array))
             .flatten()
             .filter_map(Value::as_str)
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
-        let all = self.states_of("assist_satellite")?;
-        let targets: Vec<String> = if named.is_empty() {
-            all.into_iter().map(|(id, _)| id).collect()
-        } else {
-            if let Some(bad) = named.iter().find(|n| !all.iter().any(|(id, _)| id == *n)) {
-                return Err(format!("{bad} is not a voice satellite of this house"));
-            }
-            named
-        };
-        if targets.is_empty() {
-            return Err("this house has no voice satellite to announce on".into());
-        }
+        let to = self
+            .satellites()?
+            .targets(&rooms, &self.cfg.intercom.names)?;
+        let entities: Vec<&str> = to.iter().map(|s| s.entity.as_str()).collect();
         let cmd = json!({"type": "call_service", "domain": "assist_satellite", "service": "announce",
-            "service_data": {"message": message}, "target": {"entity_id": targets}});
-        ha.call(cmd, Duration::from_secs(15))?;
-        log::info!(event = "brain_announce", satellites = targets.len(); "announced on {} satellites", targets.len());
-        Ok(json!({"announced_on": targets.len()}))
+            "service_data": {"message": message}, "target": {"entity_id": entities}});
+        ha.call(cmd, Duration::from_secs(25))?;
+        log::info!(event = "brain_announce", satellites = to.len(); "announced on {}", entities.join(", "));
+        let names: Vec<String> = to.iter().map(|s| sanitize(s.room(), 60)).collect();
+        Ok(json!({"announced_on": to.len(), "rooms": names}))
+    }
+
+    /// The `intercom` tool: the room is found here, the body does the rest (its microphone, its
+    /// speaker, the user's voice) and says how it stands with `intercom.result`.
+    fn intercom(&self, args: &Value) -> Result<Value, String> {
+        use crate::intercom::{Action, WAIT, fact};
+        let action = Action::parse(args)?;
+        let hub = self
+            .hub
+            .get()
+            .filter(|h| h.subscribers_of("intercom") > 0)
+            .ok_or("the intercom is not available: the device is not connected")?;
+        let to = if action.needs_room() {
+            let room = args.get("room").and_then(Value::as_str).unwrap_or("");
+            if room.trim().is_empty() {
+                return Err("room: which room? Ask the user".into());
+            }
+            self.satellites()?
+                .targets(&[room.to_string()], &self.cfg.intercom.names)?
+        } else {
+            Vec::new()
+        };
+        if action == Action::Call && to.len() > 1 {
+            return Err(
+                "a call goes to one room: ask which (announce speaks to the whole house)".into(),
+            );
+        }
+        let name = {
+            let mut rooms: Vec<&str> = to.iter().map(|s| s.room()).collect();
+            rooms.dedup();
+            sanitize(&rooms.join(", "), 80)
+        };
+        let id = self.next_id();
+        self.intercom_wait.expect(id);
+        let entities: Vec<String> = to.iter().map(|s| s.entity.clone()).collect();
+        hub.broadcast(&[crate::events::intercom(id, action.name(), &entities, &name)]);
+        log::info!(event = "brain_intercom", action = action.name(), rooms = to.len(); "intercom: {} to the device", action.name());
+        match self.intercom_wait.wait(id, WAIT) {
+            Some(r) => fact(action, &name, &r),
+            None => Err("the device did not answer in time: nothing was sent".into()),
+        }
+    }
+
+    /// The body's `intercom.result` for the `intercom` event `id`: true when the tool still waits.
+    pub fn intercom_result(&self, id: i64, result: Value) -> bool {
+        self.intercom_wait.deliver(id, result)
+    }
+
+    /// A recorded voice Home Assistant fetches (mcp.rs).
+    pub fn clip(&self, path: &str) -> Option<Arc<Vec<u8>>> {
+        self.clips.get(path)
+    }
+
+    /// The event of one signal from this device: who it is, for whom.
+    fn intercom_event(&self, req: &Value) -> Result<Value, String> {
+        let kind = req.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !crate::intercom::KINDS.contains(&kind) {
+            return Err(format!(
+                "kind {kind:?}: one of {:?}",
+                crate::intercom::KINDS
+            ));
+        }
+        let to: Vec<&str> = req
+            .get("to")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|e| e.starts_with("assist_satellite."))
+            .collect();
+        if to.is_empty() {
+            return Err("to: assist_satellite.* entities".into());
+        }
+        let own = self.satellite();
+        if own.is_empty() {
+            return Err("this device's own satellite is not known yet".into());
+        }
+        let text = |k: &str, max: usize| {
+            sanitize(req.get(k).and_then(Value::as_str).unwrap_or("").trim(), max)
+        };
+        Ok(
+            json!({"type": "fire_event", "event_type": crate::intercom::EVENT, "event_data": {
+            "kind": kind, "from": own, "from_name": self.own_room(), "to": to,
+            "call": text("call", 40), "why": text("why", 20)}}),
+        )
+    }
+
+    /// The room this device is in, as the other one shows it; asked of Home Assistant once
+    /// every ten minutes (it may be moved).
+    fn own_room(&self) -> String {
+        let own = self.satellite();
+        {
+            let c = lock(&self.own_room);
+            if let Some((entity, room, at)) = c.as_ref()
+                && *entity == own
+                && at.elapsed() < Duration::from_secs(600)
+            {
+                return room.clone();
+            }
+        }
+        let room = self
+            .satellites()
+            .ok()
+            .and_then(|s| s.own().map(|s| sanitize(s.room(), 60)));
+        match room {
+            Some(r) => {
+                *lock(&self.own_room) = Some((own, r.clone(), std::time::Instant::now()));
+                r
+            }
+            None => self.device_name(),
+        }
+    }
+
+    /// A signal to another companion (`intercom.signal`): an event on Home Assistant's bus.
+    pub fn intercom_signal(&self, req: &Value) -> Result<(), String> {
+        let ev = self.intercom_event(req)?;
+        self.ha()
+            .ok_or("Home Assistant is not configured")?
+            .call(ev, Duration::from_secs(8))
+            .map(|_| ())
+    }
+
+    /// The body's recording (16 kHz mono 16-bit samples) played on the satellites of `to`
+    /// (`intercom.send`): the signal first, so the other screen knows whose voice it is, then the
+    /// announcement. Back once it was played there.
+    pub fn intercom_send(&self, req: &Value, pcm: &[u8]) -> Result<(), String> {
+        let ev = self.intercom_event(req)?;
+        let to = ev["event_data"]["to"].clone();
+        let ha = self.ha().ok_or("Home Assistant is not configured")?;
+        let (host, port, _) = crate::ha::endpoint(&ha.url())?;
+        let me = crate::intercom::local_address(&host, port)?;
+        let my_port = self
+            .cfg
+            .listen
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .ok_or("listen: no port")?;
+        let path = self.clips.put(pcm)?;
+        let url = format!("http://{}{path}", std::net::SocketAddr::new(me, my_port));
+        let seconds = pcm.len() as f64 / 32_000.0;
+        let t = std::time::Instant::now();
+        let r = ha.call_many(
+            vec![
+                ev,
+                json!({"type": "call_service", "domain": "assist_satellite", "service": "announce",
+                    "service_data": {"media_id": url, "preannounce": false},
+                    "target": {"entity_id": to}}),
+            ],
+            Duration::from_secs_f64(seconds + 20.0),
+        );
+        self.clips.drop_path(&path);
+        let mut r = r?.into_iter();
+        // A user who may not send events: the voice plays all the same, without its name.
+        if let Some(Err(e)) = r.next() {
+            log::warn!(event = "brain_intercom"; "the signal was refused: {e}");
+        }
+        r.next().unwrap_or_else(|| Err("no answer".into()))?;
+        log::info!(event = "brain_intercom", seconds = seconds, took_s = t.elapsed().as_secs_f64(); "voice of {seconds:.1} s played in {:.1} s", t.elapsed().as_secs_f64());
+        Ok(())
     }
 }
 

@@ -661,14 +661,16 @@ mod tests {
             .collect()
     }
 
+    const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
     fn contract_events_parse() {
-        // The radio's and the sounds' events go to their own subscriptions (radio/asks.rs and
-        // sounds/asks.rs test them).
+        // The radio's, the sounds' and the intercom's events go to their own subscriptions
+        // (radio/asks.rs, sounds/asks.rs and intercom.rs test them).
         let got: Vec<BrainMsg> = contract(include_str!("../../brain/contract/events.jsonl"))
             .into_iter()
-            .filter(|v| v["event"] != "radio" && v["event"] != "sounds")
+            .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
             .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
             .collect();
         assert_eq!(
@@ -768,10 +770,12 @@ mod tests {
         assert_eq!(note_add("The plumber comes on Tuesday"), req[9]);
         assert_eq!(note_edit(1, "The plumber comes on Wednesday"), req[10]);
         assert_eq!(note_delete(1), req[11]);
-        // Then the radio's and the sounds' answers (radio/asks.rs, sounds/asks.rs test them).
+        // Then the radio's, the sounds' and the intercom's (tested where they are made).
         assert!(req[12..14].iter().all(|r| r["cmd"] == "radio.result"));
-        assert!(req[14..].iter().all(|r| r["cmd"] == "sounds.result"));
-        assert_eq!(req.len(), 16);
+        assert!(req[14..16].iter().all(|r| r["cmd"] == "sounds.result"));
+        assert_eq!(req[16]["cmd"], "intercom.result");
+        assert_eq!(req[17]["cmd"], "intercom.signal");
+        assert_eq!(req.len(), 18);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.
