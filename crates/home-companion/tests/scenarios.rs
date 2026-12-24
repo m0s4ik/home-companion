@@ -795,6 +795,14 @@ fn c22_a_real_question_listens_again() {
         cat(vec![hear("alle cinque", 800), answer("Va bene."), bye(500)]),
     );
     assert_clean(&r);
+    // The brain knows that the answer goes on from the request.
+    let turns = r.port("turn");
+    assert_eq!(turns[0]["follows"], Value::Null, "{turns:?}");
+    assert_eq!(
+        (&turns[1]["text"], &turns[1]["follows"]),
+        (&json!("alle cinque"), &json!(true)),
+        "{turns:?}"
+    );
     assert_eq!(
         r.outcomes(),
         vec![pair("talk", "played"), pair("follow_up", "played")]

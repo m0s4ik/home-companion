@@ -103,12 +103,20 @@ struct Turn {
     /// The body's conversation id, to pair `turn.end`.
     id: u64,
     text: String,
+    /// What the user said just before, when this turn goes on from there (newest first).
+    before: Vec<String>,
     /// The question this turn answers, as the body knows it.
     answers: Option<i64>,
     at_ms: i64,
     /// The tools the agent called during this turn.
     tools: Vec<&'static str>,
 }
+
+/// The sentences before a turn that it is judged with: "remind me", "what?", "to call Luca",
+/// "when?", "tomorrow at nine" are three.
+const TURNS_BEFORE: usize = 2;
+/// How long a turn counts as what the user just said.
+const TURN_MS: i64 = 120_000;
 
 #[derive(Default)]
 struct Turns {
@@ -2175,20 +2183,23 @@ impl Brain {
     }
 
     /// Whether the sentence the user just said (the open or last turn, within two minutes) has
-    /// one of `words`: the writing tools run only then. Nothing heard (Home Assistant's text
+    /// one of `words`, or one it goes on from has ("remind me to call Luca", "when?", "tomorrow
+    /// at nine"): the writing tools run only then. Nothing heard (Home Assistant's text
     /// chat, a script): allowed, there is nothing to judge by.
     fn asked(&self, words: &[&str]) -> bool {
         self.asked_by(|t| asked_in(t, words))
     }
 
-    /// [`Self::asked`] with a test of its own on the user's sentence.
+    /// [`Self::asked`] with a test of its own on each of the user's sentences.
     fn asked_by(&self, test: impl Fn(&str) -> bool) -> bool {
         let t = {
             let t = lock(&self.turns);
             t.open.clone().or_else(|| t.last.clone())
         };
         match t {
-            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < 120_000 => test(&t.text),
+            Some(t) if !t.text.is_empty() && self.now_ms() - t.at_ms < TURN_MS => {
+                test(&t.text) || t.before.iter().any(|s| test(s))
+            }
             _ => true,
         }
     }
@@ -2198,15 +2209,30 @@ impl Brain {
     /// still open, the whole sentence is weighed with the yes/no words of the grammar: a
     /// clear yes or no answers it (via voice_ha); anything else does not.
     pub fn turn(&self, id: u64, text: &str, answers: Option<i64>) {
+        self.turn_on(id, text, answers, answers.is_some());
+    }
+
+    /// [`Self::turn`]; `follows`: the microphone opened by itself after the last answer (a
+    /// question of his, conversation mode), so the user goes on from the turn before.
+    pub fn turn_on(&self, id: u64, text: &str, answers: Option<i64>, follows: bool) {
         let text = sanitize(text, 500);
         let at_ms = self.now_ms();
         {
             let mut t = lock(&self.turns);
             t.seq += 1;
+            let before = match &t.last {
+                Some(l) if follows && at_ms - l.at_ms < TURN_MS => std::iter::once(&l.text)
+                    .chain(&l.before)
+                    .take(TURNS_BEFORE)
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
             let turn = Turn {
                 seq: t.seq,
                 id,
                 text: text.clone(),
+                before,
                 answers,
                 at_ms,
                 tools: Vec::new(),
@@ -2245,7 +2271,7 @@ impl Brain {
         };
         let Some(turn) = turn else { return };
         let answer = sanitize(said, 1000);
-        if answer.is_empty() || turn.text.is_empty() || self.now_ms() - turn.at_ms > 120_000 {
+        if answer.is_empty() || turn.text.is_empty() || self.now_ms() - turn.at_ms > TURN_MS {
             return;
         }
         let at = turn.at_ms / 1000;
@@ -3654,6 +3680,7 @@ const ASK_REMIND: &[&str] = &[
     "rammenta",
     "dimentic",
     "remind",
+    "forget",
     "alert",
     "notify",
     "tell me",
@@ -3662,7 +3689,9 @@ const ASK_REMIND: &[&str] = &[
     "seintje",
     "waarschuw",
     "laat me weten",
+    "vergeten",
     "erinner",
+    "vergess",
     "benachrichtig",
     "sag mir",
     "warn",
@@ -3697,6 +3726,15 @@ mod tests {
         assert!(asked_in("Togli il pane dalla lista", ASK_REMOVE));
         assert!(asked_in("Add milk to the shopping list", ASK_ADD));
         assert!(asked_in("Remind me at 5 to call mum", ASK_REMIND));
+        assert!(asked_in(
+            "Don't let me forget to call mum at five",
+            ASK_REMIND
+        ));
+        assert!(asked_in("Laat me niet vergeten mama te bellen", ASK_REMIND));
+        assert!(asked_in(
+            "Lass mich nicht vergessen, Mama anzurufen",
+            ASK_REMIND
+        ));
         assert!(!asked_in("What's the weather in Rome?", ASK_ADD));
         // Dutch
         assert!(asked_in("Zet melk op de boodschappenlijst", ASK_ADD));

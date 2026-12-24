@@ -589,6 +589,8 @@ struct Run {
     /// The question the conversation answered when the run opened (its `turn`'s `answers` if
     /// the transcript comes after the conversation is gone).
     answering: Option<i64>,
+    /// The microphone had opened by itself (its `turn`'s `follows`).
+    follows: bool,
     /// `played` sent already (a stopped answer): not again at its `audio-stop`.
     played: bool,
     /// Its last message from Home Assistant (or its start).
@@ -1377,7 +1379,7 @@ impl Core {
     }
 
     /// The `turn` of conversation `conv` for the brain: once, with a transcript.
-    fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>) {
+    fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>, follows: bool) {
         if text.trim().is_empty() {
             return;
         }
@@ -1386,7 +1388,7 @@ impl Core {
             return;
         }
         t.sent = true;
-        self.brain_send(crate::brain_link::turn(conv, text, answering));
+        self.brain_send(crate::brain_link::turn(conv, text, answering, follows));
     }
 
     /// The `turn` of conversation `conv` ends (once): Home Assistant's words, or "".
@@ -1566,6 +1568,7 @@ impl Core {
                 conv: c.id,
                 opened: Instant::now(),
                 answering: c.answering,
+                follows: c.trigger == Trigger::FollowUp,
                 played: false,
                 last_heard: Instant::now(),
                 asked_at: None,
@@ -3243,7 +3246,8 @@ impl Core {
         c.heard = text.clone();
         log::info!(event = "transcript", text = text.as_str(); "heard: {text}");
         let (id, answering, swallowed) = (c.id, c.answering, c.policy.swallows());
-        self.start_turn(id, &text, answering);
+        let follows = c.trigger == Trigger::FollowUp;
+        self.start_turn(id, &text, answering, follows);
         if swallowed {
             return;
         }
@@ -3269,7 +3273,7 @@ impl Core {
         match m {
             Message::Transcript(t) => {
                 log::info!(event = "previous_run", conversation = r.conv, text = t.text.as_str(); "transcript of conversation {}'s run: {}", r.conv, t.text);
-                self.start_turn(r.conv, &t.text, r.answering);
+                self.start_turn(r.conv, &t.text, r.answering, r.follows);
             }
             Message::Synthesize(s) => {
                 log::info!(event = "previous_run", conversation = r.conv, answer = s.text.as_str(); "answer of conversation {}'s run: swallowed", r.conv);

@@ -142,9 +142,15 @@ pub fn confirm_answer(id: i64, yes: bool, via: Via) -> Value {
 }
 
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
-/// question open on the screen when the user spoke (None: it answers nothing).
-pub fn turn(id: u64, text: &str, answers: Option<i64>) -> Value {
-    json!({"cmd": "turn", "id": id, "text": text, "answers": answers})
+/// question open on the screen when the user spoke (None: it answers nothing). `follows`: the
+/// microphone opened by itself after an answer (his question, conversation mode), so the user
+/// goes on from the turn before; an `answers` says it already.
+pub fn turn(id: u64, text: &str, answers: Option<i64>, follows: bool) -> Value {
+    let mut v = json!({"cmd": "turn", "id": id, "text": text, "answers": answers});
+    if follows && answers.is_none() {
+        v["follows"] = true.into();
+    }
+    v
 }
 
 /// Home Assistant's answer to the conversation `id`: the turn is over.
@@ -761,8 +767,8 @@ mod tests {
         let req = contract(include_str!("../../brain/contract/requests.jsonl"));
         assert_eq!(confirm_answer(42, true, Via::Screen), req[0]);
         assert_eq!(undo(41), req[1]);
-        assert_eq!(turn(7, "Close the living room blind.", None), req[3]);
-        assert_eq!(turn(8, "sì", Some(42)), req[4]);
+        assert_eq!(turn(7, "Close the living room blind.", None, false), req[3]);
+        assert_eq!(turn(8, "sì", Some(42), true), req[4]);
         assert_eq!(turn_end(7, "Done."), req[5]);
         assert_eq!(confirm_answer(42, false, Via::Stop), req[6]);
         assert_eq!(confirm_answer(42, true, Via::VoiceReflex), req[7]);
@@ -775,7 +781,8 @@ mod tests {
         assert!(req[14..16].iter().all(|r| r["cmd"] == "sounds.result"));
         assert_eq!(req[16]["cmd"], "intercom.result");
         assert_eq!(req[17]["cmd"], "intercom.signal");
-        assert_eq!(req.len(), 18);
+        assert_eq!(turn(9, "Tomorrow at nine", None, true), req[18]);
+        assert_eq!(req.len(), 19);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

@@ -16,3 +16,4 @@
 {"cmd":"sounds.result","id":13,"result":{"sounds":[{"key":"rain","on":true,"level":70}],"timer_minutes":null}}
 {"cmd":"intercom.result","id":14,"result":{"to":"Kitchen"}}
 {"cmd":"intercom.signal","kind":"ring","call":"1a2b","to":["assist_satellite.kitchen"]}
+{"cmd":"turn","id":9,"text":"Tomorrow at nine","answers":null,"follows":true}
