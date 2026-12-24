@@ -4601,7 +4601,7 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x;
             y: Grid.page-y;
             width: Grid.col-width;
-            height: Grid.page-height;
+            height: root.height - Grid.page-y - 16px;
             content-height: max(self.height, widgets-col.preferred-height + 32px);
             widgets-col := VerticalLayout {
                 alignment: start;
