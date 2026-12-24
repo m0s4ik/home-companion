@@ -152,10 +152,12 @@ const NOT_DOOR_ENDINGS: &[&str] = &[
 /// A word of a door or a gate, in any of the languages.
 fn door_word(w: &str) -> bool {
     DOOR_WORDS.contains(&w)
-        || domain_words("door")
-            .iter()
-            .filter(|p| **p != "porta" && **p != "door")
-            .any(|p| w.starts_with(p))
+        // "Gate…", but a network's gateway is none.
+        || (!matches!(w, "gateway" | "gateways")
+            && domain_words("door")
+                .iter()
+                .filter(|p| **p != "porta" && **p != "door")
+                .any(|p| w.starts_with(p)))
         || (DOOR_ENDINGS.iter().any(|e| w.ends_with(e))
             && !NOT_DOOR_ENDINGS.iter().any(|e| w.ends_with(e)))
 }
@@ -394,6 +396,20 @@ mod tests {
             c.entity_gate("cover.cancello", "shutter", "Shelly 2PM"),
             Gate::Never
         );
+        // A gateway is a box of the house's network, not a gate.
+        for (id, name) in [
+            ("cover.gateway_living_room", "Living room shutter"),
+            ("cover.x", "Gateway shutter"),
+            ("cover.x", "Shutter (Gateways 2)"),
+        ] {
+            assert_eq!(c.entity_gate(id, "shutter", name), Gate::Confirm, "{name}");
+            assert_eq!(c.entity_gate(id, "", name), Gate::Confirm, "{name}");
+        }
+        assert_eq!(
+            c.entity_gate("cover.gateway_gate", "shutter", "Shutter"),
+            Gate::Never
+        );
+        assert_eq!(c.entity_gate("cover.x", "", "Gates"), Gate::Never);
         // A shutter or a blind in front of a door is no door.
         for (class, name) in [
             ("shutter", "Tapparella porta finestra"),
