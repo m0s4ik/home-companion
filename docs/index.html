@@ -223,6 +223,7 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .cmd pre .keep { white-space: nowrap; }
 .cmd pre .p { color: #d4ab63; user-select: none; }
 .after { margin-top: 16px; color: var(--ink-3); font-size: 16px; }
+.after code { white-space: nowrap; }
 .by-hand { margin-top: 48px; font: 400 23px/1.2 var(--serif); }
 .by-hand ~ .cmd { margin-top: 20px; }
 
@@ -520,9 +521,9 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     </ol>
     <div class="cmd">
       <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
-      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- <span class="keep">--app home-companion</span></pre>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh <span class="keep">| sh -s --</span> <span class="keep">--app home-companion</span></pre>
     </div>
-    <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. To look before you install, add <code>--dry-run</code> (nothing is written) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
+    <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. The program that talks to the display, <a href="https://github.com/bkerler/edl">edl</a>, is installed if you agree; that takes git, and Homebrew on macOS. To look before you install, add <code>--dry-run</code> (nothing is written to the display) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
     <h3 class="by-hand">Already on Debian? By hand</h3>
     <p class="after">On a display that already runs thinksmart-view-debian, three lines. The installer asks nothing: it checks the system, installs the programs and the speech models, and starts.</p>
     <div class="cmd">

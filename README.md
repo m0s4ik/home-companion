@@ -102,12 +102,15 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/
 It puts [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) on the device over USB (Qualcomm's
 EDL mode), with home-companion chosen in its setup. It says which buttons to press and asks before writing. ⚠️ It
 **replaces everything on the device**: it first copies all of it to the computer (8 GB), the only way back to Lenovo's
-software, so keep that copy. Add `--dry-run` to see every step with nothing written, `--demo` to try it without a
-device. The details are in the system's
+software, so keep that copy (the folder `thinksmart-backup`, where you ran the command). It talks to the device with
+[edl](https://github.com/bkerler/edl), and offers to install it when it is missing: that takes `git`, and Homebrew on
+macOS. Add `--dry-run` to go through the steps with nothing written to the device, `--demo` to try it without a device.
+The details, and what Linux needs to reach the USB device, are in the system's
 [flashing guide](https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command).
 
 The device then restarts and shows a QR code and a six-digit code: scan the first with a phone, type the second in the
-page that opens, give it the Wi-Fi and a login, and it downloads and installs home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
+page that opens, give it the Wi-Fi and a login, and it downloads and installs home-companion by itself. Then follow
+the screen: language → Home Assistant (found on the network) → QR code.
 
 ### By hand, on a device that already runs Debian
 
@@ -165,7 +168,8 @@ tools/release/build-bundle.sh 0.6.0                 # the release bundle
 ```
 
 The bundle also needs the web helper built for arm64 (`WEB_HELPER=<file>`), and `npm` (Debian's package `npm`) to
-fetch the board's icons, or `MDI_JS=<file>`, the `mdi.js` of `@mdi/js` 7.4.47, instead: [packaging/README.md](packaging/README.md#the-release-bundle).
+fetch the board's icons, or `MDI_JS=<file>`, the `mdi.js` of `@mdi/js` 7.4.47, instead:
+[packaging/README.md](packaging/README.md#the-release-bundle).
 
 Contributing, with or without a coding assistant: [AGENTS.md](AGENTS.md).
 The design: [docs/design.md](docs/design.md) and the screen: [docs/ui.md](docs/ui.md).
