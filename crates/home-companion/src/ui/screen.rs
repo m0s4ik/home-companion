@@ -808,6 +808,14 @@ impl Demo {
             page,
             ..home.clone()
         };
+        // Any of them with Home Assistant away: `offline-widget-radio`, `offline-timers` (not
+        // golden ones: the scene of the pose beside every page).
+        if let Some(rest) = s.strip_prefix("offline-") {
+            return Some(Demo {
+                phase: Phase::Offline,
+                ..Demo::parse(rest)?
+            });
+        }
         let d = match s {
             "volume" => Demo {
                 volume: Some(40),
@@ -1646,7 +1654,7 @@ pub struct Ui<S: Screen> {
     /// Linked to Home Assistant (a token of either kind); starts as `opts.ha_linked`.
     ha_linked: Cell<bool>,
     /// What is drawn in the poses without frames (stage.rs).
-    figures: RefCell<HashMap<State, Option<[f32; 4]>>>,
+    figures: RefCell<HashMap<State, Option<Rc<stage::Figure>>>>,
     presence: RefCell<crate::ha::presence::Presence>,
     /// The core's phase; `view` is the one shown (not `Offline` when only Home Assistant's side
     /// of the satellite is missing: ha_ui.rs).
@@ -3311,24 +3319,40 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// Where the character's pose of a state stands, its own frames with it.
-    fn place_of(&self, state: State) -> (character::Crop, stage::Place) {
+    /// Where the character's pose of a state stands, its own frames with it, and the wide stage
+    /// if it takes it.
+    fn place_of(&self, state: State) -> (character::Crop, stage::Place, Option<stage::Wide>) {
         let (_, crop) = self.character.pose(state);
         // Its frames are the same scene. Idle, and what starts from it, stand where the crop
         // puts them.
         let figure = if state == State::Idle || !self.character.has_pose(state) {
             None
         } else {
-            *self.figures.borrow_mut().entry(state).or_insert_with(|| {
-                stage::figure(&self.pose(state), crop, self.character.background)
-            })
+            let mut figures = self.figures.borrow_mut();
+            let f = figures.entry(state).or_insert_with(|| {
+                stage::figure(&self.pose(state), crop, self.character.background).map(Rc::new)
+            });
+            f.clone()
         };
-        (crop, stage::place(self.stage(), crop, figure))
+        let s = self.stage();
+        // The desk makes room for a scene that stays (Home Assistant away); it does not move to
+        // and fro for one that lasts a moment (a conversation, a ringing timer).
+        if stage::rests(state)
+            && let Some(f) = &figure
+            && let Some(w) = stage::place_wide(s, crop, f, self.screen.get_scene_room())
+        {
+            return (crop, w.place, Some(w));
+        }
+        (crop, stage::place(s, crop, figure.map(|f| f.bounds)), None)
     }
 
     fn put_pose(&self, app: &S, state: State, image: Image) {
         let s = self.stage();
-        let (crop, p) = self.place_of(state);
+        let (crop, p, wide) = self.place_of(state);
+        app.set_wide_stage(wide.is_some());
+        if let Some(w) = wide {
+            app.set_scene_page(w.page_scale, w.left, w.floor);
+        }
         app.set_pose_place(
             p.scale * crop.height() as f32 / s.height,
             p.left + crop.width() as f32 * p.scale / 2.0 - s.width / 2.0,
@@ -4220,7 +4244,7 @@ impl<S: Screen> Ui<S> {
             name if self.view.get() == Phase::Home => state_named(name).unwrap_or(State::Idle),
             _ => view(self.view.get()).1,
         };
-        let (crop, p) = self.place_of(state);
+        let (crop, p, _) = self.place_of(state);
         p.rect(crop, a.rect)
     }
 
@@ -10252,6 +10276,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The deck chair's scene has the desk column make room for it, on any page; a conversation
+    /// and the pages that set Home Assistant up have the usual one.
+    #[test]
+    fn the_desk_makes_room_for_the_scene_of_an_absence() {
+        use slint::ComponentHandle;
+        let (ui, dir) = headless_ui("wide-stage");
+        let w = &ui.screen;
+        let wide = || w.global::<super::super::sw::Grid>().get_wide_stage();
+        ui.end_loading();
+        ui.show(Phase::Home);
+        assert!(!wide());
+        ui.show(Phase::Offline);
+        assert!(wide());
+        ui.show(Phase::Listening);
+        assert!(!wide());
+        ui.show(Phase::Offline);
+        w.set_page("timers".into());
+        ui.on_page("timers");
+        assert!(wide());
+        w.set_page("welcome".into());
+        ui.on_page("welcome");
+        assert!(!wide());
+        ui.show(Phase::Home);
+        assert!(!wide());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
         let (ui, dir, _rx) = headless_ui_rx(name);
         (ui, dir)
@@ -10481,6 +10532,7 @@ mod tests {
     ) {
         use crate::radio::Event;
         let (ui, dir, rx) = headless_ui_rx(name);
+        ui.show(Phase::Home);
         let l = ui.locale.borrow().clone();
         ui.on_radio_event(Event::Favourites(samples::radio_favourites(&l)));
         ui.on_radio_event(Event::Status(Some(samples::radio_status(&l))));
@@ -10603,7 +10655,7 @@ mod tests {
                 .collect()
         };
         // Home Assistant there (no status card): the widget has the three slots.
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
         ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
         ui.refresh_home();
@@ -10748,7 +10800,7 @@ mod tests {
         ui.on_radio_event(crate::radio::Event::Favourites(samples::radio_favourites(
             &l,
         )));
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         // The Radio row first: on the screen without scrolling.
         ui.widget_order
             .borrow_mut()
@@ -10794,7 +10846,7 @@ mod tests {
     fn the_empty_radio_widget_opens_the_stations() {
         let (ui, dir, _rx) = headless_ui_rx("radio-invite");
         let w = &ui.screen;
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         *ui.widget_on.borrow_mut() = vec![WidgetKind::Radio.into()];
         ui.refresh_home();
         assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Radio));

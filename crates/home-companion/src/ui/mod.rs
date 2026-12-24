@@ -214,6 +214,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_pose(&self, i: Image);
     /// Its size against the character's height, and how far from its place (stage::place).
     fn set_pose_place(&self, scale: f32, dx: f32, dy: f32);
+    /// A resting scene wider than the stage is on it: the desk column makes room for it.
+    fn set_wide_stage(&self, on: bool);
+    /// On the pages that fill the column: how much smaller, from which left edge and floor.
+    fn set_scene_page(&self, scale: f32, left: f32, floor: f32);
+    /// Where such a scene may reach.
+    fn get_scene_room(&self) -> stage::Room;
     fn set_error_pose(&self, i: Image);
     fn set_dnd_prop(&self, i: Image);
     /// An announcement plays (a due reminder stays on the screen under its voice).
@@ -699,6 +705,21 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_pose_scale(self, scale);
                 $m::CompanionWindow::set_pose_dx(self, dx);
                 $m::CompanionWindow::set_pose_dy(self, dy);
+            }
+            fn set_wide_stage(&self, on: bool) {
+                self.global::<$m::Grid>().set_wide_stage(on);
+            }
+            fn set_scene_page(&self, scale: f32, left: f32, floor: f32) {
+                $m::CompanionWindow::set_scene_page_scale(self, scale);
+                $m::CompanionWindow::set_scene_left(self, left);
+                $m::CompanionWindow::set_scene_floor(self, floor);
+            }
+            fn get_scene_room(&self) -> stage::Room {
+                stage::Room {
+                    beside: $m::CompanionWindow::get_scene_beside(self),
+                    split: $m::CompanionWindow::get_scene_split(self),
+                    below: $m::CompanionWindow::get_scene_below(self),
+                }
             }
             fn set_pose(&self, i: Image) {
                 $m::CompanionWindow::set_pose(self, i)

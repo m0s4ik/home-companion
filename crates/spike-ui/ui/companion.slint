@@ -1577,6 +1577,19 @@ export component CompanionWindow inherits Window {
     property <length> dialog-cx: CasaBridge.visible || root.mirror-t > 0.001 || root.board-cover > 0.5 ? root.width / 2 : Grid.col-cx;
     out property <length> character-top: 30px;
     out property <length> character-height: 740px;
+    // Where a scene wider than the stage may reach (Rust: stage::Room): beside the wide stage's
+    // column down to the end of the middle band, under it as far as the first action. On the
+    // compact home, whose bands end 16 px lower, the whole scene stands 16 px lower.
+    out property <length> scene-beside: Grid.wide-col-x - 8px;
+    out property <length> scene-split: 312px + 288px + 8px;
+    out property <length> scene-below: (Grid.wide-col-x + Grid.screen-width - 48px) / 2 - Grid.slot-dx - Grid.slot-width / 2 - 16px;
+    property <length> scene-drop: Grid.wide-stage && Grid.compact ? 16px : 0px;
+    // The other pages use the column down to the bottom (lists, the music's bar): there the
+    // scene is as much smaller as to stay beside it (Rust), on its left and its floor.
+    in property <float> scene-page-scale: 1;
+    in property <length> scene-left;
+    in property <length> scene-floor;
+    property <float> scene-k: Grid.wide-stage && root.desk-page != "home" ? root.scene-page-scale : 1;
     // The action band's slots (x of each 160 px wide slot).
     property <length> slot-left: Grid.col-cx - Grid.slot-dx - Grid.slot-width / 2;
     property <length> slot-mid: Grid.col-cx - Grid.slot-width / 2;
@@ -1624,20 +1637,20 @@ export component CompanionWindow inherits Window {
 
     // ---- The stage: the character, 740 px tall, centred in x 0..512. Nothing else is drawn here.
     Image {
-        // A scene wider than the stage is drawn smaller, on the same floor (Rust: stage::place).
-        x: root.character-cx + root.pose-dx - self.width / 2;
-        y: root.character-top + root.pose-dy;
-        height: root.character-height * root.pose-scale;
+        // A scene wider than the stage has more room, or is drawn smaller (Rust: ui/stage.rs).
+        x: root.scene-left + (root.character-cx + root.pose-dx - root.scene-left) * root.scene-k - self.width / 2;
+        y: root.scene-floor + (root.character-top + root.pose-dy - root.scene-floor) * root.scene-k + root.scene-drop;
+        height: root.character-height * root.pose-scale * root.scene-k;
         width: root.pose.height > 0 ? self.height * root.pose.width / root.pose.height : 0px;
         source: root.pose;
         image-fit: fill;
         visible: root.frame.width == 0;
     }
     Image {
-        x: root.frame-x;
-        y: root.frame-y;
-        width: root.frame-width;
-        height: root.frame-height;
+        x: root.scene-left + (root.frame-x - root.scene-left) * root.scene-k;
+        y: root.scene-floor + (root.frame-y - root.scene-floor) * root.scene-k + root.scene-drop;
+        width: root.frame-width * root.scene-k;
+        height: root.frame-height * root.scene-k;
         source: root.frame;
         image-fit: fill;
         visible: root.frame.width > 0;
@@ -1652,10 +1665,12 @@ export component CompanionWindow inherits Window {
             && !root.control-open;
         width: 130px;
         height: root.dnd-prop.width > 0 ? self.width * root.dnd-prop.height / root.dnd-prop.width : 0px;
-        // Inside the stage (it ends at Grid.stage-width), next to the right shoe.
-        x: min(root.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
+        // Inside the stage (it ends at Grid.stage-width), next to the right shoe; in a wide scene,
+        // whose feet are further right, on this side of them (the gramophone ends at 138).
+        x: Grid.wide-stage ? 160px * root.scene-k
+            : min(root.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
         // The night's figure stands a little higher (its feet at ~715 px, the day's at ~735).
-        y: root.character-top + root.character-height - (root.night-home ? 38px : 18px) - self.height;
+        y: root.character-top + root.character-height - (root.night-home ? 38px : 18px) - self.height + root.scene-drop;
         source: root.dnd-prop;
         image-fit: fill;
         visible: self.opacity > 0.01;
@@ -1671,7 +1686,7 @@ export component CompanionWindow inherits Window {
         height: 170px;
         width: root.music-prop.height > 0 ? self.height * root.music-prop.width / root.music-prop.height : 0px;
         x: max(8px, root.character-cx - 74px - self.width);
-        y: root.character-top + root.character-height - 18px - self.height;
+        y: root.character-top + root.character-height - 18px - self.height + root.scene-drop;
         source: root.music-prop;
         image-fit: fill;
         visible: self.opacity > 0.01;
@@ -1704,7 +1719,7 @@ export component CompanionWindow inherits Window {
         opacity: self.on ? (self.t < 0.2 ? self.t / 0.2 : 1 - (self.t - 0.2) / 0.8) * 0.8 : 0;
     }
     TouchArea {
-        width: Grid.stage-width;
+        width: Grid.col-x;
         height: root.height;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
@@ -2812,9 +2827,9 @@ export component CompanionWindow inherits Window {
             height: Grid.band-y - Grid.page-y - 16px;
             viewport-height: ceil(root.photo-thumbs.length / 3) * (192px + 16px);
             for th[i] in root.photo-thumbs: Rectangle {
-                x: mod(i, 3) * (256px + 20px);
+                x: mod(i, 3) * (self.width + 20px);
                 y: floor(i / 3) * (192px + 16px);
-                width: 256px;
+                width: (Grid.col-width - 40px) / 3;
                 height: 192px;
                 border-radius: 12px;
                 clip: true;
@@ -7093,9 +7108,11 @@ export component CompanionWindow inherits Window {
         }
     }
     control := Rectangle {
-        x: Grid.col-x - 24px;
+        // Clear of the figure of a wide scene, 8 px from the column (the sand under it may pass).
+        property <length> pad: Grid.wide-stage ? 8px : 24px;
+        x: Grid.col-x - self.pad;
         y: root.control-open ? 0 : -root.height;
-        width: Grid.col-width + 48px;
+        width: Grid.col-width + 24px + self.pad;
         height: root.height;
         background: Theme.bg;
         clip: true;
@@ -7116,7 +7133,7 @@ export component CompanionWindow inherits Window {
             compact: true;
             // Three to a row across the column.
             width: (Grid.col-width - 2 * 24px) / 3;
-            x: 24px + mod(i, 3) * (self.width + 24px);
+            x: control.pad + mod(i, 3) * (self.width + 24px);
             y: 24px + floor(i / 3) * (self.height + 12px);
             icon: t.key == "wifi" ? (Status.wifi-level >= 0 ? Status.wifi-icon(t.on ? Status.wifi-level : 0, true)
                     : t.on ? Icons.wifi-32 : Icons.wifi-off-32)
@@ -7137,7 +7154,7 @@ export component CompanionWindow inherits Window {
             }
         }
         LevelBar {
-            x: 24px;
+            x: control.pad;
             y: 364px;
             width: Grid.col-width;
             icon: root.volume == 0 ? Icons.volume-off-28
@@ -7150,7 +7167,7 @@ export component CompanionWindow inherits Window {
             }
         }
         LevelBar {
-            x: 24px;
+            x: control.pad;
             y: 448px;
             width: Grid.col-width - 136px - 16px;
             icon: Icons.brightness-6-28;
@@ -7162,7 +7179,7 @@ export component CompanionWindow inherits Window {
             }
         }
         Chip {
-            x: 24px + Grid.col-width - 136px;
+            x: control.pad + Grid.col-width - 136px;
             y: 452px;
             width: 136px;
             label: root.brightness-label;
@@ -7172,7 +7189,7 @@ export component CompanionWindow inherits Window {
             }
         }
         if root.music-playing: Rectangle {
-            x: 24px;
+            x: control.pad;
             y: 532px;
             width: Grid.col-width;
             height: 104px;

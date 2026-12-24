@@ -59,9 +59,15 @@ export global Grid {
     // height, which is more only on a panel narrower than 16:10.
     in-out property <length> screen-width: 1280px;
     in-out property <length> screen-height: 800px;
-    // The desk column, where everything else lives: x 424..1232, centre 828 (at 1280).
-    out property <length> col-x: 424px;
-    out property <length> col-width: self.screen-width - 472px;
+    // A resting scene wider than the stage (Alfred at the beach while Home Assistant is away): set
+    // by Rust with the pose. The desk column then starts 48 px further right, as wide as what is
+    // left (760 at 1280, the music bar's width); its right edge never moves.
+    in-out property <bool> wide-stage: false;
+    out property <length> wide-col-x: 472px;
+    // The desk column, where everything else lives: at 1280, x 424..1232, centre 828 (beside a
+    // wide scene x 472..1232, centre 852).
+    out property <length> col-x: self.wide-stage ? self.wide-col-x : self.stage-width;
+    out property <length> col-width: self.screen-width - 48px - self.col-x;
     out property <length> col-cx: self.col-x + self.col-width / 2;
     // Bands of the desk column (y): page header 32..96, time band 48..290, middle band 312..600 (compact: 0..218 and 228..616)
     // (pages: 112..608, scrolling inside), action band 640..776 (compact: 656..792).
