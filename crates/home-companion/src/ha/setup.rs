@@ -1566,6 +1566,12 @@ pub fn repair(
             st.agent_ours = false;
             save(st);
         }
+        if !st.agent_sub.is_empty() && !subentries(api, &ai_id)?.contains(&st.agent_sub) {
+            log::info!(event = "ha_setup"; "the agent was deleted in Home Assistant: made again");
+            st.agent_sub.clear();
+            st.agent_ours = false;
+            save(st);
+        }
         if st.agent_sub.is_empty() {
             // One made before (by the prototype, by the body before a move back, or the state
             // file was lost)?
@@ -2181,6 +2187,7 @@ fn agent_web_search(api: &mut dyn Api, ai: &str, sub: &str) -> Result<(), String
     }
 }
 
+/// The agents under an AI integration.
 fn subentries(api: &mut dyn Api, ai: &str) -> Result<Vec<String>, String> {
     Ok(api
         .ws(json!({"type": "config_entries/subentries/list", "entry_id": ai}))?
@@ -2492,7 +2499,11 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
             api.ws(json!({"type": "assist_pipeline/pipeline/delete", "pipeline_id": st.pipeline}));
         note("pipeline", r.map(|_| ()));
     }
-    if st.agent_ours && !st.agent_sub.is_empty() {
+    // An agent deleted in Home Assistant before is no error: nothing is left to remove.
+    if st.agent_ours
+        && !st.agent_sub.is_empty()
+        && !subentries(api, &st.ai_entry).is_ok_and(|a| !a.contains(&st.agent_sub))
+    {
         let r = api.ws(
             json!({"type": "config_entries/subentries/delete", "entry_id": st.ai_entry,
                               "subentry_id": st.agent_sub}),
@@ -3324,6 +3335,12 @@ mod tests {
                 .clone()
         }
 
+        fn has_sub(&self, ai: &str, sub: &Value) -> bool {
+            self.subs
+                .get(ai)
+                .is_some_and(|v| v.iter().any(|x| x["subentry_id"] == *sub))
+        }
+
         /// The conversation entities under an AI.
         fn agents(&self, ai: &str) -> Vec<String> {
             self.registry
@@ -3566,6 +3583,9 @@ mod tests {
                         msg["entry_id"].as_str().unwrap(),
                         msg["subentry_id"].clone(),
                     );
+                    if !self.has_sub(ai, &sub) {
+                        return Err(format!("{t}: not_found Config subentry not found"));
+                    }
                     self.subs
                         .entry(ai.into())
                         .or_default()
@@ -3706,6 +3726,9 @@ mod tests {
                     ("POST", ["subentries", "flow"]) => {
                         let ai = body["handler"][0].as_str().unwrap().to_string();
                         let sub = body["subentry_id"].as_str().map(String::from);
+                        if sub.is_some() && !self.has_sub(&ai, &body["subentry_id"]) {
+                            return Err(format!("{method} {path}: HTTP 404 no such subentry"));
+                        }
                         let id = self.id();
                         let form = self.agent_form(&ai, sub.as_deref());
                         self.flows.insert(id.clone(), (ai, sub));
@@ -4663,6 +4686,61 @@ mod tests {
         assert_eq!(ha.pipelines.len(), 1);
         assert!(ha.subs[&ai].is_empty());
         assert_eq!(ha.deleted_states, vec!["sensor.alfred_memory".to_string()]);
+    }
+
+    /// The agent deleted in Home Assistant: "Check and repair" makes it again, and "Unlink" has
+    /// nothing to remove there.
+    #[test]
+    fn an_agent_deleted_in_home_assistant_is_made_again() {
+        let mut ha = FakeHa::new();
+        let ai = ha.add_ai();
+        let file = tmp("deleted-agent");
+        let mut st = State::default();
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        let first = st.agent_sub.clone();
+        let delete = |ha: &mut FakeHa, sub: &str| {
+            ha.ws(
+                json!({"type": "config_entries/subentries/delete", "entry_id": ai,
+                         "subentry_id": sub}),
+            )
+            .unwrap()
+        };
+        delete(&mut ha, &first);
+        let rows = check(&mut ha, &st, &body(), brain);
+        assert_eq!(
+            level(&rows, "agent"),
+            (Level::Bad, "ha_agent_missing".into())
+        );
+        assert_eq!(level(&rows, "pipeline").0, Level::Bad, "{rows:?}");
+
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert!(!attention(&rows), "{rows:?}");
+        assert_eq!(level(&rows, "agent").0, Level::Ok, "{rows:?}");
+        assert!(st.agent_ours && st.agent_sub != first);
+        assert_eq!(ha.subs[&ai].len(), 1);
+        assert_eq!(ha.subs[&ai][0]["data"]["prompt"], "Sei Alfred.");
+        assert_eq!(
+            ha.alfred()["conversation_engine"],
+            ha.agents(&ai)[0].as_str()
+        );
+        assert_eq!(State::load(&file), st);
+
+        // Deleted, and another with his name made by hand there: used, and not the body's.
+        let mut by_hand = ha.subs[&ai][0].clone();
+        delete(&mut ha, &st.agent_sub);
+        by_hand["subentry_id"] = json!("HAND");
+        ha.subs.get_mut(&ai).unwrap().push(by_hand);
+        ha.add_entity(&ai, Some("HAND"), "conversation.by_hand", "HAND", json!({}));
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!((st.agent_sub.as_str(), st.agent_ours), ("HAND", false));
+        assert_eq!(ha.alfred()["conversation_engine"], "conversation.by_hand");
+
+        // Deleted, then "Unlink": no error, so nothing is kept of this setup.
+        delete(&mut ha, "HAND");
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        assert!(st.agent_ours);
+        delete(&mut ha, &st.agent_sub);
+        assert_eq!(unlink(&mut ha, &st, "Alfred"), Vec::<String>::new());
     }
 
     #[test]
