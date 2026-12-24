@@ -3356,7 +3356,8 @@ impl Core {
                 c.audio_start_at = Some(Instant::now());
                 c.answer_format = Some(format);
                 self.voice_comes(sf);
-                if self.dnd(now_unix()) {
+                // The other room of a call is heard all the same: someone here is in it.
+                if self.dnd(now_unix()) && !self.intercom.their_voice() {
                     self.intercom.voice_starts(Instant::now());
                     // Swallowed like a stopped answer: `played` at its audio-stop.
                     c.policy = AnswerPolicy::Swallow(Swallow::Stopped);

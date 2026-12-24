@@ -133,8 +133,9 @@ With more than one voice satellite in the house, Alfred speaks to the other room
   close it too.
 
 You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, or during a
-conversation, a message is not played: its card stays on the screen, and the sender is told. The microphone of the
-other room never opens until someone there answers.
+conversation, a message is not played: its card stays on the screen, and the sender is told. You can still call a room
+with do not disturb on, and in a call you hear the other room. The microphone of the other room never opens until
+someone there answers.
 
 The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
 (the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.
@@ -191,8 +192,8 @@ and takes it, and **Photos** shows the ones kept on the device (the last 20; eac
 a photo" opens the camera and starts the countdown once he has answered. With the lens cover closed it says so.
 
 **Do not disturb**, from its tile or by voice ("do not disturb for an hour", "good night"), silences the cards'
-sounds and the announcements; timers and alarms still ring. A bell asleep on a cushion at Alfred's feet shows it
-is on.
+sounds and the announcements; timers and alarms still ring, and in a call between rooms the other one is heard. A
+bell asleep on a cushion at Alfred's feet shows it is on.
 
 The **microphone switch** on top of the ThinkSmart View cuts the microphones in hardware; the screen shows it with
 a red "Microphone off" over the clock, and the control centre's tile says who switched it off.

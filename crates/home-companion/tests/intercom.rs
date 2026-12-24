@@ -443,3 +443,47 @@ fn the_signal_may_come_after_the_voice() {
     assert_eq!(states.last(), Some(&(true, true)), "{states:?}");
     assert!(states.len() <= 2, "{states:?}");
 }
+
+/// Do not disturb switched on in a call (or a call made with it on): the other room's voice is
+/// heard all the same, whoever is in the call wants it.
+#[test]
+fn the_voice_of_a_call_is_heard_with_do_not_disturb() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1500 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(50), 0, quiet),
+            press(When::Port("intercom.signal", 2), 100, talks),
+        ],
+    ));
+    clean(&r);
+    assert!(r.views.contains(&Phase::Speaking), "{:?}", r.views);
+    assert_eq!(r.received("played"), 1);
+}
+
+/// The same when Home Assistant plays the voice before its signal comes.
+#[test]
+fn the_voice_of_a_call_is_heard_with_do_not_disturb_before_its_signal() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1000 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(50), 0, quiet),
+            press(When::View(Phase::Speaking), 50, talks),
+        ],
+    ));
+    clean(&r);
+    assert!(shown(&r).contains(&Some(Shown::Mine { listening: true })));
+}
