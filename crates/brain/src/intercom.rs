@@ -235,6 +235,22 @@ impl Satellites {
         }
     }
 
+    /// The other rooms as the body's widget lists them, in the alphabet's order: a room's name
+    /// and its satellites.
+    pub fn list(&self) -> Value {
+        let mut rooms: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for s in self.others() {
+            rooms
+                .entry(sanitize(s.room(), 60))
+                .or_default()
+                .push(&s.entity);
+        }
+        rooms
+            .into_iter()
+            .map(|(name, entities)| json!({"name": name, "entities": entities}))
+            .collect()
+    }
+
     /// The satellites a spoken room (or an `assist_satellite.*` entity) means; `names`:
     /// brain.toml's nicknames, a room's name → more names for it. The words for the whole
     /// house: every other satellite.
@@ -306,6 +322,29 @@ impl Satellites {
                 self.rooms()
             )),
         }
+    }
+
+    /// The other rooms a sentence names, by their area, its aliases or the nicknames.
+    pub fn named_in(&self, text: &str, names: &BTreeMap<String, Vec<String>>) -> Vec<&str> {
+        let said = words(text);
+        let is_said = |name: &str| {
+            let n = room_words(name);
+            !n.is_empty() && said.windows(n.len()).any(|w| w == n)
+        };
+        let mut out: Vec<&str> = self
+            .others()
+            .into_iter()
+            .filter(|s| {
+                let nick = names.iter().filter(|(room, _)| rank_same(room, &s.area));
+                is_said(&s.area)
+                    || s.aliases.iter().any(|a| is_said(a))
+                    || nick.flat_map(|(_, more)| more).any(|n| is_said(n))
+            })
+            .map(|s| s.room())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// The satellites of several rooms, each once, this device's own left out: `Err` when a
@@ -552,6 +591,26 @@ mod tests {
         house()
             .find(spoken, &names)
             .map(|v| v.into_iter().map(|s| s.entity).collect())
+    }
+
+    #[test]
+    fn a_sentence_s_rooms() {
+        let names = BTreeMap::from([("studio".to_string(), vec!["bottega".to_string()])]);
+        let h = house();
+        for (text, rooms) in [
+            ("Alfred, chiama lo studio.", vec!["Studio"]),
+            ("Call the ufficio", vec!["Studio"]),
+            ("di' alla bottega che scendo", vec!["Studio"]),
+            (
+                "call camera anna and camera luca",
+                vec!["Camera Anna", "Camera Luca"],
+            ),
+            // Its own room, and words that only look like one.
+            ("tell everyone I am in the living room", vec![]),
+            ("avvisa casa che la camera è pronta", vec![]),
+        ] {
+            assert_eq!(h.named_in(text, &names), rooms, "{text}");
+        }
     }
 
     #[test]

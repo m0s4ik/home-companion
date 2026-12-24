@@ -789,6 +789,16 @@ fn the_intercom_finds_the_room_and_asks_the_body() {
     let mut sub = BufReader::new(s);
     assert_eq!(line(&mut sub)["ok"], true);
     std::thread::sleep(std::time::Duration::from_millis(200));
+    // An announcement for one room is sent to the intercom, unless the assistant is to speak.
+    let one = json!({"message": "Somebody calls you", "rooms": ["cucina"]});
+    let (r, err) = tool(&b, "announce", one);
+    assert!(err && r.to_string().contains("intercom"), "{r}");
+    b.turn(1, "chiama la cucina", None);
+    let (r, err) = tool(&b, "announce", json!({"message": "Somebody calls"}));
+    assert!(err && r.to_string().contains("Cucina"), "{r}");
+    let mine = json!({"message": "Dinner", "rooms": ["cucina"], "as_asked": true});
+    let (r, err) = tool(&b, "announce", mine);
+    assert!(!err && r["announced_on"] == 1, "{r}");
     let d = dir.clone();
     let body_side = std::thread::spawn(move || {
         let ev = line(&mut sub);

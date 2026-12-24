@@ -23,6 +23,7 @@
 //! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
 //! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
 //! | `{"cmd":"intercom.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `intercom` event `id` (intercom.rs) |
+//! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget |
 //! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
 //! | `{"cmd":"intercom.send","kind":K,"call":C,"to":[…],"bytes":N}`, then N bytes (16 kHz mono 16-bit samples) | `{"ok":true}` once those satellites have played them: the user's recorded voice (at most 65 s), after the signal `kind` (`message`, `talk`) |
 //! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
@@ -269,6 +270,9 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             let r = req.get("result").cloned().unwrap_or(Value::Null);
             json!({"ok": true, "taken": brain.intercom_result(id, r)})
         }
+        "intercom.rooms" => brain
+            .intercom_rooms()
+            .map_or_else(err, |r| json!({"ok": true, "rooms": r})),
         "intercom.signal" => brain
             .intercom_signal(req)
             .map_or_else(err, |_| json!({"ok": true})),

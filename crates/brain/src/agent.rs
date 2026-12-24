@@ -2043,17 +2043,19 @@ impl Brain {
         if self.ha().is_some() {
             v.push(ToolSpec {
                 name: "announce",
-                description: "Say a short message aloud on the house's other voice satellites, in the \
-                              assistant's voice: 'avvisa casa che è pronto a tavola', 'tell everyone \
-                              dinner is ready'. Plain text, one or two sentences, in the language of \
-                              the house. Without rooms it goes to every other satellite of the house \
-                              (never this one: the user is here); rooms limits it to the rooms the \
-                              user named. To tell ONE room something use intercom (it sends the \
-                              user's own voice). Not for reminders (schedule).",
+                description: "Say a short message aloud in the WHOLE house, in the assistant's voice: \
+                              'avvisa casa che è pronto a tavola', 'tell everyone dinner is ready'. \
+                              Plain text, one or two sentences, in the language of the house. It goes to \
+                              every other satellite of the house (never this one: the user is here); \
+                              rooms limits it when the user names several rooms. NOT for 'chiama il \
+                              salone', 'call the kitchen' (intercom, action call) and NOT for 'di' al \
+                              salone che…', 'tell the kitchen that…' (intercom, action message): never \
+                              announce that you are calling. Not for reminders (schedule).",
                 parameters: obj(
                     json!({
                         "message": {"type": "string", "description": "what to say, plain text, at most 200 characters"},
-                        "rooms": {"type": "array", "items": {"type": "string"}, "description": "the rooms as the user said them (default: the whole house)"}
+                        "rooms": {"type": "array", "items": {"type": "string"}, "description": "the rooms as the user said them (default: the whole house)"},
+                        "as_asked": {"type": "boolean", "description": "true only when the tool asked whether to use intercom and the user does want an announcement"}
                     }),
                     &["message"],
                 ),
@@ -2061,14 +2063,15 @@ impl Brain {
             {
                 v.push(ToolSpec {
                     name: "intercom",
-                    description: "Talk with another room through its voice satellite, in the user's own \
-                                  voice. message: the user just said what to tell a room ('di' al salone \
-                                  che scendo', 'tell the office lunch is ready'): their recording is \
-                                  sent, at once. record: they want to send a message to a room but have \
-                                  not said it yet: the microphone opens. call: a live call with a room \
-                                  ('chiama il salone', 'call the kitchen'). reply: answer the call or \
-                                  the message that came ('rispondi'). hang_up: close or refuse the call. \
-                                  Rooms only, never phone numbers or people outside the house.",
+                    description: "Call another room, or send it the user's own voice. You CAN call: \
+                                  'chiama il salone', 'chiama lo studio', 'call the kitchen' = action \
+                                  call, at once, without asking what to say (the two rooms talk \
+                                  directly). 'di' al salone che scendo', 'tell the office lunch is \
+                                  ready' = action message: the recording of what the user just said is \
+                                  sent, at once. 'manda un messaggio al salone' without its words = \
+                                  action record: the microphone opens. 'rispondi' = reply: to the call \
+                                  or the message that came. 'chiudi la chiamata', 'hang up' = hang_up. \
+                                  Rooms of the house only, never phone numbers or people outside it.",
                     parameters: obj(
                         json!({
                             "action": {"type": "string", "enum": ["message", "record", "call", "reply", "hang_up"]},
@@ -2777,6 +2780,11 @@ impl Brain {
             .satellites(&self.satellite(), Duration::from_secs(10))
     }
 
+    /// The other rooms with a voice satellite (`intercom.rooms`).
+    pub fn intercom_rooms(&self) -> Result<Value, String> {
+        Ok(self.satellites()?.list())
+    }
+
     /// The `announce` tool: a message said by the other rooms' voice satellites.
     fn announce_tool(&self, args: &Value) -> Result<Value, String> {
         let message = sanitize(
@@ -2799,9 +2807,32 @@ impl Brain {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect();
-        let to = self
-            .satellites()?
-            .targets(&rooms, &self.cfg.intercom.names)?;
+        let satellites = self.satellites()?;
+        // One room is a call or the user's own voice, and models reach for this tool all the
+        // same ("chiama il salone" → "a call for the living room", to everyone): the room they
+        // named, or the one the user just said, sends them to the intercom.
+        let as_asked = args.get("as_asked").and_then(Value::as_bool) == Some(true);
+        if !as_asked && self.has_intercom() {
+            let said = lock(&self.turns).open.as_ref().map(|t| t.text.clone());
+            let one = match (&rooms[..], said) {
+                ([one], _) => Some(one.clone()),
+                ([], Some(said)) => match &satellites.named_in(&said, &self.cfg.intercom.names)[..]
+                {
+                    [one] => Some(one.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(room) = one {
+                return Err(format!(
+                    "not announced yet. The user named one room ({room:?}): use the intercom tool, \
+                     now, with action call if they asked to call it, action message if they said \
+                     what to tell it. Only if they want the whole house, or YOU to speak there, \
+                     announce again with as_asked true"
+                ));
+            }
+        }
+        let to = satellites.targets(&rooms, &self.cfg.intercom.names)?;
         let entities: Vec<&str> = to.iter().map(|s| s.entity.as_str()).collect();
         let cmd = json!({"type": "call_service", "domain": "assist_satellite", "service": "announce",
             "service_data": {"message": message}, "target": {"entity_id": entities}});
@@ -2809,6 +2840,13 @@ impl Brain {
         log::info!(event = "brain_announce", satellites = to.len(); "announced on {}", entities.join(", "));
         let names: Vec<String> = to.iter().map(|s| sanitize(s.room(), 60)).collect();
         Ok(json!({"announced_on": to.len(), "rooms": names}))
+    }
+
+    /// The body listens to the intercom's requests.
+    fn has_intercom(&self) -> bool {
+        self.hub
+            .get()
+            .is_some_and(|h| h.subscribers_of("intercom") > 0)
     }
 
     /// The `intercom` tool: the room is found here, the body does the rest (its microphone, its
@@ -2819,7 +2857,7 @@ impl Brain {
         let hub = self
             .hub
             .get()
-            .filter(|h| h.subscribers_of("intercom") > 0)
+            .filter(|_| self.has_intercom())
             .ok_or("the intercom is not available: the device is not connected")?;
         let to = if action.needs_room() {
             let room = args.get("room").and_then(Value::as_str).unwrap_or("");
