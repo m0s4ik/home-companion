@@ -92,8 +92,8 @@ intents" off. Only the answer to a follow-up question goes straight to the agent
 
 ### In one command, from a computer
 
-On Linux or macOS, with a **Lenovo ThinkSmart View** (CD-18781Y), its power supply, a USB-A to USB-C cable and about
-12 GB of free disk:
+On Linux or macOS, with a **Lenovo ThinkSmart View** (CD-18781Y), its power supply, a USB-A to USB-C cable, about
+12 GB of free disk and Python 3.9 or newer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- --app home-companion
@@ -106,14 +106,14 @@ software, so keep that copy. Add `--dry-run` to see every step with nothing writ
 device. The details are in the system's
 [flashing guide](https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command).
 
-The device then restarts and shows a QR code: from a phone you give it the Wi-Fi and a login, and it downloads and
-installs home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
+The device then restarts and shows a QR code and a six-digit code: scan the first with a phone, type the second in the
+page that opens, give it the Wi-Fi and a login, and it downloads and installs home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
 
 ### By hand, on a device that already runs Debian
 
 You need a **Lenovo ThinkSmart View with [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian)
 v0.5** (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), `AIRPLAY=1` (AirPlay) and `CAMERA=1` (the camera) if you want them. The
-system image is where the Wi-Fi and your ssh key are set. Then, on the device:
+Wi-Fi and your ssh key are set in the system image, or from a phone at the first boot (v0.6). Then, on the device:
 
 ```sh
 curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.6.0/home-companion-0.6.0-arm64.tar.gz
@@ -164,8 +164,8 @@ cargo run -p home-companion -- --simulator          # the screen in a window on 
 tools/release/build-bundle.sh 0.6.0                 # the release bundle
 ```
 
-The bundle also needs `npm` (Debian's package `npm`), which fetches the board's icons (`@mdi/js` 7.4.47), or
-`MDI_JS=<its mdi.js>` in its place, and the web helper: [packaging/README.md](packaging/README.md#the-release-bundle).
+The bundle also needs the web helper built for arm64 (`WEB_HELPER=<file>`), and `npm` (Debian's package `npm`) to
+fetch the board's icons, or `MDI_JS=<file>`, the `mdi.js` of `@mdi/js` 7.4.47, instead: [packaging/README.md](packaging/README.md#the-release-bundle).
 
 Contributing, with or without a coding assistant: [AGENTS.md](AGENTS.md).
 The design: [docs/design.md](docs/design.md) and the screen: [docs/ui.md](docs/ui.md).

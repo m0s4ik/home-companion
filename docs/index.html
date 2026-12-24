@@ -220,6 +220,7 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .copy-btn:hover { background: var(--ink); color: var(--paper); }
 .cmd pre { margin: 0; padding: 20px; overflow-x: auto; font: 400 14px/1.75 var(--mono); }
 .cmd pre.wrap-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd pre .keep { white-space: nowrap; }
 .cmd pre .p { color: #d4ab63; user-select: none; }
 .after { margin-top: 16px; color: var(--ink-3); font-size: 16px; }
 .by-hand { margin-top: 48px; font: 400 23px/1.2 var(--serif); }
@@ -509,17 +510,17 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="head">
       <div>
         <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
-        <p>One command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable and about 12&nbsp;GB of free disk.</p>
+        <p>One command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 12&nbsp;GB of free disk and Python 3.9 or newer.</p>
       </div>
     </div>
     <ol class="steps">
       <li><h3>Run one command</h3><p>On the computer, the line below. It says how to connect the display, asks, copies everything on it to the computer, and then writes <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device.</p></li>
-      <li><h3>Give it the Wi-Fi</h3><p>The display restarts and shows a QR code. From a phone you choose the network and a login; Alfred is already ticked, and is downloaded and installed.</p></li>
-      <li><h3>Link Home Assistant</h3><p>The screen asks the language, finds Home Assistant and shows a second code. Open it with a phone logged in there.</p></li>
+      <li><h3>Give it the Wi-Fi</h3><p>The display restarts and shows a QR code. Scan it with a phone, type the six digits on the screen, choose the network and a login; Alfred is already ticked, and is downloaded and installed.</p></li>
+      <li><h3>Link Home Assistant</h3><p>The screen asks the language, finds Home Assistant and shows a second QR code. Open it with a phone logged in there.</p></li>
     </ol>
     <div class="cmd">
       <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
-      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- --app home-companion</pre>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- <span class="keep">--app home-companion</span></pre>
     </div>
     <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. To look before you install, add <code>--dry-run</code> (nothing is written) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
     <h3 class="by-hand">Already on Debian? By hand</h3>
