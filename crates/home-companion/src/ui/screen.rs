@@ -8477,10 +8477,12 @@ impl<S: Screen> Ui<S> {
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
         let Some(v) = v else {
             self.screen.set_intercom(None);
+            self.sync_remote();
             return;
         };
         let w = super::IntercomWindow::of(v, &self.locale.borrow());
         self.screen.set_intercom(Some(&w));
+        self.sync_remote();
         self.motion.borrow_mut().awake.end_sleep();
         self.wake(WakeSource::Conversation);
         self.screen.set_control_open(false);
@@ -11836,6 +11838,28 @@ mod tests {
         assert!(!ui.remote_accepts(epoch));
         ui.house.borrow_mut().clear_question();
         ui.render_house();
+        assert!(ui.remote_accepts(epoch));
+        // The intercom's window (a call that rings, a message with Reply): its buttons open the
+        // room's microphone, only for who is there.
+        for shown in [
+            crate::intercom::Shown::Incoming,
+            crate::intercom::Shown::Message { heard: true },
+        ] {
+            ui.apply(UiCommand::Intercom(Some(crate::intercom::View {
+                shown,
+                name: "Kitchen".into(),
+            })));
+            assert_eq!(call("screen.frame", json!({}))["hidden"], "confirm");
+            assert_eq!(
+                call(
+                    "screen.input",
+                    json!({"events": [{"k": "d", "x": 0.5, "y": 0.5}]})
+                )["error"],
+                "screen_hidden"
+            );
+            assert!(!ui.remote_accepts(epoch));
+        }
+        ui.apply(UiCommand::Intercom(None));
         assert!(ui.remote_accepts(epoch));
         // The memories and the conversations: read only on the device.
         for page in ["memories", "chat"] {

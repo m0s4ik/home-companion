@@ -107,6 +107,7 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 
 The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
+While it is shown the remote screen is hidden (its buttons open the room's microphone).
 
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken

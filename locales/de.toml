@@ -792,7 +792,7 @@ panel_screen_stop = "Stopp"
 panel_screen_off = "Aus Sicherheitsgründen nur an {name} einzuschalten: Einstellungen > Zugriff über den Browser > Fernbildschirm."
 panel_screen_busy = "Versuchen Sie es, wenn es fertig ist."
 panel_screen_ended = "Die Sitzung ist beendet."
-panel_screen_hidden = "Kamera, Fotos, ein Zugangscode, die Ansicht von Home Assistant, ein Update oder Bildschirmspiegelung werden hier nicht gezeigt. Berührungen warten, bis die Seite wechselt."
+panel_screen_hidden = "Kamera, Fotos, ein Zugangscode, die Ansicht von Home Assistant, ein Update, Bildschirmspiegelung oder ein Anruf oder eine Nachricht der Sprechanlage werden hier nicht gezeigt. Berührungen warten, bis die Seite wechselt."
 panel_screen_unavailable = "Der Bildschirm von {name} lässt sich auf diesem Gerät nicht lesen."
 panel_screen_home = "Zurück zum Startbildschirm"
 # The browser panel v6.

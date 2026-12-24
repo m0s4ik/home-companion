@@ -879,7 +879,7 @@ panel_screen_off = "For safety it is switched on only on {name}: Settings > Acce
 panel_screen_busy = "Try again when it is done."
 panel_screen_stopped = "Someone touched «Stop» on {name}: wait a minute; the device that was in control, until Remote screen is switched off and on again there."
 panel_screen_ended = "The session ended."
-panel_screen_hidden = "The camera, the photos, a code that lets devices in, Home Assistant's own view, an update or screen mirroring are not shown here. Touches wait until the page changes."
+panel_screen_hidden = "The camera, the photos, a code that lets devices in, Home Assistant's own view, an update, screen mirroring or an intercom call or message are not shown here. Touches wait until the page changes."
 panel_screen_unavailable = "{name}'s screen cannot be read on this device."
 panel_screen_home = "Back to the home"
 # The browser panel v6.

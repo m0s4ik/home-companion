@@ -654,6 +654,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ask_cancel(&self, f: impl Fn() + 'static);
     /// The intercom's window (None: closed).
     fn set_intercom(&self, v: Option<&IntercomWindow>);
+    fn get_intercom_shown(&self) -> bool;
     fn on_intercom_answered(&self, f: impl Fn(bool) + 'static);
     fn on_intercom_closed(&self, f: impl Fn() + 'static);
     /// A tile's question: its icon's path data in the question's window ("" = the brain's).
@@ -2324,6 +2325,9 @@ macro_rules! impl_screen {
                     $m::CompanionWindow::set_intercom_busy(self, v.busy);
                 }
                 $m::CompanionWindow::set_intercom_shown(self, v.is_some());
+            }
+            fn get_intercom_shown(&self) -> bool {
+                $m::CompanionWindow::get_intercom_shown(self)
             }
             fn on_intercom_answered(&self, f: impl Fn(bool) + 'static) {
                 $m::CompanionWindow::on_intercom_answered(self, f)

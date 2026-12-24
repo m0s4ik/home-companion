@@ -84,8 +84,9 @@ let in could then watch and control the screen with nobody there agreeing); neve
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
 always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the
 memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
-devices in, AirPlay mirroring and every confirmation but a new timer or alarm are never sent nor touched (every page
-is classified as shown or hidden, and a page added later is hidden until it is). **Home** from the browser waits
+devices in, AirPlay mirroring, the intercom's window (a call or a message is answered in the room, or its window closed
+there) and every confirmation but a new timer or alarm are never sent nor touched (every page is classified as shown or
+hidden, and a page added later is hidden until it is). **Home** from the browser waits
 while someone is touching the device and never leaves Access from the browser. Switch it on only on a home network
 you trust. Frames are made only while someone watches.
 

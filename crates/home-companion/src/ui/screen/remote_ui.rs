@@ -10,7 +10,7 @@
 //! pages with a code that lets in (Settings → Access from the browser and its one-time QR code,
 //! Home Assistant's linking QR code), AirPlay mirroring (someone else's phone), the access
 //! dialog (a remote must not let a new device in), the update's and Home Assistant unlink's
-//! confirmations. The capture is told at every change ([`Ui::sync_remote`], from the renderer's
+//! confirmations, the intercom's window (its buttons open the room's microphone). The capture is told at every change ([`Ui::sync_remote`], from the renderer's
 //! loop after its touches and from every page change), so a frame of such a page is never kept
 //! nor sent.
 //!
@@ -342,6 +342,11 @@ impl<S: Screen> Ui<S> {
         // A Yes/No question of the house (the brain's, or a board tile's): never answered from
         // afar, never sent.
         if self.house.borrow().ask.is_some() || self.tile_board.borrow().ask.is_some() {
+            return Some("confirm");
+        }
+        // The intercom's window: Answer and Reply open the microphone of this room, which only
+        // someone in it may do.
+        if self.screen.get_intercom_shown() {
             return Some("confirm");
         }
         if self.mirror_shown() {
