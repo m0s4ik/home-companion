@@ -88,6 +88,8 @@ for _k in ["weather-pouring", "fireplace", "weather-lightning", "weather-windy",
 USED["waveform"] = sorted(set(USED["waveform"]) | {28}, reverse=True)
 USED["stop"] = [36, 28]
 USED["timer"] = [48, 32, 28, 24]
+# the radio's place for one more station
+USED["plus"] = [48, 36, 28]
 
 
 def main():

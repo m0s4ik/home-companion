@@ -2354,6 +2354,116 @@ export component StationTile inherits Rectangle {
     }
 }
 
+// A favourite station as a tile, in the widget and on the Radio page, or (`add`) the place for
+// one more. Only the drawing: whoever places it has the touch. Its height decides the shape, so
+// that a few stations fill the room of many: a row (tile, name, what it plays), from 110 px the
+// name on two lines, from 170 px everything stacked with a play glyph in the corner.
+export component StationCell inherits Rectangle {
+    in property <string> initials;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> playing;
+    in property <bool> add;
+    in property <length> pad: 12px;
+    in property <length> badge: 64px;
+    in property <length> name-size: 28px;
+    in property <int> name-weight: 400;
+    property <bool> stacked: root.height >= 170px;
+    property <bool> roomy: root.height >= 110px;
+    property <length> badge-size: root.stacked ? min(120px, root.height - 116px) : root.badge;
+    property <length> words-x: root.stacked ? root.pad + 4px : root.pad + root.badge-size + 16px;
+    property <length> words-width: root.width - self.words-x - (root.playing && !root.stacked ? 64px : root.pad);
+    property <color> name-color: root.add ? Theme.text-2 : Theme.text;
+    property <color> detail-color: root.playing ? Theme.accent : Theme.text-3;
+    if !root.add: StationTile {
+        x: root.pad;
+        y: root.stacked ? root.pad : (parent.height - self.height) / 2;
+        size: root.badge-size;
+        initials: root.initials;
+    }
+    if root.add: Rectangle {
+        x: root.pad;
+        y: root.stacked ? root.pad : (parent.height - self.height) / 2;
+        width: root.badge-size;
+        height: self.width;
+        border-radius: self.width * 0.16;
+        border-width: 1px;
+        border-color: Theme.line;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 28px;
+            height: 28px;
+            source: Icons.plus-28;
+            color: Theme.text-2;
+        }
+    }
+    if !root.roomy: Text {
+        x: root.words-x;
+        y: root.detail != "" ? parent.height / 2 - 36px : 0px;
+        width: root.words-width;
+        height: root.detail != "" ? 40px : parent.height;
+        text: root.name;
+        font-size: root.name-size;
+        font-weight: root.name-weight;
+        color: root.name-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.roomy && root.detail != "": Text {
+        x: root.words-x;
+        // Closer under a smaller name.
+        y: parent.height / 2 + (root.name-size >= 28px ? 4px : 0px);
+        width: root.words-width;
+        height: 28px;
+        text: root.detail;
+        font-size: 20px;
+        color: root.detail-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // Two lines of the name at most, one where the stacked tile has no room for the second; the
+    // words in the middle of a row, at the bottom of a stacked tile.
+    if root.roomy: Rectangle {
+        property <int> lines: root.stacked && root.height < 230px ? 1 : 2;
+        // Stacked, the detail's line is kept when empty: the names side by side stand on one line.
+        property <length> detail-height: root.detail != "" || root.stacked ? 30px : 0px;
+        x: root.words-x;
+        y: root.stacked ? parent.height - root.pad - self.height : (parent.height - self.height) / 2;
+        width: root.words-width;
+        height: roomy-name.height + self.detail-height;
+        roomy-name := Text {
+            y: 0px;
+            width: parent.width;
+            height: min(self.preferred-height, parent.lines * root.name-size * 1.25);
+            text: root.name;
+            font-size: root.name-size;
+            font-weight: root.name-weight;
+            color: root.name-color;
+            wrap: parent.lines > 1 ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            y: roomy-name.height + 2px;
+            width: parent.width;
+            height: 28px;
+            text: root.detail;
+            font-size: 20px;
+            color: root.detail-color;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.playing || (root.stacked && !root.add): Icon {
+        x: parent.width - 20px - 28px;
+        y: root.stacked ? 20px : (parent.height - 28px) / 2;
+        width: 28px;
+        height: 28px;
+        source: root.playing ? Icons.equalizer-28 : Icons.play-28;
+        color: root.playing ? Theme.accent : Theme.text-3;
+    }
+}
+
 // A control inside the widget (the radio's chips, rows and buttons): a tap acts, a drag across
 // (more than 48 px) still turns the widget, as on the rest of it.
 component WidgetKey inherits Rectangle {
@@ -2456,9 +2566,11 @@ export component WidgetPanel inherits Rectangle {
     // "radio": the station on (initials `left`, name `text`, subtitle `right`, state `note`:
     // "playing", "paused", "connecting", "failed"), shown while one is on; `rows` are then the
     // first favourites as chips (`trend` 1 the one on air), else the favourites as rows.
-    // Its controls act here: ("play", key), ("toggle", ""), ("next", ""), ("previous", "").
+    // Its controls act here: ("play", key), ("toggle", ""), ("next", ""), ("previous", ""),
+    // ("add", ""): the place for one more station, where a few leave room (`radio-add` its words).
     in property <WidgetRow> live;
     in property <bool> live-shown: false;
+    in property <string> radio-add: "Add a station";
     callback radio-action(string, string);
     // "sounds": `rows` the first six sounds as pads (`key`, `text` the name, `trend` 1 on);
     // `live` shown while one is on (`right` the sleep timer's minutes left, "" none). Its pads
@@ -2940,7 +3052,11 @@ export component WidgetPanel inherits Rectangle {
                 }
             }
             // On air: the station, its controls, the first favourites as chips.
-            if !root.line && root.live-shown: Rectangle {
+            if !root.line && root.live-shown: chips := Rectangle {
+                // Three places for the chips: with fewer favourites they are wider, the last one
+                // is for one more station.
+                property <int> places: min(3, root.rows.length + 1);
+                property <length> w: (root.width - 48px - 2 * 64px - 8px - 12px - (self.places - 1) * 12px) / self.places;
                 StationTile {
                     x: 24px;
                     y: 72px;
@@ -3084,10 +3200,9 @@ export component WidgetPanel inherits Rectangle {
                     }
                 }
                 for c[i] in root.rows: chip-key := WidgetKey {
-                    property <length> w: (root.width - 48px - 2 * 64px - 8px - 12px - 2 * 12px) / 3;
-                    x: 24px + i * (self.w + 12px);
+                    x: 24px + i * (chips.w + 12px);
                     y: 190px;
-                    width: self.w;
+                    width: chips.w;
                     height: 64px;
                     Rectangle {
                         y: 6px;
@@ -3110,6 +3225,46 @@ export component WidgetPanel inherits Rectangle {
                     }
                     act => {
                         root.radio-action("play", c.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                if root.rows.length < chips.places: add-key := WidgetKey {
+                    x: 24px + root.rows.length * (chips.w + 12px);
+                    y: 190px;
+                    width: chips.w;
+                    height: 64px;
+                    Rectangle {
+                        // The words when they fit, else the plus alone.
+                        property <length> words: 28px + 8px + add-text.preferred-width;
+                        property <bool> worded: self.words <= self.width - 32px;
+                        y: 6px;
+                        height: 52px;
+                        border-radius: 26px;
+                        background: add-key.down ? Theme.line : transparent;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        Icon {
+                            x: (parent.width - (parent.worded ? parent.words : 28px)) / 2;
+                            y: 12px;
+                            width: 28px;
+                            height: 28px;
+                            source: Icons.plus-28;
+                            color: Theme.text-2;
+                        }
+                        add-text := Text {
+                            visible: parent.worded;
+                            x: (parent.width - parent.words) / 2 + 36px;
+                            height: parent.height;
+                            text: root.radio-add;
+                            font-size: 22px;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                    }
+                    act => {
+                        root.radio-action("add", "");
                     }
                     swiped(d) => {
                         root.swiped(d);
@@ -3156,52 +3311,52 @@ export component WidgetPanel inherits Rectangle {
                     color: Theme.text-3;
                 }
             }
-            // Silent: the favourites as large tiles, two a row, in the room their rows had (thin
-            // rows were hard to hit with a finger); a tap on one plays it.
-            if !root.line && !root.live-shown && !root.invite: Rectangle {
+            // Silent: the favourites as large tiles, two a row, that share the whole room under the
+            // header however few they are (thin rows were hard to hit with a finger); a tap on one
+            // plays it. An odd one has the place for one more station beside it.
+            if !root.line && !root.live-shown && !root.invite: tiles-area := Rectangle {
+                property <int> n: root.rows.length;
+                property <bool> add: mod(self.n, 2) == 1;
+                property <int> lines: max(1, ceil(self.n / 2));
+                property <length> room: panel.height - 64px - 12px;
+                property <length> th: (self.room - (self.lines - 1) * 12px) / self.lines;
+                property <length> tw: (root.width - 48px - 12px) / 2;
                 for r[i] in root.rows: row-key := WidgetKey {
-                    property <int> lines: max(1, ceil(root.rows.length / 2));
-                    property <length> th: root.rows.length * 52px / self.lines - 12px;
-                    property <length> tw: root.rows.length == 1 ? parent.width - 48px : (parent.width - 48px - 12px) / 2;
-                    property <length> badge: min(64px, self.th - 16px);
-                    x: 24px + mod(i, 2) * (self.tw + 12px);
-                    y: 64px + floor(i / 2) * (self.th + 12px);
-                    width: self.tw;
-                    height: self.th;
-                    Rectangle {
+                    x: 24px + mod(i, 2) * (tiles-area.tw + 12px);
+                    y: 64px + floor(i / 2) * (tiles-area.th + 12px);
+                    width: tiles-area.tw;
+                    height: tiles-area.th;
+                    StationCell {
                         border-radius: 16px;
                         background: row-key.down ? Theme.line : Theme.surface-2;
-                    }
-                    StationTile {
-                        x: 12px;
-                        y: (parent.height - self.height) / 2;
-                        size: row-key.badge;
                         initials: r.left;
-                    }
-                    Text {
-                        x: 12px + row-key.badge + 16px;
-                        y: row-key.th >= 80px ? parent.height / 2 - 36px : 0px;
-                        width: parent.width - self.x - 12px;
-                        height: row-key.th >= 80px ? 40px : parent.height;
-                        text: r.text;
-                        font-size: 28px;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if row-key.th >= 80px: Text {
-                        x: 12px + row-key.badge + 16px;
-                        y: parent.height / 2 + 4px;
-                        width: parent.width - self.x - 12px;
-                        height: 28px;
-                        text: r.right;
-                        font-size: 20px;
-                        color: Theme.text-3;
-                        vertical-alignment: center;
-                        overflow: elide;
+                        name: r.text;
+                        detail: r.right;
                     }
                     act => {
                         root.radio-action("play", r.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                if self.add: more-key := WidgetKey {
+                    x: 24px + tiles-area.tw + 12px;
+                    y: 64px + (tiles-area.lines - 1) * (tiles-area.th + 12px);
+                    width: tiles-area.tw;
+                    height: tiles-area.th;
+                    StationCell {
+                        border-radius: 16px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: more-key.down ? Theme.line : transparent;
+                        add: true;
+                        // Smaller than a station's name: the words are longer in some languages.
+                        name-size: 24px;
+                        name: root.radio-add;
+                    }
+                    act => {
+                        root.radio-action("add", "");
                     }
                     swiped(d) => {
                         root.swiped(d);

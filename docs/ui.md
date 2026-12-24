@@ -169,9 +169,13 @@ its ring and the gold fill) and No stays a target that wins.
   take their taps in the widget (a drag across still turns it); a tap elsewhere opens the Radio page. **Full, on
   air**: the header (radio icon, "Radio", at the right "On air" after a gold dot, or "Paused", "Connecting…", "Not
   reachable" in `danger`), the station's tile 104 px, its name 34, the StreamTitle 24 `text-2` (or what goes on),
-  previous · the gold disc 72 · next, and the first four favourites as chips (52 px, the one on air gold; a tap
-  plays it). **Full, silent**: the favourites as rows of 52 (play glyph, name, genre on the right; a tap plays it),
-  windowed as the other lists ("1-4 of 6"). **One line**: the station's tile 56, its name and title, the disc 56
+  previous · the gold disc 72 · next, and the first three favourites as chips (52 px, the one on air gold; a tap
+  plays it) left of the volume keys; with fewer, wider chips and a last one, outlined, with a plus ("Add a station",
+  the plus alone where the words do not fit). **Full, silent**: the favourites as tiles (`StationCell`), two a row,
+  windowed as the other lists ("1-4 of 6"); a tap plays one. The rows share the whole room under the header, so few
+  favourites get taller tiles and nothing stays empty below: from 170 px high everything is stacked (the initials
+  larger, a play glyph in the corner, the name at the bottom). An odd tile has beside it the outlined place for one
+  more station ("Add a station": the Stations page). **One line**: the station's tile 56, its name and title, the disc 56
   (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
@@ -280,8 +284,10 @@ its ring and the gold fill) and No stays a target that wins.
 - **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
   ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
   failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
-  up to six favourites in two columns of 84 px tiles (the one on air `accent-deep` with a gold line and the
-  `equalizer` glyph; a tap plays it); the Music page's bar at the bottom ("Radio · <station>", previous ·
+  up to six favourites in two columns of tiles (the one on air `accent-deep` with a gold line and the
+  `equalizer` glyph; a tap plays it) that share the 276 px down to the bar (84 px each with three rows, 132 with
+  two, the whole with one: `StationCell`, the name on two lines from 110 px), "Add a station" beside an odd one or
+  alone in the row without any; the Music page's bar at the bottom ("Radio · <station>", previous ·
   play/pause · next), with a **stop** key (`stop`, 36) before previous while the radio is on: play/pause only
   pauses, stop turns the radio off. In that bar the device volume (the control centre's `LevelBar`, 72 px, the same
   volume as the Vol± keys) stands in for "Radio · <station>", which the page already shows above. A radio paused or failed for five minutes turns itself off; a stream that is a
