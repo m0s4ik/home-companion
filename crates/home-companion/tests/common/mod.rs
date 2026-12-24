@@ -338,6 +338,8 @@ pub struct Setup {
     pub listen_timeout: Option<Duration>,
     /// AirPlay music plays from the start (its "now playing" sent to the core).
     pub music: bool,
+    /// The wake word is detected once, at the first home view.
+    pub wake: bool,
 }
 
 impl Setup {
@@ -351,7 +353,13 @@ impl Setup {
             follow_up: None,
             listen_timeout: None,
             music: false,
+            wake: false,
         }
+    }
+    /// The conversation starts from the wake word, not from a button.
+    pub fn wake(mut self) -> Setup {
+        self.wake = true;
+        self
     }
     /// The reflexes play `utts`, and the microphone speaks them.
     pub fn utts(mut self, utts: Vec<Utt>) -> Setup {
@@ -594,7 +602,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let scenario = setup.scenario;
     let t0 = Instant::now();
     let ha = std::thread::spawn(move || fake_ha::run(addr, &scenario).unwrap());
-    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, &ha, &brain);
+    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, setup.wake, &ha, &brain);
     let record = ha.join().unwrap();
     // Let the last events settle (a bell ending, a phase change).
     std::thread::sleep(Duration::from_millis(300));
@@ -656,11 +664,25 @@ fn pump_mic(mic: &MicControl, tx: &Sender<CoreEvent>, stop: &AtomicBool, utts: V
     }
 }
 
+/// The wake thread's detection, with no audio before it (no wake check).
+fn wake_word() -> CoreEvent {
+    CoreEvent::WakeWord(
+        wakeword::Detection {
+            name: "okay_alfred".into(),
+            probability: 0.98,
+            at_samples: 32_000,
+            at: Duration::from_secs(2),
+        },
+        Vec::new(),
+    )
+}
+
 /// Watches the screen commands and injects the events; returns every command seen.
 fn drive(
     ui: &Receiver<UiCommand>,
     core: &Sender<CoreEvent>,
     presses: &[Press],
+    mut wake: bool,
     ha: &std::thread::JoinHandle<Record>,
     brain: &FakeBrain,
 ) -> Vec<UiCommand> {
@@ -672,6 +694,11 @@ fn drive(
         let got = ui.recv_timeout(Duration::from_millis(10)).ok();
         if let Some(c) = &got {
             seen.push(c.clone());
+        }
+        if wake && got == Some(UiCommand::View(Phase::Home)) {
+            wake = false;
+            std::thread::sleep(Duration::from_millis(100));
+            core.send(wake_word()).unwrap();
         }
         let Some(p) = presses.get(next) else {
             continue;
@@ -696,5 +723,6 @@ fn drive(
             .filter(|c| matches!(c, UiCommand::View(_)))
             .collect::<Vec<_>>()
     );
+    assert!(!wake, "no home view: the wake word was not injected");
     seen
 }
