@@ -138,6 +138,35 @@ impl Settings {
         Ok(())
     }
 
+    /// The room this device is in (`[room]`), chosen on the screen among Home Assistant's areas.
+    pub fn room(&self) -> Option<Room> {
+        let t = self.table()?.get("room")?.as_table()?.clone();
+        let get = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Some(Room {
+            id: get("id"),
+            name: get("name"),
+            called: get("called"),
+        })
+        .filter(|r| !r.id.is_empty())
+    }
+
+    pub fn save_room(&self, r: &Room) -> std::io::Result<()> {
+        let mut t = toml::Table::new();
+        for (k, v) in [("id", &r.id), ("name", &r.name), ("called", &r.called)] {
+            t.insert(k.into(), v.as_str().into());
+        }
+        self.save("room", t.into())
+    }
+
+    /// Back on Home Assistant's page after the next start (its first setup goes on there).
+    pub fn save_ha_resume(&self, on: bool) {
+        self.save_logged("ha_resume", on.into());
+    }
+
+    pub fn ha_resume(&self) -> bool {
+        self.flag("ha_resume").unwrap_or(false)
+    }
+
     fn table(&self) -> Option<toml::Table> {
         let text = std::fs::read_to_string(&self.path).ok()?;
         toml::from_str(&text)
@@ -926,6 +955,7 @@ impl Settings {
             stt: get("stt"),
             tts: get("tts"),
             voice: get("voice"),
+            ..Default::default()
         }
     }
 
@@ -1069,6 +1099,28 @@ impl Settings {
     }
 }
 
+/// The room a device is in: an area of Home Assistant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Room {
+    /// The area's id.
+    pub id: String,
+    /// Its name when it was chosen.
+    pub name: String,
+    /// The room in the device's name ("Alfred Kitchen"): the one chosen before Home Assistant was
+    /// set up for it. Afterwards the name stays, whatever the room: Home Assistant's agent,
+    /// pipeline and memory are called so. "" = not in the name.
+    pub called: String,
+}
+
+/// A device's name with its room, once: "Alfred" in the kitchen is "Alfred Kitchen".
+pub fn named_with_room(name: &str, room: &str) -> String {
+    if room.is_empty() || name.to_lowercase().ends_with(&room.to_lowercase()) {
+        name.to_string()
+    } else {
+        format!("{name} {room}")
+    }
+}
+
 /// What the first start still has to ask, after [`apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FirstStart {
@@ -1099,7 +1151,7 @@ pub fn resolve(
     (language, url)
 }
 
-/// Puts the settings' language and Home Assistant address into `cfg` (see [`resolve`]); a
+/// Puts the settings' language, Home Assistant address and room into `cfg` (see [`resolve`]); a
 /// language never chosen becomes [`locale::DEFAULT`] until the welcome page.
 pub fn apply(cfg: &mut crate::config::Config, s: &Settings) -> FirstStart {
     let (language, url) = resolve(
@@ -1114,12 +1166,57 @@ pub fn apply(cfg: &mut crate::config::Config, s: &Settings) -> FirstStart {
     };
     cfg.character.language = language.unwrap_or_else(|| locale::DEFAULT.to_string());
     cfg.home_assistant.url = url;
+    if let Some(r) = s.room() {
+        cfg.satellite.name = named_with_room(&cfg.satellite.name, &r.called);
+        if cfg.satellite.area.is_empty() {
+            cfg.satellite.area = r.name;
+        }
+    }
     first
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_goes_into_the_name_and_the_area() {
+        let dir = std::env::temp_dir().join(format!("hc-room-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert_eq!(s.room(), None);
+        let mut room = Room {
+            id: "kitchen".into(),
+            name: "Kitchen".into(),
+            called: "Kitchen".into(),
+        };
+        s.save_room(&room).unwrap();
+        assert_eq!(s.room(), Some(room.clone()));
+        let mut cfg = crate::config::Config::default();
+        cfg.satellite.name = "Alfred".into();
+        apply(&mut cfg, &s);
+        assert_eq!(
+            (cfg.satellite.name.as_str(), cfg.satellite.area.as_str()),
+            ("Alfred Kitchen", "Kitchen")
+        );
+        // Moved after the setup: the area follows, the name stays.
+        room.id = "study".into();
+        room.name = "Study".into();
+        s.save_room(&room).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.satellite.name = "Alfred".into();
+        apply(&mut cfg, &s);
+        assert_eq!(
+            (cfg.satellite.name.as_str(), cfg.satellite.area.as_str()),
+            ("Alfred Kitchen", "Study")
+        );
+        assert_eq!(
+            named_with_room("Alfred kitchen", "Kitchen"),
+            "Alfred kitchen"
+        );
+        assert_eq!(named_with_room("Alfred", ""), "Alfred");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn wake_sensitivity_steps_around_the_base() {
@@ -1649,6 +1746,7 @@ bitrate = "fast"
             stt: "stt.example".into(),
             tts: String::new(),
             voice: "cedar".into(),
+            ..Default::default()
         };
         s.save_assistant(&c);
         assert_eq!(s.assistant(), c);

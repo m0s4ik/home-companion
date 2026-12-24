@@ -30,6 +30,8 @@ pub struct Brain {
     /// The time of the questions, the turns and the undo (tests drive it by hand).
     clock: Arc<dyn Clock>,
     name: String,
+    /// The device's name, from the body ("Alfred Kitchen"); None = the character's.
+    device_name: Mutex<Option<String>>,
     /// Home Assistant's AI task: the memory jobs and the morning summary think with it.
     ai: Client,
     /// Home Assistant (its address from brain.toml or the body): see [`Brain::ha`].
@@ -695,6 +697,7 @@ impl Brain {
             learned_allow: Mutex::new(Vec::new()),
             tools_listed_at: std::sync::atomic::AtomicU64::new(0),
             name,
+            device_name: Mutex::new(None),
             ai,
             memory: Mutex::new(memory),
             busy: Mutex::new(()),
@@ -762,6 +765,24 @@ impl Brain {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .unwrap_or_else(|| self.cfg.language.clone())
+    }
+
+    /// The device's name (each token handover): two devices with the same character are told
+    /// apart in Home Assistant by it.
+    pub fn set_device_name(&self, name: &str) {
+        let name = name.trim();
+        if !name.is_empty() {
+            *self.device_name.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.to_string());
+        }
+    }
+
+    /// The name the MCP server says: Home Assistant titles its entry so.
+    pub fn device_name(&self) -> String {
+        self.device_name
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap_or_else(|| self.name.clone())
     }
 
     /// The language chosen on the body's screen (each token handover).
@@ -3315,15 +3336,64 @@ const NOT_ASKED: &str = "the user did not ask for this: nothing was written. Ans
 /// Words of a request to put something on a list (Italian, English, Dutch and German, lower case;
 /// a word's start is enough: "aggiung" for aggiungi, aggiungere).
 const ASK_ADD: &[&str] = &[
-    "aggiung", "compra", "spesa", "lista", "metti", "mettere", "segna", "prend", "manca", "finit",
-    "buy", "add", "list", "shopping", "put ", "need", "lijst", "boodschap", "voeg", "koop", "kopen",
-    "nodig", "zet ", "liste", "einkauf", "hinzu", "kauf", "brauch", "setz",
+    "aggiung",
+    "compra",
+    "spesa",
+    "lista",
+    "metti",
+    "mettere",
+    "segna",
+    "prend",
+    "manca",
+    "finit",
+    "buy",
+    "add",
+    "list",
+    "shopping",
+    "put ",
+    "need",
+    "lijst",
+    "boodschap",
+    "voeg",
+    "koop",
+    "kopen",
+    "nodig",
+    "zet ",
+    "liste",
+    "einkauf",
+    "hinzu",
+    "kauf",
+    "brauch",
+    "setz",
 ];
 /// … to take something off a list or tick it.
 const ASK_REMOVE: &[&str] = &[
-    "togli", "rimuov", "cancell", "spunt", "comprat", "pres", "elimin", "lev", "remove", "delete",
-    "tick", "bought", "got ", "off", "verwijder", "haal", "vink", "gekocht", "schrap", "streep",
-    "entfern", "lösch", "streich", "gekauft", "abhak", "hake",
+    "togli",
+    "rimuov",
+    "cancell",
+    "spunt",
+    "comprat",
+    "pres",
+    "elimin",
+    "lev",
+    "remove",
+    "delete",
+    "tick",
+    "bought",
+    "got ",
+    "off",
+    "verwijder",
+    "haal",
+    "vink",
+    "gekocht",
+    "schrap",
+    "streep",
+    "entfern",
+    "lösch",
+    "streich",
+    "gekauft",
+    "abhak",
+    "hake",
 ];
 /// … to write on the board.
 const ASK_NOTE: &[&str] = &[

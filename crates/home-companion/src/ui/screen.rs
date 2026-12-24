@@ -369,7 +369,7 @@ fn ha_picks(
 ) -> Vec<(String, String, String)> {
     crate::ha::setup::CHOICES
         .iter()
-        .filter(|k| c.of(k).len() >= 2)
+        .filter(|k| c.of(k).len() >= if **k == "room" { 1 } else { 2 })
         .map(|k| {
             let now = c.current_name(k);
             (
@@ -2654,6 +2654,12 @@ impl<S: Screen> Ui<S> {
                 }
             });
         }
+        let w = Rc::downgrade(&ui);
+        Timer::single_shot(Duration::from_secs(2), move || {
+            if let Some(ui) = w.upgrade() {
+                ui.resume_ha();
+            }
+        });
         // Back after an update's restart: its page again, to see the end (Andrea, 2026-11-15).
         if let Some(dir) = ui.opts.state_dir.clone().filter(|_| ui.updater.is_some()) {
             let w = Rc::downgrade(&ui);
@@ -4915,6 +4921,7 @@ impl<S: Screen> Ui<S> {
                     stt: "stt.openai_stt".into(),
                     tts: "tts.openai_tts".into(),
                     voice: "cedar".into(),
+                    ..Default::default()
                 },
                 ..Default::default()
             };
@@ -5547,10 +5554,13 @@ impl<S: Screen> Ui<S> {
             && page != super::mirror::PAGE
             && page != "board"
             && !(page == "update" && self.update_going())
-            && !(page == "ha" && self.ha_page_waits(touched, now))
+            && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))
             && self.screen.get_dialog().is_empty()
             && touched.is_none_or(|t| now.duration_since(t) >= PAGE_IDLE)
         {
+            if page == "ha-pick" {
+                self.room_left();
+            }
             self.screen.set_page("home");
         }
         self.tick_link(now);
@@ -9461,8 +9471,7 @@ mod tests {
             current: Choice {
                 ai: "b".into(),
                 stt: "stt.one".into(),
-                tts: String::new(),
-                voice: String::new(),
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -9490,6 +9499,59 @@ mod tests {
             }
             assert_ne!(l.text("ha_choice_voice_default"), "ha_choice_voice_default");
         }
+    }
+
+    /// The first setup: the room is asked once by itself after the link, again if nobody answered,
+    /// and the name it gives keeps the page busy until the body starts again.
+    #[test]
+    fn the_room_is_asked_before_the_first_setup() {
+        use crate::ha::setup::{Choices, Pick, Setup, SetupCmd, SetupEvent};
+        let (ui, dir, rx) = headless_ui_rx("ha-room");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        ui.ha_page.borrow_mut().after_link = true;
+        w.set_page("ha".into());
+        events
+            .send(SetupEvent::Choices(Choices {
+                room: vec![Pick {
+                    id: "kitchen".into(),
+                    name: "Kitchen".into(),
+                }],
+                ..Default::default()
+            }))
+            .unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha-pick");
+        // Nobody there: home by itself, and "Set up" asks again, once.
+        ui.room_left();
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_check();
+        assert_eq!(w.get_page(), "ha-pick");
+        assert_eq!(asked(), []);
+
+        w.invoke_ha_picked("kitchen".into());
+        assert_eq!(asked(), [SetupCmd::Choose("room".into(), "kitchen".into())]);
+        w.set_page("ha".into());
+        events.send(SetupEvent::Busy(true)).unwrap();
+        events.send(SetupEvent::Renamed).unwrap();
+        ui.poll_ha();
+        let _ = rx.try_iter().count();
+        w.invoke_ha_check();
+        ui.poll_ha();
+        assert_eq!(asked(), [], "nothing more with the old name");
+        assert!(w.get_ha_busy() && w.get_ha_popup());
+        assert!(ui.settings.as_ref().is_some_and(|s| s.ha_resume()));
+        assert!(
+            !rx.try_iter()
+                .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Say(_))))
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Home Assistant up but not connected to the satellite: not "not answering", its own card;

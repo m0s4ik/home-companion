@@ -808,6 +808,7 @@ fn go<S: Screen>(
             cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
             Settings::in_dir(&cfg.state_dir()),
             cfg.character.language.clone(),
+            cfg.satellite.name.clone(),
         );
         // What the agent always knows, as a state in Home Assistant (ha/memory.rs).
         home_companion::ha::memory::spawn(
@@ -833,7 +834,11 @@ fn go<S: Screen>(
             let hc = home_companion::ha::hub::HubConfig {
                 url: cfg.home_assistant.url.clone(),
                 auth: std::sync::Arc::new(cfg.ha_auth()),
-                device: character.name.clone(),
+                // With its room in the name the device is told apart from the others.
+                device: match Settings::in_dir(&cfg.state_dir()).room() {
+                    Some(r) if !r.called.is_empty() => cfg.satellite.name.clone(),
+                    _ => character.name.clone(),
+                },
                 lists: hub_lists.clone(),
             };
             match home_companion::ha::hub::spawn(hc, signals::stop_requested) {

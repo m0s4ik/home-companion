@@ -47,7 +47,7 @@ pub fn answer(brain: &Brain, msg: &Value) -> Option<Value> {
             ok(json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": brain.name(), "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": brain.device_name(), "version": env!("CARGO_PKG_VERSION")},
                 "instructions": format!("{}'s tools: memory, reminders, shopping list, the house.", brain.name()),
             }))
         }

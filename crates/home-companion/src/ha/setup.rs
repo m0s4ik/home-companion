@@ -179,6 +179,9 @@ pub struct State {
     /// Web search was switched on (or tried) on the agent the body made: once, so the user
     /// may switch it off again in Home Assistant.
     pub web_search_done: bool,
+    /// The room chosen on the screen as last given to the satellite's device: once, a later change
+    /// made in Home Assistant stays.
+    pub applied_room: String,
     /// The AI task entity the body made Home Assistant's preferred one (none was): it follows
     /// the chosen AI while it is still the preferred one, and goes with "Unlink".
     pub ai_task_set: String,
@@ -207,6 +210,8 @@ pub struct Choice {
     pub stt: String,
     pub tts: String,
     pub voice: String,
+    /// The area the device is in; chosen, it is kept apart ([`crate::settings::Room`]).
+    pub room: String,
 }
 
 /// One thing Home Assistant has, to choose on the screen: its id and its name.
@@ -225,6 +230,8 @@ pub struct Choices {
     pub tts: Vec<Pick>,
     /// The timbres of the pipeline's voice engine in the pipeline's language.
     pub voice: Vec<Pick>,
+    /// The areas of Home Assistant.
+    pub room: Vec<Pick>,
     /// In use: `voice` empty = the engine's default timbre.
     pub current: Choice,
     /// The pipeline's voice as the reflexes ask for it (None: no pipeline or no voice engine).
@@ -232,9 +239,10 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The options of one kind ("ai", "stt", "tts", "voice").
+    /// The options of one kind ("room", "ai", "stt", "tts", "voice").
     pub fn of(&self, kind: &str) -> &[Pick] {
         match kind {
+            "room" => &self.room,
             "ai" => &self.ai,
             "stt" => &self.stt,
             "voice" => &self.voice,
@@ -245,6 +253,7 @@ impl Choices {
     /// The id in use of one kind.
     pub fn current_of(&self, kind: &str) -> &str {
         match kind {
+            "room" => &self.current.room,
             "ai" => &self.current.ai,
             "stt" => &self.current.stt,
             "voice" => &self.current.voice,
@@ -264,7 +273,7 @@ impl Choices {
 }
 
 /// The kinds of choice, in screen order.
-pub const CHOICES: [&str; 4] = ["ai", "stt", "tts", "voice"];
+pub const CHOICES: [&str; 5] = ["room", "ai", "stt", "tts", "voice"];
 
 /// Home Assistant's own addresses, from its network adapters (`network`, admin only): the
 /// enabled ones (all of them when none is), never loopback. Empty when it cannot tell.
@@ -338,6 +347,7 @@ impl State {
             &mut self.satellite_before,
             &mut self.vad_select,
             &mut self.vad_before,
+            &mut self.applied_room,
         ] {
             x.clear();
         }
@@ -384,6 +394,8 @@ pub struct Body {
     pub prompt: String,
     /// What the user chose on the screen.
     pub choice: Choice,
+    /// The area chosen on the screen ("" = none).
+    pub room: String,
     /// The character's voices (`[voice] prefer` in its character.toml): when the body puts a
     /// voice engine into the pipeline and no timbre was chosen, the first one the engine offers.
     pub voices: Vec<String>,
@@ -662,6 +674,68 @@ fn engine_voices(api: &mut dyn Api, engine: &str, language: &str) -> Vec<Pick> {
         .collect()
 }
 
+/// Home Assistant's areas, by name (none when it cannot tell).
+fn rooms(api: &mut dyn Api) -> Vec<Pick> {
+    let areas = match api.ws(json!({"type": "config/area_registry/list"})) {
+        Ok(v) => v,
+        Err(e) => {
+            log::info!(event = "ha_setup"; "areas: {e}");
+            return Vec::new();
+        }
+    };
+    let mut v: Vec<Pick> = areas
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| !s(a, "area_id").is_empty() && !s(a, "name").is_empty())
+        .map(|a| Pick {
+            id: s(a, "area_id").to_string(),
+            name: s(a, "name").to_string(),
+        })
+        .collect();
+    v.sort_by_key(|p| p.name.to_lowercase());
+    v
+}
+
+/// The satellite's device in Home Assistant and its area ("" = none).
+fn satellite_device(api: &mut dyn Api, entry: &str) -> Option<(String, String)> {
+    let v = api
+        .ws(json!({"type": "config/device_registry/list"}))
+        .map_err(|e| log::info!(event = "ha_setup"; "devices: {e}"))
+        .ok()?;
+    v.as_array()?
+        .iter()
+        .find(|d| {
+            d["config_entries"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|x| x.as_str() == Some(entry)))
+        })
+        .map(|d| (s(d, "id").to_string(), s(d, "area_id").to_string()))
+}
+
+/// The satellite's device into the room chosen on the screen, once (a later change made in Home
+/// Assistant stays). Nothing without a choice or a satellite.
+fn follow_room(api: &mut dyn Api, seen: &Seen, st: &mut State, body: &Body) {
+    if body.room.is_empty() || st.applied_room == body.room {
+        return;
+    }
+    let Some(entry) = find_wyoming(seen, st, body) else {
+        return;
+    };
+    let Some((device, area)) = satellite_device(api, &entry) else {
+        return;
+    };
+    if area != body.room
+        && let Err(e) = api.ws(json!({"type": "config/device_registry/update",
+            "device_id": device, "area_id": body.room}))
+    {
+        log::warn!(event = "ha_setup"; "room {}: {e}", body.room);
+        return;
+    }
+    st.applied_room = body.room.clone();
+    log::info!(event = "ha_setup"; "the satellite is in {}", body.room);
+}
+
 /// What may be chosen and what is in use, as Home Assistant has it.
 fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choices {
     let ai = seen
@@ -675,7 +749,17 @@ fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choice
     let pipeline = seen.pipeline(&st.pipeline);
     let engine = |k: &str| pipeline.map(|p| s(p, k).to_string()).unwrap_or_default();
     let voice = engine_voices(api, &engine("tts_engine"), &engine("tts_language"));
+    let room = rooms(api);
+    // Where Home Assistant has the satellite; before the setup the choice on the screen (an entry
+    // with the same name is another device's then).
+    let mine = st.configured || seen.entry(&st.wyoming_entry).is_some();
+    let in_room = mine
+        .then(|| find_wyoming(seen, st, body))
+        .flatten()
+        .and_then(|e| satellite_device(api, &e))
+        .map_or_else(|| body.room.clone(), |(_, area)| area);
     Choices {
+        room,
         ai,
         stt: seen.picks("stt"),
         tts: seen.picks("tts"),
@@ -687,6 +771,7 @@ fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choice
             stt: engine("stt_engine"),
             tts: engine("tts_engine"),
             voice: engine("tts_voice"),
+            room: in_room,
         },
         speech: pipeline
             .and_then(super::tts::TtsTarget::of_pipeline)
@@ -749,6 +834,97 @@ pub fn choose(
         _ => return Err(format!("choose: {kind}")),
     }
     Ok(())
+}
+
+/// Another device is called `name` in Home Assistant already: its satellite, tools, agent,
+/// pipeline or memory. (Home Assistant connected to this one through an entry of that name, and
+/// none with the name it has now: its own, from before an installation from scratch.)
+fn name_taken(api: &mut dyn Api, seen: &Seen, body: &Body, name: &str) -> Result<bool, String> {
+    if !named(seen, "wyoming", name).is_empty()
+        && named(seen, "wyoming", &body.name).is_empty()
+        && !body.presence.is_away()
+    {
+        return Ok(false);
+    }
+    if ["wyoming", "mcp"]
+        .iter()
+        .any(|d| !named(seen, d, name).is_empty())
+        || seen.pipelines.iter().any(|p| s(p, "name") == name)
+        || seen.state(&super::memory::entity_id(name)).is_some()
+    {
+        return Ok(true);
+    }
+    for ai in seen.ais() {
+        let subs = api
+            .ws(json!({"type": "config_entries/subentries/list", "entry_id": s(ai, "entry_id")}))?;
+        if subs
+            .as_array()
+            .is_some_and(|v| v.iter().any(|x| s(x, "title") == name))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The room as it goes into the device's name: numbered when another device has that name.
+fn free_name(api: &mut dyn Api, body: &Body, before: &str, room: &str) -> Result<String, String> {
+    let plain = match body.name.strip_suffix(before) {
+        Some(p) if !before.is_empty() && !p.trim().is_empty() => p.trim_end(),
+        _ => body.name.as_str(),
+    };
+    let seen = read(api)?;
+    for n in 1..100 {
+        let called = if n == 1 {
+            room.to_string()
+        } else {
+            format!("{room} {n}")
+        };
+        let name = crate::settings::named_with_room(plain, &called);
+        if name == body.name || !name_taken(api, &seen, body, &name)? {
+            return Ok(called);
+        }
+    }
+    Err(format!("{room}: no free name"))
+}
+
+/// The user chose the area `id` as the device's room: kept in the settings, and the satellite's
+/// device follows in Home Assistant. Before Home Assistant is set up for the device the room is
+/// in its name too, so that two devices with the same character never take each other's things
+/// there: true when the name changed (the body starts again).
+pub fn choose_room(
+    api: &mut dyn Api,
+    st: &mut State,
+    body: &mut Body,
+    settings: &crate::settings::Settings,
+    id: &str,
+) -> Result<bool, String> {
+    let name = rooms(api)
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(|r| r.name)
+        .ok_or_else(|| format!("room {id}: not in Home Assistant"))?;
+    let before = settings.room().unwrap_or_default().called;
+    let called = if st.configured {
+        before.clone()
+    } else {
+        free_name(api, body, &before, &name)?
+    };
+    let renamed = called != before;
+    settings
+        .save_room(&crate::settings::Room {
+            id: id.to_string(),
+            name,
+            called,
+        })
+        .map_err(|e| format!("room: {e}"))?;
+    body.room = id.to_string();
+    st.applied_room.clear();
+    if st.configured {
+        let seen = read(api)?;
+        follow_room(api, &seen, st, body);
+    }
+    Ok(renamed)
 }
 
 /// The first language an engine supports for `language` (Home Assistant sorts them best first).
@@ -1628,6 +1804,8 @@ pub fn repair(
             .pipeline(&st.pipeline)
             .map(|p| s(p, "name").to_string())
             .unwrap_or_else(|| body.name.clone());
+        follow_room(api, &seen, st, body);
+        save(st);
         // The selects appear with the satellite's first connection.
         let w2 = w.clone();
         let pipe_sel = wait_for(api, 15, |api| {
@@ -2472,6 +2650,7 @@ pub enum SetupCmd {
     /// "Repair" on a row.
     RepairRow(String),
     /// A choice on the screen: its kind ("ai", "stt", "tts") and what was picked; then a repair.
+    /// "room": only the room ([`choose_room`]), no repair.
     Choose(String, String),
     /// Remove what the body made, then the link.
     Unlink,
@@ -2490,6 +2669,8 @@ pub enum SetupEvent {
     Failed(String),
     /// After a check by itself: something needs the user (a home card).
     Attention(bool),
+    /// The device has a new name (its room is in it): the body starts again with it.
+    Renamed,
     /// Done: what the body made is gone, the link too.
     Unlinked,
     /// The AI's precise use (None: its integration does not count it, the body estimates).
@@ -2563,6 +2744,7 @@ fn body_of(cfg: &SetupConfig) -> Result<Body, String> {
         mcp_port: cfg.mcp_port,
         prompt: cfg.prompt.clone(),
         choice: cfg.settings.assistant(),
+        room: cfg.settings.room().map(|r| r.id).unwrap_or_default(),
         voices: cfg.voices.clone(),
         language: cfg.language.clone(),
         presence: cfg.presence.clone(),
@@ -2631,8 +2813,13 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
         }
         let brain = cfg.brain;
         let t0 = Instant::now();
+        let mut restarting = false;
         let result = (|| -> Result<(), String> {
             let mut body = body_of(&cfg)?;
+            // Chosen after an earlier setup, since unlinked: not in the name, asked again.
+            if !st.configured && cfg.settings.room().is_some_and(|r| r.called.is_empty()) {
+                body.room.clear();
+            }
             let mut api = match connect(&cfg) {
                 Ok(api) => api,
                 // Said on the page, in its first row; nothing else is known.
@@ -2647,6 +2834,16 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 let _ = st.save(&cfg.state_file);
             }
             match &cmd {
+                SetupCmd::Choose(kind, id) if kind == "room" => {
+                    let renamed = choose_room(&mut api, &mut st, &mut body, &cfg.settings, id)?;
+                    let _ = st.save(&cfg.state_file);
+                    restarting = renamed;
+                    let _ = ev.send(if renamed {
+                        SetupEvent::Renamed
+                    } else {
+                        SetupEvent::Choices(choices(&mut api, &st, &body)?)
+                    });
+                }
                 SetupCmd::Check => {
                     let (rows, choices) = check_all(&mut api, &st, &body, brain);
                     let _ = ev.send(SetupEvent::Attention(st.configured && attention(&rows)));
@@ -2726,6 +2923,10 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 cfg.auth.unlink();
                 let _ = ev.send(SetupEvent::Unlinked);
             }
+        }
+        // The name this thread knows is the old one: nothing more until the body starts again.
+        if restarting {
+            return;
         }
         if ev.send(SetupEvent::Busy(false)).is_err() {
             return;
@@ -2870,6 +3071,11 @@ mod tests {
         /// States deleted (`DELETE /api/states/…`).
         deleted_states: Vec<String>,
         writes: u32,
+        /// The name of the body whose entries are being made (None: "Alfred").
+        title: Option<&'static str>,
+        areas: Vec<Value>,
+        /// The satellite's area, by Wyoming entry.
+        in_area: HashMap<String, String>,
         ai_task_pref: Option<String>,
         /// The timbres of a voice engine (`tts/engine/voices`).
         voices: HashMap<String, Vec<&'static str>>,
@@ -2962,7 +3168,7 @@ mod tests {
         fn left_behind(&mut self, domain: &str, at: &str) -> String {
             let id = self.id();
             self.entries.push(
-                json!({"entry_id": id, "domain": domain, "title": "Alfred",
+                json!({"entry_id": id, "domain": domain, "title": self.title.unwrap_or("Alfred"),
                 "state": "loaded", "supports_reconfigure": self.reconfigure && domain == "wyoming"}),
             );
             self.points.insert(id.clone(), at.into());
@@ -3266,6 +3472,26 @@ mod tests {
                     json!(null)
                 }
                 "config/entity_registry/list" => Value::Array(self.registry.clone()),
+                "config/area_registry/list" => Value::Array(self.areas.clone()),
+                "config/device_registry/list" => Value::Array(
+                    self.of_domain("wyoming")
+                        .iter()
+                        .map(|e| {
+                            json!({"id": format!("dev-{e}"), "config_entries": [e],
+                                        "area_id": self.in_area.get(e)})
+                        })
+                        .collect(),
+                ),
+                "config/device_registry/update" => {
+                    self.writes += 1;
+                    let e = msg["device_id"]
+                        .as_str()
+                        .unwrap()
+                        .trim_start_matches("dev-");
+                    let area = msg["area_id"].as_str().unwrap();
+                    self.in_area.insert(e.into(), area.into());
+                    json!(null)
+                }
                 "get_states" => Value::Array(self.states.clone()),
                 "ai_task/preferences/get" => json!({"gen_data_entity_id": self.ai_task_pref}),
                 "ai_task/preferences/set" => {
@@ -3555,6 +3781,7 @@ mod tests {
             mcp_port: 10701,
             prompt: "Sei Alfred.".into(),
             choice: Choice::default(),
+            room: String::new(),
             voices: Vec::new(),
             language: "it".into(),
             presence: PRESENCE.with(Clone::clone),
@@ -3590,6 +3817,133 @@ mod tests {
     fn pick(ha: &mut FakeHa, st: &mut State, file: &Path, b: &mut Body, kind: &str, id: &str) {
         choose(ha, st, &mut b.choice, kind, id).unwrap();
         repair(ha, st, file, b, brain, Scope::Missing, &mut |_| {}).unwrap();
+    }
+
+    /// A second device with the same character: the room is its own, never the first one's, and the
+    /// setup leaves the first one's things alone. Two in one room are numbered.
+    #[test]
+    fn a_second_device_in_its_room_leaves_the_first_alone() {
+        let mut ha = FakeHa::new();
+        ha.add_ai();
+        ha.areas = vec![
+            json!({"area_id": "study", "name": "Study"}),
+            json!({"area_id": "kitchen", "name": "Kitchen"}),
+        ];
+        let file = tmp("second");
+        let settings = crate::settings::Settings::in_dir(file.parent().unwrap());
+        let _ = std::fs::remove_file(&settings.path);
+        let set_up = |ha: &mut FakeHa, st: &mut State, b: &Body| {
+            repair(ha, st, &file, b, brain, Scope::Missing, &mut |_| {}).unwrap();
+        };
+        let mut first = State::default();
+        set_up(&mut ha, &mut first, &body());
+        ha.in_area
+            .insert(first.wyoming_entry.clone(), "study".into());
+        let entries = ha.entries.clone();
+        let pipelines = ha.pipelines.clone();
+
+        // The second one, new: at another address, nobody connected to it.
+        PRESENCE.with(|p| p.set(false));
+        let mut st = State::default();
+        let mut b = Body {
+            host: "192.0.2.77".into(),
+            ..body()
+        };
+        assert_eq!(choices(&mut ha, &st, &b).unwrap().current.room, "");
+        assert!(choose_room(&mut ha, &mut st, &mut b, &settings, "study").unwrap());
+        assert_eq!(settings.room().unwrap().called, "Study");
+        b.name = "Alfred Study".into();
+        ha.title = Some("Alfred Study");
+        set_up(&mut ha, &mut st, &b);
+        assert_ne!(st.wyoming_entry, first.wyoming_entry);
+        assert_ne!(st.mcp_entry, first.mcp_entry);
+        assert_ne!(st.agent_sub, first.agent_sub);
+        for e in &entries {
+            assert!(ha.entries.contains(e), "{e}");
+        }
+        for p in &pipelines {
+            assert!(ha.pipelines.contains(p), "{p}");
+        }
+
+        // A third one in the same room.
+        PRESENCE.with(|p| p.set(false));
+        let mut third = Body {
+            host: "192.0.2.78".into(),
+            ..body()
+        };
+        let _ = std::fs::remove_file(&settings.path);
+        assert!(
+            choose_room(
+                &mut ha,
+                &mut State::default(),
+                &mut third,
+                &settings,
+                "study"
+            )
+            .unwrap()
+        );
+        assert_eq!(settings.room().unwrap().called, "Study 2");
+    }
+
+    /// A device set up in its room.
+    #[test]
+    fn the_room_names_a_new_device_and_moves_one_set_up() {
+        let mut ha = FakeHa::new();
+        ha.add_ai();
+        ha.areas = vec![
+            json!({"area_id": "study", "name": "Study"}),
+            json!({"area_id": "kitchen", "name": "Kitchen"}),
+        ];
+        let file = tmp("room");
+        let settings = crate::settings::Settings::in_dir(file.parent().unwrap());
+        let _ = std::fs::remove_file(&settings.path);
+        let mut st = State::default();
+        let mut b = body();
+        let c = choices(&mut ha, &st, &b).unwrap();
+        assert_eq!(c.room[0].name, "Kitchen", "by name");
+        assert_eq!(c.current.room, "");
+        // Not set up yet: in the name, nothing written in Home Assistant.
+        let writes = ha.writes;
+        assert!(choose_room(&mut ha, &mut st, &mut b, &settings, "nowhere").is_err());
+        assert!(choose_room(&mut ha, &mut st, &mut b, &settings, "kitchen").unwrap());
+        assert_eq!(ha.writes, writes);
+        assert_eq!(settings.room().unwrap().called, "Kitchen");
+        b.name = "Alfred Kitchen".into();
+        ha.title = Some("Alfred Kitchen");
+        repair(
+            &mut ha,
+            &mut st,
+            &file,
+            &b,
+            brain,
+            Scope::Missing,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(st.configured);
+        let entry = st.wyoming_entry.clone();
+        assert_eq!(ha.in_area[&entry], "kitchen");
+        assert!(ha.pipelines.iter().any(|p| p["name"] == "Alfred Kitchen"));
+        // Moved in Home Assistant: it stays there, and the screen says so.
+        ha.in_area.insert(entry.clone(), "study".into());
+        repair(
+            &mut ha,
+            &mut st,
+            &file,
+            &b,
+            brain,
+            Scope::Missing,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(ha.in_area[&entry], "study");
+        assert_eq!(choices(&mut ha, &st, &b).unwrap().current.room, "study");
+        // Moved on the screen: the area follows, the name stays.
+        assert!(!choose_room(&mut ha, &mut st, &mut b, &settings, "kitchen").unwrap());
+        assert_eq!(ha.in_area[&entry], "kitchen");
+        assert!(!choose_room(&mut ha, &mut st, &mut b, &settings, "study").unwrap());
+        let r = settings.room().unwrap();
+        assert_eq!((r.name.as_str(), r.called.as_str()), ("Study", "Kitchen"));
     }
 
     #[test]
@@ -3641,6 +3995,7 @@ mod tests {
                 stt: "stt.openai".into(),
                 tts: "tts.openai".into(),
                 voice: String::new(),
+                ..Default::default()
             }
         );
         assert_eq!(st.ai_entry, openai);
@@ -4697,6 +5052,7 @@ mod tests {
                 stt: "stt.openai".into(),
                 tts: "tts.openai".into(),
                 voice: String::new(),
+                ..Default::default()
             },
             ..body()
         };
@@ -4731,6 +5087,7 @@ mod tests {
                 stt: "stt.openai".into(),
                 tts: "tts.openai".into(),
                 voice: String::new(),
+                ..Default::default()
             },
             ..body()
         };

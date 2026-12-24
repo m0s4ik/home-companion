@@ -24,7 +24,9 @@ const POST_EVERY: Duration = Duration::from_secs(60);
 const REFUSED_WAIT: Duration = Duration::from_secs(600);
 
 /// `sensor.<slug>_memory`: lower-case ASCII letters and digits, anything else `_`, collapsed
-/// and trimmed; an empty slug is `companion`.
+/// and trimmed; an empty slug is `companion`. A word with no such letter at all (a room in another
+/// alphabet) would leave no trace and two devices would share one state: a short mark of the name
+/// takes its place.
 pub fn entity_id(name: &str) -> String {
     let mut slug = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
@@ -36,6 +38,16 @@ pub fn entity_id(name: &str) -> String {
     }
     let slug = slug.trim_matches('_');
     let slug = if slug.is_empty() { "companion" } else { slug };
+    let lost = |w: &str| {
+        w.chars().any(char::is_alphanumeric) && !w.chars().any(|c| c.is_ascii_alphanumeric())
+    };
+    if slug != "companion" && name.split_whitespace().any(lost) {
+        // FNV-1a: the same after every start and version.
+        let mark = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        return format!("sensor.{slug}_{mark:08x}_memory");
+    }
     format!("sensor.{slug}_memory")
 }
 
@@ -132,6 +144,9 @@ mod tests {
         assert_eq!(entity_id("Alfred"), "sensor.alfred_memory");
         assert_eq!(entity_id("Señor Bot 2"), "sensor.se_or_bot_2_memory");
         assert_eq!(entity_id(""), "sensor.companion_memory");
+        let (a, b) = (entity_id("Alfred Кухня"), entity_id("Alfred Спальня"));
+        assert!(a.starts_with("sensor.alfred_") && a.ends_with("_memory"));
+        assert!(a != b && a != entity_id("Alfred"));
         assert_eq!(entity_id("  --  "), "sensor.companion_memory");
     }
 

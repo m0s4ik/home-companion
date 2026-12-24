@@ -172,9 +172,11 @@ fn control_socket_commands() {
     assert_eq!(b.language(), "it");
     let _ = answer(
         &b,
-        &json!({"cmd": "ha.token", "token": "t", "expires_at": 1, "language": "en"}),
+        &json!({"cmd": "ha.token", "token": "t", "expires_at": 1, "language": "en",
+                "name": "Alfred Kitchen"}),
     );
     assert_eq!(b.language(), "en");
+    assert_eq!(b.device_name(), "Alfred Kitchen");
     let _ = answer(
         &b,
         &json!({"cmd": "ha.token", "token": "t", "expires_at": 1, "language": "../x"}),

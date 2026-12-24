@@ -380,16 +380,35 @@ pub(super) fn mcp(
 
 /// Home Assistant has an MCP entry with the body's address already: which one. It does not say;
 /// among the ones with the body's name, the one in use if it answers, else another that does
-/// (an entry waiting to try again is asked to, now that the address answered).
+/// (an entry waiting to try again is asked to, now that the address answered). None with that
+/// name (the body had another one then): the only entry there is, or the one whose form says it.
 fn at_this_address(
     api: &mut dyn Api,
     body: &Body,
     st: &mut State,
 ) -> Result<Option<String>, String> {
-    let mut mine: Vec<Value> = entries(api)?
+    let all: Vec<Value> = entries(api)?
         .into_iter()
-        .filter(|e| s(e, "domain") == "mcp" && s(e, "title") == body.name)
+        .filter(|e| s(e, "domain") == "mcp")
         .collect();
+    let mut mine: Vec<Value> = all
+        .iter()
+        .filter(|e| s(e, "title") == body.name)
+        .cloned()
+        .collect();
+    if mine.is_empty() {
+        let here = body.mcp_url();
+        let only = all.len() == 1;
+        for e in all {
+            let at = open_reconfigure(api, &e).and_then(|(f, at)| {
+                close_flow(api, &f);
+                at
+            });
+            if only || at.as_deref() == Some(here.as_str()) {
+                mine.push(e);
+            }
+        }
+    }
     mine.sort_by_key(|e| s(e, "entry_id") != st.mcp_entry);
     for e in &mine {
         let id = s(e, "entry_id");

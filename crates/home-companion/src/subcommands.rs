@@ -205,6 +205,10 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
         mcp_port: sc.mcp_port,
         prompt: sc.prompt.clone(),
         choice: sc.settings.assistant(),
+        room: crate::settings::Settings::in_dir(&cfg.state_dir())
+            .room()
+            .map(|r| r.id)
+            .unwrap_or_default(),
         voices: sc.voices.clone(),
         language: sc.language.clone(),
         // The body is another process: its connections are the system's.

@@ -1,6 +1,11 @@
 # From your automations
 
 What Home Assistant's automations and scripts can do with the device, and what the device tells them.
+
+**More than one at home**: choose each device's **Room** on its Home Assistant page before "Set up" (the rooms are Home
+Assistant's areas). The room is then in the device's name, "Alfred Kitchen": that is its `device` in the events below, and
+the name of its satellite, agent and pipeline (a second one in the same room is "Alfred Kitchen 2"). A device already set up keeps its name when its room changes; only its area
+in Home Assistant follows.
 The features themselves are in [features.md](features.md).
 
 An automation or a script can put a card on the home screen with Home Assistant's built-in `event` action, nothing
@@ -141,7 +146,7 @@ automation can make room for the voice (lower a speaker, dim a light, pause a TV
 ```yaml
 event_type: home_companion_conversation
 event_data:
-  device: Alfred          # the character's name
+  device: Alfred          # the character's name; with a room, "Alfred Kitchen" (see the top of this page)
   state: started          # started | ended
   trigger: wake           # wake | talk (a touch) | follow_up (Alfred asked a question, or conversation mode)
   handled_by: reflex      # only on "ended": reflex | home_assistant | none

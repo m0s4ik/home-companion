@@ -104,6 +104,8 @@ pub(super) struct HaPage {
     /// What may be chosen (the AI, speech-to-text, voice) and the choice open on screen.
     pub choices: crate::ha::setup::Choices,
     pub picking: String,
+    /// The room was asked before the first setup (once; it can be left out).
+    pub room_asked: bool,
     /// What the setup is doing right now, for the pop-up while it works ("Passo a ChatGPT…",
     /// then each row as it is done).
     pub step: String,
@@ -231,7 +233,9 @@ impl<S: Screen> Ui<S> {
         });
         let ui = Rc::downgrade(self);
         self.screen.on_ha_check(move || {
-            if let Some(ui) = ui.upgrade() {
+            if let Some(ui) = ui.upgrade()
+                && !ui.ask_room()
+            {
                 ui.ha_send(SetupCmd::Repair, true);
             }
         });
@@ -268,7 +272,9 @@ impl<S: Screen> Ui<S> {
                         p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
                             .replace("{what}", &name);
                     }
-                    ui.ha_send(SetupCmd::Choose(kind, id), true);
+                    // The room is no run of the setup: no pop-up, no "all set".
+                    let run = kind != "room";
+                    ui.ha_send(SetupCmd::Choose(kind, id), run);
                 }
             }
         });
@@ -351,6 +357,47 @@ impl<S: Screen> Ui<S> {
     pub fn set_ha_setup(&self, s: crate::ha::setup::Setup) {
         *self.ha_setup.borrow_mut() = Some(s);
         self.refresh_settings();
+    }
+
+    /// The room asked by itself and left without an answer: asked again at the next "Set up".
+    pub(super) fn room_left(&self) {
+        let mut p = self.ha_page.borrow_mut();
+        if p.picking == "room" {
+            p.room_asked = false;
+        }
+    }
+
+    /// Before the first setup, once: which room the device is in (its name in Home Assistant takes
+    /// it). True = asked now, the page with Home Assistant's areas is open.
+    fn ask_room(&self) -> bool {
+        {
+            let mut p = self.ha_page.borrow_mut();
+            if p.room_asked
+                || p.demo_configured
+                || p.choices.room.is_empty()
+                || !p.choices.current.room.is_empty()
+                || self.ha_configured()
+            {
+                return false;
+            }
+            p.room_asked = true;
+            p.picking = "room".into();
+        }
+        self.render_ha();
+        self.screen.set_page("ha-pick");
+        true
+    }
+
+    /// Back after the start that gave the device its name: the first setup goes on.
+    pub(super) fn resume_ha(&self) {
+        let Some(s) = self.settings.as_ref().filter(|s| s.ha_resume()) else {
+            return;
+        };
+        s.save_ha_resume(false);
+        if self.ha_linked.get() && self.ha_setup.borrow().is_some() && !self.ha_configured() {
+            self.ha_page.borrow_mut().after_link = true;
+            self.screen.set_page("ha");
+        }
     }
 
     pub(super) fn ha_configured(&self) -> bool {
@@ -513,7 +560,12 @@ impl<S: Screen> Ui<S> {
         }
         let mut settings = false;
         let mut view = false;
+        let mut ask_room = false;
+        let mut renamed = false;
         for ev in got {
+            if renamed {
+                break;
+            }
             let mut p = self.ha_page.borrow_mut();
             match ev {
                 SetupEvent::Busy(b) => {
@@ -568,7 +620,18 @@ impl<S: Screen> Ui<S> {
                     }
                     p.rows = rows;
                 }
-                SetupEvent::Choices(c) => p.choices = c,
+                SetupEvent::Choices(c) => {
+                    p.choices = c;
+                    ask_room |= p.after_link;
+                }
+                SetupEvent::Renamed => {
+                    // The pop-up stays until the body starts again.
+                    p.busy = true;
+                    p.asked = true;
+                    p.status.clear();
+                    drop(p);
+                    renamed = true;
+                }
                 SetupEvent::Failed(why) => {
                     let (key, err) = why.split_once('\u{1f}').unwrap_or((why.as_str(), ""));
                     p.status = word(&self.locale.borrow(), key, &self.character.name)
@@ -595,6 +658,20 @@ impl<S: Screen> Ui<S> {
                     }
                 }
             }
+        }
+        if renamed {
+            if let Some(s) = &self.settings {
+                s.save_ha_resume(true);
+            }
+            self.render_ha();
+            self.restart_timer
+                .start(TimerMode::SingleShot, Duration::from_millis(2500), || {
+                    crate::signals::request_restart();
+                });
+            return;
+        }
+        if ask_room && self.screen.get_page() == "ha" {
+            self.ask_room();
         }
         self.render_ha();
         let next = {

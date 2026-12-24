@@ -407,6 +407,7 @@ pub fn feed_ha_token(
     setup_state: PathBuf,
     settings: crate::settings::Settings,
     language: String,
+    name: String,
 ) {
     let _ = std::thread::Builder::new()
         .name("brain-token".into())
@@ -438,6 +439,7 @@ pub fn feed_ha_token(
                             &lang,
                             &settings.lists(),
                             &settings.calendars(),
+                            &name,
                         )
                     })
                     .is_some_and(|a| a.get("ok") == Some(&Value::Bool(true))),
@@ -462,8 +464,8 @@ pub fn feed_ha_token(
 }
 
 /// The `ha.token` request: the token with Home Assistant's address, the satellite, the allowed
-/// addresses, the language and the lists and calendars the user chose on the screen (empty =
-/// all of them).
+/// addresses, the language, the lists and calendars the user chose on the screen (empty =
+/// all of them) and the device's name (Home Assistant calls its tools so).
 #[allow(clippy::too_many_arguments)]
 pub fn ha_token_request(
     token: &str,
@@ -474,10 +476,11 @@ pub fn ha_token_request(
     language: &str,
     lists: &[String],
     calendars: &[String],
+    name: &str,
 ) -> Value {
     json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
            "satellite_entity": satellite, "allow": allow, "language": language,
-           "lists": lists, "calendars": calendars})
+           "lists": lists, "calendars": calendars, "name": name})
 }
 
 /// What the brain says about its tools (Settings → Home Assistant): None = it does not answer.
@@ -635,6 +638,7 @@ mod tests {
             "it",
             &["todo.shopping".to_string(), "todo.bring_home".to_string()],
             &[],
+            "Alfred Kitchen",
         );
         // The same shape as the brain's contract (crates/brain/contract).
         let line = include_str!("../../brain/contract/requests.jsonl")

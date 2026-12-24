@@ -266,7 +266,9 @@ its ring and the gold fill) and No stays a target that wins.
   who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line.
   Over them, where it stands: what the setup will do (before the first one), checking, "All set", "Something is not as
   I set it up", "2 things need fixing", or what a repair could not fix and what to do; the rows it speaks of come
-  right under it. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
+  right under it. Under the rows, what may be chosen, each on its own page with a check on the one in use: the room (Home
+  Assistant's areas; asked once by itself before the first setup, when the body starts again with the room in its name),
+  the AI, speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
