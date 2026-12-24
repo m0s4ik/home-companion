@@ -699,6 +699,44 @@ fn board_tiles<T: From<BoardTileFields>>(tiles: &[board::draw::TileDraw]) -> Vec
         .collect()
 }
 
+/// `rows` written over `current` row by row while they are the `same` things in the same order
+/// (true). A new model would make its elements again, and a finger on one of them would lose
+/// it: a drag stops, its lift is a tap on the new one.
+fn update_rows<T: Clone + PartialEq + 'static>(
+    current: &ModelRc<T>,
+    rows: &[T],
+    same: impl Fn(&T, &T) -> bool,
+) -> bool {
+    let Some(vm) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return false;
+    };
+    let is_same = vm.row_count() == rows.len()
+        && rows
+            .iter()
+            .enumerate()
+            .all(|(i, r)| vm.row_data(i).is_some_and(|old| same(&old, r)));
+    if is_same {
+        for (i, r) in rows.iter().enumerate() {
+            if vm.row_data(i).as_ref() != Some(r) {
+                vm.set_row_data(i, r.clone());
+            }
+        }
+    }
+    is_same
+}
+
+/// Two rows of the board are the same tile: same place, kind and name (another page's tile at
+/// the same place is another one).
+macro_rules! same_tile {
+    () => {
+        |a, b| {
+            (a.id, a.x, a.y, a.w, a.h) == (b.id, b.x, b.y, b.w, b.h)
+                && a.kind == b.kind
+                && a.name == b.name
+        }
+    };
+}
+
 /// A tile for `From` into the generated struct (one per renderer module).
 pub struct BoardTileFields(pub board::draw::TileDraw);
 
@@ -1581,25 +1619,8 @@ macro_rules! impl_screen {
                 // Row by row while the sounds are the same (a level bar being dragged keeps
                 // its finger: a new model would make its tile again).
                 let current = $m::CompanionWindow::get_sounds_tiles(self);
-                let same = current
-                    .as_any()
-                    .downcast_ref::<VecModel<$m::SoundTile>>()
-                    .filter(|vm| {
-                        vm.row_count() == tiles.len()
-                            && tiles
-                                .iter()
-                                .enumerate()
-                                .all(|(i, t)| vm.row_data(i).is_some_and(|r| r.key == t.key))
-                    });
-                match same {
-                    Some(vm) => {
-                        for (i, t) in tiles.into_iter().enumerate() {
-                            if vm.row_data(i).as_ref() != Some(&t) {
-                                vm.set_row_data(i, t);
-                            }
-                        }
-                    }
-                    None => $m::CompanionWindow::set_sounds_tiles(self, model!(tiles)),
+                if !update_rows(&current, &tiles, |a, b| a.key == b.key) {
+                    $m::CompanionWindow::set_sounds_tiles(self, model!(tiles));
                 }
                 $m::CompanionWindow::set_sounds_on_count(self, p.on as i32);
                 $m::CompanionWindow::set_sounds_bar(self, p.bar.as_str().into());
@@ -2324,7 +2345,11 @@ macro_rules! impl_screen {
             ) {
                 let rows: Vec<$m::BoardTileData> = board_tiles(tiles);
                 $m::CompanionWindow::set_board_title(self, title.into());
-                $m::CompanionWindow::set_board_tiles(self, model!(rows));
+                // A level sent while it drags redraws the board under the finger.
+                let current = $m::CompanionWindow::get_board_tiles(self);
+                if !update_rows(&current, &rows, same_tile!()) {
+                    $m::CompanionWindow::set_board_tiles(self, model!(rows));
+                }
                 $m::CompanionWindow::set_board_index(self, index as i32);
                 $m::CompanionWindow::set_board_count(self, count as i32);
                 $m::CompanionWindow::set_board_empty(self, empty);
@@ -2353,7 +2378,10 @@ macro_rules! impl_screen {
             }
             fn set_widget_tiles(&self, tiles: &[board::draw::TileDraw]) {
                 let rows: Vec<$m::BoardTileData> = board_tiles(tiles);
-                $m::CompanionWindow::set_widget_tiles(self, model!(rows));
+                let current = $m::CompanionWindow::get_widget_tiles(self);
+                if !update_rows(&current, &rows, same_tile!()) {
+                    $m::CompanionWindow::set_widget_tiles(self, model!(rows));
+                }
             }
             fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static) {
                 $m::CompanionWindow::on_board_tapped(self, move |w, i| f(w.into(), i))

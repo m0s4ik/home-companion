@@ -10570,6 +10570,105 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A finger on a level's bar keeps it while the board is drawn again under it (its own
+    /// calls, a state from Home Assistant): the last value goes, and its lift is no tap on the
+    /// icon (which would switch the light off).
+    #[test]
+    fn a_level_keeps_the_finger_while_its_board_changes() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, Model as _};
+        let (ui, dir) = headless_ui("board-drag");
+        let w = &ui.screen;
+        let (hub, cmds) = std::sync::mpsc::channel();
+        *ui.hub_tx.borrow_mut() = Some(hub);
+        ui.show_demo_board(1);
+        w.set_page("board".into());
+        ui.render_board(true);
+        std::thread::sleep(Duration::from_millis(450));
+        slint::platform::update_timers_and_animations();
+        let _ = cmds.try_iter().count();
+        let button = PointerEventButton::Left;
+        let at = |x: f32| LogicalPosition::new(x, 200.0);
+        let moved = |x: f32| {
+            w.window()
+                .dispatch_event(WindowEvent::PointerMoved { position: at(x) })
+        };
+        moved(300.0);
+        w.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at(300.0),
+            button,
+        });
+        for (i, x) in [350.0, 450.0, 550.0, 650.0, 700.0].into_iter().enumerate() {
+            moved(x);
+            // Home Assistant tells the light's new level meanwhile.
+            let mut states = ui.tile_board.borrow().states.clone();
+            states
+                .by_id
+                .get_mut("light.living_room")
+                .unwrap()
+                .brightness = Some(60.0 + i as f64);
+            ui.board_states(states);
+        }
+        w.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at(700.0),
+            button,
+        });
+        let calls: Vec<(String, i64)> = cmds
+            .try_iter()
+            .filter_map(|c| match c {
+                HubCmd::Call {
+                    domain,
+                    service,
+                    entity_id,
+                    data,
+                    ..
+                } => {
+                    assert_eq!(entity_id, "light.living_room");
+                    Some((
+                        format!("{domain}.{service}"),
+                        data["brightness_pct"].as_i64().unwrap_or(-1),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            calls.len() >= 2 && calls.iter().all(|(s, _)| s == "light.turn_on"),
+            "{calls:?}"
+        );
+        let (first, last) = (calls[0].1, calls[calls.len() - 1].1);
+        assert!((38..=41).contains(&first), "{calls:?}");
+        assert!((83..=86).contains(&last), "where it was let go: {calls:?}");
+        // The widget's tiles: the same rows while they are the same tiles, a new model for others.
+        let (b, states, curves) = board_ui::demo_board(false);
+        let words = super::super::board::BoardWords::from_locale(&ui.locale.borrow());
+        let icons = super::super::board::icons::Icons::default();
+        let mut draws = super::super::board::draw::draws(
+            &super::super::board::view(
+                &b.widgets[0],
+                &states,
+                &curves,
+                &Default::default(),
+                &words,
+                Instant::now(),
+            ),
+            super::super::board::draw::widget(),
+            &icons,
+            false,
+        );
+        let set = |d: &[super::super::board::draw::TileDraw]| {
+            super::super::Screen::set_widget_tiles(w, d);
+            w.get_widget_tiles()
+        };
+        let before = set(&draws);
+        draws[0].state = "pending";
+        assert!(set(&draws) == before, "the same tiles: their rows");
+        assert_eq!(before.row_data(0).unwrap().state, "pending");
+        draws[0].name = "Another".into();
+        assert!(set(&draws) != before, "another tile: a new model");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The deck chair's scene has the desk column make room for it, on any page; a conversation
     /// and the pages that set Home Assistant up have the usual one.
     #[test]
