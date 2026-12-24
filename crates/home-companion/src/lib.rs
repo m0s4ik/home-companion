@@ -17,6 +17,7 @@ pub mod cues;
 pub mod feeds;
 pub mod ha;
 pub mod history;
+pub mod intercom;
 pub mod logger;
 pub mod near_wake;
 pub mod panel;

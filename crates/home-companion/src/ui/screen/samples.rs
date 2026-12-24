@@ -38,6 +38,8 @@ pub struct Samples {
     pub radio: crate::ui::radio_view::RadioSource,
     /// The background sounds with two on and the sleep timer.
     pub sounds: crate::ui::sounds_view::SoundsSource,
+    /// Two other rooms, and a message heard.
+    pub intercom: crate::ui::intercom_view::IntercomSource,
 }
 
 impl Samples {
@@ -58,6 +60,7 @@ impl Samples {
             picks: &[],
             radio: Some(&self.radio),
             sounds: Some(&self.sounds),
+            intercom: Some(&self.intercom),
         }
     }
 }
@@ -236,6 +239,31 @@ pub fn samples(l: &Locale) -> Samples {
         }),
         sounds: crate::ui::sounds_view::source(&sounds_status(true), &|k| l.text(k).to_string())
             .unwrap_or_default(),
+        intercom: crate::ui::intercom_view::source(
+            &intercom_home(l, 2, Some(true)),
+            &|t| local_hm(t).0,
+            &|k| l.text(k).to_string(),
+        )
+        .unwrap_or_default(),
+    }
+}
+
+/// The intercom's widget with that many other rooms, and a message an hour ago (heard or not).
+pub fn intercom_home(l: &Locale, rooms: usize, last: Option<bool>) -> crate::intercom::Home {
+    let names: Vec<String> = l
+        .sample("intercom_names")
+        .split('|')
+        .map(String::from)
+        .collect();
+    crate::intercom::Home {
+        last: last.map(|heard| crate::intercom::LastMessage {
+            // The longest name, where there are many.
+            from: names[if rooms > 4 { 4 } else { 0 }].clone(),
+            at: super::DEMO_NOW as i64 - 3_600,
+            heard,
+            voice: true,
+        }),
+        rooms: Some(names.into_iter().take(rooms).collect()),
     }
 }
 

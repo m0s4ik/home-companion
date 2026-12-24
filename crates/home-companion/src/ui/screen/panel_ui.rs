@@ -745,6 +745,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             })
         };
         let sounds = self.sounds_source();
+        let intercom = self.intercom_source();
         let d = self.desk.borrow();
         let next = crate::ui::next::merge(&d.upcoming, &d.events, now);
         let data = self.widget_data.borrow();
@@ -768,6 +769,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             picks: &picks,
             radio: Some(&radio),
             sounds: sounds.as_ref(),
+            intercom: intercom.as_ref(),
         };
         let samples = super::samples::samples(&l);
         let player = if ha.player.is_empty() {

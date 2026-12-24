@@ -284,6 +284,11 @@ export struct Words {
     sounds: string,
     sounds_all: string,
     sounds_all_off: string,
+    intercom_tell_all: string,
+    intercom_ring: string,
+    intercom_leave: string,
+    intercom_listen: string,
+    intercom_reply: string,
     panel_access: string,
     panel_access_on: string,
     panel_access_off: string,
@@ -1065,6 +1070,9 @@ export component CompanionWindow inherits Window {
     in-out property <string> sounds-back: "home";
     // ("toggle", key), ("timer", minutes), ("all-off", "").
     callback sounds-action(string, string);
+    // The intercom's page of the widget: ("call", room), ("message", room), ("all", ""),
+    // ("listen", ""), ("reply", "") (ui/intercom_view.rs).
+    callback intercom-action(string, string);
     // A sound's level bar: (key, 0-100).
     callback sounds-level(string, int);
     // What the cloud services cost, roughly: the Home Assistant page's row ("Consumo IA",
@@ -1229,6 +1237,19 @@ export component CompanionWindow inherits Window {
     // A tile's question (the body's own, ui/screen/board_ui.rs): the tile's icon as MDI path
     // data in the question's window ("" = the brain's question, with its question mark).
     in property <string> ask-icon-path: "";
+
+    // The intercom's window (home-companion's intercom.rs): who, what is going on, up to two
+    // buttons ("" = none), its icon as MDI path data, a cross, a line that runs while waiting.
+    in property <bool> intercom-shown: false;
+    in property <string> intercom-title: "";
+    in property <string> intercom-text: "";
+    in property <string> intercom-icon-path: "";
+    in property <string> intercom-no: "";
+    in property <string> intercom-yes: "";
+    in property <bool> intercom-closable: false;
+    in property <bool> intercom-busy: false;
+    callback intercom-answered(bool);
+    callback intercom-closed();
 
     // ---- The board (ui/board.rs): a page of tiles opened by a swipe in from the right edge of
     // the home; its page's name, tiles, place among the pages; nothing on it yet (`board-empty`:
@@ -2102,6 +2123,15 @@ export component CompanionWindow inherits Window {
             sounds-action(a, k) => {
                 root.widget-tapped();
                 root.sounds-action(a, k);
+            }
+            intercom-tell-all: root.t.intercom-tell-all;
+            intercom-ring: root.t.intercom-ring;
+            intercom-leave: root.t.intercom-leave;
+            intercom-listen: root.t.intercom-listen;
+            intercom-reply: root.t.intercom-reply;
+            intercom-action(a, k) => {
+                root.widget-tapped();
+                root.intercom-action(a, k);
             }
             tile-tapped(id) => {
                 root.board-tapped("widget", id);
@@ -4667,6 +4697,7 @@ export component CompanionWindow inherits Window {
                                 icon: p.key == "weather" ? Icons.weather-partly-cloudy-28
                                     : p.key == "radio" ? Icons.radio-28
                                     : p.key == "sounds" ? Icons.waveform-28
+                                    : p.key == "intercom" ? Icons.phone-28
                                     : p.key == "shopping" ? Icons.cart-28
                                     : p.key == "quotes" ? Icons.chart-line-28
                                     : p.key == "cities" ? Icons.earth-28
@@ -7057,6 +7088,29 @@ export component CompanionWindow inherits Window {
         busy-bar: true;
         title: root.t.ha-working;
         text: root.ha-step != "" ? root.ha-step : root.t.ha-working-wait;
+    }
+
+    // ---- The intercom: a call that rings or is on, a message on its way or received. Under the
+    // house's question, over the rest (Home Assistant's view included); no veil: the character
+    // listening and speaking stays in sight, and a tap outside closes only what only tells.
+    if root.intercom-shown && !root.starting: Dialog {
+        scrim: false;
+        closable: root.intercom-closable;
+        icon-path: root.intercom-icon-path;
+        title: root.intercom-title;
+        text: root.intercom-text;
+        cancel: root.intercom-no;
+        confirm: root.intercom-yes;
+        busy-bar: root.intercom-busy;
+        centre-x: root.dialog-cx;
+        answered(yes) => {
+            root.intercom-answered(yes);
+        }
+        closed => {
+            if (root.intercom-closable) {
+                root.intercom-closed();
+            }
+        }
     }
 
     // ---- A house command waits for a yes (covers, valves): the question, No and Yes, the time

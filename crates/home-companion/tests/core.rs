@@ -242,6 +242,7 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
         sounds: None,
         voice: None,
         brain: None,
+        intercom: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let step = |dir, repeat| CoreEvent::Volume(VolumeRequest::Step { dir, repeat });
@@ -320,6 +321,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
         sounds: None,
         voice: None,
         brain: None,
+        intercom: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let settle = || std::thread::sleep(Duration::from_millis(100));
@@ -591,6 +593,7 @@ fn reflex_run_with(
         sounds,
         voice,
         brain: None,
+        intercom: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     core_tx.send(CoreEvent::Ui(UiEvent::Talk)).unwrap();
@@ -1195,6 +1198,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         sounds: None,
         voice: None,
         brain: None,
+        intercom: None,
     };
     let cfg = CoreConfig {
         wake_check: Some(home_companion::core::WakeCheckCfg {
@@ -1372,6 +1376,7 @@ fn the_radio_is_the_music_until_airplay_starts() {
         sounds: None,
         voice: None,
         brain: None,
+        intercom: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     // The music the screen is told about, until `want` (10 s at most).
@@ -1501,6 +1506,7 @@ fn background_sounds_beside_the_music() {
             sounds: s,
             voice: None,
             brain: None,
+            intercom: None,
         };
         let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
         (core_tx, ui_rx, core)

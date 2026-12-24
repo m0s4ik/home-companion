@@ -1,0 +1,1602 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The intercom on the body's side: messages in the user's own voice and calls between two
+//! companions of the same house, one speaking at a time.
+//!
+//! Nothing goes from one device to the other directly: the brain sends a recording through
+//! Home Assistant (`assist_satellite.announce`), and the signals (who sends, ringing, accepted,
+//! over) are `home_companion_intercom` events on Home Assistant's bus (crates/brain/src/intercom.rs).
+//! A room whose satellite is not a companion still hears a message.
+//!
+//! [`Intercom`] is the whole logic, pure: what happens goes in (a request, a signal, a button,
+//! a recording, the time), what to do comes out ([`Act`]); the core carries it out
+//! (core/intercom.rs). A call:
+//!
+//! ```text
+//! caller   ring ──────────► ringing (card, sound, "Call from …")     callee
+//!               ◄────────── ringing
+//!               ◄────────── accept   (touched, or "answer")
+//!          speaks: talk + its recording, played there
+//!               ◄── speaks: talk + its recording, played here ──
+//!          …a silent turn is a `pass`; two in a row, `hangup` from either, or a voice that
+//!          cannot be played end it
+//! ```
+//!
+//! The microphone of the called room never opens before someone there accepts.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+/// The event of the signals (the brain fires it, the hub subscribes to it).
+pub const EVENT: &str = "home_companion_intercom";
+
+/// The other companion shows that it rings within this long, else it is not there.
+const REACH: Duration = Duration::from_secs(6);
+/// A call rings this long.
+const RING: Duration = Duration::from_secs(40);
+/// Between two sounds of the ringing.
+const RING_EVERY: Duration = Duration::from_secs(4);
+/// The other's turn: its longest recording, the way here and its playing.
+const THEIRS: Duration = Duration::from_secs(100);
+/// A message received can be answered, and its card stays, this long.
+const ANSWERABLE: Duration = Duration::from_secs(600);
+/// A card that only tells how it went.
+const TOLD: Duration = Duration::from_secs(6);
+/// The microphone asked for that never opened (the device was busy).
+const OPENS: Duration = Duration::from_secs(60);
+/// The rooms are asked again this often (a device added, one switched off), and while the brain
+/// does not know them yet.
+const ROOMS_EVERY: Duration = Duration::from_secs(600);
+const ROOMS_RETRY: Duration = Duration::from_secs(20);
+/// An announcement that ended this long before its `talk` signal came is that turn's.
+const LATE_SIGNAL: Duration = Duration::from_secs(4);
+
+/// The other side: its satellites, and what its room is called.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Peer {
+    pub entities: Vec<String>,
+    pub name: String,
+}
+
+/// A signal received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signal {
+    pub kind: String,
+    pub call: String,
+    pub from: String,
+    pub from_name: String,
+    pub to: Vec<String>,
+    pub why: String,
+}
+
+/// An event of the hub's subscription as a signal (None: another event, or malformed).
+pub fn parse_signal(msg: &Value) -> Option<Signal> {
+    let ev = msg.get("event")?;
+    if ev.get("event_type")?.as_str()? != EVENT {
+        return None;
+    }
+    let d = ev.get("data")?;
+    let s = |k: &str, max: usize| {
+        crate::feeds::clean_text(d.get(k).and_then(Value::as_str).unwrap_or(""), max)
+    };
+    let sat = |e: &str| e.starts_with("assist_satellite.") && e.len() <= 255;
+    let from = s("from", 255);
+    let to: Vec<String> = d
+        .get("to")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|e| sat(e))
+        .take(32)
+        .map(String::from)
+        .collect();
+    if !sat(&from) || to.is_empty() {
+        return None;
+    }
+    let name = s("from_name", 60);
+    Some(Signal {
+        kind: s("kind", 20),
+        call: s("call", 40),
+        from_name: if name.is_empty() { from.clone() } else { name },
+        from,
+        to,
+        why: s("why", 20),
+    })
+}
+
+/// What the brain's `intercom` tool asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// The words just said are the message.
+    Message,
+    /// The message is still to be said.
+    Record,
+    Call,
+    Reply,
+    HangUp,
+}
+
+/// The brain's `intercom` event: its id, what it asks and of whom.
+pub fn parse_ask(v: &Value) -> Option<(i64, Action, Peer)> {
+    if v.get("event").and_then(Value::as_str) != Some("intercom") {
+        return None;
+    }
+    let action = match v.get("action").and_then(Value::as_str)? {
+        "message" => Action::Message,
+        "record" => Action::Record,
+        "call" => Action::Call,
+        "reply" => Action::Reply,
+        "hang_up" => Action::HangUp,
+        _ => return None,
+    };
+    let entities: Vec<String> = v
+        .get("to")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(String::from)
+        .collect();
+    if entities.is_empty() && !matches!(action, Action::Reply | Action::HangUp) {
+        return None;
+    }
+    let name = crate::feeds::clean_text(v.get("room").and_then(Value::as_str).unwrap_or(""), 80);
+    Some((v.get("id")?.as_i64()?, action, Peer { entities, name }))
+}
+
+/// The answer to the brain's `intercom` event.
+pub fn result_request(id: i64, r: Result<String, &'static str>) -> Value {
+    let result = match r {
+        Ok(to) => json!({ "to": to }),
+        Err(e) => json!({ "error": e }),
+    };
+    json!({"cmd": "intercom.result", "id": id, "result": result})
+}
+
+/// The buttons of the intercom's window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    /// Answer, Reply, Send, Over.
+    Yes,
+    /// Decline, Cancel, Hang up.
+    No,
+    /// The card's cross.
+    Close,
+}
+
+/// Why something did not go through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// Nobody took the call.
+    NoAnswer,
+    Declined,
+    Busy,
+    /// Do not disturb is on there.
+    Dnd,
+    /// The other device did not answer, or Home Assistant could not play the voice there.
+    Unreachable,
+    /// The microphone heard nobody.
+    Silence,
+}
+
+/// The intercom's window on the screen, by what it says; `name` is always the other room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Sending,
+    Sent,
+    Failed(Why),
+    /// A message came (heard, or not: do not disturb, a conversation was on).
+    Message {
+        heard: bool,
+    },
+    MissedCall,
+    /// The microphone is about to open, or listens, for a message.
+    Record {
+        listening: bool,
+    },
+    Calling {
+        rings: bool,
+    },
+    Incoming,
+    /// The call is on: the user speaks (or is about to).
+    Mine {
+        listening: bool,
+    },
+    /// The user's words are on their way.
+    Passing,
+    /// The other room speaks, or is about to.
+    Theirs,
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct View {
+    pub shown: Shown,
+    pub name: String,
+}
+
+/// What the core does for the intercom.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// A signal through the brain.
+    Signal {
+        kind: &'static str,
+        call: String,
+        to: Vec<String>,
+        why: &'static str,
+    },
+    /// The recording through the brain; [`Intercom::sent`] when it was played there.
+    Send {
+        kind: &'static str,
+        call: String,
+        to: Vec<String>,
+        pcm: Vec<i16>,
+    },
+    /// Said aloud in the pipeline's voice: a key of the locales, with {name}.
+    Say {
+        key: &'static str,
+        name: String,
+    },
+    Cue(&'static str),
+}
+
+/// What the device is doing when something comes in.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Situation {
+    /// Do not disturb.
+    pub dnd: bool,
+    /// A conversation is on: an announcement now would not be heard.
+    pub talking: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    Mine,
+    Sending,
+    Theirs,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum State {
+    Idle,
+    /// The microphone for a message.
+    Record {
+        to: Peer,
+        since: Instant,
+    },
+    Calling {
+        call: String,
+        to: Peer,
+        since: Instant,
+        rings: bool,
+    },
+    Incoming {
+        call: String,
+        from: Peer,
+        since: Instant,
+        rung: Instant,
+    },
+    Call {
+        call: String,
+        with: Peer,
+        turn: Turn,
+        since: Instant,
+        /// Turns in a row in which nobody spoke.
+        silent: u8,
+        /// Their voice is coming: the announcement that ends next is it.
+        talk: bool,
+    },
+}
+
+/// A window that only tells, until then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Card {
+    view: View,
+    until: Instant,
+}
+
+/// The intercom of this device.
+#[derive(Debug)]
+pub struct Intercom {
+    state: State,
+    card: Option<Card>,
+    /// A message on its way: to whom, and whether it was refused there.
+    out: Option<(Peer, bool)>,
+    /// Who wrote or called last: "reply" goes there.
+    last: Option<(Peer, Instant)>,
+    /// The microphone records for the intercom (told by the core).
+    listening: bool,
+    announced: Option<Instant>,
+    /// A voice of ours is about to play here since then (its signal came).
+    coming: Option<Instant>,
+}
+
+impl Default for Intercom {
+    fn default() -> Self {
+        Intercom {
+            state: State::Idle,
+            card: None,
+            out: None,
+            last: None,
+            listening: false,
+            announced: None,
+            coming: None,
+        }
+    }
+}
+
+fn signal(kind: &'static str, call: &str, to: &Peer) -> Act {
+    Act::Signal {
+        kind,
+        call: call.to_string(),
+        to: to.entities.clone(),
+        why: "",
+    }
+}
+
+impl Intercom {
+    /// Nothing is on (a card that only tells does not count).
+    pub fn idle(&self) -> bool {
+        self.state == State::Idle
+    }
+
+    /// A call is on, ringing here or there.
+    pub fn in_call(&self) -> bool {
+        matches!(
+            self.state,
+            State::Calling { .. } | State::Incoming { .. } | State::Call { .. }
+        )
+    }
+
+    /// The microphone should record for the intercom now (as soon as the device is free).
+    pub fn wants_mic(&self) -> bool {
+        matches!(
+            self.state,
+            State::Record { .. }
+                | State::Call {
+                    turn: Turn::Mine,
+                    ..
+                }
+        )
+    }
+
+    /// The recording is a call's turn (its pauses are shorter than a message's).
+    pub fn mic_for_call(&self) -> bool {
+        matches!(self.state, State::Call { .. })
+    }
+
+    /// "Reply" has someone to go to.
+    pub fn can_reply(&self, now: Instant) -> bool {
+        matches!(self.state, State::Incoming { .. })
+            || (self.idle() && self.last_peer(now).is_some())
+    }
+
+    /// The announcement that starts now is a person's voice (any word may be in it).
+    pub fn voice_starts(&mut self, now: Instant) -> bool {
+        self.coming
+            .take()
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(15))
+    }
+
+    /// The voice about to play here is a message (not a turn of a call).
+    pub fn message_comes(&self) -> bool {
+        self.coming.is_some() && !matches!(self.state, State::Call { talk: true, .. })
+    }
+
+    /// The voice about to play here is a turn of the call.
+    pub fn turn_comes(&self) -> bool {
+        self.coming.is_some() && !self.message_comes()
+    }
+
+    /// That satellite's call rings here (a new one from it takes its place).
+    fn rung_by(&self, entity: &str) -> bool {
+        matches!(&self.state, State::Incoming { from, .. } if from.entities[0] == entity)
+    }
+
+    fn last_peer(&self, now: Instant) -> Option<Peer> {
+        self.last
+            .as_ref()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < ANSWERABLE)
+            .map(|(p, _)| p.clone())
+    }
+
+    fn tell(&mut self, shown: Shown, name: &str, now: Instant, for_: Duration) {
+        self.card = Some(Card {
+            view: View {
+                shown,
+                name: name.to_string(),
+            },
+            until: now + for_,
+        });
+    }
+
+    fn fail(&mut self, why: Why, name: &str, now: Instant) -> Vec<Act> {
+        self.tell(Shown::Failed(why), name, now, TOLD);
+        let key = match why {
+            Why::NoAnswer => "intercom_no_answer",
+            Why::Declined => "intercom_declined",
+            Why::Busy => "intercom_busy",
+            Why::Dnd => "intercom_dnd",
+            Why::Unreachable => "intercom_unreachable",
+            Why::Silence => "intercom_nothing_heard",
+        };
+        vec![Act::Say {
+            key,
+            name: name.to_string(),
+        }]
+    }
+
+    /// The window to show now (None: none).
+    pub fn view(&self) -> Option<View> {
+        let v = |shown, name: &str| {
+            Some(View {
+                shown,
+                name: name.to_string(),
+            })
+        };
+        let listening = self.listening;
+        match &self.state {
+            State::Record { to, .. } => v(Shown::Record { listening }, &to.name),
+            State::Calling { to, rings, .. } => v(Shown::Calling { rings: *rings }, &to.name),
+            State::Incoming { from, .. } => v(Shown::Incoming, &from.name),
+            State::Call { with, turn, .. } => v(
+                match turn {
+                    Turn::Mine => Shown::Mine { listening },
+                    Turn::Sending => Shown::Passing,
+                    Turn::Theirs => Shown::Theirs,
+                },
+                &with.name,
+            ),
+            State::Idle => self.card.as_ref().map(|c| c.view.clone()),
+        }
+    }
+
+    // ---- requests ------------------------------------------------------------------------
+
+    /// The brain's tool. `voice`: the user's words just said, for [`Action::Message`]. The
+    /// answer names the room, or says why not.
+    pub fn ask(
+        &mut self,
+        action: Action,
+        to: Peer,
+        voice: Option<Vec<i16>>,
+        new_call: String,
+        now: Instant,
+    ) -> (Result<String, &'static str>, Vec<Act>) {
+        let name = to.name.clone();
+        match action {
+            Action::Reply => return self.reply(now),
+            Action::HangUp => return self.hang_up(now),
+            _ if self.in_call() => return (Err("busy"), vec![]),
+            Action::Message => {
+                let Some(pcm) = voice.filter(|v| !v.is_empty()) else {
+                    return (Err("no_voice"), vec![]);
+                };
+                self.state = State::Idle;
+                return (Ok(name), self.send_message(to, pcm, now));
+            }
+            Action::Record => {
+                self.card = None;
+                self.state = State::Record { to, since: now };
+            }
+            Action::Call => {
+                self.card = None;
+                let act = signal("ring", &new_call, &to);
+                self.state = State::Calling {
+                    call: new_call,
+                    to,
+                    since: now,
+                    rings: false,
+                };
+                return (Ok(name), vec![act]);
+            }
+        }
+        (Ok(name), vec![])
+    }
+
+    fn send_message(&mut self, to: Peer, pcm: Vec<i16>, now: Instant) -> Vec<Act> {
+        self.tell(Shown::Sending, &to.name, now, Duration::from_secs(120));
+        let act = Act::Send {
+            kind: "message",
+            call: String::new(),
+            to: to.entities.clone(),
+            pcm,
+        };
+        self.out = Some((to, false));
+        vec![act]
+    }
+
+    /// "Answer", "reply": takes the call that rings, else opens the microphone for an answer to
+    /// whoever wrote or called last.
+    pub fn reply(&mut self, now: Instant) -> (Result<String, &'static str>, Vec<Act>) {
+        if let State::Incoming { call, from, .. } = &self.state {
+            let (call, with) = (call.clone(), from.clone());
+            let act = signal("accept", &call, &with);
+            let name = with.name.clone();
+            self.state = State::Call {
+                call,
+                with,
+                turn: Turn::Theirs,
+                since: now,
+                silent: 0,
+                talk: false,
+            };
+            return (Ok(name), vec![act]);
+        }
+        if !self.idle() {
+            return (Err("busy"), vec![]);
+        }
+        match self.last_peer(now) {
+            Some(to) => {
+                let name = to.name.clone();
+                self.card = None;
+                self.state = State::Record { to, since: now };
+                (Ok(name), vec![])
+            }
+            None => (Err("nobody"), vec![]),
+        }
+    }
+
+    /// "Hang up": closes the call, refuses the one that rings, or drops the recording.
+    pub fn hang_up(&mut self, now: Instant) -> (Result<String, &'static str>, Vec<Act>) {
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Idle => (Err("no_call"), vec![]),
+            State::Record { to, .. } => (Ok(to.name), vec![Act::Cue("cancelled")]),
+            State::Calling { call, to, .. } => {
+                let act = signal("hangup", &call, &to);
+                (Ok(to.name), vec![act, Act::Cue("cancelled")])
+            }
+            State::Incoming { call, from, .. } => {
+                let act = signal("decline", &call, &from);
+                (Ok(from.name), vec![act, Act::Cue("cancelled")])
+            }
+            State::Call { call, with, .. } => {
+                let act = signal("hangup", &call, &with);
+                self.tell(Shown::Ended, &with.name, now, TOLD);
+                (Ok(with.name), vec![act, Act::Cue("cancelled")])
+            }
+        }
+    }
+
+    /// A button of the window. `Yes` while the microphone listens is the core's (it ends the
+    /// recording): nothing to do here.
+    pub fn button(&mut self, b: Button, now: Instant) -> Vec<Act> {
+        match (b, &self.state) {
+            (Button::Close | Button::No, State::Idle) => {
+                self.card = None;
+                vec![]
+            }
+            (Button::Yes, State::Idle | State::Incoming { .. }) => self.reply(now).1,
+            (Button::Yes, _) => vec![],
+            (Button::No | Button::Close, _) => self.hang_up(now).1,
+        }
+    }
+
+    // ---- signals ----------------------------------------------------------------------------
+
+    /// A signal for this device (`me`: its own satellite).
+    pub fn signal(&mut self, s: &Signal, me: &str, is: Situation, now: Instant) -> Vec<Act> {
+        if s.from == me || !s.to.iter().any(|t| t == me) {
+            return vec![];
+        }
+        let from = Peer {
+            entities: vec![s.from.clone()],
+            name: s.from_name.clone(),
+        };
+        let back = |kind, why| Act::Signal {
+            kind,
+            call: s.call.clone(),
+            to: vec![s.from.clone()],
+            why,
+        };
+        // Of the call that is on, from its other side.
+        let ours = match &self.state {
+            State::Calling { call, to, .. } => *call == s.call && to.entities.contains(&s.from),
+            State::Incoming { call, from, .. } => *call == s.call && from.entities[0] == s.from,
+            State::Call { call, with, .. } => *call == s.call && with.entities.contains(&s.from),
+            _ => false,
+        };
+        match s.kind.as_str() {
+            "message" => {
+                let heard = !is.dnd && !is.talking;
+                self.last = Some((from, now));
+                self.tell(Shown::Message { heard }, &s.from_name, now, ANSWERABLE);
+                self.coming = (!is.talking).then_some(now);
+                if heard {
+                    vec![]
+                } else {
+                    vec![back("missed", if is.dnd { "dnd" } else { "busy" })]
+                }
+            }
+            "missed" => {
+                let why = if s.why == "dnd" { Why::Dnd } else { Why::Busy };
+                match &mut self.out {
+                    Some((to, refused)) if to.entities.contains(&s.from) => {
+                        *refused = true;
+                        self.fail(why, &s.from_name, now)
+                    }
+                    _ => vec![],
+                }
+            }
+            "ring" if is.dnd => {
+                self.last = Some((from, now));
+                self.tell(Shown::MissedCall, &s.from_name, now, ANSWERABLE);
+                vec![back("busy", "dnd")]
+            }
+            // Both rooms called each other: one call, that of the first in the alphabet (both
+            // sides reach the same choice).
+            "ring" if matches!(&self.state, State::Calling { to, .. } if to.entities.contains(&s.from)) =>
+            {
+                if me < s.from.as_str() {
+                    return vec![];
+                }
+                self.state = State::Incoming {
+                    call: s.call.clone(),
+                    from,
+                    since: now,
+                    rung: now,
+                };
+                self.reply(now).1
+            }
+            "ring" if (!self.idle() && !self.rung_by(&s.from)) || is.talking => {
+                self.last = Some((from, now));
+                if self.idle() {
+                    self.tell(Shown::MissedCall, &s.from_name, now, ANSWERABLE);
+                }
+                vec![back("busy", "busy")]
+            }
+            "ring" => {
+                self.last = Some((from.clone(), now));
+                self.card = None;
+                self.state = State::Incoming {
+                    call: s.call.clone(),
+                    from,
+                    since: now,
+                    rung: now,
+                };
+                vec![
+                    back("ringing", ""),
+                    Act::Cue("reminder"),
+                    Act::Say {
+                        key: "intercom_call_from",
+                        name: s.from_name.clone(),
+                    },
+                ]
+            }
+            // Of a call that is over here (this device started again meanwhile): the other side
+            // must not wait for it.
+            "accept" | "talk" | "pass" if !ours => vec![back("hangup", "")],
+            _ if !ours => vec![],
+            "ringing" => {
+                if let State::Calling { rings, .. } = &mut self.state {
+                    *rings = true;
+                }
+                vec![]
+            }
+            "accept" => match &self.state {
+                State::Calling { call, to, .. } => {
+                    self.state = State::Call {
+                        call: call.clone(),
+                        // The room as it is called here, the satellite that answered.
+                        with: Peer {
+                            entities: vec![s.from.clone()],
+                            name: to.name.clone(),
+                        },
+                        turn: Turn::Mine,
+                        since: now,
+                        silent: 0,
+                        talk: false,
+                    };
+                    vec![]
+                }
+                _ => vec![],
+            },
+            "decline" | "busy" => match &self.state {
+                State::Calling { to, .. } => {
+                    let name = to.name.clone();
+                    self.state = State::Idle;
+                    let why = match (s.kind.as_str(), s.why.as_str()) {
+                        ("decline", _) => Why::Declined,
+                        (_, "dnd") => Why::Dnd,
+                        _ => Why::Busy,
+                    };
+                    self.fail(why, &name, now)
+                }
+                _ => vec![],
+            },
+            "talk" => {
+                let late = self
+                    .announced
+                    .is_some_and(|t| now.saturating_duration_since(t) < LATE_SIGNAL);
+                if let State::Call {
+                    turn, talk, silent, ..
+                } = &mut self.state
+                    && *turn == Turn::Theirs
+                {
+                    *talk = true;
+                    *silent = 0;
+                    self.coming = (!late).then_some(now);
+                    if late {
+                        // The voice was faster than its signal, and is over.
+                        return self.announcement_over(now);
+                    }
+                }
+                vec![]
+            }
+            "pass" => self.their_turn_over(true, now),
+            "hangup" => match std::mem::replace(&mut self.state, State::Idle) {
+                State::Incoming { from, .. } => {
+                    self.tell(Shown::MissedCall, &from.name, now, ANSWERABLE);
+                    vec![]
+                }
+                State::Call { with, .. } => {
+                    self.tell(Shown::Ended, &with.name, now, TOLD);
+                    vec![
+                        Act::Cue("cancelled"),
+                        Act::Say {
+                            key: "intercom_ended",
+                            name: with.name,
+                        },
+                    ]
+                }
+                _ => vec![],
+            },
+            _ => vec![],
+        }
+    }
+
+    fn their_turn_over(&mut self, passed: bool, now: Instant) -> Vec<Act> {
+        if let State::Call {
+            turn,
+            since,
+            silent,
+            talk,
+            ..
+        } = &mut self.state
+            && *turn == Turn::Theirs
+        {
+            *turn = Turn::Mine;
+            *since = now;
+            *talk = false;
+            if passed {
+                *silent += 1;
+            }
+        }
+        vec![]
+    }
+
+    /// An announcement ended (played, or swallowed): their turn, if it was their voice.
+    pub fn announcement_over(&mut self, now: Instant) -> Vec<Act> {
+        self.announced = Some(now);
+        if matches!(self.state, State::Call { talk: true, .. }) {
+            self.announced = None;
+            return self.their_turn_over(false, now);
+        }
+        vec![]
+    }
+
+    // ---- the microphone ---------------------------------------------------------------------
+
+    /// The microphone opened (true) or closed for the intercom.
+    pub fn listening(&mut self, on: bool, now: Instant) {
+        self.listening = on;
+        if let State::Record { since, .. } | State::Call { since, .. } = &mut self.state
+            && on
+        {
+            *since = now;
+        }
+    }
+
+    /// The recording is over: the voice, or None when nobody spoke.
+    pub fn recorded(&mut self, pcm: Option<Vec<i16>>, now: Instant) -> Vec<Act> {
+        self.listening = false;
+        match (&mut self.state, pcm) {
+            (State::Record { to, .. }, Some(pcm)) => {
+                let to = to.clone();
+                self.state = State::Idle;
+                self.send_message(to, pcm, now)
+            }
+            (State::Record { to, .. }, None) => {
+                let name = to.name.clone();
+                self.state = State::Idle;
+                self.fail(Why::Silence, &name, now)
+            }
+            (
+                State::Call {
+                    call,
+                    with,
+                    turn,
+                    since,
+                    silent,
+                    ..
+                },
+                pcm,
+            ) if *turn == Turn::Mine => {
+                *since = now;
+                match pcm {
+                    Some(pcm) => {
+                        *silent = 0;
+                        *turn = Turn::Sending;
+                        vec![Act::Send {
+                            kind: "talk",
+                            call: call.clone(),
+                            to: with.entities.clone(),
+                            pcm,
+                        }]
+                    }
+                    None if *silent >= 1 => {
+                        log::info!(event = "intercom_silent"; "nobody speaks on either side: the call ends");
+                        self.hang_up(now).1
+                    }
+                    None => {
+                        *silent += 1;
+                        *turn = Turn::Theirs;
+                        vec![signal("pass", call, with)]
+                    }
+                }
+            }
+            _ => vec![],
+        }
+    }
+
+    /// The recording sent was played there, or not (`call`: the turn's, "" for a message).
+    pub fn sent(&mut self, call: &str, ok: bool, now: Instant) -> Vec<Act> {
+        if call.is_empty() {
+            let Some((to, refused)) = self.out.take() else {
+                return vec![];
+            };
+            if refused {
+                return vec![];
+            }
+            if !ok {
+                return self.fail(Why::Unreachable, &to.name, now);
+            }
+            if self.idle() {
+                self.tell(Shown::Sent, &to.name, now, TOLD);
+            }
+            return vec![Act::Cue("done")];
+        }
+        match &mut self.state {
+            State::Call {
+                call: c,
+                turn,
+                since,
+                ..
+            } if c == call && *turn == Turn::Sending => {
+                if ok {
+                    *turn = Turn::Theirs;
+                    *since = now;
+                    return vec![];
+                }
+            }
+            _ => return vec![],
+        }
+        let State::Call { call, with, .. } = std::mem::replace(&mut self.state, State::Idle) else {
+            return vec![];
+        };
+        let mut acts = vec![signal("hangup", &call, &with)];
+        acts.extend(self.fail(Why::Unreachable, &with.name, now));
+        acts
+    }
+
+    /// Once a second.
+    pub fn tick(&mut self, now: Instant) -> Vec<Act> {
+        if self.card.as_ref().is_some_and(|c| now >= c.until) {
+            self.card = None;
+        }
+        let after = |t: &Instant, d: Duration| now.saturating_duration_since(*t) >= d;
+        match &mut self.state {
+            State::Idle => vec![],
+            State::Record { to, since } => {
+                if !self.listening && after(since, OPENS) {
+                    let name = to.name.clone();
+                    self.state = State::Idle;
+                    return self.fail(Why::Silence, &name, now);
+                }
+                vec![]
+            }
+            State::Calling {
+                call,
+                to,
+                since,
+                rings,
+            } => {
+                let why = if !*rings && after(since, REACH) {
+                    Why::Unreachable
+                } else if after(since, RING) {
+                    Why::NoAnswer
+                } else {
+                    return vec![];
+                };
+                let (act, name) = (signal("hangup", call, to), to.name.clone());
+                self.state = State::Idle;
+                let mut acts = vec![act];
+                acts.extend(self.fail(why, &name, now));
+                acts
+            }
+            State::Incoming {
+                from, since, rung, ..
+            } => {
+                if after(since, RING + REACH) {
+                    // The caller's `hangup` never came.
+                    let name = from.name.clone();
+                    self.state = State::Idle;
+                    self.tell(Shown::MissedCall, &name, now, ANSWERABLE);
+                } else if after(rung, RING_EVERY) {
+                    *rung = now;
+                    return vec![Act::Cue("reminder")];
+                }
+                vec![]
+            }
+            State::Call {
+                call,
+                with,
+                turn,
+                since,
+                ..
+            } => {
+                let limit = match turn {
+                    Turn::Mine if self.listening => return vec![],
+                    Turn::Mine => OPENS,
+                    _ => THEIRS,
+                };
+                if !after(since, limit) {
+                    return vec![];
+                }
+                let (act, name) = (signal("hangup", call, with), with.name.clone());
+                self.state = State::Idle;
+                let mut acts = vec![act];
+                acts.extend(self.fail(Why::Unreachable, &name, now));
+                acts
+            }
+        }
+    }
+}
+
+// ---- the recording ----------------------------------------------------------------------------
+
+/// Silence kept around the speech (samples).
+const KEEP: usize = 16_000 / 4;
+/// The loud parts of a voice are brought to this level (dBFS), at most 18 dB up.
+const LOUD_DB: f32 = -17.0;
+const MAX_GAIN: f32 = 8.0;
+
+/// Under this a frame is the room, not a voice (dBFS): in a quiet room the detector takes any
+/// rustle for speech, and a turn would never end. Real sentences across a room are over -55.
+const VOICE_DB: f32 = -56.0;
+
+/// Feeds the speech detector with a recording, the frames too quiet to be a voice as silence.
+pub fn hear(vad: &mut reflex::vad::Vad, samples: &[i16]) {
+    for f in samples.chunks(reflex::vad::FRAME) {
+        if levels(f).0 < VOICE_DB {
+            vad.push(&[0; reflex::vad::FRAME][..f.len()]);
+        } else {
+            vad.push(f);
+        }
+    }
+}
+
+/// How loud a recording is, in dBFS: its loud parts and its quiet ones (90th and 10th
+/// percentile of the 20 ms frames).
+pub fn levels(pcm: &[i16]) -> (f32, f32) {
+    let mut frames: Vec<f32> = pcm
+        .chunks(reflex::vad::FRAME)
+        .map(|f| {
+            let e = f.iter().map(|s| (*s as f32).powi(2)).sum::<f32>() / f.len() as f32;
+            20.0 * (e.sqrt() / 32768.0).max(1e-5).log10()
+        })
+        .collect();
+    if frames.is_empty() {
+        return (-100.0, -100.0);
+    }
+    frames.sort_by(f32::total_cmp);
+    (frames[frames.len() * 9 / 10], frames[frames.len() / 10])
+}
+
+/// A recording ready to be played in another room: the silence around the speech cut, the voice
+/// brought to a good level (a microphone across a room records it low). None: nobody spoke.
+pub fn prepare(pcm: &[i16]) -> Option<Vec<i16>> {
+    let mut v = reflex::vad::Vad::new();
+    hear(&mut v, pcm);
+    let (a, b) = v.span()?;
+    if v.speech_ms() < reflex::vad::Vad::MIN_SPEECH_MS {
+        return None;
+    }
+    let from = ((a * 16_000.0) as usize).saturating_sub(KEEP);
+    let to = (((b * 16_000.0) as usize) + KEEP).min(pcm.len());
+    let cut = &pcm[from.min(to)..to];
+    let loud = 10f32.powf(levels(cut).0 / 20.0);
+    let gain = (10f32.powf(LOUD_DB / 20.0) / loud).clamp(1.0, MAX_GAIN);
+    Some(
+        cut.iter()
+            .map(|s| {
+                // A soft knee instead of clipping the few peaks.
+                let x = *s as f32 / 32768.0 * gain;
+                let y = if x.abs() > 0.7 {
+                    x.signum() * (0.7 + 0.28 * ((x.abs() - 0.7) / 0.28).tanh())
+                } else {
+                    x
+                };
+                (y * 32767.0) as i16
+            })
+            .collect(),
+    )
+}
+
+/// Two soft notes before a message, so the room looks up before the words.
+pub fn chime() -> Vec<i16> {
+    let mut out = Vec::new();
+    for (hz, ms) in [(659.3f32, 160usize), (880.0, 260)] {
+        let n = ms * 16;
+        for i in 0..n {
+            let t = i as f32 / 16_000.0;
+            let env = (i as f32 / 160.0).min(1.0) * ((n - i) as f32 / n as f32);
+            out.push(((t * hz * std::f32::consts::TAU).sin() * env * 0.22 * 32767.0) as i16);
+        }
+    }
+    out.extend(std::iter::repeat_n(0, 16_000 / 4));
+    out
+}
+
+// ---- the way out ----------------------------------------------------------------------------
+
+/// What the core hears about the intercom.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cmd {
+    /// The brain's tool; the answer goes back with this id.
+    Ask { id: i64, action: Action, to: Peer },
+    /// A signal on Home Assistant's bus (the hub).
+    Signal(Signal),
+    /// The window's buttons (the screen).
+    Button(Button),
+    /// The recording was played there, or not.
+    Sent { call: String, ok: bool },
+    /// The other rooms with a voice satellite (the brain, now and then).
+    Rooms(Vec<Peer>),
+    /// The widget's buttons.
+    Press(Press),
+}
+
+/// A button of the widget (ui/intercom_view.rs); a room by its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    Call(String),
+    /// Opens the microphone for a message to that room.
+    Message(String),
+    /// The same for every other room.
+    All,
+    /// Plays the last message again; while it plays, stops it.
+    Listen,
+    /// Opens the microphone for an answer to the last message, however old.
+    Reply,
+}
+
+/// The last message received, as the widget shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LastMessage {
+    /// The room it came from.
+    pub from: String,
+    /// When (unix seconds).
+    pub at: i64,
+    /// It was played here (when it came, or later with [`Press::Listen`]).
+    pub heard: bool,
+    /// Its voice is kept: it can be played again.
+    pub voice: bool,
+}
+
+/// What the widget shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Home {
+    /// The other rooms; None before the brain said them.
+    pub rooms: Option<Vec<String>>,
+    pub last: Option<LastMessage>,
+}
+
+/// The brain's `intercom.rooms` answer.
+pub fn parse_rooms(v: &Value) -> Option<Vec<Peer>> {
+    Some(
+        v.get("rooms")?
+            .as_array()?
+            .iter()
+            .filter_map(|r| {
+                let name = crate::feeds::clean_text(r.get("name")?.as_str()?, 60);
+                let entities: Vec<String> = r
+                    .get("entities")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|e| e.starts_with("assist_satellite.") && e.len() <= 255)
+                    .map(String::from)
+                    .collect();
+                (!name.is_empty() && !entities.is_empty()).then_some(Peer { entities, name })
+            })
+            .take(32)
+            .collect(),
+    )
+}
+
+/// How the core reaches the other rooms (the brain; a recorder in tests).
+pub trait Link: Send {
+    /// This device's own satellite in Home Assistant ("" = not known yet).
+    fn me(&self) -> String;
+    /// A signal, in order with the others.
+    fn signal(&self, req: Value);
+    /// A recording; [`Cmd::Sent`] once it was played there.
+    fn send(&self, req: Value, pcm: Vec<i16>);
+}
+
+/// Through home-companion-brain's control socket.
+pub struct BrainWay {
+    socket: PathBuf,
+    /// The setup's state, where the satellite's entity is.
+    setup: PathBuf,
+    signals: std::sync::mpsc::Sender<Value>,
+    on: Arc<dyn Fn(Cmd) + Send + Sync>,
+}
+
+impl BrainWay {
+    /// Also listens to the brain's `intercom` events. `on`: to the core.
+    pub fn start(
+        socket: PathBuf,
+        setup: PathBuf,
+        on: impl Fn(Cmd) + Send + Sync + 'static,
+    ) -> BrainWay {
+        let on: Arc<dyn Fn(Cmd) + Send + Sync> = Arc::new(on);
+        let asks = on.clone();
+        crate::brain_link::subscribe_only(socket.clone(), &["intercom"], move |v| {
+            if let Some((id, action, to)) = parse_ask(&v) {
+                asks(Cmd::Ask { id, action, to });
+            }
+        });
+        let (path, rooms) = (socket.clone(), on.clone());
+        let _ = std::thread::Builder::new()
+            .name("intercom-rooms".into())
+            .spawn(move || {
+                loop {
+                    let r = ask_brain(
+                        &path,
+                        &json!({"cmd": "intercom.rooms"}),
+                        &[],
+                        Duration::from_secs(15),
+                    );
+                    let known = match r.map(|v| parse_rooms(&v)) {
+                        Ok(Some(l)) => {
+                            rooms(Cmd::Rooms(l));
+                            true
+                        }
+                        _ => false,
+                    };
+                    std::thread::sleep(if known { ROOMS_EVERY } else { ROOMS_RETRY });
+                }
+            });
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        let path = socket.clone();
+        let _ = std::thread::Builder::new()
+            .name("intercom-signals".into())
+            .spawn(move || {
+                for req in rx {
+                    let kind = req["kind"].as_str().unwrap_or("");
+                    match send_to_brain(&path, &req, &[], Duration::from_secs(12)) {
+                        Ok(()) => {
+                            log::info!(event = "intercom_signal", sent = kind; "intercom: {kind} sent")
+                        }
+                        Err(e) => {
+                            log::warn!(event = "intercom_signal", sent = kind; "intercom: {kind} not sent: {e}")
+                        }
+                    }
+                }
+            });
+        BrainWay {
+            socket,
+            setup,
+            signals: tx,
+            on,
+        }
+    }
+}
+
+impl Link for BrainWay {
+    fn me(&self) -> String {
+        crate::ha::setup::State::load(&self.setup).satellite
+    }
+
+    fn signal(&self, req: Value) {
+        let _ = self.signals.send(req);
+    }
+
+    fn send(&self, mut req: Value, pcm: Vec<i16>) {
+        let (path, on) = (self.socket.clone(), self.on.clone());
+        let call = req["call"].as_str().unwrap_or("").to_string();
+        let r = std::thread::Builder::new()
+            .name("intercom-send".into())
+            .spawn(move || {
+                let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+                req["cmd"] = json!("intercom.send");
+                req["bytes"] = json!(bytes.len());
+                let seconds = pcm.len() as f64 / 16_000.0;
+                let t = Instant::now();
+                let r = send_to_brain(&path, &req, &bytes, Duration::from_secs_f64(seconds + 30.0));
+                match &r {
+                    Ok(()) => log::info!(event = "intercom_sent", ok = true, seconds = seconds, took_s = t.elapsed().as_secs_f64(); "intercom: {seconds:.1} s of voice played there, after {:.1} s", t.elapsed().as_secs_f64()),
+                    Err(e) => log::warn!(event = "intercom_sent", ok = false; "intercom: the voice was not played: {e}"),
+                }
+                on(Cmd::Sent { call, ok: r.is_ok() });
+            });
+        if let Err(e) = r {
+            log::warn!("intercom thread: {e}");
+        }
+    }
+}
+
+/// One request on a connection of its own, the samples after it.
+fn send_to_brain(
+    path: &std::path::Path,
+    req: &Value,
+    bytes: &[u8],
+    within: Duration,
+) -> Result<(), String> {
+    ask_brain(path, req, bytes, within).map(|_| ())
+}
+
+/// The same, with the answer.
+fn ask_brain(
+    path: &std::path::Path,
+    req: &Value,
+    bytes: &[u8],
+    within: Duration,
+) -> Result<Value, String> {
+    use std::io::{BufRead, Write};
+    let io = |e: std::io::Error| e.to_string();
+    let mut s = std::os::unix::net::UnixStream::connect(path).map_err(io)?;
+    s.set_read_timeout(Some(within)).map_err(io)?;
+    s.set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(io)?;
+    writeln!(s, "{req}").map_err(io)?;
+    s.write_all(bytes).map_err(io)?;
+    let mut line = String::new();
+    std::io::BufReader::new(s)
+        .read_line(&mut line)
+        .map_err(io)?;
+    let a: Value = serde_json::from_str(line.trim()).map_err(|_| "no answer".to_string())?;
+    if a["ok"] == true {
+        Ok(a)
+    } else {
+        Err(a["error"].as_str().unwrap_or("refused").to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ME: &str = "assist_satellite.here";
+    const THERE: &str = "assist_satellite.there";
+    const FREE: Situation = Situation {
+        dnd: false,
+        talking: false,
+    };
+
+    fn there() -> Peer {
+        Peer {
+            entities: vec![THERE.into()],
+            name: "Kitchen".into(),
+        }
+    }
+
+    fn sig(kind: &str, call: &str) -> Signal {
+        Signal {
+            kind: kind.into(),
+            call: call.into(),
+            from: THERE.into(),
+            from_name: "Kitchen".into(),
+            to: vec![ME.into()],
+            why: String::new(),
+        }
+    }
+
+    fn kinds(acts: &[Act]) -> Vec<String> {
+        acts.iter()
+            .map(|a| match a {
+                Act::Signal { kind, why: "", .. } => kind.to_string(),
+                Act::Signal { kind, why, .. } => format!("{kind}:{why}"),
+                Act::Send { kind, .. } => format!("send {kind}"),
+                Act::Say { key, .. } => format!("say {key}"),
+                Act::Cue(c) => format!("cue {c}"),
+            })
+            .collect()
+    }
+
+    fn shown(i: &Intercom) -> Option<Shown> {
+        i.view().map(|v| v.shown)
+    }
+
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    fn calling(t: Instant) -> Intercom {
+        let mut i = Intercom::default();
+        let (r, a) = i.ask(Action::Call, there(), None, "c1".into(), t);
+        assert_eq!((r, kinds(&a)), (Ok("Kitchen".into()), vec!["ring".into()]));
+        i
+    }
+
+    #[test]
+    fn a_call_from_the_caller_s_side() {
+        let t = Instant::now();
+        let mut i = calling(t);
+        assert_eq!(shown(&i), Some(Shown::Calling { rings: false }));
+        assert!(!i.wants_mic());
+        i.signal(&sig("ringing", "c1"), ME, FREE, t);
+        assert_eq!(shown(&i), Some(Shown::Calling { rings: true }));
+        // Another call's signal, or one for someone else: nothing.
+        let a = i.signal(&sig("accept", "zz"), ME, FREE, t);
+        assert_eq!(kinds(&a), ["hangup"], "told that it is over");
+        let mut other = sig("accept", "c1");
+        other.to = vec!["assist_satellite.x".into()];
+        i.signal(&other, ME, FREE, t);
+        assert!(!i.wants_mic());
+        i.signal(&sig("accept", "c1"), ME, FREE, t);
+        assert!(i.wants_mic() && i.mic_for_call());
+        i.listening(true, t);
+        assert_eq!(shown(&i), Some(Shown::Mine { listening: true }));
+        assert_eq!(kinds(&i.recorded(Some(vec![1; 100]), t)), ["send talk"]);
+        assert_eq!(shown(&i), Some(Shown::Passing));
+        assert!(i.sent("c1", true, t).is_empty());
+        assert_eq!(shown(&i), Some(Shown::Theirs));
+        // Their voice: its signal, then the announcement ends.
+        i.signal(&sig("talk", "c1"), ME, FREE, t);
+        assert!(!i.wants_mic());
+        i.announcement_over(t);
+        assert!(i.wants_mic());
+        assert_eq!(kinds(&i.hang_up(t).1), ["hangup", "cue cancelled"]);
+        assert_eq!(shown(&i), Some(Shown::Ended));
+        assert!(i.tick(t + s(7)).is_empty());
+        assert_eq!(shown(&i), None);
+    }
+
+    #[test]
+    fn a_call_from_the_called_side() {
+        let t = Instant::now();
+        let mut i = Intercom::default();
+        let a = i.signal(&sig("ring", "c1"), ME, FREE, t);
+        assert_eq!(
+            kinds(&a),
+            ["ringing", "cue reminder", "say intercom_call_from"]
+        );
+        assert_eq!(shown(&i), Some(Shown::Incoming));
+        assert!(!i.wants_mic(), "closed until someone accepts");
+        assert_eq!(kinds(&i.tick(t + s(4))), ["cue reminder"]);
+        assert!(i.can_reply(t));
+        assert_eq!(kinds(&i.button(Button::Yes, t)), ["accept"]);
+        assert_eq!(shown(&i), Some(Shown::Theirs));
+        assert!(!i.wants_mic(), "the caller speaks first");
+        // An announcement of something else is not their turn.
+        i.announcement_over(t);
+        assert!(!i.wants_mic());
+        // The voice was over before its signal came.
+        i.signal(&sig("talk", "c1"), ME, FREE, t + s(1));
+        assert!(i.wants_mic());
+        // Nobody speaks here, then nobody there: over.
+        assert_eq!(kinds(&i.recorded(None, t)), ["pass"]);
+        i.signal(&sig("pass", "c1"), ME, FREE, t);
+        assert!(i.wants_mic());
+        assert_eq!(kinds(&i.recorded(None, t)), ["hangup", "cue cancelled"]);
+        assert!(i.idle());
+    }
+
+    #[test]
+    fn calls_that_do_not_go_through() {
+        let t = Instant::now();
+        // Nobody there: its companion never says that it rings.
+        let mut i = calling(t);
+        assert!(i.tick(t + s(5)).is_empty());
+        assert_eq!(
+            kinds(&i.tick(t + s(6))),
+            ["hangup", "say intercom_unreachable"]
+        );
+        assert_eq!(shown(&i), Some(Shown::Failed(Why::Unreachable)));
+        // Rings, nobody takes it.
+        let mut i = calling(t);
+        i.signal(&sig("ringing", "c1"), ME, FREE, t);
+        assert!(i.tick(t + s(30)).is_empty());
+        assert_eq!(
+            kinds(&i.tick(t + s(40))),
+            ["hangup", "say intercom_no_answer"]
+        );
+        for (kind, why, key) in [
+            ("decline", "", "say intercom_declined"),
+            ("busy", "busy", "say intercom_busy"),
+            ("busy", "dnd", "say intercom_dnd"),
+        ] {
+            let mut i = calling(t);
+            let mut x = sig(kind, "c1");
+            x.why = why.into();
+            assert_eq!(kinds(&i.signal(&x, ME, FREE, t)), [key]);
+            assert!(i.idle());
+        }
+        // The caller gives up: a missed call, which can be answered with a message.
+        let mut i = Intercom::default();
+        i.signal(&sig("ring", "c1"), ME, FREE, t);
+        i.signal(&sig("hangup", "c1"), ME, FREE, t);
+        assert_eq!(shown(&i), Some(Shown::MissedCall));
+        i.button(Button::Yes, t);
+        assert_eq!(shown(&i), Some(Shown::Record { listening: false }));
+        // Do not disturb, a conversation, another call: refused at once, without a sound.
+        for (is, back) in [
+            (
+                Situation {
+                    dnd: true,
+                    talking: false,
+                },
+                "busy:dnd",
+            ),
+            (
+                Situation {
+                    dnd: false,
+                    talking: true,
+                },
+                "busy:busy",
+            ),
+        ] {
+            let mut i = Intercom::default();
+            assert_eq!(kinds(&i.signal(&sig("ring", "c1"), ME, is, t)), [back]);
+            assert!(i.idle());
+        }
+        let mut i = calling(t);
+        let mut other = sig("ring", "c2");
+        other.from = "assist_satellite.x".into();
+        assert_eq!(kinds(&i.signal(&other, ME, FREE, t)), ["busy:busy"]);
+        assert_eq!(shown(&i), Some(Shown::Calling { rings: false }));
+        // Its caller started again and calls anew: the new call rings.
+        let mut again = Intercom::default();
+        again.signal(&sig("ring", "c1"), ME, FREE, t);
+        assert_eq!(
+            kinds(&again.signal(&sig("ring", "c2"), ME, FREE, t))[0],
+            "ringing"
+        );
+        // Both called at once: here waits, there answers, in the call of the first.
+        let mut here = calling(t);
+        assert!(here.signal(&sig("ring", "c2"), ME, FREE, t).is_empty());
+        let mut there = calling(t);
+        let mut ring = sig("ring", "c0");
+        (ring.from, ring.to) = (THERE.into(), vec!["assist_satellite.zz".into()]);
+        let a = there.signal(&ring, "assist_satellite.zz", FREE, t);
+        assert_eq!(kinds(&a), ["accept"]);
+        assert_eq!(shown(&there), Some(Shown::Theirs));
+        // A turn that could not be played ends the call.
+        i.signal(&sig("accept", "c1"), ME, FREE, t);
+        i.recorded(Some(vec![1]), t);
+        assert_eq!(
+            kinds(&i.sent("c1", false, t)),
+            ["hangup", "say intercom_unreachable"]
+        );
+        // The other side vanished in its turn.
+        let mut i = calling(t);
+        i.signal(&sig("accept", "c1"), ME, FREE, t);
+        i.recorded(None, t);
+        assert!(i.tick(t + s(90)).is_empty());
+        assert_eq!(kinds(&i.tick(t + s(100)))[0], "hangup");
+    }
+
+    #[test]
+    fn a_message_there_and_its_answer() {
+        let t = Instant::now();
+        let mut i = Intercom::default();
+        let none = i.ask(Action::Message, there(), None, String::new(), t);
+        assert_eq!(none, (Err("no_voice"), vec![]));
+        let (r, a) = i.ask(Action::Message, there(), Some(vec![1; 9]), String::new(), t);
+        assert_eq!(
+            (r, kinds(&a)),
+            (Ok("Kitchen".into()), vec!["send message".into()])
+        );
+        assert_eq!(shown(&i), Some(Shown::Sending));
+        assert_eq!(kinds(&i.sent("", true, t)), ["cue done"]);
+        assert_eq!(shown(&i), Some(Shown::Sent));
+        // Not heard there: said, whatever the announcement's end says after.
+        let (r, _) = i.ask(Action::Message, there(), Some(vec![1; 9]), String::new(), t);
+        assert!(r.is_ok());
+        let mut m = sig("missed", "");
+        m.why = "dnd".into();
+        assert_eq!(kinds(&i.signal(&m, ME, FREE, t)), ["say intercom_dnd"]);
+        assert!(i.sent("", true, t).is_empty());
+        assert_eq!(shown(&i), Some(Shown::Failed(Why::Dnd)));
+
+        // The other side: the card says who, "reply" records and goes back.
+        let mut i = Intercom::default();
+        assert_eq!(i.reply(t).0, Err("nobody"));
+        assert!(i.signal(&sig("message", ""), ME, FREE, t).is_empty());
+        assert_eq!(shown(&i), Some(Shown::Message { heard: true }));
+        assert_eq!(i.reply(t + s(60)).0, Ok("Kitchen".into()));
+        assert!(i.wants_mic() && !i.mic_for_call());
+        assert_eq!(kinds(&i.recorded(None, t)), ["say intercom_nothing_heard"]);
+        assert!(i.reply(t).0.is_ok());
+        match &i.recorded(Some(vec![1; 9]), t)[0] {
+            Act::Send { kind, to, .. } => assert_eq!((*kind, &to[0][..]), ("message", THERE)),
+            a => panic!("{a:?}"),
+        }
+        assert!(!i.can_reply(t + s(601)));
+        let mut i = Intercom::default();
+        let dnd = Situation {
+            dnd: true,
+            talking: false,
+        };
+        assert_eq!(
+            kinds(&i.signal(&sig("message", ""), ME, dnd, t)),
+            ["missed:dnd"]
+        );
+        assert_eq!(shown(&i), Some(Shown::Message { heard: false }));
+        i.button(Button::Close, t);
+        assert_eq!(shown(&i), None);
+        assert!(i.can_reply(t), "the card closed, not the answer");
+    }
+
+    #[test]
+    fn signals_and_requests_from_outside() {
+        let ev =
+            |data: Value| json!({"type": "event", "event": {"event_type": EVENT, "data": data}});
+        let ok = parse_signal(&ev(json!({"kind": "ring", "call": "c", "from": THERE,
+            "from_name": "Kit\u{202e}chen", "to": [ME, "light.x"]})))
+        .unwrap();
+        assert_eq!((ok.from_name.as_str(), ok.to.len()), ("Kitchen", 1));
+        assert!(
+            parse_signal(&ev(json!({"kind": "ring", "from": "light.x", "to": [ME]}))).is_none()
+        );
+        assert!(parse_signal(&ev(json!({"kind": "ring", "from": THERE, "to": []}))).is_none());
+        assert!(parse_signal(&json!({"event": {"event_type": "x", "data": {}}})).is_none());
+        // The brain's contract.
+        let lines: Vec<Value> = include_str!("../../brain/contract/events.jsonl")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let asks: Vec<_> = lines.iter().filter_map(parse_ask).collect();
+        assert_eq!(asks.len(), 2);
+        assert_eq!(
+            (asks[0].0, asks[0].1, asks[0].2.name.as_str()),
+            (14, Action::Call, "Kitchen")
+        );
+        assert_eq!(asks[1].1, Action::HangUp);
+        let req: Vec<Value> = include_str!("../../brain/contract/requests.jsonl")
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert!(req.contains(&result_request(14, Ok("Kitchen".into()))));
+        assert_eq!(result_request(1, Err("busy"))["result"]["error"], "busy");
+    }
+
+    #[test]
+    fn the_rooms_of_the_widget() {
+        let r = parse_rooms(&json!({"ok": true, "rooms": [
+            {"name": "Kitchen", "entities": [THERE, "light.x"]},
+            {"name": "", "entities": [THERE]},
+            {"name": "Attic", "entities": []},
+        ]}));
+        assert_eq!(r, Some(vec![there()]));
+        assert_eq!(parse_rooms(&json!({"ok": true, "rooms": []})), Some(vec![]));
+        assert_eq!(parse_rooms(&json!({"ok": true})), None);
+    }
+
+    #[test]
+    fn a_recording_is_cut_and_brought_up() {
+        let mut pcm = vec![0i16; 32_000];
+        pcm.extend((0..16_000).map(|i| ((i as f32 * 0.2).sin() * 1_200.0) as i16));
+        pcm.extend(vec![0i16; 32_000]);
+        let out = prepare(&pcm).unwrap();
+        let secs = out.len() as f32 / 16_000.0;
+        assert!((1.4..1.7).contains(&secs), "{secs}");
+        let peak = out.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!(peak > 5_000 && peak < 32_700, "{peak}");
+        assert!(prepare(&vec![0; 48_000]).is_none());
+        // A quiet room's rustle (-60 dBFS) is nobody.
+        let rustle = |i: usize| if i / 1600 % 2 == 0 { 45.0 } else { 15.0 };
+        let room: Vec<i16> = (0..64_000)
+            .map(|i| ((i as f32 * 0.3).sin() * rustle(i)) as i16)
+            .collect();
+        assert!(prepare(&room).is_none(), "{:?}", levels(&room));
+        assert!(chime().len() > 8_000);
+    }
+}

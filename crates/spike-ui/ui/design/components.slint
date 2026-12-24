@@ -2482,6 +2482,330 @@ component WidgetKey inherits Rectangle {
     }
 }
 
+// A round or wide button of the intercom's page: an icon, its words where they fit.
+component IntercomKey inherits WidgetKey {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> gold;
+    in property <length> face: 52px;
+    property <length> words: 28px + 10px + label.preferred-width;
+    property <bool> worded: root.text != "" && self.words <= root.width - 16px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.face;
+        border-radius: self.height / 2;
+        background: root.gold ? (root.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
+            : root.down ? Theme.line : Theme.surface;
+        border-width: max(1px, 1phx);
+        border-color: root.gold ? Theme.accent.with-alpha(0.35) : Theme.line;
+        Icon {
+            x: (parent.width - (root.worded ? root.words : 28px)) / 2;
+            y: (parent.height - 28px) / 2;
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: root.gold ? Theme.accent : Theme.text-2;
+        }
+        label := Text {
+            visible: root.worded;
+            x: (parent.width - root.words) / 2 + 38px;
+            height: parent.height;
+            text: root.text;
+            font-size: 22px;
+            color: root.gold ? Theme.accent : Theme.text-2;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The intercom's page of the widget: the last message (its voice, an answer), the other rooms,
+// each with a call and a message, and everyone at once in the header.
+component IntercomPage inherits Rectangle {
+    in property <[WidgetRow]> rows;
+    in property <WidgetRow> last;
+    in property <bool> last-shown;
+    in property <string> title;
+    in property <string> aside;
+    in property <bool> line;
+    in property <string> tell-all;
+    in property <string> ring;
+    in property <string> leave;
+    in property <string> listen;
+    in property <string> reply;
+    callback action(string, string);
+    callback swiped(int);
+    property <bool> alone: root.rows.length == 1 && root.rows[0].note == "alone";
+    if !root.line: Rectangle {
+        Icon {
+            x: 24px;
+            y: 24px;
+            width: 28px;
+            height: 28px;
+            source: Icons.phone-28;
+            color: Theme.accent;
+        }
+        HorizontalLayout {
+            x: 64px;
+            y: 16px;
+            width: parent.width - 64px - (root.alone ? 24px : all-key.width + 24px);
+            height: 44px;
+            spacing: 16px;
+            alignment: start;
+            Text {
+                text: root.title;
+                font-size: 20px;
+                font-weight: 500;
+                letter-spacing: 1px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.aside != "": Text {
+                text: root.aside;
+                font-size: 20px;
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+        }
+        all-key := IntercomKey {
+            visible: !root.alone;
+            x: parent.width - self.width - 16px;
+            y: 6px;
+            width: 300px;
+            height: 60px;
+            face: 48px;
+            icon: Icons.account-group-28;
+            text: root.tell-all;
+            act => {
+                root.action("all", "");
+            }
+            swiped(d) => {
+                root.swiped(d);
+            }
+        }
+        // Nobody else yet.
+        if root.alone: VerticalLayout {
+            x: 24px;
+            y: root.last-shown ? 146px : 64px;
+            width: parent.width - 48px;
+            height: parent.height - self.y - 16px;
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: root.rows[0].text;
+                font-size: root.last-shown ? 26px : 34px;
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.rows[0].right;
+                font-size: 22px;
+                color: Theme.text-3;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+        // The last message.
+        if root.last-shown: Rectangle {
+            x: 16px;
+            y: 72px;
+            width: parent.width - 32px;
+            height: 64px;
+            reply-key := IntercomKey {
+                x: parent.width - self.width;
+                width: 180px;
+                height: 64px;
+                icon: Icons.microphone-28;
+                text: root.reply;
+                act => {
+                    root.action("reply", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            listen-key := IntercomKey {
+                visible: root.last.trend > 0;
+                x: reply-key.x - self.width - 12px;
+                width: root.last.trend > 0 ? 180px : 0px;
+                height: 64px;
+                gold: root.last.note == "new";
+                icon: Icons.play-28;
+                text: root.listen;
+                act => {
+                    root.action("listen", "");
+                }
+                swiped(d) => {
+                    root.swiped(d);
+                }
+            }
+            Text {
+                x: 8px;
+                y: 2px;
+                width: listen-key.x - 8px - 16px;
+                height: 34px;
+                text: root.last.text;
+                font-size: 24px;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 8px;
+                y: 35px;
+                width: listen-key.x - 8px - 16px;
+                height: 26px;
+                text: root.last.right;
+                font-size: 20px;
+                color: root.last.note == "new" ? Theme.accent : Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        // The rooms, two a row; the only one takes the whole width.
+        if !root.alone: area := Rectangle {
+            property <length> top: root.last-shown ? 144px : 72px;
+            property <int> cols: root.rows.length == 1 ? 1 : 2;
+            property <int> lines: max(1, ceil(root.rows.length / self.cols));
+            property <length> room: root.height - self.top - 14px;
+            property <length> gap: self.lines > 2 ? 6px : 10px;
+            property <length> th: (self.room - (self.lines - 1) * self.gap) / self.lines;
+            property <length> tw: (root.width - 32px - (self.cols - 1) * 12px) / self.cols;
+            // The name above two wide keys, where the tile is tall enough; else beside them.
+            property <bool> tall: self.th >= 126px;
+            for r[i] in root.rows: Rectangle {
+                x: 16px + mod(i, area.cols) * (area.tw + 12px);
+                y: area.top + floor(i / area.cols) * (area.th + area.gap);
+                width: area.tw;
+                height: area.th;
+                border-radius: 16px;
+                background: Theme.surface-2;
+                Text {
+                    x: 20px;
+                    y: area.tall ? 6px : 0px;
+                    width: area.tall ? parent.width - 40px : leave-key.x - 28px;
+                    height: area.tall ? parent.height - 64px - 18px : parent.height;
+                    text: r.text;
+                    font-size: area.tall ? 30px : 24px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                leave-key := IntercomKey {
+                    x: area.tall ? 12px : call-key.x - self.width - 8px;
+                    y: area.tall ? parent.height - 64px - 8px : (parent.height - self.height) / 2;
+                    width: area.tall ? (parent.width - 36px) / 2 : area.cols == 1 ? 180px : 60px;
+                    height: min(64px, parent.height);
+                    face: min(52px, area.th - 6px);
+                    icon: Icons.microphone-28;
+                    text: root.leave;
+                    act => {
+                        root.action("message", r.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+                call-key := IntercomKey {
+                    x: parent.width - self.width - (area.tall ? 12px : 10px);
+                    y: leave-key.y;
+                    width: leave-key.width;
+                    height: leave-key.height;
+                    face: leave-key.face;
+                    gold: true;
+                    icon: Icons.phone-28;
+                    text: root.ring;
+                    act => {
+                        root.action("call", r.key);
+                    }
+                    swiped(d) => {
+                        root.swiped(d);
+                    }
+                }
+            }
+        }
+    }
+    // One line: the last message, the only room, or everyone.
+    if root.line: Rectangle {
+        property <WidgetRow> r: root.rows[0];
+        property <bool> message: root.last-shown;
+        property <bool> room: !self.message && self.r.key != "";
+        property <bool> many: !self.message && !self.room && !root.alone;
+        Icon {
+            x: 28px;
+            y: 30px;
+            width: 28px;
+            height: 28px;
+            source: Icons.phone-28;
+            color: Theme.accent;
+        }
+        Text {
+            x: 92px;
+            y: parent.r.right != "" ? 10px : 0px;
+            width: (root.alone ? parent.width - 24px : first-key.visible ? first-key.x : second-key.x) - 92px - 12px;
+            height: parent.r.right != "" ? 38px : parent.height;
+            text: parent.r.text;
+            font-size: 26px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if self.r.right != "": Text {
+            x: 92px;
+            y: 47px;
+            width: (root.alone ? parent.width - 24px : first-key.visible ? first-key.x : second-key.x) - 92px - 12px;
+            height: 28px;
+            text: parent.r.right;
+            font-size: 20px;
+            color: parent.message && root.last.note == "new" ? Theme.accent : Theme.text-3;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        first-key := IntercomKey {
+            visible: parent.room || (parent.message && root.last.trend > 0);
+            x: second-key.x - self.width - 8px;
+            y: 12px;
+            width: 64px;
+            height: 64px;
+            icon: parent.message ? Icons.play-28 : Icons.microphone-28;
+            gold: parent.message && root.last.note == "new";
+            act => {
+                if (parent.message) {
+                    root.action("listen", "");
+                } else {
+                    root.action("message", parent.r.key);
+                }
+            }
+            swiped(d) => {
+                root.swiped(d);
+            }
+        }
+        second-key := IntercomKey {
+            visible: !root.alone || parent.message;
+            x: parent.width - self.width - 16px;
+            y: 12px;
+            width: parent.many ? 260px : 64px;
+            height: 64px;
+            icon: parent.message ? Icons.microphone-28 : parent.room ? Icons.phone-28 : Icons.account-group-28;
+            gold: parent.room;
+            text: parent.many ? root.tell-all : "";
+            act => {
+                if (parent.message) {
+                    root.action("reply", "");
+                } else if (parent.room) {
+                    root.action("call", parent.r.key);
+                } else {
+                    root.action("all", "");
+                }
+            }
+            swiped(d) => {
+                root.swiped(d);
+            }
+        }
+    }
+}
+
 // The radio's play/pause in gold (the music page's disc), at a size.
 component RadioDisc inherits Rectangle {
     in property <bool> playing;
@@ -2578,6 +2902,16 @@ export component WidgetPanel inherits Rectangle {
     in property <string> sounds-all-off: "All off";
     in property <string> sounds-all: "All sounds";
     callback sounds-action(string, string);
+    // "intercom": `rows` the other rooms (`key`, `text` the name; one with note "alone": none),
+    // `live` the last message (`text` whose, `right` when, note "new", `trend` 1 its voice is
+    // kept). Its keys act here: ("call", key), ("message", key), ("all", ""), ("listen", ""),
+    // ("reply", "").
+    in property <string> intercom-tell-all: "Tell everyone";
+    in property <string> intercom-ring: "Call";
+    in property <string> intercom-leave: "Message";
+    in property <string> intercom-listen: "Listen";
+    in property <string> intercom-reply: "Reply";
+    callback intercom-action(string, string);
     callback tapped();
     // +1 the next page (a swipe to the left), -1 the previous one.
     callback swiped(int);
@@ -2585,6 +2919,7 @@ export component WidgetPanel inherits Rectangle {
     property <bool> custom: root.kind == "custom";
     property <bool> radio: root.kind == "radio";
     property <bool> sounds: root.kind == "sounds";
+    property <bool> intercom: root.kind == "intercom";
     property <bool> sounding: root.live.note == "playing" || root.live.note == "connecting";
     // No favourite yet, nothing on: one row that invites (note "invite", widgets::RADIO_INVITE);
     // no controls, a tap anywhere opens the Stations page.
@@ -2609,6 +2944,7 @@ export component WidgetPanel inherits Rectangle {
         : root.kind == "home" ? Icons.account-group-28
         : root.kind == "radio" ? Icons.radio-28
         : root.kind == "sounds" ? Icons.waveform-28
+        : root.kind == "intercom" ? Icons.phone-28
         : Icons.calendar-clock-28;
     // The change's colour: up and down mean something on the markets only.
     function change-color(trend: int) -> color {
@@ -2629,7 +2965,7 @@ export component WidgetPanel inherits Rectangle {
         if !root.custom: Rectangle {
             opacity: root.alpha;
             // One row, as a card: the page's icon, then the row.
-            if root.line && !root.columns && !root.radio && !root.sounds: Rectangle {
+            if root.line && !root.columns && !root.radio && !root.sounds && !root.intercom: Rectangle {
                 Icon {
                     x: 28px;
                     y: 30px;
@@ -2848,7 +3184,7 @@ export component WidgetPanel inherits Rectangle {
                 }
             }
             // A header and rows.
-            if !root.line && !root.big && !root.radio && !root.sounds: Rectangle {
+            if !root.line && !root.big && !root.radio && !root.sounds && !root.intercom: Rectangle {
                 Icon {
                     x: 24px;
                     y: 24px;
@@ -3004,6 +3340,26 @@ export component WidgetPanel inherits Rectangle {
                     Feedback.tap();
                     root.tapped();
                 }
+            }
+        }
+        if root.intercom: IntercomPage {
+            opacity: root.alpha;
+            rows: root.rows;
+            last: root.live;
+            last-shown: root.live-shown;
+            title: root.title;
+            aside: root.aside;
+            line: root.line;
+            tell-all: root.intercom-tell-all;
+            ring: root.intercom-ring;
+            leave: root.intercom-leave;
+            listen: root.intercom-listen;
+            reply: root.intercom-reply;
+            action(a, k) => {
+                root.intercom-action(a, k);
+            }
+            swiped(d) => {
+                root.swiped(d);
             }
         }
         // The radio, over the panel's own touch (its controls act; a tap elsewhere opens the

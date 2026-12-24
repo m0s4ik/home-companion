@@ -765,6 +765,19 @@ fn go<S: Screen>(
         brain: Some(Box::new(home_companion::brain_link::Ordered::start(
             home_companion::brain_link::socket_path(),
         ))),
+        // The other rooms, through the brain and Home Assistant.
+        intercom: (a.state.is_none() && opts.demo.is_none()).then(|| {
+            let tx = std::sync::Mutex::new(core_tx.clone());
+            Box::new(home_companion::intercom::BrainWay::start(
+                home_companion::brain_link::socket_path(),
+                cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
+                move |c| {
+                    if let Ok(tx) = tx.lock() {
+                        let _ = tx.send(CoreEvent::Ui(UiEvent::Intercom(c)));
+                    }
+                },
+            )) as Box<dyn home_companion::intercom::Link>
+        }),
     };
     let core = Core::new(core_cfg, deps);
     let core_thread = match std::thread::Builder::new()

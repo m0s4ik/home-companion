@@ -45,6 +45,7 @@ use crate::settings_model::{self as model, Change};
 
 mod board_ui;
 mod ha_ui;
+mod intercom_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
@@ -595,6 +596,11 @@ pub struct Demo {
     /// `--state ha-home` / `weather` / `ha-lists` / `reminders-events`: v0.2's Home Assistant
     /// screens on sample data.
     pub v02: &'static str,
+    /// `--state intercom-…`: the intercom's window.
+    pub intercom: Option<crate::intercom::Shown>,
+    /// `--state widget-intercom…`: how many other rooms there are, and the last message (heard
+    /// or not yet).
+    pub intercom_home: Option<(usize, Option<bool>)>,
     /// v0.2 `--state house-done*` / `house-ask*`: the brain's "done" card (1) or question (2).
     pub house: u8,
     /// `--state dnd`: do not disturb on.
@@ -658,7 +664,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 160] = [
+pub const DEMO_STATES: [&str; 175] = [
     "home",
     "cards",
     "cards-setup",
@@ -723,6 +729,10 @@ pub const DEMO_STATES: [&str; 160] = [
     "mic-switch-off",
     "mic-switch-on",
     "mic-off",
+    "intercom-incoming",
+    "intercom-call",
+    "intercom-message",
+    "intercom-record",
     "control-mic-switch",
     "mic-off-dnd",
     "cards-quiet",
@@ -791,6 +801,17 @@ pub const DEMO_STATES: [&str; 160] = [
     "radio-long-3",
     "radio",
     "stations",
+    "widget-intercom",
+    "widget-intercom-one",
+    "widget-intercom-two",
+    "widget-intercom-four",
+    "widget-intercom-many",
+    "widget-intercom-six",
+    "widget-intercom-alone",
+    "widget-intercom-line",
+    "widget-intercom-line-one",
+    "widget-intercom-line-many",
+    "widget-intercom-line-alone",
     "widget-sounds",
     "sounds",
     "more-widgets",
@@ -1020,6 +1041,22 @@ impl Demo {
                 mic_hud: Some(true),
                 ..home.clone()
             },
+            "intercom-incoming" => Demo {
+                intercom: Some(crate::intercom::Shown::Incoming),
+                ..home.clone()
+            },
+            "intercom-call" => Demo {
+                intercom: Some(crate::intercom::Shown::Mine { listening: true }),
+                ..home.clone()
+            },
+            "intercom-message" => Demo {
+                intercom: Some(crate::intercom::Shown::Message { heard: true }),
+                ..home.clone()
+            },
+            "intercom-record" => Demo {
+                intercom: Some(crate::intercom::Shown::Record { listening: true }),
+                ..home.clone()
+            },
             "mic-off" => Demo {
                 mic_switch_off: true,
                 ..home.clone()
@@ -1173,6 +1210,72 @@ impl Demo {
             "radio" | "stations" => Demo {
                 radio: 1,
                 ..page(if s == "radio" { "radio" } else { "stations" })
+            },
+            "widget-intercom" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((1, Some(true))),
+                ..home.clone()
+            },
+            "widget-intercom-one" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((1, None)),
+                ..home.clone()
+            },
+            "widget-intercom-two" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((2, None)),
+                ..home.clone()
+            },
+            "widget-intercom-four" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((4, Some(true))),
+                ..home.clone()
+            },
+            "widget-intercom-many" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((7, Some(false))),
+                ..home.clone()
+            },
+            "widget-intercom-six" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((6, None)),
+                ..home.clone()
+            },
+            "widget-intercom-alone" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((0, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((1, Some(false))),
+                ..home.clone()
+            },
+            "widget-intercom-line-one" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((1, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line-many" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((5, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line-alone" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((0, None)),
+                ..home.clone()
             },
             "widget-sounds" => Demo {
                 widget: Some(WidgetKind::Sounds),
@@ -1879,6 +1982,8 @@ pub struct Ui<S: Screen> {
     radio: RefCell<radio_ui::RadioUi>,
     /// The background sounds (sounds_ui.rs): what is on, the sleep timer chosen.
     sounds: RefCell<sounds_ui::SoundsUi>,
+    /// The intercom's widget (intercom_ui.rs): the other rooms, the last message.
+    intercom: RefCell<crate::intercom::Home>,
     this: RefCell<Weak<Self>>,
 }
 
@@ -2700,6 +2805,7 @@ impl<S: Screen> Ui<S> {
             level_timer: Timer::default(),
             radio: RefCell::new(Default::default()),
             sounds: RefCell::new(Default::default()),
+            intercom: RefCell::new(Default::default()),
             this: RefCell::new(Weak::new()),
         });
         *ui.this.borrow_mut() = Rc::downgrade(&ui);
@@ -2850,6 +2956,12 @@ impl<S: Screen> Ui<S> {
         self.screen.on_sounds_action(move |a, k| {
             if let Some(ui) = ui.upgrade() {
                 ui.sounds_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.intercom_action(&a, &k);
             }
         });
         let ui = Rc::downgrade(self);
@@ -3066,6 +3178,22 @@ impl<S: Screen> Ui<S> {
                     house::Cancel::Nothing => {}
                 }
                 ui.render_house();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_answered(move |yes| {
+            if let Some(ui) = ui.upgrade() {
+                use crate::intercom::{Button, Cmd};
+                let b = if yes { Button::Yes } else { Button::No };
+                ui.send(UiEvent::Intercom(Cmd::Button(b)));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_closed(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.send(UiEvent::Intercom(crate::intercom::Cmd::Button(
+                    crate::intercom::Button::Close,
+                )));
             }
         });
         let ui = Rc::downgrade(self);
@@ -4541,6 +4669,14 @@ impl<S: Screen> Ui<S> {
     fn show_demo(&self, d: Demo) {
         self.audio_down.set(d.audio_down);
         let l = self.locale.borrow().clone();
+        if let Some(shown) = d.intercom {
+            let v = crate::intercom::View {
+                shown,
+                name: l.sample("intercom_room").into(),
+            };
+            let w = super::IntercomWindow::of(&v, &l);
+            self.screen.set_intercom(Some(&w));
+        }
         let w = |k: &str| l.text(k).to_string();
         self.screen.set_clock(if d.night {
             "23:48"
@@ -4733,6 +4869,9 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        if let Some((rooms, last)) = d.intercom_home {
+            *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
+        }
         if d.sounds {
             self.sounds.borrow_mut().status = samples::sounds_status(true);
             self.refresh_sounds();
@@ -5462,6 +5601,11 @@ impl<S: Screen> Ui<S> {
             // The background sounds' status and refusals (crate::sounds, its contract at the
             // top): the widget and the Sounds page (sounds_ui.rs).
             UiCommand::Sounds(e) => self.on_sounds_event(e),
+            UiCommand::Intercom(v) => self.show_intercom(v.as_ref()),
+            UiCommand::IntercomHome(h) => {
+                *self.intercom.borrow_mut() = h;
+                self.refresh_widget();
+            }
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
@@ -7358,6 +7502,7 @@ impl<S: Screen> Ui<S> {
         let custom = self.custom_pages();
         let radio = self.radio_source();
         let sounds = self.sounds_source();
+        let intercom = self.intercom_source();
         let data = self.widget_data.borrow();
         let sources = widgets::Sources {
             next: &next,
@@ -7375,6 +7520,7 @@ impl<S: Screen> Ui<S> {
             picks: &picks,
             radio: self.opts.radio.then_some(&radio),
             sounds: sounds.as_ref(),
+            intercom: intercom.as_ref(),
         };
         let mut pages = widgets::pages(&sources, &on, &words, now, &local_hm);
         // The markets in the order chosen, every one of them: one whose price has not come yet
@@ -8308,6 +8454,19 @@ impl<S: Screen> Ui<S> {
         self.refresh_widget();
     }
 
+    /// The intercom's window; it wakes the screen, whatever it was doing.
+    fn show_intercom(&self, v: Option<&crate::intercom::View>) {
+        let Some(v) = v else {
+            self.screen.set_intercom(None);
+            return;
+        };
+        let w = super::IntercomWindow::of(v, &self.locale.borrow());
+        self.screen.set_intercom(Some(&w));
+        self.motion.borrow_mut().awake.end_sleep();
+        self.wake(WakeSource::Conversation);
+        self.screen.set_control_open(false);
+    }
+
     /// What Home Assistant's thread says.
     pub fn apply_hub(&self, m: HubMsg) {
         match m {
@@ -8340,6 +8499,9 @@ impl<S: Screen> Ui<S> {
                 super::webview::set_ha_link(up, last_seen);
                 self.board_link(up);
                 self.hub_link(up);
+            }
+            HubMsg::Intercom(s) => {
+                self.send(UiEvent::Intercom(crate::intercom::Cmd::Signal(s)));
             }
             HubMsg::Screen(true) => self.wake(WakeSource::HomeAssistant),
             HubMsg::Screen(false) => self.screen_off_by("Home Assistant"),
@@ -10688,6 +10850,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Every button of the intercom's page, touched on a real (headless) screen, asks the core.
+    #[test]
+    fn intercom_buttons_reach_the_core() {
+        use crate::intercom::{Cmd, Press};
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = headless_ui_rx("intercom-taps");
+        let w = &ui.screen;
+        let tap = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(Cmd::Press(p))) => Some(p),
+                    _ => None,
+                })
+                .collect::<Vec<Press>>()
+        };
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Intercom.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        assert_eq!(w.get_widget_count(), 1, "the rooms are not known yet");
+        let home = |rooms, last| {
+            let h = samples::intercom_home(&ui.locale.borrow(), rooms, last);
+            ui.apply(UiCommand::IntercomHome(h));
+        };
+        home(2, None);
+        assert_eq!(w.get_widget_count(), 2);
+        let shown = ui.widget.borrow_mut().swipe(1, Instant::now()).unwrap();
+        ui.show_widget(&shown);
+        assert_eq!(w.get_widget_kind(), "intercom");
+        let (a, b) = ("Kitchen".to_string(), "Living room".to_string());
+        // The header, then the two tiles' keys at the bottom of the panel (y 312..584).
+        assert_eq!(tap(1060.0, 348.0), [Press::All]);
+        assert_eq!(tap(538.0, 530.0), [Press::Message(a.clone())]);
+        assert_eq!(tap(723.0, 530.0), [Press::Call(a.clone())]);
+        assert_eq!(tap(932.0, 530.0), [Press::Message(b.clone())]);
+        assert_eq!(tap(1117.0, 530.0), [Press::Call(b)]);
+        // A room's name, the title: nothing.
+        assert_eq!(tap(500.0, 420.0), []);
+        assert_eq!(tap(500.0, 340.0), []);
+        // One room under the last message.
+        home(1, Some(false));
+        assert_eq!(tap(934.0, 416.0), [Press::Listen]);
+        assert_eq!(tap(1126.0, 416.0), [Press::Reply]);
+        assert_eq!(tap(940.0, 512.0), [Press::Message(a.clone())]);
+        assert_eq!(tap(1120.0, 512.0), [Press::Call(a)]);
+        // Nobody else: nothing to touch.
+        home(0, None);
+        assert_eq!(tap(1060.0, 348.0), []);
+        assert_eq!(w.get_page(), "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn sounds_controls_reach_the_core() {
         use crate::sounds::{Command, Event, Refusal};
@@ -11771,7 +11993,7 @@ mod tests {
         let key = |i: usize| w.get_widget_pages().row_data(i).unwrap().key.to_string();
         assert_eq!(w.get_widget_pages().row_count(), WidgetKind::ALL.len());
         assert_eq!(
-            (key(0), key(1), key(2), key(3), key(11)),
+            (key(0), key(1), key(2), key(3), key(12)),
             (
                 "next".into(),
                 "weather".into(),
@@ -11780,26 +12002,26 @@ mod tests {
                 "home".into()
             )
         );
-        assert!((0..4).all(on) && !on(11));
-        assert_eq!(w.get_widget_summary(), "12 on");
+        assert!((0..4).all(on) && !on(12));
+        assert_eq!(w.get_widget_summary(), "13 on");
         // The pages chosen from the browser say so under their switch.
-        assert_eq!(key(9), "quotes");
+        assert_eq!(key(10), "quotes");
         assert_eq!(
-            w.get_widget_pages().row_data(9).unwrap().hint,
+            w.get_widget_pages().row_data(10).unwrap().hint,
             "Chosen from the browser"
         );
         // The first switch: Next off, a card again.
         tap(1172.0, 258.0);
         assert!(!on(0));
         assert!(!ui.widget_on.borrow().contains(&WidgetKind::Next.into()));
-        assert_eq!(w.get_widget_summary(), "11 on");
+        assert_eq!(w.get_widget_summary(), "12 on");
         // The weather and the radio (a taller row).
         tap(1172.0, 334.0);
         tap(1172.0, 424.0);
         assert!(!on(1) && !on(2));
         assert_eq!(
             ui.widget_on.borrow()[..2],
-            [WidgetKind::Sounds, WidgetKind::Shopping]
+            [WidgetKind::Sounds, WidgetKind::Intercom]
         );
         tap(1172.0, 334.0);
         assert!(on(1));

@@ -15,6 +15,7 @@ pub mod cards;
 pub mod control;
 pub mod fit;
 pub mod house;
+pub mod intercom_view;
 pub mod keycombo;
 pub mod light;
 pub mod lists;
@@ -138,6 +139,81 @@ pub struct HaLine {
     /// 0 ok, 1 warn, 2 bad, 3 skipped, 4 not checked.
     pub level: i32,
     pub repair: bool,
+}
+
+/// The intercom's window as the screen draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IntercomWindow {
+    pub title: String,
+    pub text: String,
+    /// MDI path data.
+    pub icon: &'static str,
+    pub no: String,
+    pub yes: String,
+    pub closable: bool,
+    /// A line runs under the text: something is awaited.
+    pub busy: bool,
+}
+
+impl IntercomWindow {
+    pub fn of(v: &crate::intercom::View, l: &locale::Locale) -> IntercomWindow {
+        use crate::intercom::{Shown, Why};
+        // MDI: phone, phone-hangup, microphone, message-text, volume-high, check-circle.
+        const PHONE: &str = "M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z";
+        const OVER: &str = "M12,9C10.4,9 8.85,9.25 7.4,9.72V12.82C7.4,13.22 7.17,13.56 6.84,13.72C5.86,14.21 4.97,14.84 4.17,15.57C4,15.75 3.75,15.86 3.5,15.86C3.2,15.86 2.95,15.74 2.77,15.56L0.29,13.08C0.11,12.9 0,12.65 0,12.38C0,12.1 0.11,11.85 0.29,11.67C3.34,8.77 7.46,7 12,7C16.54,7 20.66,8.77 23.71,11.67C23.89,11.85 24,12.1 24,12.38C24,12.65 23.89,12.9 23.71,13.08L21.23,15.56C21.05,15.74 20.8,15.86 20.5,15.86C20.25,15.86 20,15.75 19.82,15.57C19.03,14.84 18.14,14.21 17.16,13.72C16.83,13.56 16.6,13.22 16.6,12.82V9.72C15.15,9.25 13.6,9 12,9Z";
+        const MIC: &str = "M12,2A3,3 0 0,1 15,5V11A3,3 0 0,1 12,14A3,3 0 0,1 9,11V5A3,3 0 0,1 12,2M19,11C19,14.53 16.39,17.44 13,17.93V21H11V17.93C7.61,17.44 5,14.53 5,11H7A5,5 0 0,0 12,16A5,5 0 0,0 17,11H19Z";
+        const LETTER: &str = "M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";
+        const VOICE: &str = "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z";
+        const DONE: &str = "M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z";
+        // (icon, title, text, no, yes, busy); a window with no "no" has the cross.
+        let (icon, title, text, no, yes, busy) = match v.shown {
+            Shown::Sending => (VOICE, "to", "sending", "", "", true),
+            Shown::Sent => (DONE, "to", "sent", "", "", false),
+            Shown::Failed(w) => {
+                let t = match w {
+                    Why::NoAnswer => "no_answer",
+                    Why::Declined => "declined",
+                    Why::Busy => "busy",
+                    Why::Dnd => "dnd",
+                    Why::Unreachable => "unreachable",
+                    Why::Silence => "nothing_heard",
+                };
+                (OVER, t, "", "", "", false)
+            }
+            Shown::Message { heard: true } => (LETTER, "from", "heard", "", "reply", false),
+            Shown::Message { heard: false } => (LETTER, "from", "unheard", "", "reply", false),
+            Shown::MissedCall => (OVER, "missed", "missed_t", "", "reply", false),
+            Shown::Record { listening: true } => (MIC, "to", "record", "cancel", "send", false),
+            Shown::Record { listening: false } => (MIC, "to", "record_wait", "cancel", "", true),
+            Shown::Calling { rings: true } => (PHONE, "call", "ringing", "hang_up", "", true),
+            Shown::Calling { rings: false } => (PHONE, "call", "calling", "hang_up", "", true),
+            Shown::Incoming => (PHONE, "call_from", "wait", "decline", "answer", true),
+            Shown::Mine { listening: true } => {
+                (MIC, "call", "mine", "hang_up", "over_button", false)
+            }
+            Shown::Mine { listening: false } => (MIC, "call", "mine_wait", "hang_up", "", true),
+            Shown::Passing => (VOICE, "call", "passing", "hang_up", "", true),
+            Shown::Theirs => (VOICE, "call", "theirs", "hang_up", "", true),
+            Shown::Ended => (OVER, "call", "over", "", "", false),
+        };
+        let name = |k: &str| l.text(k).replace("{name}", &v.name);
+        let t = |k: &str| match k {
+            "" => String::new(),
+            "to" => name("intercom_message_to"),
+            "from" => name("intercom_message_from"),
+            k => name(&format!("intercom_{k}")),
+        };
+        IntercomWindow {
+            // One text for the voice and the title: no full stop here.
+            title: t(title).trim_end_matches('.').to_string(),
+            text: t(text),
+            icon,
+            closable: no.is_empty(),
+            no: t(no),
+            yes: t(yes),
+            busy,
+        }
+    }
 }
 
 /// The cloud services' use on screen (usage.rs): the row's line and the page.
@@ -356,6 +432,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_sounds_notice(&self, line: &str);
     /// The sounds' controls: ("toggle", key), ("timer", minutes), ("all-off", "").
     fn on_sounds_action(&self, f: impl Fn(String, String) + 'static);
+    /// The intercom's buttons on the widget (intercom_view.rs: `press`).
+    fn on_intercom_action(&self, f: impl Fn(String, String) + 'static);
     /// A sound's level bar: (key, 0-100).
     fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static);
     fn set_settings_values(&self, v: &SettingsView);
@@ -574,6 +652,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ask_answered(&self, f: impl Fn(bool) + 'static);
     /// Cancel in the question's window (after the yes).
     fn on_ask_cancel(&self, f: impl Fn() + 'static);
+    /// The intercom's window (None: closed).
+    fn set_intercom(&self, v: Option<&IntercomWindow>);
+    fn on_intercom_answered(&self, f: impl Fn(bool) + 'static);
+    fn on_intercom_closed(&self, f: impl Fn() + 'static);
     /// A tile's question: its icon's path data in the question's window ("" = the brain's).
     fn set_ask_icon(&self, path: &str);
     /// The board's page: its name, its tiles, its place among the pages, and whether the
@@ -855,6 +937,11 @@ macro_rules! impl_screen {
                     sounds,
                     sounds_all,
                     sounds_all_off,
+                    intercom_tell_all,
+                    intercom_ring,
+                    intercom_leave,
+                    intercom_listen,
+                    intercom_reply,
                     panel_access,
                     panel_access_on,
                     panel_access_off,
@@ -1265,6 +1352,7 @@ macro_rules! impl_screen {
                         text: live.text.into(),
                         right: live.right.into(),
                         note: live.note.into(),
+                        trend: live.trend as i32,
                         ..Default::default()
                     },
                 );
@@ -1522,6 +1610,9 @@ macro_rules! impl_screen {
             }
             fn on_sounds_action(&self, f: impl Fn(String, String) + 'static) {
                 $m::CompanionWindow::on_sounds_action(self, move |a, k| f(a.into(), k.into()))
+            }
+            fn on_intercom_action(&self, f: impl Fn(String, String) + 'static) {
+                $m::CompanionWindow::on_intercom_action(self, move |a, k| f(a.into(), k.into()))
             }
             fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static) {
                 $m::CompanionWindow::on_sounds_level(self, move |k, v| f(k.into(), v))
@@ -2200,6 +2291,24 @@ macro_rules! impl_screen {
             }
             fn on_ask_cancel(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_ask_cancel(self, f)
+            }
+            fn set_intercom(&self, v: Option<&IntercomWindow>) {
+                if let Some(v) = v {
+                    $m::CompanionWindow::set_intercom_title(self, v.title.as_str().into());
+                    $m::CompanionWindow::set_intercom_text(self, v.text.as_str().into());
+                    $m::CompanionWindow::set_intercom_icon_path(self, v.icon.into());
+                    $m::CompanionWindow::set_intercom_no(self, v.no.as_str().into());
+                    $m::CompanionWindow::set_intercom_yes(self, v.yes.as_str().into());
+                    $m::CompanionWindow::set_intercom_closable(self, v.closable);
+                    $m::CompanionWindow::set_intercom_busy(self, v.busy);
+                }
+                $m::CompanionWindow::set_intercom_shown(self, v.is_some());
+            }
+            fn on_intercom_answered(&self, f: impl Fn(bool) + 'static) {
+                $m::CompanionWindow::on_intercom_answered(self, f)
+            }
+            fn on_intercom_closed(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_intercom_closed(self, f)
             }
             fn set_ask_icon(&self, path: &str) {
                 $m::CompanionWindow::set_ask_icon_path(self, path.into())

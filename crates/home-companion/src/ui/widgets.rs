@@ -75,20 +75,24 @@ pub enum Kind {
     /// The background sounds (crate::sounds): the first six of the user's order as pads (a tap
     /// turns one on or off), how many are on and the sleep timer, All off.
     Sounds,
+    /// The intercom (crate::intercom): the other rooms, each to call or to leave a message to,
+    /// all of them at once, and the last message received.
+    Intercom,
 }
 
 impl Kind {
     /// The default order: the less a page needs before it has something to say, the earlier it
     /// comes. Today first (what is coming up, the weather), then what works on a device just
-    /// installed (the radio, the sounds), the lists filled by voice, what Home Assistant tells
+    /// installed (the radio, the sounds, the intercom), the lists filled by voice, what Home Assistant tells
     /// by itself, and last what stays empty until someone chooses its content; who is home (off
     /// by default) and the board's own widgets close it. Only pages without a place in
     /// settings.toml take it: a saved order is never touched (`Settings::widget_order`).
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Next,
         Kind::Weather,
         Kind::Radio,
         Kind::Sounds,
+        Kind::Intercom,
         Kind::Shopping,
         Kind::Notes,
         Kind::Check,
@@ -119,6 +123,7 @@ impl Kind {
             Kind::Custom => "custom",
             Kind::Radio => "radio",
             Kind::Sounds => "sounds",
+            Kind::Intercom => "intercom",
         }
     }
 
@@ -133,9 +138,12 @@ impl Kind {
 
     /// A tap on the page opens a page of its own (now playing and who is home have none: the
     /// widget's window already goes through every row).
-    /// The custom widget's tiles take their own taps.
+    /// The custom widget's tiles and the intercom's buttons take their own taps.
     pub fn tappable(self) -> bool {
-        !matches!(self, Kind::Playing | Kind::Home | Kind::Custom)
+        !matches!(
+            self,
+            Kind::Playing | Kind::Home | Kind::Custom | Kind::Intercom
+        )
     }
 
     /// Its content is a list the user chooses: it can be on the home more than once, each page
@@ -163,13 +171,14 @@ impl Kind {
                 | Kind::Cities
                 | Kind::Home
                 | Kind::Radio
+                | Kind::Intercom
         )
     }
 
     /// What it shows is alive (what plays, its buttons): the page on screen takes new data at
     /// once instead of waiting for its next turn.
     pub fn live(self) -> bool {
-        matches!(self, Kind::Radio | Kind::Sounds)
+        matches!(self, Kind::Radio | Kind::Sounds | Kind::Intercom)
     }
 }
 
@@ -588,6 +597,8 @@ pub struct Sources<'a> {
     pub radio: Option<&'a super::radio_view::RadioSource>,
     /// The background sounds (None: off, or no status yet).
     pub sounds: Option<&'a super::sounds_view::SoundsSource>,
+    /// The intercom (None: the other rooms are not known yet).
+    pub intercom: Option<&'a super::intercom_view::IntercomSource>,
     /// What each page of the kinds that repeat shows (`quotes`, `cities` and `sensors` hold
     /// every page's items); a page without its picks shows every item of its kind.
     pub picks: &'a [Picks],
@@ -684,6 +695,23 @@ fn kind_page(
         Kind::Custom => custom_page(s, 1),
         Kind::Radio => s.radio.and_then(|r| radio_page(r, w)),
         Kind::Sounds => s.sounds.map(sounds_page),
+        Kind::Intercom => s.intercom.map(intercom_page),
+    }
+}
+
+/// The intercom: the rooms (`rows`), the last message (`live`), one line.
+fn intercom_page(s: &super::intercom_view::IntercomSource) -> WidgetView {
+    WidgetView {
+        kind: Kind::Intercom,
+        n: 1,
+        title: s.title.clone(),
+        aside: String::new(),
+        rows: s.rooms.clone(),
+        columns: false,
+        line: Some(s.line.clone()),
+        window: s.window.clone(),
+        hero: None,
+        live: s.last.clone(),
     }
 }
 
@@ -1526,6 +1554,17 @@ pub fn rows_for(slots: usize) -> usize {
     }
 }
 
+/// The same for a page: the sounds' pads are a row of their own, all of them in every full
+/// size; the intercom's rooms go two a row, fewer under the last message.
+fn rows_of(v: &WidgetView, slots: usize) -> usize {
+    match v.kind {
+        Kind::Sounds => super::sounds_view::PADS,
+        Kind::Intercom if v.live.is_some() => super::intercom_view::ROOMS_WITH_MESSAGE,
+        Kind::Intercom => super::intercom_view::ROOMS,
+        _ => rows_for(slots),
+    }
+}
+
 /// A page cut to `slots` free slots; None with none free. One slot: one row, no header (the
 /// screen draws it as a card). A windowed page with more rows than fit shows the `turn`-th
 /// window of them (0, 1, 2… round), and says which in its header.
@@ -1542,12 +1581,7 @@ pub fn fit(view: &WidgetView, slots: usize, turn: u32) -> Option<WidgetView> {
         v.rows = vec![v.line.clone().or_else(|| v.rows.first().cloned())?];
         return Some(v);
     }
-    // The sounds' pads are a row of their own: all of them in every full size.
-    let per = if v.kind == Kind::Sounds {
-        super::sounds_view::PADS
-    } else {
-        rows_for(slots)
-    };
+    let per = rows_of(&v, slots);
     let n = v.rows.len();
     if n > per && !v.window.is_empty() {
         let windows = n.div_ceil(per);
@@ -1575,7 +1609,7 @@ pub fn windows(view: &WidgetView, slots: usize) -> usize {
     if view.columns || view.window.is_empty() || slots < 2 {
         return 1;
     }
-    view.rows.len().div_ceil(rows_for(slots)).max(1)
+    view.rows.len().div_ceil(rows_of(view, slots)).max(1)
 }
 
 /// What the screen shows of the widget: the page cut to the slots, where it is in the turn.

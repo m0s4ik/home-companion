@@ -40,7 +40,7 @@ USED = {
     "cast-connected": [32, 28],
     "power-sleep": [48, 28], "weather-night": [28], "wifi": [32, 28], "wifi-off": [32, 28],
     # the control center's tiles
-    "bluetooth": [32], "bluetooth-off": [32], "microphone": [44, 32],
+    "bluetooth": [32], "bluetooth-off": [32], "microphone": [44, 32, 28],
     # unlinking Home Assistant (its own sign, not the X that closes)
     "link-variant-off": [48],
     # "falso allarme": the wake word heard by mistake
@@ -90,6 +90,8 @@ USED["stop"] = [36, 28]
 USED["timer"] = [48, 32, 28, 24]
 # the radio's place for one more station
 USED["plus"] = [48, 36, 28]
+# the intercom's widget: its header, a room's call (its message: the microphone)
+USED["phone"] = [28]
 
 
 def main():

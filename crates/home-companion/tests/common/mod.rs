@@ -100,6 +100,37 @@ impl FakeBrain {
     }
 }
 
+/// The way to the other rooms: signals and recordings go in the brain's record (a recording as
+/// `intercom.send` with its number of samples), and a recording is played there at once.
+pub struct FakeRooms {
+    pub brain: FakeBrain,
+    pub tx: Mutex<Sender<CoreEvent>>,
+}
+
+pub const HERE: &str = "assist_satellite.here";
+pub const THERE: &str = "assist_satellite.there";
+
+impl home_companion::intercom::Link for FakeRooms {
+    fn me(&self) -> String {
+        HERE.into()
+    }
+    fn signal(&self, req: Value) {
+        home_companion::brain_link::BrainPort::send(&self.brain, req);
+    }
+    fn send(&self, mut req: Value, pcm: Vec<i16>) {
+        let call = req["call"].as_str().unwrap_or("").to_string();
+        req["cmd"] = "intercom.send".into();
+        req["samples"] = pcm.len().into();
+        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        let done = home_companion::intercom::Cmd::Sent { call, ok: true };
+        let _ = self
+            .tx
+            .lock()
+            .unwrap()
+            .send(CoreEvent::Ui(UiEvent::Intercom(done)));
+    }
+}
+
 /// One utterance as the fake helper and the fake microphone play it.
 #[derive(Clone, Debug)]
 pub struct Utt {
@@ -566,6 +597,10 @@ pub fn run_setup(setup: Setup) -> Run {
         sounds: None,
         voice: None,
         brain: Some(Box::new(brain.clone())),
+        intercom: Some(Box::new(FakeRooms {
+            brain: brain.clone(),
+            tx: Mutex::new(core_tx.clone()),
+        })),
     };
     let mut core_cfg = CoreConfig {
         bell_repeats: 2,

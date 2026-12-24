@@ -385,6 +385,7 @@ fn status(host: &dyn PanelHost, page: Page, word: &dyn Fn(&str) -> String) -> St
         Kind::Custom => word("panel_status_custom"),
         Kind::Radio => count(host.radio_favourites().len(), "radio"),
         Kind::Sounds => word("panel_status_sounds"),
+        Kind::Intercom => word("panel_status_intercom"),
     }
 }
 

@@ -932,6 +932,7 @@ impl PanelHost for Demo {
         let real = Sources {
             radio: Some(&radio),
             sounds: sounds.as_ref(),
+            intercom: None,
             custom: &custom,
             next: &s.next,
             weather: s.weather.clone(),

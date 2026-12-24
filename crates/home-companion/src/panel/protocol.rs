@@ -343,6 +343,7 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_empty_custom",
     "panel_empty_radio",
     "panel_empty_sounds",
+    "panel_empty_intercom",
     "panel_preview_sample",
     "panel_rows_prev",
     "panel_rows_next",
@@ -375,6 +376,7 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_what_custom",
     "panel_what_radio",
     "panel_what_sounds",
+    "panel_what_intercom",
     "panel_search_radio",
     "panel_add_radio",
     "panel_radio_mine",
@@ -2040,7 +2042,7 @@ mod tests {
             json!({"id": "next", "kind": "next", "on": true, "label": "Prossimi"})
         );
         assert_eq!(w["pages"][0]["kind"], "next");
-        assert_eq!(w["order"][11]["on"], false);
+        assert_eq!(w["order"][12]["on"], false);
         assert_eq!(w["lists"]["quotes"], json!([]));
         assert_eq!(w["limits"]["quotes"], 8);
         // The order: a permutation of every page, nothing else.

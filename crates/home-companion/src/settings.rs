@@ -1469,6 +1469,7 @@ bitrate = "fast"
                 Kind::Next,
                 Kind::Radio,
                 Kind::Sounds,
+                Kind::Intercom,
                 Kind::Notes,
                 Kind::Check,
                 Kind::Playing,
@@ -1510,22 +1511,30 @@ bitrate = "fast"
         std::fs::write(&s.path, before).unwrap();
         let radio: Page = Kind::Radio.into();
         let sounds: Page = Kind::Sounds.into();
+        let intercom: Page = Kind::Intercom.into();
         let order = s.widget_order();
         assert_eq!(
-            order[..6],
+            order[..7],
             [
                 Kind::Next.into(),
                 Kind::Weather.into(),
                 Kind::Quotes.into(),
                 radio,
                 sounds,
+                intercom,
                 Kind::Notes.into()
             ]
         );
         assert_eq!(order.len(), Kind::ALL.len());
         assert_eq!(
             s.widgets().0,
-            [Kind::Weather.into(), Kind::Quotes.into(), radio, sounds]
+            [
+                Kind::Weather.into(),
+                Kind::Quotes.into(),
+                radio,
+                sounds,
+                intercom
+            ]
         );
         // Saved (a switch, the panel): order and seen written, the place sticks; turned off,
         // it stays where it is.
@@ -1535,14 +1544,14 @@ bitrate = "fast"
         s.save_widgets(&on[..2], every);
         assert_eq!(s.widget_order(), order);
         assert_eq!(s.widgets().0, on[..2]);
-        // Every page off, the radio and the sounds not seen: the pages on, first.
+        // Every page off, the radio, the sounds and the intercom not seen: the pages on, first.
         std::fs::write(
             &s.path,
             before.replace("on = [\"weather\", \"quotes\"]", "on = []"),
         )
         .unwrap();
-        assert_eq!(s.widget_order()[..2], [radio, sounds]);
-        assert_eq!(s.widgets().0, [radio, sounds]);
+        assert_eq!(s.widget_order()[..3], [radio, sounds, intercom]);
+        assert_eq!(s.widgets().0, [radio, sounds, intercom]);
         // The first version's file with every page off stays untouched.
         std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
         assert_eq!(s.widget_order(), Page::all());
@@ -1566,17 +1575,30 @@ bitrate = "fast"
         let mine = "custom sounds quotes next home radio quotes-2 check weather notes playing shopping cities sensors";
         let list = |keys: &str| -> Vec<String> { keys.split(' ').map(String::from).collect() };
         let keys = |p: &[Page]| -> Vec<String> { p.iter().map(|p| p.key()).collect() };
-        // Pages in the file, those on, the order that version showed.
+        // Pages in the file, those on, the order that version showed, with the pages that came
+        // later (the intercom) after the last one on: nothing else moves.
         for (order, on, shown) in [
             // 0.5.0: its default saved by a switch or the interval, all on; some off; the user's.
-            (old, old.replace(" home", ""), old),
-            (old, "weather radio".into(), old),
-            (mine, "quotes next radio quotes-2".into(), mine),
+            (
+                old,
+                old.replace(" home", ""),
+                "next quotes weather cities shopping notes sensors check playing radio sounds home custom intercom",
+            ),
+            (
+                old,
+                "weather radio".into(),
+                "next quotes weather cities shopping notes sensors check playing radio intercom sounds home custom",
+            ),
+            (
+                mine,
+                "quotes next radio quotes-2".into(),
+                "custom sounds quotes next home radio quotes-2 intercom check weather notes playing shopping cities sensors",
+            ),
             // 0.4.0: the radio and the sounds after the last page on, as 0.5.0 places them.
             (
                 old_04,
                 "next quotes weather".into(),
-                "next quotes weather radio sounds cities shopping notes sensors check playing home custom",
+                "next quotes weather radio sounds intercom cities shopping notes sensors check playing home custom",
             ),
         ] {
             let array = |keys: &str| format!("{:?}", list(keys));
@@ -1596,7 +1618,9 @@ bitrate = "fast"
             let turn: Vec<String> = list(shown)
                 .into_iter()
                 .filter(|k| {
-                    list(&on).contains(k) || (order == old_04 && (k == "radio" || k == "sounds"))
+                    list(&on).contains(k)
+                        || k == "intercom"
+                        || (order == old_04 && (k == "radio" || k == "sounds"))
                 })
                 .collect();
             assert_eq!(keys(&pages), turn, "{order}");
@@ -1620,7 +1644,7 @@ bitrate = "fast"
             &s.path,
             "[widgets]\nevery = 20\non = [\"quotes\", \"weather\"]\n\
              order = [\"next\", \"quotes\", \"weather\"]\n\
-             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\", \"intercom\"]\n\
              sensors = [\"sensor.a\"]\n\
              [[widgets.quotes]]\nid = \"bitcoin\"\nname = \"Bitcoin\"\nsource = \"coingecko\"\n",
         )

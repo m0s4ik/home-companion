@@ -83,6 +83,8 @@ pub enum HubMsg {
     Card(CardEvent),
     /// Home Assistant asks the screen to wake (true) or sleep (false).
     Screen(bool),
+    /// A signal of the intercom (crate::intercom), maybe for another device.
+    Intercom(crate::intercom::Signal),
     /// The lists and calendars that exist (the choosing page).
     Entities(Entities),
     /// The lists shown now, in order, with their names (a list left out disappears).
@@ -169,6 +171,11 @@ pub fn card_subscriptions(first: u64) -> [String; 2] {
 /// The `subscribe_events` message for the screen event.
 pub fn screen_subscription(id: u64) -> String {
     json!({"id": id, "type": "subscribe_events", "event_type": events::SCREEN_EVENT}).to_string()
+}
+
+/// The `subscribe_events` message for the intercom's signals.
+pub fn intercom_subscription(id: u64) -> String {
+    json!({"id": id, "type": "subscribe_events", "event_type": crate::intercom::EVENT}).to_string()
 }
 
 /// The `fire_event` message: `data` with this device's name as `device`.
@@ -519,10 +526,14 @@ fn session(
     let first_card_id = take_id();
     let _second_card_id = take_id();
     let screen_id = take_id();
+    let intercom_id = take_id();
     let initial = [json!({"id": entities_id, "type": "render_template",
                           "template": ENTITIES_TEMPLATE, "report_errors": true})
     .to_string()];
-    let screen_sub = [screen_subscription(screen_id)];
+    let screen_sub = [
+        screen_subscription(screen_id),
+        intercom_subscription(intercom_id),
+    ];
     for m in initial
         .iter()
         .chain(&card_subscriptions(first_card_id))
@@ -854,6 +865,11 @@ fn session(
                 } else if is_event && let Some(on) = events::parse_screen(&v, &cfg.device) {
                     log::info!(event = "ha_screen", on; "screen from Home Assistant: {}", if on { "on" } else { "off" });
                     if tx.send(HubMsg::Screen(on)).is_err() {
+                        ws.close();
+                        return Ok(());
+                    }
+                } else if is_event && let Some(s) = crate::intercom::parse_signal(&v) {
+                    if tx.send(HubMsg::Intercom(s)).is_err() {
                         ws.close();
                         return Ok(());
                     }
@@ -1401,6 +1417,8 @@ mod tests {
         assert_eq!(c2["event_type"], "home_companion_card_dismiss");
         let c3 = read_frame(&mut s, &mut buf);
         assert_eq!(c3["event_type"], "home_companion_screen");
+        let c4 = read_frame(&mut s, &mut buf);
+        assert_eq!(c4["event_type"], "home_companion_intercom");
         // Home Assistant tells what exists: every todo list is subscribed (nothing chosen).
         send(
             &mut s,

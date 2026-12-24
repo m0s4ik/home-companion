@@ -76,6 +76,10 @@ silence = ["stil", "wees stil", "stilte", "dat was het", "dank je", "dank je wel
 yes = ["ja", "ja graag", "ja hoor", "ja prima", "jazeker", "zeker", "prima", "doe maar", "ga je gang", "akkoord"]
 no = ["nee", "nee dank je", "nee bedankt", "laat maar", "nee laat maar", "niet doen", "hoeft niet", "annuleer"]
 repeat = ["herhaal", "herhaal dat", "kun je dat herhalen", "zeg dat nog eens", "wat zei je", "nog een keer"]
+# The intercom: the call that rings, or the last message; the call that is on.
+# In a call the microphone is already open, and people say the name all the same.
+intercom_reply = ["beantwoorden", "beantwoord de oproep", "neem op", "alfred neem op"]
+intercom_hang_up = ["ophangen", "hang op", "beëindig het gesprek", "alfred hang op", "alfred ophangen"]
 screen_off = ["zet het scherm uit", "scherm uit", "doe het scherm uit"]
 take_photo = ["maak een foto", "maak even een foto", "maak een foto van mij", "maak een foto van me", "neem een foto", "maak een fotootje", "maak een selfie"]
 dnd_on = [

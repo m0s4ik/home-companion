@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The intercom through the whole core: messages in the user's own voice, their answers and a
+//! call, with the fake Home Assistant playing the announcements, the other room's signals
+//! injected as the hub forwards them, and what goes out recorded in the brain's port.
+
+mod common;
+
+use common::*;
+use home_companion::core::{Phase, UiCommand, UiEvent};
+use home_companion::intercom::{Action, Button, Cmd, Home, Peer, Press, Shown, Signal, Why};
+use serde_json::json;
+use wyoming::fake_ha::{Scenario, Step, announce_wav, answer_wav};
+
+fn sc(steps: Vec<Step>) -> Scenario {
+    let mut all = vec![Step::Connect, Step::RunSatellite, Step::Sleep { ms: 300 }];
+    all.extend(steps);
+    Scenario {
+        ping: false,
+        steps: all,
+    }
+}
+
+fn announce() -> Step {
+    Step::Announce {
+        path: announce_wav(),
+    }
+}
+
+fn from_there(kind: &str) -> UiEvent {
+    UiEvent::Intercom(Cmd::Signal(Signal {
+        kind: kind.into(),
+        call: if kind == "message" { "" } else { "c1" }.into(),
+        from: THERE.into(),
+        from_name: "Kitchen".into(),
+        to: vec![HERE.into()],
+        why: String::new(),
+    }))
+}
+fn message() -> UiEvent {
+    from_there("message")
+}
+fn ring() -> UiEvent {
+    from_there("ring")
+}
+fn talks() -> UiEvent {
+    from_there("talk")
+}
+fn hangs_up() -> UiEvent {
+    from_there("hangup")
+}
+fn yes() -> UiEvent {
+    UiEvent::Intercom(Cmd::Button(Button::Yes))
+}
+fn ask(action: Action) -> UiEvent {
+    UiEvent::Intercom(Cmd::Ask {
+        id: 7,
+        action,
+        to: Peer {
+            entities: vec![THERE.into()],
+            name: "Kitchen".into(),
+        },
+    })
+}
+fn ask_message() -> UiEvent {
+    ask(Action::Message)
+}
+fn ask_record() -> UiEvent {
+    ask(Action::Record)
+}
+fn quiet() -> UiEvent {
+    UiEvent::DoNotDisturb(Some(u64::MAX))
+}
+
+fn rooms() -> UiEvent {
+    let room = |name: &str, entity: &str| Peer {
+        entities: vec![entity.into()],
+        name: name.into(),
+    };
+    UiEvent::Intercom(Cmd::Rooms(vec![
+        room("Attic", "assist_satellite.attic"),
+        room("Kitchen", THERE),
+    ]))
+}
+fn touch(p: Press) -> UiEvent {
+    UiEvent::Intercom(Cmd::Press(p))
+}
+fn call_kitchen() -> UiEvent {
+    touch(Press::Call("Kitchen".into()))
+}
+fn call_nowhere() -> UiEvent {
+    touch(Press::Call("Cellar".into()))
+}
+fn tell_all() -> UiEvent {
+    touch(Press::All)
+}
+fn listen_again() -> UiEvent {
+    touch(Press::Listen)
+}
+fn reply_last() -> UiEvent {
+    touch(Press::Reply)
+}
+
+/// What the widget was told, in order.
+fn homes(r: &Run) -> Vec<Home> {
+    r.ui.iter()
+        .filter_map(|c| match c {
+            UiCommand::IntercomHome(h) => Some(h.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn shown(r: &Run) -> Vec<Option<Shown>> {
+    r.ui.iter()
+        .filter_map(|c| match c {
+            UiCommand::Intercom(v) => Some(v.as_ref().map(|v| v.shown)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn signals(r: &Run) -> Vec<String> {
+    r.port("intercom.signal")
+        .iter()
+        .map(|s| {
+            let why = s["why"].as_str().unwrap();
+            let kind = s["kind"].as_str().unwrap();
+            if why.is_empty() {
+                kind.to_string()
+            } else {
+                format!("{kind}:{why}")
+            }
+        })
+        .collect()
+}
+
+fn clean(r: &Run) {
+    assert!(r.record.failures.is_empty(), "{:?}", r.record.failures);
+    assert!(!r.views.contains(&Phase::Error), "{:?}", r.views);
+}
+
+/// "Tell the kitchen that …": the model calls the tool while it thinks, and the words just said
+/// go there; the model's own answer is played as ever.
+#[test]
+fn the_words_just_said_go_as_a_message() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::WaitDetection { timeout_ms: 9000 },
+                Step::CollectAudio {
+                    min_ms: 900,
+                    max_ms: 12000,
+                },
+                Step::SendTranscript {
+                    text: "tell the kitchen I am coming down".into(),
+                },
+                Step::Sleep { ms: 500 },
+                Step::SendSynthesize {
+                    text: "Told the kitchen.".into(),
+                },
+                Step::SendWav { path: answer_wav() },
+                Step::ExpectPlayed { timeout_ms: 4000 },
+                Step::Sleep { ms: 300 },
+                Step::Disconnect,
+            ]),
+            vec![
+                TALK_AT_HOME,
+                press(When::View(Phase::Thinking), 50, ask_message),
+            ],
+        )
+        .mic(vec![Utt::says("")]),
+    );
+    clean(&r);
+    let sent = r.port("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?}", r.port);
+    assert_eq!(
+        (&sent[0]["kind"], &sent[0]["to"]),
+        (&json!("message"), &json!([THERE]))
+    );
+    // The chime, then about a second of voice.
+    let voice = sent[0]["samples"].as_u64().unwrap() as f64 / 16_000.0 - 0.67;
+    assert!((0.8..2.0).contains(&voice), "{voice}");
+    assert_eq!(
+        r.port("intercom.result"),
+        vec![json!({"cmd": "intercom.result", "id": 7, "result": {"to": "Kitchen"}})]
+    );
+    assert_eq!(shown(&r), [Some(Shown::Sending), Some(Shown::Sent)]);
+    assert_eq!(r.received("played"), 1);
+}
+
+/// A message comes, is played, and "Reply" opens the microphone: the answer goes back once the
+/// user stops speaking; Home Assistant sees no conversation.
+#[test]
+fn a_message_received_is_answered_with_the_voice() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 600 },
+                announce(),
+                Step::Sleep { ms: 4500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, message),
+                press(When::View(Phase::Home), 100, yes),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 2.4)])]),
+    );
+    clean(&r);
+    let sent = r.port("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?} {:?}", r.port, shown(&r));
+    assert_eq!(sent[0]["to"], json!([THERE]));
+    let s = shown(&r);
+    assert_eq!(s[0], Some(Shown::Message { heard: true }));
+    assert!(
+        s.contains(&Some(Shown::Record { listening: true })),
+        "{s:?}"
+    );
+    assert_eq!(*s.last().unwrap(), Some(Shown::Sent));
+    assert_eq!(r.cues("wake"), 1);
+    assert!(signals(&r).is_empty());
+    assert_eq!(r.record.run_pipelines.len(), 0);
+}
+
+#[test]
+fn a_message_in_do_not_disturb_is_told_back() {
+    let r = run_setup(Setup::new(
+        sc(vec![Step::Sleep { ms: 1500 }, Step::Disconnect]),
+        vec![
+            press(When::View(Phase::Home), 100, quiet),
+            press(When::Ms(50), 0, message),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(signals(&r), ["missed:dnd"]);
+    assert_eq!(shown(&r), [Some(Shown::Message { heard: false })]);
+}
+
+/// Nobody speaks: nothing is sent, and it is said.
+#[test]
+fn a_recording_with_nobody_speaking_is_dropped() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![Step::Sleep { ms: 5500 }, Step::Disconnect]),
+            vec![press(When::View(Phase::Home), 100, ask_record)],
+        )
+        .mic(vec![Utt::silent()]),
+    );
+    clean(&r);
+    assert!(r.port("intercom.send").is_empty());
+    assert!(shown(&r).contains(&Some(Shown::Failed(Why::Silence))));
+}
+
+/// The called side of a call: it rings with the microphone closed, someone answers, the caller
+/// speaks, then this room; "hang up" said in its turn is the reflex, not a word for the other
+/// room.
+#[test]
+fn a_call_answered_a_turn_each_and_hung_up_by_voice() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 1500 },
+                announce(),
+                Step::Sleep { ms: 3500 },
+                announce(),
+                Step::Sleep { ms: 3500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ring),
+                press(When::Ms(300), 0, yes),
+                press(When::Port("intercom.signal", 2), 100, talks),
+                press(When::Port("intercom.send", 1), 400, talks),
+            ],
+        )
+        .utts(vec![
+            Utt::says("ciao").speech(&[(1.2, 2.4)]),
+            Utt::says("chiudi la chiamata").speech(&[(1.2, 2.4)]),
+        ]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["ringing", "accept", "hangup"]);
+    let sent = r.port("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?}", shown(&r));
+    assert_eq!(
+        (&sent[0]["kind"], &sent[0]["call"]),
+        (&json!("talk"), &json!("c1"))
+    );
+    assert_eq!(
+        shown(&r),
+        [
+            Some(Shown::Incoming),
+            Some(Shown::Theirs),
+            Some(Shown::Mine { listening: true }),
+            Some(Shown::Passing),
+            Some(Shown::Theirs),
+            Some(Shown::Mine { listening: true }),
+            Some(Shown::Ended),
+        ]
+    );
+    // One "wake" sound per turn, no conversation at Home Assistant.
+    assert_eq!(r.cues("wake"), 2);
+    assert!(r.record.run_pipelines.is_empty());
+}
+
+/// The other room hangs up while this one speaks: the microphone closes at once.
+#[test]
+fn a_hang_up_from_the_other_side_closes_the_microphone() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 1500 },
+                announce(),
+                Step::Sleep { ms: 2500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ring),
+                press(When::Ms(300), 0, yes),
+                press(When::Port("intercom.signal", 2), 100, talks),
+                press(When::View(Phase::Listening), 300, hangs_up),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(0.4, 9.0)])]),
+    );
+    clean(&r);
+    assert!(r.port("intercom.send").is_empty());
+    assert_eq!(*shown(&r).last().unwrap(), Some(Shown::Ended));
+    assert_eq!(*r.views.last().unwrap(), Phase::Offline);
+}
+
+/// The widget: a room touched rings there; one that is not there (any more) makes the error's
+/// sound, and nothing goes out.
+#[test]
+fn the_widget_calls_a_room() {
+    let r = run_setup(Setup::new(
+        sc(vec![Step::Sleep { ms: 1500 }, Step::Disconnect]),
+        vec![
+            press(When::View(Phase::Home), 50, rooms),
+            press(When::Ms(50), 0, call_nowhere),
+            press(When::Ms(300), 0, call_kitchen),
+        ],
+    ));
+    clean(&r);
+    let h = homes(&r);
+    assert_eq!(
+        h[0].rooms,
+        Some(vec!["Attic".to_string(), "Kitchen".to_string()])
+    );
+    assert_eq!(r.cues("error"), 1);
+    assert_eq!(signals(&r), ["ring"]);
+    assert_eq!(r.port("intercom.signal")[0]["to"], json!([THERE]));
+    assert_eq!(shown(&r), [Some(Shown::Calling { rings: false })]);
+}
+
+/// "Tell everyone" on the widget: the microphone opens, one recording goes to every room.
+#[test]
+fn the_widget_tells_everyone() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![Step::Sleep { ms: 5000 }, Step::Disconnect]),
+            vec![
+                press(When::View(Phase::Home), 50, rooms),
+                press(When::Ms(100), 0, tell_all),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 2.4)])]),
+    );
+    clean(&r);
+    let sent = r.port("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?}", shown(&r));
+    assert_eq!(sent[0]["to"], json!(["assist_satellite.attic", THERE]));
+    assert_eq!(*shown(&r).last().unwrap(), Some(Shown::Sent));
+}
+
+/// A message that came with do not disturb on is not played, but its voice is kept: the widget
+/// plays it when someone asks, and answers it.
+#[test]
+fn a_message_not_heard_is_played_from_the_widget() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 600 },
+                announce(),
+                Step::Sleep { ms: 7500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, quiet),
+                press(When::Ms(50), 0, message),
+                press(When::Ms(1200), 0, listen_again),
+                press(When::View(Phase::Home), 200, reply_last),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 2.4)])]),
+    );
+    clean(&r);
+    let states: Vec<(bool, bool)> = homes(&r)
+        .iter()
+        .filter_map(|h| h.last.as_ref())
+        .map(|m| (m.heard, m.voice))
+        .collect();
+    assert_eq!(states, [(false, false), (false, true), (true, true)]);
+    // Silent when it came, heard when asked for.
+    assert_eq!(
+        r.views.iter().filter(|v| **v == Phase::Speaking).count(),
+        1,
+        "{:?}",
+        r.views
+    );
+    let sent = r.port("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?}", shown(&r));
+    assert_eq!(sent[0]["to"], json!([THERE]));
+}
+
+/// Home Assistant's announcement may be faster than its event: the voice that started just
+/// before the signal is the message's all the same, and the next announcement is not.
+#[test]
+fn the_signal_may_come_after_the_voice() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 600 },
+            announce(),
+            Step::Sleep { ms: 3000 },
+            announce(),
+            Step::Sleep { ms: 3000 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Speaking), 50, message),
+            press(When::View(Phase::Home), 200, listen_again),
+        ],
+    ));
+    clean(&r);
+    let states: Vec<(bool, bool)> = homes(&r)
+        .iter()
+        .filter_map(|h| h.last.as_ref())
+        .map(|m| (m.heard, m.voice))
+        .collect();
+    assert_eq!(states.last(), Some(&(true, true)), "{states:?}");
+    assert!(states.len() <= 2, "{states:?}");
+}

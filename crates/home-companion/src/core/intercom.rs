@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The core's side of the intercom ([`crate::intercom`]): the microphone for a message or a
+//! turn of a call, the recording sent, the sounds and words of what happens. After every event
+//! [`Core::intercom_sync`] makes the screen and the microphone follow the intercom's state.
+
+use super::*;
+use crate::intercom::{Act, Action, Button, Cmd, Home, LastMessage, Peer, Press, Situation, View};
+
+/// The room still rings with the wake cue this long after its end (samples).
+const CUE_TAIL: usize = 16_000 * 15 / 100;
+/// The words of a message may pause longer than a call's.
+const MESSAGE_SILENCE_MS: u32 = 1_600;
+const TURN_SILENCE_MS: u32 = 1_100;
+/// Speech needed before a silence ends the recording.
+const SPEECH_MS: u32 = 240;
+const NOBODY_MS: u32 = 7_000;
+/// The longest recording (the brain takes 65 s).
+const LONGEST_S: usize = 60;
+/// How long the reflex helper may take to say whether the words were "hang up".
+const VERDICT_WAIT: Duration = Duration::from_millis(700);
+
+/// The microphone recording for the intercom.
+pub(super) struct Rec {
+    /// The utterance's number for the reflex helper (None: no helper).
+    helper: Option<u64>,
+    pcm: Vec<i16>,
+    /// Samples of the wake cue still to come: not speech, and not for the other room.
+    skip: usize,
+    vad: Vad,
+    opened: Instant,
+    /// The speech is over: waiting for the helper's verdict since then.
+    over: Option<Instant>,
+}
+
+/// The last message is kept this long: until then the widget shows it (only its time is
+/// written there, no day) and plays it again. In memory only.
+const KEPT_FOR: i64 = 12 * 3600;
+/// The longest voice kept (a message is a minute at the most, and its two notes).
+const KEPT_S: usize = 65;
+
+/// The last message received.
+pub(super) struct Kept {
+    from: Peer,
+    /// Unix seconds.
+    at: i64,
+    heard: bool,
+    /// Its voice as Home Assistant sent it, once it is all here.
+    voice: Option<(audio::StreamFormat, Vec<u8>)>,
+}
+
+/// An announcement as it comes: the signal that says it is a message may be a moment later
+/// (Home Assistant sends the two on different ways).
+pub(super) struct Voice {
+    format: audio::StreamFormat,
+    pcm: Vec<u8>,
+    at: Instant,
+    /// It is a message's.
+    message: bool,
+    done: bool,
+}
+
+/// How much later than its voice a message's signal may come.
+const LATE: Duration = Duration::from_secs(2);
+
+impl Voice {
+    pub(super) fn push(&mut self, pcm: &[u8]) {
+        let f = &self.format;
+        let second = f.rate as usize * f.width as usize * f.channels.max(1) as usize;
+        let room = (KEPT_S * second).saturating_sub(self.pcm.len());
+        self.pcm.extend_from_slice(&pcm[..pcm.len().min(room)]);
+    }
+}
+
+impl Core {
+    pub(super) fn on_intercom(&mut self, c: Cmd) {
+        let now = Instant::now();
+        let acts = match c {
+            Cmd::Ask { id, action, to } => {
+                let (r, acts) = self.intercom_ask(action, to, now);
+                log::info!(event = "intercom_ask", action = format!("{action:?}").as_str(), ok = r.is_ok(); "intercom: {action:?} → {r:?}");
+                self.brain_send(crate::intercom::result_request(id, r));
+                acts
+            }
+            Cmd::Signal(s) => {
+                let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
+                let is = Situation {
+                    dnd: self.dnd(now_unix()),
+                    talking: self.conv.as_ref().is_some_and(|c| {
+                        c.trigger != Trigger::Announcement && !c.policy.swallows()
+                    }) || self.checking.is_some(),
+                };
+                if me.is_empty() || !s.to.contains(&me) {
+                    return;
+                }
+                if s.kind == "message" && s.from != me {
+                    self.kept = Some(Kept {
+                        from: Peer {
+                            entities: vec![s.from.clone()],
+                            name: s.from_name.clone(),
+                        },
+                        at: now_unix() as i64,
+                        heard: !is.dnd && !is.talking,
+                        voice: None,
+                    });
+                }
+                log::info!(event = "intercom_signal", kind = s.kind.as_str(), from = s.from.as_str(), why = s.why.as_str(); "intercom: {} from {}", s.kind, s.from_name);
+                let message = s.kind == "message" && s.from != me;
+                let acts = self.intercom.signal(&s, &me, is, now);
+                if message {
+                    self.message_told(now);
+                }
+                acts
+            }
+            Cmd::Button(b) => {
+                if b == Button::Yes && self.rec.is_some() {
+                    // "Send", "Over": what was said so far goes.
+                    self.intercom_recorded();
+                    return;
+                }
+                self.intercom.button(b, now)
+            }
+            Cmd::Sent { call, ok } => self.intercom.sent(&call, ok, now),
+            Cmd::Rooms(r) => {
+                if self.rooms.as_ref() != Some(&r) {
+                    log::info!(event = "intercom_rooms", rooms = r.len(); "intercom: {} other rooms", r.len());
+                }
+                self.rooms = Some(r);
+                return;
+            }
+            Cmd::Press(p) => self.intercom_press(p, now),
+        };
+        self.intercom_do(acts);
+    }
+
+    fn intercom_ask(
+        &mut self,
+        action: Action,
+        to: Peer,
+        now: Instant,
+    ) -> (Result<String, &'static str>, Vec<Act>) {
+        let needs_mic = matches!(action, Action::Record | Action::Call | Action::Reply);
+        if needs_mic && (self.mic_muted || self.mic_switch_off) {
+            return (Err("mic_off"), vec![]);
+        }
+        let voice = (action == Action::Message)
+            .then(|| crate::intercom::prepare(&self.said))
+            .flatten();
+        let call = format!("{:x}-{}", now_unix_ms(), self.next_id);
+        self.intercom.ask(action, to, voice, call, now)
+    }
+
+    /// A button of the widget.
+    fn intercom_press(&mut self, p: Press, now: Instant) -> Vec<Act> {
+        let room = |rooms: &Option<Vec<Peer>>, name: &str| {
+            rooms.iter().flatten().find(|p| p.name == name).cloned()
+        };
+        let (action, to) = match &p {
+            Press::Listen => {
+                self.intercom_listen();
+                return vec![];
+            }
+            Press::Call(r) => (Action::Call, room(&self.rooms, r)),
+            Press::Message(r) => (Action::Record, room(&self.rooms, r)),
+            Press::All => {
+                let entities: Vec<String> = self
+                    .rooms
+                    .iter()
+                    .flatten()
+                    .flat_map(|p| p.entities.clone())
+                    .collect();
+                let name = self.reflex_text("intercom_everyone", &[]);
+                let to = (!entities.is_empty()).then_some(Peer { entities, name });
+                (Action::Record, to)
+            }
+            Press::Reply => (Action::Record, self.kept.as_ref().map(|k| k.from.clone())),
+        };
+        let (r, acts) = match to {
+            Some(to) => self.intercom_ask(action, to, now),
+            None => (Err("nobody"), vec![]),
+        };
+        log::info!(event = "intercom_press", action = format!("{action:?}").as_str(), ok = r.is_ok(); "intercom: {action:?} touched on the widget → {r:?}");
+        match r {
+            // The same words as when the microphone is needed anywhere else.
+            Err("mic_off") => self.ui(UiCommand::MicSwitch(false)),
+            Err(_) if !self.speaker_busy() => self.cue("error"),
+            _ => {}
+        }
+        acts
+    }
+
+    /// An announcement starts (not a turn of a call): its voice is kept if it is a message.
+    pub(super) fn voice_comes(&mut self, format: audio::StreamFormat) {
+        self.voice = (!self.intercom.turn_comes()).then(|| Voice {
+            format,
+            pcm: Vec::new(),
+            at: Instant::now(),
+            message: self.intercom.message_comes(),
+            done: false,
+        });
+    }
+
+    /// The announcement is all here.
+    pub(super) fn voice_done(&mut self) {
+        if let Some(v) = &mut self.voice {
+            v.done = true;
+        }
+        self.keep_voice();
+    }
+
+    fn keep_voice(&mut self) {
+        if let Some(v) = self.voice.take_if(|v| v.message && v.done)
+            && let Some(k) = &mut self.kept
+            && !v.pcm.is_empty()
+        {
+            k.voice = Some((v.format, v.pcm));
+        }
+    }
+
+    /// A message's signal came: its voice may have started already.
+    fn message_told(&mut self, now: Instant) {
+        if let Some(v) = &mut self.voice
+            && !v.message
+            && now.saturating_duration_since(v.at) < LATE
+        {
+            v.message = true;
+            // Not the next announcement, then.
+            let here = self.intercom.voice_starts(now);
+            self.voice_here = here && !v.done;
+        }
+        self.keep_voice();
+    }
+
+    /// The last message again; touched while it plays, it stops. Also with do not disturb on:
+    /// someone here asks for it.
+    fn intercom_listen(&mut self) {
+        if self.replay.is_some() && self.local_until.is_some() {
+            self.on_stop();
+            return;
+        }
+        let free = matches!(self.phase, Phase::Home | Phase::Offline)
+            && !self.speaker_busy()
+            && self.conv.is_none()
+            && self.rec.is_none();
+        let voice = self.kept.as_mut().filter(|k| k.voice.is_some() && free);
+        let Some((format, pcm)) = voice.and_then(|k| {
+            k.heard = true;
+            k.voice.clone()
+        }) else {
+            if !self.speaker_busy() {
+                self.cue("error");
+            }
+            return;
+        };
+        let second = format.rate as usize * format.width as usize * format.channels.max(1) as usize;
+        let long = Duration::from_secs_f64(pcm.len() as f64 / second.max(1) as f64);
+        let s = self.d.player.open_stream(format);
+        if let Err(e) = s.push(&pcm) {
+            log::warn!("intercom: {e}");
+        }
+        s.finish();
+        log::info!(event = "intercom_listen_again", seconds = long.as_secs_f64(); "intercom: the last message again ({:.1} s)", long.as_secs_f64());
+        self.replay = Some(s);
+        self.local_until = Some(Instant::now() + long + Duration::from_secs(2));
+        self.ui(UiCommand::Heard(String::new()));
+        self.ui(UiCommand::Answer(String::new()));
+        self.wave.clear();
+        self.set_phase(Phase::Speaking);
+    }
+
+    /// What the intercom wants done.
+    pub(super) fn intercom_do(&mut self, acts: Vec<Act>) {
+        for a in acts {
+            match a {
+                Act::Signal {
+                    kind,
+                    call,
+                    to,
+                    why,
+                } => {
+                    if let Some(l) = &self.d.intercom {
+                        l.signal(serde_json::json!({"cmd": "intercom.signal", "kind": kind,
+                            "call": call, "to": to, "why": why}));
+                    }
+                }
+                Act::Send {
+                    kind,
+                    call,
+                    to,
+                    mut pcm,
+                } => {
+                    if kind == "message" {
+                        let mut with = crate::intercom::chime();
+                        with.append(&mut pcm);
+                        pcm = with;
+                    }
+                    if let Some(l) = &self.d.intercom {
+                        let req = serde_json::json!({"kind": kind, "call": call, "to": to});
+                        l.send(req, pcm);
+                    }
+                }
+                Act::Say { key, name } => {
+                    let text = self.reflex_text(key, &[("name", &name)]);
+                    if text != key {
+                        self.notice(&text);
+                    }
+                }
+                Act::Cue(name) => {
+                    if !self.speaker_busy() {
+                        self.cue(name);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The screen and the microphone follow the intercom.
+    pub(super) fn intercom_sync(&mut self) {
+        if self.rec.is_some() && !self.intercom.wants_mic() {
+            self.intercom_mic_close();
+        }
+        if self.rec.is_none() && self.intercom.wants_mic() {
+            self.intercom_mic_open();
+        }
+        let home = Home {
+            rooms: self
+                .rooms
+                .as_ref()
+                .map(|r| r.iter().map(|p| p.name.clone()).collect()),
+            last: self.kept.as_ref().map(|k| LastMessage {
+                from: k.from.name.clone(),
+                at: k.at,
+                heard: k.heard,
+                voice: k.voice.is_some(),
+            }),
+        };
+        if home != self.intercom_home {
+            self.intercom_home = home.clone();
+            self.ui(UiCommand::IntercomHome(home));
+        }
+        let v: Option<View> = self.intercom.view();
+        if v != self.intercom_shown {
+            self.intercom_shown = v.clone();
+            self.refresh_stop_listening();
+            self.ui(UiCommand::Intercom(v));
+        }
+    }
+
+    /// The microphone opens for the intercom once the device is free.
+    fn intercom_mic_open(&mut self) {
+        if self.mic_muted || self.mic_switch_off {
+            log::info!(event = "intercom_mic_off"; "intercom: the microphone is off");
+            self.ui(UiCommand::MicSwitch(false));
+            let acts = self.intercom.hang_up(Instant::now()).1;
+            self.intercom_do(acts);
+            return;
+        }
+        if !matches!(self.phase, Phase::Home | Phase::Offline)
+            || self.checking.is_some()
+            || self.asking_voice.is_some()
+            || self.bell.is_some()
+            || self.ring_speech.is_some()
+        {
+            return;
+        }
+        if self.conv.as_ref().is_some_and(|c| c.policy.swallows()) {
+            self.close("stopped");
+        }
+        if self.conv.is_some() {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let helper = self
+            .d
+            .reflexes
+            .as_ref()
+            .is_some_and(|r| r.usable() && r.link.send(ReflexRequest::Start(id)));
+        // At the microphone's rate.
+        let cue = self.clip("wake").map_or(0, |c| {
+            c.samples.len() * 16_000 / audio::OUTPUT_RATE as usize
+        });
+        self.cue("wake");
+        self.d.mic.set(MicMode::Stream);
+        self.rec = Some(Rec {
+            helper: helper.then_some(id),
+            pcm: Vec::with_capacity(16_000 * 8),
+            skip: cue + CUE_TAIL,
+            vad: Vad::new(),
+            opened: Instant::now(),
+            over: None,
+        });
+        self.intercom.listening(true, Instant::now());
+        log::info!(event = "intercom_listen", call = self.intercom.mic_for_call(), reflexes = helper; "intercom: the microphone is open");
+        self.ui(UiCommand::Heard(String::new()));
+        self.ui(UiCommand::Answer(String::new()));
+        self.wave.clear();
+        self.set_phase(Phase::Listening);
+    }
+
+    /// The microphone back to the wake word, whatever it recorded thrown away.
+    fn intercom_mic_close(&mut self) -> Option<Rec> {
+        let r = self.rec.take()?;
+        if let (Some(id), None, Some(x)) = (r.helper, r.over, &self.d.reflexes) {
+            x.link.send(ReflexRequest::End(id));
+        }
+        self.intercom.listening(false, Instant::now());
+        if self.phase == Phase::Listening {
+            self.go_idle();
+        }
+        Some(r)
+    }
+
+    /// The recording is over: sent if someone spoke.
+    fn intercom_recorded(&mut self) {
+        let Some(r) = self.intercom_mic_close() else {
+            return;
+        };
+        let voice = crate::intercom::prepare(&r.pcm);
+        let (loud, quiet) = crate::intercom::levels(&r.pcm);
+        log::info!(event = "intercom_recorded", loud_db = loud as f64, quiet_db = quiet as f64, seconds = r.pcm.len() as f64 / 16_000.0, speech_ms = r.vad.speech_ms(), sent = voice.is_some(); "intercom: {:.1} s recorded, {} ms of speech, {loud:.0} dB over {quiet:.0}", r.pcm.len() as f64 / 16_000.0, r.vad.speech_ms());
+        let acts = self.intercom.recorded(voice, Instant::now());
+        self.intercom_do(acts);
+    }
+
+    /// Home Assistant went away, or paused the satellite: nothing can be sent.
+    pub(super) fn intercom_drop(&mut self) {
+        if self.rec.is_some() {
+            self.intercom_mic_close();
+            let acts = self.intercom.recorded(None, Instant::now());
+            self.intercom_do(acts);
+        }
+    }
+
+    /// A microphone frame: true when it was the intercom's.
+    pub(super) fn intercom_mic(&mut self, f: &CaptureFrame) -> bool {
+        let Some(r) = &mut self.rec else {
+            return false;
+        };
+        if self.wave.len() == BARS / 2 {
+            self.wave.pop_back();
+        }
+        self.wave.push_front(level_to_bar(f.level.rms_dbfs));
+        if r.skip > 0 {
+            r.skip = r.skip.saturating_sub(f.samples.len());
+            return true;
+        }
+        if r.over.is_none() {
+            r.pcm.extend_from_slice(&f.samples);
+            crate::intercom::hear(&mut r.vad, &f.samples);
+            if let (Some(_), Some(x)) = (r.helper, &self.d.reflexes)
+                && !x.link.send(ReflexRequest::Audio(f.samples.to_vec()))
+            {
+                r.helper = None;
+            }
+            let silence = if self.intercom.mic_for_call() {
+                TURN_SILENCE_MS
+            } else {
+                MESSAGE_SILENCE_MS
+            };
+            let spoke = r.vad.speech_ms() >= SPEECH_MS;
+            let over = (spoke && r.vad.silence_ms() >= silence)
+                || (!spoke && r.vad.heard_ms() >= NOBODY_MS)
+                || r.pcm.len() >= LONGEST_S * 16_000;
+            if !over {
+                return true;
+            }
+            r.over = Some(Instant::now());
+            if let (Some(id), Some(x), true) = (r.helper, &self.d.reflexes, spoke) {
+                x.link.send(ReflexRequest::End(id));
+                return true;
+            }
+        } else if r.helper.is_some() && r.over.is_some_and(|t| t.elapsed() < VERDICT_WAIT) {
+            return true;
+        }
+        self.intercom_recorded();
+        true
+    }
+
+    /// The reflex helper on the intercom's recording: only "hang up" (and, for a message not
+    /// sent yet, "no", "enough") is for this device; every other word is for the other room.
+    /// True when the event was the recording's.
+    pub(super) fn intercom_reflex(&mut self, e: &ReflexEvent) -> bool {
+        let Some(r) = &mut self.rec else {
+            return false;
+        };
+        match e {
+            ReflexEvent::Lost => {
+                r.helper = None;
+                if r.over.is_some() {
+                    self.intercom_recorded();
+                }
+                false
+            }
+            ReflexEvent::Partial { id, .. } => r.helper == Some(*id),
+            ReflexEvent::Result {
+                id, text, words, ..
+            } if r.helper == Some(*id) => {
+                let d = self.d.reflexes.as_ref().and_then(|x| {
+                    let g = x.grammar.as_ref()?;
+                    Some(g.decide_covered(text, words, x.threshold, &r.vad))
+                });
+                log::debug!(event = "intercom_reflex", words = words.len(); "intercom: the reflexes heard {} words: {d:?}", words.len());
+                let end = match d {
+                    Some(reflex::grammar::Decision::Accept(Reflex::IntercomHangUp)) => true,
+                    Some(reflex::grammar::Decision::Accept(Reflex::Silence | Reflex::No)) => {
+                        !self.intercom.mic_for_call()
+                    }
+                    _ => false,
+                };
+                if end {
+                    log::info!(event = "intercom_hang_up", heard = text.as_str(); "intercom: {text:?}");
+                    self.intercom_mic_close();
+                    let acts = self.intercom.hang_up(Instant::now()).1;
+                    self.intercom_do(acts);
+                } else if r.over.is_some() {
+                    self.intercom_recorded();
+                } else {
+                    // Its one result is out and the words go on: nothing more to wait for.
+                    r.helper = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Stop (the button, the stop word) with the intercom on: true when it was for it.
+    pub(super) fn intercom_stop(&mut self) -> bool {
+        let ours = self
+            .conv
+            .as_ref()
+            .is_none_or(|c| c.trigger == Trigger::Announcement || c.policy.swallows());
+        if !ours || self.phase == Phase::Ringing || (self.rec.is_none() && !self.intercom.in_call())
+        {
+            return false;
+        }
+        let acts = self.intercom.hang_up(Instant::now()).1;
+        self.intercom_mic_close();
+        if self.phase == Phase::Speaking {
+            self.stop_conversation();
+        }
+        self.intercom_do(acts);
+        true
+    }
+
+    pub(super) fn intercom_tick(&mut self, now: Instant) {
+        // The frames stopped coming (the microphone's thread died, its mode changed).
+        if self
+            .rec
+            .as_ref()
+            .is_some_and(|r| r.opened.elapsed() > Duration::from_secs(LONGEST_S as u64 + 10))
+        {
+            self.intercom_recorded();
+        }
+        if self
+            .kept
+            .as_ref()
+            .is_some_and(|k| now_unix() as i64 - k.at >= KEPT_FOR)
+        {
+            self.kept = None;
+        }
+        let acts = self.intercom.tick(now);
+        self.intercom_do(acts);
+    }
+}
