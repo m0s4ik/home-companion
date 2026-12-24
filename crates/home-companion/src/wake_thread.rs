@@ -86,6 +86,7 @@ pub fn spawn(
                     MicMode::Wake => {
                         let Some(d) = &mut detector else { continue };
                         let result = d.feed(&frame.samples);
+                        let near = d.take_near();
                         heard.extend(frame.samples.iter().copied());
                         if heard.len() > CHECK_SAMPLES {
                             heard.drain(..heard.len() - CHECK_SAMPLES);
@@ -117,7 +118,14 @@ pub fn spawn(
                                     break;
                                 }
                             }
-                            Ok(None) => {}
+                            Ok(None) => {
+                                // Almost heard: the core may lower the music for the next try.
+                                if let Some(mean) = near
+                                    && core.send(CoreEvent::WakeNear(mean)).is_err()
+                                {
+                                    break;
+                                }
+                            }
                             Err(e) => log::warn!("wake word: {e}"),
                         }
                     }

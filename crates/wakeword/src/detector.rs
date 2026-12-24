@@ -78,6 +78,8 @@ pub struct Detector {
     arena_used: usize,
     stride: usize,
     last_prob: u8,
+    /// The last near miss not yet taken (`take_near`).
+    near: Option<f32>,
     stats: Stats,
 }
 
@@ -198,6 +200,7 @@ impl Detector {
             arena_used,
             stride,
             last_prob: 0,
+            near: None,
             stats: Stats::default(),
         })
     }
@@ -234,6 +237,7 @@ impl Detector {
                     let hit = self.rules.push(prob, at_samples);
                     if let Some(mean) = self.rules.window.take_near() {
                         log::info!("wake word {}: near miss, window mean {mean:.3}", self.name);
+                        self.near = Some(mean);
                     }
                     if hit {
                         self.stats.detections += 1;
@@ -278,6 +282,13 @@ impl Detector {
         }
         self.rules.reset();
         self.last_prob = 0;
+        self.near = None;
+    }
+
+    /// The last near miss since the previous call, once: the window's mean probability (0..1) at
+    /// its peak, from 70% of the cutoff up, when it fell back without a detection.
+    pub fn take_near(&mut self) -> Option<f32> {
+        self.near.take()
     }
 
     /// The cutoff it was made with: the configuration's, else the manifest's.

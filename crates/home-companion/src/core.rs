@@ -123,6 +123,8 @@ pub enum CoreEvent {
     Server(ServerEvent),
     /// A detection and the audio before it (wake_thread::CHECK_SAMPLES), for the wake check.
     WakeWord(wakeword::Detection, Vec<i16>),
+    /// The wake word almost heard: the window's mean probability at its peak (near_wake).
+    WakeNear(f32),
     /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.
     StopWord(wakeword::Detection),
     /// Only while streaming to Home Assistant.
@@ -727,6 +729,8 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// Music down for a moment after a wake word almost heard under it.
+    near_wake: crate::near_wake::NearWake,
     next_check_id: u64,
     conv_started_wall: Option<u64>,
     /// When the character's own phrase began to play, and how long it lasts.
@@ -933,6 +937,7 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            near_wake: Default::default(),
             next_check_id: 1,
             conv_started_wall: None,
             speaking_since: None,
@@ -983,6 +988,9 @@ impl Core {
             if let Some(d) = self.check_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.near_wake.deadline() {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -1002,6 +1010,9 @@ impl Core {
             }
             if self.check_deadline().is_some_and(|d| now >= d) {
                 self.on_wake_checked(None, 0.0, "no answer in time");
+            }
+            if self.near_wake.expire(now) {
+                self.duck_music(self.phase);
             }
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
@@ -1032,6 +1043,7 @@ impl Core {
         match ev {
             CoreEvent::Server(e) => self.on_server(e),
             CoreEvent::WakeWord(d, audio) => self.on_wake(d, audio),
+            CoreEvent::WakeNear(mean) => self.on_wake_near(mean),
             CoreEvent::StopWord(d) => self.on_stop_word(d),
             CoreEvent::MicFrame(f) => self.on_mic(f),
             CoreEvent::Audio(e) => self.on_audio(e),
@@ -1071,14 +1083,10 @@ impl Core {
         }
     }
 
-    fn set_phase(&mut self, p: Phase) {
-        if p == Phase::Error {
-            self.error_until = Some(Instant::now() + self.cfg.error_show);
-        }
-        let stop = self.stop_wanted(p);
-        self.d.mic.set_stop_listening(stop);
-        // Music goes down under the character's voice, a ringing timer and the user's.
-        let duck = p.in_conversation() || p == Phase::Ringing;
+    /// Music goes down under the character's voice, a ringing timer and the user's, and for a
+    /// moment after a wake word almost heard under it (near_wake).
+    fn duck_music(&self, p: Phase) {
+        let duck = p.in_conversation() || p == Phase::Ringing || self.near_wake.active();
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }
@@ -1088,6 +1096,36 @@ impl Core {
         if let Some(s) = &self.d.sounds {
             s.duck(duck);
         }
+    }
+
+    /// Something of the device's own comes out of the speaker and can cover a voice.
+    fn music_sounds(&self) -> bool {
+        self.d.music.as_ref().is_some_and(|m| m.playing())
+            || self.d.radio.as_ref().is_some_and(|r| r.sounding())
+            || self.d.sounds.as_ref().is_some_and(|s| s.sounding())
+    }
+
+    /// The wake word almost heard: under music, the music goes down so the next try is heard.
+    fn on_wake_near(&mut self, mean: f32) {
+        let idle = matches!(self.phase, Phase::Home | Phase::Offline | Phase::Error)
+            && self.checking.is_none();
+        let sounds = self.music_sounds();
+        if self.near_wake.near(Instant::now(), sounds, idle) {
+            log::info!(
+                event = "wake_near_duck", mean = mean as f64, next_s = self.near_wake.every().as_secs_f64();
+                "wake word almost heard under music ({mean:.2}): music down for {} s", crate::near_wake::DUCK.as_secs()
+            );
+            self.duck_music(self.phase);
+        }
+    }
+
+    fn set_phase(&mut self, p: Phase) {
+        if p == Phase::Error {
+            self.error_until = Some(Instant::now() + self.cfg.error_show);
+        }
+        let stop = self.stop_wanted(p);
+        self.d.mic.set_stop_listening(stop);
+        self.duck_music(p);
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
             self.phase = p;
@@ -1710,6 +1748,7 @@ impl Core {
     }
 
     fn on_wake(&mut self, d: wakeword::Detection, audio: Vec<i16>) {
+        self.near_wake.woke();
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
         let answers = matches!(
             self.phase,

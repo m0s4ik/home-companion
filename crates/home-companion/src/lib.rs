@@ -18,6 +18,7 @@ pub mod feeds;
 pub mod ha;
 pub mod history;
 pub mod logger;
+pub mod near_wake;
 pub mod panel;
 pub mod poses;
 pub mod radio;
