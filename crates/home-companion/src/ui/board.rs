@@ -769,7 +769,7 @@ pub fn ask_percent(call: &Call, st: Option<&State>) -> Option<f64> {
             let v = num("value")?;
             let s = st?;
             let (min, max) = (s.min.unwrap_or(0.0), s.max.unwrap_or(100.0));
-            (max > min).then(|| (v - min) / (max - min) * 100.0)
+            (max > min).then_some((v - min) / (max - min) * 100.0)
         })?;
     Some(p.clamp(0.0, 100.0))
 }
