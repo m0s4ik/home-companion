@@ -6,13 +6,12 @@ music and screen mirroring, and your Home Assistant dashboard one tap away. The 
 already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API key on the device,
 no cloud of ours.
 
-The first device is the Lenovo ThinkSmart View (2 GB, a phone-class Snapdragon) running
-[thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian); the first character is **Alfred**, an
-elderly butler.
+It runs on the **Lenovo ThinkSmart View** and, as a preview, on the **Amazon Echo Show 5**
+([supported devices](#supported-devices)); the first character is **Alfred**, an elderly butler.
 
 **The web page, a tour with pictures: [m0s4ik.github.io/home-companion](https://m0s4ik.github.io/home-companion/).**
 
-<p align="center"><img src="docs/images/device-home.png" width="760" alt="A ThinkSmart View showing Alfred's home screen: the clock, the date and the weather, a reminder, a timer and AirPlay music, the gramophone at Alfred's feet, the HA, Talk and More buttons"></p>
+<p align="center"><img src="docs/images/devices.jpg" width="900" alt="An Echo Show 5 and a ThinkSmart View side by side, each with Alfred's home screen: the Radio widget with a station on air on the first; a reminder, a timer and AirPlay music on the second"></p>
 
 [<img src="https://img.shields.io/badge/Website-m0s4ik.github.io%2Fhome--companion-d4ab63">](https://m0s4ik.github.io/home-companion/)
 [<img src="https://img.shields.io/github/v/release/m0s4ik/home-companion?include_prereleases&logo=github&label=Release">](https://github.com/m0s4ik/home-companion/releases)
@@ -44,7 +43,7 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 - **Memories, reminders and lists**, kept on the device and lent to your agent as tools.
 - **The browser panel**: settings, widgets, the board and the remote screen from a phone or a PC at home.
 - **Set up from the screen**: language, Home Assistant found on the network, a QR code. Nothing to type.
-- **Light**: Rust, for a 2 GB device. The body uses ~120 MB, the reflexes ~140 MB.
+- **Light**: Rust, for small devices. On the ThinkSmart View the body uses ~120 MB, the reflexes ~140 MB.
 
 <p align="center">
 <img src="docs/images/listening.png" width="400" alt="Alfred with a hand to his ear: I'm listening, with the Stop and False alarm buttons">
@@ -58,6 +57,20 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 <img src="docs/images/widget-radio.png" width="400" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys">
 <img src="docs/images/sounds.png" width="400" alt="The Sounds page: twelve sounds with a level each, and the timer">
 </p>
+
+## Supported devices
+
+| Device | State | System under it |
+|---|---|---|
+| **Lenovo ThinkSmart View** (CD-18781Y), 2 GB, 8" 1280 x 800 | **Supported** | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) |
+| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview, nothing to install yet** | A Debian 13 of its own, in development |
+
+**About the Echo Show 5.** home-companion runs on a real one, a trial set up by hand on the Linux of
+[TECHO5](https://github.com/HuskerMinion/techo5), and the changes it needed are in 0.6: the screen fits panels of other
+sizes, and each device takes the name of its room, so a home can have more than one. What is missing is a system anyone
+can install: **the instructions below are for the ThinkSmart View only**, and the installer does not work on an Echo
+Show. That system will replace Amazon's software and need an unlocked bootloader. The other Echo Show models are
+untested.
 
 ## From your automations
 
@@ -89,6 +102,8 @@ checks them before the AI agent whenever the request comes through the voice pip
 intents" off. Only the answer to a follow-up question goes straight to the agent.
 
 ## Install
+
+For the Lenovo ThinkSmart View. The Echo Show 5 has no installation yet: [supported devices](#supported-devices).
 
 ### In one command, from a computer
 
@@ -197,4 +212,5 @@ The design: [docs/design.md](docs/design.md) and the screen: [docs/ui.md](docs/u
   personal device; if you build something commercial, retrain them (see
   [characters/alfred/stopword/README.md](characters/alfred/stopword/README.md)).
 
-An independent project, not affiliated with Home Assistant or Lenovo; ThinkSmart is a trademark of its owner.
+An independent project, not affiliated with Home Assistant, Lenovo or Amazon; ThinkSmart, Echo and Echo Show are
+trademarks of their owners.
