@@ -4,8 +4,8 @@
 //! Which Home Assistant entities may be controlled, and which only after a yes. One table for
 //! the brain (house commands by voice, free text or entity ids) and the body (the screen's
 //! tiles): domains that are never controlled (default: alarms and locks, and covers of the
-//! classes `garage`, `gate`, `door`) are refused; sensitive ones (default: covers and valves)
-//! need a yes first. Pure, no I/O.
+//! classes `garage`, `gate`, `door` or named so) are refused; sensitive ones (default: covers
+//! and valves) need a yes first. Pure, no I/O.
 
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +160,50 @@ fn door_word(w: &str) -> bool {
             && !NOT_DOOR_ENDINGS.iter().any(|e| w.ends_with(e)))
 }
 
+/// Home Assistant's cover classes of what hangs in front of a window or a door.
+const SCREENING_CLASSES: &[&str] = &["awning", "blind", "curtain", "shade", "shutter"];
+
+/// What such a cover is called (beginnings of words), and "finestra": a «porta finestra» with a
+/// shutter's class is the shutter of a window.
+const SCREENING_WORDS: &[&str] = &[
+    "tapparell",
+    "persian",
+    "serrand",
+    "tenda",
+    "tende",
+    "tendin",
+    "venezian",
+    "finestr",
+    "shutter",
+    "curtain",
+    "awning",
+    "rollladen",
+    "rolladen",
+    "jalousie",
+    "markise",
+    "vorhang",
+    "rolluik",
+    "zonnescherm",
+    "gordijn",
+    "jaloezie",
+];
+
+/// A cover's word for what screens; "blind" and "shade" whole («porta blindata» is a door).
+fn screening_word(w: &str) -> bool {
+    matches!(w, "blind" | "blinds" | "shade" | "shades")
+        || SCREENING_WORDS.iter().any(|p| w.starts_with(p))
+}
+
+/// Of the words of [`door_word`], the ones a shutter or a blind can be named after (the door it
+/// hangs in front of, or itself: «serranda»); never a garage's or a gate's.
+fn screened_door_word(w: &str) -> bool {
+    matches!(
+        w,
+        "porta" | "porte" | "door" | "doors" | "türe" | "türen" | "deuren"
+    ) || w.starts_with("serrand")
+        || (["tür", "tuer", "deur"].iter().any(|e| w.ends_with(e)) && !w.starts_with("garage"))
+}
+
 /// A lock's word that is no beginning: «Schloss», «Türschloss», «slot», «deurslot», «nachtslot»
 /// (endings), «Riegel» (whole). A castle called «Schloss» reads as a lock: the safe side.
 fn lock_word(w: &str) -> bool {
@@ -177,7 +221,9 @@ impl SafetyCfg {
     /// The gate of one entity, from Home Assistant's standard labels (domain, device class),
     /// the same in every installation. Names count only for covers and for the generic
     /// on/off things a door can hide behind (a garage door on a relay is a `switch` called
-    /// "Garage"); a light in the garage is still a light.
+    /// "Garage"); a light in the garage is still a light. A cover's name counts whatever its
+    /// class (an integration may call every cover it drives a shutter, a gate too); only a
+    /// shutter or a blind, by its class and its name, may be named after the door behind it.
     pub fn entity_gate(&self, entity_id: &str, device_class: &str, name: &str) -> Gate {
         let domain = entity_id.split('.').next().unwrap_or("");
         if self.never_domains.iter().any(|d| d == domain) {
@@ -189,9 +235,14 @@ impl SafetyCfg {
             .map(str::to_lowercase)
             .collect();
         let named_door = words.iter().any(|w| door_word(w));
+        let screens = || {
+            SCREENING_CLASSES.contains(&device_class)
+                && words.iter().any(|w| screening_word(w))
+                && words.iter().all(|w| !door_word(w) || screened_door_word(w))
+        };
         match domain {
             "cover" if self.never_cover_classes.iter().any(|c| c == device_class) => Gate::Never,
-            "cover" if device_class.is_empty() && named_door => Gate::Never,
+            "cover" if named_door && !screens() => Gate::Never,
             "switch" | "button" | "input_boolean" | "input_button" | "script" | "scene"
             | "automation" => match self.classify(&words.join(" ")) {
                 Gate::Never => Gate::Never,
@@ -306,6 +357,61 @@ mod tests {
         );
         assert_eq!(c.entity_gate("light.cucina", "", "Cucina"), Gate::Allow);
         assert_eq!(c.entity_gate("climate.casa", "", "Termostato"), Gate::Allow);
+    }
+
+    /// An integration may give one class to every cover it drives, a gate's motor included: the
+    /// name says what the class does not, and the class never opens what the name keeps shut.
+    #[test]
+    fn a_covers_name_counts_whatever_its_class() {
+        let c = SafetyCfg::default();
+        for (class, name) in [
+            ("shutter", "Cancello"),
+            ("shutter", "Garage"),
+            ("shutter", "Basculante"),
+            ("shutter", "Serranda garage"),
+            ("shutter", "Garage shutter"),
+            ("shutter", "Rolltor"),
+            ("shutter", "Front door"),
+            ("shutter", "Porta blindata"),
+            ("blind", "Driveway gate"),
+            ("curtain", "Portone"),
+            ("shade", "Haustür"),
+            ("awning", "Tuinpoort"),
+            ("window", "Porta"),
+            ("damper", "Gate"),
+            // The name says shutter, the class does not: as without a class.
+            ("window", "Serranda"),
+            ("", "Serranda"),
+        ] {
+            assert_eq!(
+                c.entity_gate("cover.x", class, name),
+                Gate::Never,
+                "{class}: {name}"
+            );
+        }
+        // The id says it too, when the name does not.
+        assert_eq!(
+            c.entity_gate("cover.cancello", "shutter", "Shelly 2PM"),
+            Gate::Never
+        );
+        // A shutter or a blind in front of a door is no door.
+        for (class, name) in [
+            ("shutter", "Tapparella porta finestra"),
+            ("shutter", "Porta finestra salone"),
+            ("shutter", "Serranda cucina"),
+            ("shutter", "Rollladen Terrassentür"),
+            ("shutter", "Rolluik achterdeur"),
+            ("blind", "Patio door blind"),
+            ("curtain", "Tenda porta balcone"),
+            ("shutter", "Tapparella"),
+            ("shutter", "Kitchen"),
+        ] {
+            assert_eq!(
+                c.entity_gate("cover.x", class, name),
+                Gate::Confirm,
+                "{class}: {name}"
+            );
+        }
     }
 
     #[test]

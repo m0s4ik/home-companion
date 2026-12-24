@@ -248,7 +248,7 @@ Protocol, URL `http://<device>:10701/mcp`; a conversation agent under the AI int
 "Assist", so the gates cannot be bypassed) and the character's instructions; a pipeline for the device with that agent
 and "Prefer handling commands locally" off, chosen on the device's satellite. With `allow` empty only Home Assistant's
 own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. `[safety]`: alarms, locks and door, gate and garage covers (and
-switches named like them) are never controlled by voice; other covers and valves only after a spoken yes the satellite
+covers and switches named like them, whatever their class) are never controlled by voice; other covers and valves only after a spoken yes the satellite
 heard. Home Assistant reads the tool list at setup and every 30 minutes: reload the MCP integration after an update.
 
 The body's control socket (`control_socket`, `/run/home-companion-brain/brain.sock`): the "Ricordi" page (what the brain knows,

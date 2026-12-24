@@ -173,7 +173,8 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 finds the device by its words and checks it first. Lights and switches act at once, with a card and **Undo** that puts
 back what changed (a whole room at once). Covers and valves **ask first**, out loud and on the screen: answer yes
 or no by voice or with a tap; after a spoken yes you have two seconds to take it back, and the same window then
-says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice.
+says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice:
+a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls it a shutter.
 
 <p align="center">
 <img src="images/house-ask.png" width="400" alt="Living room blind: close it? No and Yes, and the time left to answer"> <!-- state: house-ask -->
