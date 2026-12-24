@@ -15,7 +15,8 @@ The words quoted below are the English locale's (`locales/en.toml`); every langu
 
 1. **Quiet desk**: the character keeps his stage on the left (x 0-512) and nothing is ever drawn over him; everything
    else lives on his desk, one column on the right, in three fixed bands (top, middle, action band). The stage and the
-   bands never move, so a button, a card or a title is always where the eye expects it.
+   bands never move, so a button, a card or a title is always where the eye expects it (one exception: beside a scene
+   wider than the stage that stays, the deck chair of Offline, the column starts 48 px further right).
 2. The home is calm (a big light clock, one line "date · sky temperature", one gold round "Talk"); it scales because
    **living things arrive as cards** (at most three) and **everything else is one tap away in "More"**, a desk page,
    not a full-screen launcher.
@@ -34,6 +35,8 @@ The panel is 1280 x 800 (landscape).
 - **Stage** x 0-424 (a third of the screen, `Grid.stage-width`): the character's own, nothing is drawn over it. A
   tap wakes the screen; a double tap on the mouth opens the settings.
 - **Desk column** x 424-1232: 808 px, centre 828 (`Grid.col-x`, `col-width`, `col-cx`); 48 px from the right edge.
+  Beside a wide scene (`Grid.wide-stage`, set by Rust with the pose) x 472-1232: 760 px, centre 852, the same right
+  edge; every page follows, so nothing may count on 808.
 - **Bands** (y): page header 32-96 (back chevron + title, the time small at the right); home time band 48-290 (clock
   at 48, date line at 240); **middle band 312-600** (home: three 88 px cards, 12 px apart; pages: 112-608, their
   content **scrolls inside the band**, the header and the action band never move); **action band 640-776**: three
@@ -214,8 +217,13 @@ its ring and the gold fill) and No stays a target that wins.
   once, and Home Assistant's view opens if all is fine. When only Home Assistant's own connection to the satellite is
   missing (it answers, but looks for the character at an old address, or muted him) the home stays as it is with
   the card "Home Assistant cannot find Alfred" (`ui/screen/ha_ui.rs`).
-- **The stage**: every pose is drawn as tall as the character; a scene wider than the stage (the deck chair, open
-  arms) is drawn smaller, whole, 8 px from its edges and on the same floor (`ui/stage.rs`).
+- **The stage** (`ui/stage.rs`): every pose is drawn as tall as the character. A scene wider than the stage that stays
+  on screen (the deck chair) keeps that size: it starts 8 px from the left edge and the desk column makes room for it
+  (§2); its outline ends 8 px before the column down to the end of the middle band, while under it, where only the
+  actions stand, it may go on to 16 px before the first one (else it is drawn smaller until it does). The other
+  pages use the column down to the bottom: beside them the scene is as much smaller (87 %) as to stay clear of it all the
+  way. On the compact home it stands 16 px lower, as the bands end. One that lasts a moment (open arms, in a
+  conversation) does not move the desk: it is drawn smaller, whole, 8 px from the stage's edges and on the same floor.
 - **Audio down** (`--state audio-down`, the audio did not start also after the reboot for it, `audio_down.rs`):
   home with a status card «The sound is not answering» in place of the offline one, for a minute before the next try.
 - **Conversation**: the wave (72 bars, the state colour), the phrase 48, the heard sentence while thinking and small

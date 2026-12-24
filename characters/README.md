@@ -71,7 +71,8 @@ Rules for the pictures:
 - `crop` in `character.toml` is the part of the picture that holds the figure; the body draws it as tall as the
   character area of the screen (740 px in landscape), keeping the scale the same for every pose. A pose that needs
   more room (Alfred's deck chair) gets its own crop in `[crop_override]`, with the same height;
-  if its figure is wider than the stage (424 px) the body draws it smaller, whole, on the same floor.
+  if its figure is wider than the stage (424 px) the body moves the desk 48 px to the right for a scene that stays
+  (`offline`), or draws it smaller, whole, on the same floor (`error`, and what would still not fit).
 - No text in the pictures (the body writes in the user's language).
 
 ## Animations
