@@ -175,7 +175,8 @@ its ring and the gold fill) and No stays a target that wins.
   windowed as the other lists ("1-4 of 6"); a tap plays one. The rows share the whole room under the header, so few
   favourites get taller tiles and nothing stays empty below: from 170 px high everything is stacked (the initials
   larger, a play glyph in the corner, the name at the bottom). An odd tile has beside it the outlined place for one
-  more station ("Add a station": the Stations page). **One line**: the station's tile 56, its name and title, the disc 56
+  more station ("Add a station": the Stations page, on a list to choose from: the country's, or the genre it was
+  left on). **One line**: the station's tile 56, its name and title, the disc 56
   (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
@@ -293,7 +294,7 @@ its ring and the gold fill) and No stays a target that wins.
   volume as the Vol± keys) stands in for "Radio · <station>", which the page already shows above. A radio paused or failed for five minutes turns itself off; a stream that is a
   file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
   the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
-  station yet · Choose some in All stations".
+  station yet · Choose some in All stations", and "Add a station" below.
 - **Stations** (`page == "stations"`, from the Radio page and from More → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a

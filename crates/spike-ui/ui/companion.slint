@@ -2085,6 +2085,7 @@ export component CompanionWindow inherits Window {
                 } else if a == "volume-down" {
                     root.control-volume(max(0, root.volume - 5));
                 } else if a == "add" {
+                    root.radio-action("add", "");
                     root.stations-back = "home";
                     root.page = "stations";
                 } else {
@@ -5072,6 +5073,7 @@ export component CompanionWindow inherits Window {
                 more-touch := TouchArea {
                     clicked => {
                         Feedback.tap();
+                        root.radio-action("add", "");
                         root.stations-back = "radio";
                         root.page = "stations";
                     }

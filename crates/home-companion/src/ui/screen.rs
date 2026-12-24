@@ -658,7 +658,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 159] = [
+pub const DEMO_STATES: [&str; 160] = [
     "home",
     "cards",
     "cards-setup",
@@ -779,6 +779,7 @@ pub const DEMO_STATES: [&str; 159] = [
     "widget-radio-idle-long",
     "widget-radio-idle-long-2",
     "widget-radio-idle-long-3",
+    "radio-empty",
     "radio-0",
     "radio-1",
     "radio-2",
@@ -1134,6 +1135,8 @@ impl Demo {
             }
             "update" => page("update"),
             "poses" => page("poses"),
+            // No station at all: none on, no last one, no favourite.
+            "radio-empty" => page("radio"),
             // The default order, the radio with its favourites.
             "widgets" => Demo {
                 radio: 2,
@@ -10842,6 +10845,8 @@ mod tests {
             tap_on(w, x, y);
             assert_eq!(w.get_page(), "stations", "{x} {y}");
             ui.on_page("stations");
+            // On a list to choose from, not on the favourites already there.
+            assert_eq!(w.get_stations_chosen(), 1);
             tap_on(w, 440.0, 64.0);
             assert_eq!(w.get_page(), back);
             ui.on_page(back);
@@ -10858,6 +10863,8 @@ mod tests {
         tap_on(w, 640.0, 570.0);
         assert_eq!(sent(), [Command::PlayStation(favs[0].clone())]);
         opens_stations(1020.0, 480.0, "home");
+        // Asked for once, by the tap; the page's opening does not ask again.
+        assert!(matches!(&sent()[..], [Command::Search { .. }]));
         // Three: the fourth place.
         ui.on_radio_event(Event::Favourites(favs[..3].to_vec()));
         opens_stations(1020.0, 540.0, "home");
@@ -10875,6 +10882,10 @@ mod tests {
         opens_stations(1020.0, 610.0, "radio");
         ui.on_radio_event(Event::Favourites(Vec::new()));
         opens_stations(640.0, 480.0, "radio");
+        // A genre left chosen stays: it is a list to choose from too.
+        w.invoke_radio_action("chip".into(), "2".into());
+        w.invoke_radio_action("add".into(), "".into());
+        assert_eq!(w.get_stations_chosen(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
