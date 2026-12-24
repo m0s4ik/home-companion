@@ -841,6 +841,7 @@ macro_rules! impl_screen {
                     radio,
                     radio_favourites,
                     radio_all_stations,
+                    radio_add,
                     radio_stations,
                     radio_none,
                     radio_none_text,

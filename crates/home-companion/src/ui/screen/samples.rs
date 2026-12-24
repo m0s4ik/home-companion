@@ -295,6 +295,13 @@ pub fn radio_favourites(l: &Locale) -> Vec<Station> {
         .collect()
 }
 
+/// The stations' names made as long as Radio Browser's real ones get.
+pub fn lengthen(stations: &mut [Station]) {
+    for s in stations {
+        s.name = format!("{} Internationalradio Around the Clock 320k", s.name);
+    }
+}
+
 /// The first favourite on air with a title.
 pub fn radio_status(l: &Locale) -> Status {
     Status {

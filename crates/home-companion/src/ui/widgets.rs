@@ -78,18 +78,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The default order: the less a page needs before it has something to say, the earlier it
+    /// comes. Today first (what is coming up, the weather), then what works on a device just
+    /// installed (the radio, the sounds), the lists filled by voice, what Home Assistant tells
+    /// by itself, and last what stays empty until someone chooses its content; who is home (off
+    /// by default) and the board's own widgets close it. Only pages without a place in
+    /// settings.toml take it: a saved order is never touched (`Settings::widget_order`).
     pub const ALL: [Kind; 13] = [
         Kind::Next,
-        Kind::Quotes,
         Kind::Weather,
-        Kind::Cities,
-        Kind::Shopping,
-        Kind::Notes,
-        Kind::Sensors,
-        Kind::Check,
-        Kind::Playing,
         Kind::Radio,
         Kind::Sounds,
+        Kind::Shopping,
+        Kind::Notes,
+        Kind::Check,
+        Kind::Playing,
+        Kind::Sensors,
+        Kind::Quotes,
+        Kind::Cities,
         Kind::Home,
         Kind::Custom,
     ];
@@ -2609,15 +2615,15 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                Kind::Cities,
                 Kind::Notes,
                 Kind::Check,
                 Kind::Playing,
+                Kind::Cities,
                 Kind::Home
             ]
         );
-        assert_eq!(fit(&p[1], 1, 0).unwrap().rows[0].right, "+1");
-        let c: Vec<(&str, &str)> = p[2]
+        assert_eq!(fit(&p[0], 1, 0).unwrap().rows[0].right, "+1");
+        let c: Vec<(&str, &str)> = p[1]
             .rows
             .iter()
             .map(|r| (r.text.as_str(), r.right.as_str()))
@@ -2631,7 +2637,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            fit(&p[2], 1, 0).unwrap().rows[0].text,
+            fit(&p[1], 1, 0).unwrap().rows[0].text,
             "Doors and windows open: 1 · Low batteries: 2"
         );
         // Only the kinds with something; one thing alone says itself.
@@ -2651,12 +2657,12 @@ mod tests {
                 ("Hall sensor".into(), "12 %".into())
             ]
         );
-        assert_eq!(p[3].aside, "Living room speaker");
-        assert_eq!(fit(&p[3], 1, 0).unwrap().rows[0].text, "Song · Band");
+        assert_eq!(p[2].aside, "Living room speaker");
+        assert_eq!(fit(&p[2], 1, 0).unwrap().rows[0].text, "Song · Band");
         assert_eq!(p[4].rows[1].right, "Work");
         assert_eq!(fit(&p[4], 1, 0).unwrap().rows[0].text, "Ada");
-        assert_eq!(p[0].rows[0].note, "rainy");
-        assert_eq!(p[0].aside, "");
+        assert_eq!(p[3].rows[0].note, "rainy");
+        assert_eq!(p[3].aside, "");
         // Nothing playing (no title): no page.
         let silent = Playing::default();
         let s = Sources {

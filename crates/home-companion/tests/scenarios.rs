@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The body's side of the Yes/No question and of the reflex gate, row by row (C01-C27): each
+//! The body's side of the Yes/No question and of the reflex gate, row by row (C01-C28): each
 //! test a sequence seen for real (the model's ways of asking, the answering channels, the
 //! timings), the core in-process against the fake Home Assistant, the brain's events injected
 //! as the screen forwards them, and the brain's port recorded. C24 is in src/ui/house.rs.
@@ -907,6 +907,11 @@ fn conversing_setup(said: &str, max: fn() -> UiEvent, rest: Vec<Step>, more: &[P
 /// A window that heard something (a cough, the television): Home Assistant got it and found no
 /// words in it.
 fn noise() -> Vec<Step> {
+    not_transcribed("stt-no-text-recognized")
+}
+
+/// Home Assistant got the satellite's audio and its run ends with the error `code`.
+fn not_transcribed(code: &str) -> Vec<Step> {
     vec![
         Step::WaitDetection { timeout_ms: 9000 },
         Step::CollectAudio {
@@ -915,7 +920,7 @@ fn noise() -> Vec<Step> {
         },
         Step::SendError {
             text: "No text recognized".into(),
-            code: "stt-no-text-recognized".into(),
+            code: code.into(),
         },
     ]
 }
@@ -1118,7 +1123,8 @@ fn c26_a_window_kept_for_speech_with_no_end_heard_closes_quietly() {
 
 #[test]
 fn c26_no_text_after_the_wake_word_is_still_an_error() {
-    // Only a window ends quietly: a request the user made and nobody understood says so.
+    // Without the reflexes nothing tells silence from a request nobody understood (C28 has the
+    // case with them): the user is told.
     let r = run_setup(
         Setup::new(
             sc(cat(vec![hello(), noise(), bye(1500)])),
@@ -1452,4 +1458,112 @@ fn c27_a_missing_speech_to_text_is_tried_only_once() {
     assert_eq!(r.record.run_pipelines.len(), 2);
     assert_eq!(r.cues("error"), 1, "{:?}", r.summary.cues);
     assert!(r.views.contains(&Phase::Error), "{:?}", r.views);
+}
+
+/// Sound the body's detector takes for speech (a chair, a breath) and its recognizer finds no
+/// words in, late enough that the gate gives it to Home Assistant ("no words yet").
+fn sound_without_words() -> Utt {
+    Utt::says("").speech(&[(2.5, 3.1)])
+}
+
+/// The wake word, then `utt`; Home Assistant hears it and its run ends with the error `code`.
+fn woken_then(utt: Utt, code: &str) -> Run {
+    run_setup(
+        Setup::new(
+            sc(cat(vec![hello(), not_transcribed(code), bye(1500)])),
+            vec![],
+        )
+        .utts(vec![utt])
+        .wake(),
+    )
+}
+
+/// The conversation closed with no error shown, no error's sound and nothing said.
+fn assert_closed_silently(r: &Run, why: &str) {
+    assert_clean(r);
+    assert_eq!(r.outcomes(), vec![pair("wake", "no speech")], "{why}");
+    assert_eq!(r.cues("error"), 0, "{why}: {:?}", r.summary.cues);
+    assert!(!r.views.contains(&Phase::Speaking), "{why}: {:?}", r.views);
+    assert!(r.answers().is_empty(), "{why}: {:?}", r.answers());
+    assert_eq!(r.received("played"), 0, "{why}");
+    // Back to the wake word (Offline is the fake Home Assistant leaving at the end).
+    let last = r.views.iter().rfind(|p| **p != Phase::Offline);
+    assert_eq!(last, Some(&Phase::Home), "{why}: {:?}", r.views);
+}
+
+/// The failure is shown and heard, as for any request that went wrong.
+fn assert_failed(r: &Run, code: &str) {
+    assert!(r.record.failures.is_empty(), "{:?}", r.record.failures);
+    assert_eq!(r.record.run_pipelines.len(), 1, "{code}");
+    assert_eq!(
+        r.outcomes(),
+        vec![pair("wake", &format!("error:{code}"))],
+        "{code}"
+    );
+    assert_eq!(r.cues("error"), 1, "{code}: {:?}", r.summary.cues);
+    assert!(r.views.contains(&Phase::Error), "{code}: {:?}", r.views);
+}
+
+#[test]
+fn c28_the_wake_word_then_silence_closes_silently() {
+    // Not a sound: the body ends it by itself, Home Assistant is never asked.
+    let r = run_setup(
+        Setup::new(sc(cat(vec![hello(), bye(4500)])), vec![])
+            .utts(vec![Utt::silent()])
+            .wake(),
+    );
+    assert_closed_silently(&r, "silence");
+    assert!(r.record.run_pipelines.is_empty());
+    // Only the body's own two soft notes, as after the Talk button (C21): no error.
+    assert_eq!(r.cues("not_understood"), 1, "{:?}", r.summary.cues);
+}
+
+#[test]
+fn c28_no_text_and_no_words_after_the_wake_word_closes_silently() {
+    // A sound without words: Home Assistant is asked, and finds no text in it either.
+    let code = "stt-no-text-recognized";
+    let r = woken_then(sound_without_words(), code);
+    assert_closed_silently(&r, code);
+    assert_eq!(r.record.run_pipelines.len(), 1);
+    assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+}
+
+#[test]
+fn c28_a_failed_stream_and_no_words_after_the_wake_word_closes_silently() {
+    // A streaming speech-to-text that answers an empty text with a failure (OpenAI's).
+    let code = "stt-stream-failed";
+    let r = woken_then(sound_without_words(), code);
+    assert_closed_silently(&r, code);
+    assert_eq!(r.record.run_pipelines.len(), 1);
+    assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+}
+
+#[test]
+fn c28_a_failed_stream_after_heard_words_is_still_an_error() {
+    // The body's recognizer heard words: somebody asked something, and it went wrong.
+    for code in ["stt-stream-failed", "stt-no-text-recognized"] {
+        assert_failed(&woken_then(chiudi(), code), code);
+    }
+}
+
+#[test]
+fn c28_a_failed_stream_without_reflexes_is_still_an_error() {
+    // No recognizer of the body's own: nothing says that nobody spoke.
+    let code = "stt-stream-failed";
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![hello(), not_transcribed(code), bye(1500)])),
+            vec![],
+        )
+        .mic(vec![sound_without_words()])
+        .wake(),
+    );
+    assert_failed(&r, code);
+}
+
+#[test]
+fn c28_another_failure_without_words_is_still_an_error() {
+    // Not speech-to-text's way of saying "nothing": the user should know.
+    let code = "stt-provider-unsupported-metadata";
+    assert_failed(&woken_then(sound_without_words(), code), code);
 }

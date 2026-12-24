@@ -22,7 +22,9 @@ licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA2
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
 which the amd64 cross setup does not have: it is built where that exists (`make -C web/home-companion-web` on an arm64
 Debian 13 with the WPE backport) and passed as `WEB_HELPER`; the script builds it itself when the arm64 pkg-config file
-is found. The Vosk language models are not in the bundle (50-90 MB each): `install.sh` downloads them.
+is found. The board's icons (`opt/icons/mdi.json`) come from `@mdi/js` 7.4.47: the script fetches it with `npm`
+(Debian's package `npm`), or takes `MDI_JS=<file>`, the package's `mdi.js`, where there is no npm; with neither it stops
+before building. The Vosk language models are not in the bundle (50-90 MB each): `install.sh` downloads them.
 
 ## install.sh
 

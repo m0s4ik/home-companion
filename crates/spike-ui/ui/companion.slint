@@ -24,7 +24,7 @@ import { ScrollFade, MusicBar, CornerClock,
     Icon, BareButton, PrimaryButton, PillButton, InfoCard, TimerCard, NowPlayingCard, PageHeader,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
     Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
-    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile,
+    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
     SoundGlyph, SoundsNotice
 } from "design/components.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
@@ -270,6 +270,7 @@ export struct Words {
     radio: string,
     radio_favourites: string,
     radio_all_stations: string,
+    radio_add: string,
     radio_stations: string,
     radio_none: string,
     radio_none_text: string,
@@ -2080,6 +2081,7 @@ export component CompanionWindow inherits Window {
             tiles: root.widget-tiles;
             live: root.widget-live;
             live-shown: root.widget-live-shown;
+            radio-add: root.t.radio-add;
             radio-action(a, k) => {
                 root.widget-tapped();
                 // The widget's volume keys: a step of the device volume, like the Vol± keys.
@@ -2087,6 +2089,10 @@ export component CompanionWindow inherits Window {
                     root.control-volume(min(100, root.volume + 5));
                 } else if a == "volume-down" {
                     root.control-volume(max(0, root.volume - 5));
+                } else if a == "add" {
+                    root.radio-action("add", "");
+                    root.stations-back = "home";
+                    root.page = "stations";
                 } else {
                     root.radio-action(a, k);
                 }
@@ -5019,53 +5025,63 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        for f[i] in root.radio-favourites: fav := Rectangle {
-            property <length> w: (Grid.col-width - 48px - 12px) / 2;
-            x: Grid.col-x + 24px + mod(i, 2) * (self.w + 12px);
-            y: 356px + floor(i / 2) * 96px;
-            width: self.w;
-            height: 84px;
-            border-radius: 20px;
-            background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
-            border-width: max(1px, 1phx);
-            border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
-            StationTile {
-                x: 16px;
-                y: 16px;
-                size: 52px;
+        // The favourites, two a row, share the room down to the bar however few they are; an odd
+        // one has the place for one more beside it, none leaves the whole row to it.
+        favs := Rectangle {
+            property <int> n: root.radio-favourites.length;
+            property <int> lines: max(1, ceil(self.n / 2));
+            property <length> th: (self.height - (self.lines - 1) * 12px) / self.lines;
+            property <length> tw: (self.width - 12px) / 2;
+            x: Grid.col-x + 24px;
+            y: 356px;
+            width: Grid.col-width - 48px;
+            height: 276px;
+            for f[i] in root.radio-favourites: StationCell {
+                x: mod(i, 2) * (favs.tw + 12px);
+                y: floor(i / 2) * (favs.th + 12px);
+                width: favs.tw;
+                height: favs.th;
+                border-radius: 20px;
+                background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
+                border-width: max(1px, 1phx);
+                border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
+                pad: 16px;
+                badge: favs.lines > 2 ? 52px : 76px;
+                name-weight: 500;
+                name-size: favs.lines > 2 ? 24px : 28px;
                 initials: f.initials;
+                name: f.name;
+                detail: f.detail;
+                playing: f.playing;
+                fav-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        root.radio-action("play", f.key);
+                    }
+                }
             }
-            Text {
-                x: 84px;
-                y: 12px;
-                width: parent.width - 84px - (f.playing ? 64px : 16px);
-                text: f.name;
-                font-size: 24px;
-                font-weight: 500;
-                color: Theme.text;
-                overflow: elide;
-            }
-            Text {
-                x: 84px;
-                y: 44px;
-                width: parent.width - 84px - (f.playing ? 64px : 16px);
-                text: f.detail;
-                font-size: 20px;
-                color: f.playing ? Theme.accent : Theme.text-3;
-                overflow: elide;
-            }
-            if f.playing: Icon {
-                x: parent.width - 20px - 28px;
-                y: 28px;
-                width: 28px;
-                height: 28px;
-                source: Icons.equalizer-28;
-                color: Theme.accent;
-            }
-            fav-touch := TouchArea {
-                clicked => {
-                    Feedback.tap();
-                    root.radio-action("play", f.key);
+            if favs.n == 0 || mod(favs.n, 2) == 1: StationCell {
+                x: favs.n == 0 ? 0px : favs.tw + 12px;
+                y: (favs.lines - 1) * (favs.th + 12px);
+                width: favs.n == 0 ? favs.width : favs.tw;
+                height: favs.th;
+                border-radius: 20px;
+                background: more-touch.pressed ? Theme.surface-2 : transparent;
+                border-width: max(1px, 1phx);
+                border-color: Theme.line;
+                pad: 16px;
+                badge: favs.lines > 2 ? 52px : 76px;
+                name-weight: 500;
+                name-size: favs.lines > 2 ? 24px : 28px;
+                add: true;
+                name: root.t.radio-add;
+                more-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        root.radio-action("add", "");
+                        root.stations-back = "radio";
+                        root.page = "stations";
+                    }
                 }
             }
         }
