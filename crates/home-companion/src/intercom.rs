@@ -213,6 +213,26 @@ pub enum Shown {
     Ended,
 }
 
+impl Shown {
+    /// A call or a recording is on, or rings: not a card that only tells how it went.
+    pub fn live(self) -> bool {
+        match self {
+            Shown::Record { .. }
+            | Shown::Calling { .. }
+            | Shown::Incoming
+            | Shown::Mine { .. }
+            | Shown::Passing
+            | Shown::Theirs => true,
+            Shown::Sending
+            | Shown::Sent
+            | Shown::Failed(_)
+            | Shown::Message { .. }
+            | Shown::MissedCall
+            | Shown::Ended => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
     pub shown: Shown,

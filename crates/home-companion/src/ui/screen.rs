@@ -1994,6 +1994,8 @@ pub struct Ui<S: Screen> {
     sounds: RefCell<sounds_ui::SoundsUi>,
     /// The intercom's widget (intercom_ui.rs): the other rooms, the last message.
     intercom: RefCell<crate::intercom::Home>,
+    /// The intercom's window is a call's or a recording's (crate::intercom::Shown::live).
+    intercom_live: Cell<bool>,
     this: RefCell<Weak<Self>>,
 }
 
@@ -2816,6 +2818,7 @@ impl<S: Screen> Ui<S> {
             radio: RefCell::new(Default::default()),
             sounds: RefCell::new(Default::default()),
             intercom: RefCell::new(Default::default()),
+            intercom_live: Cell::new(false),
             this: RefCell::new(Weak::new()),
         });
         *ui.this.borrow_mut() = Rc::downgrade(&ui);
@@ -3195,9 +3198,7 @@ impl<S: Screen> Ui<S> {
         let ui = Rc::downgrade(self);
         self.screen.on_intercom_answered(move |yes| {
             if let Some(ui) = ui.upgrade() {
-                use crate::intercom::{Button, Cmd};
-                let b = if yes { Button::Yes } else { Button::No };
-                ui.send(UiEvent::Intercom(Cmd::Button(b)));
+                ui.intercom_answered(yes);
             }
         });
         let ui = Rc::downgrade(self);
@@ -8487,6 +8488,7 @@ impl<S: Screen> Ui<S> {
 
     /// The intercom's window; it wakes the screen, whatever it was doing.
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
+        self.intercom_live.set(v.is_some_and(|v| v.shown.live()));
         let Some(v) = v else {
             self.screen.set_intercom(None);
             self.sync_remote();
@@ -10099,6 +10101,50 @@ mod tests {
             })
             .collect();
         assert_eq!(sent, [4, 1, 10]);
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The intercom's buttons pressed from the remote screen: none that opens the room's
+    /// microphone, from its widget or from a message's window; what only listens or closes, yes.
+    #[test]
+    fn the_remote_screen_never_opens_the_intercoms_microphone() {
+        use crate::intercom::{Button, Cmd, Press, Shown, View};
+        let (ui, dir, rx) = headless_ui_rx("remote-intercom");
+        let w = &ui.screen;
+        let sent = || -> Vec<Cmd> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(c)) => Some(c),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = || {
+            for (action, room) in [
+                ("call", "Kitchen"),
+                ("message", "Kitchen"),
+                ("all", ""),
+                ("reply", ""),
+                ("listen", ""),
+            ] {
+                w.invoke_intercom_action(action.into(), room.into());
+            }
+            ui.apply(UiCommand::Intercom(Some(View {
+                shown: Shown::Message { heard: true },
+                name: "Kitchen".into(),
+            })));
+            w.invoke_intercom_answered(true);
+            w.invoke_intercom_closed();
+        };
+        ui.press_starts(true);
+        press();
+        let (listen, close) = (Cmd::Press(Press::Listen), Cmd::Button(Button::Close));
+        assert_eq!(sent(), [listen, close]);
+        // The finger of someone in the room: all of them.
+        ui.press_starts(false);
+        press();
+        assert_eq!(sent().len(), 7);
         drop(ui);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -11891,16 +11937,23 @@ mod tests {
         ui.house.borrow_mut().clear_question();
         ui.render_house();
         assert!(ui.remote_accepts(epoch));
-        // The intercom's window (a call that rings, a message with Reply): its buttons open the
-        // room's microphone, only for who is there.
-        for shown in [
-            crate::intercom::Shown::Incoming,
-            crate::intercom::Shown::Message { heard: true },
-        ] {
-            ui.apply(UiCommand::Intercom(Some(crate::intercom::View {
+        // The intercom ringing, listening or in a call: the room's microphone, only for who is
+        // there.
+        use crate::intercom::{Shown, View};
+        let window = |shown| {
+            ui.apply(UiCommand::Intercom(Some(View {
                 shown,
                 name: "Kitchen".into(),
-            })));
+            })))
+        };
+        for shown in [
+            Shown::Incoming,
+            Shown::Calling { rings: true },
+            Shown::Record { listening: true },
+            Shown::Mine { listening: false },
+            Shown::Theirs,
+        ] {
+            window(shown);
             assert_eq!(call("screen.frame", json!({}))["hidden"], "confirm");
             assert_eq!(
                 call(
@@ -11910,6 +11963,15 @@ mod tests {
                 "screen_hidden"
             );
             assert!(!ui.remote_accepts(epoch));
+        }
+        // One that only tells (a message stays ten minutes) does not hide the screen.
+        for shown in [
+            Shown::Message { heard: false },
+            Shown::MissedCall,
+            Shown::Sent,
+        ] {
+            window(shown);
+            assert!(ui.remote_accepts(epoch), "{shown:?}");
         }
         ui.apply(UiCommand::Intercom(None));
         assert!(ui.remote_accepts(epoch));

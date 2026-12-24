@@ -10,9 +10,12 @@
 //! pages with a code that lets in (Settings → Access from the browser and its one-time QR code,
 //! Home Assistant's linking QR code), AirPlay mirroring (someone else's phone), the access
 //! dialog (a remote must not let a new device in), the update's and Home Assistant unlink's
-//! confirmations, the intercom's window (its buttons open the room's microphone). The capture is told at every change ([`Ui::sync_remote`], from the renderer's
-//! loop after its touches and from every page change), so a frame of such a page is never kept
-//! nor sent.
+//! confirmations, the intercom's window while its microphone or a call is on. The capture is
+//! told at every change ([`Ui::sync_remote`], from the renderer's loop after its touches and
+//! from every page change), so a frame of such a page is never kept nor sent.
+//!
+//! What is seen but not pressed from there ([`Ui::remote_pressing`]): the intercom's buttons that
+//! open the room's microphone or call another room (on its widget, and Reply on a message).
 //!
 //! While a session lasts the screen stays awake (the sign must be seen). The remote's touches
 //! carry the session's number: the renderer checks it, and whether the screen may be touched,
@@ -46,6 +49,8 @@ pub(in crate::ui::screen) struct RemoteUi {
     pub suspended: bool,
     /// The real finger's last touch (crate::panel::remote::home_allowed).
     pub real_touch: Option<std::time::Instant>,
+    /// The press on the screen now (or the last one) is the remote's, not a finger's.
+    pub pressing: bool,
     /// The remote's last `screen.home`.
     pub home_at: Option<std::time::Instant>,
     /// Settings → Access from the browser → Ask on the screen first.
@@ -227,6 +232,17 @@ impl<S: Screen> Ui<S> {
         self.remote.borrow_mut().real_touch = Some(std::time::Instant::now());
     }
 
+    /// A press starts on the screen (the renderer's loop): the remote's, or a real finger's. What
+    /// it does comes before the next one starts.
+    pub fn press_starts(&self, remote: bool) {
+        self.remote.borrow_mut().pressing = remote;
+    }
+
+    /// What was just pressed was pressed from the browser.
+    pub(super) fn remote_pressing(&self) -> bool {
+        self.remote.borrow().pressing
+    }
+
     /// `screen.home` from the remote: the home, when remote::home_allowed says so (the access
     /// dialog stays: it is for whoever is in front of the screen).
     pub(super) fn remote_home_now(&self) -> Result<(), crate::panel::remote::Refusal> {
@@ -344,9 +360,9 @@ impl<S: Screen> Ui<S> {
         if self.house.borrow().ask.is_some() || self.tile_board.borrow().ask.is_some() {
             return Some("confirm");
         }
-        // The intercom's window: Answer and Reply open the microphone of this room, which only
-        // someone in it may do.
-        if self.screen.get_intercom_shown() {
+        // The intercom ringing, listening or in a call: the microphone of this room, only for
+        // someone in it. A window that only tells stays (its Reply is not pressed from there).
+        if self.intercom_live.get() {
             return Some("confirm");
         }
         if self.mirror_shown() {

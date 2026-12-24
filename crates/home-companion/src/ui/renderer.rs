@@ -438,6 +438,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
             let core_running = drain_commands(&commands, |cmd| ui.apply(cmd));
             ui.poll_mirror();
             let now = Instant::now();
+            // What to dispatch, and whether it is the remote's.
             let mut outs = Vec::new();
             {
                 let mut arb = arbiter.borrow_mut();
@@ -445,7 +446,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
                     for ev in t.try_iter() {
                         ui.remote_real_touch();
                         let on_sign = ev.kind == TouchKind::Down && ui.remote_sign_hit(ev.x, ev.y);
-                        outs.extend(arb.real(ev, on_sign, now));
+                        outs.extend(arb.real(ev, on_sign, now).into_iter().map(|o| (o, false)));
                     }
                 }
                 // One remote tap per round at most, and none for REMOTE_TAP_GAP after it: what
@@ -453,7 +454,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
                 // before the next remote event is judged, so a batch cannot tap through a
                 // private page that its own first tap opened. The rest waits in the channel.
                 // A remote press whose Up was lost goes; the next click is then a whole one.
-                outs.extend(arb.release_stale(now));
+                outs.extend(arb.release_stale(now).into_iter().map(|o| (o, true)));
                 // A round ends at whatever lifts a press, the arbiter's own release included.
                 if remote_gap.get().is_none_or(|t| now >= t) {
                     let (got, tapped) = arb.remote_round(
@@ -470,16 +471,16 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
                         },
                         now,
                     );
-                    outs.extend(got);
+                    outs.extend(got.into_iter().map(|o| (o, true)));
                     if tapped {
                         remote_gap.set(Some(now + REMOTE_TAP_GAP));
                     }
                 }
                 if !ui.remote_on_now() {
-                    outs.extend(arb.idle());
+                    outs.extend(arb.idle().into_iter().map(|o| (o, true)));
                 }
             }
-            for out in outs {
+            for (out, remote) in outs {
                 let ev = match out {
                     super::remote_input::Out::EndSession => {
                         ui.remote_end(crate::panel::remote::End::Screen);
@@ -488,6 +489,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
                     super::remote_input::Out::Touch(ev) => ev,
                 };
                 if ev.kind == TouchKind::Down {
+                    ui.press_starts(remote);
                     ui.wake(WakeSource::Touch);
                 }
                 if casa.as_ref().is_some_and(|c| c.touch(&ev)) {

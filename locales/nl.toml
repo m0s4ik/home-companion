@@ -823,7 +823,7 @@ panel_screen_stop = "Stop"
 panel_screen_off = "Om veiligheidsredenen gaat het alleen aan op {name} zelf: Instellingen > Toegang via de browser > Scherm op afstand."
 panel_screen_busy = "Probeer het opnieuw als het klaar is."
 panel_screen_ended = "De sessie is afgelopen."
-panel_screen_hidden = "De camera, de foto's, een toegangscode, de weergave van Home Assistant, een update, schermspiegeling of een oproep of bericht van de intercom worden hier niet getoond. Tikken kan pas weer als de pagina wisselt."
+panel_screen_hidden = "De camera, de foto's, een toegangscode, de weergave van Home Assistant, een update, schermspiegeling of een oproep of opname van de intercom worden hier niet getoond. Tikken kan pas weer als de pagina wisselt."
 panel_screen_unavailable = "Het scherm van {name} kan op dit apparaat niet worden weergegeven."
 panel_screen_home = "Terug naar het startscherm"
 # The browser panel v6.

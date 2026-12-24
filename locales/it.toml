@@ -868,7 +868,7 @@ panel_screen_off = "Per sicurezza si accende solo da {name}: Impostazioni > Acce
 panel_screen_busy = "Riprovi quando ha finito."
 panel_screen_stopped = "Qualcuno ha toccato «Interrompi» su {name}: aspetti un minuto; il dispositivo che lo controllava, finché «Schermo a distanza» non viene spento e riacceso là."
 panel_screen_ended = "La sessione è finita."
-panel_screen_hidden = "La fotocamera, le foto, un codice d'accesso, la vista di Home Assistant, un aggiornamento, la duplicazione dello schermo o una chiamata o un messaggio dell'interfono non si vedono da qui. I tocchi aspettano finché la pagina cambia."
+panel_screen_hidden = "La fotocamera, le foto, un codice d'accesso, la vista di Home Assistant, un aggiornamento, la duplicazione dello schermo o una chiamata o una registrazione dell'interfono non si vedono da qui. I tocchi aspettano finché la pagina cambia."
 panel_screen_unavailable = "Su questo dispositivo lo schermo di {name} non si può leggere."
 panel_screen_home = "Torna alla home"
 # The browser panel v6.

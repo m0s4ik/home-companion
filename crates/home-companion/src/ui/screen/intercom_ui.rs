@@ -7,7 +7,7 @@
 
 use super::{Screen, Ui, local_hm};
 use crate::core::UiEvent;
-use crate::intercom::Cmd;
+use crate::intercom::{Button, Cmd, Press};
 use crate::ui::intercom_view::{self, IntercomSource};
 
 impl<S: Screen> Ui<S> {
@@ -21,8 +21,30 @@ impl<S: Screen> Ui<S> {
 
     pub(super) fn intercom_action(&self, action: &str, room: &str) {
         log::info!(event = "intercom_ui"; "intercom: {action} touched");
-        if let Some(p) = intercom_view::press(action, room) {
-            self.send(UiEvent::Intercom(Cmd::Press(p)));
+        let Some(p) = intercom_view::press(action, room) else {
+            return;
+        };
+        // All but Listen open the microphone of this room, or will: only for someone in it.
+        if p != Press::Listen && self.refused_to_remote(action) {
+            return;
         }
+        self.send(UiEvent::Intercom(Cmd::Press(p)));
+    }
+
+    /// A button of the intercom's window.
+    pub(super) fn intercom_answered(&self, yes: bool) {
+        if yes && self.refused_to_remote("reply") {
+            return;
+        }
+        let b = if yes { Button::Yes } else { Button::No };
+        self.send(UiEvent::Intercom(Cmd::Button(b)));
+    }
+
+    fn refused_to_remote(&self, action: &str) -> bool {
+        let remote = self.remote_pressing();
+        if remote {
+            log::info!(event = "remote_screen", action = "intercom_refused"; "remote screen: the intercom's {action} is only for who is in the room");
+        }
+        remote
     }
 }
