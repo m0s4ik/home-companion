@@ -10852,8 +10852,7 @@ mod tests {
             ui.on_page(back);
         };
         // Home Assistant there, also after a page: no status card, the widget has the three slots.
-        ui.phase.set(Phase::Home);
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         *ui.widget_on.borrow_mut() = vec![WidgetKind::Radio.into()];
         ui.on_radio_event(Event::Favourites(favs[..1].to_vec()));
         ui.refresh_home();
