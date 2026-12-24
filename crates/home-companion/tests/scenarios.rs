@@ -1123,7 +1123,8 @@ fn c26_a_window_kept_for_speech_with_no_end_heard_closes_quietly() {
 
 #[test]
 fn c26_no_text_after_the_wake_word_is_still_an_error() {
-    // Only a window ends quietly: a request the user made and nobody understood says so.
+    // Without the reflexes nothing tells silence from a request nobody understood (C28 has the
+    // case with them): the user is told.
     let r = run_setup(
         Setup::new(
             sc(cat(vec![hello(), noise(), bye(1500)])),
@@ -1513,6 +1514,8 @@ fn c28_the_wake_word_then_silence_closes_silently() {
     );
     assert_closed_silently(&r, "silence");
     assert!(r.record.run_pipelines.is_empty());
+    // Only the body's own two soft notes, as after the Talk button (C21): no error.
+    assert_eq!(r.cues("not_understood"), 1, "{:?}", r.summary.cues);
 }
 
 #[test]
