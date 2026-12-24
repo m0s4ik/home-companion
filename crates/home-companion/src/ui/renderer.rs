@@ -270,6 +270,7 @@ pub fn prepare_fb_sized(
     window.set_size(size);
     let screen =
         <super::sw::CompanionWindow as Screen>::create().map_err(|e| format!("window: {e}"))?;
+    fit::set_layout_width(fit.width);
     screen.set_screen_size(fit.width, fit.height);
     Ok(Prepared {
         screen,

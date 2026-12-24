@@ -3753,7 +3753,7 @@ export component CompanionWindow inherits Window {
                     height: 208px;
                     border-radius: Grid.card-radius;
                     background: Theme.surface;
-                    border-width: 1px;
+                    border-width: max(1px, 1phx);
                     border-color: Theme.line;
                     property <color> change-color: root.trends-kind != "quotes" || r.trend == 0 ? Theme.text-2
                         : r.trend > 0 ? Theme.ok : Theme.danger;
@@ -3806,11 +3806,11 @@ export component CompanionWindow inherits Window {
                     if r.curve != "": Path {
                         x: 24px;
                         y: 100px;
-                        width: 520px;
+                        width: Grid.col-width - 288px;
                         height: 96px;
                         viewbox-x: 0;
                         viewbox-y: 0;
-                        viewbox-width: 520;
+                        viewbox-width: self.width / 1px;
                         viewbox-height: 96;
                         commands: r.curve;
                         stroke: Theme.text-2;
@@ -5012,7 +5012,7 @@ export component CompanionWindow inherits Window {
             height: 84px;
             border-radius: 20px;
             background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
             StationTile {
                 x: 16px;
@@ -5112,7 +5112,7 @@ export component CompanionWindow inherits Window {
                     border-radius: 26px;
                     background: i == root.stations-chosen ? Theme.accent-deep
                         : chip-touch.pressed ? Theme.line : Theme.surface-2;
-                    border-width: i == root.stations-chosen ? 1px : 0px;
+                    border-width: i == root.stations-chosen ? max(1px, 1phx) : 0px;
                     border-color: Theme.accent.with-alpha(0.35);
                     chip-text := Text {
                         x: 24px;
@@ -5248,7 +5248,7 @@ export component CompanionWindow inherits Window {
             height: 64px;
             border-radius: 32px;
             background: Theme.surface-2;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             notice-text := Text {
                 x: 28px;
@@ -5287,7 +5287,7 @@ export component CompanionWindow inherits Window {
                 border-radius: 20px;
                 background: t.on ? (sound-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
                     : sound-touch.pressed ? Theme.surface-2 : Theme.surface;
-                border-width: 1px;
+                border-width: max(1px, 1phx);
                 border-color: t.on ? Theme.accent : Theme.line;
                 SoundGlyph {
                     x: 18px;
@@ -5318,11 +5318,11 @@ export component CompanionWindow inherits Window {
         Rectangle {
             x: Grid.col-cx - self.width / 2;
             y: Grid.band-y + (Grid.slot-height - self.height) / 2;
-            width: 760px;
+            width: Grid.col-width - 48px;
             height: 88px;
             border-radius: 44px;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             property <bool> on: root.sounds-on-count > 0;
             // The width the timer's choices and the stop key take at the right.
@@ -5357,7 +5357,7 @@ export component CompanionWindow inherits Window {
                     border-radius: 24px;
                     background: root.sounds-timer == m ? Theme.accent-deep
                         : timer-touch.pressed ? Theme.line : Theme.surface-2;
-                    border-width: root.sounds-timer == m ? 1px : 0px;
+                    border-width: root.sounds-timer == m ? max(1px, 1phx) : 0px;
                     border-color: Theme.accent.with-alpha(0.35);
                     Text {
                         width: parent.width;
@@ -5890,7 +5890,7 @@ export component CompanionWindow inherits Window {
         height: 64px;
         border-radius: 32px;
         background: Theme.surface-2;
-        border-width: 1px;
+        border-width: max(1px, 1phx);
         border-color: Theme.line;
         undo-label := Text {
             x: 28px;
@@ -6312,7 +6312,7 @@ export component CompanionWindow inherits Window {
             // A thin edge: a badge, not a head cut out of the dark.
             Rectangle {
                 border-radius: parent.border-radius;
-                border-width: 1.5px;
+                border-width: max(1.5px, 1phx);
                 border-color: Theme.accent.with-alpha(0.45);
             }
         }
@@ -7178,7 +7178,7 @@ export component CompanionWindow inherits Window {
             height: 104px;
             border-radius: Grid.tile-radius;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             Rectangle {
                 x: 16px;

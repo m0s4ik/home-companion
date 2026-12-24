@@ -8,6 +8,20 @@
 pub const LAYOUT_W: f32 = 1280.0;
 pub const LAYOUT_H: f32 = 800.0;
 
+thread_local! {
+    /// The layout's width on this screen; the screen lives on one thread (as each test's does).
+    static WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(LAYOUT_W) };
+}
+
+/// The layout's width on this screen: 1280, or more on a panel wider than 16:10.
+pub fn layout_width() -> f32 {
+    WIDTH.get()
+}
+
+pub fn set_layout_width(w: f32) {
+    WIDTH.set(w);
+}
+
 /// The layout on one panel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fit {
@@ -23,19 +37,20 @@ pub struct Fit {
 /// it is on the panel, the reference 1280x800 being exactly 1.
 pub fn fit(w: u32, h: u32) -> Fit {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-    let scale = (w / LAYOUT_W).min(h / LAYOUT_H);
-    if scale == 1.0 {
-        return Fit {
-            scale,
-            width: w,
-            height: h,
-        };
+    let mut scale = (w / LAYOUT_W).min(h / LAYOUT_H);
+    // Slint cuts logical size x scale to whole pixels: with a scale that does not come back to the
+    // panel's size (960 / 0.6 x 0.6 = 959.99994) the last column or row is never drawn. One of the
+    // next few numbers does.
+    for _ in 0..64 {
+        if (w / scale * scale) as u32 == w as u32 && (h / scale * scale) as u32 == h as u32 {
+            break;
+        }
+        scale = f32::from_bits(scale.to_bits() + 1);
     }
-    // Slint cuts logical x scale to whole pixels: a hair more, or the last row and column are lost.
     Fit {
         scale,
-        width: (w + 0.01) / scale,
-        height: (h + 0.01) / scale,
+        width: w / scale,
+        height: h / scale,
     }
 }
 
@@ -65,5 +80,19 @@ mod tests {
         same(1920, 1200, 1.5, 1280.0, 800.0);
         // Narrower than 16:10: the width decides.
         same(1024, 768, 0.8, 1280.0, 960.0);
+    }
+
+    /// Every pixel of the panel is drawn: the size survives Slint's way to logical pixels and back.
+    #[test]
+    fn whole_panel() {
+        for w in (320..=2560).step_by(8) {
+            for h in (240..=1600).step_by(8) {
+                let f = fit(w, h);
+                assert_eq!(
+                    ((f.width * f.scale) as u32, (f.height * f.scale) as u32),
+                    (w, h)
+                );
+            }
+        }
     }
 }

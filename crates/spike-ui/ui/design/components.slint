@@ -314,7 +314,7 @@ export component Card inherits Rectangle {
     height: Grid.card-height;
     border-radius: Grid.card-radius;
     background: card-touch.pressed ? Theme.surface-2 : Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     card-touch := TouchArea {
         clicked => {
@@ -592,7 +592,7 @@ export component LevelBar inherits Rectangle {
     height: 72px;
     border-radius: 36px;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     clip: true;
     Rectangle {
@@ -672,11 +672,11 @@ export component MusicBar inherits Rectangle {
     callback next();
     // The width the keys take at the right.
     property <length> keys: root.stoppable ? 320px : 248px;
-    width: 760px;
+    width: Grid.col-width - 48px;
     height: 88px;
     border-radius: 44px;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     TouchArea {
         clicked => {
@@ -824,7 +824,7 @@ export component Tile inherits Rectangle {
     height: root.dense ? 112px : root.compact ? 148px : 196px;
     border-radius: Grid.tile-radius;
     background: touch.pressed ? Theme.surface-2 : Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     Icon {
         x: root.compact ? 24px : 28px;
@@ -883,7 +883,7 @@ export component SectionTitle inherits Text {
 export component Group inherits Rectangle {
     border-radius: Grid.card-radius;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     clip: true;
 }
@@ -1301,7 +1301,7 @@ export component DoneCard inherits Rectangle {
     height: Grid.card-height;
     border-radius: Grid.card-radius;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.accent.with-alpha(0.45);
     TouchArea { }
     Icon {
@@ -1594,7 +1594,7 @@ export component VolumeHud inherits Rectangle {
     height: 56px;
     border-radius: self.height / 2;
     background: Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     Icon {
         x: 20px;
@@ -1655,7 +1655,7 @@ export component ControlTile inherits Rectangle {
     height: root.compact ? 100px : 120px;
     border-radius: Grid.tile-radius;
     background: touch.pressed ? Theme.surface-2 : root.on ? Theme.accent-deep : Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: root.on ? Theme.accent.with-alpha(0.35) : Theme.line;
     Icon {
         x: 20px;
@@ -1780,7 +1780,7 @@ export component BoardTile inherits Rectangle {
     opacity: root.stale ? 0.45 : 1;
     background: touch.pressed && !touch.dragging && root.tile.tappable && !root.level ? Theme.surface-2
         : root.gold ? Theme.accent-deep : Theme.surface;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: root.failed ? Theme.danger : root.gold ? Theme.accent.with-alpha(0.35) : Theme.line;
     clip: true;
 
@@ -2332,7 +2332,7 @@ export component StationTile inherits Rectangle {
     height: root.size;
     border-radius: root.size * 0.16;
     background: Theme.surface-2;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     if root.initials != "": Text {
         width: parent.width;
@@ -2401,7 +2401,7 @@ export component SoundsNotice inherits Rectangle {
     height: 64px;
     border-radius: 32px;
     background: Theme.surface-2;
-    border-width: 1px;
+    border-width: max(1px, 1phx);
     border-color: Theme.line;
     notice-text := Text {
         x: 28px;
@@ -2512,7 +2512,7 @@ export component WidgetPanel inherits Rectangle {
         height: root.dots ? parent.height - 16px : parent.height;
         border-radius: Grid.card-radius;
         background: root.custom ? transparent : touch.pressed && root.tappable ? Theme.surface-2 : Theme.surface;
-        border-width: root.custom ? 0 : 1px;
+        border-width: root.custom ? 0px : max(1px, 1phx);
         border-color: Theme.line;
         if !root.custom: Rectangle {
             opacity: root.alpha;
@@ -3094,7 +3094,7 @@ export component WidgetPanel inherits Rectangle {
                         height: 52px;
                         border-radius: 26px;
                         background: c.trend > 0 ? Theme.accent-deep : chip-key.down ? Theme.line : Theme.surface-2;
-                        border-width: c.trend > 0 ? 1px : 0px;
+                        border-width: c.trend > 0 ? max(1px, 1phx) : 0px;
                         border-color: Theme.accent.with-alpha(0.35);
                         Text {
                             x: 16px;
@@ -3380,7 +3380,7 @@ export component WidgetPanel inherits Rectangle {
                     border-radius: 24px;
                     background: p.trend > 0 ? (sound-pad.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
                         : sound-pad.down ? Theme.line : Theme.surface-2;
-                    border-width: 1px;
+                    border-width: max(1px, 1phx);
                     border-color: p.trend > 0 ? Theme.accent : Theme.line;
                     SoundGlyph {
                         x: (parent.width - 36px) / 2;
@@ -3499,7 +3499,7 @@ export component WidgetPanel inherits Rectangle {
                 height: 56px;
                 border-radius: 9px;
                 background: Theme.surface-2;
-                border-width: 1px;
+                border-width: max(1px, 1phx);
                 border-color: Theme.line;
                 Icon {
                     x: 14px;
@@ -3576,6 +3576,7 @@ export component WidgetPanel inherits Rectangle {
             opacity: root.alpha;
             tiles: root.tiles;
             columns: 4;
+            cell-width: floor((root.width - 36px) / 4 / 1px) * 1px;
             rows: root.line ? 1 : 2;
             cell-height: root.line ? 88px : 130px;
             line: root.line;

@@ -407,12 +407,12 @@ impl<S: Screen> Ui<S> {
         let curves = self.ha_curves.borrow();
         let now = Instant::now();
         let v = views(&t, c, &curves, &w, now);
-        let tiles = draw::draws(&v, draw::PAGE, &t.icons, false);
+        let tiles = draw::draws(&v, draw::page(), &t.icons, false);
         // The neighbours, drawn beside it while a finger drags it across.
         let side = |n: Option<usize>| match n.and_then(|n| pages.get(n)) {
             Some(&j) => draw::draws(
                 &views(&t, &t.board.pages[j], &curves, &w, now),
-                draw::PAGE,
+                draw::page(),
                 &t.icons,
                 false,
             ),
@@ -440,7 +440,7 @@ impl<S: Screen> Ui<S> {
         let w = BoardWords::from_locale(&l);
         let curves = self.ha_curves.borrow();
         let v = views(&t, &t.board.widgets[i], &curves, &w, Instant::now());
-        let cells = if line { draw::LINE } else { draw::WIDGET };
+        let cells = if line { draw::LINE } else { draw::widget() };
         self.screen
             .set_widget_tiles(&draw::draws(&v, cells, &t.icons, line));
     }

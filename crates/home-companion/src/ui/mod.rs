@@ -537,9 +537,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_music_spectrum(&self, bands: &[f32], peaks: &[f32]);
     /// Trying layouts of the music page (0..3).
     fn set_music_layout(&self, layout: i32);
-    /// The compact home (the clock higher, four cards) or the normal one.
     /// The layout's size in logical pixels (ui/fit.rs).
     fn set_screen_size(&self, w: f32, h: f32);
+    /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
     /// Settings → how readily the character answers to his wake word (-1 less, 0, 1 more).
@@ -998,7 +998,9 @@ macro_rules! impl_screen {
                         value: c.value.as_str().into(),
                         change: c.change.as_str().into(),
                         trend: c.trend as i32,
-                        curve: widgets::curve_path_in(&c.curve, 520.0, 96.0).into(),
+                        // The width companion.slint gives it (520 at 1280).
+                        curve: widgets::curve_path_in(&c.curve, fit::layout_width() - 760.0, 96.0)
+                            .into(),
                         low: c.low.as_str().into(),
                         high: c.high.as_str().into(),
                     })

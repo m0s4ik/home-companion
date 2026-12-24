@@ -246,7 +246,7 @@ export component CasaScreen inherits Rectangle {
             height: 48px;
             border-radius: 24px;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             note-text := Text {
                 text: CasaBridge.note;
@@ -372,7 +372,7 @@ export component CasaScreen inherits Rectangle {
                 : (parent.height - self.height) / 2;
             border-radius: 3px;
             background: Theme.text.with-alpha(0.72);
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.bg.with-alpha(0.5);
             opacity: 0;
             visible: self.opacity > 0;
@@ -403,7 +403,7 @@ export component CasaScreen inherits Rectangle {
                 : (parent.height - self.height) / 2;
             border-radius: self.height / 2;
             background: CasaBridge.pull-armed ? Theme.accent : Theme.text.with-alpha(0.72);
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.bg.with-alpha(0.5);
             release-measure := Text {
                 visible: false;
@@ -459,7 +459,7 @@ export component CasaScreen inherits Rectangle {
                 border-radius: 28px;
                 background: Theme.surface;
                 border-color: Theme.line;
-                border-width: 1px;
+                border-width: max(1px, 1phx);
                 clip: true;
                 TouchArea { }
                 if CasaBridge.menu-label != "": Text {

@@ -1087,7 +1087,7 @@ impl<S: Screen> Casa<S> {
     /// How far the page goes to be out of the screen: across, for the side edges.
     fn slide_length(&self) -> f32 {
         match self.inner.borrow().place.edge {
-            controls::Edge::Left | controls::Edge::Right => controls::VIEW_W,
+            controls::Edge::Left | controls::Edge::Right => controls::view_w(),
             controls::Edge::Top | controls::Edge::Bottom => controls::VIEW_H,
         }
     }
