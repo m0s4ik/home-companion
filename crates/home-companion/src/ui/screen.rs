@@ -9258,10 +9258,11 @@ impl<S: Screen> Ui<S> {
     }
 
     /// A touch at (x, y) is for a card of the house over Home Assistant's view (the Yes/No
-    /// question takes every touch; the done strip its own).
+    /// question and the done pop-up take every touch, a tap around the pop-up closing it; the
+    /// done strip its own).
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
-        if h.ask.is_some() {
+        if h.ask.is_some() || h.popup() {
             return true;
         }
         // The card: 672 x 88 centred at the top, at the bottom during a conversation (its bar
@@ -9271,7 +9272,8 @@ impl<S: Screen> Ui<S> {
         } else {
             24.0
         };
-        h.done.is_some() && (304.0..976.0).contains(&x) && (y0..y0 + 88.0).contains(&y)
+        let x0 = (super::fit::layout_width() - 672.0) / 2.0;
+        h.done.is_some() && (x0..x0 + 672.0).contains(&x) && (y0..y0 + 88.0).contains(&y)
     }
 
     /// "Spegni lo schermo": the backlight off until a touch, a key or the wake word (the
@@ -10520,6 +10522,52 @@ mod tests {
         drag((1270.0, 400.0), (1000.0, 400.0));
         assert_eq!(w.get_page(), "home", "the mirror's edge swipe");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The done card's pop-up and its strip over Home Assistant's view take their touches: the
+    /// pop-up all of them (its Undo, its ✕, a tap around it), whichever window it comes from;
+    /// the strip where it is drawn, on a wider layout too.
+    #[test]
+    fn the_done_cards_touches_over_home_assistants_view() {
+        let (ui, dir) = headless_ui("house-overlay");
+        assert!(!ui.house_overlay(640.0, 400.0));
+        let now = Instant::now();
+        ui.house
+            .borrow_mut()
+            .changed(1, "Kitchen light: off".into(), true, now);
+        assert!(ui.house.borrow().popup());
+        for (x, y) in [(640.0, 480.0), (640.0, 60.0), (20.0, 780.0)] {
+            assert!(ui.house_overlay(x, y), "the pop-up at {x}, {y}");
+        }
+        // Its window closed: the strip at the top, its own touches only.
+        assert!(ui.house.borrow_mut().close_popup());
+        assert!(ui.house_overlay(310.0, 60.0) && ui.house_overlay(970.0, 60.0));
+        for (x, y) in [(640.0, 480.0), (300.0, 60.0), (980.0, 60.0), (640.0, 120.0)] {
+            assert!(!ui.house_overlay(x, y), "beside the strip at {x}, {y}");
+        }
+        // The same question's window once it is done (a shutter after its yes).
+        ui.house
+            .borrow_mut()
+            .confirm(2, "Close?".into(), Vec::new(), 100, 0.0);
+        ui.house.borrow_mut().pending(2, 0);
+        ui.house
+            .borrow_mut()
+            .changed(2, "Blind: closed".into(), true, now);
+        ui.house
+            .borrow_mut()
+            .confirm_done(2, Some(true), "voice", Vec::new(), now);
+        assert!(ui.house.borrow().ask.is_none() && ui.house.borrow().popup_from_ask());
+        assert!(
+            ui.house_overlay(640.0, 480.0),
+            "the question's window, done"
+        );
+        // A panel wider than 16:10 (1600 logical pixels): the strip is centred there.
+        ui.house.borrow_mut().close_popup();
+        super::super::fit::set_layout_width(1600.0);
+        let hits = [320.0, 470.0, 1130.0, 1140.0].map(|x| ui.house_overlay(x, 60.0));
+        super::super::fit::set_layout_width(super::super::fit::LAYOUT_W);
+        assert_eq!(hits, [false, true, true, false]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The deck chair's scene has the desk column make room for it, on any page; a conversation
