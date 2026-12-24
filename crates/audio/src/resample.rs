@@ -179,7 +179,7 @@ impl StreamResampler {
 
     /// Moves everything available into `dst`.
     pub fn drain_into(&mut self, dst: &mut VecDeque<f32>) {
-        dst.extend(self.out.drain(..));
+        dst.append(&mut self.out);
     }
 }
 
