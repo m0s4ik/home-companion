@@ -31,9 +31,13 @@ STRIP=aarch64-linux-gnu-strip
 
 case "$VERSION" in *[!0-9A-Za-z.~+-]*) echo "version: letters, digits and . ~ + - only" >&2; exit 2 ;; esac
 cd "$ROOT"
-# Asked now and not after the long builds: the board's icons need one of the two.
+# The board's icons need one of the two: checked now, not after the long builds.
+check_mdi() {
+    head -n 1 "$1" | grep -q 'Material Design Icons v7.4.47' || { echo "$1: not @mdi/js 7.4.47" >&2; exit 1; }
+}
 if [ -n "${MDI_JS:-}" ]; then
-    [ -r "$MDI_JS" ] || { echo "MDI_JS=$MDI_JS: no such file" >&2; exit 1; }
+    { [ -f "$MDI_JS" ] && [ -r "$MDI_JS" ]; } || { echo "MDI_JS=$MDI_JS: not a readable file" >&2; exit 1; }
+    check_mdi "$MDI_JS"
 elif ! command -v npm >/dev/null 2>&1; then
     echo "npm is needed for the board's icons and was not found: install it (Debian: apt install npm)," >&2
     echo "or set MDI_JS=<mdi.js of @mdi/js 7.4.47>" >&2
@@ -97,8 +101,8 @@ if [ -z "${MDI_JS:-}" ]; then
     rm -rf "$OUT/mdi" && mkdir -p "$OUT/mdi"
     (cd "$OUT/mdi" && npm pack -q @mdi/js@7.4.47 >/dev/null && tar -xzf mdi-js-7.4.47.tgz)
     MDI_JS=$OUT/mdi/package/mdi.js
+    check_mdi "$MDI_JS"
 fi
-head -n 1 "$MDI_JS" | grep -q 'Material Design Icons v7.4.47' || { echo "$MDI_JS: not @mdi/js 7.4.47" >&2; exit 1; }
 python3 -I tools/make-board-icons.py "$MDI_JS" --json "$STAGE/opt/icons/mdi.json" >/dev/null
 cp packaging/home-companion.service packaging/home-companion-brain.service packaging/home-companion-web.service \
     packaging/home-companion.nft packaging/99-home-companion-backlight.rules \
