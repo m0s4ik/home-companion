@@ -53,6 +53,9 @@ fn hangs_up() -> UiEvent {
 fn yes() -> UiEvent {
     UiEvent::Intercom(Cmd::Button(Button::Yes))
 }
+fn no() -> UiEvent {
+    UiEvent::Intercom(Cmd::Button(Button::No))
+}
 fn ask(action: Action) -> UiEvent {
     UiEvent::Intercom(Cmd::Ask {
         id: 7,
@@ -486,4 +489,89 @@ fn the_voice_of_a_call_is_heard_with_do_not_disturb_before_its_signal() {
     ));
     clean(&r);
     assert!(shown(&r).contains(&Some(Shown::Mine { listening: true })));
+}
+
+/// (heard, voice kept) of the last message, as the widget was told in the end.
+fn last_message(r: &Run) -> Option<(bool, bool)> {
+    let last = homes(r).last()?.last.clone()?;
+    Some((last.heard, last.voice))
+}
+
+/// A message that comes while the microphone records for the intercom is not played: its sender
+/// is told, and its voice waits on the widget.
+#[test]
+fn a_message_during_a_recording_is_told_back_and_kept() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 1000 },
+                announce(),
+                Step::Sleep { ms: 9000 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ask_record),
+                press(When::View(Phase::Listening), 200, message),
+                press(When::Port("intercom.send", 1), 500, listen_again),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 2.4)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["missed:busy"]);
+    // The recording went out as if nothing came.
+    assert_eq!(r.port("intercom.send").len(), 1, "{:?}", shown(&r));
+    let states: Vec<(bool, bool)> = homes(&r)
+        .iter()
+        .filter_map(|h| h.last.as_ref())
+        .map(|m| (m.heard, m.voice))
+        .collect();
+    assert_eq!(states, [(false, false), (false, true), (true, true)]);
+}
+
+/// The microphone opens between the signal and the voice: not heard after all.
+#[test]
+fn a_recording_begun_before_the_voice_of_a_message() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 1000 },
+                announce(),
+                Step::Sleep { ms: 300 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, message),
+                press(When::Ms(100), 0, ask_record),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 9.0)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["missed:busy"]);
+    assert_eq!(last_message(&r), Some((false, true)));
+}
+
+/// The voice was swallowed, the microphone is closed again, and only then its signal comes.
+#[test]
+fn a_message_told_after_its_voice_was_swallowed() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 300 },
+                announce(),
+                Step::Sleep { ms: 1000 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ask_record),
+                press(When::View(Phase::Listening), 900, no),
+                press(When::Ms(50), 0, message),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 9.0)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["missed:busy"]);
+    assert_eq!(last_message(&r), Some((false, true)));
 }

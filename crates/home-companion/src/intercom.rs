@@ -249,7 +249,8 @@ pub enum Act {
 pub struct Situation {
     /// Do not disturb.
     pub dnd: bool,
-    /// A conversation is on: an announcement now would not be heard.
+    /// A conversation is on, or the intercom's microphone: an announcement now would not be
+    /// heard.
     pub talking: bool,
 }
 
@@ -402,6 +403,21 @@ impl Intercom {
                 ..
             }
         ) && !self.message_comes()
+    }
+
+    /// The message that came last, said to be heard, was not played after all.
+    pub fn not_heard(&mut self, from: &Peer) -> Vec<Act> {
+        if let Some(c) = &mut self.card
+            && c.view.shown == (Shown::Message { heard: true })
+        {
+            c.view.shown = Shown::Message { heard: false };
+        }
+        vec![Act::Signal {
+            kind: "missed",
+            call: String::new(),
+            to: from.entities.clone(),
+            why: "busy",
+        }]
     }
 
     /// That satellite's call rings here (a new one from it takes its place).
@@ -1550,6 +1566,11 @@ mod tests {
             kinds(&i.signal(&sig("message", ""), ME, dnd, t)),
             ["missed:dnd"]
         );
+        assert_eq!(shown(&i), Some(Shown::Message { heard: false }));
+        // Said to be heard, but the microphone opened before its voice came.
+        i.signal(&sig("message", ""), ME, FREE, t);
+        assert_eq!(shown(&i), Some(Shown::Message { heard: true }));
+        assert_eq!(kinds(&i.not_heard(&there())), ["missed:busy"]);
         assert_eq!(shown(&i), Some(Shown::Message { heard: false }));
         i.button(Button::Close, t);
         assert_eq!(shown(&i), None);

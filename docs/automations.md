@@ -203,9 +203,9 @@ event_data:
 ```
 
 `message` comes just before a recorded message is played, `missed` tells its sender that it was not (do not disturb, a
-conversation). A call goes `ring`, `ringing` (the other device shows it), then `accept`, `decline` or `busy`; in it
-`talk` comes before each recording, `pass` is a turn in which nobody spoke, `hangup` ends it. The recordings themselves
-are never in the event.
+conversation, the microphone open for the intercom). A call goes `ring`, `ringing` (the other device shows it), then
+`accept`, `decline` or `busy`; in it `talk` comes before each recording, `pass` is a turn in which nobody spoke,
+`hangup` ends it. The recordings themselves are never in the event.
 
 To say something in a room from an automation use Home Assistant's own `assist_satellite.announce`: Alfred is a
 satellite like the others.

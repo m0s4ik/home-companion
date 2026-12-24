@@ -3299,15 +3299,27 @@ impl Core {
     }
 
     /// Audio from Home Assistant with no run open while a conversation of ours is on (an
-    /// announcement over it): swallowed, acknowledged with `played` at its end.
+    /// announcement over it): swallowed, acknowledged with `played` at its end. A message of
+    /// the intercom is kept for its widget.
     fn on_stray_audio(&mut self, m: Message) {
         match m {
-            Message::AudioStart { .. } => {
+            Message::AudioStart { format, .. } => {
                 log::info!(event = "announcement", muted = true; "announcement during a conversation: swallowed");
                 self.stray_audio = true;
+                self.voice_swallowed(StreamFormat {
+                    rate: format.rate,
+                    width: format.width,
+                    channels: format.channels,
+                });
+            }
+            Message::AudioChunk { audio, .. } if self.stray_audio => {
+                if let Some(v) = &mut self.voice {
+                    v.push(&audio);
+                }
             }
             Message::AudioStop { .. } if self.stray_audio => {
                 self.stray_audio = false;
+                self.voice_done();
                 self.send(&Message::Played);
                 let acts = self.intercom.announcement_over(Instant::now());
                 self.intercom_do(acts);

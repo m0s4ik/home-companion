@@ -59,10 +59,14 @@ pub(super) struct Voice {
     /// It is a message's.
     message: bool,
     done: bool,
+    /// Not played: the microphone was open.
+    swallowed: bool,
 }
 
 /// How much later than its voice a message's signal may come.
 const LATE: Duration = Duration::from_secs(2);
+/// How much earlier than its voice it may come (seconds).
+const EARLY: i64 = 15;
 
 impl Voice {
     pub(super) fn push(&mut self, pcm: &[u8]) {
@@ -87,9 +91,13 @@ impl Core {
                 let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
                 let is = Situation {
                     dnd: self.dnd(now_unix()),
+                    // The intercom's own microphone too: what comes now is not played.
                     talking: self.conv.as_ref().is_some_and(|c| {
                         c.trigger != Trigger::Announcement && !c.policy.swallows()
-                    }) || self.checking.is_some(),
+                    }) || self.checking.is_some()
+                        || self.rec.is_some()
+                        || self.intercom.wants_mic()
+                        || (s.kind == "message" && self.voice_just_swallowed(now)),
                 };
                 if me.is_empty() || !s.to.contains(&me) {
                     return;
@@ -198,7 +206,45 @@ impl Core {
             at: Instant::now(),
             message: self.intercom.message_comes(),
             done: false,
+            swallowed: false,
         });
+    }
+
+    /// An announcement starts and is not played (the microphone is open): kept as well, if it
+    /// is a message. One that was to be heard, its signal come before the microphone opened, was
+    /// not: its sender is told.
+    pub(super) fn voice_swallowed(&mut self, format: audio::StreamFormat) {
+        self.voice = None;
+        if self.intercom.turn_comes() {
+            return;
+        }
+        let now = Instant::now();
+        self.intercom.voice_starts(now);
+        let due = self
+            .kept
+            .as_mut()
+            .filter(|k| k.voice.is_none() && now_unix() as i64 - k.at < EARLY);
+        self.voice = Some(Voice {
+            format,
+            pcm: Vec::new(),
+            at: now,
+            message: due.is_some(),
+            done: false,
+            swallowed: true,
+        });
+        if let Some(k) = due.filter(|k| k.heard) {
+            k.heard = false;
+            let from = k.from.clone();
+            let acts = self.intercom.not_heard(&from);
+            self.intercom_do(acts);
+        }
+    }
+
+    /// The voice that a message's signal coming now belongs to was not played.
+    fn voice_just_swallowed(&self, now: Instant) -> bool {
+        self.voice.as_ref().is_some_and(|v| {
+            v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
+        })
     }
 
     /// The announcement is all here.

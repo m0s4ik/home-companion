@@ -132,14 +132,14 @@ With more than one voice satellite in the house, Alfred speaks to the other room
   their turn. **Over** passes the turn at once, **Hang up** or "hang up" closes the call; two silent turns in a row
   close it too.
 
-You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, or during a
-conversation, a message is not played: its card stays on the screen, and the sender is told. You can still call a room
-with do not disturb on, and in a call you hear the other room. The microphone of the other room never opens until
-someone there answers.
+You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, during a
+conversation, or while the microphone is open for the intercom, a message is not played: its card stays on the screen,
+and the sender is told. You can still call a room with do not disturb on, and in a call you hear the other room. The
+microphone of the other room never opens until someone there answers.
 
 The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
 (the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.
-A message that came with do not disturb on waits there, still to be heard. The last message is kept in memory only,
+A message that was not played when it came waits there, still to be heard. The last message is kept in memory only,
 for twelve hours at most. The rooms appear by themselves; with no other device in the house the widget says so. It is
 turned off, like the others, in More → Widgets.
 
