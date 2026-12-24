@@ -178,6 +178,9 @@ its ring and the gold fill) and No stays a target that wins.
   with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
   browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
   chevron left of it) opens the Stations page; back goes to More. The
+  default order (`Kind::ALL`) goes by how little a page needs to have something to say: Coming up, Weather, Radio,
+  Sounds, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
+  for pages without a saved place, a saved order never changes. The
   order (a page new to settings.toml and on by default, as the radio after 0.4.0, comes right after the last page
   on, not at the end), the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
   here); saved as `[widgets]` in settings.toml (`order`, `on`, `seen`, `quotes`, `cities`, `currency`, `sensors`,

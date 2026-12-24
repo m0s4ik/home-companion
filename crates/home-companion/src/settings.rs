@@ -1326,7 +1326,7 @@ bitrate = "fast"
         s.save_widget_order(&[Kind::Shopping.into(), Kind::Next.into()]);
         assert_eq!(
             &s.widget_order()[..3],
-            [Kind::Shopping, Kind::Next, Kind::Quotes]
+            [Kind::Shopping, Kind::Next, Kind::Radio]
         );
         s.save_widgets(&[Kind::Next.into(), Kind::Shopping.into()], 0);
         assert_eq!(
@@ -1359,14 +1359,14 @@ bitrate = "fast"
             [
                 Kind::Shopping,
                 Kind::Next,
-                Kind::Quotes,
-                Kind::Cities,
-                Kind::Notes,
-                Kind::Sensors,
-                Kind::Check,
-                Kind::Playing,
                 Kind::Radio,
                 Kind::Sounds,
+                Kind::Notes,
+                Kind::Check,
+                Kind::Playing,
+                Kind::Sensors,
+                Kind::Quotes,
+                Kind::Cities,
                 Kind::Custom
             ]
         );
@@ -1439,10 +1439,63 @@ bitrate = "fast"
         std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
         assert_eq!(s.widget_order(), Page::all());
         assert!(s.widgets().0.is_empty());
-        // Without the section: Radio next to what plays.
-        let all = Page::all();
-        let at = |k: Kind| all.iter().position(|p| *p == k).unwrap();
-        assert_eq!(at(Kind::Radio), at(Kind::Playing) + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The default order ([`Kind::ALL`]) is for who has none saved: a file written by a version
+    /// with another default (0.5.0: every page listed; 0.4.0: without the radio and the sounds)
+    /// keeps the order it had there, also once saved again.
+    #[test]
+    fn a_saved_order_outlives_a_new_default() {
+        use crate::ui::widgets::Page;
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-oldorder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = "next quotes weather cities shopping notes sensors check playing radio sounds home custom";
+        let old_04 = "next quotes weather cities shopping notes sensors check playing home custom";
+        let mine = "custom sounds quotes next home radio quotes-2 check weather notes playing shopping cities sensors";
+        let list = |keys: &str| -> Vec<String> { keys.split(' ').map(String::from).collect() };
+        let keys = |p: &[Page]| -> Vec<String> { p.iter().map(|p| p.key()).collect() };
+        // Pages in the file, those on, the order that version showed.
+        for (order, on, shown) in [
+            // 0.5.0: its default saved by a switch or the interval, all on; some off; the user's.
+            (old, old.replace(" home", ""), old),
+            (old, "weather radio".into(), old),
+            (mine, "quotes next radio quotes-2".into(), mine),
+            // 0.4.0: the radio and the sounds after the last page on, as 0.5.0 places them.
+            (
+                old_04,
+                "next quotes weather".into(),
+                "next quotes weather radio sounds cities shopping notes sensors check playing home custom",
+            ),
+        ] {
+            let array = |keys: &str| format!("{:?}", list(keys));
+            std::fs::write(
+                &s.path,
+                format!(
+                    "[widgets]\nevery = 20\non = {}\norder = {}\nseen = {}\n",
+                    array(&on),
+                    array(order),
+                    array(if order == old_04 { old_04 } else { old }),
+                ),
+            )
+            .unwrap();
+            assert_ne!(list(shown), keys(&Page::all()));
+            assert_eq!(keys(&s.widget_order()), list(shown), "{order}");
+            let (pages, every) = s.widgets();
+            let turn: Vec<String> = list(shown)
+                .into_iter()
+                .filter(|k| {
+                    list(&on).contains(k) || (order == old_04 && (k == "radio" || k == "sounds"))
+                })
+                .collect();
+            assert_eq!(keys(&pages), turn, "{order}");
+            s.save_widgets(&pages, every);
+            assert_eq!(keys(&s.widget_order()), list(shown), "saved again: {order}");
+            assert_eq!(keys(&s.widgets().0), turn, "saved again: {order}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

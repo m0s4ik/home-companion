@@ -1094,7 +1094,7 @@ impl Demo {
             }
             "update" => page("update"),
             "poses" => page("poses"),
-            // The radio's row second, as a user may have put it, with its favourites.
+            // The default order, the radio with its favourites.
             "widgets" => Demo {
                 radio: 2,
                 ..page("widgets")
@@ -4440,11 +4440,6 @@ impl<S: Screen> Ui<S> {
             r.status = Some(st);
         }
         drop(r);
-        if d.page == "widgets" {
-            let mut o = self.widget_order.borrow_mut();
-            o.retain(|p| p.kind != WidgetKind::Radio);
-            o.insert(1, WidgetKind::Radio.into());
-        }
         self.screen.set_music(self.desk.borrow().music.as_ref());
         self.refresh_radio();
     }
@@ -11569,7 +11564,7 @@ mod tests {
         let key = |i: usize| w.get_widget_pages().row_data(i).unwrap().key.to_string();
         assert_eq!(w.get_widget_pages().row_count(), WidgetKind::ALL.len());
         assert_eq!(
-            (key(0), key(2), key(9), key(10), key(11)),
+            (key(0), key(1), key(2), key(3), key(11)),
             (
                 "next".into(),
                 "weather".into(),
@@ -11578,11 +11573,12 @@ mod tests {
                 "home".into()
             )
         );
-        assert!(on(0) && on(2) && on(9) && on(10) && !on(11));
+        assert!((0..4).all(on) && !on(11));
         assert_eq!(w.get_widget_summary(), "12 on");
         // The pages chosen from the browser say so under their switch.
+        assert_eq!(key(9), "quotes");
         assert_eq!(
-            w.get_widget_pages().row_data(1).unwrap().hint,
+            w.get_widget_pages().row_data(9).unwrap().hint,
             "Chosen from the browser"
         );
         // The first switch: Next off, a card again.
@@ -11590,16 +11586,16 @@ mod tests {
         assert!(!on(0));
         assert!(!ui.widget_on.borrow().contains(&WidgetKind::Next.into()));
         assert_eq!(w.get_widget_summary(), "11 on");
-        // The markets (a taller row) and the weather.
+        // The weather and the radio (a taller row).
         tap(1172.0, 334.0);
-        tap(1172.0, 438.0);
+        tap(1172.0, 424.0);
         assert!(!on(1) && !on(2));
         assert_eq!(
             ui.widget_on.borrow()[..2],
-            [WidgetKind::Cities, WidgetKind::Shopping]
+            [WidgetKind::Sounds, WidgetKind::Shopping]
         );
-        tap(1172.0, 438.0);
-        assert!(on(2));
+        tap(1172.0, 334.0);
+        assert!(on(1));
         assert_eq!(ui.widget_on.borrow()[0], WidgetKind::Weather);
         // "Change every": + to 30 s, 1 min, by hand (and no further), − back.
         assert_eq!(w.get_widget_every(), 20);
