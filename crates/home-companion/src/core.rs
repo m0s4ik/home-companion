@@ -780,6 +780,9 @@ pub struct Core {
     /// A person's voice from another room is playing: any word may be in it, so the stop word
     /// does not listen.
     voice_here: bool,
+    /// An announcement during a call with do not disturb on, not known to be the other room's
+    /// voice yet: it is kept, not played, until its signal comes or until then.
+    held: Option<Instant>,
 }
 
 /// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
@@ -992,6 +995,7 @@ impl Core {
             rec: None,
             said: Vec::new(),
             voice_here: false,
+            held: None,
         }
     }
 
@@ -1042,6 +1046,9 @@ impl Core {
             if let Some(d) = self.near_wake.deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.held_deadline() {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -1064,6 +1071,9 @@ impl Core {
             }
             if self.near_wake.expire(now) {
                 self.duck_music(self.phase);
+            }
+            if self.held_deadline().is_some_and(|d| now >= d) {
+                self.intercom_sync();
             }
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
@@ -1263,11 +1273,20 @@ impl Core {
     fn close(&mut self, outcome: &str) {
         if let Some(mut c) = self.conv.take() {
             self.said = Vec::new();
+            let held = self.held.take().is_some();
+            if held && c.audio_stop_at.is_some() {
+                self.send(&Message::Played);
+                c.played_at = Some(Instant::now());
+            }
             if c.trigger == Trigger::Announcement {
                 self.voice_here = false;
                 self.ui(UiCommand::Announcing(false));
-                let acts = self.intercom.announcement_over(Instant::now());
-                self.intercom_do(acts);
+                // One held to its end was not the other room's: the signal of the voice that is
+                // still to come must not be taken for its own.
+                if !held {
+                    let acts = self.intercom.announcement_over(Instant::now());
+                    self.intercom_do(acts);
+                }
             }
             let outcome = match (c.policy, outcome) {
                 (AnswerPolicy::Swallow(Swallow::HouseQuiet), "stopped") => "house_quiet",
@@ -3332,6 +3351,15 @@ impl Core {
     }
 
     fn on_audio_start(&mut self, format: AudioFormat) {
+        if self.held.is_some()
+            && self
+                .conv
+                .as_ref()
+                .is_some_and(|c| c.audio_stop_at.is_some())
+        {
+            // Another announcement: the one held was not what it waited for.
+            self.close("stopped");
+        }
         let sf = StreamFormat {
             rate: format.rate,
             width: format.width,
@@ -3372,8 +3400,11 @@ impl Core {
                 c.answer_format = Some(format);
                 self.voice_comes(sf);
                 // The other room of a call is heard all the same: someone here is in it.
-                if self.dnd(now_unix()) && !self.intercom.their_voice() {
+                if self.dnd(now_unix()) && !self.intercom.turn_comes() {
                     self.intercom.voice_starts(Instant::now());
+                    if self.intercom.may_be_theirs() {
+                        self.hold_voice();
+                    }
                     // Swallowed like a stopped answer: `played` at its audio-stop.
                     c.policy = AnswerPolicy::Swallow(Swallow::Stopped);
                     log::info!(event = "announcement", id = id, muted = true; "announcement {id}: muted (do not disturb)");
@@ -3384,15 +3415,20 @@ impl Core {
                 self.tape.start(sf);
                 log::info!(event = "announcement", id = id; "announcement {id}");
                 self.conv = Some(c);
-                self.voice_here = self.intercom.voice_starts(Instant::now());
-                self.ui(UiCommand::Announcing(true));
-                self.ui(UiCommand::Heard(String::new()));
-                self.ui(UiCommand::Answer(String::new()));
-                if self.phase != Phase::Ringing {
-                    self.wave.clear();
-                    self.set_phase(Phase::Speaking);
-                }
+                self.announcement_plays();
             }
+        }
+    }
+
+    /// The announcement in `conv` is heard from now on.
+    fn announcement_plays(&mut self) {
+        self.voice_here = self.intercom.voice_starts(Instant::now());
+        self.ui(UiCommand::Announcing(true));
+        self.ui(UiCommand::Heard(String::new()));
+        self.ui(UiCommand::Answer(String::new()));
+        if self.phase != Phase::Ringing {
+            self.wave.clear();
+            self.set_phase(Phase::Speaking);
         }
     }
 
@@ -3436,6 +3472,10 @@ impl Core {
         };
         let now = Instant::now();
         c.audio_stop_at = Some(now);
+        if self.held.is_some() {
+            // All here, and still not known whose it is: `played` once it is.
+            return;
+        }
         if c.policy.swallows() || c.stream.is_none() {
             self.tape.cancel();
         } else {

@@ -63,7 +63,7 @@ pub(super) struct Voice {
     swallowed: bool,
 }
 
-/// How much later than its voice a message's signal may come.
+/// How much later than its voice a signal may come.
 const LATE: Duration = Duration::from_secs(2);
 /// How much earlier than its voice it may come (seconds).
 const EARLY: i64 = 15;
@@ -247,6 +247,56 @@ impl Core {
         })
     }
 
+    /// The announcement that starts, muted by do not disturb, may be the other room's voice.
+    pub(super) fn hold_voice(&mut self) {
+        self.intercom.held();
+        self.held = Some(Instant::now() + LATE);
+    }
+
+    /// The announcement held is all here: nothing but its signal, or this moment, ends the wait.
+    pub(super) fn held_deadline(&self) -> Option<Instant> {
+        self.conv.as_ref()?.audio_stop_at?;
+        self.held
+    }
+
+    /// The announcement held is played from its start once the signal says that it is the other
+    /// room's; else it stays silent, as any with do not disturb on.
+    fn held_sync(&mut self) {
+        let Some(until) = self.held else { return };
+        let now = Instant::now();
+        let held = |c: &&Conversation| c.trigger == Trigger::Announcement && c.policy.swallows();
+        let Some(c) = self.conv.as_ref().filter(held) else {
+            self.held = None;
+            return;
+        };
+        let ended = c.audio_stop_at.is_some();
+        if self.intercom.turn_comes() {
+            self.held = None;
+            let (Some(v), Some(c)) = (self.voice.take(), &mut self.conv) else {
+                return;
+            };
+            let s = self.d.player.open_stream(v.format);
+            self.tape.start(v.format);
+            self.tape.push(&v.pcm);
+            if let Err(e) = s.push(&v.pcm) {
+                log::warn!("announcement: {e}");
+            }
+            c.policy = AnswerPolicy::Play;
+            c.stream = Some(s);
+            log::info!(event = "announcement", id = c.id, held_s = v.at.elapsed().as_secs_f64(); "announcement {}: the other room's voice, played", c.id);
+            self.announcement_plays();
+            if ended {
+                self.on_audio_stop();
+            }
+        } else if ended
+            && (now >= until
+                || !self.intercom.may_be_theirs()
+                || self.voice.as_ref().is_some_and(|v| v.message))
+        {
+            self.close("stopped");
+        }
+    }
+
     /// The announcement is all here.
     pub(super) fn voice_done(&mut self) {
         if let Some(v) = &mut self.voice {
@@ -363,6 +413,7 @@ impl Core {
 
     /// The screen and the microphone follow the intercom.
     pub(super) fn intercom_sync(&mut self) {
+        self.held_sync();
         if self.rec.is_some() && !self.intercom.wants_mic() {
             self.intercom_mic_close();
         }

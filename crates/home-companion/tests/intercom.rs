@@ -470,7 +470,7 @@ fn the_voice_of_a_call_is_heard_with_do_not_disturb() {
     assert_eq!(r.received("played"), 1);
 }
 
-/// The same when Home Assistant plays the voice before its signal comes.
+/// The same when Home Assistant plays the voice before its signal comes: it waits for it.
 #[test]
 fn the_voice_of_a_call_is_heard_with_do_not_disturb_before_its_signal() {
     let r = run_setup(Setup::new(
@@ -484,10 +484,44 @@ fn the_voice_of_a_call_is_heard_with_do_not_disturb_before_its_signal() {
             press(When::View(Phase::Home), 100, ring),
             press(When::Ms(300), 0, yes),
             press(When::Ms(50), 0, quiet),
-            press(When::View(Phase::Speaking), 50, talks),
+            press(When::Ms(1500), 0, talks),
         ],
     ));
     clean(&r);
+    assert!(r.views.contains(&Phase::Speaking), "{:?}", r.views);
+    assert_eq!(r.received("played"), 1);
+    assert!(shown(&r).contains(&Some(Shown::Mine { listening: true })));
+}
+
+/// With do not disturb on, a call lets in the other room's voice and nothing else: Home
+/// Assistant's own announcement stays silent, and does not take the turn.
+#[test]
+fn another_announcement_in_a_call_stays_silent_with_do_not_disturb() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1000 },
+            announce(),
+            Step::Sleep { ms: 1200 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(50), 0, quiet),
+            // Between the two announcements: the second is the other room's.
+            press(When::Ms(3100), 0, talks),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(
+        r.views.iter().filter(|v| **v == Phase::Speaking).count(),
+        1,
+        "{:?}",
+        r.views
+    );
+    assert_eq!(r.received("played"), 2);
     assert!(shown(&r).contains(&Some(Shown::Mine { listening: true })));
 }
 
@@ -574,4 +608,34 @@ fn a_message_told_after_its_voice_was_swallowed() {
     clean(&r);
     assert_eq!(signals(&r), ["missed:busy"]);
     assert_eq!(last_message(&r), Some((false, true)));
+}
+
+/// A message whose voice comes first, in a call with do not disturb on: not played, its sender
+/// told, its voice on the widget, and the call goes on.
+#[test]
+fn a_message_in_a_call_with_do_not_disturb_is_told_back_and_kept() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1000 },
+            announce(),
+            Step::Sleep { ms: 500 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(50), 0, quiet),
+            press(When::Ms(1500), 0, message),
+        ],
+    ));
+    clean(&r);
+    assert!(!r.views.contains(&Phase::Speaking), "{:?}", r.views);
+    assert_eq!(signals(&r), ["ringing", "accept", "missed:dnd"]);
+    assert_eq!(r.received("played"), 1);
+    assert_eq!(last_message(&r), Some((false, true)));
+    assert_eq!(
+        shown(&r),
+        [Some(Shown::Incoming), Some(Shown::Theirs)],
+        "the call waits for its own voice"
+    );
 }

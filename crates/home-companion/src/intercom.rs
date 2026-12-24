@@ -413,16 +413,23 @@ impl Intercom {
         self.coming.is_some() && !self.message_comes()
     }
 
-    /// The announcement that starts now is the other room's turn: its signal came, or is still
-    /// on its way (Home Assistant sends the two on different ways) and no message is due.
-    pub fn their_voice(&self) -> bool {
+    /// An announcement with no signal yet may be the other room's turn: it is awaited, and its
+    /// signal may still be on its way (Home Assistant sends the two on different ways).
+    pub fn may_be_theirs(&self) -> bool {
         matches!(
             self.state,
             State::Call {
                 turn: Turn::Theirs,
+                talk: false,
                 ..
             }
-        ) && !self.message_comes()
+        )
+    }
+
+    /// An announcement is held until its signal comes: that signal is not the late one of an
+    /// announcement before it.
+    pub fn held(&mut self) {
+        self.announced = None;
     }
 
     /// The message that came last, said to be heard, was not played after all.
@@ -1398,19 +1405,19 @@ mod tests {
         assert_eq!(shown(&i), Some(Shown::Theirs));
         // Their voice: its signal, then the announcement ends. A third room's message in
         // between is not theirs.
-        assert!(i.their_voice(), "its signal may be late");
+        assert!(i.may_be_theirs() && !i.turn_comes(), "its signal is late");
         let mut third = sig("message", "");
         third.from = "assist_satellite.x".into();
         i.signal(&third, ME, FREE, t);
-        assert!(!i.their_voice());
+        assert!(i.message_comes() && !i.turn_comes());
         assert!(i.voice_starts(t));
         i.signal(&sig("talk", "c1"), ME, FREE, t);
-        assert!(i.their_voice());
+        assert!(i.turn_comes() && !i.may_be_theirs());
         assert!(!i.wants_mic());
         i.announcement_over(t);
-        assert!(i.wants_mic() && !i.their_voice());
+        assert!(i.wants_mic() && !i.may_be_theirs());
         assert_eq!(kinds(&i.hang_up(t).1), ["hangup", "cue cancelled"]);
-        assert!(!i.their_voice());
+        assert!(!i.may_be_theirs() && !i.turn_comes());
         assert_eq!(shown(&i), Some(Shown::Ended));
         assert!(i.tick(t + s(7)).is_empty());
         assert_eq!(shown(&i), None);
