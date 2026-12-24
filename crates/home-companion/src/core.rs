@@ -677,8 +677,6 @@ pub struct Core {
     wave: VecDeque<f32>,
     wave_t0: Instant,
     last_rows: Vec<TimerView>,
-    /// Local timers that are alarms ringing (the screen says "Sveglia").
-    alarm_ids: Vec<String>,
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
     last_stats: Instant,
@@ -938,7 +936,6 @@ impl Core {
             wave: VecDeque::with_capacity(BARS),
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
-            alarm_ids: Vec::new(),
             alarm_until: None,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
@@ -1016,6 +1013,10 @@ impl Core {
         self.mic_idle();
         self.send_control();
         self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+        for time in self.d.timers.take_missed() {
+            log::warn!(event = "alarm_missed", restart = true; "alarm {time} rang to its end while the program was not running");
+            self.ui(UiCommand::AlarmMissed(time));
+        }
         if let Some(v) = &self.d.volume {
             self.ui(UiCommand::VolumeNow(v.percent()));
         }
@@ -3677,8 +3678,7 @@ impl Core {
         if !rung.is_empty() {
             for a in &rung {
                 log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
-                let id = self.d.timers.start_local(Some(a.time()), 0, now_unix());
-                self.alarm_ids.push(id);
+                self.d.timers.start_alarm(a.time(), now_unix());
             }
             self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
         }
@@ -3697,8 +3697,12 @@ impl Core {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
             self.summary.rung.push(id.clone());
-            if self.alarm_ids.contains(&id) {
-                self.alarm_until = Some(Instant::now() + self.cfg.alarm_ring);
+            let (now, ring) = (now_unix(), self.cfg.alarm_ring);
+            if let Some(until) = self.d.timers.alarm_rings(&id, now + ring.as_secs_f64()) {
+                // Begun before a restart: only what is left (and never more, whatever the clock).
+                let left = (until - now).clamp(0.0, ring.as_secs_f64());
+                let end = Instant::now() + Duration::from_secs_f64(left);
+                self.alarm_until = self.alarm_until.max(Some(end));
             }
             if !self.ringing.contains(&id) {
                 self.ringing.push(id);
@@ -3748,7 +3752,7 @@ impl Core {
             .iter()
             .filter_map(|id| {
                 let t = self.d.timers.get(id)?;
-                Some(if self.alarm_ids.contains(id) {
+                Some(if self.d.timers.is_alarm(id) {
                     // "7:30", not "07:30" (said "zero sette").
                     let l = t.label();
                     let time = l
@@ -3777,7 +3781,7 @@ impl Core {
                         .timers
                         .get(id)
                         .map_or_else(|| "Timer".into(), |t| t.label()),
-                    if self.alarm_ids.contains(id) {
+                    if self.d.timers.is_alarm(id) {
                         "alarm"
                     } else {
                         "timer"
@@ -3791,7 +3795,7 @@ impl Core {
 
     /// Nobody stopped the alarms that rang to their end: a card says so.
     fn tell_missed_alarms(&self) {
-        for id in self.ringing.iter().filter(|id| self.alarm_ids.contains(id)) {
+        for id in self.ringing.iter().filter(|id| self.d.timers.is_alarm(id)) {
             if let Some(t) = self.d.timers.get(id) {
                 log::warn!(event = "alarm_missed", id = id.as_str(); "alarm {} rang to its end, nobody stopped it", t.label());
                 self.ui(UiCommand::AlarmMissed(t.label()));
@@ -3818,7 +3822,6 @@ impl Core {
             s.abort();
         }
         for id in std::mem::take(&mut self.ringing) {
-            self.alarm_ids.retain(|a| *a != id);
             self.d.timers.remove(&id);
             log::info!(event = "timer_removed", id = id.as_str(); "timer {id} done");
         }

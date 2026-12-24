@@ -202,7 +202,8 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   Pausing or cancelling one of Home Assistant's timers on the screen is local only (Wyoming cannot tell Home
   Assistant).
 - **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
-- Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart.
+- Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart; an alarm that was ringing goes on
+  for the time it had left, or leaves its card if there was none.
 - Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
   `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
   leaves a card on the home ("The 07:00 alarm · It rang, but nobody stopped it") until its OK.

@@ -92,3 +92,47 @@ fn a_stopped_alarm_leaves_no_card() {
     );
     assert!(missed(&r).is_empty());
 }
+
+/// The program starts again (a crash, an update, the power) while an alarm rings: it goes on for
+/// the time left, and one whose time is up meanwhile leaves its card.
+#[test]
+fn an_alarm_rings_on_after_a_restart() {
+    use std::time::Duration;
+    let dir = std::env::temp_dir().join(format!("home-companion-ring-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let setup = |ms: u64, ring: u64| {
+        let mut s = Setup::new(quiet(ms), vec![]);
+        s.alarm_ring = Some(Duration::from_secs(ring));
+        s.timers = Some(dir.join("timers.json"));
+        s
+    };
+    let r = run_setup(setup(2500, 12).alarm());
+    assert!(!since_ringing(&r).contains(&Phase::Home), "{:?}", r.views);
+    // Again, with no alarm due: the one that was ringing, to its end and not from the start.
+    let t = std::time::Instant::now();
+    let r = run_setup(setup(12_000, 60));
+    let took = t.elapsed();
+    assert!(since_ringing(&r).contains(&Phase::Home), "{:?}", r.views);
+    let kinds: Vec<&str> =
+        r.ui.iter()
+            .filter_map(|c| match c {
+                UiCommand::Messages(m) => m.first().map(|m| m.1.as_str()),
+                _ => None,
+            })
+            .collect();
+    assert!(!kinds.is_empty() && kinds.iter().all(|k| *k == "alarm"));
+    assert_eq!(missed(&r).len(), 1, "after {took:?}");
+    // Its card was told: not a second time.
+    let r = run_setup(setup(1500, 60));
+    assert!(!r.views.contains(&Phase::Ringing), "{:?}", r.views);
+    assert!(missed(&r).is_empty());
+
+    // Its time was up while the program was not running.
+    let r = run_setup(setup(1500, 2).alarm());
+    assert!(!since_ringing(&r).contains(&Phase::Home), "{:?}", r.views);
+    std::thread::sleep(Duration::from_secs(2));
+    let r = run_setup(setup(1500, 60));
+    assert!(!r.views.contains(&Phase::Ringing), "{:?}", r.views);
+    assert_eq!(missed(&r).len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -22,6 +22,13 @@ pub struct Timer {
     pub remaining_at_pause: f64,
     /// Already rung by us: a late `timer-finished` must not ring it again.
     pub finished_locally: bool,
+    /// An alarm that came due ([`Timers::start_alarm`]).
+    #[serde(default)]
+    pub alarm: bool,
+    /// An alarm that rings, or rang: until when, seconds since the epoch. It rings on after a
+    /// restart of the body ([`Timers::load`]).
+    #[serde(default)]
+    pub rings_until: Option<f64>,
 }
 
 impl Timer {
@@ -82,6 +89,8 @@ pub struct Timers {
     path: Option<PathBuf>,
     /// Ids rung and removed recently (a late `timer-finished` is matched against these).
     rung: VecDeque<String>,
+    /// The names of the alarms whose time was up while the body was not running.
+    missed: Vec<String>,
 }
 
 /// What [`Timers::load`] found.
@@ -99,7 +108,8 @@ impl Timers {
     }
 
     /// Loads `path` (missing = no timers); drops timers overdue by more than `overdue_limit`
-    /// seconds. Due ones stay and ring at the next tick.
+    /// seconds. Due ones stay and ring at the next tick, and so does an alarm that was ringing,
+    /// for the time it has left; one with none left is for [`Timers::take_missed`].
     pub fn load(path: &Path, overdue_limit: u64, now: f64) -> (Timers, Loaded) {
         let mut t = Timers {
             path: Some(path.to_path_buf()),
@@ -113,8 +123,20 @@ impl Timers {
             }),
             Err(_) => Vec::new(),
         };
-        for timer in list {
-            if timer.finished_locally
+        for mut timer in list {
+            if timer.alarm {
+                let over = match timer.rings_until {
+                    Some(until) => until <= now,
+                    None => now - timer.due_unix > overdue_limit as f64,
+                };
+                if over {
+                    t.missed.push(timer.label());
+                    loaded.dropped.push(timer.id);
+                } else {
+                    timer.finished_locally = false;
+                    t.list.push(timer);
+                }
+            } else if timer.finished_locally
                 || (timer.active && now - timer.due_unix > overdue_limit as f64)
             {
                 loaded.dropped.push(timer.id);
@@ -152,6 +174,8 @@ impl Timers {
             active: true,
             remaining_at_pause: t.total_seconds as f64,
             finished_locally: false,
+            alarm: false,
+            rings_until: None,
         });
         self.save();
     }
@@ -179,6 +203,8 @@ impl Timers {
                     active: u.is_active,
                     remaining_at_pause: left,
                     finished_locally: false,
+                    alarm: false,
+                    rings_until: None,
                 });
                 true
             }
@@ -297,6 +323,37 @@ impl Timers {
             now,
         );
         id
+    }
+
+    /// An alarm that is due, by its name ("07:00"): a local timer that is already over.
+    pub fn start_alarm(&mut self, name: String, now: f64) -> String {
+        let id = self.start_local(Some(name), 0, now);
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.alarm = true;
+            self.save();
+        }
+        id
+    }
+
+    pub fn is_alarm(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|t| t.alarm)
+    }
+
+    /// An alarm starts ringing, until `until`; after a restart, until when it was to ring
+    /// before. When it stops (None: not an alarm).
+    pub fn alarm_rings(&mut self, id: &str, until: f64) -> Option<f64> {
+        let t = self.list.iter_mut().find(|t| t.id == id && t.alarm)?;
+        if t.rings_until.is_none() {
+            t.rings_until = Some(until);
+            self.save();
+            return Some(until);
+        }
+        t.rings_until
+    }
+
+    /// The alarms nobody stopped that ended while the body was not running, told once.
+    pub fn take_missed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.missed)
     }
 
     /// Pauses a running timer or resumes a paused one (by touch). For Home Assistant's timers
@@ -433,6 +490,38 @@ mod tests {
             "due at start: rings at the next tick"
         );
         assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_alarm_that_rings_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("home-companion-alarm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("timers.json");
+        let (mut t, _) = Timers::load(&path, 600, 0.0);
+        let a = t.start_alarm("07:00".into(), 1000.0);
+        assert_eq!(t.alarm_rings(&a, 1300.0), Some(1300.0));
+        t.mark_rung(&a);
+        let plain = t.start_local(None, 0, 1000.0);
+        assert_eq!(t.alarm_rings(&plain, 1300.0), None, "a timer");
+        t.mark_rung(&plain);
+        // Two minutes in: due again, until the same end; the timer that rang is gone.
+        let (mut t, _) = Timers::load(&path, 600, 1120.0);
+        assert!(t.is_alarm(&a) && t.take_missed().is_empty());
+        assert_eq!(t.due(1120.0), std::slice::from_ref(&a));
+        assert_eq!(t.alarm_rings(&a, 1420.0), Some(1300.0));
+        t.mark_rung(&a);
+        // Its end passed meanwhile: told once.
+        let (mut t, l) = Timers::load(&path, 600, 1300.0);
+        assert_eq!(l.dropped, [a]);
+        assert_eq!(t.take_missed(), ["07:00"]);
+        assert!(t.take_missed().is_empty() && t.is_empty());
+        assert!(Timers::load(&path, 600, 1300.0).0.take_missed().is_empty());
+        // The file of an earlier version.
+        let old = r#"[{"id":"x","name":null,"due_unix":1310.0,"total_seconds":10,"active":true,
+            "remaining_at_pause":10.0,"finished_locally":false}]"#;
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(Timers::load(&path, 600, 1300.0).1.kept, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

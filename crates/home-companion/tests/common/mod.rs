@@ -375,6 +375,8 @@ pub struct Setup {
     pub alarm: bool,
     /// How long an alarm nobody stops rings (None: the core's own).
     pub alarm_ring: Option<Duration>,
+    /// The timers kept in this file (None: in memory).
+    pub timers: Option<std::path::PathBuf>,
 }
 
 impl Setup {
@@ -391,6 +393,7 @@ impl Setup {
             wake: false,
             alarm: false,
             alarm_ring: None,
+            timers: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -606,7 +609,13 @@ pub fn run_setup(setup: Setup) -> Run {
         mic,
         audio: Some(audio),
         server: Some(server),
-        timers: Timers::in_memory(),
+        timers: match &setup.timers {
+            Some(path) => {
+                let limit = cfg.timers.overdue_limit_seconds;
+                Timers::load(path, limit, home_companion::timers::now_unix()).0
+            }
+            None => Timers::in_memory(),
+        },
         alarms,
         settings: None,
         volume: None,
