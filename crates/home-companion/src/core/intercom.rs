@@ -336,8 +336,8 @@ impl Core {
         self.keep_voice();
     }
 
-    /// The last message again; touched while it plays, it stops. Also with do not disturb on:
-    /// someone here asks for it.
+    /// The last message again (Listen on the widget, Repeat on its window); touched while it
+    /// plays, it stops. Also with do not disturb on: someone here asks for it.
     fn intercom_listen(&mut self) {
         if self.replay.is_some() && self.local_until.is_some() {
             self.on_stop();
@@ -357,6 +357,7 @@ impl Core {
             }
             return;
         };
+        self.intercom.heard_again();
         let second = format.rate as usize * format.width as usize * format.channels.max(1) as usize;
         let long = Duration::from_secs_f64(pcm.len() as f64 / second.max(1) as f64);
         let s = self.d.player.open_stream(format);
@@ -415,6 +416,7 @@ impl Core {
                         self.cue(name);
                     }
                 }
+                Act::Listen => self.intercom_listen(),
             }
         }
     }
@@ -444,6 +446,9 @@ impl Core {
             self.intercom_home = home.clone();
             self.ui(UiCommand::IntercomHome(home));
         }
+        // Not while it plays the first time, nor in a conversation: a touch would do nothing.
+        let again = self.kept.as_ref().is_some_and(|k| k.voice.is_some()) && self.conv.is_none();
+        self.intercom.can_play_again(again);
         let v: Option<View> = self.intercom.view();
         if v != self.intercom_shown {
             self.intercom_shown = v.clone();

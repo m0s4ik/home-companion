@@ -67,6 +67,9 @@ fn yes() -> UiEvent {
 fn no() -> UiEvent {
     UiEvent::Intercom(Cmd::Button(Button::No))
 }
+fn close() -> UiEvent {
+    UiEvent::Intercom(Cmd::Button(Button::Close))
+}
 fn ask(action: Action) -> UiEvent {
     UiEvent::Intercom(Cmd::Ask {
         id: 7,
@@ -135,6 +138,10 @@ fn shown(r: &Run) -> Vec<Option<Shown>> {
         .collect()
 }
 
+fn message_window(heard: bool, again: bool) -> Option<Shown> {
+    Some(Shown::Message { heard, again })
+}
+
 fn signals(r: &Run) -> Vec<String> {
     r.port("intercom.signal")
         .iter()
@@ -148,6 +155,10 @@ fn signals(r: &Run) -> Vec<String> {
             }
         })
         .collect()
+}
+
+fn speaking(r: &Run) -> usize {
+    r.views.iter().filter(|v| **v == Phase::Speaking).count()
 }
 
 fn clean(r: &Run) {
@@ -228,7 +239,7 @@ fn a_message_received_is_answered_with_the_voice() {
     assert_eq!(sent.len(), 1, "{:?} {:?}", r.port, shown(&r));
     assert_eq!(sent[0]["to"], json!([THERE]));
     let s = shown(&r);
-    assert_eq!(s[0], Some(Shown::Message { heard: true }));
+    assert_eq!(s[0], message_window(true, false));
     assert!(
         s.contains(&Some(Shown::Record { listening: true })),
         "{s:?}"
@@ -250,7 +261,8 @@ fn a_message_in_do_not_disturb_is_told_back() {
     ));
     clean(&r);
     assert_eq!(signals(&r), ["missed:dnd"]);
-    assert_eq!(shown(&r), [Some(Shown::Message { heard: false })]);
+    // Its voice never came: nothing to repeat.
+    assert_eq!(shown(&r), [message_window(false, false)]);
 }
 
 /// Nobody speaks: nothing is sent, and it is said.
@@ -428,6 +440,72 @@ fn a_message_not_heard_is_played_from_the_widget() {
     let sent = r.port("intercom.send");
     assert_eq!(sent.len(), 1, "{:?}", shown(&r));
     assert_eq!(sent[0]["to"], json!([THERE]));
+}
+
+/// A message not played (do not disturb): once its voice is here its window has Repeat, which
+/// plays it all the same, and stays.
+#[test]
+fn a_message_not_heard_is_repeated_from_its_window() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 600 },
+            announce(),
+            Step::Sleep { ms: 3500 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, quiet),
+            press(When::Ms(50), 0, message),
+            press(When::Ms(1200), 0, no),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(
+        shown(&r),
+        [
+            message_window(false, false),
+            message_window(false, true),
+            message_window(true, true),
+        ],
+        "never closed"
+    );
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((true, true)));
+}
+
+/// A message heard is repeated from its window once it is over; touched while it plays, it
+/// stops, as Listen on the widget. The cross closes the window.
+#[test]
+fn a_message_is_repeated_and_stopped_from_its_window() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 600 },
+            announce(),
+            Step::Sleep { ms: 5000 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, message),
+            // While it plays the first time there is nothing to repeat.
+            press(When::View(Phase::Speaking), 200, no),
+            press(When::View(Phase::Home), 200, no),
+            // Stopped, then again: were it still playing, this would stop it.
+            press(When::View(Phase::Speaking), 200, no),
+            press(When::Ms(200), 0, no),
+            press(When::Ms(1500), 0, close),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(
+        shown(&r),
+        [
+            message_window(true, false),
+            message_window(true, true),
+            None
+        ]
+    );
+    assert_eq!(speaking(&r), 3, "{:?}", r.views);
+    assert_eq!(r.cues("error"), 0);
 }
 
 /// Home Assistant's announcement may be faster than its event: the voice that started just

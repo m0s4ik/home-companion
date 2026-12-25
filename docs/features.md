@@ -87,9 +87,9 @@ memories, the conversations, Home Assistant's own view, the update and Home Assi
 devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
 sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
 intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so
-they are for someone in it. **Home** from the browser waits
-while someone is touching the device and never leaves Access from the browser. Switch it on only on a home network
-you trust. Frames are made only while someone watches.
+they are for someone in it; *Listen* and *Repeat*, which only play the last message, work. **Home** from the browser
+waits while someone is touching the device and never leaves Access from the browser. Switch it on only on a home
+network you trust. Frames are made only while someone watches.
 
 ## 🗣️ Talk to it
 
@@ -126,18 +126,19 @@ With more than one voice satellite in the house, Alfred speaks to the other room
 - **Tell the house**: "tell everyone dinner is ready" is said, in Alfred's voice, on every other satellite; the one
   you are speaking to stays quiet.
 - **Tell a room, in your own voice**: "tell the kitchen I'll be down in five minutes" plays **your recording** there,
-  after two soft notes, and the screen there says where it comes from. **Reply** (the button, or "reply" by voice)
-  opens the microphone for the answer, which goes back the same way. "Send a message to the kitchen" opens the
-  microphone first, for what you have to say.
+  after two soft notes, and the screen there says where it comes from. **Repeat** plays it again for who was far away
+  or missed a word (touched while it plays, it stops). **Reply** (the button, or "reply" by voice) opens the
+  microphone for the answer, which goes back the same way. "Send a message to the kitchen" opens the microphone first,
+  for what you have to say.
 - **Call a room**: "call the kitchen" rings there, on the screen and aloud; **Answer** (touched, or "answer") opens
   the call. One room speaks at a time: speak after the sound, and when you stop your words are played there and it is
   their turn. **Over** passes the turn at once, **Hang up** or "hang up" closes the call; two silent turns in a row
   close it too.
 
 You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, during a
-conversation, or while the microphone is open for the intercom, a message is not played: its card stays on the screen,
-and the sender is told. You can still call a room with do not disturb on, and in a call you hear the other room. The
-microphone of the other room never opens until someone there answers.
+conversation, or while the microphone is open for the intercom, a message is not played: its card stays on the screen
+for ten minutes, with *Repeat* to hear it, and the sender is told. You can still call a room with do not disturb on,
+and in a call you hear the other room. The microphone of the other room never opens until someone there answers.
 
 The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
 (the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.

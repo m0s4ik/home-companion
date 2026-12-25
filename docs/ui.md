@@ -107,9 +107,12 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 
 The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
+A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
+its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
+around it close it.
 While it rings, listens or is in a call the remote screen is hidden; a window that only tells stays there, but its
 Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
-microphone).
+microphone); Repeat and the widget's Listen, which only play, work from there too.
 
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken

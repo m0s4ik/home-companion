@@ -1353,6 +1353,8 @@ export component Dialog inherits Rectangle {
     in property <string> text;
     in property <bool> text-gold: false;
     in property <string> cancel;
+    // The left button is an extra beside the gold one, not its opposite: narrower.
+    in property <bool> cancel-small: false;
     in property <string> confirm;
     in property <image> confirm-icon;
     in property <bool> closable: false;
@@ -1483,13 +1485,14 @@ export component Dialog inherits Rectangle {
             height: root.content-height;
             @children
         }
-        // The buttons: one alone takes the width; two share it.
+        // The buttons: one alone takes the width; two share it (a small one leaves most of it).
         property <length> btn-w: root.cancel != "" && root.confirm != ""
             ? (self.width - 96px - 16px) / 2 : self.width - 96px;
+        property <length> cancel-w: root.cancel-small && root.confirm != "" ? 208px : self.btn-w;
         if root.cancel != "": cancel-btn := Rectangle {
             x: 48px;
             y: box.buttons-y;
-            width: box.btn-w;
+            width: box.cancel-w;
             height: 88px;
             border-radius: self.height / 2;
             background: cancel-touch.pressed ? Theme.surface-2 : transparent;
@@ -1497,7 +1500,7 @@ export component Dialog inherits Rectangle {
             border-color: Theme.text.with-alpha(0.28);
             Text {
                 text: root.cancel;
-                font-size: 30px;
+                font-size: root.cancel-small ? 26px : 30px;
                 font-weight: 500;
                 color: Theme.text;
                 horizontal-alignment: center;
@@ -1513,9 +1516,9 @@ export component Dialog inherits Rectangle {
         }
         if root.confirm != "": confirm-btn := Rectangle {
             property <color> ink: Theme.accent;
-            x: root.cancel != "" ? 48px + box.btn-w + 16px : 48px;
+            x: root.cancel != "" ? 48px + box.cancel-w + 16px : 48px;
             y: box.buttons-y;
-            width: box.btn-w;
+            width: parent.width - 48px - self.x;
             height: 88px;
             border-radius: self.height / 2;
             background: confirm-touch.pressed ? Theme.accent.with-alpha(0.18) : transparent;

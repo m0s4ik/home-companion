@@ -142,6 +142,10 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
 - **One speaks at a time.** Full duplex would need the echo of the speaker cancelled from the microphone, on each
   device; and an announcement is a whole file, so a stream would need another transport. A turn ends about a second
   after the words do and is heard there a moment later.
+- **The last message is kept** (its voice too, as it came, twelve hours at most, in memory only): Listen on the widget
+  and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
+  not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is
+  not told again.
 - **The state machine is pure** (`Intercom`: requests, signals, buttons, recordings and the time in; signals,
   recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
   switched off in the middle of a call leaves nobody waiting.

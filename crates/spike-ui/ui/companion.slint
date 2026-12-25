@@ -1250,6 +1250,7 @@ export component CompanionWindow inherits Window {
     in property <string> intercom-icon-path: "";
     in property <string> intercom-no: "";
     in property <string> intercom-yes: "";
+    in property <bool> intercom-small-no: false;
     in property <bool> intercom-closable: false;
     in property <bool> intercom-busy: false;
     callback intercom-answered(bool);
@@ -7117,6 +7118,7 @@ export component CompanionWindow inherits Window {
         title: root.intercom-title;
         text: root.intercom-text;
         cancel: root.intercom-no;
+        cancel-small: root.intercom-small-no;
         confirm: root.intercom-yes;
         busy-bar: root.intercom-busy;
         still: root.still;

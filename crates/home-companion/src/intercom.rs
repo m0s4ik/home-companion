@@ -164,7 +164,7 @@ pub fn result_request(id: i64, r: Result<String, &'static str>) -> Value {
 pub enum Button {
     /// Answer, Reply, Send, Over.
     Yes,
-    /// Decline, Cancel, Hang up.
+    /// Decline, Cancel, Hang up; on a message, Repeat.
     No,
     /// The card's cross.
     Close,
@@ -191,9 +191,11 @@ pub enum Shown {
     Sending,
     Sent,
     Failed(Why),
-    /// A message came (heard, or not: do not disturb, a conversation was on).
+    /// A message came (heard, or not: do not disturb, a conversation was on). `again`: its voice
+    /// is kept, and Repeat plays it.
     Message {
         heard: bool,
+        again: bool,
     },
     MissedCall,
     /// The microphone is about to open, or listens, for a message.
@@ -264,6 +266,8 @@ pub enum Act {
         name: String,
     },
     Cue(&'static str),
+    /// The last message's voice again (or, while it plays, silence).
+    Listen,
 }
 
 /// What the device is doing when something comes in.
@@ -436,13 +440,32 @@ impl Intercom {
         self.announced = None;
     }
 
+    fn message_heard(&mut self, on: bool) {
+        if let Some(Card { view, .. }) = &mut self.card
+            && let Shown::Message { heard, .. } = &mut view.shown
+        {
+            *heard = on;
+        }
+    }
+
+    /// The last message is played again: whoever asked for it hears it now.
+    pub fn heard_again(&mut self) {
+        self.message_heard(true);
+    }
+
+    /// The last message can be played again now, or not (told by the core): its window has
+    /// Repeat only then.
+    pub fn can_play_again(&mut self, on: bool) {
+        if let Some(Card { view, .. }) = &mut self.card
+            && let Shown::Message { again, .. } = &mut view.shown
+        {
+            *again = on;
+        }
+    }
+
     /// The message that came last, said to be heard, was not played after all.
     pub fn not_heard(&mut self, from: &Peer) -> Vec<Act> {
-        if let Some(c) = &mut self.card
-            && c.view.shown == (Shown::Message { heard: true })
-        {
-            c.view.shown = Shown::Message { heard: false };
-        }
+        self.message_heard(false);
         vec![Act::Signal {
             kind: "missed",
             call: String::new(),
@@ -624,6 +647,13 @@ impl Intercom {
     /// A button of the window. `Yes` while the microphone listens is the core's (it ends the
     /// recording): nothing to do here.
     pub fn button(&mut self, b: Button, now: Instant) -> Vec<Act> {
+        if b == Button::No
+            && self.idle()
+            && let Some(Shown::Message { again, .. }) = self.card.as_ref().map(|c| c.view.shown)
+        {
+            // Repeat: the window stays. Gone under the finger (something else plays): nothing.
+            return again.then_some(Act::Listen).into_iter().collect();
+        }
         match (b, &self.state) {
             (Button::Close | Button::No, State::Idle) => {
                 self.card = None;
@@ -663,7 +693,11 @@ impl Intercom {
             "message" => {
                 let heard = !is.dnd && !is.talking;
                 self.last = Some((from, now));
-                self.tell(Shown::Message { heard }, &s.from_name, now, ANSWERABLE);
+                let shown = Shown::Message {
+                    heard,
+                    again: false,
+                };
+                self.tell(shown, &s.from_name, now, ANSWERABLE);
                 self.coming = (!is.talking).then_some(now);
                 if heard {
                     vec![]
@@ -1365,6 +1399,7 @@ mod tests {
                 Act::Send { kind, .. } => format!("send {kind}"),
                 Act::Say { key, .. } => format!("say {key}"),
                 Act::Cue(c) => format!("cue {c}"),
+                Act::Listen => "listen".into(),
             })
             .collect()
     }
@@ -1578,7 +1613,7 @@ mod tests {
         let mut i = Intercom::default();
         assert_eq!(i.reply(t).0, Err("nobody"));
         assert!(i.signal(&sig("message", ""), ME, FREE, t).is_empty());
-        assert_eq!(shown(&i), Some(Shown::Message { heard: true }));
+        assert_eq!(shown(&i), message(true, false));
         assert_eq!(i.reply(t + s(60)).0, Ok("Kitchen".into()));
         assert!(i.wants_mic() && !i.mic_for_call());
         assert_eq!(kinds(&i.recorded(None, t)), ["say intercom_nothing_heard"]);
@@ -1597,15 +1632,50 @@ mod tests {
             kinds(&i.signal(&sig("message", ""), ME, dnd, t)),
             ["missed:dnd"]
         );
-        assert_eq!(shown(&i), Some(Shown::Message { heard: false }));
+        assert_eq!(shown(&i), message(false, false));
         // Said to be heard, but the microphone opened before its voice came.
         i.signal(&sig("message", ""), ME, FREE, t);
-        assert_eq!(shown(&i), Some(Shown::Message { heard: true }));
+        assert_eq!(shown(&i), message(true, false));
         assert_eq!(kinds(&i.not_heard(&there())), ["missed:busy"]);
-        assert_eq!(shown(&i), Some(Shown::Message { heard: false }));
+        assert_eq!(shown(&i), message(false, false));
         i.button(Button::Close, t);
         assert_eq!(shown(&i), None);
         assert!(i.can_reply(t), "the card closed, not the answer");
+    }
+
+    fn message(heard: bool, again: bool) -> Option<Shown> {
+        Some(Shown::Message { heard, again })
+    }
+
+    #[test]
+    fn a_message_is_repeated_from_its_window() {
+        let t = Instant::now();
+        let mut i = Intercom::default();
+        let busy = Situation {
+            dnd: false,
+            talking: true,
+        };
+        i.signal(&sig("message", ""), ME, busy, t);
+        // Its voice is not here (yet): no Repeat, and a touch where it was does nothing.
+        assert!(i.button(Button::No, t).is_empty());
+        assert_eq!(shown(&i), message(false, false));
+        i.can_play_again(true);
+        assert_eq!(shown(&i), message(false, true));
+        assert_eq!(i.button(Button::No, t), [Act::Listen]);
+        i.heard_again();
+        assert_eq!(shown(&i), message(true, true), "the window stays");
+        assert_eq!(i.button(Button::No, t), [Act::Listen], "as often as wanted");
+        // Its cross, and a tap around it, close it.
+        assert!(i.button(Button::Close, t).is_empty());
+        assert_eq!(shown(&i), None);
+        // Any other window is not a message's: No is still a no.
+        i.can_play_again(true);
+        i.signal(&sig("ring", "c1"), ME, FREE, t);
+        i.can_play_again(true);
+        assert_eq!(
+            kinds(&i.button(Button::No, t)),
+            ["decline", "cue cancelled"]
+        );
     }
 
     #[test]

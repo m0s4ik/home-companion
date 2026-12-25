@@ -150,6 +150,8 @@ pub struct IntercomWindow {
     pub icon: &'static str,
     pub no: String,
     pub yes: String,
+    /// `no` is an extra (Repeat), smaller than `yes`: not the way out.
+    pub small_no: bool,
     pub closable: bool,
     /// A line runs under the text: something is awaited.
     pub busy: bool,
@@ -165,7 +167,9 @@ impl IntercomWindow {
         const LETTER: &str = "M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";
         const VOICE: &str = "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z";
         const DONE: &str = "M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z";
-        // (icon, title, text, no, yes, busy); a window with no "no" has the cross.
+        // Repeat, where the voice is kept: it closes nothing.
+        let small_no = matches!(v.shown, Shown::Message { again: true, .. });
+        // (icon, title, text, no, yes, busy); a window whose "no" does not close it has the cross.
         let (icon, title, text, no, yes, busy) = match v.shown {
             Shown::Sending => (VOICE, "to", "sending", "", "", true),
             Shown::Sent => (DONE, "to", "sent", "", "", false),
@@ -180,8 +184,15 @@ impl IntercomWindow {
                 };
                 (OVER, t, "", "", "", false)
             }
-            Shown::Message { heard: true } => (LETTER, "from", "heard", "", "reply", false),
-            Shown::Message { heard: false } => (LETTER, "from", "unheard", "", "reply", false),
+            Shown::Message { heard, again } => {
+                let text = match (heard, again) {
+                    (true, _) => "heard",
+                    (false, true) => "unheard_again",
+                    (false, false) => "unheard",
+                };
+                let no = if again { "repeat" } else { "" };
+                (LETTER, "from", text, no, "reply", false)
+            }
             Shown::MissedCall => (OVER, "missed", "missed_t", "", "reply", false),
             Shown::Record { listening: true } => (MIC, "to", "record", "cancel", "send", false),
             Shown::Record { listening: false } => (MIC, "to", "record_wait", "cancel", "", true),
@@ -208,7 +219,8 @@ impl IntercomWindow {
             title: t(title).trim_end_matches('.').to_string(),
             text: t(text),
             icon,
-            closable: no.is_empty(),
+            small_no,
+            closable: no.is_empty() || small_no,
             no: t(no),
             yes: t(yes),
             busy,
@@ -2327,6 +2339,7 @@ macro_rules! impl_screen {
                     $m::CompanionWindow::set_intercom_icon_path(self, v.icon.into());
                     $m::CompanionWindow::set_intercom_no(self, v.no.as_str().into());
                     $m::CompanionWindow::set_intercom_yes(self, v.yes.as_str().into());
+                    $m::CompanionWindow::set_intercom_small_no(self, v.small_no);
                     $m::CompanionWindow::set_intercom_closable(self, v.closable);
                     $m::CompanionWindow::set_intercom_busy(self, v.busy);
                 }

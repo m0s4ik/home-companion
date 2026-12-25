@@ -673,7 +673,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 175] = [
+pub const DEMO_STATES: [&str; 176] = [
     "home",
     "cards",
     "cards-setup",
@@ -741,6 +741,7 @@ pub const DEMO_STATES: [&str; 175] = [
     "intercom-incoming",
     "intercom-call",
     "intercom-message",
+    "intercom-message-unheard",
     "intercom-record",
     "control-mic-switch",
     "mic-off-dnd",
@@ -1059,7 +1060,17 @@ impl Demo {
                 ..home.clone()
             },
             "intercom-message" => Demo {
-                intercom: Some(crate::intercom::Shown::Message { heard: true }),
+                intercom: Some(crate::intercom::Shown::Message {
+                    heard: true,
+                    again: true,
+                }),
+                ..home.clone()
+            },
+            "intercom-message-unheard" => Demo {
+                intercom: Some(crate::intercom::Shown::Message {
+                    heard: false,
+                    again: true,
+                }),
                 ..home.clone()
             },
             "intercom-record" => Demo {
@@ -10150,20 +10161,26 @@ mod tests {
                 w.invoke_intercom_action(action.into(), room.into());
             }
             ui.apply(UiCommand::Intercom(Some(View {
-                shown: Shown::Message { heard: true },
+                shown: Shown::Message {
+                    heard: true,
+                    again: true,
+                },
                 name: "Kitchen".into(),
             })));
             w.invoke_intercom_answered(true);
+            w.invoke_intercom_answered(false);
             w.invoke_intercom_closed();
         };
         ui.press_starts(true);
         press();
-        let (listen, close) = (Cmd::Press(Press::Listen), Cmd::Button(Button::Close));
-        assert_eq!(sent(), [listen, close]);
+        // The widget's Listen, the window's Repeat (it only plays) and its cross.
+        let listen = Cmd::Press(Press::Listen);
+        let (again, close) = (Cmd::Button(Button::No), Cmd::Button(Button::Close));
+        assert_eq!(sent(), [listen, again, close]);
         // The finger of someone in the room: all of them.
         ui.press_starts(false);
         press();
-        assert_eq!(sent().len(), 7);
+        assert_eq!(sent().len(), 8);
         drop(ui);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -10697,7 +10714,10 @@ mod tests {
         for shown in [
             Shown::Incoming,
             Shown::Theirs,
-            Shown::Message { heard: false },
+            Shown::Message {
+                heard: false,
+                again: true,
+            },
             Shown::MissedCall,
         ] {
             ui.show_intercom(Some(&View {
@@ -11223,6 +11243,57 @@ mod tests {
         home(0, None);
         assert_eq!(tap(1060.0, 348.0), []);
         assert_eq!(w.get_page(), "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A message's window, touched on a real (headless) screen: Repeat only where its voice is
+    /// kept, and with it the window still closes, by its cross and by a tap around it.
+    #[test]
+    fn a_messages_window_repeats_and_closes() {
+        use crate::intercom::{Button, Cmd, Shown, View};
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = headless_ui_rx("intercom-message-taps");
+        let w = &ui.screen;
+        let tap = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(Cmd::Button(b))) => Some(b),
+                    _ => None,
+                })
+                .collect::<Vec<Button>>()
+        };
+        ui.show(Phase::Home);
+        let window = |heard, again| {
+            ui.apply(UiCommand::Intercom(Some(View {
+                shown: Shown::Message { heard, again },
+                name: "Kitchen".into(),
+            })))
+        };
+        let (left, right) = ((646.0, 489.0), (938.0, 489.0));
+        let (cross, around) = ((1118.0, 279.0), (830.0, 120.0));
+        for heard in [true, false] {
+            window(heard, true);
+            assert_eq!(w.get_intercom_no(), "Repeat");
+            assert_eq!(w.get_intercom_text().contains("Repeat"), !heard);
+            assert_eq!(tap(left.0, left.1), [Button::No]);
+            assert_eq!(tap(right.0, right.1), [Button::Yes]);
+            assert_eq!(tap(cross.0, cross.1), [Button::Close]);
+            assert_eq!(tap(around.0, around.1), [Button::Close]);
+            // No voice to play: Reply alone, on the whole width.
+            window(heard, false);
+            assert_eq!(w.get_intercom_no(), "");
+            assert!(!w.get_intercom_text().contains("Repeat"));
+            assert_eq!(tap(left.0, left.1), [Button::Yes]);
+            assert_eq!(tap(cross.0, cross.1), [Button::Close]);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -12010,7 +12081,10 @@ mod tests {
         }
         // One that only tells (a message stays ten minutes) does not hide the screen.
         for shown in [
-            Shown::Message { heard: false },
+            Shown::Message {
+                heard: false,
+                again: true,
+            },
             Shown::MissedCall,
             Shown::Sent,
         ] {
