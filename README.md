@@ -31,13 +31,15 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
   answer is spoken and written on the screen.
 - **Reflexes**: the time, timers, alarms, the volume, the music, the radio and the sounds are understood on the
   device, at once, with the Wi-Fi down.
+- **From room to room**, new in 0.6: "tell the kitchen dinner is ready" plays there in your own voice, "call the
+  kitchen" opens a call, "tell everyone" speaks on every satellite in the house.
 - **The house, with a safety net**: lights act at once with an Undo; blinds and valves ask first; locks, alarms,
   doors and gates are never moved by voice.
 - **Home Assistant on the screen**: your dashboard full screen, kept loaded, or the **board**, pages of tiles drawn
   by the device and set up from a phone.
 - **The home and its widgets**: cards for what matters now, and a widget for the weather, the shopping, markets,
   other cities, notes, Home Assistant's sensors.
-- **Internet radio** and **background sounds**, new in 0.5: favourite stations from a free directory, and twelve
+- **Internet radio** and **background sounds**: favourite stations from a free directory, and twelve
   sounds that play without the internet, both as widgets and by voice.
 - **AirPlay**: music with its cover, and screen mirroring.
 - **Memories, reminders and lists**, kept on the device and lent to your agent as tools.
@@ -57,20 +59,23 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 <img src="docs/images/widget-radio.png" width="400" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys">
 <img src="docs/images/sounds.png" width="400" alt="The Sounds page: twelve sounds with a level each, and the timer">
 </p>
+<p align="center">
+<img src="docs/images/intercom-incoming.png" width="400" alt="Call from Kitchen: Decline and Answer">
+<img src="docs/images/widget-intercom-two.png" width="400" alt="The Intercom widget: Kitchen and Living room, each with Message and Call, and Tell everyone">
+</p>
 
 ## Supported devices
 
 | Device | State | System under it |
 |---|---|---|
 | **Lenovo ThinkSmart View** (CD-18781Y), 2 GB, 8" 1280 x 800 | **Supported** | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) |
-| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview, nothing to install yet** | A Debian 13 of its own, in development |
+| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview** | A Debian 13 of its own, coming in its own repository |
 
-**About the Echo Show 5.** home-companion runs on a real one, a trial set up by hand on the Linux of
-[TECHO5](https://github.com/HuskerMinion/techo5), and the changes it needed are in 0.6: the screen fits panels of other
-sizes, and each device takes the name of its room, so a home can have more than one. What is missing is a system anyone
-can install: **the instructions below are for the ThinkSmart View only**, and the installer does not work on an Echo
-Show. That system will replace Amazon's software and need an unlocked bootloader. The other Echo Show models are
-untested.
+**About the Echo Show 5.** home-companion runs on a real one, on its own Debian 13: the voice, the screen, the touch and
+the buttons work. The camera, Bluetooth, AirPlay, the Home Assistant view and the light sensor do not. The system gets a
+repository of its own, with the installation in it: **the instructions below are for the ThinkSmart View only**, and
+its installer does not work on an Echo Show. It replaces Amazon's software and needs a bootloader unlocked by the owner
+first, which erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
 
 ## From your automations
 
@@ -103,7 +108,7 @@ intents" off. Only the answer to a follow-up question goes straight to the agent
 
 ## Install
 
-For the Lenovo ThinkSmart View. The Echo Show 5 has no installation yet: [supported devices](#supported-devices).
+For the Lenovo ThinkSmart View. The Echo Show 5 is installed from its own system's repository: [supported devices](#supported-devices).
 
 ### In one command, from a computer
 
@@ -158,12 +163,11 @@ To change the Wi-Fi later: `nmcli device wifi connect "<ssid>" password "<passwo
 ## Languages
 
 Italian, English, Dutch and German, complete: the screen (`locales/`), the reflexes' grammar
-(`characters/alfred/grammar/`) and the speech model the installer downloads (the radio's reflexes are in English and
-Italian for now: in Dutch and German the radio by voice goes through Home Assistant's agent). With any other
-language set in Home Assistant, the device still works (Home Assistant answers in its language) without the local reflexes. The German
-and Dutch texts of 0.4's new parts (the widgets, the browser panel, the poses, the board) are machine translations for now:
-corrections welcome. The texts of 0.5's new parts (the radio, the background sounds) are in English and Italian: in
-German and Dutch they show in English.
+(`characters/alfred/grammar/`) and the speech model the installer downloads (the radio's and the sounds' reflexes are in
+English and Italian for now: in Dutch and German those requests go through Home Assistant's agent). With any other
+language set in Home Assistant, the device still works (Home Assistant answers in its language) without the local
+reflexes. The German and Dutch texts of the parts added since 0.4 (the widgets, the browser panel, the board, the radio,
+the sounds, the intercom) are machine translations for now: corrections welcome.
 
 Adding a language: a `locales/<lang>.toml`, a `characters/alfred/grammar/<lang>.toml`, the number words in
 `crates/reflex/src/slots.rs`, and the [Vosk model](https://alphacephei.com/vosk/models) in the installer's
