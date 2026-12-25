@@ -1363,6 +1363,8 @@ export component Dialog inherits Rectangle {
     // along a line under the text, so it is clearly alive.
     in property <bool> spinning: false;
     in property <bool> busy-bar: false;
+    // The light stays where it is (the golden screenshots).
+    in property <bool> still: false;
     in property <float> left: -1;
     in property <bool> scrim: true;
     in property <color> border: Theme.accent.with-alpha(0.5);
@@ -1557,7 +1559,7 @@ export component Dialog inherits Rectangle {
             border-radius: 2px;
             background: Theme.line;
             clip: true;
-            property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+            property <float> t: root.still ? 0.5 : mod(animation-tick() / 1ms, 1400) / 1400;
             Rectangle {
                 x: (parent.width + self.width) * parent.t - self.width;
                 width: parent.width * 0.3;

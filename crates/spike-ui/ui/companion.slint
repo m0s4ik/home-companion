@@ -6116,6 +6116,7 @@ export component CompanionWindow inherits Window {
         icon: Icons.refresh-48;
         spinning: !root.still;
         busy-bar: true;
+        still: root.still;
         title: root.t.find-restart-title;
         text: root.find-line;
     }
@@ -7101,6 +7102,7 @@ export component CompanionWindow inherits Window {
         icon: Icons.refresh-44;
         spinning: true;
         busy-bar: true;
+        still: root.still;
         title: root.t.ha-working;
         text: root.ha-step != "" ? root.ha-step : root.t.ha-working-wait;
     }
@@ -7117,6 +7119,7 @@ export component CompanionWindow inherits Window {
         cancel: root.intercom-no;
         confirm: root.intercom-yes;
         busy-bar: root.intercom-busy;
+        still: root.still;
         centre-x: root.dialog-cx;
         answered(yes) => {
             root.intercom-answered(yes);
@@ -7153,6 +7156,7 @@ export component CompanionWindow inherits Window {
         confirm-icon: self.asking ? @image-url("") : Icons.undo-36;
         spinning: root.ask-working && !root.ask-done;
         busy-bar: root.ask-working && !root.ask-done;
+        still: root.still;
         left: root.ask-done ? root.done-left : self.asking ? root.ask-left : -1;
         centre-x: root.dialog-cx;
         answered(yes) => {
