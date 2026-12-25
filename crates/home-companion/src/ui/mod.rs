@@ -313,6 +313,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// An announcement plays (a due reminder stays on the screen under its voice).
     fn set_announcing(&self, on: bool);
     fn set_music_prop(&self, i: Image);
+    /// The lamp lit while the microphone is off, and its box over the character: from its middle
+    /// and its top, in heights of the character.
+    fn set_lamp(&self, i: Image, x: f32, y: f32, w: f32, h: f32);
+    fn set_lamp_lit(&self, on: bool);
     /// An animation frame drawn instead of the pose (`Image::default()` = the pose).
     fn set_frame(&self, i: Image);
     fn set_frame_rect(&self, x: f32, y: f32, w: f32, h: f32);
@@ -867,6 +871,16 @@ macro_rules! impl_screen {
             }
             fn set_announcing(&self, on: bool) {
                 $m::CompanionWindow::set_announcing(self, on)
+            }
+            fn set_lamp(&self, i: Image, x: f32, y: f32, w: f32, h: f32) {
+                $m::CompanionWindow::set_lamp_x(self, x);
+                $m::CompanionWindow::set_lamp_y(self, y);
+                $m::CompanionWindow::set_lamp_w(self, w);
+                $m::CompanionWindow::set_lamp_h(self, h);
+                $m::CompanionWindow::set_lamp(self, i);
+            }
+            fn set_lamp_lit(&self, on: bool) {
+                $m::CompanionWindow::set_lamp_lit(self, on)
             }
             fn set_music_prop(&self, i: Image) {
                 $m::CompanionWindow::set_music_prop(self, i)

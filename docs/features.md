@@ -16,10 +16,11 @@ seconds. By day the brightness follows the room's light. When Home Assistant doe
 retries by itself; timers and alarms go on working.
 
 Alfred takes a pose for the moment (linking, working, satisfied, a nod). On the settings pages he takes out his
-toolbox, on More he looks at the tiles, with the microphone off he wears earmuffs, and on the Home Assistant page he
-types on a laptop while it checks: each comes and goes without a cut. While he waits on the home he does not stand
-like a statue: every twenty seconds or so he looks at his pocket watch, smooths his moustache, brushes a sleeve or
-straightens his waistcoat, in turn.
+toolbox, on More he looks at the tiles, and on the Home Assistant page he types on a laptop while it checks: each comes
+and goes without a cut. With the microphone off a lamp is lit beside his head, on every page, a crossed-out microphone
+on its globe: on the home he pulls its cord to light it, and again to put it out. While he waits on the home he does
+not stand like a statue: every twenty seconds or so he looks at his pocket watch, smooths his moustache, brushes a
+sleeve or straightens his waistcoat, in turn.
 
 <p align="center">
 <img src="images/night.png" width="400" alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00"> <!-- state: night -->
@@ -199,7 +200,7 @@ sounds and the announcements; timers and alarms still ring, and in a call betwee
 bell asleep on a cushion at Alfred's feet shows it is on.
 
 The **microphone switch** on top of the ThinkSmart View cuts the microphones in hardware; the screen shows it with
-a red "Microphone off" over the clock, and the control centre's tile says who switched it off.
+a red "Microphone off" over the clock and Alfred's lamp, and the control centre's tile says who switched it off.
 
 <p align="center">
 <img src="images/control.png" width="400" alt="The control centre: tiles for Wi-Fi, Bluetooth, AirPlay, Microphone, Night, Do not disturb and HA, the volume and brightness bars, the song that is playing"> <!-- state: control-music -->

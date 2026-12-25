@@ -28,7 +28,6 @@ and a character without them still works.
 | `speaking` | `poses/speaking.png` | yes | the answer is spoken |
 | `error` | `poses/error.png` | yes | not understood, or the brain failed |
 | `offline` | `poses/offline.png` | no (falls back to `idle`) | no brain is reachable |
-| `muted` | `poses/muted.png` | no (falls back to `idle`) | the microphone switch is off (on the home) |
 | `timer_finished` | `poses/timer_finished.png` | no (falls back to `speaking`) | a timer or alarm is ringing |
 | `sleeping` | `poses/sleeping.png` | no (falls back to `idle`, drawn dimmed) | night mode: the body's night hours, the home at rest. Drawn as it is: make it as dark as it should be at night |
 | `link` | `poses/link.png` | no (falls back to `idle`) | the pages that link Home Assistant (finding it, the QR code): "plug it in" |
@@ -42,7 +41,7 @@ character's background. Without it do not disturb shows only its line over the c
 
 Any pose can be asked for by a card of Home Assistant (`pose: <name>` on `home_companion_card`, README, "From your
 automations"): it is shown instead of the home's pose while the card shows, by day only. The name is a pose downloaded
-from Settings → Poses, else one of the character's own poses by its state name (`working`, `muted`, ...), with that
+from Settings → Poses, else one of the character's own poses by its state name (`working`, `nod`, ...), with that
 state's animation if it loops.
 
 Extra poses to download need not be in this repository: a release tagged `poses-…` with
@@ -75,6 +74,24 @@ Rules for the pictures:
   (`offline`), or draws it smaller, whole, on the same floor (`error`, and what would still not fit).
 - No text in the pictures (the body writes in the user's language).
 
+## The microphone's lamp
+
+Optional: a lamp that is lit while the microphone is off, the sign that he does not hear. It is not a pose: the body
+draws it over the character, in front of every pose and animation and always at the same place, on every page where he
+stands (at night at 55 %), and he goes on doing what he does. While the microphone is on nothing of it is drawn.
+
+```toml
+[lamp]
+file = "poses/lamp.png"             # in poses/: RGBA, transparent background; any size
+rect = [250.0, 14.0, 428.2, 197.6]  # x0, y0, x1, y1 in the pose pictures, over idle: inside `crop`, clear of the head
+pull = 31                           # the frame of the `cord` animation at which it goes on or off
+```
+
+With a `cord` animation (below) he switches it himself: when the microphone goes off or on while the home is on
+screen, `cord` plays once and the lamp changes at its frame `pull`. Without it, and anywhere else (another page, a
+conversation, the night), the lamp just changes. A character without `[lamp]` shows only the body's own line,
+"Microphone off".
+
 ## Animations
 
 All optional; without one the still pose is shown.
@@ -86,7 +103,7 @@ All optional; without one the still pose is shown.
 | `idle` | after `wake`, again and again while the screen is awake, still on its last frame for `pause` seconds in between | `idle` |
 | `idle_2` … `idle_5` | more idle gestures, optional: played in turn with `idle` (never the same twice in a row), with `idle`'s `pause` in between; each starts and ends on the idle pose | `idle` |
 | `listening`, `thinking`, `speaking`, `error` | in a loop while the state lasts, still on its last frame for `pause` seconds between two rounds when it has one (`speaking` also while a timer rings, unless the character has `timer_finished`) | that state's pose |
-| `offline`, `muted` | in a loop while the state lasts, still on its last frame for `pause` seconds between two rounds when it has one | that state's pose |
+| `offline` | in a loop while the state lasts, still on its last frame for `pause` seconds between two rounds when it has one | that state's pose |
 | `done` | once on the home after a house command went through (if it came during the conversation, when the home comes back, within 15 s); its last frame is the `idle` pose | `idle` |
 | `fall_asleep` | once when the night layout comes (night hours, the home at rest), after the home clip under way | `idle` |
 | `sleeping` | once every `pause` seconds while asleep, the still `sleeping` pose in between (nothing redraws) | `sleeping` |
@@ -95,8 +112,7 @@ All optional; without one the still pose is shown.
 | `settings_hold` | once every `pause` seconds while a settings page is open and the screen is awake, still on its last frame in between (nothing redraws) | `settings_in`'s last frame |
 | `settings_out` | once when the settings pages are left for the home, after the settings clip under way; then the home as by day | `settings_hold`'s last frame |
 | `more_in`, `more_hold`, `more_out` | as the settings' ones, for the More page | `idle` |
-| `muted_in` | once when the microphone is switched off (on the home), after the clip under way; then `muted` in a loop. Needs `muted` and `muted_out` too, else the still `muted` pose with its loop as before | `idle` (ends on `muted`'s first frame) |
-| `muted_out` | once when it is switched on again, after the `muted` round under way; then the home as by day. `muted_in` played backwards: switched on while `muted_in` plays, it turns back from the same picture (and the other way round) | `muted`'s last frame |
+| `cord` | once when the microphone is switched off, and once when it is switched on again (on the home), after the home clip under way: he pulls the cord of the microphone's lamp (above), which changes at `[lamp]`'s `pull`. Switched back before the pull, he pulls and the lamp stays as it was; after it, he pulls again. Needs `[lamp]` | `idle` (and ends on it) |
 | `ha_in`, `ha_hold`, `ha_out` | as the settings' ones, for the Home Assistant page; `ha_hold` with no `pause` is a loop | `idle` |
 | `ha_type_in`, `ha_type`, `ha_type_out` | while a job of the Home Assistant page runs (its check, "Check and repair"): into the keys at once (fading in over the `ha_hold` frame on screen), `ha_type` in a loop, at least one whole round even for a short job, back to `ha_hold` when it ends (`ha_type_out` is `ha_type_in` backwards) | `ha_hold`'s last frame |
 | `link_in`, `link_hold`, `link_out` | the `link` pose of the Home Assistant link pages: in, a loop while they are open, out (needs all three, else the still pose) | `idle` |
@@ -109,10 +125,9 @@ conversation cuts them at once. Opening and leaving the settings pages quickly n
 one under way plays to its end, then the next. The settings sheet is decoded only while a settings page is open (and
 until `settings_out` has played), like the night's only around the night. Without `settings_in` the settings pages
 show the normal pose; without `settings_out` leaving them goes back to it at once. Between the pages and states with
-their own things (settings, More, the Home Assistant page, the microphone off) the clip under way ends, what is held
-and no longer wanted is put away (`_out`), then what is wanted comes out (`_in`): never a cut. The settings',
-the Home Assistant page's, the earmuffs' (`muted_in`/`muted_out`), the link pages' and satisfied's sheets
-are decoded only while needed. A loop that hardly moves (`muted`, `satisfied_hold`) is left at once from any frame;
+their own things (settings, More, the Home Assistant page) the clip under way ends, what is held and no longer wanted
+is put away (`_out`), then what is wanted comes out (`_in`): never a cut. The settings', the Home Assistant page's, the
+lamp's (`cord`), the link pages' and satisfied's sheets are decoded only while needed. A loop that hardly moves (`satisfied_hold`) is left at once from any frame;
 a breathing one (`ha_hold`, `ha_type`, `link_hold`) too, the next clip fading in over its frame on screen for 4
 frames; the settings' and More's rounds (a gesture) play to their end.
 

@@ -382,6 +382,10 @@ its ring and the gold fill) and No stays a target that wins.
   switching it off here would cut Home Assistant), Bluetooth (greyed while the device has no adapter), AirPlay,
   Microphone (off: no wake word, Talk still works), Night, Home Assistant; under them the volume and brightness bars
   (brightness "Auto" while it follows the light sensor).
+- **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
+  character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in
+  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere at
+  once (`Sequencer::set_lamp`, `ui/anim.rs`).
 - **Memories** (home-companion-brain; its tile in More, shown only when the brain answers: the only way in, since the
   page is used, not set): the status line (memories, model, last nightly tidy-up), TO CONFIRM (what Alfred heard once,
   such as a name: Right makes it known, Wrong drops it for good), WHAT I KNOW (what reaches the assistant in every

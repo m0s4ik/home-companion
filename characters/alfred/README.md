@@ -8,7 +8,7 @@ of home-companion.
 
 - **Poses**: 1024x1024 RGB on a flat very dark navy background, drawn with OpenAI's image model (gpt-image-2)
   from one base picture (`idle.png`, hands behind the back), one pose per state derived from it. `offline` is
-  Alfred in a deck chair under a parasol, `muted` wears ear muffs.
+  Alfred in a deck chair under a parasol.
 - **Licence**: CC0-1.0 (public domain), pictures and phrases.
 - **Animations**: made from the previous Python screen's frames (440x760 RGB, 16 fps, ~60 MB of PNG) with
   `tools/make-animation.py`: frames cut to where the figure moves and kept at their own resolution (the body scales
@@ -45,12 +45,15 @@ of home-companion.
   `more_out` (80-95: he looks ahead again), aligned on `idle.png` and matched to its brightness; its key frame was a
   pose drawn with gpt-image-2.5-flare from `idle.png`. Going from More to the settings pages he looks ahead first,
   then takes out the toolbox (and the other way round).
-- **Earmuffs**: `animations/earmuffs.png` (146 frames, 381x610, 16 fps) holds `muted_in` (0-72: he takes the
-  earmuffs from behind his back, puts them on, the tape on his mouth, arms open) and `muted_out` (73-145, the same
-  backwards), aligned on `idle.png`; the `muted` loop plays in between. Wan 2.2 on the DGX between `idle.png` and
-  `muted.png`; 2 frames fading from the idle clip before it and 4 into the `muted` loop's first frame after it (the
-  clip still moves on its last frame), so neither joint jumps. Five near-duplicate-then-jump frames of the clip
-  (22, 43, 48, 57, 61) were made again with optical flow on the DGX.
+- **The microphone's lamp**: `poses/lamp.png` (178x184 RGBA), a brass wall lamp, lit, the crossed-out microphone on
+  its globe, a cord with a knob hanging from its plate: over him, left of his head, while the microphone is off. Drawn
+  with gpt-image-2.5-flare on the dark background, then cut out with its glow as transparency (the glow, cut by the
+  picture's right edge, completed from the left side).
+- **Its cord**: `animations/cord.png` (59 frames, 292x606, 16 fps, 3.7 s), `cord`: his hand goes up to the knob (0-29),
+  tugs (the lamp changes at 31) and goes back behind him, `idle.png` to `idle.png`; the same clip switches the lamp on
+  and off. Wan 2.2 I2V A14B on the DGX, seed 42, from a pose with the raised hand (gpt-image-2.5-flare from `idle.png`)
+  to `idle.png`; the way up is the same clip backwards. Six hardly moving frames at the ends left out, a leftover over
+  the fingertips painted out, colours matched to the other home clips.
 - **Home Assistant page**: `animations/ha.png` (220 frames, 370x607, 16 fps) holds `ha_in` (0-34: the laptop from
   behind his back, opened), `ha_hold` (35-98, a 4 s loop, breathing), `ha_type_in` (99-117: fingers to the keys,
   the screen's light rises on his face), `ha_type` (118-165, a 3 s loop), `ha_type_out` (166-184, `ha_type_in`
@@ -78,8 +81,8 @@ its state, and open a pull request: contributions to the character are CC0 as we
   `satisfied.png` (a hand on his chest, a thumbs-up: such a job went well), `nod.png` (a small nod: a reflex was
   done). Drawn as POSES.md says (gpt-image-2, `quality: high`, the image edit endpoint with `idle.png`, its style,
   "Same character…", the character, then the pose), then fitted to idle's figure (height, feet) on `#03050D`.
-- **Offline and muted animations** (2026-11): `animations/offline.png` (he sips his cocktail in the deck chair) and
-  `animations/muted.png` (a small resigned shrug), Wan 2.2 I2V A14B with the source package's style block, seed 42,
+- **Offline animation** (2026-11): `animations/offline.png` (he sips his cocktail in the deck chair), Wan 2.2 I2V
+  A14B with the source package's style block, seed 42,
   the pose as first and last frame (fal.ai's turbo variant, not the package's ComfyUI workflow), every second frame
   kept (16 fps), the last one dropped, `make-animation.py --threshold 12`.
 

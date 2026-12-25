@@ -113,7 +113,7 @@ impl Look {
     }
 }
 
-/// The state of that name (`working`, `muted`), as in character.toml.
+/// The state of that name (`working`, `nod`), as in character.toml.
 fn state_named(name: &str) -> Option<State> {
     State::ALL.into_iter().find(|s| s.name() == name)
 }
@@ -452,6 +452,23 @@ pub fn set_mouth<S: Screen>(app: &S, c: &Character) {
     );
 }
 
+/// The lamp of the microphone switched off (none: the character has none): its picture and its
+/// place over the idle pose, in heights of the character, from its middle and its top.
+pub fn set_lamp<S: Screen>(app: &S, c: &Character) {
+    let Some(l) = &c.lamp else { return };
+    let (_, crop) = c.pose(State::Idle);
+    let h = crop.height() as f32;
+    let [x0, y0, x1, y1] = l.rect;
+    let middle = (crop.x0 + crop.x1) as f32 / 2.0;
+    app.set_lamp(
+        load_prop(&l.file, c.background),
+        (x0 - middle) / h,
+        (y0 - crop.y0 as f32) / h,
+        (x1 - x0) / h,
+        (y1 - y0) / h,
+    );
+}
+
 /// Local time as (day of week 0 = Sunday, day, month 0-11, hour, minute).
 pub fn local_now() -> (usize, i32, usize, i32, i32) {
     // SAFETY: time(NULL) and localtime_r only write into the struct we pass.
@@ -499,15 +516,14 @@ const BOW: Duration = Duration::from_secs(3);
 /// What decides the home's pose besides idle.
 #[derive(Debug, Clone, Copy, Default)]
 struct HomeMoment {
-    mic_off: bool,
     linking: bool,
     working: bool,
     satisfied: bool,
     nod: bool,
 }
 
-/// The home's pose for the moment, the most lasting first: the microphone off, the link pages,
-/// a job under way, one gone well, a reflex's nod; else idle.
+/// The home's pose for the moment, the most lasting first: the link pages, a job under way, one
+/// gone well, a reflex's nod; else idle.
 /// The pages that set Home Assistant up: the first start's (language, where it is) and the QR
 /// link.
 fn config_page(page: &str) -> bool {
@@ -524,9 +540,7 @@ fn cannot_link(hass_url: &str) -> &'static str {
 }
 
 fn home_state_of(m: HomeMoment) -> State {
-    if m.mic_off {
-        State::Muted
-    } else if m.linking {
+    if m.linking {
         State::Link
     } else if m.working {
         State::Working
@@ -673,7 +687,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 176] = [
+pub const DEMO_STATES: [&str; 186] = [
     "home",
     "cards",
     "cards-setup",
@@ -745,6 +759,17 @@ pub const DEMO_STATES: [&str; 176] = [
     "intercom-record",
     "control-mic-switch",
     "mic-off-dnd",
+    "mic-off-settings",
+    "mic-off-more",
+    "mic-off-night",
+    "mic-off-offline",
+    "mic-off-speaking",
+    "mic-off-compact",
+    "mic-off-mirror",
+    "cord-anim-up",
+    "cord-anim-knob",
+    "cord-anim-lit",
+    "cord-anim-off",
     "cards-quiet",
     "music-video",
     "music-big",
@@ -831,7 +856,6 @@ pub const DEMO_STATES: [&str; 176] = [
     "settings-anim-out",
     "ha-anim-hold",
     "ha-anim-type",
-    "muted-anim-in",
     "settings-panel",
     "panel-ask",
     "panel-blocked",
@@ -1079,6 +1103,58 @@ impl Demo {
             },
             "mic-off" => Demo {
                 mic_switch_off: true,
+                ..home.clone()
+            },
+            // The microphone's lamp away from the home, and the pull at its cord: the hand on its
+            // way, at the knob (the lamp still out), just after the pull.
+            "mic-off-settings" => Demo {
+                mic_switch_off: true,
+                ..page("settings")
+            },
+            "mic-off-more" => Demo {
+                mic_switch_off: true,
+                ..page("altro")
+            },
+            "mic-off-night" => Demo {
+                mic_switch_off: true,
+                night: true,
+                ..home.clone()
+            },
+            "mic-off-offline" => Demo {
+                mic_switch_off: true,
+                phase: Phase::Offline,
+                ..home.clone()
+            },
+            "mic-off-speaking" => Demo {
+                mic_switch_off: true,
+                phase: Phase::Speaking,
+                ..home.clone()
+            },
+            "mic-off-compact" => Demo {
+                mic_switch_off: true,
+                compact: true,
+                ..home.clone()
+            },
+            "mic-off-mirror" => Demo {
+                mic_switch_off: true,
+                mirror: Some((368, 800)),
+                ..page("mirror")
+            },
+            "cord-anim-up" | "cord-anim-knob" | "cord-anim-lit" => Demo {
+                mic_switch_off: true,
+                frame: Some((
+                    anim::CORD,
+                    match s {
+                        "cord-anim-up" => 18,
+                        "cord-anim-knob" => 29,
+                        _ => 33,
+                    },
+                )),
+                ..home.clone()
+            },
+            // Switched on again: the hand at the knob, the lamp not out yet.
+            "cord-anim-off" => Demo {
+                frame: Some((anim::CORD, 29)),
                 ..home.clone()
             },
             "mic-off-dnd" => Demo {
@@ -1334,7 +1410,7 @@ impl Demo {
                 frame: Some(("settings_out", 24)),
                 ..home.clone()
             },
-            // The laptop on the Home Assistant page (held, typing) and the earmuffs going on.
+            // The laptop on the Home Assistant page (held, typing).
             "ha-anim-hold" => Demo {
                 frame: Some(("ha_hold", 20)),
                 ..page("ha")
@@ -1342,10 +1418,6 @@ impl Demo {
             "ha-anim-type" => Demo {
                 frame: Some(("ha_type", 20)),
                 ..page("ha")
-            },
-            "muted-anim-in" => Demo {
-                frame: Some(("muted_in", 50)),
-                ..home.clone()
             },
             "board" | "board-confirm" | "board-empty" | "board-swipe" | "board-away" => Demo {
                 board: match s {
@@ -1684,9 +1756,8 @@ const HA_CLIPS: [&str; 6] = [
     "ha_type_out",
     "ha_out",
 ];
-/// The earmuffs going on and off: the same, while the microphone is off (the `muted` loop is
-/// decoded at start like the other loops).
-const EARMUFF_CLIPS: [&str; 2] = ["muted_in", "muted_out"];
+/// The pull at the cord of the microphone's lamp: the same, from the switch to its end.
+const CORD_CLIPS: [&str; 1] = [anim::CORD];
 /// The plug of the link pages: the same, with those pages.
 const LINK_CLIPS: [&str; 3] = ["link_in", "link_hold", "link_out"];
 /// A job gone well: the same, while it lasts (it comes after a bow: the time to decode it).
@@ -1696,7 +1767,7 @@ const SATISFIED_CLIPS: [&str; 3] = ["satisfied_in", "satisfied_hold", "satisfied
 const LAZY_CLIPS: [&[&str]; 5] = [
     &SETTINGS_CLIPS,
     &HA_CLIPS,
-    &EARMUFF_CLIPS,
+    &CORD_CLIPS,
     &LINK_CLIPS,
     &SATISFIED_CLIPS,
 ];
@@ -1978,11 +2049,9 @@ pub struct Ui<S: Screen> {
     settings_pending: RefCell<Vec<Change>>,
     settings_timer: Timer,
     /// The home's pose (a card's, or the moment's besides idle: `link`, `working`, `satisfied`,
-    /// `nod`, `muted`): the one drawn last, a reflex's nod waiting for the home, and until when
+    /// `nod`): the one drawn last, a reflex's nod waiting for the home, and until when
     /// the nod and the satisfied pose last (the satisfied one from when).
     home_pose: RefCell<Look>,
-    /// The microphone is off, as the core said last (UiCommand::Control): not before it says so.
-    mic_off: Cell<bool>,
     nod_pending: Cell<bool>,
     nod_until: Cell<Option<Instant>>,
     satisfied: Cell<Option<(Instant, Instant)>>,
@@ -2594,7 +2663,7 @@ impl<S: Screen> Ui<S> {
         let mut wanted: Vec<Animation> = Vec::new();
         if animated {
             // The night's sheet (~19 MB decoded) only around the night: Ui::night_sheets; the
-            // settings', the laptop's and the earmuffs' only while needed: Ui::lazy_sheets.
+            // settings', the laptop's and the cord's only while needed: Ui::lazy_sheets.
             for name in character::ANIMATIONS
                 .iter()
                 .filter(|n| !NIGHT_CLIPS.contains(n) && !lazy_clip(n))
@@ -2816,7 +2885,6 @@ impl<S: Screen> Ui<S> {
             settings_pending: RefCell::new(Vec::new()),
             settings_timer: Timer::default(),
             home_pose: RefCell::new(Look::Own(State::Idle)),
-            mic_off: Cell::new(false),
             nod_pending: Cell::new(false),
             nod_until: Cell::new(None),
             satisfied: Cell::new(None),
@@ -2898,6 +2966,7 @@ impl<S: Screen> Ui<S> {
             &ui.character.dir.join("poses/music.png"),
             ui.character.background,
         ));
+        set_lamp(&ui.screen, &ui.character);
         match ui.opts.demo.clone() {
             Some(d) => ui.show_demo(d),
             None => {
@@ -3595,7 +3664,7 @@ impl<S: Screen> Ui<S> {
             None
         };
         match look {
-            // A pose with its own clips in and out (the earmuffs, the plug, satisfied) is drawn
+            // A pose with its own clips in and out (the plug, satisfied) is drawn
             // by them (they start from idle, their loop holds it): under them, and before
             // them, the idle pose.
             Some(Look::Own(s)) if self.moves(s).is_none() => self.put_pose(app, s, self.pose(s)),
@@ -3605,12 +3674,11 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The mode of a pose that comes and goes with its own clips: muted (the earmuffs, then the
-    /// `muted` loop), link (the plug) and satisfied, when animations are on and the character
-    /// has all three clips of it. None: the still pose (with its loop, if any) as before.
+    /// The mode of a pose that comes and goes with its own clips: link (the plug) and satisfied,
+    /// when animations are on and the character has all three clips of it. None: the still pose
+    /// (with its loop, if any) as before.
     fn moves(&self, s: State) -> Option<Mode> {
         let (mode, clips) = match s {
-            State::Muted => (Mode::Muted, ["muted_in", "muted", "muted_out"]),
             State::Link => (Mode::Link, LINK_CLIPS),
             State::Satisfied => (Mode::Satisfied, SATISFIED_CLIPS),
             _ => return None,
@@ -3622,6 +3690,27 @@ impl<S: Screen> Ui<S> {
     /// The character moves (not `--state`, animations on).
     fn animated(&self) -> bool {
         self.opts.screen.animations && self.opts.demo.is_none()
+    }
+
+    /// The character's lamp lit while the microphone is off: on the home, seen, he pulls its cord;
+    /// anywhere else (a page, a conversation, the night, Home Assistant's view) it changes at once.
+    fn light_lamp(&self, on: bool) {
+        let seen = self.animated()
+            && self.view.get() == Phase::Home
+            && self.screen.get_page() == "home"
+            && !super::webview::visible()
+            && !self.mirror_shown();
+        let pull = self
+            .character
+            .lamp
+            .as_ref()
+            .filter(|_| seen && self.character.animation(anim::CORD).is_some())
+            .map(|l| l.pull);
+        self.motion
+            .borrow_mut()
+            .seq
+            .set_lamp(on, pull, Instant::now());
+        self.step();
     }
 
     /// The nod is a clip played once on the home (else the still pose for [`NOD_FOR`]).
@@ -3667,7 +3756,6 @@ impl<S: Screen> Ui<S> {
         let now = Instant::now();
         let page = self.screen.get_page();
         let s = home_state_of(HomeMoment {
-            mic_off: self.mic_off.get(),
             linking: page.as_str() == "setup",
             working: self.update_going() || self.ha_page.borrow().busy,
             satisfied: self
@@ -3691,7 +3779,7 @@ impl<S: Screen> Ui<S> {
     }
 
     /// How the home moves with its pose: `wake` and `idle` over idle, a pose with its own loop
-    /// as in a conversation (the muted pose, the deck chair of `offline`), the others still (an
+    /// as in a conversation (the deck chair of `offline`), the others still (an
     /// idle clip would draw idle over them). The night's and the settings' clips are not
     /// decoded by day: their poses stay still here.
     fn home_mode(&self, s: State) -> Mode {
@@ -3952,7 +4040,7 @@ impl<S: Screen> Ui<S> {
     }
 
     /// Decodes the sheets of [`LAZY_CLIPS`] when the sequencer needs them (a settings page,
-    /// the Home Assistant page, the microphone off), frees them once their last clip has played.
+    /// the Home Assistant page, the lamp's cord), frees them once their last clip has played.
     fn lazy_sheets(&self) {
         if self.opts.demo.is_some() || !self.opts.screen.animations {
             return;
@@ -4239,6 +4327,7 @@ impl<S: Screen> Ui<S> {
             self.backlight_to(level);
         }
         self.present(show);
+        self.screen.set_lamp_lit(self.motion.borrow().seq.lamp());
         if moving && !self.frame_timer.running() {
             let ui = self.this.borrow().clone();
             let fps = self
@@ -4450,13 +4539,23 @@ impl<S: Screen> Ui<S> {
             "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5"
             | "fall_asleep" | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold"
             | "settings_out" => State::Idle,
-            // The earmuffs and the laptop start from idle (same crop as the muted pose).
-            "muted_in" | "muted_out" | "ha_in" | "ha_hold" | "ha_type_in" | "ha_type"
-            | "ha_type_out" | "ha_out" | "link_in" | "link_hold" | "link_out" | "satisfied_in"
-            | "satisfied_hold" | "satisfied_out" | "nod" => State::Idle,
+            // The pull at the lamp's cord and the laptop start from idle.
+            anim::CORD
+            | "ha_in"
+            | "ha_hold"
+            | "ha_type_in"
+            | "ha_type"
+            | "ha_type_out"
+            | "ha_out"
+            | "link_in"
+            | "link_hold"
+            | "link_out"
+            | "satisfied_in"
+            | "satisfied_hold"
+            | "satisfied_out"
+            | "nod" => State::Idle,
             // A downloaded pose is drawn as the idle pose is (render_card_pose).
             anim::CARD_POSE => State::Idle,
-            "muted" => State::Muted,
             "offline" => State::Offline,
             // A card's pose on the home with its state's clip (`thinking`): that state's crop.
             name if self.view.get() == Phase::Home => state_named(name).unwrap_or(State::Idle),
@@ -5317,6 +5416,10 @@ impl<S: Screen> Ui<S> {
         if d.mic_switch_off {
             self.screen.set_mic_off(true, &w("mic_off_line"));
         }
+        // In the frames of the cord before the pull the lamp is still as it was.
+        let pull = self.character.lamp.as_ref().map_or(0, |l| l.pull);
+        let before = matches!(d.frame, Some((anim::CORD, i)) if i < pull);
+        self.light_lamp(d.mic_switch_off != before);
         if let Some(on) = d.mic_hud {
             self.screen
                 .set_mic_hud(true, on, &w(if on { "mic_hud_on" } else { "mic_hud_off" }));
@@ -5676,8 +5779,7 @@ impl<S: Screen> Ui<S> {
                 let line = self.locale.borrow().text("mic_off_line").to_string();
                 self.screen.set_mic_off(!mic_on, &line);
                 self.refresh_control();
-                self.mic_off.set(!mic_on);
-                self.refresh_home_pose();
+                self.light_lamp(!mic_on);
             }
             UiCommand::MicSwitch(on) => self.show_mic_switch(on),
             UiCommand::ReflexDone => self.nod(),
@@ -9681,14 +9783,6 @@ mod tests {
             }),
             State::Link
         );
-        assert_eq!(
-            home_state_of(HomeMoment {
-                mic_off: true,
-                linking: true,
-                ..m
-            }),
-            State::Muted
-        );
     }
 
     #[test]
@@ -9715,21 +9809,23 @@ mod tests {
         // A state without a pose of its own, or no such name: the card shows alone.
         assert_eq!(card_look_of("timer_finished", false, alfred), None);
         assert_eq!(card_look_of("laundry", false, alfred), None);
+        // Nor is the microphone off a pose any more: it is the lamp.
+        assert_eq!(card_look_of("muted", false, alfred), None);
     }
 
     #[test]
     fn a_card_s_pose_in_place_of_the_moment_s() {
         let card = Some(Look::Own(State::Thinking));
         // On the home a card's pose over any moment's pose.
-        for moment in [State::Idle, State::Muted, State::Working, State::Nod] {
+        for moment in [State::Idle, State::Satisfied, State::Working, State::Nod] {
             assert_eq!(
                 home_look_of(card.clone(), false, moment),
                 card.clone().unwrap()
             );
         }
         assert_eq!(
-            home_look_of(None, false, State::Muted),
-            Look::Own(State::Muted)
+            home_look_of(None, false, State::Satisfied),
+            Look::Own(State::Satisfied)
         );
         // The settings and More pages keep theirs: the moment's (idle, link, working).
         assert_eq!(
@@ -10886,6 +10982,22 @@ mod tests {
         PathBuf,
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        headless_ui_of(name, alfred, false, radio, before)
+    }
+
+    /// The same with any character, its animations on or off.
+    fn headless_ui_of(
+        name: &str,
+        character: Character,
+        animations: bool,
+        radio: bool,
+        before: impl FnOnce(&Path),
+    ) -> (
+        Rc<Ui<super::super::sw::CompanionWindow>>,
+        PathBuf,
+        std::sync::mpsc::Receiver<CoreEvent>,
+    ) {
         let dir =
             std::env::temp_dir().join(format!("home-companion-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -10897,8 +11009,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let character =
-            Rc::new(character::load(&character::repo_characters().join("alfred")).unwrap());
+        let character = Rc::new(character);
         let (tx, rx) = std::sync::mpsc::channel();
         let opts = UiOptions {
             locales: locale::repo_locales(),
@@ -10906,7 +11017,7 @@ mod tests {
             sample_weather: false,
             demo: None,
             screen: ScreenOptions {
-                animations: false,
+                animations,
                 ..Default::default()
             },
             state_dir: Some(dir.clone()),
@@ -10929,6 +11040,137 @@ mod tests {
             dir,
             rx,
         )
+    }
+
+    fn mic(on: bool) -> UiCommand {
+        UiCommand::Control {
+            airplay: None,
+            mic_on: on,
+            mic_switch_off: false,
+        }
+    }
+
+    /// The microphone's lamp is lit on every page and in every state, always at the place the
+    /// character gives it, and goes out with it.
+    #[test]
+    fn the_lamp_is_lit_wherever_the_character_is() {
+        let (ui, dir, _rx) = headless_ui_rx("lamp");
+        let w = &ui.screen;
+        ui.end_loading();
+        // x 250..428, y 14..198 of the pose, drawn 740 px tall from y 30, its crop on x 212.
+        let k = 740.0 / 1024.0;
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+        near(212.0 + w.get_lamp_x() * 740.0, 212.0 + (250.0 - 512.0) * k);
+        near(w.get_lamp_y() * 740.0, 14.0 * k);
+        near(w.get_lamp_w() * 740.0, 178.2 * k);
+        near(w.get_lamp_h() * 740.0, 183.6 * k);
+        assert_eq!(w.get_lamp().size().width, 178);
+        ui.show(Phase::Home);
+        assert!(!w.get_lamp_lit());
+        for page in ["home", "settings", "altro", "ha", "timers", "home"] {
+            w.set_page(page.into());
+            ui.on_page(page);
+            for lit in [true, false] {
+                ui.apply(mic(!lit));
+                assert_eq!((w.get_lamp_lit(), w.get_mic_off()), (lit, lit), "{page}");
+            }
+        }
+        ui.apply(mic(false));
+        for p in [
+            Phase::Listening,
+            Phase::Thinking,
+            Phase::Speaking,
+            Phase::Error,
+            Phase::Ringing,
+            Phase::Offline,
+            Phase::Home,
+        ] {
+            ui.show(p);
+            assert!(w.get_lamp_lit(), "{p:?}");
+        }
+        // The home's pose is the usual one under it.
+        assert_eq!(ui.home_look(), Look::Own(State::Idle));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Drawn too: over the stage, and over the character of Home Assistant's view when it cannot
+    /// open (the same place), only while it is lit.
+    #[test]
+    fn the_lamp_is_drawn_over_the_view_s_notice_too() {
+        use super::super::sw::CasaBridge;
+        let (ui, dir, _rx) = headless_ui_rx("lamp-drawn");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        // The globe, beside the crossed-out microphone: nearly white, or the flat background.
+        let globe = || {
+            slint::platform::update_timers_and_animations();
+            let snap = w.window().take_snapshot().unwrap();
+            snap.as_slice()[(117 * snap.width() + 80) as usize].r
+        };
+        for view in [false, true] {
+            let casa = slint::ComponentHandle::global::<CasaBridge>(w);
+            casa.set_visible(view);
+            casa.set_status("error".into());
+            ui.apply(mic(true));
+            assert!(globe() < 20, "{view}");
+            ui.apply(mic(false));
+            assert!(globe() > 200, "{view}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_character_without_a_lamp() {
+        let mut c = character::load(&character::repo_characters().join("alfred")).unwrap();
+        c.lamp = None;
+        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, |_| {});
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        ui.apply(mic(false));
+        // Only the words; no picture to draw, no pull.
+        assert!(w.get_mic_off() && w.get_lamp().size().width == 0);
+        assert!(!ui.motion.borrow().seq.uses(&CORD_CLIPS));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With the animations on: on the home the lamp waits for the pull at its cord, whose sheet is
+    /// decoded for it; on a page it changes at once.
+    #[test]
+    fn the_cord_is_pulled_on_the_home_only() {
+        let c = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let pull = c.lamp.as_ref().unwrap().pull;
+        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, |_| {});
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        w.set_page("settings".into());
+        ui.on_page("settings");
+        ui.apply(mic(false));
+        assert!(w.get_lamp_lit() && !ui.motion.borrow().seq.uses(&CORD_CLIPS));
+        ui.apply(mic(true));
+        assert!(!w.get_lamp_lit());
+
+        w.set_page("home".into());
+        ui.on_page("home");
+        ui.apply(mic(false));
+        // The words at once, the lamp at the pull.
+        assert!(w.get_mic_off() && !w.get_lamp_lit());
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut last = None;
+        while !w.get_lamp_lit() {
+            assert!(Instant::now() < end, "no pull: {last:?}");
+            std::thread::sleep(Duration::from_millis(5));
+            ui.poll();
+            ui.step();
+            last = Some(ui.motion.borrow().shown);
+        }
+        assert!(
+            matches!(last, Some(Show::Frame { clip: anim::CORD, index }) if index >= pull),
+            "{last:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The radio's controls on a real (headless) screen reach the core: the widget's disc and

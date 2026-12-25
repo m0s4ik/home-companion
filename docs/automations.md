@@ -52,7 +52,7 @@ With `pose`, the character takes that pose on the home for as long as the card s
 looping one (the deck chair of `offline`), also while an announcement is said over it; not at night, and the
 conversation's poses stay as they are. The settings and More pages keep their own animation. The name is either a pose
 you downloaded (below), looked for first, or one of the character's own by its state name (`working`, `satisfied`,
-`link`, `nod`, `muted`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
+`link`, `nod`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
 and `_`; any other name, and the card shows alone.
 
 **Settings → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest

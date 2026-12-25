@@ -25,7 +25,7 @@ import { ScrollFade, MusicBar, CornerClock,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
     Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
     DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
-    SoundGlyph, SoundsNotice
+    SoundGlyph, SoundsNotice, Lamp, CharacterLamp
 } from "design/components.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
@@ -797,6 +797,15 @@ export component CompanionWindow inherits Window {
     // `poses/music.png`; Alfred's is a brass gramophone on the floor), notes rising from it
     // while the sound plays. A prop, not a pose: every pose and animation stays as it is.
     in property <image> music-prop;
+    // The microphone off: a lamp lit over the character (the character's `[lamp]`; Alfred's is a
+    // brass wall lamp with the crossed-out microphone on its globe), whatever it does and wherever
+    // it is drawn, always at the same place (Rust: its box, in heights of the character).
+    in-out property <image> lamp <=> Lamp.picture;
+    in-out property <float> lamp-x <=> Lamp.left;
+    in-out property <float> lamp-y <=> Lamp.top;
+    in-out property <float> lamp-w <=> Lamp.across;
+    in-out property <float> lamp-h <=> Lamp.down;
+    in-out property <bool> lamp-lit <=> Lamp.lit;
     // An animation frame of the character, drawn instead of the pose while it is set (Rust
     // places it where the animation's rect falls on the pose; only this box redraws).
     in property <image> frame;
@@ -1681,6 +1690,14 @@ export component CompanionWindow inherits Window {
         source: root.frame;
         image-fit: fill;
         visible: root.frame.width > 0;
+    }
+    // Over the pose and its frames, at the night's light by night. A wide scene moves, the lamp
+    // does not.
+    CharacterLamp {
+        cx: root.character-cx;
+        top: root.character-top;
+        tall: root.character-height;
+        opacity: root.night-home ? 0.55 : 1.0;
     }
     // On the floor at the character's right foot, at the night's light by night; it fades in
     // and out with do not disturb.
@@ -6692,6 +6709,11 @@ export component CompanionWindow inherits Window {
                 width: root.pose.height > 0 ? self.height * root.pose.width / root.pose.height : 0px;
                 source: root.pose;
                 image-fit: fill;
+            }
+            CharacterLamp {
+                cx: parent.width / 2;
+                top: parent.pose-y;
+                tall: parent.pose-h;
             }
             // Nothing going on: the invitation, quiet.
             if !root.conversation: Text {

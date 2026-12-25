@@ -4124,3 +4124,28 @@ export component WidgetPanel inherits Rectangle {
         }
     }
 }
+
+// The lamp lit while the microphone is off: its picture, and its box over the character in heights
+// of it (from its middle and its top). Set by Rust; without a picture nothing is drawn.
+export global Lamp {
+    in-out property <image> picture;
+    in-out property <float> left;
+    in-out property <float> top;
+    in-out property <float> across;
+    in-out property <float> down;
+    in-out property <bool> lit: false;
+}
+
+// The lamp over a character drawn `tall` high, centred on `cx`, from `top` down.
+export component CharacterLamp inherits Image {
+    in property <length> cx;
+    in property <length> top;
+    in property <length> tall;
+    x: root.cx + Lamp.left * root.tall;
+    y: root.top + Lamp.top * root.tall;
+    width: Lamp.across * root.tall;
+    height: Lamp.down * root.tall;
+    source: Lamp.picture;
+    image-fit: fill;
+    visible: Lamp.lit && Lamp.picture.width > 0;
+}

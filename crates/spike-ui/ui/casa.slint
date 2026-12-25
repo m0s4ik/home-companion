@@ -15,7 +15,7 @@
 
 import { Theme, Grid } from "design/tokens.slint";
 import { Icons } from "design/icons.slint";
-import { Icon, BareButton, PrimaryButton, PillButton, Dialog } from "design/components.slint";
+import { Icon, BareButton, PrimaryButton, PillButton, Dialog, CharacterLamp } from "design/components.slint";
 
 export struct CasaMenuRow {
     label: string,
@@ -163,6 +163,11 @@ export component CasaScreen inherits Rectangle {
                 width: self.p.height > 0 ? self.height * self.p.width / self.p.height : 0px;
                 source: self.p;
                 image-fit: fill;
+            }
+            CharacterLamp {
+                cx: root.stage-cx;
+                top: root.stage-top;
+                tall: root.stage-height;
             }
             if root.first-load: Text {
                 x: Grid.col-x;
