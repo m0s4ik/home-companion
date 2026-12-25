@@ -159,7 +159,7 @@ characters/alfred/
   character.toml      name, languages, wake word as shown, colours, which pose for which state,
                       phrases per language, animations
   persona.<lang>.md   the personality given to the "Alfred" agent in Home Assistant
-  poses/*.png         one picture per state (idle, listening, thinking, speaking, error, offline, sleeping…), the microphone's lamp
+  poses/*.png         one picture per state (idle, listening, thinking, speaking, error, offline, sleeping…), the microphone's lamp (its layers: lamp, glow, cord)
   animations/*.png    sheets of frames for loading, wake-up, idle, the states and the night (section 7)
   sounds/*.wav        the body's cues (wake, done, bell, timer set…)
   grammar/<lang>.toml the reflex phrases for Vosk

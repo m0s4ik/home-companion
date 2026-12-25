@@ -384,8 +384,10 @@ its ring and the gold fill) and No stays a target that wins.
   (brightness "Auto" while it follows the light sensor).
 - **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
   character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in
-  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere at
-  once (`Sequencer::set_lamp`, `ui/anim.rs`).
+  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
+  changes by itself (`Sequencer::set_lamp`, `ui/anim.rs`). Either way its light comes in 6 frames and goes in 5, the
+  glow later and sooner; out, nothing of it is drawn. `ui/lamp.rs` puts its layers together (lamp, glow, cord) into one
+  small picture, only when the light or the hand on the cord changes.
 - **Memories** (home-companion-brain; its tile in More, shown only when the brain answers: the only way in, since the
   page is used, not set): the status line (memories, model, last nightly tidy-up), TO CONFIRM (what Alfred heard once,
   such as a name: Right makes it known, Wrong drops it for good), WHAT I KNOW (what reaches the assistant in every

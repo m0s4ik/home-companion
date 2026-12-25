@@ -177,6 +177,24 @@ pub struct Lamp {
     pub rect: [f32; 4],
     /// The frame of the `cord` animation (counted from its first) at which it goes on or off.
     pub pull: u32,
+    /// Its glow, a picture of the same size and place: it comes after the lamp and goes before it.
+    pub glow: Option<PathBuf>,
+    pub cord: Option<LampCord>,
+}
+
+/// The cord of the lamp: a picture of the same size and place as the lamp's, which follows the
+/// hand in the `cord` animation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LampCord {
+    pub file: PathBuf,
+    /// The y, in the pose pictures, from which it is the knob: over it the cord stretches.
+    pub knob: f32,
+    /// The frame of the `cord` animation in which the hand closes on the knob.
+    pub first: u32,
+    /// From there, a frame each while the hand holds it: how far it has moved the knob, x and y.
+    pub pull: Vec<[f32; 2]>,
+    /// How far the knob swings once let go.
+    pub swing: f32,
 }
 
 /// The animations a character may have (characters/README.md, "Animations").
@@ -354,6 +372,21 @@ struct RawLamp {
     rect: [f32; 4],
     #[serde(default)]
     pull: u32,
+    glow: Option<String>,
+    cord: Option<RawLampCord>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLampCord {
+    file: String,
+    knob: f32,
+    #[serde(default)]
+    first: u32,
+    #[serde(default)]
+    pull: Vec<[f32; 2]>,
+    #[serde(default)]
+    swing: f32,
 }
 
 #[derive(Deserialize, Default)]
@@ -636,12 +669,25 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
     }
 
     let lamp = raw.lamp.as_ref().map(|l| {
-        let file = dir.join(&l.file);
-        if l.file.contains("..") || !l.file.starts_with("poses/") {
-            errors.push(format!("lamp.file = {:?}: must be in poses/", l.file));
-        } else if let Err(e) = png_size(&file) {
-            errors.push(format!("lamp: {}: {e}", l.file));
-        }
+        let mut size = None;
+        let mut picture = |key: &str, file: &str| {
+            let path = dir.join(file);
+            if file.contains("..") || !file.starts_with("poses/") {
+                errors.push(format!("{key} = {file:?}: must be in poses/"));
+                return path;
+            }
+            match png_size(&path) {
+                Ok(s) if *size.get_or_insert(s) != s => {
+                    errors.push(format!("{key}: {file}: not the size of lamp.file"));
+                }
+                Ok(_) => {}
+                Err(e) => errors.push(format!("lamp: {file}: {e}")),
+            }
+            path
+        };
+        let file = picture("lamp.file", &l.file);
+        let glow = l.glow.as_ref().map(|f| picture("lamp.glow", f));
+        let cord_file = l.cord.as_ref().map(|c| picture("lamp.cord.file", &c.file));
         let [x0, y0, x1, y1] = l.rect;
         let (pw, ph) = (pose_size.0 as f32, pose_size.1 as f32);
         if !(x0 < x1 && y0 < y1 && x0 >= 0.0 && y0 >= 0.0 && x1 <= pw && y1 <= ph) {
@@ -659,10 +705,35 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
                 c.end.saturating_sub(c.first)
             ));
         }
+        if let Some(c) = &l.cord {
+            if !(c.knob > y0 && c.knob < y1) {
+                errors.push(format!("lamp.cord.knob = {}: outside lamp.rect", c.knob));
+            }
+            // At most as far down as the lamp is tall, never up over half the way to its top.
+            let (wide, tall) = (x1 - x0, y1 - y0);
+            let near =
+                |p: &[f32; 2]| p[0].abs() <= wide && ((y0 - c.knob) / 2.0..=tall).contains(&p[1]);
+            if !c.pull.iter().all(near) || !(-wide..=wide).contains(&c.swing) {
+                errors.push("lamp.cord: `pull` or `swing` farther than the lamp is big".into());
+            }
+            if let Some(a) = animations.get("cord")
+                && c.first as usize + c.pull.len() > a.end.saturating_sub(a.first) as usize
+            {
+                errors.push("lamp.cord.pull goes on after animations.cord's last frame".into());
+            }
+        }
         Lamp {
             file,
             rect: l.rect,
             pull: l.pull,
+            glow,
+            cord: l.cord.as_ref().zip(cord_file).map(|(c, file)| LampCord {
+                file,
+                knob: c.knob,
+                first: c.first,
+                pull: c.pull.clone(),
+                swing: c.swing,
+            }),
         }
     });
     if lamp.is_none() && animations.contains_key("cord") {
@@ -1129,7 +1200,13 @@ mod tests {
         let lamp = c.lamp.as_ref().unwrap();
         assert!(lamp.file.ends_with("poses/lamp.png"));
         assert!(lamp.rect[0] >= c.crop.x0 as f32 && lamp.rect[2] <= c.mouth.x0 as f32);
-        assert_eq!((c.animation("cord").unwrap().frames(), lamp.pull), (59, 31));
+        assert_eq!((c.animation("cord").unwrap().frames(), lamp.pull), (64, 32));
+        // Its cord follows the fist from the grip to the opening, the farthest at the pull.
+        let cord = lamp.cord.as_ref().unwrap();
+        assert_eq!((cord.first, cord.pull.len()), (24, 16));
+        let down = |i: u32| cord.pull[(i - cord.first) as usize][1];
+        assert!(down(24) == 0.0 && down(39) == 0.0);
+        assert!((24..40).all(|i| down(i) <= down(lamp.pull)));
         // The laptop: one sheet; he rests between two rounds of the holding and of the typing.
         let ha = [
             "ha_in",
@@ -1278,13 +1355,29 @@ mod tests {
             format!("{}{}", &t[..from], &t[from + len..])
         };
         let write = |t: &str| std::fs::write(dir.join("character.toml"), t).unwrap();
-        let no_lamp = cut(&toml, "[lamp]");
+        let no_lamp = cut(&cut(&toml, "[lamp.cord]"), "[lamp]");
         write(&no_lamp);
         assert!(load(&dir).unwrap_err()[0].contains("there is no [lamp]"));
         write(&cut(&no_lamp, "[animations.cord]"));
         assert_eq!(load(&dir).unwrap().lamp, None);
-        write(&toml.replace("pull = 31", "pull = 59"));
-        assert!(load(&dir).unwrap_err()[0].contains("lamp.pull = 59"));
+        write(&toml.replace("pull = 32", "pull = 64"));
+        assert!(load(&dir).unwrap_err()[0].contains("lamp.pull = 64"));
+        // Nor need it have a glow or a cord that moves; what it has must fit.
+        write(&cut(&toml, "[lamp.cord]").replace("glow = \"poses/lamp-glow.png\"\n", ""));
+        let plain = load(&dir).unwrap().lamp.unwrap();
+        assert_eq!((plain.glow, plain.cord), (None, None));
+        for (from, to, want) in [
+            ("first = 24", "first = 49", "last frame"),
+            ("knob = 162.0", "knob = 10.0", "lamp.cord.knob"),
+            ("swing = 4.3", "swing = 900", "farther"),
+            ("65.2", "650", "farther"),
+            ("poses/lamp-glow", "poses/idle", "not the size"),
+            ("poses/lamp-cord", "lamp-cord", "must be in poses/"),
+        ] {
+            write(&toml.replace(from, to));
+            let e = load(&dir).unwrap_err().join("\n");
+            assert!(e.contains(want), "{to}: {e}");
+        }
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 

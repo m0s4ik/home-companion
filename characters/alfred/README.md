@@ -45,15 +45,18 @@ of home-companion.
   `more_out` (80-95: he looks ahead again), aligned on `idle.png` and matched to its brightness; its key frame was a
   pose drawn with gpt-image-2.5-flare from `idle.png`. Going from More to the settings pages he looks ahead first,
   then takes out the toolbox (and the other way round).
-- **The microphone's lamp**: `poses/lamp.png` (178x184 RGBA), a brass wall lamp, lit, the crossed-out microphone on
-  its globe, a cord with a knob hanging from its plate: over him, left of his head, while the microphone is off. Drawn
-  with gpt-image-2.5-flare on the dark background, then cut out with its glow as transparency (the glow, cut by the
-  picture's right edge, completed from the left side).
-- **Its cord**: `animations/cord.png` (59 frames, 292x606, 16 fps, 3.7 s), `cord`: his hand goes up to the knob (0-29),
-  tugs (the lamp changes at 31) and goes back behind him, `idle.png` to `idle.png`; the same clip switches the lamp on
-  and off. Wan 2.2 I2V A14B on the DGX, seed 42, from a pose with the raised hand (gpt-image-2.5-flare from `idle.png`)
-  to `idle.png`; the way up is the same clip backwards. Six hardly moving frames at the ends left out, a leftover over
-  the fingertips painted out, colours matched to the other home clips.
+- **The microphone's lamp**: a brass wall lamp, the crossed-out microphone on its globe, a cord with a knob hanging
+  from its plate: over him, left of his head, while the microphone is off. Three layers of 178x184 RGBA:
+  `poses/lamp.png` (the lamp), `poses/lamp-glow.png` (the light around the globe) and `poses/lamp-cord.png` (the cord
+  and its knob); together they are the one picture, lit, drawn with gpt-image-2.5-flare on the dark background, then
+  cut out with its glow as transparency (the glow, cut by the picture's right edge, completed from the left side).
+- **Its cord**: `animations/cord.png` (64 frames, 288x606, 16 fps, 4 s), `cord`: his open hand goes up to the knob
+  (0-21) and closes on it (22-24), pulls it down (28-32, the lamp changes at 32), holds it (33-34), lets it back up and
+  opens (35-42) and goes back behind him, `idle.png` to `idle.png`; the same clip switches the lamp on and off. The
+  cord is not in the frames: the body draws it, longer as the fist goes down (`[lamp.cord]` in `character.toml`,
+  measured on the frames). Wan 2.2 I2V A14B on the DGX between key poses drawn with gpt-image-2.5-flare from
+  `idle.png` (hand open at the knob, closed on it, pulled down); the way back is the same frames backwards. Colours
+  matched to `idle.png`.
 - **Home Assistant page**: `animations/ha.png` (220 frames, 370x607, 16 fps) holds `ha_in` (0-34: the laptop from
   behind his back, opened), `ha_hold` (35-98, a 4 s loop, breathing), `ha_type_in` (99-117: fingers to the keys,
   the screen's light rises on his face), `ha_type` (118-165, a 3 s loop), `ha_type_out` (166-184, `ha_type_in`

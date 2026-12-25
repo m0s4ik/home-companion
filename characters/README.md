@@ -83,14 +83,28 @@ stands (at night at 55 %), and he goes on doing what he does. While the micropho
 ```toml
 [lamp]
 file = "poses/lamp.png"             # in poses/: RGBA, transparent background; any size
+glow = "poses/lamp-glow.png"        # optional: the light around it, a picture of the same size and place
 rect = [250.0, 14.0, 428.2, 197.6]  # x0, y0, x1, y1 in the pose pictures, over idle: inside `crop`, clear of the head
-pull = 31                           # the frame of the `cord` animation at which it goes on or off
+pull = 32                           # the frame of the `cord` animation at which it goes on or off
+
+[lamp.cord]                         # optional: its cord, which follows the hand
+file = "poses/lamp-cord.png"        # the same size and place again: the cord and, under it, its knob
+knob = 162.0                        # the y (in the pose pictures) where the knob begins: over it the cord stretches
+first = 24                          # the frame of `cord` in which the hand closes on the knob
+pull = [[0, 0], [2.5, 6.2], ...]    # one a frame while it holds it: how far the knob has moved, x and y
+swing = 4.3                         # optional: how far the knob swings once let go
 ```
 
+It never comes or goes at once: from the frame it changes in, the lamp takes 6 frames (at 16 fps) to its full light
+and 5 to go out, the glow coming after it and going before it. The body has the steps (`LIGHT_ON`, `LIGHT_OFF` in
+`ui/anim.rs`).
+
 With a `cord` animation (below) he switches it himself: when the microphone goes off or on while the home is on
-screen, `cord` plays once and the lamp changes at its frame `pull`. Without it, and anywhere else (another page, a
-conversation, the night), the lamp just changes. A character without `[lamp]` shows only the body's own line,
-"Microphone off".
+screen, `cord` plays once and the lamp changes from its frame `pull` on. Switching it on, he pulls a cord that is not
+there to see yet; switching it off, the cord hangs from the lamp, goes behind his hand where the hand is light (a
+glove), and in the frames of `pull` everything under the top of the closed hand is hidden. Without that animation, and
+anywhere else (another page, a conversation, the night), the light just comes or goes. A character without `[lamp]`
+shows only the body's own line, "Microphone off".
 
 ## Animations
 

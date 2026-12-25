@@ -23,6 +23,7 @@ use super::anim::{self, Clip, Mode, Playhead, Sequencer, Show, Timing};
 use super::backlight::{Awake, Backlight, Fade, Levels, WakeSource};
 use super::cards::{self, Alive, CardWords};
 use super::house::{self, Dnd, HouseCards};
+use super::lamp::{Hand, LampArt};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
@@ -452,21 +453,25 @@ pub fn set_mouth<S: Screen>(app: &S, c: &Character) {
     );
 }
 
-/// The lamp of the microphone switched off (none: the character has none): its picture and its
+/// The lamp of the microphone switched off (none: the character has none), out: its layers, and its
 /// place over the idle pose, in heights of the character, from its middle and its top.
-pub fn set_lamp<S: Screen>(app: &S, c: &Character) {
-    let Some(l) = &c.lamp else { return };
+fn load_lamp<S: Screen>(app: &S, c: &Character) -> Option<LampArt> {
+    let art = LampArt::new(c.lamp.as_ref()?, |p| {
+        load_prop(p, c.background)
+            .to_rgba8()
+            .filter(|p| p.width() > 0)
+    })?;
     let (_, crop) = c.pose(State::Idle);
     let h = crop.height() as f32;
-    let [x0, y0, x1, y1] = l.rect;
+    let [x0, y0, x1, y1] = art.rect();
     let middle = (crop.x0 + crop.x1) as f32 / 2.0;
-    app.set_lamp(
-        load_prop(&l.file, c.background),
+    app.set_lamp_rect(
         (x0 - middle) / h,
         (y0 - crop.y0 as f32) / h,
         (x1 - x0) / h,
         (y1 - y0) / h,
     );
+    Some(art)
 }
 
 /// Local time as (day of week 0 = Sunday, day, month 0-11, hour, minute).
@@ -687,7 +692,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 186] = [
+pub const DEMO_STATES: [&str; 200] = [
     "home",
     "cards",
     "cards-setup",
@@ -766,10 +771,24 @@ pub const DEMO_STATES: [&str; 186] = [
     "mic-off-speaking",
     "mic-off-compact",
     "mic-off-mirror",
-    "cord-anim-up",
-    "cord-anim-knob",
-    "cord-anim-lit",
-    "cord-anim-off",
+    "cord-lit-20",
+    "cord-lit-24",
+    "cord-lit-27",
+    "cord-lit-30",
+    "cord-lit-32",
+    "cord-lit-33",
+    "cord-lit-35",
+    "cord-lit-38",
+    "cord-lit-42",
+    "cord-out-20",
+    "cord-out-24",
+    "cord-out-27",
+    "cord-out-30",
+    "cord-out-32",
+    "cord-out-33",
+    "cord-out-35",
+    "cord-out-38",
+    "cord-out-42",
     "cards-quiet",
     "music-video",
     "music-big",
@@ -1105,8 +1124,7 @@ impl Demo {
                 mic_switch_off: true,
                 ..home.clone()
             },
-            // The microphone's lamp away from the home, and the pull at its cord: the hand on its
-            // way, at the knob (the lamp still out), just after the pull.
+            // The microphone's lamp away from the home.
             "mic-off-settings" => Demo {
                 mic_switch_off: true,
                 ..page("settings")
@@ -1140,23 +1158,16 @@ impl Demo {
                 mirror: Some((368, 800)),
                 ..page("mirror")
             },
-            "cord-anim-up" | "cord-anim-knob" | "cord-anim-lit" => Demo {
-                mic_switch_off: true,
-                frame: Some((
-                    anim::CORD,
-                    match s {
-                        "cord-anim-up" => 18,
-                        "cord-anim-knob" => 29,
-                        _ => 33,
-                    },
-                )),
-                ..home.clone()
-            },
-            // Switched on again: the hand at the knob, the lamp not out yet.
-            "cord-anim-off" => Demo {
-                frame: Some((anim::CORD, 29)),
-                ..home.clone()
-            },
+            // The pull at its cord, that frame of it: the lamp being lit (the microphone goes off)
+            // or put out.
+            _ if s.starts_with("cord-") && DEMO_STATES.contains(&s) => {
+                let (to, frame) = s["cord-".len()..].split_once('-')?;
+                Demo {
+                    mic_switch_off: to == "lit",
+                    frame: Some((anim::CORD, frame.parse().ok()?)),
+                    ..home.clone()
+                }
+            }
             "mic-off-dnd" => Demo {
                 mic_switch_off: true,
                 dnd: true,
@@ -2048,6 +2059,10 @@ pub struct Ui<S: Screen> {
     /// Settings applied but not written yet, and the timer that writes them (settings_model).
     settings_pending: RefCell<Vec<Change>>,
     settings_timer: Timer,
+    /// The character's lamp, and what was drawn of it last (its light and its glow in 255ths, the
+    /// frame of the pull).
+    lamp: Option<LampArt>,
+    lamp_drawn: Cell<(u8, u8, Option<u32>)>,
     /// The home's pose (a card's, or the moment's besides idle: `link`, `working`, `satisfied`,
     /// `nod`): the one drawn last, a reflex's nod waiting for the home, and until when
     /// the nod and the satisfied pose last (the satisfied one from when).
@@ -2655,6 +2670,7 @@ impl<S: Screen> Ui<S> {
     ) -> Result<Rc<Self>, String> {
         let locale = set_language(&screen, &character, &opts.locales, &opts.language)?;
         set_mouth(&screen, &character);
+        let lamp = load_lamp(&screen, &character);
         screen.set_notifications_hidden(false);
         let now = Instant::now();
         let demo = opts.demo.is_some();
@@ -2884,6 +2900,8 @@ impl<S: Screen> Ui<S> {
             }),
             settings_pending: RefCell::new(Vec::new()),
             settings_timer: Timer::default(),
+            lamp,
+            lamp_drawn: Cell::new((0, 0, None)),
             home_pose: RefCell::new(Look::Own(State::Idle)),
             nod_pending: Cell::new(false),
             nod_until: Cell::new(None),
@@ -2966,7 +2984,6 @@ impl<S: Screen> Ui<S> {
             &ui.character.dir.join("poses/music.png"),
             ui.character.background,
         ));
-        set_lamp(&ui.screen, &ui.character);
         match ui.opts.demo.clone() {
             Some(d) => ui.show_demo(d),
             None => {
@@ -3693,7 +3710,8 @@ impl<S: Screen> Ui<S> {
     }
 
     /// The character's lamp lit while the microphone is off: on the home, seen, he pulls its cord;
-    /// anywhere else (a page, a conversation, the night, Home Assistant's view) it changes at once.
+    /// anywhere else (a page, a conversation, the night, Home Assistant's view) it changes at once
+    /// (in the few frames its light takes).
     fn light_lamp(&self, on: bool) {
         let seen = self.animated()
             && self.view.get() == Phase::Home
@@ -3711,6 +3729,34 @@ impl<S: Screen> Ui<S> {
             .seq
             .set_lamp(on, pull, Instant::now());
         self.step();
+    }
+
+    /// The lamp as bright as it is at `now`, its cord where the frame on screen has the hand.
+    fn draw_lamp(&self, now: Instant) {
+        let Some(art) = &self.lamp else { return };
+        let m = self.motion.borrow();
+        let (light, glow) = m.seq.lamp_light(now);
+        let of_255 = |v: f32| (v * 255.0).round() as u8;
+        let play = m
+            .playhead
+            .as_ref()
+            .filter(|p| light > 0.0 && m.shown != Show::Pose && p.clip.anim.name == anim::CORD);
+        let drawn = (of_255(light), of_255(glow), play.map(|p| p.index));
+        if self.lamp_drawn.replace(drawn) == drawn {
+            return;
+        }
+        if light <= 0.0 {
+            self.screen.set_lamp(Image::default());
+            return;
+        }
+        let hand = play.map(|p| Hand {
+            index: p.index,
+            pixels: &p.pixels,
+            width: p.clip.width() as usize,
+            rect: p.clip.anim.rect,
+        });
+        self.screen
+            .set_lamp(Image::from_rgba8(art.draw(light, glow, hand.as_ref())));
     }
 
     /// The nod is a clip played once on the home (else the still pose for [`NOD_FOR`]).
@@ -4327,16 +4373,17 @@ impl<S: Screen> Ui<S> {
             self.backlight_to(level);
         }
         self.present(show);
-        self.screen.set_lamp_lit(self.motion.borrow().seq.lamp());
+        self.draw_lamp(now);
         if moving && !self.frame_timer.running() {
             let ui = self.this.borrow().clone();
+            // The lamp's light changes with no clip too (animations off).
             let fps = self
                 .motion
                 .borrow()
                 .clips
                 .values()
                 .map(|c| c.anim.fps)
-                .fold(1.0f32, f32::max);
+                .fold(anim::LIGHT_FPS, f32::max);
             self.frame_timer.start(
                 TimerMode::Repeated,
                 Duration::from_secs_f32(1.0 / fps),
@@ -5416,9 +5463,15 @@ impl<S: Screen> Ui<S> {
         if d.mic_switch_off {
             self.screen.set_mic_off(true, &w("mic_off_line"));
         }
-        // In the frames of the cord before the pull the lamp is still as it was.
+        // In the frames of the cord before the pull the lamp is still as it was; from it, its light
+        // is at that frame's step.
         let pull = self.character.lamp.as_ref().map_or(0, |l| l.pull);
-        let before = matches!(d.frame, Some((anim::CORD, i)) if i < pull);
+        let step = match d.frame {
+            Some((anim::CORD, i)) => Some(i.checked_sub(pull)),
+            _ => None,
+        };
+        let before = step == Some(None);
+        self.motion.borrow_mut().seq.hold_lamp(step.flatten());
         self.light_lamp(d.mic_switch_off != before);
         if let Some(on) = d.mic_hud {
             self.screen
@@ -11050,6 +11103,15 @@ mod tests {
         }
     }
 
+    /// The lamp's light arrived, whether it is drawn.
+    fn lamp_drawn(ui: &Ui<super::super::sw::CompanionWindow>) -> bool {
+        while ui.motion.borrow().seq.lamp_changing(Instant::now()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ui.step();
+        ui.screen.get_lamp().size().width > 0
+    }
+
     /// The microphone's lamp is lit on every page and in every state, always at the place the
     /// character gives it, and goes out with it.
     #[test]
@@ -11063,16 +11125,29 @@ mod tests {
         near(212.0 + w.get_lamp_x() * 740.0, 212.0 + (250.0 - 512.0) * k);
         near(w.get_lamp_y() * 740.0, 14.0 * k);
         near(w.get_lamp_w() * 740.0, 178.2 * k);
-        near(w.get_lamp_h() * 740.0, 183.6 * k);
-        assert_eq!(w.get_lamp().size().width, 178);
+        // Longer than the lamp's own box by the room for its cord, in the same proportions.
+        near(w.get_lamp_h() * 740.0, 183.6 * k * 232.0 / 184.0);
         ui.show(Phase::Home);
-        assert!(!w.get_lamp_lit());
+        assert!(!lamp_drawn(&ui));
+        // Not at once: half lit first, then as it stays.
+        ui.apply(mic(false));
+        assert!(ui.motion.borrow().seq.lamp_light(Instant::now()).0 < 1.0);
+        assert_eq!(
+            (w.get_lamp().size().width, w.get_lamp().size().height),
+            (178, 232)
+        );
+        assert!(lamp_drawn(&ui));
+        assert_eq!(ui.lamp_drawn.get(), (255, 255, None));
+        ui.apply(mic(true));
+        assert!(w.get_lamp().size().width > 0);
+        assert!(!lamp_drawn(&ui));
         for page in ["home", "settings", "altro", "ha", "timers", "home"] {
             w.set_page(page.into());
             ui.on_page(page);
             for lit in [true, false] {
                 ui.apply(mic(!lit));
-                assert_eq!((w.get_lamp_lit(), w.get_mic_off()), (lit, lit), "{page}");
+                let lamp = ui.motion.borrow().seq.lamp();
+                assert_eq!((lamp, w.get_mic_off()), (lit, lit), "{page}");
             }
         }
         ui.apply(mic(false));
@@ -11086,7 +11161,7 @@ mod tests {
             Phase::Home,
         ] {
             ui.show(p);
-            assert!(w.get_lamp_lit(), "{p:?}");
+            assert!(lamp_drawn(&ui), "{p:?}");
         }
         // The home's pose is the usual one under it.
         assert_eq!(ui.home_look(), Look::Own(State::Idle));
@@ -11112,10 +11187,12 @@ mod tests {
             let casa = slint::ComponentHandle::global::<CasaBridge>(w);
             casa.set_visible(view);
             casa.set_status("error".into());
-            ui.apply(mic(true));
-            assert!(globe() < 20, "{view}");
-            ui.apply(mic(false));
-            assert!(globe() > 200, "{view}");
+            for lit in [false, true] {
+                ui.apply(mic(!lit));
+                assert_eq!(lamp_drawn(&ui), lit);
+                let g = globe();
+                assert!(if lit { g > 200 } else { g < 20 }, "{view} {lit}: {g}");
+            }
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -11148,18 +11225,18 @@ mod tests {
         w.set_page("settings".into());
         ui.on_page("settings");
         ui.apply(mic(false));
-        assert!(w.get_lamp_lit() && !ui.motion.borrow().seq.uses(&CORD_CLIPS));
+        assert!(ui.motion.borrow().seq.lamp() && !ui.motion.borrow().seq.uses(&CORD_CLIPS));
         ui.apply(mic(true));
-        assert!(!w.get_lamp_lit());
+        assert!(!lamp_drawn(&ui));
 
         w.set_page("home".into());
         ui.on_page("home");
         ui.apply(mic(false));
         // The words at once, the lamp at the pull.
-        assert!(w.get_mic_off() && !w.get_lamp_lit());
+        assert!(w.get_mic_off() && w.get_lamp().size().width == 0);
         let end = Instant::now() + Duration::from_secs(60);
         let mut last = None;
-        while !w.get_lamp_lit() {
+        while w.get_lamp().size().width == 0 {
             assert!(Instant::now() < end, "no pull: {last:?}");
             std::thread::sleep(Duration::from_millis(5));
             ui.poll();

@@ -166,19 +166,33 @@ rect = [141.1, 46.0, 875.4, 973.7]
 # off, left of his head, whatever he does. `pull`: the frame of `cord` at which it goes on or off.
 [lamp]
 file = "poses/lamp.png"
+glow = "poses/lamp-glow.png"
 rect = [250.0, 14.0, 428.2, 197.6]
-pull = 31
+pull = 32
 
-# Switched off or on, he pulls its cord: the hand goes up to the knob (0-29), tugs (30-32) and goes
-# back behind him, idle to idle. Wan 2.2 I2V A14B on the DGX, seed 42, from a pose with the raised
-# hand (gpt-image-2.5-flare from poses/idle.png) down to idle; backwards for the way up. Colours matched
-# to the other home clips, tools/make-animation.py --threshold 4 --fill 2.
+# Its cord in the frames of `cord` 24-39, the fist closed on the knob: how far it has moved it, measured
+# on the frames (the top of the fist). Let go at 40, the knob swings.
+[lamp.cord]
+file = "poses/lamp-cord.png"
+knob = 162.0
+first = 24
+pull = [
+    [0, 0], [0, 0], [0, 0], [0, 0], [2.5, 6.2], [4.9, 19.7], [4.9, 35.7], [4.9, 55.4],
+    [3.7, 65.2], [3.7, 65.2], [3.7, 65.2], [4.9, 45.5], [4.9, 19.7], [1.2, 2.5], [0, 0], [0, 0],
+]
+swing = 4.3
+
+# Switched off or on, he pulls its cord: the open hand goes up to the knob (0-21), closes on it (22-24),
+# pulls it down (28-32), holds it (33-34), lets it go back up and opens (35-42), and goes back behind him,
+# idle to idle. Wan 2.2 I2V A14B on the DGX between key poses drawn with gpt-image-2.5-flare from
+# poses/idle.png; backwards for the way back. Colours matched to idle.png, frames at 656x656,
+# tools/make-animation.py --threshold 4 --fill 2; `rect` is exactly the frames' place (idle is frame 0).
 [animations.cord]
 file = "animations/cord.png"
-size = [292, 606]
-frames = [0, 59]
+size = [288, 606]
+frames = [0, 64]
 fps = 16
-rect = [228.9, 39.7, 685.6, 987.5]
+rect = [229.5, 40.6, 679.0, 986.5]
 
 # A house command went through: a bow, right hand on the chest (0-19 down, 20-28 held, 29-47 back
 # to the idle pose). Pose drawn with gpt-image-2.5-flare from poses/idle.png, frames by Wan 2.2.

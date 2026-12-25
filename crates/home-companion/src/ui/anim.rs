@@ -29,7 +29,8 @@
 //!   away (its `_out`) before the second's `_in`.
 //! - **the microphone switched off or on**: its lamp ([`Sequencer::set_lamp`]) is lit while it is
 //!   off, over whatever plays. On the home `cord` plays once, after the clip under way (he pulls
-//!   the lamp's cord), and the lamp changes at the pull; anywhere else it changes at once.
+//!   the lamp's cord), and the lamp changes at the pull; anywhere else it changes at once. Either
+//!   way its light comes and goes in a few frames ([`Sequencer::lamp_light`]).
 //! - **the Home Assistant page**: `ha_in` (the laptop), `ha_hold` in a loop; while a job runs,
 //!   `ha_type_in`, `ha_type` in a loop, then `ha_type_out` (`ha_type_in` backwards) when it ends;
 //!   leaving the page, the keys first, then `ha_out`.
@@ -362,10 +363,42 @@ const CORD_WAIT: Duration = Duration::from_secs(10);
 /// place (the switch on the device wakes the screen, and `wake` lasts 5 s).
 const BARELY: Duration = Duration::from_millis(250);
 
+/// The light of the microphone's lamp (with its cord) and that of its glow, from the frame in which
+/// it changes, at [`LIGHT_FPS`]: the glow comes after the lamp and goes before it.
+const LIGHT_ON: [(f32, f32); 6] = [
+    (0.35, 0.05),
+    (0.65, 0.30),
+    (0.83, 0.58),
+    (0.93, 0.80),
+    (0.98, 0.93),
+    (1.0, 1.0),
+];
+const LIGHT_OFF: [(f32, f32); 5] = [
+    (0.70, 0.45),
+    (0.42, 0.15),
+    (0.22, 0.03),
+    (0.09, 0.0),
+    (0.0, 0.0),
+];
+pub const LIGHT_FPS: f32 = 16.0;
+
+/// Where the lamp's light is on its way.
+#[derive(Debug, Default, Clone, Copy)]
+enum Light {
+    /// As it stays, lit or out.
+    #[default]
+    Whole,
+    /// Changing since then.
+    Since(Instant),
+    /// Still at that step (the demos).
+    Step(u32),
+}
+
 /// The lamp lit while the microphone is off.
 #[derive(Debug, Default)]
 struct Lamp {
     lit: bool,
+    light: Light,
     /// As the microphone wants it: the lamp follows at the pull, or at once without one.
     want: bool,
     /// The frame of [`CORD`] at which it changes.
@@ -438,22 +471,58 @@ impl Sequencer {
         }
     }
 
-    /// Whether the lamp is lit, as of the last [`Sequencer::show`].
+    /// Whether the lamp is lit (or on its way to it), as of the last [`Sequencer::show`].
     pub fn lamp(&self) -> bool {
         self.lamp.lit
     }
 
-    /// [`CORD`] is under way, its pull still to come.
-    fn pulling(&self, now: Instant) -> bool {
+    /// The light of the lamp and of its glow at `now`, 0 (out) to 1.
+    pub fn lamp_light(&self, now: Instant) -> (f32, f32) {
+        let steps = self.light_steps();
+        steps[self.lamp_step(now).min(steps.len() - 1)]
+    }
+
+    fn light_steps(&self) -> &'static [(f32, f32)] {
+        if self.lamp.lit { &LIGHT_ON } else { &LIGHT_OFF }
+    }
+
+    /// The step of the light at `now` (past the last one: it has arrived).
+    fn lamp_step(&self, now: Instant) -> usize {
+        match self.lamp.light {
+            Light::Whole => usize::MAX,
+            Light::Since(t) => {
+                (now.saturating_duration_since(t).as_secs_f64() * LIGHT_FPS as f64) as usize
+            }
+            Light::Step(n) => n as usize,
+        }
+    }
+
+    /// The lamp's light is coming or going: the frame timer must run.
+    pub fn lamp_changing(&self, now: Instant) -> bool {
+        matches!(self.lamp.light, Light::Since(_))
+            && self.lamp_step(now) < self.light_steps().len() - 1
+    }
+
+    /// The lamp's light held at `step` of its change (None: arrived), for the demos.
+    pub fn hold_lamp(&mut self, step: Option<u32>) {
+        self.lamp.light = Light::Step(step.unwrap_or(u32::MAX));
+    }
+
+    /// The start of [`CORD`] if it is under way, and its timing.
+    fn cord(&self) -> Option<(Instant, Timing)> {
         let start = match (self.mode, self.home, self.night, self.tools) {
             (Mode::Home, Home::Clip { clip: CORD, start }, _, _) => start,
             (Mode::Night, _, Night::Finish { clip: CORD, start }, _) => start,
             (m, _, _, Tools::Clip { clip: CORD, start }) if m.staged() => start,
-            _ => return false,
+            _ => return None,
         };
-        self.clips
-            .get(CORD)
-            .is_some_and(|t| t.at(now.saturating_duration_since(start)) < self.lamp.pull)
+        Some((start, *self.clips.get(CORD)?))
+    }
+
+    /// [`CORD`] is under way, its pull still to come.
+    fn pulling(&self, now: Instant) -> bool {
+        self.cord()
+            .is_some_and(|(start, t)| t.at(now.saturating_duration_since(start)) < self.lamp.pull)
     }
 
     /// The lamp as the microphone wants it, unless a pull is still to come.
@@ -461,9 +530,28 @@ impl Sequencer {
         if self.mode != Mode::Home || self.lamp.asked.is_some_and(|t| now >= t) {
             self.lamp.asked = None;
         }
-        if self.lamp.asked.is_none() && !self.pulling(now) {
-            self.lamp.lit = self.lamp.want;
+        if self.lamp.asked.is_some() || self.pulling(now) || self.lamp.lit == self.lamp.want {
+            return;
         }
+        // From the light it has, if it was still on its way the other way: never a jump back.
+        let had = self.lamp_light(now).0;
+        self.lamp.lit = self.lamp.want;
+        if matches!(self.lamp.light, Light::Step(_)) {
+            return;
+        }
+        let skipped = if self.lamp.lit {
+            LIGHT_ON.iter().position(|l| l.0 > had)
+        } else {
+            LIGHT_OFF.iter().position(|l| l.0 < had)
+        };
+        // Its steps are the clip's frames from the pull on, also when this tick came late.
+        let from = self
+            .cord()
+            .map(|(start, t)| start + Duration::from_secs_f64(self.lamp.pull as f64 / t.fps as f64))
+            .filter(|t| *t <= now)
+            .unwrap_or(now);
+        let before = Duration::from_secs_f64(skipped.unwrap_or(0) as f64 / LIGHT_FPS as f64);
+        self.lamp.light = Light::Since(from.checked_sub(before).unwrap_or(from));
     }
 
     /// The idle gesture to play now: the one after the last played among those the character
@@ -859,8 +947,12 @@ impl Sequencer {
     }
 
     /// [`Self::moving`] at `now`: false also while a loop rests in its pause (its last frame
-    /// stays, nothing to redraw) with more than [`REST_WAKE`] of it left.
+    /// stays, nothing to redraw) with more than [`REST_WAKE`] of it left; true while the lamp's
+    /// light changes, whatever he does.
     pub fn moving_now(&self, now: Instant, awake: bool) -> bool {
+        if self.lamp_changing(now) {
+            return true;
+        }
         let name = match self.mode {
             Mode::Loading => "loading",
             Mode::Loop(name) => name,
@@ -1946,6 +2038,73 @@ mod tests {
         s.set_lamp(true, None, t0);
         assert_eq!(s.show(t0, true), frame("wake", 0));
         assert!(s.lamp());
+    }
+
+    /// The lamp's light at each of its frames after `t`, until it has arrived.
+    fn lights(s: &mut Sequencer, t: Instant, awake: bool) -> Vec<(f32, f32)> {
+        let mut seen = Vec::new();
+        for k in 0..20 {
+            let now = t + Duration::from_micros(62_500 * k + 5_000);
+            s.show(now, awake);
+            seen.push(s.lamp_light(now));
+            if !s.lamp_changing(now) {
+                break;
+            }
+            assert!(s.moving_now(now, awake));
+        }
+        seen
+    }
+
+    #[test]
+    fn the_light_comes_and_goes_in_a_few_frames() {
+        let t0 = Instant::now();
+        // With no pull too, whatever he does, the screen asleep or not.
+        for mode in [Mode::Still, Mode::Loop("offline"), Mode::Night, Mode::Ha] {
+            let mut s = cord_seq(t0);
+            s.set_mode(mode, t0);
+            s.show(t0, false);
+            assert_eq!(s.lamp_light(t0), (0.0, 0.0));
+            s.set_lamp(true, None, t0);
+            assert_eq!(lights(&mut s, t0, false), LIGHT_ON, "{mode:?}");
+            s.set_lamp(false, None, t0 + ms(1000));
+            assert_eq!(lights(&mut s, t0 + ms(1000), false), LIGHT_OFF, "{mode:?}");
+            assert_eq!(s.moving_now(t0 + ms(2000), false), s.moving(false));
+        }
+        // With the pull: its steps are the clip's frames, also when the tick at the pull is late.
+        let mut s = cord_seq(t0);
+        s.set_lamp(true, Some(PULL), t0);
+        s.show(t0, true);
+        s.show(t0 + ms(240), true);
+        assert_eq!(s.lamp_light(t0 + ms(240)), (0.0, 0.0));
+        assert_eq!(s.show(t0 + ms(320), true), frame(CORD, PULL + 1));
+        assert_eq!(s.lamp_light(t0 + ms(320)), LIGHT_ON[1]);
+        assert_eq!(s.lamp_light(t0 + ms(380)), LIGHT_ON[2]);
+    }
+
+    #[test]
+    fn the_light_turns_back_from_where_it_is() {
+        let t0 = Instant::now();
+        let mut s = cord_seq(t0);
+        s.set_mode(Mode::Still, t0);
+        s.set_lamp(true, None, t0);
+        s.show(t0, false);
+        assert_eq!(s.lamp_light(t0), LIGHT_ON[0]);
+        // Hardly begun (0.35): out from under it, not from 0.70.
+        s.set_lamp(false, None, t0 + ms(10));
+        assert_eq!(lights(&mut s, t0 + ms(10), false), LIGHT_OFF[2..]);
+        // And lit again from 0.70: from 0.83.
+        s.set_lamp(true, None, t0 + ms(1000));
+        s.show(t0 + ms(1000), false);
+        s.set_lamp(false, None, t0 + ms(2000));
+        s.show(t0 + ms(2000), false);
+        s.set_lamp(true, None, t0 + ms(2010));
+        assert_eq!(lights(&mut s, t0 + ms(2010), false), LIGHT_ON[2..]);
+        // A demo's is still.
+        s.hold_lamp(Some(1));
+        s.set_lamp(false, None, t0 + ms(4000));
+        s.show(t0 + ms(4000), false);
+        assert_eq!(s.lamp_light(t0 + ms(9000)), LIGHT_OFF[1]);
+        assert!(!s.lamp_changing(t0 + ms(4000)));
     }
 
     #[test]
