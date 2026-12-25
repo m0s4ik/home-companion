@@ -2000,6 +2000,8 @@ pub struct Ui<S: Screen> {
     intercom: RefCell<crate::intercom::Home>,
     /// The intercom's window is a call's or a recording's (crate::intercom::Shown::live).
     intercom_live: Cell<bool>,
+    /// The intercom's window is on the screen, whatever it tells.
+    intercom_window: Cell<bool>,
     this: RefCell<Weak<Self>>,
 }
 
@@ -2823,6 +2825,7 @@ impl<S: Screen> Ui<S> {
             sounds: RefCell::new(Default::default()),
             intercom: RefCell::new(Default::default()),
             intercom_live: Cell::new(false),
+            intercom_window: Cell::new(false),
             this: RefCell::new(Weak::new()),
         });
         *ui.this.borrow_mut() = Rc::downgrade(&ui);
@@ -8499,6 +8502,7 @@ impl<S: Screen> Ui<S> {
     /// The intercom's window; it wakes the screen, whatever it was doing.
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
         self.intercom_live.set(v.is_some_and(|v| v.shown.live()));
+        self.intercom_window.set(v.is_some());
         let Some(v) = v else {
             self.screen.set_intercom(None);
             self.sync_remote();
@@ -9283,12 +9287,12 @@ impl<S: Screen> Ui<S> {
         self.render_house();
     }
 
-    /// A touch at (x, y) is for a card of the house over Home Assistant's view (the Yes/No
-    /// question and the done pop-up take every touch, a tap around the pop-up closing it; the
-    /// done strip its own).
+    /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
+    /// question, its done pop-up and the intercom's window take every touch (a tap around one
+    /// that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
-        if h.ask.is_some() || h.popup() {
+        if h.ask.is_some() || h.popup() || self.intercom_window.get() {
             return true;
         }
         // The card: 672 x 88 centred at the top, at the bottom during a conversation (its bar
@@ -10681,6 +10685,31 @@ mod tests {
         let hits = [320.0, 470.0, 1130.0, 1140.0].map(|x| ui.house_overlay(x, 60.0));
         super::super::fit::set_layout_width(super::super::fit::LAYOUT_W);
         assert_eq!(hits, [false, true, true, false]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The intercom's window over Home Assistant's view takes every touch, as its dialog does
+    /// anywhere else: its buttons, and a tap around a card that only tells, which closes it.
+    #[test]
+    fn the_intercoms_touches_over_home_assistants_view() {
+        use crate::intercom::{Shown, View};
+        let (ui, dir) = headless_ui("intercom-overlay");
+        for shown in [
+            Shown::Incoming,
+            Shown::Theirs,
+            Shown::Message { heard: false },
+            Shown::MissedCall,
+        ] {
+            ui.show_intercom(Some(&View {
+                shown,
+                name: "Kitchen".into(),
+            }));
+            for (x, y) in [(640.0, 480.0), (450.0, 520.0), (20.0, 780.0)] {
+                assert!(ui.house_overlay(x, y), "{shown:?} at {x}, {y}");
+            }
+            ui.show_intercom(None);
+            assert!(!ui.house_overlay(640.0, 480.0), "{shown:?} closed");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
