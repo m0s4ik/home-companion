@@ -12629,6 +12629,7 @@ mod tests {
             name: "Home".into(),
             url: "http://192.0.2.10:8123".into(),
             https: None,
+            guessed: true,
         }]);
         let (st, rows, line) = find_view(&found, &w);
         assert_eq!((st, line.as_str()), ("found", ""));
@@ -12641,6 +12642,7 @@ mod tests {
             name: "Home".into(),
             url: "https://ha.example:8123".into(),
             https: Some("https://ha.example:8123".into()),
+            guessed: true,
         }]);
         let (st, rows, line) = find_view(&https, &w);
         assert_eq!(

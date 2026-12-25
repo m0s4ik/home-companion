@@ -28,8 +28,21 @@ pub struct Found {
     /// The address the body will use: its http `internal_url`, else `http://<address>:<port>`.
     /// After [`checked`], its https one when nothing else answers: the body cannot use it.
     pub url: String,
-    /// The https `internal_url` it announces: [`Found::url`] is then a guess.
+    /// The https `internal_url` it announces.
     pub https: Option<String>,
+    /// [`Found::url`] is made of its address and port: it did not announce an http one.
+    pub guessed: bool,
+}
+
+/// What an address says to an http request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Http {
+    /// Home Assistant's page.
+    Yes,
+    /// Someone is there, and it is not Home Assistant speaking http (its port speaks TLS).
+    No,
+    /// Nobody answered, or an error of the server's: no way to tell.
+    Silent,
 }
 
 /// How a search ended.
@@ -104,6 +117,11 @@ fn clean_url(u: &str) -> Option<String> {
     (!rest.is_empty()).then(|| u.to_string())
 }
 
+/// The http `internal_url` announced, if any.
+fn announced_http(txt: &str) -> Option<String> {
+    clean_url(&txt_value(txt, "internal_url")?)
+}
+
 /// The https `internal_url` announced, if any.
 fn announced_https(txt: &str) -> Option<String> {
     let u = txt_value(txt, "internal_url")?;
@@ -113,24 +131,32 @@ fn announced_https(txt: &str) -> Option<String> {
         .then(|| u.to_string())
 }
 
-/// An https address may be a proxy's, with Home Assistant answering http behind it, or Home
-/// Assistant's own (`ssl_certificate`): its port then speaks TLS only. Whoever announces one keeps
-/// its http address only if `plain` says that Home Assistant answers there.
-fn checked(found: Vec<Found>, plain: impl Fn(&str) -> bool) -> Vec<Found> {
+/// Home Assistant with its own certificate (`ssl_certificate`) speaks TLS only on its port,
+/// whether it announces an https address (which may also be a proxy's, with Home Assistant
+/// answering http behind it) or none at all: a guessed http address is kept only if `http` finds
+/// Home Assistant there. One that nobody answers at is kept too, unless an https one was
+/// announced: it may be back when it is picked.
+fn checked(found: Vec<Found>, http: impl Fn(&str) -> Http) -> Vec<Found> {
     found
         .into_iter()
         .map(|mut f| {
-            if let Some(https) = f.https.clone().filter(|_| !plain(&f.url)) {
-                f.url = https;
+            if !f.guessed {
+                return f;
+            }
+            match (http(&f.url), &f.https) {
+                (Http::Yes, _) | (Http::Silent, None) => {}
+                (_, Some(https)) => f.url = https.clone(),
+                (Http::No, None) => f.url = f.url.replacen("http://", "https://", 1),
             }
             f
         })
         .collect()
 }
 
-/// Home Assistant answers http at `url` (a page of its own that needs no login; a redirect to
-/// https is no answer).
-fn answers_http(url: &str) -> bool {
+/// Whether Home Assistant answers http at `url` (a page of its own that needs no login; a
+/// redirect to https is no answer).
+fn answers_http(url: &str) -> Http {
+    use std::io::ErrorKind as K;
     let r = super::auth::http_bytes(
         url,
         "GET",
@@ -140,19 +166,31 @@ fn answers_http(url: &str) -> bool {
         256 * 1024,
         PROBE_TIMEOUT,
     );
-    if let Err(e) = &r {
-        log::info!(event = "ha_discover"; "{url}: no http there ({e})");
+    match r {
+        Ok((200, _)) => Http::Yes,
+        // Http, and Home Assistant (or its proxy) in trouble.
+        Ok((500.., _)) => Http::Silent,
+        Ok((status, _)) => {
+            log::info!(event = "ha_discover"; "{url}: no Home Assistant on http there ({status})");
+            Http::No
+        }
+        Err(e) => {
+            log::info!(event = "ha_discover"; "{url}: no http there ({e})");
+            match e.kind() {
+                // Closed at once, or answered with something else than http.
+                K::InvalidData | K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe => {
+                    Http::No
+                }
+                _ => Http::Silent,
+            }
+        }
     }
-    r.is_ok_and(|(status, _)| status == 200)
 }
 
 /// The URL of one resolved line: `internal_url` when Home Assistant announces an http one, else the
 /// address and the port (IPv6 in brackets; link-local IPv6 is useless without its interface).
 pub fn choose_url(address: &str, port: &str, txt: &str) -> Option<String> {
-    if let Some(u) = txt_value(txt, "internal_url")
-        .as_deref()
-        .and_then(clean_url)
-    {
+    if let Some(u) = announced_http(txt) {
         return Some(u);
     }
     let ip: std::net::IpAddr = address.parse().ok()?;
@@ -173,6 +211,7 @@ pub fn parse(output: &str) -> Vec<Found> {
         name: String,
         url: String,
         https: Option<String>,
+        guessed: bool,
     }
     let lines: Vec<Line> = output
         .lines()
@@ -188,6 +227,7 @@ pub fn parse(output: &str) -> Vec<Found> {
                 name: unescape(f[3]),
                 url,
                 https: announced_https(txt),
+                guessed: announced_http(txt).is_none(),
             })
         })
         .collect();
@@ -203,6 +243,7 @@ pub fn parse(output: &str) -> Vec<Found> {
             name: l.name.clone(),
             url: l.url.clone(),
             https: l.https.clone(),
+            guessed: l.guessed,
         });
     }
     found
@@ -314,11 +355,13 @@ mod tests {
                     name: "Home".into(),
                     url: "http://192.0.2.10:8123".into(),
                     https: None,
+                    guessed: true,
                 },
                 Found {
                     name: "My Cottage".into(),
                     url: "http://ha.example:8123".into(),
                     https: None,
+                    guessed: false,
                 },
             ]
         );
@@ -372,12 +415,28 @@ mod tests {
     #[test]
     fn an_https_only_home_assistant_is_not_offered_as_http() {
         let line = "=;wlan0;IPv4;Home;_home-assistant._tcp;local;ha.example;192.0.2.10;8123;\"internal_url=https://ha.example:8123/\"\n";
-        let url = |plain: bool| checked(parse(line), |_| plain)[0].url.clone();
-        assert_eq!(url(true), "http://192.0.2.10:8123", "a proxy's https");
-        assert_eq!(url(false), "https://ha.example:8123");
-        // An http address announced is taken as it is.
-        let asked = |_: &str| panic!("nothing to check");
-        assert_eq!(checked(parse(SAMPLE), asked).len(), 2);
+        let url = |http: Http| checked(parse(line), |_| http)[0].url.clone();
+        assert_eq!(url(Http::Yes), "http://192.0.2.10:8123", "a proxy's https");
+        assert_eq!(url(Http::No), "https://ha.example:8123");
+        assert_eq!(url(Http::Silent), "https://ha.example:8123");
+        // An http address announced is taken as it is, only the guessed one is tried.
+        let tried = std::cell::RefCell::new(Vec::new());
+        let found = checked(parse(SAMPLE), |u| {
+            tried.borrow_mut().push(u.to_string());
+            Http::Yes
+        });
+        assert_eq!(found, parse(SAMPLE));
+        assert_eq!(*tried.borrow(), ["http://192.0.2.10:8123"]);
+    }
+
+    /// The same with no internal_url set: the address is a guess of ours, and it is tried too.
+    #[test]
+    fn an_https_only_home_assistant_without_an_internal_url() {
+        let line = "=;wlan0;IPv4;Home;_home-assistant._tcp;local;ha.example;192.0.2.10;8123;\"internal_url=\"\n";
+        let url = |http: Http| checked(parse(line), |_| http)[0].url.clone();
+        assert_eq!(url(Http::Yes), "http://192.0.2.10:8123");
+        assert_eq!(url(Http::No), "https://192.0.2.10:8123");
+        assert_eq!(url(Http::Silent), "http://192.0.2.10:8123", "not known");
     }
 
     #[test]
@@ -396,14 +455,25 @@ mod tests {
             t.join().unwrap();
             r
         };
-        assert!(serve(b"HTTP/1.1 200 OK\r\n\r\n{}"));
+        assert_eq!(serve(b"HTTP/1.1 200 OK\r\n\r\n{}"), Http::Yes);
         // A TLS alert, a proxy's complaint, a redirect to https, nothing at all.
-        assert!(!serve(b"\x15\x03\x01\x00\x02\x02\x46"));
-        assert!(!serve(b"HTTP/1.1 400 Bad Request\r\n\r\n"));
-        assert!(!serve(
-            b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://ha.example/\r\n\r\n"
-        ));
-        assert!(!serve(b""));
+        for bytes in [
+            &b"\x15\x03\x01\x00\x02\x02\x46"[..],
+            b"HTTP/1.1 400 Bad Request\r\n\r\n",
+            b"HTTP/1.1 301 Moved Permanently\r\nLocation: https://ha.example/\r\n\r\n",
+            b"",
+        ] {
+            assert_eq!(serve(bytes), Http::No, "{bytes:?}");
+        }
+        assert_eq!(
+            serve(b"HTTP/1.1 503 Service Unavailable\r\n\r\n"),
+            Http::Silent
+        );
+        // Nobody there: a port just closed.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        drop(l);
+        assert_eq!(answers_http(&url), Http::Silent);
     }
 
     #[test]
