@@ -9973,6 +9973,27 @@ mod tests {
         }
     }
 
+    /// A device without Home Assistant's view: its button opens the board; not linked, the link page.
+    #[test]
+    fn without_the_view_the_home_assistant_button_opens_the_board() {
+        let (ui, dir, rx) = headless_ui_rx("ha-board");
+        let w = &ui.screen;
+        ui.end_loading();
+        assert!(!super::super::webview::present());
+        ui.ha_linked.set(true);
+        w.set_page("home".into());
+        // Home Assistant answers and nothing is to fix (its own page comes first otherwise).
+        ui.link_state.set(ha_ui::Link::Fine);
+        w.invoke_home_assistant_clicked();
+        assert_eq!(w.get_page(), "board");
+        w.set_page("home".into());
+        ui.ha_linked.set(false);
+        w.invoke_home_assistant_clicked();
+        assert_ne!(w.get_page(), "board");
+        drop(rx);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The first setup: the room is asked once by itself after the link, again if nobody answered,
     /// and the name it gives keeps the page busy until the body starts again.
     #[test]

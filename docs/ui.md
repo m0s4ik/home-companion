@@ -248,7 +248,8 @@ its ring and the gold fill) and No stays a target that wins.
   a row per thing, the batteries from the emptiest with their percent; read only).
 - **Offline** (Home Assistant does not answer the body either): the offline pose, the card; Talk still works for the
   local reflexes. The HA button is never dimmed: a tap opens the Home Assistant page, which checks and repairs at
-  once, and Home Assistant's view opens if all is fine. When only Home Assistant's own connection to the satellite is
+  once, and Home Assistant's view opens if all is fine. On a device without that view (no WebKit, or a body built
+  without the GPU) the button opens the board instead, Home Assistant's tiles. When only Home Assistant's own connection to the satellite is
   missing (it answers, but looks for the character at an old address, or muted him) the home stays as it is with
   the card "Home Assistant cannot find Alfred" (`ui/screen/ha_ui.rs`).
 - **The stage** (`ui/stage.rs`): every pose is drawn as tall as the character. A scene wider than the stage that stays

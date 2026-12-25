@@ -344,11 +344,11 @@ impl<S: Screen> Ui<S> {
             self.fix_home_assistant(true);
             return true;
         }
-        // No view on this device (an image without WPE WebKit, `[web] enabled = false`): the
-        // body's own Home Assistant page instead of a button that does nothing.
+        // No view on this device (an image without WPE WebKit, `[web] enabled = false`, a body
+        // built without the GPU): the board, Home Assistant's tiles drawn by the body itself.
         if !crate::ui::webview::present() {
-            log::info!("Home Assistant button without the view: the Home Assistant page");
-            self.screen.set_page("ha");
+            log::info!("Home Assistant button without the view: the board");
+            self.screen.set_page("board");
             return true;
         }
         false
@@ -701,6 +701,9 @@ impl<S: Screen> Ui<S> {
             log::info!(event = "ha_setup"; "all fine: opening the Home Assistant view");
             self.screen.set_page("home");
             crate::ui::webview::request_open();
+        } else if view && self.screen.get_page() == "ha" {
+            log::info!(event = "ha_setup"; "all fine, no view on this device: the board");
+            self.screen.set_page("board");
         }
         // A job started or ended on the page: the laptop's keys.
         if self.screen.get_page() == "ha" {

@@ -129,7 +129,7 @@ light part directly on its I²C bus every 2 s (the unit's `ExecStartPre` gives g
 IR LED stays off (reading `in_illuminance_raw` through the driver would switch it on). Night mode (Settings →
 Schermo, 23-07 by default) caps the levels at `night_brightness` / `night_active_brightness` (40 / 400).
 
-"Casa" (`[web]`, off by default): the Home Assistant button opens Home Assistant's own frontend, drawn by the web
+"Casa" (`[web]`, off by default; without it the Home Assistant button opens the board): the button opens Home Assistant's own frontend, drawn by the web
 helper `home-companion-web` (its unit: `home-companion-web.service`, above). The body connects to the helper's socket
 (`[web] socket`, `/run/home-companion-web/home-companion-web.sock`) and never waits for it. `home-companion-web.service` runs the helper as its own user
 `home-companion-web` (render node, its profile in `/var/lib/home-companion-web`, nothing of the body's), starts and stops with the body, and
