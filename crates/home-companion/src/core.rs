@@ -1281,9 +1281,11 @@ impl Core {
             if c.trigger == Trigger::Announcement {
                 self.voice_here = false;
                 self.ui(UiCommand::Announcing(false));
-                // One held to its end was not the other room's: the signal of the voice that is
-                // still to come must not be taken for its own.
-                if !held {
+                // A message, or one held to its end, was not the other room's: the signal of the
+                // voice that is still to come must not be taken for its own.
+                if c.message {
+                    self.intercom.not_theirs();
+                } else if !held {
                     let acts = self.intercom.announcement_over(Instant::now());
                     self.intercom_do(acts);
                 }
@@ -3341,10 +3343,13 @@ impl Core {
             }
             Message::AudioStop { .. } if self.stray_audio => {
                 self.stray_audio = false;
+                let message = self.voice.as_ref().is_some_and(|v| v.message);
                 self.voice_done();
                 self.send(&Message::Played);
-                let acts = self.intercom.announcement_over(Instant::now());
-                self.intercom_do(acts);
+                if !message {
+                    let acts = self.intercom.announcement_over(Instant::now());
+                    self.intercom_do(acts);
+                }
             }
             _ => {}
         }
@@ -3399,10 +3404,11 @@ impl Core {
                 c.audio_start_at = Some(Instant::now());
                 c.answer_format = Some(format);
                 self.voice_comes(sf);
+                c.message = self.voice.as_ref().is_some_and(|v| v.message);
                 // The other room of a call is heard all the same: someone here is in it.
                 if self.dnd(now_unix()) && !self.intercom.turn_comes() {
                     self.intercom.voice_starts(Instant::now());
-                    if self.intercom.may_be_theirs() {
+                    if self.intercom.may_be_theirs() && !c.message {
                         self.hold_voice();
                     }
                     // Swallowed like a stopped answer: `played` at its audio-stop.

@@ -41,6 +41,17 @@ fn from_there(kind: &str) -> UiEvent {
 fn message() -> UiEvent {
     from_there("message")
 }
+/// A message of a third room, not the one of the call.
+fn third_message() -> UiEvent {
+    UiEvent::Intercom(Cmd::Signal(Signal {
+        kind: "message".into(),
+        call: String::new(),
+        from: "assist_satellite.attic".into(),
+        from_name: "Attic".into(),
+        to: vec![HERE.into()],
+        why: String::new(),
+    }))
+}
 fn ring() -> UiEvent {
     from_there("ring")
 }
@@ -638,4 +649,81 @@ fn a_message_in_a_call_with_do_not_disturb_is_told_back_and_kept() {
         [Some(Shown::Incoming), Some(Shown::Theirs)],
         "the call waits for its own voice"
     );
+}
+
+/// In a call with do not disturb on, a third room's message (`voice`: how it comes, `told`: its
+/// signal, after the call's start) and, while it is dealt with, the signal of the other room's
+/// voice, that comes next.
+fn a_message_then_the_turn(voice: Step, told: u64, talk: u64) -> Run {
+    run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1000 },
+            voice,
+            Step::Sleep { ms: 1500 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(50), 0, quiet),
+            press(When::Ms(told), 0, third_message),
+            press(When::Ms(talk), 0, talks),
+        ],
+    ))
+}
+
+/// The message is told back and kept, only the other room's voice is heard, and only that voice
+/// ends its turn.
+fn only_the_turn_was_heard(r: &Run) {
+    clean(r);
+    // Then its own turn, in which nobody speaks here.
+    assert_eq!(signals(r)[..3], ["ringing", "accept", "missed:dnd"]);
+    assert_eq!(r.received("played"), 2, "{:?}", r.record.received);
+    // Which of the two was played: the message is acknowledged as soon as it is all here, the
+    // other room's voice (0.8 s, sent at once) when it was heard.
+    let at = |kind: &str, all: Vec<(f64, &String)>| -> Vec<f64> {
+        let of_kind = all.into_iter().filter(|m| m.1 == kind);
+        of_kind.map(|m| m.0).collect()
+    };
+    let ends = at(
+        "audio-stop",
+        r.record.sent.iter().map(|m| (m.0, &m.1)).collect(),
+    );
+    let played = at(
+        "played",
+        r.record.received.iter().map(|m| (m.0, &m.1)).collect(),
+    );
+    let after = [played[0] - ends[0], played[1] - ends[1]];
+    assert!(after[0] < 0.4 && after[1] > 0.6, "played {after:?} s after");
+    let spoken = r.views.iter().filter(|v| **v == Phase::Speaking).count();
+    assert_eq!(spoken, 1, "{:?}", r.views);
+    assert_eq!(last_message(r), Some((false, true)));
+    let first = |p: &dyn Fn(&UiCommand) -> bool| r.ui.iter().position(p);
+    let heard = first(&|c| matches!(c, UiCommand::Announcing(true)));
+    let mine = first(
+        &|c| matches!(c, UiCommand::Intercom(Some(v)) if matches!(v.shown, Shown::Mine { .. })),
+    );
+    assert!(heard.is_some() && heard < mine, "{heard:?} {mine:?}");
+}
+
+/// The signal, the voice, all of it, then the turn's signal.
+#[test]
+fn the_turn_after_a_message_with_do_not_disturb() {
+    only_the_turn_was_heard(&a_message_then_the_turn(announce(), 200, 1500));
+}
+
+/// The turn's signal comes while the message's voice is still coming.
+#[test]
+fn the_turn_during_a_message_with_do_not_disturb() {
+    let live = Step::AnnounceLive { path: answer_wav() };
+    only_the_turn_was_heard(&a_message_then_the_turn(live, 200, 1300));
+}
+
+/// The message's voice is faster than its signal, and both signals come while it is coming.
+#[test]
+fn the_turn_during_a_message_told_late_with_do_not_disturb() {
+    let live = Step::AnnounceLive { path: answer_wav() };
+    only_the_turn_was_heard(&a_message_then_the_turn(live, 1200, 300));
 }

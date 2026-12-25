@@ -57,7 +57,7 @@ pub(super) struct Voice {
     pcm: Vec<u8>,
     at: Instant,
     /// It is a message's.
-    message: bool,
+    pub(super) message: bool,
     done: bool,
     /// Not played: the microphone was open.
     swallowed: bool,
@@ -204,7 +204,7 @@ impl Core {
             format,
             pcm: Vec::new(),
             at: Instant::now(),
-            message: self.intercom.message_comes(),
+            message: self.intercom.message_comes(Instant::now()),
             done: false,
             swallowed: false,
         });
@@ -249,7 +249,7 @@ impl Core {
 
     /// The announcement that starts, muted by do not disturb, may be the other room's voice.
     pub(super) fn hold_voice(&mut self) {
-        self.intercom.held();
+        self.intercom.not_theirs();
         self.held = Some(Instant::now() + LATE);
     }
 
@@ -270,7 +270,13 @@ impl Core {
             return;
         };
         let ended = c.audio_stop_at.is_some();
-        if self.intercom.turn_comes() {
+        if c.message {
+            // A message after all: it stays silent, and the turn's signal is another voice's.
+            if ended {
+                self.close("stopped");
+            }
+            self.held = None;
+        } else if self.intercom.turn_comes() {
             self.held = None;
             let (Some(v), Some(c)) = (self.voice.take(), &mut self.conv) else {
                 return;
@@ -288,11 +294,7 @@ impl Core {
             if ended {
                 self.on_audio_stop();
             }
-        } else if ended
-            && (now >= until
-                || !self.intercom.may_be_theirs()
-                || self.voice.as_ref().is_some_and(|v| v.message))
-        {
+        } else if ended && (now >= until || !self.intercom.may_be_theirs()) {
             self.close("stopped");
         }
     }
@@ -324,6 +326,12 @@ impl Core {
             // Not the next announcement, then.
             let here = self.intercom.voice_starts(now);
             self.voice_here = here && !v.done;
+            self.intercom.not_theirs();
+            if let Some(c) = &mut self.conv
+                && c.trigger == Trigger::Announcement
+            {
+                c.message = true;
+            }
         }
         self.keep_voice();
     }

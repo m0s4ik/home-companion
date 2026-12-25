@@ -109,6 +109,8 @@ pub struct Conversation {
     /// The run is tried again then (`stt-provider-missing`); meanwhile the microphone's audio
     /// is kept, not sent.
     pub retry_at: Option<Instant>,
+    /// An announcement that is a message of the intercom, not the other room's turn in a call.
+    pub message: bool,
 }
 
 /// The fields of the `conversation` line, kept for tests.
@@ -164,6 +166,7 @@ impl Conversation {
             no_retry: false,
             no_words: false,
             retry_at: None,
+            message: false,
         }
     }
 

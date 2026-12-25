@@ -54,6 +54,8 @@ const ROOMS_EVERY: Duration = Duration::from_secs(600);
 const ROOMS_RETRY: Duration = Duration::from_secs(20);
 /// An announcement that ended this long before its `talk` signal came is that turn's.
 const LATE_SIGNAL: Duration = Duration::from_secs(4);
+/// How long after its signal a voice is still taken for it.
+const COMES_WITHIN: Duration = Duration::from_secs(15);
 
 /// The other side: its satellites, and what its room is called.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -400,17 +402,19 @@ impl Intercom {
     pub fn voice_starts(&mut self, now: Instant) -> bool {
         self.coming
             .take()
-            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(15))
+            .is_some_and(|t| now.saturating_duration_since(t) < COMES_WITHIN)
     }
 
     /// The voice about to play here is a message (not a turn of a call).
-    pub fn message_comes(&self) -> bool {
-        self.coming.is_some() && !matches!(self.state, State::Call { talk: true, .. })
+    pub fn message_comes(&self, now: Instant) -> bool {
+        self.coming
+            .is_some_and(|t| now.saturating_duration_since(t) < COMES_WITHIN)
+            && !matches!(self.state, State::Call { talk: true, .. })
     }
 
     /// The voice about to play here is a turn of the call.
     pub fn turn_comes(&self) -> bool {
-        self.coming.is_some() && !self.message_comes()
+        self.coming.is_some() && matches!(self.state, State::Call { talk: true, .. })
     }
 
     /// An announcement with no signal yet may be the other room's turn: it is awaited, and its
@@ -426,9 +430,9 @@ impl Intercom {
         )
     }
 
-    /// An announcement is held until its signal comes: that signal is not the late one of an
-    /// announcement before it.
-    pub fn held(&mut self) {
+    /// The announcement that came last is held until its signal comes, or is a message: the next
+    /// turn's signal is not its own, come late.
+    pub fn not_theirs(&mut self) {
         self.announced = None;
     }
 
@@ -1409,7 +1413,7 @@ mod tests {
         let mut third = sig("message", "");
         third.from = "assist_satellite.x".into();
         i.signal(&third, ME, FREE, t);
-        assert!(i.message_comes() && !i.turn_comes());
+        assert!(i.message_comes(t) && !i.turn_comes());
         assert!(i.voice_starts(t));
         i.signal(&sig("talk", "c1"), ME, FREE, t);
         assert!(i.turn_comes() && !i.may_be_theirs());
