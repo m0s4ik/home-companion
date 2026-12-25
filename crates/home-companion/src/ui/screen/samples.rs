@@ -237,8 +237,12 @@ pub fn samples(l: &Locale) -> Samples {
         radio: crate::ui::radio_view::source(Some(&radio_status(l)), &radio_favourites(l), &|k| {
             l.text(k).to_string()
         }),
-        sounds: crate::ui::sounds_view::source(&sounds_status(true), &|k| l.text(k).to_string())
-            .unwrap_or_default(),
+        sounds: {
+            let s = sounds_status(true);
+            let order = crate::ui::sounds_view::PadOrder::fresh(&s);
+            crate::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
+                .unwrap_or_default()
+        },
         intercom: crate::ui::intercom_view::source(
             &intercom_home(l, 2, Some(true)),
             &|t| local_hm(t).0,

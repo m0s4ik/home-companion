@@ -72,7 +72,7 @@ pub enum Kind {
     /// With no favourite and nothing on, one line that invites to choose a station; while one
     /// plays (or connects) the turn holds on it ([`Band::pin`]).
     Radio,
-    /// The background sounds (crate::sounds): the first six of the user's order as pads (a tap
+    /// The background sounds (crate::sounds): six of them as pads (a tap
     /// turns one on or off), how many are on and the sleep timer, All off.
     Sounds,
     /// The intercom (crate::intercom): the other rooms, each to call or to leave a message to,
@@ -2784,7 +2784,12 @@ mod tests {
             timer_minutes: (!on.is_empty()).then_some(30),
         };
         let page = |st: &Status| {
-            let src = crate::ui::sounds_view::source(st, &t).unwrap();
+            let src = crate::ui::sounds_view::source(
+                st,
+                &crate::ui::sounds_view::PadOrder::fresh(st),
+                &t,
+            )
+            .unwrap();
             let s = Sources {
                 sounds: Some(&src),
                 ..Default::default()

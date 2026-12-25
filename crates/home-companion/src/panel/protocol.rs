@@ -1294,9 +1294,9 @@ mod tests {
                 .sounds_enabled
                 .get()
                 .then(|| {
-                    crate::ui::sounds_view::source(&self.sounds.borrow(), &|k| {
-                        l.text(k).to_string()
-                    })
+                    let s = self.sounds.borrow();
+                    let order = crate::ui::sounds_view::PadOrder::fresh(&s);
+                    crate::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
                 })
                 .flatten();
             let real = crate::ui::widgets::Sources {

@@ -343,12 +343,13 @@ Twelve sounds to keep in the background, in the manner of [Blanket](https://gith
 rain, a storm, wind, waves, a stream, birds, a summer night, a fireplace, a coffee shop, a train, white and pink
 noise. Up to four play together, each at its own level, and they work without the internet: the recordings are in
 the bundle, the two noises are generated. A **Sounds widget** among the home's widgets has six of them as large
-keys (the ones playing first), *All off* and the sleep timer; it stays on the sounds while one plays. The **Sounds
-page** has all twelve with a level each and a timer of 30, 60 or 90 minutes that fades them out. They play along
-with the radio and AirPlay, go quiet while Alfred listens and speaks, go on at night with the screen dark, and
-after a restart there is silence. The browser panel sets their order (the first six are the widget's) and the
-level each one starts at, and shows the recordings' credits. Not wanted at all: `enabled = false` in the `[sounds]`
-section of `/etc/home-companion/home-companion.toml`.
+keys, *All off* and the sleep timer; it stays on the sounds while one plays. A key you tap stays where it is; the
+ones playing go first the next time the widget comes on screen. The **Sounds page** has all twelve with a level each
+and a timer of 30, 60 or 90 minutes that fades them out. They play along with the radio and AirPlay, go quiet while
+Alfred listens and speaks, go on at night with the screen dark, and after a restart there is silence. The browser
+panel sets their order (the first six are the widget's) and the level each one starts at, and shows the recordings'
+credits. Not wanted at all: `enabled = false` in the `[sounds]` section of
+`/etc/home-companion/home-companion.toml`.
 
 By voice, on the device: "play the rain", "add the fireplace", "stop the rain", "turn the sounds off", "turn the
 sounds off in half an hour" (in Italian "metti la pioggia", "aggiungi il camino", "togli la pioggia", "spegni i

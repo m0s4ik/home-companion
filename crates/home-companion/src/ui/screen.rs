@@ -4247,6 +4247,7 @@ impl<S: Screen> Ui<S> {
         self.poll_ha();
         self.poll_house();
         self.poll_poses();
+        self.sounds_pads_settle();
         let mut added = false;
         {
             let mut m = self.motion.borrow_mut();
@@ -5050,7 +5051,11 @@ impl<S: Screen> Ui<S> {
             *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
         }
         if d.sounds {
-            self.sounds.borrow_mut().status = samples::sounds_status(true);
+            {
+                let mut s = self.sounds.borrow_mut();
+                s.status = samples::sounds_status(true);
+                s.order = super::sounds_view::PadOrder::fresh(&s.status);
+            }
             self.refresh_sounds();
         }
         self.screen.set_more_at_end(d.more_end);
@@ -11613,6 +11618,94 @@ mod tests {
             assert_eq!(tap(left.0, left.1), [Button::Yes]);
             assert_eq!(tap(cross.0, cross.1), [Button::Close]);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pad stays under the finger that lights it; the ones on go first when the pads come back
+    /// on screen (another page, the turn, the screen asleep, a conversation).
+    #[test]
+    fn the_sounds_pads_move_only_out_of_sight() {
+        use crate::sounds::Event;
+        use slint::Model;
+        let (ui, dir, _rx) = headless_ui_rx("sounds-pads");
+        let w = &ui.screen;
+        let status = |on: &[&str]| {
+            let mut s = samples::sounds_status(false);
+            for x in &mut s.sounds {
+                x.on = on.contains(&x.key.as_str());
+            }
+            s.on = on.len();
+            ui.on_sounds_event(Event::Status(s));
+            ui.poll();
+        };
+        // The first three pads on screen, and how many of the six are lit.
+        let pads = || {
+            let rows: Vec<_> = w.get_widget_rows().iter().collect();
+            let first: Vec<String> = rows[..3].iter().map(|r| r.key.to_string()).collect();
+            (
+                first.join(" "),
+                rows.iter().filter(|r| r.trend == 1).count(),
+            )
+        };
+        let is = |first: &str, lit: usize| assert_eq!(pads(), (first.to_string(), lit));
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        let turn = |dir: i32| {
+            let shown = ui.widget.borrow_mut().swipe(dir, Instant::now()).unwrap();
+            ui.show_widget(&shown);
+            ui.poll();
+        };
+        status(&[]);
+        turn(1);
+        is("rain fireplace storm", 0);
+        // The third pad on: still the third, also at a new minute.
+        status(&["storm"]);
+        is("rain fireplace storm", 1);
+        ui.refresh_widget();
+        is("rain fireplace storm", 1);
+        // The browser's preview has the same order.
+        let views = crate::panel::protocol::PanelHost::widget_views(&*ui, "en");
+        let v = views.iter().find(|x| x.0.kind == WidgetKind::Sounds);
+        let rows = &v.unwrap().1.as_ref().unwrap().rows;
+        assert_eq!((rows[2].key.as_str(), rows[2].trend), ("storm", 1));
+        // The control centre over the home is not leaving it.
+        w.set_control_open(true);
+        ui.poll();
+        w.set_control_open(false);
+        ui.poll();
+        is("rain fireplace storm", 1);
+        // Another page and back: first. Then off: it stays there.
+        w.set_page("altro".into());
+        ui.poll();
+        w.set_page("home".into());
+        ui.poll();
+        is("storm rain fireplace", 1);
+        status(&[]);
+        is("storm rain fireplace", 0);
+        // The turn goes on and comes back.
+        turn(1);
+        turn(-1);
+        is("rain fireplace storm", 0);
+        // The screen asleep, then awake.
+        status(&["fireplace"]);
+        is("rain fireplace storm", 1);
+        ui.motion.borrow_mut().awake.sleep(Instant::now());
+        ui.poll();
+        ui.motion.borrow_mut().awake.end_sleep();
+        ui.poll();
+        is("fireplace rain storm", 1);
+        // Turned off and another one on during a conversation (by voice).
+        ui.show(Phase::Listening);
+        ui.poll();
+        status(&["storm"]);
+        ui.show(Phase::Home);
+        ui.poll();
+        is("storm rain fireplace", 1);
+        // One without a pad, with the pads on screen: it comes.
+        status(&["storm", "pink-noise"]);
+        is("storm pink-noise rain", 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -193,6 +193,11 @@ its ring and the gold fill) and No stays a target that wins.
   left on). **One line**: the station's tile 56, its name and title, the disc 56
   (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
+  **Sounds** (`ui/sounds_view.rs`): six pads, which **never move while they are seen**: a tap lights or puts out a pad
+  where it is. The sounds on go first, then the others, both in the user's order, only once the pads are off the
+  screen (another page of the turn or of the screen, a conversation, the night, the screen off; not the control centre
+  or a dialog over the home), so they are in place when they come back. While seen, they are chosen again only for a
+  new order from the browser or a sound turned on that has no pad.
   **Intercom** (`ui/intercom_view.rs`, `IntercomPage`): in the header "Tell everyone" as an outlined key; the last
   message on a row of its own (whose, when, "not heard yet" in gold; Listen, gold until it is heard, and Reply); the
   rooms on `surface-2` tiles, two a row (the only one takes the whole width), each with Message (the microphone) and

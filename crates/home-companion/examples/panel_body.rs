@@ -926,9 +926,11 @@ impl PanelHost for Demo {
             &self.radio_favourites(),
             &|k| l.text(k).to_string(),
         );
-        let sounds = home_companion::ui::sounds_view::source(&self.sounds.borrow(), &|k| {
-            l.text(k).to_string()
-        });
+        let sounds = {
+            let s = self.sounds.borrow();
+            let order = home_companion::ui::sounds_view::PadOrder::fresh(&s);
+            home_companion::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
+        };
         let real = Sources {
             radio: Some(&radio),
             sounds: sounds.as_ref(),
