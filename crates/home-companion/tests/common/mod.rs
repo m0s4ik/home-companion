@@ -123,10 +123,11 @@ impl home_companion::intercom::Link for FakeRooms {
     }
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
         let call = req["call"].as_str().unwrap_or("").to_string();
+        let id = req["id"].as_u64().unwrap_or(0);
         req["cmd"] = "intercom.send".into();
         req["samples"] = pcm.len().into();
         home_companion::brain_link::BrainPort::send(&self.brain, req);
-        let done = home_companion::intercom::Cmd::Sent { call, ok: true };
+        let done = home_companion::intercom::Cmd::Sent { call, id, ok: true };
         let _ = self
             .tx
             .lock()

@@ -160,7 +160,7 @@ impl Core {
                 }
                 self.intercom.button(b, now)
             }
-            Cmd::Sent { call, ok } => self.intercom.sent(&call, ok, now),
+            Cmd::Sent { call, id, ok } => self.intercom.sent(&call, id, ok, now),
             Cmd::Rooms(r) => {
                 if self.rooms.as_ref() != Some(&r) {
                     log::info!(event = "intercom_rooms", rooms = r.len(); "intercom: {} other rooms", r.len());
@@ -583,6 +583,7 @@ impl Core {
                 }
                 Act::Send {
                     kind,
+                    id,
                     call,
                     to,
                     mut pcm,
@@ -593,7 +594,8 @@ impl Core {
                         pcm = with;
                     }
                     if let Some(l) = &self.d.intercom {
-                        let req = serde_json::json!({"kind": kind, "call": call, "to": to});
+                        let req =
+                            serde_json::json!({"kind": kind, "id": id, "call": call, "to": to});
                         l.send(req, pcm);
                     }
                 }

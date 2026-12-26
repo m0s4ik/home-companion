@@ -308,6 +308,8 @@ pub enum Act {
     /// The recording through the brain; [`Intercom::sent`] when it was played there.
     Send {
         kind: &'static str,
+        /// Which message it is (0: a turn of a call).
+        id: u64,
         call: String,
         to: Vec<String>,
         pcm: Vec<i16>,
@@ -383,6 +385,7 @@ struct Card {
 /// A message sent, until it is known what became of it everywhere.
 #[derive(Debug)]
 struct Out {
+    id: u64,
     to: Peer,
     at: Instant,
     /// Home Assistant said how it went.
@@ -400,6 +403,8 @@ pub struct Intercom {
     card: Option<Card>,
     /// The messages on their way, or queued there, oldest first.
     out: Vec<Out>,
+    /// The number of the last one sent.
+    sent_id: u64,
     /// Who wrote or called last: "reply" goes there.
     last: Option<(Peer, Instant)>,
     /// The microphone records for the intercom (told by the core).
@@ -415,6 +420,7 @@ impl Default for Intercom {
             state: State::Idle,
             card: None,
             out: Vec::new(),
+            sent_id: 0,
             last: None,
             listening: false,
             announced: None,
@@ -702,13 +708,16 @@ impl Intercom {
 
     fn send_message(&mut self, to: Peer, pcm: Vec<i16>, now: Instant) -> Vec<Act> {
         self.tell(Shown::Sending, &to.name, now, Duration::from_secs(120));
+        self.sent_id += 1;
         let act = Act::Send {
             kind: "message",
+            id: self.sent_id,
             call: String::new(),
             to: to.entities.clone(),
             pcm,
         };
         self.out.push(Out {
+            id: self.sent_id,
             to,
             at: now,
             sent: false,
@@ -1090,6 +1099,7 @@ impl Intercom {
                         *turn = Turn::Sending;
                         vec![Act::Send {
                             kind: "talk",
+                            id: 0,
                             call: call.clone(),
                             to: with.entities.clone(),
                             pcm,
@@ -1110,10 +1120,11 @@ impl Intercom {
         }
     }
 
-    /// The recording sent was played there, or not (`call`: the turn's, "" for a message).
-    pub fn sent(&mut self, call: &str, ok: bool, now: Instant) -> Vec<Act> {
+    /// The recording sent was played there, or not (`call`: the turn's, "" for the message
+    /// `id`; two messages may end in any order).
+    pub fn sent(&mut self, call: &str, id: u64, ok: bool, now: Instant) -> Vec<Act> {
         if call.is_empty() {
-            let Some(o) = self.out.iter_mut().find(|o| !o.sent) else {
+            let Some(o) = self.out.iter_mut().find(|o| o.id == id && !o.sent) else {
                 return vec![];
             };
             o.sent = true;
@@ -1340,8 +1351,8 @@ pub enum Cmd {
     Signal(Signal),
     /// The window's buttons (the screen).
     Button(Button),
-    /// The recording was played there, or not.
-    Sent { call: String, ok: bool },
+    /// The recording was played there, or not ([`Act::Send`]'s `call` and `id`).
+    Sent { call: String, id: u64, ok: bool },
     /// The other rooms with a voice satellite (the brain, now and then).
     Rooms(Vec<Peer>),
     /// They may have changed (more changes may follow), or someone is looking at them (`now`):
@@ -1415,7 +1426,7 @@ pub trait Link: Send {
     fn me(&self) -> String;
     /// A signal, in order with the others.
     fn signal(&self, req: Value);
-    /// A recording; [`Cmd::Sent`] once it was played there.
+    /// A recording; [`Cmd::Sent`] once it was played there, with the request's `call` and `id`.
     fn send(&self, req: Value, pcm: Vec<i16>);
     /// The other rooms again, `now` or once the changes are over: [`Cmd::Rooms`] when they are
     /// known.
@@ -1525,6 +1536,9 @@ impl Link for BrainWay {
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
         let (path, on) = (self.socket.clone(), self.on.clone());
         let call = req["call"].as_str().unwrap_or("").to_string();
+        // Ours: the brain has no use for it.
+        let id = req.as_object_mut().and_then(|r| r.remove("id"));
+        let id = id.and_then(|v| v.as_u64()).unwrap_or(0);
         let r = std::thread::Builder::new()
             .name("intercom-send".into())
             .spawn(move || {
@@ -1541,7 +1555,11 @@ impl Link for BrainWay {
                     Ok(()) => log::info!(event = "intercom_sent", ok = true, seconds = seconds, took_s = t.elapsed().as_secs_f64(); "intercom: {seconds:.1} s of voice played there, after {:.1} s", t.elapsed().as_secs_f64()),
                     Err(e) => log::warn!(event = "intercom_sent", ok = false; "intercom: the voice was not played: {e}"),
                 }
-                on(Cmd::Sent { call, ok: r.is_ok() });
+                on(Cmd::Sent {
+                    call,
+                    id,
+                    ok: r.is_ok(),
+                });
             });
         if let Err(e) = r {
             log::warn!("intercom thread: {e}");
@@ -1703,7 +1721,7 @@ mod tests {
         assert_eq!(shown(&i), Some(Shown::Mine { listening: true }));
         assert_eq!(kinds(&i.recorded(Some(vec![1; 100]), t)), ["send talk"]);
         assert_eq!(shown(&i), Some(Shown::Passing));
-        assert!(i.sent("c1", true, t).is_empty());
+        assert!(i.sent("c1", 0, true, t).is_empty());
         assert_eq!(shown(&i), Some(Shown::Theirs));
         // Their voice: its signal, then the announcement ends. A third room's message in
         // between is not theirs.
@@ -1832,7 +1850,7 @@ mod tests {
         i.signal(&sig("accept", "c1"), ME, FREE, t);
         i.recorded(Some(vec![1]), t);
         assert_eq!(
-            kinds(&i.sent("c1", false, t)),
+            kinds(&i.sent("c1", 0, false, t)),
             ["hangup", "say intercom_unreachable"]
         );
         // The other side vanished in its turn.
@@ -1855,7 +1873,7 @@ mod tests {
             (Ok("Kitchen".into()), vec!["send message".into()])
         );
         assert_eq!(shown(&i), Some(Shown::Sending));
-        assert_eq!(kinds(&i.sent("", true, t)), ["cue done"]);
+        assert_eq!(kinds(&i.sent("", 1, true, t)), ["cue done"]);
         assert_eq!(shown(&i), Some(Shown::Sent));
         // Not heard there: said, whatever the announcement's end says after.
         let (r, _) = i.ask(Action::Message, there(), Some(vec![1; 9]), String::new(), t);
@@ -1863,7 +1881,7 @@ mod tests {
         let mut m = sig("missed", "");
         m.why = "dnd".into();
         assert_eq!(kinds(&i.signal(&m, ME, FREE, t)), ["say intercom_dnd"]);
-        assert!(i.sent("", true, t).is_empty());
+        assert!(i.sent("", 2, true, t).is_empty());
         assert_eq!(shown(&i), Some(Shown::Failed(Why::Dnd)));
 
         // The other side: the card says who, "reply" records and goes back.
@@ -1965,7 +1983,7 @@ mod tests {
         );
         assert_eq!(says(&i), is(Shown::Queued, "Attic"));
         // Home Assistant is done: heard in one room, and not yet in the other.
-        assert!(i.sent("", true, t).is_empty());
+        assert!(i.sent("", 1, true, t).is_empty());
         assert_eq!(says(&i), is(Shown::Queued, "Attic"));
         let played = from("played", ATTIC, "Attic", "");
         assert_eq!(kinds(&i.signal(&played, ME, FREE, t)), ["cue done"]);
@@ -1973,7 +1991,7 @@ mod tests {
         assert!(i.signal(&played, ME, FREE, t).is_empty(), "once");
         // The signal comes after Home Assistant's answer; one room refuses in the end.
         send(&mut i).0.unwrap();
-        i.sent("", true, t);
+        i.sent("", 2, true, t);
         i.signal(&from("queued", ATTIC, "Attic", ""), ME, FREE, t);
         i.signal(&from("queued", THERE, "Kitchen", ""), ME, FREE, t);
         assert_eq!(says(&i), is(Shown::Queued, "Attic, Kitchen"));
@@ -1983,7 +2001,7 @@ mod tests {
         assert_eq!(says(&i), is(Shown::Sent, "Attic"));
         // Two messages to the same room: the first one queued is the first one heard.
         i.tick(t + s(30));
-        for _ in 0..2 {
+        for id in 3..5 {
             i.ask(
                 Action::Message,
                 there(),
@@ -1994,7 +2012,7 @@ mod tests {
             .0
             .unwrap();
             i.signal(&from("queued", THERE, "Kitchen", ""), ME, FREE, t + s(30));
-            i.sent("", true, t + s(30));
+            i.sent("", id, true, t + s(30));
         }
         let heard = from("played", THERE, "Kitchen", "");
         assert_eq!(kinds(&i.signal(&heard, ME, FREE, t + s(60))), ["cue done"]);
@@ -2002,6 +2020,37 @@ mod tests {
         assert!(i.tick(t + s(500)).is_empty());
         assert_eq!(kinds(&i.tick(t + s(520))), ["say intercom_unplayed"]);
         assert!(i.tick(t + s(530)).is_empty());
+    }
+
+    /// Two messages on their way: the second one is heard first (the first one's room was playing
+    /// something, and its brain tried again), and each outcome is its own.
+    #[test]
+    fn the_outcomes_of_two_messages_in_any_order() {
+        let t = Instant::now();
+        let mut i = Intercom::default();
+        let study = Peer {
+            entities: vec!["assist_satellite.study".into()],
+            name: "Study".into(),
+        };
+        let mut ids = Vec::new();
+        for to in [there(), study] {
+            let (r, a) = i.ask(Action::Message, to, Some(vec![1; 9]), String::new(), t);
+            r.unwrap();
+            ids.extend(a.iter().map(|a| match a {
+                Act::Send { id, .. } => *id,
+                a => panic!("{a:?}"),
+            }));
+        }
+        let says = |i: &Intercom| i.view().map(|v| (v.shown, v.name));
+        assert_eq!(kinds(&i.sent("", ids[1], true, t)), ["cue done"]);
+        assert_eq!(says(&i), Some((Shown::Sent, "Study".into())));
+        let late = i.sent("", ids[0], false, t + s(180));
+        assert_eq!(kinds(&late), ["say intercom_unreachable"]);
+        assert_eq!(
+            says(&i),
+            Some((Shown::Failed(Why::Unreachable), "Kitchen".into()))
+        );
+        assert!(i.sent("", ids[0], true, t + s(181)).is_empty(), "once");
     }
 
     fn message(heard: bool, again: bool) -> Option<Shown> {
