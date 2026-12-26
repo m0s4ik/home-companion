@@ -686,13 +686,15 @@ pub struct Demo {
     pub more_end: bool,
     /// Settings scrolled to its last row.
     pub settings_end: bool,
+    /// `--state settings-end-no-suspend`: as on a device that cannot be suspended.
+    pub no_suspend: bool,
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
     pub sounds: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 200] = [
+pub const DEMO_STATES: [&str; 201] = [
     "home",
     "cards",
     "cards-setup",
@@ -712,6 +714,7 @@ pub const DEMO_STATES: [&str; 200] = [
     "timers",
     "settings",
     "settings-end",
+    "settings-end-no-suspend",
     "language",
     "screen",
     "music",
@@ -1402,6 +1405,11 @@ impl Demo {
                 settings_end: true,
                 ..page("settings")
             },
+            "settings-end-no-suspend" => Demo {
+                settings_end: true,
+                no_suspend: true,
+                ..page("settings")
+            },
             "more-nine" => Demo {
                 radio: 1,
                 more_end: true,
@@ -1673,6 +1681,8 @@ pub struct UiOptions {
     /// Show the setup page at start when not linked (the device, not the simulator); the
     /// first-start pages too.
     pub setup_at_start: bool,
+    /// Settings → Suspend is offered (suspend.rs, `available`; always in the simulator).
+    pub can_suspend: bool,
     /// What the first start still has to ask (the language, Home Assistant's address).
     pub first_start: crate::settings::FirstStart,
     /// The QR-code link of the setup page (None: no Home Assistant address, or `--state`). Its
@@ -2974,6 +2984,7 @@ impl<S: Screen> Ui<S> {
         ui.refresh_remote();
         ui.start_wifi();
         ui.screen.set_error_pose(ui.pose(State::Error));
+        ui.screen.set_suspend_shown(ui.opts.can_suspend);
         ui.screen
             .set_setup_search(ui.opts.first_start.pick || ui.opts.demo.is_some());
         ui.screen.set_dnd_prop(load_prop(
@@ -5060,6 +5071,9 @@ impl<S: Screen> Ui<S> {
         }
         self.screen.set_more_at_end(d.more_end);
         self.screen.set_settings_at_end(d.settings_end);
+        if d.no_suspend {
+            self.screen.set_suspend_shown(false);
+        }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {
@@ -10204,6 +10218,7 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: true,
+            can_suspend: false,
             first_start: crate::settings::FirstStart {
                 language: true,
                 home_assistant: true,
@@ -10217,6 +10232,8 @@ mod tests {
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
+        // A device that cannot be suspended: no Suspend in Settings.
+        assert!(!w.get_suspend_shown());
         // The welcome page first, with every locale.
         assert_eq!(w.get_page(), "welcome");
         assert!(w.get_welcome_rows().row_count() >= 2);
@@ -11103,6 +11120,7 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
@@ -12612,6 +12630,7 @@ mod tests {
     #[test]
     fn panel_asks_only_when_it_may() {
         let (ui, dir) = headless_ui("panel-quiet");
+        assert!(ui.screen.get_suspend_shown());
         crate::settings_model::commit(&*ui, Change::Panel(true));
         let ask = |peer: &str| ui.panel_call(&json!({"op": "pair.request", "peer": peer}));
         ui.desk.borrow_mut().night_now = true;
@@ -12939,6 +12958,7 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
@@ -13029,6 +13049,7 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,

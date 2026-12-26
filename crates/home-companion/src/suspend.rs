@@ -61,6 +61,23 @@ fn open(path: &str) -> Result<std::fs::File, String> {
         .map_err(|e| format!("{path}: {e}"))
 }
 
+/// The body may suspend this device: `/sys/power/state` opens for writing (nothing is written).
+/// The unit gives the permission where suspending works; without it (the Echo Show 5's drop-in, a
+/// kernel without suspend) Settings has no Suspend.
+pub fn available() -> bool {
+    available_at(STATE)
+}
+
+fn available_at(path: &str) -> bool {
+    match open(path) {
+        Ok(_) => true,
+        Err(e) => {
+            log::info!("suspend: not offered on this device ({e})");
+            false
+        }
+    }
+}
+
 fn write(path: &str, value: &str) -> Result<(), String> {
     open(path)?
         .write_all(value.as_bytes())
@@ -122,6 +139,33 @@ mod tests {
         // An alarm that is off wakes nobody.
         alarms.set_on(id, false);
         assert_eq!(next_ring(&Timers::in_memory(), &alarms, now), None);
+    }
+
+    #[test]
+    fn offered_only_where_the_state_file_can_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-suspend-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("state");
+        let path = state.to_str().unwrap();
+        // Missing: not offered, and not created.
+        assert!(!available_at(path));
+        assert!(!state.exists());
+        // Writable: offered, and looking does not touch it.
+        std::fs::write(&state, "freeze mem\n").unwrap();
+        assert!(available_at(path));
+        assert_eq!(std::fs::read_to_string(&state).unwrap(), "freeze mem\n");
+        // Read-only: not offered (root writes everywhere: not checked as root).
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o444)).unwrap();
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(&state)
+            .is_err()
+        {
+            assert!(!available_at(path));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

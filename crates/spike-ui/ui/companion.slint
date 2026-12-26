@@ -1056,6 +1056,8 @@ export component CompanionWindow inherits Window {
     // More opens scrolled to its end (the demo's more-nine only).
     in property <bool> more-at-end;
     in property <bool> settings-at-end;
+    // "Suspend" in Settings: hidden by the body on a device it may not put to sleep.
+    in property <bool> suspend-shown: true;
     in property <[string]> stations-chips;
     in property <int> stations-chosen: 0;
     // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
@@ -3320,7 +3322,7 @@ export component CompanionWindow inherits Window {
                     text: root.t.section-device;
                 }
                 Group {
-                    height: 5 * 76px;
+                    height: (root.suspend-shown ? 5 : 4) * 76px;
                     Row {
                         y: 0;
                         width: parent.width;
@@ -3350,7 +3352,7 @@ export component CompanionWindow inherits Window {
                             root.page = "panel";
                         }
                     }
-                    Row {
+                    if root.suspend-shown: Row {
                         y: 228px;
                         width: parent.width;
                         icon: Icons.power-sleep-28;
@@ -3361,7 +3363,7 @@ export component CompanionWindow inherits Window {
                         }
                     }
                     Row {
-                        y: 304px;
+                        y: root.suspend-shown ? 304px : 228px;
                         width: parent.width;
                         icon: Icons.information-28;
                         label: root.t.info;

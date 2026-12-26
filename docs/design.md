@@ -251,7 +251,9 @@ models, training the stop words).
 - **Suspend** (Settings → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
   sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer is pending or an alarm is on, an RTC
   alarm wakes it shortly before the first of them rings. The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
-  (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs.
+  (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs. Where the
+  body may not write `/sys/power/state` (the Echo Show 5, whose microphones do not come back from a suspend) the row is
+  not in Settings.
 - **Volume keys and bar**: Vol+/Vol− step the volume by 5 %, repeated in software while held (the kernel does not
   repeat these keys); a press counts on release or after 300 ms held, since it may be half of Vol+ with Vol−
   (`ui/keycombo.rs`). A HUD at the top right (next to the keys) for 2 s and a short cue at the new level unless the

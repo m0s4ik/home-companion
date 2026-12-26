@@ -441,6 +441,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
     fn set_more_at_end(&self, end: bool);
     fn set_settings_at_end(&self, end: bool);
+    /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
+    fn set_suspend_shown(&self, shown: bool);
     /// The radio's controls, anywhere: (action, key or index), see companion.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
@@ -1627,6 +1629,9 @@ macro_rules! impl_screen {
             }
             fn set_settings_at_end(&self, end: bool) {
                 $m::CompanionWindow::set_settings_at_end(self, end);
+            }
+            fn set_suspend_shown(&self, shown: bool) {
+                $m::CompanionWindow::set_suspend_shown(self, shown);
             }
             fn set_more_at_end(&self, end: bool) {
                 $m::CompanionWindow::set_more_at_end(self, end);
