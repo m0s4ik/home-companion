@@ -227,6 +227,20 @@ impl Satellites {
         self.all.iter().filter(|s| s.entity != self.own).collect()
     }
 
+    /// [`Satellites::others`] for a message to the whole house. An error while Home Assistant
+    /// has not this device's satellite under the name known here (renamed a moment ago): the
+    /// message would come back here too.
+    fn everyone_else(&self) -> Result<Vec<Satellite>, String> {
+        if !self.own.is_empty() && !self.own_there {
+            return Err(format!(
+                "which satellite is this device's own is not known right now: nothing was sent. \
+                 Name the rooms ({}), or try again in a minute",
+                self.rooms()
+            ));
+        }
+        Ok(self.others().into_iter().cloned().collect())
+    }
+
     pub fn own(&self) -> Option<&Satellite> {
         self.all.iter().find(|s| s.entity == self.own)
     }
@@ -328,7 +342,7 @@ impl Satellites {
                 }
                 Ok(hit)
             }
-            None if everyone(&spoken) => Ok(self.others().into_iter().cloned().collect()),
+            None if everyone(&spoken) => self.everyone_else(),
             None => Err(format!(
                 "no voice satellite in {spoken:?}. Rooms with one: {}",
                 self.rooms()
@@ -368,7 +382,7 @@ impl Satellites {
     ) -> Result<Vec<Satellite>, String> {
         let mut out: Vec<Satellite> = Vec::new();
         if rooms.is_empty() {
-            out = self.others().into_iter().cloned().collect();
+            out = self.everyone_else()?;
         }
         for r in rooms {
             for s in self.find(r, names)? {
@@ -709,7 +723,16 @@ mod tests {
         );
         // Before the setup found it, and once it has another name in Home Assistant.
         assert!(of("", "idle").list().is_err());
-        assert!(of("assist_satellite.renamed", "idle").list().is_err());
+        let renamed = of("assist_satellite.renamed", "idle");
+        assert!(renamed.list().is_err());
+        // Nor is it told what goes to everyone; a room by its name still is.
+        let names = BTreeMap::new();
+        for all in [vec![], vec!["everyone".to_string()]] {
+            let e = renamed.targets(&all, &names).unwrap_err();
+            assert!(e.contains("in a minute") && e.contains("Kitchen"), "{e}");
+        }
+        let kitchen = renamed.targets(&["kitchen".into()], &names).unwrap();
+        assert_eq!(kitchen[0].entity, "assist_satellite.a");
     }
 
     #[test]
