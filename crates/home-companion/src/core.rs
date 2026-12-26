@@ -601,7 +601,11 @@ struct Run {
     last_heard: Instant,
     /// The brain asked a question in it (then): the model is told to say nothing after it.
     asked_at: Option<Instant>,
-    /// Its answer's words came (`synthesize`): the audio that comes is their voice.
+    /// What was said came back (`transcript`): the audio that comes may be the answer, whose
+    /// words may still follow it.
+    understood: bool,
+    /// Its answer's words came (`synthesize`): their voice comes too, whatever Home Assistant
+    /// does meanwhile.
     answered: bool,
 }
 
@@ -784,6 +788,9 @@ pub struct Core {
     message_id: u64,
     /// The announcement that comes, until it is known not to be a message.
     voice: Option<intercom::Voice>,
+    /// The audio that has just begun, and whether the last one began as a message does.
+    opening: Option<intercom::Opening>,
+    chime: bool,
     intercom_home: crate::intercom::Home,
     /// What the microphone heard in the current conversation, for a message in the user's own
     /// voice; gone when it ends.
@@ -1002,6 +1009,8 @@ impl Core {
             rooms: None,
             kept: None,
             voice: None,
+            opening: None,
+            chime: false,
             intercom_home: Default::default(),
             queue: Default::default(),
             plays: None,
@@ -1610,6 +1619,7 @@ impl Core {
                 played: false,
                 last_heard: Instant::now(),
                 asked_at: None,
+                understood: false,
                 answered: false,
             });
         }
@@ -3067,6 +3077,7 @@ impl Core {
                     log::debug!("{peer} disconnected ({reason}) before run-satellite (a probe)");
                 }
                 self.stray_audio = false;
+                self.opening = None;
                 self.intercom_drop();
                 if let Some(r) = self.run.clone() {
                     self.end_turn(r.conv, "");
@@ -3104,10 +3115,19 @@ impl Core {
                 | Message::VoiceStopped { .. }
                 | Message::Error { .. }
         );
+        if pipeline && self.open_audio(&m) {
+            return;
+        }
+        self.dispatch(m, pipeline);
+    }
+
+    /// A message, once what it belongs to can be told (`pipeline`: of a run, or an announcement).
+    fn dispatch(&mut self, m: Message, pipeline: bool) {
         if pipeline {
             if let Some(r) = &mut self.run {
                 r.last_heard = Instant::now();
                 r.answered |= matches!(m, Message::Synthesize(_));
+                r.understood |= matches!(m, Message::Transcript(_) | Message::Synthesize(_));
             }
             let audio = matches!(
                 m,

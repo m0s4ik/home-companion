@@ -921,7 +921,7 @@ fn a_recorded_voice_goes_out_as_an_announcement_after_its_signal() {
     assert_eq!(
         calls[i]["event_data"],
         json!({"kind": "message", "from": "assist_satellite.hall", "from_name": "Ingresso",
-               "to": ["assist_satellite.kitchen"], "call": "", "why": ""})
+               "to": ["assist_satellite.kitchen"], "call": "", "why": "", "length_ms": 3125})
     );
     let a = &calls[i + 1];
     assert_eq!(a["service"], "announce");

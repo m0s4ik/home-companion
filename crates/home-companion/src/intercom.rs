@@ -88,6 +88,8 @@ pub struct Signal {
     pub from_name: String,
     pub to: Vec<String>,
     pub why: String,
+    /// How long a message's voice is, its chime included (0: not said, by an older companion).
+    pub length_ms: u64,
 }
 
 /// An event of the hub's subscription as a signal (None: another event, or malformed).
@@ -122,6 +124,7 @@ pub fn parse_signal(msg: &Value) -> Option<Signal> {
         from,
         to,
         why: s("why", 20),
+        length_ms: d.get("length_ms").and_then(Value::as_u64).unwrap_or(0),
     })
 }
 
@@ -1340,6 +1343,34 @@ pub fn chime() -> Vec<i16> {
     out
 }
 
+/// Whether a voice begins with [`chime`]'s two notes: every message does, and nothing else Home
+/// Assistant plays here (its answers, its announcements, a turn of a call). None: not enough of
+/// it yet; what is no message is mostly known after 60 ms.
+pub fn begins_with_chime(pcm: &[u8], rate: u32, width: u16, channels: u16) -> Option<bool> {
+    if width != 2 || rate == 0 {
+        return Some(false);
+    }
+    let frame = 2 * channels.max(1) as usize;
+    for (hz, from, to) in [(659.3f32, 0.01f32, 0.06f32), (880.0, 0.18, 0.26)] {
+        let at = |s: f32| (s * rate as f32) as usize * frame;
+        let part = pcm.get(at(from)..at(to))?;
+        let (mut sin, mut cos, mut all) = (0f32, 0f32, 0f32);
+        for (i, s) in part.chunks_exact(frame).enumerate() {
+            let x = i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0;
+            let a = i as f32 * hz / rate as f32 * std::f32::consts::TAU;
+            sin += x * a.sin();
+            cos += x * a.cos();
+            all += x * x;
+        }
+        let n = (part.len() / frame).max(1) as f32;
+        // Under -40 dBFS it is silence; a note alone has all of its energy at its pitch.
+        if all / n < 1e-4 || 2.0 * (sin * sin + cos * cos) / n < 0.9 * all {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 // ---- the way out ----------------------------------------------------------------------------
 
 /// What the core hears about the intercom.
@@ -1669,6 +1700,7 @@ mod tests {
             from_name: "Kitchen".into(),
             to: vec![ME.into()],
             why: String::new(),
+            length_ms: 0,
         }
     }
 
@@ -2053,6 +2085,41 @@ mod tests {
         assert!(i.sent("", ids[0], true, t + s(181)).is_empty(), "once");
     }
 
+    #[test]
+    fn a_message_is_told_by_its_chime() {
+        let bytes = |s: &[i16]| s.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>();
+        // As Home Assistant sends it: 22050 Hz.
+        let at_22050 = |s: &[i16]| -> Vec<i16> {
+            (0..s.len() * 22_050 / 16_000 - 2)
+                .map(|i| {
+                    let x = i as f32 * 16_000.0 / 22_050.0;
+                    let (n, f) = (x as usize, x.fract());
+                    (s[n] as f32 * (1.0 - f) + s[(n + 1).min(s.len() - 1)] as f32 * f) as i16
+                })
+                .collect()
+        };
+        let is = |s: &[i16], rate| begins_with_chime(&bytes(s), rate, 2, 1);
+        let c = chime();
+        assert_eq!(is(&c, 16_000), Some(true));
+        assert_eq!(is(&at_22050(&c), 22_050), Some(true));
+        assert_eq!(is(&c[..16 * 50], 16_000), None);
+        assert_eq!(is(&c[..16 * 200], 16_000), None, "one note is not it yet");
+        let two: Vec<i16> = c.iter().flat_map(|s| [*s, *s]).collect();
+        assert_eq!(begins_with_chime(&bytes(&two), 16_000, 2, 2), Some(true));
+        // Silence, another tone, the first note held, a buzz as rich as a voice.
+        let tone = |hz: f32| -> Vec<i16> {
+            (0..8_000)
+                .map(|i| ((i as f32 * hz / 16_000.0 * std::f32::consts::TAU).sin() * 7e3) as i16)
+                .collect()
+        };
+        assert_eq!(is(&[0; 16 * 60], 16_000), Some(false));
+        assert_eq!(is(&tone(440.0)[..16 * 60], 16_000), Some(false));
+        assert_eq!(is(&tone(660.0), 16_000), Some(false));
+        let buzz: Vec<i16> = (0..960).map(|i| (i % 107 * 200) as i16 - 10_700).collect();
+        assert_eq!(is(&buzz, 16_000), Some(false));
+        assert_eq!(begins_with_chime(&[0; 4_000], 16_000, 4, 1), Some(false));
+    }
+
     fn message(heard: bool, again: bool) -> Option<Shown> {
         Some(Shown::Message { heard, again })
     }
@@ -2093,6 +2160,9 @@ mod tests {
             "from_name": "Kit\u{202e}chen", "to": [ME, "light.x"]})))
         .unwrap();
         assert_eq!((ok.from_name.as_str(), ok.to.len()), ("Kitchen", 1));
+        assert_eq!(ok.length_ms, 0, "an older companion does not say it");
+        let said = json!({"kind": "message", "from": THERE, "to": [ME], "length_ms": 3125});
+        assert_eq!(parse_signal(&ev(said)).unwrap().length_ms, 3125);
         assert!(
             parse_signal(&ev(json!({"kind": "ring", "from": "light.x", "to": [ME]}))).is_none()
         );

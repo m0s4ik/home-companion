@@ -3010,7 +3010,9 @@ impl Brain {
     /// (`intercom.send`): the signal first, so the other screen knows whose voice it is, then the
     /// announcement. Back once it was played there.
     pub fn intercom_send(&self, req: &Value, pcm: &[u8]) -> Result<(), String> {
-        let ev = self.intercom_event(req)?;
+        let mut ev = self.intercom_event(req)?;
+        // Two voices that wait for another one there may come in any order: this tells them apart.
+        ev["event_data"]["length_ms"] = json!(pcm.len() / 32);
         let to = ev["event_data"]["to"].clone();
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
         let (host, port, _) = crate::ha::endpoint(&ha.url())?;

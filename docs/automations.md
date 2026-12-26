@@ -200,6 +200,7 @@ event_data:
   to: [assist_satellite.office]     # who it is for: the others ignore it
   call: 19b1c2d3e4f-12              # the call's own id ("" for messages)
   why: ""                           # with busy and missed: dnd | busy | late
+  length_ms: 4200                   # with message and talk: how long the voice is
 ```
 
 `message` comes just before a recorded message is played. When it cannot be played at once `queued` tells its sender so,

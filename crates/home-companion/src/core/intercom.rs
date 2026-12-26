@@ -51,6 +51,8 @@ pub(super) struct Kept {
     heard: bool,
     /// It waits in the queue for the voice of the device.
     waits: bool,
+    /// How long its voice is (0: not known).
+    length_ms: u64,
     /// Its voice as Home Assistant sent it, once it is all here.
     voice: Option<(audio::StreamFormat, Vec<u8>)>,
 }
@@ -63,6 +65,7 @@ pub(super) struct Waiting {
     /// Unix seconds.
     at: i64,
     since: Instant,
+    length_ms: u64,
     /// Not here yet: Home Assistant plays one announcement at a time, and the brain of the
     /// sender tries again.
     voice: Option<(audio::StreamFormat, Vec<u8>)>,
@@ -76,6 +79,8 @@ pub(super) struct Voice {
     pub(super) at: Instant,
     /// It is a message's.
     pub(super) message: bool,
+    /// It begins as one: its signal may be on its way.
+    chime: bool,
     /// Which one's.
     id: u64,
     done: bool,
@@ -83,6 +88,17 @@ pub(super) struct Voice {
     swallowed: bool,
 }
 
+/// The audio that Home Assistant has just begun to send, until it is known whether it is a
+/// message's ([`crate::intercom::begins_with_chime`]).
+pub(super) struct Opening {
+    start: Message,
+    format: AudioFormat,
+    chunks: Vec<Message>,
+    pcm: Vec<u8>,
+}
+
+/// Two voices are the same one if their lengths are this near.
+const SAME_MS: u64 = 100;
 /// How much later than its voice a signal may come.
 const LATE: Duration = Duration::from_secs(2);
 /// How much earlier than its voice it may come (seconds).
@@ -94,6 +110,12 @@ impl Voice {
         let second = f.rate as usize * f.width as usize * f.channels.max(1) as usize;
         let room = (KEPT_S * second).saturating_sub(self.pcm.len());
         self.pcm.extend_from_slice(&pcm[..pcm.len().min(room)]);
+    }
+
+    fn length_ms(&self) -> u64 {
+        let f = &self.format;
+        let second = f.rate as u64 * f.width as u64 * f.channels.max(1) as u64;
+        self.pcm.len() as u64 * 1000 / second.max(1)
     }
 }
 
@@ -139,6 +161,7 @@ impl Core {
                         at: now_unix() as i64,
                         heard: !is.dnd && !is.talking,
                         waits,
+                        length_ms: s.length_ms,
                         voice: None,
                     });
                     if waits {
@@ -235,6 +258,63 @@ impl Core {
         acts
     }
 
+    /// Home Assistant's audio is looked at before anything is done with it, for as long as its
+    /// first notes take: only they tell a message from the answer it was working on, whichever
+    /// of the two comes first. True: `m` was taken, and comes back with the rest.
+    pub(super) fn open_audio(&mut self, m: &Message) -> bool {
+        match m {
+            Message::AudioStart { format, .. } if self.d.intercom.is_some() => {
+                self.audio_opened(true);
+                self.opening = Some(Opening {
+                    start: m.clone(),
+                    format: *format,
+                    chunks: Vec::new(),
+                    pcm: Vec::new(),
+                });
+                true
+            }
+            Message::AudioChunk { audio, .. } => {
+                let Some(o) = &mut self.opening else {
+                    return false;
+                };
+                o.pcm.extend_from_slice(audio);
+                o.chunks.push(m.clone());
+                self.audio_opened(false);
+                true
+            }
+            _ => {
+                self.audio_opened(true);
+                false
+            }
+        }
+    }
+
+    /// Goes on with the audio held once it is known what it is, or nothing more of it comes.
+    fn audio_opened(&mut self, over: bool) {
+        let chime = match &self.opening {
+            Some(o) => {
+                let f = &o.format;
+                crate::intercom::begins_with_chime(&o.pcm, f.rate, f.width, f.channels)
+            }
+            None => return,
+        };
+        let Some(chime) = chime.or(over.then_some(false)) else {
+            return;
+        };
+        if let Some(o) = self.opening.take() {
+            self.chime = chime;
+            self.dispatch(o.start, true);
+            for c in o.chunks {
+                self.dispatch(c, true);
+            }
+        }
+    }
+
+    /// The messages queued whose voice is still to come.
+    fn voiceless(&self) -> usize {
+        self.queue.iter().filter(|w| w.voice.is_none()).count()
+    }
+
     /// An announcement starts (not a turn of a call): its voice is kept if it is a message.
     pub(super) fn voice_comes(&mut self, format: audio::StreamFormat) {
         self.voice = None;
@@ -243,8 +323,11 @@ impl Core {
         }
         let now = Instant::now();
         let mut message = self.intercom.message_comes(now);
-        if !message && let Some(i) = self.queue.iter().position(|w| w.voice.is_none()) {
-            // One queued whose voice could not come until now.
+        if !message
+            && self.chime
+            && let Some(i) = self.queue.iter().position(|w| w.voice.is_none())
+        {
+            // The one queued whose voice could not come until now.
             if let Some(w) = self.queue.remove(i) {
                 self.now_plays(w);
             }
@@ -255,6 +338,7 @@ impl Core {
             pcm: Vec::new(),
             at: now,
             message,
+            chime: self.chime,
             id: self.kept.as_ref().map_or(0, |k| k.id),
             done: false,
             swallowed: false,
@@ -266,11 +350,14 @@ impl Core {
     /// its signal come before the microphone opened, waits as well: its sender is told.
     pub(super) fn voice_swallowed(&mut self, format: audio::StreamFormat) {
         self.voice = None;
-        if self.intercom.turn_comes() {
+        let turn = self.intercom.turn_comes();
+        if turn && !self.chime {
             return;
         }
         let now = Instant::now();
-        self.intercom.voice_starts(now);
+        if !turn {
+            self.intercom.voice_starts(now);
+        }
         let due = self
             .kept
             .as_mut()
@@ -289,8 +376,11 @@ impl Core {
                 Some(id)
             }
             None => {
+                // An automation's announcement is not the one that waits for its voice.
+                let soon = Duration::from_secs(EARLY as u64);
                 let mut q = self.queue.iter();
-                q.find(|w| w.voice.is_none()).map(|w| w.id)
+                q.find(|w| w.voice.is_none() && (self.chime || w.since.elapsed() < soon))
+                    .map(|w| w.id)
             }
         };
         self.voice = Some(Voice {
@@ -298,6 +388,7 @@ impl Core {
             pcm: Vec::new(),
             at: now,
             message: id.is_some(),
+            chime: self.chime,
             id: id.unwrap_or(0),
             done: false,
             swallowed: true,
@@ -315,6 +406,7 @@ impl Core {
                 from: k.from.clone(),
                 at: k.at,
                 since: now,
+                length_ms: k.length_ms,
                 voice: None,
             });
         }
@@ -339,30 +431,37 @@ impl Core {
     fn message_must_wait(&self, now: Instant) -> bool {
         // Its own voice, faster than the signal, plays already.
         let plays = self.voice.as_ref().is_some_and(|v| {
-            !v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
+            v.chime && !v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
         });
-        !plays && (!self.voice_free() || self.queue.iter().any(|w| w.voice.is_some()))
+        // One queued without its voice yet: the voice that comes next may be either's.
+        !plays && (!self.voice_free() || !self.queue.is_empty())
     }
 
     /// The announcement that starts now is a message's that has to wait: Home Assistant sends
     /// it over anything, its own answer to someone here included.
     pub(super) fn message_waits_here(&self) -> bool {
-        // The answer that Home Assistant has just given comes first.
-        if self.run.as_ref().is_some_and(|r| r.answered) || self.voice_free() {
+        let plays = |c: &Conversation| c.trigger == Trigger::Announcement;
+        if self.conv.as_ref().is_some_and(plays) {
+            return false;
+        }
+        if self.chime {
+            // With several voices awaited its length says whose it is: once it is all here.
+            return !self.voice_free() || self.run.is_some() || self.voiceless() > 1;
+        }
+        // Not a message, or not one known by its chime: an answer, once there may be one.
+        if self.run.as_ref().is_some_and(|r| r.understood) || self.voice_free() {
             return false;
         }
         let turn = self.intercom.turn_since();
         let first = |since: Instant| turn.is_none_or(|t| since < t && since.elapsed() < LATE);
         let kept = self.kept.as_ref().is_some_and(|k| {
-            k.heard && k.voice.is_none() && now_unix() as i64 - k.at < EARLY && turn.is_none()
+            // Also one that is not to be heard (do not disturb).
+            k.voice.is_none() && now_unix() as i64 - k.at < EARLY && turn.is_none()
         });
-        let plays = |c: &Conversation| c.trigger == Trigger::Announcement;
-        !self.conv.as_ref().is_some_and(plays)
-            && (kept
-                || self
-                    .queue
-                    .iter()
-                    .any(|w| w.voice.is_none() && first(w.since)))
+        kept || self
+            .queue
+            .iter()
+            .any(|w| w.voice.is_none() && first(w.since))
     }
 
     /// This message is the one on the screen, on the widget and in the air.
@@ -375,6 +474,7 @@ impl Core {
             at: w.at,
             heard: true,
             waits: false,
+            length_ms: w.length_ms,
             voice: w.voice,
         });
     }
@@ -425,7 +525,7 @@ impl Core {
     /// The voice that a message's signal coming now belongs to was not played.
     fn voice_just_swallowed(&self, now: Instant) -> bool {
         self.voice.as_ref().is_some_and(|v| {
-            v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
+            v.chime && v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
         })
     }
 
@@ -493,18 +593,37 @@ impl Core {
         if let Some(v) = self.voice.take_if(|v| v.message && v.done)
             && !v.pcm.is_empty()
         {
+            let id = self.whose(&v);
             let voice = Some((v.format, v.pcm));
-            if let Some(w) = self.queue.iter_mut().find(|w| w.id == v.id) {
+            if let Some(w) = self.queue.iter_mut().find(|w| w.id == id) {
                 w.voice = voice;
-            } else if let Some(k) = self.kept.as_mut().filter(|k| k.id == v.id) {
+            } else if let Some(k) = self.kept.as_mut().filter(|k| k.id == id) {
                 k.voice = voice;
             }
         }
     }
 
+    /// Whose voice it is, of the messages that wait for theirs: the one as long as it (the
+    /// senders try again each on its own, so the first that comes may be the second one's).
+    fn whose(&self, v: &Voice) -> u64 {
+        if !v.swallowed {
+            return v.id;
+        }
+        let ms = v.length_ms();
+        let queued = self.queue.iter().filter(|w| w.voice.is_none());
+        let kept = self.kept.iter().filter(|k| k.voice.is_none() && !k.waits);
+        queued
+            .map(|w| (w.id, w.length_ms))
+            .chain(kept.map(|k| (k.id, k.length_ms)))
+            .filter(|(_, l)| *l > 0 && l.abs_diff(ms) <= SAME_MS)
+            .min_by_key(|(id, l)| (l.abs_diff(ms), *id != v.id))
+            .map_or(v.id, |(id, _)| id)
+    }
+
     /// A message's signal came: its voice may have started already.
     fn message_told(&mut self, now: Instant) {
         if let Some(v) = &mut self.voice
+            && v.chime
             && !v.message
             && now.saturating_duration_since(v.at) < LATE
         {

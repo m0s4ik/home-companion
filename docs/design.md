@@ -157,8 +157,13 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   the sender is told "not played there" after eight minutes. Do not disturb turns the ones that wait into missed ones.
   Home Assistant cancels the run it is in to announce something, without a word to the satellite: a question not
   understood yet goes to it again from its start, one understood already ends there (`run_cancelled`: its command may
-  have been carried out, not twice). And it refuses an announcement while it plays
-  another one: the sender's brain asks again for three minutes, only the satellites that refused.
+  have been carried out, not twice). And it refuses an announcement while it plays another one: the sender's brain asks
+  again for three minutes, only the satellites that refused.
+- **A message is told by its chime** (`begins_with_chime`): Home Assistant sends its answer and a message in the same
+  way, the answer's audio even before its words, so an order of events cannot tell them apart. Every message begins with
+  the same two notes, and the body looks for them in the first 60 to 260 ms of the audio before it does anything with it
+  (an answer goes on after 60 ms, less than the player waits for anyway). When several messages wait for their voice, its
+  length, which is in the signal, says whose it is.
 - **The last message is kept** (its voice too, as it came, twelve hours at most, in memory only): Listen on the widget
   and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
   not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is

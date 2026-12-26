@@ -67,6 +67,7 @@ fn from_there(kind: &str) -> UiEvent {
         from_name: "Kitchen".into(),
         to: vec![HERE.into()],
         why: String::new(),
+        length_ms: if kind == "message" { 900 } else { 0 },
     }))
 }
 fn message() -> UiEvent {
@@ -81,6 +82,7 @@ fn third_message() -> UiEvent {
         from_name: "Attic".into(),
         to: vec![HERE.into()],
         why: String::new(),
+        length_ms: 1400,
     }))
 }
 fn ring() -> UiEvent {
@@ -574,7 +576,7 @@ fn the_signal_may_come_after_the_voice() {
     let r = run_setup(Setup::new(
         sc(vec![
             Step::Sleep { ms: 600 },
-            announce(),
+            voice(900),
             Step::Sleep { ms: 3000 },
             announce(),
             Step::Sleep { ms: 3000 },
@@ -743,7 +745,7 @@ fn a_message_told_after_its_voice_was_held_back() {
         Setup::new(
             sc(vec![
                 Step::Sleep { ms: 300 },
-                announce(),
+                voice(900),
                 Step::Sleep { ms: 2500 },
                 Step::Disconnect,
             ]),
@@ -990,9 +992,9 @@ fn a_message_during_another_one() {
     let r = run_setup(Setup::new(
         sc(vec![
             Step::Sleep { ms: 600 },
-            announce(),
+            voice(900),
             Step::Sleep { ms: 1500 },
-            announce(),
+            voice(1400),
             Step::Sleep { ms: 1500 },
             Step::Disconnect,
         ]),
@@ -1040,8 +1042,8 @@ fn a_message_in_a_call_with_do_not_disturb_is_told_back_and_kept() {
     let r = run_setup(Setup::new(
         sc(vec![
             Step::Sleep { ms: 1000 },
-            announce(),
-            Step::Sleep { ms: 500 },
+            voice(900),
+            Step::Sleep { ms: 1500 },
             Step::Disconnect,
         ]),
         vec![
@@ -1136,7 +1138,9 @@ fn the_turn_during_a_message_with_do_not_disturb() {
 /// The message's voice is faster than its signal, and both signals come while it is coming.
 #[test]
 fn the_turn_during_a_message_told_late_with_do_not_disturb() {
-    let live = Step::AnnounceLive { path: answer_wav() };
+    let live = Step::AnnounceLive {
+        path: voice_file(1500),
+    };
     only_the_turn_was_heard(&a_message_then_the_turn(live, 1200, 300));
 }
 
@@ -1157,6 +1161,117 @@ fn asked(rest: Vec<Step>, touches: Vec<common::Press>) -> Run {
     let mut all = vec![TALK_AT_HOME];
     all.extend(touches);
     run_setup(Setup::new(sc(steps), all).mic(vec![Utt::says("")]))
+}
+fn synthesize() -> Step {
+    Step::SendSynthesize {
+        text: "Ten past eight.".into(),
+    }
+}
+fn stop() -> UiEvent {
+    UiEvent::Stop
+}
+
+/// A message is told while the answer is on its way, and the answer's voice comes before its
+/// words (Home Assistant streams it): it is the answer, and the message's voice the next one.
+#[test]
+fn an_answer_that_streams_is_not_the_message_that_waits() {
+    let r = asked(
+        vec![
+            Step::Sleep { ms: 500 },
+            Step::SendWav { path: answer_wav() },
+            synthesize(),
+            Step::ExpectPlayed { timeout_ms: 4000 },
+            Step::Sleep { ms: 300 },
+            voice(900),
+            Step::Sleep { ms: 1800 },
+        ],
+        vec![press(When::View(Phase::Thinking), 50, message)],
+    );
+    clean(&r);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "played".into()));
+    assert!(r.summary.conversations[0].answer_seconds > 1.4);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((true, true)));
+}
+
+/// Between the answer's words and their voice, with the answer stopped: the message's voice is
+/// the message's, and the answer's is the one thrown away.
+#[test]
+fn a_message_before_the_voice_of_a_stopped_answer() {
+    let r = asked(
+        vec![
+            synthesize(),
+            Step::Sleep { ms: 700 },
+            voice(900),
+            Step::Sleep { ms: 300 },
+            Step::SendWav { path: answer_wav() },
+            Step::Sleep { ms: 2500 },
+        ],
+        vec![
+            press(When::View(Phase::Thinking), 100, stop),
+            press(When::Ms(200), 0, message),
+        ],
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "stopped".into()));
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((true, true)));
+    // Neither was played as Home Assistant sent it: both acknowledged as soon as they were here.
+    let of = |kind: &str, at: f64, k: &str| (k == kind).then_some(at);
+    let sent = r.record.sent.iter();
+    let ends: Vec<f64> = sent.filter_map(|m| of("audio-stop", m.0, &m.1)).collect();
+    let received = r.record.received.iter();
+    let played: Vec<f64> = received.filter_map(|m| of("played", m.0, &m.1)).collect();
+    assert_eq!((ends.len(), played.len()), (2, 2));
+    for (end, played) in ends.iter().zip(&played) {
+        assert!(played - end < 0.4, "{ends:?} {played:?}");
+    }
+}
+
+/// The same with the answer still wanted: it is heard first, whole, then the message.
+#[test]
+fn a_message_between_the_words_of_an_answer_and_their_voice() {
+    let r = asked(
+        vec![
+            synthesize(),
+            Step::Sleep { ms: 500 },
+            voice(900),
+            Step::Sleep { ms: 300 },
+            Step::SendWav { path: answer_wav() },
+            Step::ExpectPlayed { timeout_ms: 4000 },
+            Step::Sleep { ms: 2500 },
+        ],
+        vec![press(When::View(Phase::Thinking), 100, message)],
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "played".into()));
+    assert!(r.summary.conversations[0].answer_seconds > 1.4);
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+}
+
+/// With do not disturb on, a message in the middle of a question is never said as its answer,
+/// and can be repeated.
+#[test]
+fn a_message_during_a_question_with_do_not_disturb() {
+    let r = asked(
+        vec![
+            Step::Sleep { ms: 500 },
+            Step::ForgetRun,
+            voice(900),
+            Step::Sleep { ms: 1000 },
+        ],
+        vec![
+            press(When::View(Phase::Listening), 0, quiet),
+            press(When::View(Phase::Thinking), 100, message),
+        ],
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["missed:dnd"]);
+    assert_eq!(speaking(&r), 0, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((false, true)));
 }
 
 /// Home Assistant leaves a question that it has understood to announce a message: no answer
@@ -1179,4 +1294,71 @@ fn a_question_left_for_a_message_ends_at_once() {
     assert_eq!(signals(&r), ["queued", "played"]);
     assert_eq!(speaking(&r), 1, "{:?}", r.views);
     assert_eq!(last_message(&r), Some((true, true)));
+}
+
+/// Who each `played` went to, and who the window named while a message played.
+fn heard_from(r: &Run) -> (Vec<String>, Vec<String>) {
+    let told = r.port("intercom.signal");
+    let played = told.iter().filter(|s| s["kind"] == "played");
+    let mut named: Vec<String> =
+        r.ui.iter()
+            .filter_map(|c| match c {
+                UiCommand::Intercom(Some(v)) if matches!(v.shown, Shown::Message { .. }) => {
+                    Some(v.name.clone())
+                }
+                _ => None,
+            })
+            .collect();
+    named.dedup();
+    let to = |s: &serde_json::Value| s["to"][0].as_str().unwrap().to_string();
+    (played.map(to).collect(), named)
+}
+
+/// Two messages refused while Home Assistant announces something: the second one's voice gets
+/// through first, and is said to be its own.
+#[test]
+fn the_voices_of_two_messages_come_the_other_way_round() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 300 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            voice(1400),
+            Step::Sleep { ms: 2500 },
+            voice(900),
+            Step::Sleep { ms: 1800 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Speaking), 200, message),
+            press(When::Ms(50), 0, third_message),
+        ],
+    ));
+    clean(&r);
+    let attic = "assist_satellite.attic".to_string();
+    let (played, named) = heard_from(&r);
+    assert_eq!(played, [attic, THERE.to_string()]);
+    assert_eq!(named, ["Attic", "Kitchen"]);
+    assert_eq!(speaking(&r), 3, "{:?}", r.views);
+}
+
+/// An automation's announcement while a message waits for a voice that never came: it is only
+/// that, and nobody is told that the message was heard.
+#[test]
+fn an_announcement_is_not_the_message_that_waits() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 300 },
+            announce(),
+            Step::Sleep { ms: 300 },
+            announce(),
+            Step::Sleep { ms: 1200 },
+            Step::Disconnect,
+        ]),
+        vec![press(When::View(Phase::Speaking), 300, third_message)],
+    ));
+    clean(&r);
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    assert_eq!(signals(&r), ["queued"]);
+    assert_eq!(last_message(&r), Some((false, false)));
 }
