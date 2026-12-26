@@ -427,6 +427,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
     /// The To check page: (name, "open"), (name, "12 %").
     fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]);
+    /// The Intercom page: every other room, the last message.
+    fn set_intercom_page(&self, s: &intercom_view::IntercomSource);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
     /// More's Widgets tile: "5 on the home · Radio on air".
@@ -1410,7 +1412,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_widget_index(self, w.index as i32);
                 $m::CompanionWindow::set_widget_count(self, w.count as i32);
                 $m::CompanionWindow::set_widget_seq(self, w.seq as i32);
-                $m::CompanionWindow::set_widget_tappable(self, v.kind.tappable());
+                $m::CompanionWindow::set_widget_tappable(self, v.kind.tappable(w.slots));
                 let live = v.live.clone().unwrap_or_default();
                 $m::CompanionWindow::set_widget_live_shown(self, v.live.is_some());
                 $m::CompanionWindow::set_widget_live(
@@ -1577,6 +1579,24 @@ macro_rules! impl_screen {
                 };
                 $m::CompanionWindow::set_check_openings(self, model!(rows(openings)));
                 $m::CompanionWindow::set_check_batteries(self, model!(rows(batteries)));
+            }
+            fn set_intercom_page(&self, s: &intercom_view::IntercomSource) {
+                let row = |r: &widgets::WidgetRow| $m::WidgetRow {
+                    key: r.key.as_str().into(),
+                    text: r.text.as_str().into(),
+                    right: r.right.as_str().into(),
+                    note: r.note.as_str().into(),
+                    trend: r.trend as i32,
+                    ..Default::default()
+                };
+                let rooms: Vec<$m::WidgetRow> = s.rooms.iter().map(row).collect();
+                $m::CompanionWindow::set_intercom_page_title(self, s.title.as_str().into());
+                $m::CompanionWindow::set_intercom_rooms(self, model!(rooms));
+                $m::CompanionWindow::set_intercom_last_shown(self, s.last.is_some());
+                $m::CompanionWindow::set_intercom_last(
+                    self,
+                    s.last.as_ref().map(row).unwrap_or_default(),
+                );
             }
             fn on_note_delete(&self, f: impl Fn(i64) + 'static) {
                 $m::CompanionWindow::on_note_delete(self, move |id| f(id as i64))

@@ -475,6 +475,8 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("shopping", None),
     ("notes", None),
     ("to-check", None),
+    // The intercom, as its widget: its microphone is refused there (Ui::intercom_action).
+    ("intercom", None),
     ("weather", None),
     ("city", None),
     ("trends", None),

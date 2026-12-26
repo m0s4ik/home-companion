@@ -204,7 +204,8 @@ its ring and the gold fill) and No stays a target that wins.
   Call (the phone, gold). Where a tile is tall enough (126 px) the keys stand under the name with their words, else
   beside it as icons; six rooms (four under a message), then windows ("1-4 of 7"). Nobody else in the house: a
   sentence says so. **One line**: the last message with its two keys, else the only room with its own, else "Tell
-  everyone". A tap elsewhere does nothing; a drag across, also from a key, turns the page.
+  everyone"; a tap elsewhere on it opens the Intercom page. On the full size, which has it all, a tap elsewhere does
+  nothing. A drag across, also from a key, turns the page.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
   with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
   browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
@@ -245,7 +246,9 @@ its ring and the gold fill) and No stays a target that wins.
   **Notes** (a row per note with its date, ✕ asks "Delete?" and Undo stays 5 s; "To write one: by voice or from the
   browser"; the chips "Reminders · Notes" join it to the Reminders page, which has the same chips: More has no room
   for a ninth tile), **To check** (`page == "to-check"`: "Doors and windows open" and "Low batteries", a group each with
-  a row per thing, the batteries from the emptiest with their percent; read only).
+  a row per thing, the batteries from the emptiest with their percent; read only),
+  **Intercom** (`page == "intercom"`, from the widget's one line only): the widget's full size, the same `IntercomPage`,
+  with every room and no windows (it scrolls past six); "Tell everyone" takes the row the title has on the widget.
 - **Offline** (Home Assistant does not answer the body either): the offline pose, the card; Talk still works for the
   local reflexes. The HA button is never dimmed: a tap opens the Home Assistant page, which checks and repairs at
   once, and Home Assistant's view opens if all is fine. On a device without that view (no WebKit, or a body built

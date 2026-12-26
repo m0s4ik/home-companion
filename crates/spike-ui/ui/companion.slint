@@ -25,7 +25,7 @@ import { ScrollFade, MusicBar, CornerClock,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
     Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
     DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
-    SoundGlyph, SoundsNotice, Lamp, CharacterLamp
+    SoundGlyph, SoundsNotice, Lamp, CharacterLamp, IntercomPage
 } from "design/components.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
@@ -1085,6 +1085,12 @@ export component CompanionWindow inherits Window {
     // The intercom's page of the widget: ("call", room), ("message", room), ("all", ""),
     // ("listen", ""), ("reply", "") (ui/intercom_view.rs).
     callback intercom-action(string, string);
+    // The Intercom page (a tap on the widget's one line): the same as the widget's full size,
+    // with every room.
+    in property <[WidgetRow]> intercom-rooms: [];
+    in property <WidgetRow> intercom-last;
+    in property <bool> intercom-last-shown: false;
+    in property <string> intercom-page-title: "";
     // A sound's level bar: (key, 0-100).
     callback sounds-level(string, int);
     // What the cloud services cost, roughly: the Home Assistant page's row ("Consumo IA",
@@ -2194,6 +2200,8 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "sounds") {
                     root.sounds-back = "home";
                     root.page = "sounds";
+                } else if (root.widget-kind == "intercom") {
+                    root.page = "intercom";
                 }
             }
             swiped(d) => {
@@ -3789,6 +3797,62 @@ export component CompanionWindow inherits Window {
             width: check-flick.width;
             more: check-flick.content-height > check-flick.height + 1px
                 && check-flick.content-y > check-flick.height - check-flick.content-height + 1px;
+        }
+        PrimaryButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.microphone-44;
+            label: root.t.talk;
+            clicked => {
+                root.talk-clicked();
+            }
+        }
+    }
+
+    // ---- The intercom (from the widget's one line): the widget's full size, every room on it.
+    if root.desk && root.desk-page == "intercom": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.intercom-page-title;
+            clock: root.clock;
+            back => {
+                root.page = "home";
+            }
+        }
+        intercom-flick := Flickable {
+            x: Grid.col-x;
+            y: Grid.page-y;
+            width: Grid.col-width;
+            height: Grid.page-height;
+            content-height: max(self.height, intercom-panel.height);
+            intercom-panel := IntercomPage {
+                y: 0;
+                width: intercom-flick.width;
+                height: self.roomy-height;
+                border-radius: Grid.card-radius;
+                background: Theme.surface;
+                border-width: max(1px, 1phx);
+                border-color: Theme.line;
+                rows: root.intercom-rooms;
+                last: root.intercom-last;
+                last-shown: root.intercom-last-shown;
+                tell-all: root.t.intercom-tell-all;
+                ring: root.t.intercom-ring;
+                leave: root.t.intercom-leave;
+                listen: root.t.intercom-listen;
+                reply: root.t.intercom-reply;
+                action(a, k) => {
+                    root.intercom-action(a, k);
+                }
+            }
+        }
+        ScrollFade {
+            x: intercom-flick.x;
+            y: intercom-flick.y + intercom-flick.height - self.height;
+            width: intercom-flick.width;
+            more: intercom-flick.content-height > intercom-flick.height + 1px
+                && intercom-flick.content-y > intercom-flick.height - intercom-flick.content-height + 1px;
         }
         PrimaryButton {
             x: root.slot-mid;

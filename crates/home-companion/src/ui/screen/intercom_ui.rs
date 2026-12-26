@@ -19,6 +19,21 @@ impl<S: Screen> Ui<S> {
         })
     }
 
+    /// The page a tap on the widget's one line opens: the widget's full size, every room on it.
+    pub(super) fn refresh_intercom_page(&self) {
+        if let Some(s) = self.intercom_source() {
+            self.screen.set_intercom_page(&s);
+        }
+    }
+
+    /// The page opened: as it is now, and the rooms asked again (one may have been switched off
+    /// since).
+    pub(super) fn intercom_page_opened(&self) {
+        self.refresh_intercom_page();
+        self.send(UiEvent::Intercom(Cmd::AskRooms));
+    }
+
+    /// A button of the widget or of the page.
     pub(super) fn intercom_action(&self, action: &str, room: &str) {
         log::info!(event = "intercom_ui"; "intercom: {action} touched");
         let Some(p) = intercom_view::press(action, room) else {

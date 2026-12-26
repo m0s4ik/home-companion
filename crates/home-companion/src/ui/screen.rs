@@ -694,7 +694,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 201] = [
+pub const DEMO_STATES: [&str; 205] = [
     "home",
     "cards",
     "cards-setup",
@@ -869,6 +869,10 @@ pub const DEMO_STATES: [&str; 201] = [
     "widget-intercom-line-one",
     "widget-intercom-line-many",
     "widget-intercom-line-alone",
+    "intercom",
+    "intercom-two",
+    "intercom-many",
+    "intercom-alone",
     "widget-sounds",
     "sounds",
     "more-widgets",
@@ -1386,6 +1390,16 @@ impl Demo {
                 widget_cards: 2,
                 intercom_home: Some((0, None)),
                 ..home.clone()
+            },
+            // The page a tap on that line opens.
+            "intercom" | "intercom-two" | "intercom-many" | "intercom-alone" => Demo {
+                intercom_home: Some(match s {
+                    "intercom" => (1, Some(true)),
+                    "intercom-two" => (2, None),
+                    "intercom-many" => (7, Some(false)),
+                    _ => (0, None),
+                }),
+                ..page("intercom")
             },
             "widget-sounds" => Demo {
                 widget: Some(WidgetKind::Sounds),
@@ -5409,6 +5423,7 @@ impl<S: Screen> Ui<S> {
             "city" => self.refresh_city(),
             "notes" | "reminders" => self.refresh_notes(),
             "to-check" => self.refresh_to_check(),
+            "intercom" => self.refresh_intercom_page(),
             "radio" => self.refresh_radio(),
             "stations" => self.demo_stations(&l),
             "sounds" => self.refresh_sounds(),
@@ -5835,6 +5850,7 @@ impl<S: Screen> Ui<S> {
             UiCommand::IntercomHome(h) => {
                 *self.intercom.borrow_mut() = h;
                 self.refresh_widget();
+                self.refresh_intercom_page();
             }
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
@@ -7187,6 +7203,7 @@ impl<S: Screen> Ui<S> {
             "usage" => self.tick_usage(true),
             "trends" => self.refresh_trends(),
             "to-check" => self.refresh_to_check(),
+            "intercom" => self.intercom_page_opened(),
             "city" => self.refresh_city(),
             _ => {}
         }
@@ -7204,6 +7221,7 @@ impl<S: Screen> Ui<S> {
         self.refresh_home();
         self.refresh_radio();
         self.refresh_sounds();
+        self.refresh_intercom_page();
         self.refresh_timers();
         self.refresh_chat();
         self.refresh_settings();
@@ -11611,6 +11629,94 @@ mod tests {
         home(0, None);
         assert_eq!(tap(1060.0, 348.0), []);
         assert_eq!(w.get_page(), "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The widget's one line, touched away from its key, opens the Intercom page: every room,
+    /// the same buttons; back and a minute alone go home. The full size opens nothing.
+    #[test]
+    fn the_intercoms_line_opens_its_page() {
+        use crate::intercom::{Cmd, Press};
+        let (ui, dir, rx) = headless_ui_rx("intercom-page");
+        let w = &ui.screen;
+        let asked = || {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(c)) => Some(c),
+                    _ => None,
+                })
+                .collect::<Vec<Cmd>>()
+        };
+        let home = |rooms, last| {
+            let h = samples::intercom_home(&ui.locale.borrow(), rooms, last);
+            ui.apply(UiCommand::IntercomHome(h));
+        };
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Intercom.into()];
+        home(2, None);
+        assert_eq!(
+            (w.get_widget_slots(), w.get_widget_kind()),
+            (3, "intercom".into())
+        );
+        assert!(!w.get_widget_tappable());
+        tap_on(w, 500.0, 420.0);
+        assert_eq!((w.get_page(), asked()), ("home".into(), vec![]));
+        // A timer's card: one line is left, at y 412.
+        ui.desk.borrow_mut().timers = vec![TimerView {
+            id: "a".into(),
+            name: "Eggs".into(),
+            left: "07:42".into(),
+            fraction: 0.5,
+            paused: false,
+            due_unix: 0.0,
+        }];
+        ui.refresh_home();
+        assert_eq!(w.get_widget_slots(), 1);
+        // Its key still acts by itself.
+        tap_on(w, 1090.0, 456.0);
+        assert_eq!(
+            (w.get_page(), asked()),
+            ("home".into(), vec![Cmd::Press(Press::All)])
+        );
+        let open = || {
+            tap_on(w, 600.0, 456.0);
+            assert_eq!(w.get_page(), "intercom");
+            assert_eq!(asked(), [Cmd::AskRooms], "as they are now");
+        };
+        open();
+        assert_eq!(
+            ui.widget_opened.get(),
+            Some(WidgetPage::from(WidgetKind::Intercom))
+        );
+        assert_eq!(w.get_intercom_page_title(), "Intercom");
+        let rooms = || slint::Model::row_count(&w.get_intercom_rooms());
+        assert_eq!((rooms(), w.get_intercom_last_shown()), (2, false));
+        let press = |x: f32, y: f32| {
+            tap_on(w, x, y);
+            asked()
+        };
+        let (a, b) = ("Kitchen".to_string(), "Living room".to_string());
+        assert_eq!(press(600.0, 148.0), [Cmd::Press(Press::All)]);
+        assert_eq!(press(538.0, 346.0), [Cmd::Press(Press::Message(a.clone()))]);
+        assert_eq!(press(1117.0, 346.0), [Cmd::Press(Press::Call(b))]);
+        assert_eq!(press(500.0, 230.0), [], "a room's name");
+        assert_eq!(w.get_page(), "intercom", "it stays, as the other pages do");
+        // It follows what happens: a message comes, a room goes.
+        home(1, Some(false));
+        assert_eq!((rooms(), w.get_intercom_last_shown()), (1, true));
+        assert_eq!(press(934.0, 216.0), [Cmd::Press(Press::Listen)]);
+        assert_eq!(press(1126.0, 216.0), [Cmd::Press(Press::Reply)]);
+        // More rooms than the widget holds: all of them.
+        home(7, Some(true));
+        assert_eq!(rooms(), 7);
+        tap_on(w, 440.0, 64.0);
+        assert_eq!(w.get_page(), "home");
+        // The line of the last message opens it too, away from Listen and Reply.
+        open();
+        ui.desk.borrow_mut().touched =
+            Instant::now().checked_sub(PAGE_IDLE + Duration::from_secs(1));
+        ui.tick_clock();
+        assert_eq!(w.get_page(), "home", "left alone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

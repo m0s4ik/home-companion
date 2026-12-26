@@ -138,12 +138,14 @@ impl Kind {
 
     /// A tap on the page opens a page of its own (now playing and who is home have none: the
     /// widget's window already goes through every row).
-    /// The custom widget's tiles and the intercom's buttons take their own taps.
-    pub fn tappable(self) -> bool {
-        !matches!(
-            self,
-            Kind::Playing | Kind::Home | Kind::Custom | Kind::Intercom
-        )
+    /// The custom widget's tiles take their own taps; so do the intercom's buttons, and its full
+    /// size is all there is to see: only its one line opens the page.
+    pub fn tappable(self, slots: usize) -> bool {
+        match self {
+            Kind::Playing | Kind::Home | Kind::Custom => false,
+            Kind::Intercom => slots <= 1,
+            _ => true,
+        }
     }
 
     /// Its content is a list the user chooses: it can be on the home more than once, each page
@@ -2681,7 +2683,7 @@ mod tests {
         let line = check_page(&check[1..2], &words()).unwrap().line.unwrap();
         assert_eq!((&*line.text, &*line.right), ("Kitchen window", "open"));
         // The page a tap opens.
-        assert!(Kind::Check.tappable());
+        assert!(Kind::Check.tappable(3));
         let (openings, batteries) = check_lists(&check, "open");
         assert_eq!(openings, [("Kitchen window".into(), "open".into())]);
         assert_eq!(
@@ -2705,7 +2707,9 @@ mod tests {
         };
         assert!(pages(&s, &Kind::ALL, &words(), NOW, &local).is_empty());
         assert!(!Kind::Home.default_on() && Kind::Quotes.default_on());
-        assert!(!Kind::Playing.tappable() && Kind::Notes.tappable());
+        assert!(!Kind::Playing.tappable(1) && Kind::Notes.tappable(3));
+        // The intercom: its line opens the page, its full size is the page.
+        assert!(Kind::Intercom.tappable(1) && !Kind::Intercom.tappable(3));
     }
 
     #[test]
@@ -2815,7 +2819,7 @@ mod tests {
         let off = page(&status(&[]));
         assert!(off.live.is_none());
         assert_eq!(fit(&off, 1, 0).unwrap().rows[0].right, "Off");
-        assert!(Kind::Sounds.tappable() && Kind::Sounds.live() && Kind::Sounds.default_on());
+        assert!(Kind::Sounds.tappable(3) && Kind::Sounds.live() && Kind::Sounds.default_on());
         assert_eq!(Kind::from_key("sounds"), Some(Kind::Sounds));
     }
 
@@ -2832,7 +2836,7 @@ mod tests {
         let empty = page(&radio_source(false, 0));
         assert_eq!(empty.len(), 1);
         let invite = &empty[0];
-        assert!(invite.live.is_none() && invite.kind.tappable());
+        assert!(invite.live.is_none() && invite.kind.tappable(3));
         assert_eq!(invite.title, "Radio");
         assert_eq!(invite.rows.len(), 1);
         assert_eq!(invite.rows[0].text, "Choose a station");
@@ -2864,7 +2868,7 @@ mod tests {
         assert_eq!(panel, [(Kind::Radio.into(), None, false)]);
         // Silent: the favourites in windows of four, a tap on a row plays it.
         let off = page(&radio_source(false, 6)).remove(0);
-        assert!(off.live.is_none() && off.kind.tappable());
+        assert!(off.live.is_none() && off.kind.tappable(3));
         let full = fit(&off, 3, 0).unwrap();
         assert_eq!(full.rows.len(), 4);
         assert_eq!(full.aside, "1-4 of 6");

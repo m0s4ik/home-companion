@@ -2524,8 +2524,9 @@ component IntercomKey inherits WidgetKey {
 }
 
 // The intercom's page of the widget: the last message (its voice, an answer), the other rooms,
-// each with a call and a message, and everyone at once in the header.
-component IntercomPage inherits Rectangle {
+// each with a call and a message, and everyone at once in the header. Also the screen's Intercom
+// page, whose header has the title already (`title` "": the key for everyone takes the row).
+export component IntercomPage inherits Rectangle {
     in property <[WidgetRow]> rows;
     in property <WidgetRow> last;
     in property <bool> last-shown;
@@ -2540,8 +2541,13 @@ component IntercomPage inherits Rectangle {
     callback action(string, string);
     callback swiped(int);
     property <bool> alone: root.rows.length == 1 && root.rows[0].note == "alone";
+    // The height that gives every room a tile with its keys and their words (the widget's own
+    // full size at least): the screen's page, which scrolls.
+    property <int> tile-lines: root.alone ? 1 : max(1, ceil(root.rows.length / 2));
+    out property <length> roomy-height: max(288px, (root.last-shown ? 144px : 72px)
+        + root.tile-lines * 128px + (root.tile-lines - 1) * 10px + 14px);
     if !root.line: Rectangle {
-        Icon {
+        if root.title != "": Icon {
             x: 24px;
             y: 24px;
             width: 28px;
@@ -2576,7 +2582,7 @@ component IntercomPage inherits Rectangle {
             visible: !root.alone;
             x: parent.width - self.width - 16px;
             y: 6px;
-            width: 300px;
+            width: root.title != "" ? 300px : parent.width - 32px;
             height: 60px;
             face: 48px;
             icon: Icons.account-group-28;

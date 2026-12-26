@@ -143,9 +143,11 @@ and in a call you hear the other room. The microphone of the other room never op
 
 The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
 (the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.
-A message that was not played when it came waits there, still to be heard. The last message is kept in memory only,
-for twelve hours at most. The rooms appear by themselves; with no other device in the house the widget says so. It is
-turned off, like the others, in More → Widgets.
+Where timers and other cards leave it a single line, a tap on the line opens the same as a page, which closes with its
+arrow or by itself after a minute. A message that was not played when it came waits there, still to be heard. The last
+message is kept in memory only, for twelve hours at most. The rooms appear by themselves, and go when their device is
+removed from Home Assistant; with no other device in the house the widget says so. It is turned off, like the others,
+in More → Widgets.
 
 Everything goes through Home Assistant, so the two devices may be on different networks. Any voice satellite can
 hear announcements and messages; replies and calls need home-companion at both ends.
