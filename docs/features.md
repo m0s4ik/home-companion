@@ -375,7 +375,9 @@ over MCP, Alfred's agent under your AI and his voice pipeline. Nothing to type, 
 
 More → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
 text-to-speech and the voice among those your Home Assistant has; **Check and repair** looks at every step of the
-setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant.
+setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant. A device
+installed again finds its old entries there: [what it does with them, and when to remove one by
+hand](../packaging/INSTALL.md).
 
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the
