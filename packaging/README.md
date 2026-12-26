@@ -7,8 +7,9 @@ One bundle and one `install.sh` for two devices, told apart by `VARIANT_ID` in `
 | System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3 or later: Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
 | `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5` |
 | The body installed | `opt/home-companion` (`fbdev,gpu`) | `opt/home-companion-software` (`fbdev`: the other asks for `libgbm.so.1`, and does not start without it) |
-| Home Assistant's view, AirPlay | with the image's `WEB=1` (WPE WebKit 2.54) and `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | no |
-| A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
+| Home Assistant's view | with the image's `WEB=1` (WPE WebKit 2.54) | no |
+| AirPlay | music and screen mirroring, with the image's `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | music only; `install.sh` adds the packages (some 220 MB). Not tried on a real device yet |
+| A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same with `[airplay] video = false`, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
 | `home-companion.service` | as it is | with [echo-show-5.service.conf](echo-show-5.service.conf) as `home-companion.service.d/echoshow.conf`: nothing of the ThinkSmart View's hardware; no permission to suspend, so Settings has no Suspend |
 | Backlight | our udev rule | the system's own rule |
 | Mute button | a switch the body reads | `MUTE_BUTTON=program` in `/etc/default/echoshow-audio` (`power` again with `--uninstall`) |
@@ -69,7 +70,7 @@ On the device, as root, from the unpacked bundle ([INSTALL.md](INSTALL.md) is th
 | `--language it\|en\|nl\|de` | the language; without it the line stays commented out and the screen asks at first start |
 | `--name NAME` | the satellite's name in Home Assistant and in the AirPlay menu (default `Alfred`) |
 | `--ha-url URL` | Home Assistant's address; without it the screen finds it at first start (mDNS, `avahi-browse`). An IPv4 address also goes into `[satellite] allowed`, so a Wyoming integration added by hand works before the QR link |
-| `--no-airplay` / `--airplay` | AirPlay is on when the system has its runtime (the GStreamer plugins and libraries of `AIRPLAY=1`); `--airplay` installs the missing Debian packages |
+| `--no-airplay` / `--airplay` | AirPlay is on when the system has its runtime (the GStreamer plugins and libraries of `AIRPLAY=1`); `--airplay` installs the missing Debian packages. On the Echo Show 5 it is on unless `--no-airplay`, packages included, and both also change a configuration that is kept |
 | `--no-web` / `--web` | "Casa" is on when WPE WebKit ≥ 2.54 is installed and Home Assistant's address is known (the body refuses `[web] enabled` without `[home_assistant] url`) |
 | `--no-reflexes` | no Vosk models, `[reflexes] enabled = false` |
 | `--keep-config` / `--new-config` / `--yes` | an existing configuration is kept (asked on a terminal, Enter keeps it; `--yes` keeps it) or written anew (the old one as `*.prev`) |
@@ -82,7 +83,7 @@ What it does, in order (a step already done is skipped, so the same run is the u
    avahi-daemon avahi-utils iw` (`libdrm2` on the ThinkSmart View only), plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
    (`apt-get -s`): if apt would remove anything (`Remv`, e.g. `mesa-freedreno` for Debian's Mesa) it stops, else
    `apt-get install --no-install-recommends` (once more with new package lists if that fails). On the Echo Show 5 it then checks the programs' libraries, and stops with
-   nothing replaced if one is missing.
+   nothing replaced if one is missing; its AirPlay packages come after step 5 (see "AirPlay" below).
 3. Users and groups, system users without a login: `home-companion` (also in `home-companion-brain` and
    `home-companion-web`, to reach their sockets), `home-companion-brain`, `home-companion-web`. The device groups
    (`audio video input tty`, `render`) come from the units' `SupplementaryGroups`.
@@ -95,7 +96,7 @@ What it does, in order (a step already done is skipped, so the same run is the u
    it. Only the active language's model is loaded; the others cost disk only.
 6. `/etc/home-companion/home-companion.toml` and `brain.toml` from [home-companion.toml.in](home-companion.toml.in)
    and [brain.toml.in](brain.toml.in), only when missing (or `--new-config`); mode 640, group `home-companion` and
-   `home-companion-brain`.
+   `home-companion-brain`. In one that is kept only `[airplay] enabled` may change, on the Echo Show 5 (see "AirPlay").
 7. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
    then `systemctl reload nftables`; a file the firewall rejects is put back as it was).
 8. `ldd` on the installed binaries (a warning for a missing library), `/opt/home-companion/VERSION`, `systemctl
@@ -216,6 +217,23 @@ needed (the body draws and plays). Ports: mDNS (UDP 5353, already open in the sy
 6010-6011 and UDP 6010-6012 ([home-companion.nft](home-companion.nft); `[airplay] port` moves them). The sender's remote (pause, next,
 volume) is DACP, resolved through avahi-daemon's D-Bus API with `busctl` (systemd). State (pairing key, cover art,
 the video socket) is in `/var/lib/home-companion/airplay/`.
+
+**On the Echo Show 5** AirPlay takes the music only (`[airplay] video = false`, and the body built without the GPU
+does so whatever the file says): no video decoder, and nothing to draw the frames with. UxPlay runs with `-vs 0`, for
+which our patch asks for no video plugin; the control centre's tile says "Music only". A phone may still offer the
+device for screen mirroring: only the sound arrives. Not tried on a real Echo Show 5 yet: so far UxPlay's own audio
+pipeline and the body, in an arm64 container with these packages.
+
+- Packages: `gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64`, on
+  echo-show-debian 122 with what they pull in: 223 MB installed, 72 MB of download. Not `-good` (26 MB more), nor
+  `-bad` (some 430 more again, Mesa and LLVM among them).
+- `install.sh` installs them last, only when they fit with 64 MB to spare (about 350 MB free). No room, no network or
+  something missing afterwards: a warning, AirPlay stays off, everything else is installed, and the next installation or
+  update tries again.
+- A configuration from before the Echo Show 5 had AirPlay says `enabled = false`, which nobody chose: `install.sh`
+  (and so an update from the screen) turns it on once and marks it with a comment. After that `enabled = false` stays,
+  and so does an `[airplay]` with any other key written by hand. The control centre's switch is kept apart, in the
+  state directory, and is never touched.
 
 ## The browser panel (`home-companion-panel`)
 

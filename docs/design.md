@@ -360,6 +360,8 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 - **Screen mirroring** (`ui/mirror_video.rs`): UxPlay decodes the video with the hardware decoder and hands each frame
   over GStreamer's `unixfdsink` as a dma-buf; the body imports it into Slint's GL context, converts the colours on the
   GPU and gives the frame back at once. The layout is in ui.md.
+- **On the Echo Show 5** the music only (`[airplay] video = false`): there is no hardware decoder and no GPU, and
+  UxPlay runs without its video half, which spares the device GStreamer's largest packages.
 - Optional: the installer's `--no-airplay` leaves it out.
 
 ## 10. Running on the device

@@ -395,8 +395,8 @@ its ring and the gold fill) and No stays a target that wins.
   covers the action band or the stage.
 - **Control centre**: pulled down from the top edge of the desk (never over the stage). One tile per thing that can be
   on or off, each with one short status line (`crates/home-companion/src/ui/control.rs`): Wi-Fi (it only tells:
-  switching it off here would cut Home Assistant), Bluetooth (greyed while the device has no adapter), AirPlay,
-  Microphone (off: no wake word, Talk still works), Night, Home Assistant; under them the volume and brightness bars
+  switching it off here would cut Home Assistant), Bluetooth (greyed while the device has no adapter), AirPlay
+  ("Music only" while it waits, where there is no screen mirroring), Microphone (off: no wake word, Talk still works), Night, Home Assistant; under them the volume and brightness bars
   (brightness "Auto" while it follows the light sensor).
 - **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
   character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in

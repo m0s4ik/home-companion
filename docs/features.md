@@ -301,7 +301,7 @@ Pick the device in the AirPlay menu of an iPhone, an iPad or a Mac. **Music** sh
 can be paused and skipped from the screen or by voice, and the phone's volume slider is the device's volume; the
 music goes quiet while Alfred listens, and a gramophone plays at his feet. **Screen mirroring** uses the hardware
 video decoder: upright, Alfred and the controls stay at the sides; sideways, the picture fills the screen and the
-controls come with a tap.
+controls come with a tap. On the Echo Show 5 there is the music only.
 
 <p align="center">
 <img src="images/airplay.png" width="400" alt="A phone mirrored over AirPlay: the home button and Alfred on the left, the phone in the middle, the time, the controls and the volume on the right"> <!-- state: mirror-portrait -->

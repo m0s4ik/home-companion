@@ -8,8 +8,9 @@ For one of two devices, which the installer tells apart by itself; it stops on a
 - a Lenovo ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3
   or later (Debian 13 arm64 with its `mesa-freedreno`). Build the system image with `WEB=1` for Home Assistant's view
   on the screen and `AIRPLAY=1` for the AirPlay receiver; both are optional and found by the installer;
-- an Amazon Echo Show 5, 1st generation, running [echo-show-debian](https://github.com/m0s4ik/echo-show-debian). No
-  AirPlay and no Home Assistant view there.
+- an Amazon Echo Show 5, 1st generation, running [echo-show-debian](https://github.com/m0s4ik/echo-show-debian).
+  AirPlay takes music only there (no screen mirroring; not tried on a real device yet), and there is no Home Assistant
+  view.
 
 The device must already be on the network. To change the Wi-Fi later, on the device:
 `nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
@@ -34,7 +35,9 @@ Debian packages it needs (never removing any: if apt wanted to replace the Think
 stops), downloads the
 speech models of the reflexes for every language (~50-60 MB each), installs everything under `/opt/home-companion`,
 writes `/etc/home-companion/home-companion.toml` and `brain.toml`, and starts the services. AirPlay and Home
-Assistant's view are switched on when the system has what they need. The language and Home Assistant's address are
+Assistant's view are switched on when the system has what they need; on the Echo Show 5 the installer adds AirPlay's
+Debian packages itself (some 220 MB, 72 of download) and leaves AirPlay off, saying so, when there is no room for them.
+`--no-airplay` leaves it out. The language and Home Assistant's address are
 chosen on the device's screen at first start, or given here:
 `./install.sh --language it --ha-url http://192.0.2.10:8123 --name Alfred`. `./install.sh --help` lists every flag;
 `--dry-run` shows what it would do.

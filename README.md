@@ -41,7 +41,7 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
   other cities, notes, Home Assistant's sensors.
 - **Internet radio** and **background sounds**: favourite stations from a free directory, and twelve
   sounds that play without the internet, both as widgets and by voice.
-- **AirPlay**: music with its cover, and screen mirroring.
+- **AirPlay**: music with its cover, and screen mirroring (on the Echo Show 5 the music only).
 - **Memories, reminders and lists**, kept on the device and lent to your agent as tools.
 - **The browser panel**: settings, widgets, the board and the remote screen from a phone or a PC at home.
 - **Set up from the screen**: language, Home Assistant found on the network, a QR code. Nothing to type.
@@ -72,7 +72,8 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 | **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview** | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian) |
 
 **About the Echo Show 5.** home-companion runs on a real one, on its own Debian 13: the voice, the screen, the touch and
-the buttons work. The camera, Bluetooth, AirPlay, the Home Assistant view, the light sensor and the suspend do not. Its
+the buttons work. AirPlay is there for music only, without screen mirroring, and new: it has not been tried on a real
+Echo Show 5 yet. The camera, Bluetooth, the Home Assistant view, the light sensor and the suspend do not work. Its
 Debian, [echo-show-debian](https://github.com/m0s4ik/echo-show-debian), needs a bootloader unlocked by the owner first,
 which erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
 
