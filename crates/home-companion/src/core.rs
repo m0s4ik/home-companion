@@ -274,6 +274,8 @@ pub enum UiCommand {
     /// Some(None) = on and waiting, Some(Some(sender)) = playing) and the microphone.
     Control {
         airplay: Option<Option<String>>,
+        /// AirPlay takes music only, no screen mirroring (the Echo Show 5).
+        airplay_audio_only: bool,
         mic_on: bool,
         /// The device's switch is on mute (the tile cannot turn the microphone back on).
         mic_switch_off: bool,
@@ -4613,6 +4615,7 @@ impl Core {
         });
         self.ui(UiCommand::Control {
             airplay,
+            airplay_audio_only: self.d.music.as_ref().is_some_and(|m| m.audio_only()),
             mic_on: !self.mic_muted && !self.mic_switch_off,
             mic_switch_off: self.mic_switch_off,
         });

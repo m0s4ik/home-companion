@@ -361,6 +361,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
     assert!(got.contains(&UiCommand::MicSwitch(false)));
     assert!(got.contains(&UiCommand::Control {
         airplay: None,
+        airplay_audio_only: false,
         mic_on: false,
         mic_switch_off: true,
     }));

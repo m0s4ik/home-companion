@@ -1894,6 +1894,7 @@ struct Desk {
     upcoming: Vec<(i64, String)>,
     /// The core's tiles of the control center (UiCommand::Control).
     control_airplay: Option<Option<String>>,
+    airplay_audio_only: bool,
     mic_on: bool,
     /// The device's switch is on mute.
     mic_switch_off: bool,
@@ -5065,6 +5066,7 @@ impl<S: Screen> Ui<S> {
                 } else {
                     String::new()
                 }),
+                airplay_audio_only: false,
                 mic_on: !d.mic_switch_off,
                 mic_switch_off: d.mic_switch_off,
                 night_now: false,
@@ -5876,12 +5878,14 @@ impl<S: Screen> Ui<S> {
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
+                airplay_audio_only,
                 mic_on,
                 mic_switch_off,
             } => {
                 {
                     let mut d = self.desk.borrow_mut();
                     d.control_airplay = airplay;
+                    d.airplay_audio_only = airplay_audio_only;
                     d.mic_on = mic_on;
                     d.mic_switch_off = mic_switch_off;
                 }
@@ -6816,6 +6820,7 @@ impl<S: Screen> Ui<S> {
                 wifi: self.wifi_name.borrow().clone(),
                 bluetooth: None,
                 airplay: d.control_airplay.clone().map(|s| s.unwrap_or_default()),
+                airplay_audio_only: d.airplay_audio_only,
                 mic_on: d.mic_on,
                 mic_switch_off: d.mic_switch_off,
                 night_now: d.night_now,
@@ -11348,6 +11353,7 @@ mod tests {
     fn mic(on: bool) -> UiCommand {
         UiCommand::Control {
             airplay: None,
+            airplay_audio_only: false,
             mic_on: on,
             mic_switch_off: false,
         }
