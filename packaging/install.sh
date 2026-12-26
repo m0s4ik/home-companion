@@ -52,6 +52,15 @@ AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1
 # gstreamer1.0-plugins-bad-airplay package; without it the whole gstreamer1.0-plugins-bad, ~210 MB)
 AIRPLAY_BAD_PLUGINS="libgstvideoparsersbad.so libgstunixfd.so"
 AIRPLAY_PLUGINS="libgstapp.so libgstaudioconvert.so libgstaudioresample.so libgstvideo4linux2.so libgstdebug.so libgstlibav.so $AIRPLAY_BAD_PLUGINS"
+# The Echo Show 5 takes the music alone: some 220 MB, neither gstreamer1.0-plugins-good nor -bad (whose library
+# brings Mesa and LLVM, another 200). What UxPlay asks for without the video:
+# tools/airplay/uxplay-1.73.7-home-companion.patch, check_plugins.
+ECHO_AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64"
+ECHO_AIRPLAY_PLUGINS="libgstcoreelements.so libgstapp.so libgstlibav.so libgstaudioconvert.so libgstaudioresample.so libgstvolume.so"
+# Room that must stay free there once they are in, in KiB
+ECHO_AIRPLAY_SPARE=65536
+# In [airplay] of a configuration from before the Echo Show 5 had AirPlay: install.sh has set `enabled` once
+AIRPLAY_MARK="Set by install.sh when the Echo Show 5 got AirPlay"
 WPE_MIN=2.54
 
 usage() {
@@ -65,12 +74,15 @@ address are chosen on the device's screen at first start unless given here.
   --name NAME           the device's name in Home Assistant and in the AirPlay menu (default Alfred)
   --ha-url URL          Home Assistant's address, http://host:8123
   --no-airplay          no AirPlay receiver (default: on when the system has the AirPlay runtime,
-                        thinksmart-view-debian AIRPLAY=1)
-  --airplay             AirPlay on, installing its runtime's Debian packages when they are missing
+                        thinksmart-view-debian AIRPLAY=1; on an Echo Show 5 always, for music only: no
+                        screen mirroring there)
+  --airplay             AirPlay on, installing its runtime's Debian packages when they are missing (an
+                        Echo Show 5 does so by itself, some 220 MB, and leaves AirPlay off when there is
+                        no room for them)
   --no-web              no Home Assistant view on the screen (default: on when the system has
                         WPE WebKit 2.54, thinksmart-view-debian WEB=1)
   --web                 the view on, or stop when WPE WebKit 2.54 is missing
-                        (an Echo Show 5 has neither AirPlay nor the view: --airplay and --web stop)
+                        (an Echo Show 5 has no such view: --web stops)
   --no-reflexes         no reflexes: the Vosk models are not downloaded
   --keep-config         keep an existing configuration without asking (the default with --yes)
   --new-config          write a new configuration over an existing one (the old one is kept as *.prev)
@@ -255,8 +267,8 @@ echo)
     BODY=home-companion-software
     [ -x "$HERE/opt/$BODY" ] || die "this bundle has no opt/$BODY: it is not for the Echo Show 5"
     [ "$WEB" != yes ] || die "--web: the Echo Show 5 has no Home Assistant view"
-    [ "$AIRPLAY" != yes ] || die "--airplay: the Echo Show 5 has no AirPlay"
-    WEB=no AIRPLAY=no
+    WEB=no
+    AIRPLAY_PACKAGES=$ECHO_AIRPLAY_PACKAGES AIRPLAY_PLUGINS=$ECHO_AIRPLAY_PLUGINS AIRPLAY_BAD_PLUGINS=
     ;;
 *) die "unknown device \"$VARIANT\" (VARIANT_ID in /etc/os-release): home-companion installs on a ThinkSmart View with thinksmart-view-debian or an Echo Show 5 with echo-show-debian" ;;
 esac
@@ -290,6 +302,57 @@ for l in libplist-2.0.so.4 libdns_sd.so.1; do
 done
 
 # ---------------------------------------------------------------- the configuration
+# What a kept configuration says of AirPlay on the Echo Show 5: "on", "off", or "never" chosen. Before AirPlay came
+# there every configuration had `enabled = false` (or no [airplay] at all), and nobody had decided it. It counts as
+# chosen with our mark or with any key besides `enabled` (`video` is in every newer configuration), and when it is
+# written in a way not read here.
+airplay_state() {
+    awk -v mark="$AIRPLAY_MARK" '
+        /^[[:space:]]*airplay[[:space:]]*[.=]/ && !s { chosen = 1 }
+        /^[[:space:]]*\[/ { s = $0; sub(/#.*/, "", s); gsub(/[[:space:]]/, "", s); next }
+        s != "[airplay]" { next }
+        index($0, mark) { chosen = 1 }
+        /^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true/ { on = 1 }
+        /^[[:space:]]*[^#[:space:]]/ && !/^[[:space:]]*enabled[[:space:]]*=/ { chosen = 1 }
+        END { print !chosen ? "never" : on ? "on" : "off" }' "$ETC/home-companion.toml"
+}
+# airplay_set true|false: `enabled` of [airplay] in the kept configuration, with our mark; the rest stays as it is.
+# Only `enabled`, which every version knows: a version the updater puts back must be able to read the file.
+airplay_set() {
+    f=$ETC/home-companion.toml
+    if [ -n "$DRY" ]; then
+        printf '    + [airplay] enabled = %s in %s\n' "$1" "$f"
+        return
+    fi
+    cp -p "$f" "$f.new" # its owner and mode
+    awk -v v="$1" -v mark="# $AIRPLAY_MARK: a choice made here afterwards stays" '
+        function put() { if (!marked) print mark; print "enabled = " v; done = 1 }
+        index($0, mark) { marked = 1 }
+        in_it && !done && /^[[:space:]]*enabled[[:space:]]*=/ {
+            if (!marked) print mark
+            sub(/=[[:space:]]*(true|false)/, "= " v)
+            done = 1
+        }
+        in_it && !done && /^[[:space:]]*\[/ { put(); print "" }
+        /^[[:space:]]*\[/ { h = $0; sub(/#.*/, "", h); gsub(/[[:space:]]/, "", h); in_it = (h == "[airplay]") }
+        { print }
+        END { if (!done) { if (!in_it) print "\n[airplay]"; put() } }' "$f" >"$f.new"
+    # nothing else may have changed, and the body must still be able to read it
+    if python3 -I - "$f" "$f.new" "$1" 2>/dev/null <<'EOF'
+import sys, tomllib
+old, new = (tomllib.load(open(p, "rb")) for p in sys.argv[1:3])
+old.setdefault("airplay", {})["enabled"] = sys.argv[3] == "true"
+sys.exit(old != new)
+EOF
+    then
+        cp -p "$f" "$f.prev"
+        mv -f "$f.new" "$f"
+    else
+        rm -f "$f.new"
+        warn "AirPlay: $f is written in a way install.sh does not change: set enabled = $1 under [airplay] by hand"
+    fi
+}
+AIRPLAY_STATE=
 CONFIG_EXISTS=no
 [ -f "$ETC/home-companion.toml" ] && CONFIG_EXISTS=yes
 if [ "$CONFIG_EXISTS" = yes ]; then
@@ -317,10 +380,11 @@ if [ "$CONFIG_MODE" = new ]; then
 
     if [ "$AIRPLAY" = yes ]; then
         :
-    elif [ "$DEVICE" = echo ]; then
-        note "AirPlay and the Home Assistant view: not on the Echo Show 5"
     elif [ "$AIRPLAY" = no ]; then
         :
+    elif [ "$DEVICE" = echo ]; then
+        AIRPLAY=yes
+        note "AirPlay: on, music only (--no-airplay turns it off)"
     elif [ "$AIRPLAY_RUNTIME" = yes ]; then
         AIRPLAY=yes
         note "AirPlay: on (the system has the AirPlay runtime; --no-airplay turns it off)"
@@ -353,17 +417,25 @@ else
             END { exit !f }' "$ETC/home-companion.toml"; then
             warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions by itself; remove the line to have them announced"
         fi
+        AIRPLAY_STATE=$(airplay_state)
+        case "${AIRPLAY:-$AIRPLAY_STATE}" in
+        yes | no) ;;
+        on) AIRPLAY=yes ;;
+        off) AIRPLAY=no; note "AirPlay: off, as in the configuration (--airplay turns it on)" ;;
+        never) AIRPLAY=yes; note "AirPlay: on, music only: new on the Echo Show 5 (--no-airplay leaves it off)" ;;
+        esac
     else
         grep -A3 '^\[airplay\]' "$ETC/home-companion.toml" 2>/dev/null | grep -q '^enabled *= *true' && AIRPLAY=${AIRPLAY:-yes}
     fi
     AIRPLAY=${AIRPLAY:-no}
 fi
-[ "$AIRPLAY" = yes ] && [ "$AIRPLAY_RUNTIME" = no ] && note "AirPlay runtime missing:$AIRPLAY_MISSING"
+[ "$AIRPLAY" = yes ] && [ "$AIRPLAY_RUNTIME" = no ] && [ "$DEVICE" != echo ] && note "AirPlay runtime missing:$AIRPLAY_MISSING"
 
 # ---------------------------------------------------------------- Debian packages
 MISSING=
 for p in $CORE_PACKAGES; do installed "$p" || MISSING="$MISSING $p"; done
-if [ "$AIRPLAY" = yes ]; then
+# (the Echo Show 5's come after the files: echo_airplay)
+if [ "$AIRPLAY" = yes ] && [ "$DEVICE" != echo ]; then
     for p in $AIRPLAY_PACKAGES; do installed "$p" || MISSING="$MISSING $p"; done
     for p in $AIRPLAY_BAD_PLUGINS; do
         if [ ! -e "$ARCH_LIBS/gstreamer-1.0/$p" ]; then
@@ -456,11 +528,7 @@ tree() {
     run rm -rf "$2.old"
 }
 say "files in $PREFIX"
-if [ "$DEVICE" = echo ]; then
-    run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/reflex"
-else
-    run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/airplay" "$PREFIX/reflex"
-fi
+run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/airplay" "$PREFIX/reflex"
 put "$HERE/opt/$BODY" "$PREFIX/home-companion" 0755
 for b in home-companion-brain home-companion-reflex home-companion-panel; do
     put "$HERE/opt/$b" "$PREFIX/$b" 0755
@@ -472,7 +540,7 @@ put "$HERE/packaging/home-companion-update.sh" "$PREFIX/home-companion-update.sh
 put "$HERE/install.sh" "$PREFIX/install.sh" 0755
 # A reboot for an audio that does not start (crates/home-companion/src/audio_down.rs): home-companion.service
 put "$HERE/packaging/home-companion-audio-reboot.sh" "$PREFIX/home-companion-audio-reboot.sh" 0755
-[ "$DEVICE" = echo ] || put "$HERE/opt/airplay/uxplay" "$PREFIX/airplay/uxplay" 0755
+put "$HERE/opt/airplay/uxplay" "$PREFIX/airplay/uxplay" 0755
 if [ "$WEB_AVAILABLE" = yes ]; then
     put "$HERE/opt/home-companion-web" "$PREFIX/home-companion-web" 0755
 fi
@@ -532,6 +600,63 @@ else
     note "reflexes: no models (--no-reflexes)"
 fi
 
+# ---------------------------------------------------------------- AirPlay on the Echo Show 5
+# Its packages, last of all that takes room: the device has little. What stops them (no room, no network) leaves
+# AirPlay off and says why; everything else is installed all the same.
+echo_airplay() { # false: not done, WHY says it
+    MISSING=
+    for p in $AIRPLAY_PACKAGES; do installed "$p" || MISSING="$MISSING $p"; done
+    if [ -n "$MISSING" ]; then
+        say "Debian packages for AirPlay:$MISSING"
+        if ! ls /var/lib/apt/lists/*_Packages* >/dev/null 2>&1; then
+            run apt-get update -q || { WHY="the package lists cannot be downloaded"; return 1; }
+        fi
+        # shellcheck disable=SC2086
+        if ! SIM=$(apt-get -s -q install --no-install-recommends $MISSING 2>&1); then
+            [ -z "$DRY" ] || { note "apt cannot install them yet (no package lists?): a real run updates them first"; return 0; }
+            printf '%s\n' "$SIM" | tail -n 5 >&2
+            WHY="apt cannot install$MISSING"
+            return 1
+        fi
+        if printf '%s\n' "$SIM" | grep -q '^Remv '; then
+            WHY="apt would remove $(printf '%s\n' "$SIM" | awk '$1 == "Remv" { printf "%s ", $2 }')for its packages"
+            return 1
+        fi
+        # shellcheck disable=SC2046
+        need=$(apt-cache show --no-all-versions $(printf '%s\n' "$SIM" | awk '$1 == "Inst" { print $2 }') |
+            awk '/^Installed-Size:/ { i += $2 } /^Size:/ { d += $2 } END { printf "%d", i + d / 1024 }')
+        # Started by the updater of a version before this one: the archive it has unpacked this from is still there
+        case "$HERE" in /var/tmp/home-companion-update/*) [ ! -f "$HERE.tar.gz" ] || run rm -f "$HERE.tar.gz" ;; esac
+        free=$(df -Pk "$ARCH_LIBS" | awk 'NR == 2 { print $4 }')
+        note "$(printf '%s\n' "$SIM" | grep -c '^Inst ') packages, $((need / 1024)) MB with their download, $((free / 1024)) MB free"
+        if [ "$free" -lt $((need + ECHO_AIRPLAY_SPARE)) ]; then
+            WHY="not enough room, $(((need + ECHO_AIRPLAY_SPARE) / 1024)) MB must be free and there are $((free / 1024))"
+            return 1
+        fi
+        # shellcheck disable=SC2086
+        if ! run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false $MISSING; then
+            warn "apt did not install them: again, with new package lists"
+            # shellcheck disable=SC2086
+            if ! { run apt-get update -q &&
+                run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false $MISSING; }; then
+                run apt-get clean
+                WHY="apt cannot install$MISSING"
+                return 1
+            fi
+        fi
+    fi
+    [ -z "$DRY" ] || return 0
+    LACK=
+    for p in $AIRPLAY_PLUGINS; do [ -e "$ARCH_LIBS/gstreamer-1.0/$p" ] || LACK="$LACK $p"; done
+    LACK="$LACK$(ldd "$PREFIX/airplay/uxplay" 2>/dev/null | awk '/not found/ { printf " %s", $1 }')"
+    [ -z "$LACK" ] || { WHY="missing after the installation:$LACK"; return 1; }
+}
+AIRPLAY_FAILED=
+if [ "$DEVICE" = echo ] && [ "$AIRPLAY" = yes ] && ! echo_airplay; then
+    AIRPLAY=no AIRPLAY_FAILED=1
+    warn "no AirPlay: $WHY. The rest is installed; the next update tries again, or install.sh --airplay"
+fi
+
 # ---------------------------------------------------------------- configuration files
 toml_bool() { [ "$1" = yes ] && echo true || echo false; }
 # fill TEMPLATE DEST OWNER-GROUP [EXTRA]: EXTRA, the device's own values, goes after the template
@@ -554,11 +679,16 @@ fill() {
     lang_set='' url_set=''
     [ -n "$LANGUAGE" ] || lang_set='#'
     [ -n "$HA_URL" ] || url_set='#'
+    # The Echo Show 5's says that there is no mirroring; not when its packages did not go in, so that the next
+    # installation finds AirPlay not chosen yet (airplay_state)
+    airplay_video='/^@AIRPLAY_VIDEO@$/d'
+    [ "$DEVICE" != echo ] || [ -n "$AIRPLAY_FAILED" ] ||
+        airplay_video='s|^@AIRPLAY_VIDEO@$|# No screen mirroring on the Echo Show 5: music only\nvideo = false|'
     sed -e "s|@ALLOWED@|$allowed|g" -e "s|@LANG_SET@|$lang_set|g" -e "s|@URL_SET@|$url_set|g" \
         -e "s|@LANGUAGE@|${LANGUAGE:-en}|g" -e "s|@HA_URL@|${HA_URL:-http://192.0.2.10:8123}|g" \
         -e "s|@NAME@|$DEVICE_NAME|g" \
         -e "s|@REFLEXES@|$(toml_bool "$REFLEXES")|g" -e "s|@WEB@|$(toml_bool "${WEB:-no}")|g" \
-        -e "s|@AIRPLAY@|$(toml_bool "${AIRPLAY:-no}")|g" "$1" >"$2.new"
+        -e "s|@AIRPLAY@|$(toml_bool "${AIRPLAY:-no}")|g" -e "$airplay_video" "$1" >"$2.new"
     [ -z "${4:-}" ] || { echo; grep -v '^# SPDX-' "$4"; } >>"$2.new"
     chown "root:$3" "$2.new"
     chmod 0640 "$2.new"
@@ -575,6 +705,12 @@ if [ "$CONFIG_MODE" = new ]; then
     fi
 else
     note "kept $ETC/home-companion.toml"
+    if [ "$DEVICE" = echo ] && [ -z "$AIRPLAY_FAILED" ]; then
+        case "$AIRPLAY_STATE $AIRPLAY" in
+        "never yes" | "off yes") airplay_set true ;;
+        "never no" | "on no") airplay_set false ;;
+        esac
+    fi
     if [ -e "$ETC/brain.toml" ]; then
         note "kept $ETC/brain.toml"
     else

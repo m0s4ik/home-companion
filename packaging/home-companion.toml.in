@@ -49,6 +49,7 @@ path = "/lovelace/0"
 # AirPlay receiver, music and screen mirroring (needs the system's AirPlay runtime, GStreamer); the
 # control centre switches it on and off
 enabled = @AIRPLAY@
+@AIRPLAY_VIDEO@
 
 # Settings -> Conversation mode (off unless switched on there): how long the microphone stays open
 # after a spoken answer, without the wake word (0 to 30 s; 0 = never)

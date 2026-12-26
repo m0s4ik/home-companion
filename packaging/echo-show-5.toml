@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 # Echo Show 5 (1st generation) with echo-show-debian: install.sh adds these to a new
-# home-companion.toml, whose defaults are the ThinkSmart View's.
+# home-companion.toml, whose defaults are the ThinkSmart View's. (`video = false` of [airplay], a table
+# that file has already, is written there by install.sh.)
 
 [audio]
 backend = "alsa"

@@ -126,20 +126,28 @@ says "opt/home-companion-software $OPT/home-companion.new"
 says "echo-show-5.toml"
 says "home-companion.service.d/echoshow.conf"
 says "MUTE_BUTTON=program"
-says "web false, airplay false"
-says_not "uxplay"
+says "web false, airplay true"
+says "opt/airplay/uxplay"
+says "AirPlay: on, music only"
+says "Debian packages for AirPlay: gstreamer1.0-plugins-base gstreamer1.0-libav"
+says_not "plugins-bad"
+says_not "plugins-good"
 says_not "backlight.rules"
 says_not "home-companion-web"
 says_not "libdrm2"
 untouched
 is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
 
-for o in --web --airplay; do
-    CASE="Echo Show 5, $o"
-    stops "$I" --yes "$o"
-    says "$o: the Echo Show 5 has no"
-    untouched
-done
+CASE="Echo Show 5, --web"
+stops "$I" --yes --web
+says "--web: the Echo Show 5 has no"
+untouched
+
+CASE="dry run, Echo Show 5, --no-airplay"
+passes "$I" --dry-run --yes --no-airplay
+says "web false, airplay false"
+says_not "gstreamer"
+untouched
 
 CASE="no VARIANT_ID, no mesa-freedreno"
 device ""
@@ -197,6 +205,8 @@ is "the backlight's rule" test -e /etc/udev/rules.d/99-home-companion-backlight.
 is "iw installed" test -x /usr/sbin/iw
 isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
 isnt "no Echo values in the configuration" grep -q 'lcd-backlight' "$TOML"
+isnt "nothing said of the video in it" grep -q '^video\|music only' "$TOML"
+isnt "no template marks left" grep -q '@[A-Z_]*@' "$TOML"
 is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
 says "Remove:        $OPT/install.sh --uninstall"
 CASE="ThinkSmart View, uninstall with the copy left on the device"
@@ -220,13 +230,60 @@ isnt "nothing installed" test -e "$OPT"
 isnt "no user" getent passwd home-companion
 rm "$T/bin/ldd"
 
+# what [airplay] says: "enabled video" of the only such table
+airplay() {
+    awk '/^\[/ { s = $0; n += s == "[airplay]" } s == "[airplay]" && sub(/^enabled = /, "") { e = $0 }
+        s == "[airplay]" && sub(/^video = /, "") { v = $0 } END { print n, e, v }' "$TOML"
+}
+# airplay_is "what" "TABLES ENABLED VIDEO"
+airplay_is() { is "$1" [ "$(airplay)" = "$2" ]; }
+room() { # KiB free, or "" for what there really is
+    rm -f "$T/bin/df"
+    [ -n "$1" ] || return 0
+    printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted on"\necho "/dev/x 9 9 %s 9%% /"\n' "$1" >"$T/bin/df"
+    chmod +x "$T/bin/df"
+}
+# apt-get's calls in the log; with $T/no-network there nothing can be downloaded
+cat >"$T/bin/apt-get" <<SHIM
+#!/bin/sh
+echo "apt-get \$*" >>"$LOG"
+case "\$*" in *-s\ *) ;; *) [ ! -e "$T/no-network" ] || exit 100 ;; esac
+exec /usr/bin/apt-get "\$@"
+SHIM
+printf '#!/bin/sh\necho "rm $*" >>"%s"\nexec /bin/rm "$@"\n' "$T/removed" >"$T/bin/rm"
+chmod +x "$T/bin/apt-get" "$T/bin/rm"
+
+CASE="Echo Show 5, install without room for AirPlay"
+room 200000
+passes "$I" --yes --no-reflexes
+says "no AirPlay: not enough room"
+isnt "no package of it" grep -q 'apt-get install .*gstreamer' "$LOG"
+is "the rest is there" test -x "$OPT/home-companion"
+airplay_is "off, not as a choice" "1 false "
+CASE="Echo Show 5, install without the network for AirPlay"
+room ""
+touch "$T/no-network"
+passes "$I" --yes --no-reflexes
+rm "$T/no-network"
+says "no AirPlay: apt cannot install"
+airplay_is "off, not as a choice" "1 false "
+passes "$I" --uninstall --purge
+
 CASE="Echo Show 5, install"
 # a drop-in made by hand, as before this installer knew the device: replaced
 mkdir -p "$UNITS/home-companion.service.d"
 echo '# by hand' >"$UNITS/home-companion.service.d/echoshow.conf"
 passes "$I" --yes --no-reflexes
 is "the body without the GPU" cmp "$B/opt/home-companion-software" "$OPT/home-companion"
-isnt "no UxPlay" test -e "$OPT/airplay"
+is "UxPlay" cmp "$B/opt/airplay/uxplay" "$OPT/airplay/uxplay"
+airplay_is "AirPlay on, without the video" "1 true false"
+for p in libgstapp.so libgstlibav.so libgstaudioconvert.so libgstaudioresample.so libgstvolume.so; do
+    is "$p" test -e "/usr/lib/aarch64-linux-gnu/gstreamer-1.0/$p"
+done
+for p in gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0 gstreamer1.0-plugins-good mesa-libgallium libgl1-mesa-dri libgbm1 libllvm19; do
+    isnt "no $p" sh -c "dpkg-query -W -f='\${Status}' $p | grep 'ok installed'"
+done
+isnt "-bad never asked for" grep -q 'plugins-bad' "$LOG"
 isnt "no web helper" test -e "$OPT/home-companion-web"
 isnt "no web unit" test -e "$UNITS/home-companion-web.service"
 isnt "no web user" getent passwd home-companion-web
@@ -251,7 +308,7 @@ if [ -n "$BODIES" ]; then
         'ui.renderer = "software"' 'ui.rotation = "90"' 'screen.backlight = "/sys/class/leds/lcd-backlight"' \
         'screen.idle_brightness = 110' 'screen.active_brightness = 180' 'screen.night_brightness = 10' \
         'screen.night_active_brightness = 40' 'screen.auto_brightness = false' 'screen.accelerometer = ""' \
-        'web.enabled = false' 'airplay.enabled = false' 'reflexes.enabled = false' 'update.check = true'; do
+        'web.enabled = false' 'airplay.enabled = true' 'airplay.video = false' 'reflexes.enabled = false' 'update.check = true'; do
         is "read by the body: $l" grep -qxF -- "$l" "$T/flat"
     done
 else
@@ -265,6 +322,55 @@ passes "$I" --yes --no-reflexes
 is "the configuration kept" cmp "$TOML" "$T/toml"
 says "does not look for new versions by itself"
 isnt "echoshow-audio not restarted: nothing changed" grep -q 'echoshow-audio' "$LOG"
+isnt "nothing downloaded again" grep -q 'apt-get install' "$LOG"
+
+# ---------------------------------------------------------------- AirPlay in a configuration from before
+# as the installer wrote it when the Echo Show 5 had no AirPlay, with a line of the user's
+before() {
+    sed '/^\[airplay\]/,/^$/ { s/^enabled = .*/enabled = false/; /^video/d; /^# No screen/d; }' "$T/toml" >"$TOML"
+    echo '# a line of mine' >>"$TOML"
+    cp "$TOML" "$T/before.toml"
+}
+only_airplay() { # the file as it was, but for our mark and `enabled` of [airplay]
+    sed '/^# Set by install.sh when/d' "$TOML" | sed '/^\[airplay\]/,/^$/ s/^enabled = .*/enabled = false/' | cmp - "$T/before.toml"
+}
+CASE="Echo Show 5, AirPlay in a configuration from before"
+before
+passes "$I" --yes --no-reflexes
+airplay_is "on" "1 true "
+is "the rest as it was" only_airplay
+is "owned root:home-companion, 640" sh -c "[ \"\$(stat -c %U:%G:%a $TOML)\" = root:home-companion:640 ]"
+if [ -n "$BODIES" ]; then is "read by the body" "$OPT/home-companion" --config "$TOML" --print-config; fi
+CASE="Echo Show 5, AirPlay switched off by hand after that"
+sed -i '/^\[airplay\]/,/^$/ s/^enabled = true/enabled = false/' "$TOML"
+passes "$I" --yes --no-reflexes
+airplay_is "stays off" "1 false "
+passes "$I" --yes --no-reflexes --airplay
+airplay_is "on with --airplay" "1 true "
+CASE="Echo Show 5, AirPlay in a configuration from before, --no-airplay"
+before
+passes "$I" --yes --no-reflexes --no-airplay
+airplay_is "off" "1 false "
+passes "$I" --yes --no-reflexes
+airplay_is "and it stays off" "1 false "
+CASE="Echo Show 5, a [airplay] the user has written in"
+before
+sed -i 's/^\[airplay\]$/[airplay]\nname = "Mine"/' "$TOML"
+cp "$TOML" "$T/before.toml"
+passes "$I" --yes --no-reflexes
+is "left alone" cmp "$TOML" "$T/before.toml"
+says "AirPlay: off, as in the configuration"
+CASE="Echo Show 5, a configuration without [airplay]"
+before
+sed -i '/^\[airplay\]/,/^$/d' "$TOML"
+passes "$I" --yes --no-reflexes
+airplay_is "on" "1 true "
+CASE="Echo Show 5, a new configuration with --no-airplay"
+passes "$I" --yes --no-reflexes --new-config --no-airplay
+airplay_is "off" "1 false false"
+passes "$I" --yes --no-reflexes
+airplay_is "and it stays off" "1 false false"
+cp "$T/toml" "$TOML"
 
 # ---------------------------------------------------------------- the units
 CASE="units"
@@ -344,6 +450,29 @@ is "the screen told of the restart before it" grep -qx "left=5" "$T/status-at-re
 is "while installing" grep -qx "phase=installing" "$T/status-at-restart"
 is "the new version" grep -qx "version=$VERSION" "$OPT/VERSION"
 is "the configuration kept" cmp "$TOML" "$T/toml"
+CASE="Echo Show 5, update from the screen, AirPlay in a configuration from before, no room"
+before
+apt-get remove -y -q gstreamer1.0-libav >/dev/null 2>&1
+room 20000
+passes update
+is "done" phase "done"
+is "said in its log" grep -q 'no AirPlay: not enough room' /var/lib/home-companion/update/install.log
+is "the configuration not touched" cmp "$TOML" "$T/before.toml"
+CASE="Echo Show 5, update from the screen, AirPlay in a configuration from before"
+room ""
+# as the updater before this one does: the archive is still there while the packages go in
+sed '/^rm .*some 130 MB/d' "$T/update.sh" >"$T/update-older.sh"
+isnt "(the updater of a version before)" cmp "$T/update.sh" "$T/update-older.sh"
+mv "$T/update.sh" "$T/update-now.sh"
+mv "$T/update-older.sh" "$T/update.sh"
+passes update
+mv "$T/update-now.sh" "$T/update.sh"
+is "done" phase "done"
+is "its archive removed first" grep -q 'rm -f /var/tmp/home-companion-update/.*tar.gz' "$T/removed"
+airplay_is "on" "1 true "
+is "the rest as it was" only_airplay
+is "its packages" test -e /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstlibav.so
+cp "$T/toml" "$TOML"
 CASE="Echo Show 5, an update that fails"
 echo "version=0.0.1" >"$OPT/VERSION"
 printf '#!/bin/sh\necho "	libmissing.so.9 => not found"\n' >"$T/bin/ldd"
@@ -364,7 +493,7 @@ isnt "the updater's copy of the ones before too" test -e /var/lib/home-companion
 is "the configuration kept" cmp "$TOML" "$T/toml"
 passes "$I" --uninstall --purge
 isnt "and gone with --purge" test -e /etc/home-companion
-rm "$T/active"
+rm "$T/active" "$T/bin/apt-get" "$T/bin/rm"
 
 CASE="ThinkSmart View, update from the screen"
 mesa yes
