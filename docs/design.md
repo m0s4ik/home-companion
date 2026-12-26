@@ -81,8 +81,9 @@ the screen, the body adds the Wyoming integration for itself, the MCP integratio
 preferred pipeline, local intents off so the gates cannot be bypassed) on its satellite, and the end-of-speech
 sensitivity. Nothing that exists is changed; unlinking removes what it added. Settings → Home Assistant shows one
 row per check and repairs what drifted. An MCP entry does not tell its address: one left by an earlier installation
-under another name is recognised because, reloaded, it reads this device's tools (`setup/address.rs`); when none is,
-the row asks the user to remove it.
+under another name is recognised because, reloaded, it reads this device's tools (`setup/address.rs`), and, where Home
+Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
+names the ones it may be and asks the user to remove the old one.
 
 ### home-companion-brain
 

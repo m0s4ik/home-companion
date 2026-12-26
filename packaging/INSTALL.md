@@ -47,11 +47,13 @@ satellite, its tools, the conversation agent, the voice pipeline). Say "Okay Alf
   (on a terminal it asks whether to keep the configuration: Enter keeps it) and the services restart.
 - **Installed again from scratch** (a new system, the state gone): what the device had added to Home Assistant is
   still there. The setup after the QR code, and **Check and repair** later, take back what they recognise: by its
-  name or its address, and for the tools (Settings → Devices & services → Model Context Protocol) by reloading the
-  entries one at a time and seeing which one reads this device; an entry found so keeps its old name. When none
-  can be told, the page says that Home Assistant already has an entry at the device's address: remove there the
-  Model Context Protocol entry with the device's old name, not the one of another device, and repair again. An
-  agent or a pipeline left under the old name may be removed too, if no other device uses it.
+  name or its address, and for the tools (Settings → Devices & services → Model Context Protocol, called Model
+  Context Protocol Client in newer versions) by reloading the entries one at a time and seeing which one reads this
+  device; an entry found so keeps its old name. Better with the other devices switched on: one that is off when its
+  entry is reloaded has its tools back when it is on again. When none can be told, the page says that Home Assistant
+  already has an entry at the device's address and names the ones it may be: remove there the one with this device's
+  old name, not the one of another device, and repair again. An agent or a pipeline left under the old name may be
+  removed too, if no other device uses it.
 - **Remove**: `/opt/home-companion/install.sh --uninstall` on the device, as root (configuration and state stay), or
   `--uninstall --purge` (everything).
 - **Log**: `journalctl -u home-companion -f`. Configuration keys and defaults:
