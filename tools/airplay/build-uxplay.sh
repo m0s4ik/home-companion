@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 #
-# UxPlay 1.73.7 with our patch (uxplay-1.73.7-home-companion.patch: option -hc, see crates/home-companion/src/airplay.rs) for
-# arm64 Debian 13. Output: <out>/uxplay, stripped, to install as /opt/home-companion/airplay/uxplay.
+# UxPlay 1.73.7 with our patch (uxplay-1.73.7-home-companion.patch: option -hc, and `-vs 0` without the video's
+# plugins; see crates/home-companion/src/airplay.rs) for arm64 Debian 13. One binary for both devices. Output: <out>/uxplay, stripped, to install as /opt/home-companion/airplay/uxplay.
 #
 #   tools/airplay/build-uxplay.sh [out]          # out defaults to ./out/uxplay
 #
@@ -23,7 +23,7 @@
 # What is left out: X11 (-DNO_X11_DEPS=ON; home-companion draws the mirrored frames itself) and D-Bus (only used by
 # UxPlay's -scrsv screensaver inhibitor). The binary needs at run time: libgstreamer1.0-0,
 # libgstreamer-plugins-base1.0-0, libplist-2.0-4, libavahi-compat-libdnssd1, libssl3t64 (and the GStreamer
-# plugins listed in packaging/README.md).
+# plugins listed in packaging/README.md: fewer for the music alone).
 set -eu
 
 VERSION=v1.73.7

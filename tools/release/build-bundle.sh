@@ -17,7 +17,8 @@
 #   WEB_HELPER=<file>  the web helper home-companion-web (web/, C) already built for arm64: it needs
 #                      libwpewebkit-2.0-dev 2.54, which an amd64 cross setup does not have; built here with
 #                      `make -C web/home-companion-web` when its pkg-config file is found
-#   UXPLAY=<file>      UxPlay already built by tools/airplay/build-uxplay.sh (else it is built now)
+#   UXPLAY=<file>      UxPlay already built by tools/airplay/build-uxplay.sh with the patch of this commit (else it is
+#                      built now)
 #   MDI_JS=<file>      @mdi/js 7.4.47's mdi.js, for the board's icons (opt/icons/mdi.json, made by
 #                      tools/make-board-icons.py); without it npm is needed: `npm pack @mdi/js@7.4.47` fetches it
 #   JOBS=<n>           cargo's jobs (default 6)
@@ -112,6 +113,9 @@ else
     install -m 0755 "$OUT/uxplay/uxplay" "$STAGE/opt/airplay/uxplay"
 fi
 file "$STAGE/opt/airplay/uxplay" | grep -q 'ARM aarch64' || { echo "uxplay: not an arm64 binary" >&2; exit 1; }
+# One built before the patch had the music alone would end at once on the Echo Show 5, which has no video plugins
+grep -aqF 'home-companion: music only' "$STAGE/opt/airplay/uxplay" ||
+    { echo "uxplay: built with an older patch: build it again with tools/airplay/build-uxplay.sh" >&2; exit 1; }
 
 echo "== data, packaging, docs"
 cp -R characters "$STAGE/opt/characters"

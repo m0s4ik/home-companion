@@ -37,10 +37,57 @@ index 64eb7fb..c7b621f 100644
                  video_arrival_offset = raop_ntp_get_video_arrival_offset(raop_rtp->ntp);
              }
 diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
-index ddcd14e..30c0864 100644
+index ddcd14e..e128010 100644
 --- a/renderers/audio_renderer.c
 +++ b/renderers/audio_renderer.c
-@@ -381,6 +381,15 @@ void audio_renderer_set_volume(double volume) {
+@@ -67,11 +67,19 @@ static const char aac_lc_caps[] ="audio/mpeg,mpegversion=(int)4,channels=(int)2,
+ /* ct = 8; codec_data from MPEG v4 ISO 14996-3 Section 1.6.2.1: AAC_ELD 44100/2  spf = 480 */
+ static const char aac_eld_caps[] ="audio/mpeg,mpegversion=(int)4,channels=(int)2,rate=(int)44100,stream-format=raw,codec_data=(buffer)f8e85000";
+ 
++/* home-companion: without video (-vs 0) only what the audio pipelines below are made of is needed:
++ * gstreamer1.0-plugins-base and -libav, not -good nor the large -bad */
++static bool with_video = true;
++
+ static gboolean check_plugins (void)
+ {
+     GstRegistry *registry = NULL;
+-    const gchar *needed[] = { "app", "libav", "playback", "autodetect", "videoparsersbad",  NULL};
+-    const gchar *gst[] = {"plugins-base", "libav", "plugins-base", "plugins-good", "plugins-bad", NULL};
++    const gchar *needed_video[] = { "app", "libav", "playback", "autodetect", "videoparsersbad",  NULL};
++    const gchar *gst_video[] = {"plugins-base", "libav", "plugins-base", "plugins-good", "plugins-bad", NULL};
++    const gchar *needed_audio[] = { "app", "libav", "audioconvert", "audioresample", "volume",  NULL};
++    const gchar *gst_audio[] = {"plugins-base", "libav", "plugins-base", "plugins-base", "plugins-base", NULL};
++    const gchar **needed = with_video ? needed_video : needed_audio;
++    const gchar **gst = with_video ? gst_video : gst_audio;
+     registry = gst_registry_get ();
+     gboolean ret = TRUE;
+     for (int i = 0; i < g_strv_length ((gchar **) needed); i++) {
+@@ -120,7 +128,12 @@ static gboolean check_plugin_feature (const gchar *needed_feature)
+     return ret;
+ }
+ 
+-bool gstreamer_init(){
++bool gstreamer_init(bool use_video){
++    with_video = use_video;
++    if (!with_video) {
++        /* tools/release/build-bundle.sh looks for this text in the binary */
++        g_print ("home-companion: music only, no video plugins needed\n");
++    }
+     gst_init(NULL,NULL);    
+     return (bool) check_plugins ();
+ }
+@@ -165,7 +178,9 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
+ 
+         if (!audio_rtp) {
+             /* Normal path: local audio output */
+-            g_string_append (launch, "level ! ");
++            if (with_video) {   /* nothing reads its messages; it is in plugins-good */
++                g_string_append (launch, "level ! ");
++            }
+             g_string_append (launch, audiosink);
+             switch(i) {
+             case 1:  /*ALAC*/
+@@ -381,6 +396,15 @@ void audio_renderer_set_volume(double volume) {
  }
  
  void audio_renderer_flush() {
@@ -56,6 +103,19 @@ index ddcd14e..30c0864 100644
  }
  
  void audio_renderer_destroy() {
+diff --git a/renderers/audio_renderer.h b/renderers/audio_renderer.h
+index df31661..7491bb4 100644
+--- a/renderers/audio_renderer.h
++++ b/renderers/audio_renderer.h
+@@ -32,7 +32,7 @@ extern "C" {
+ #include <stdbool.h>
+ #include "../lib/logger.h"
+ 
+-bool gstreamer_init();
++bool gstreamer_init(bool use_video);
+ void audio_renderer_init(logger_t *logger, const char* audiosink, const bool *audio_sync, const bool *video_sync, const char *artp_pipeline);
+ void audio_renderer_start(unsigned char* compression_type);
+ void audio_renderer_stop();
 diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
 index 6f4a5ff..b150b8e 100644
 --- a/renderers/video_renderer.c
@@ -119,7 +179,7 @@ index 6f4a5ff..b150b8e 100644
              g_object_set(clock, "clock-type", GST_CLOCK_TYPE_REALTIME, NULL);
              gst_pipeline_use_clock(GST_PIPELINE_CAST(renderer_type[i]->pipeline), clock);
 diff --git a/uxplay.cpp b/uxplay.cpp
-index fad6c1e..ccf3e0e 100644
+index fad6c1e..13fec71 100644
 --- a/uxplay.cpp
 +++ b/uxplay.cpp
 @@ -166,6 +166,30 @@ static unsigned short pin = 0;
@@ -319,4 +379,13 @@ index fad6c1e..ccf3e0e 100644
 +    hc_event("meta-end");
      if (metadata_filename.length()) {
          write_metadata(metadata_filename.c_str(), metadata_text.c_str());
+     }
+@@ -3126,7 +3210,7 @@ int main (int argc, char *argv[]) {
+         append_hostname(server_name);
+     }
+ 
+-    if (!gstreamer_init()) {
++    if (!gstreamer_init(use_video)) {
+         LOGE ("stopping");
+         exit (1);
      }
