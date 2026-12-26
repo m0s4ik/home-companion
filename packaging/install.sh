@@ -3,8 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 #
 # Installs, upgrades or removes home-companion on a ThinkSmart View running thinksmart-view-debian
-# (Debian 13 arm64 with Mesa freedreno as the package mesa-freedreno). Run as root from the unpacked
-# release bundle:
+# (Debian 13 arm64 with Mesa freedreno as the package mesa-freedreno) or on an Echo Show 5 (1st generation)
+# running echo-show-debian (Debian 13 arm64, no GPU). It finds out which of the two it is on by itself.
+# Run as root from the unpacked release bundle:
 #
 #   ./install.sh                     # the language and Home Assistant: on the device's screen
 #   ./install.sh --language it --ha-url http://192.0.2.10:8123
@@ -25,6 +26,9 @@ MESA_GMEM_FIXED=26.3.0-2
 UDEV_RULE=/etc/udev/rules.d/99-home-companion-backlight.rules
 NFT_FILE=/etc/nftables.d/home-companion.nft
 ARCH_LIBS=/usr/lib/aarch64-linux-gnu
+# Echo Show 5 only: what home-companion.service must not do there, and what the system does with the mute button
+ECHO_DROPIN=$UNITS/home-companion.service.d/echoshow.conf
+ECHO_AUDIO=/etc/default/echoshow-audio
 
 # The Vosk model of each language the reflexes know (a characters/*/grammar/<lang>.toml in the bundle):
 # language, model name (https://alphacephei.com/vosk/models, Apache-2.0), sha256 of its zip.
@@ -38,8 +42,10 @@ de vosk-model-small-de-0.15 b7e53c90b1f0a38456f4cd62b366ecd58803cd97cd42b06438e2
 
 # Debian packages: what the body and its helpers load (Mesa's libgbm/libEGL come from mesa-freedreno),
 # what the installer itself uses (python3, curl), avahi-browse (the first-start screen finds Home Assistant
-# with it), and the AirPlay runtime (thinksmart-view-debian's AIRPLAY=1 layer).
-CORE_PACKAGES="libasound2t64 libdrm2 libstdc++6 libgcc-s1 libatomic1 python3 curl ca-certificates nftables avahi-daemon avahi-utils"
+# with it), iw (the Wi-Fi's signal), and the AirPlay runtime (thinksmart-view-debian's
+# AIRPLAY=1 layer). libdrm2 is the GPU's: only on the ThinkSmart View.
+CORE_PACKAGES="libasound2t64 libstdc++6 libgcc-s1 libatomic1 python3 curl ca-certificates nftables avahi-daemon avahi-utils iw"
+GPU_PACKAGES="libdrm2"
 AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libgstreamer-plugins-bad1.0-0 libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64"
 # Of gstreamer1.0-plugins-bad UxPlay needs only these two (the image's AIRPLAY=1 layer has them in a small
 # gstreamer1.0-plugins-bad-airplay package; without it the whole gstreamer1.0-plugins-bad, ~210 MB)
@@ -63,6 +69,7 @@ address are chosen on the device's screen at first start unless given here.
   --no-web              no Home Assistant view on the screen (default: on when the system has
                         WPE WebKit 2.54, thinksmart-view-debian WEB=1)
   --web                 the view on, or stop when WPE WebKit 2.54 is missing
+                        (an Echo Show 5 has neither AirPlay nor the view: --airplay and --web stop)
   --no-reflexes         no reflexes: the Vosk models are not downloaded
   --keep-config         keep an existing configuration without asking (the default with --yes)
   --new-config          write a new configuration over an existing one (the old one is kept as *.prev)
@@ -145,6 +152,36 @@ if [ "$(id -u)" != 0 ]; then
 fi
 [ -n "$DRY" ] && say "dry run: nothing is changed"
 
+# Which device this is, from the image's VARIANT_ID (os-release): echo-show-debian writes echo-show-5,
+# thinksmart-view-debian writes none.
+# in a subshell: os-release's variables stay out of this script
+# shellcheck disable=SC1091
+VARIANT=$(. /etc/os-release 2>/dev/null && echo "${VARIANT_ID:-}") || VARIANT=
+case "$VARIANT" in
+"" | thinksmart-view) DEVICE=thinksmart ;;
+echo-show-5) DEVICE="echo" ;;
+*) DEVICE=unknown ;;
+esac
+
+# mute_button program|power: what a short press of the Echo Show 5's mute button does. "program" leaves it to
+# home-companion (it stops listening and shows it), "power" is the system's own. The service that reads it
+# restarts only when it changes.
+mute_button() {
+    if [ ! -f "$ECHO_AUDIO" ]; then
+        warn "no $ECHO_AUDIO: the mute button stays as the system has it"
+        return
+    fi
+    [ "$(sed -n 's/^MUTE_BUTTON=//p' "$ECHO_AUDIO" | tail -n 1)" = "$1" ] && return
+    if grep -q '^MUTE_BUTTON=' "$ECHO_AUDIO"; then
+        run sed -i "s/^MUTE_BUTTON=.*/MUTE_BUTTON=$1/" "$ECHO_AUDIO"
+    elif [ -n "$DRY" ]; then
+        printf '    + add MUTE_BUTTON=%s to %s\n' "$1" "$ECHO_AUDIO"
+    else
+        printf 'MUTE_BUTTON=%s\n' "$1" >>"$ECHO_AUDIO"
+    fi
+    run systemctl try-restart echoshow-audio.service || warn "echoshow-audio.service did not restart: see journalctl -u echoshow-audio"
+}
+
 # ---------------------------------------------------------------- uninstall
 if [ -n "$UNINSTALL" ]; then
     say "removing home-companion $(sed -n 's/^version=//p' "$PREFIX/VERSION" 2>/dev/null || echo '(unknown version)')"
@@ -157,6 +194,14 @@ if [ -n "$UNINSTALL" ]; then
         [ -e "$f" ] && run rm -f "$f"
     done
     [ -d "$UNITS/home-companion.service.wants" ] && run rm -rf "$UNITS/home-companion.service.wants"
+    if [ "$DEVICE" = echo ]; then
+        if [ -e "$ECHO_DROPIN" ]; then
+            run rm -f "$ECHO_DROPIN"
+            # the directory too, unless it holds a drop-in of the user's
+            run rmdir --ignore-fail-on-non-empty "${ECHO_DROPIN%/*}"
+        fi
+        mute_button power
+    fi
     if [ -e "$NFT_FILE" ]; then
         run rm -f "$NFT_FILE"
         systemctl -q is-active nftables 2>/dev/null && run systemctl reload nftables
@@ -188,9 +233,26 @@ say "home-companion $BUNDLE_VERSION"
 OS=$(. /etc/os-release && echo "${ID:-}-${VERSION_ID:-} ${PRETTY_NAME:-unknown}")
 case "$OS" in debian-13\ *) ;; *) die "needs Debian 13 (trixie); this is ${OS#* }" ;; esac
 [ -d /run/systemd/system ] || die "needs systemd"
-installed mesa-freedreno || die "mesa-freedreno is not installed: home-companion needs thinksmart-view-debian's Mesa (v0.3-rc3 or later)"
-note "Debian 13 arm64, mesa-freedreno $(pkg_version mesa-freedreno)"
-[ -e "$ARCH_LIBS/libgbm.so.1" ] || ldconfig -p 2>/dev/null | grep -q 'libgbm\.so\.1 ' || die "libgbm.so.1 is missing (mesa-freedreno should provide it)"
+case "$DEVICE" in
+thinksmart)
+    installed mesa-freedreno || die "mesa-freedreno is not installed: home-companion needs thinksmart-view-debian's Mesa (v0.3-rc3 or later)"
+    note "Debian 13 arm64, mesa-freedreno $(pkg_version mesa-freedreno)"
+    [ -e "$ARCH_LIBS/libgbm.so.1" ] || ldconfig -p 2>/dev/null | grep -q 'libgbm\.so\.1 ' || die "libgbm.so.1 is missing (mesa-freedreno should provide it)"
+    # the body that draws with the GPU (and falls back to the framebuffer)
+    BODY=home-companion
+    CORE_PACKAGES="$CORE_PACKAGES $GPU_PACKAGES"
+    ;;
+echo)
+    note "Debian 13 arm64, Echo Show 5"
+    # the body without the GPU code: the other one needs libgbm.so.1 to start at all
+    BODY=home-companion-software
+    [ -x "$HERE/opt/$BODY" ] || die "this bundle has no opt/$BODY: it is not for the Echo Show 5"
+    [ "$WEB" != yes ] || die "--web: the Echo Show 5 has no Home Assistant view"
+    [ "$AIRPLAY" != yes ] || die "--airplay: the Echo Show 5 has no AirPlay"
+    WEB=no AIRPLAY=no
+    ;;
+*) die "unknown device \"$VARIANT\" (VARIANT_ID in /etc/os-release): home-companion installs on a ThinkSmart View with thinksmart-view-debian or an Echo Show 5 with echo-show-debian" ;;
+esac
 
 PREVIOUS=$(sed -n 's/^version=//p' "$PREFIX/VERSION" 2>/dev/null || true)
 if [ -n "$PREVIOUS" ]; then
@@ -201,7 +263,9 @@ fi
 
 # What the system offers
 WEB_AVAILABLE=no WEB_WHY=
-if [ ! -x "$HERE/opt/home-companion-web" ]; then
+if [ "$DEVICE" = echo ]; then
+    WEB_WHY="not on the Echo Show 5"
+elif [ ! -x "$HERE/opt/home-companion-web" ]; then
     WEB_WHY="the bundle has no web helper"
 elif ! installed libwpewebkit-2.0-1; then
     WEB_WHY="WPE WebKit is not installed (thinksmart-view-debian built with WEB=1)"
@@ -246,6 +310,8 @@ if [ "$CONFIG_MODE" = new ]; then
 
     if [ "$AIRPLAY" = yes ]; then
         :
+    elif [ "$DEVICE" = echo ]; then
+        note "AirPlay and the Home Assistant view: not on the Echo Show 5"
     elif [ "$AIRPLAY" = no ]; then
         :
     elif [ "$AIRPLAY_RUNTIME" = yes ]; then
@@ -273,7 +339,16 @@ if [ "$CONFIG_MODE" = new ]; then
 else
     # Kept: the features as they are in it
     note "configuration kept"
-    grep -A3 '^\[airplay\]' "$ETC/home-companion.toml" 2>/dev/null | grep -q '^enabled *= *true' && AIRPLAY=${AIRPLAY:-yes}
+    if [ "$DEVICE" = echo ]; then
+        # Installations made by hand before this installer knew the Echo Show 5 had the updates off
+        if awk '/^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s) }
+            s ~ /^\[update\]/ && /^[[:space:]]*check[[:space:]]*=[[:space:]]*false/ { f = 1 }
+            END { exit !f }' "$ETC/home-companion.toml"; then
+            warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions; remove the line to get them"
+        fi
+    else
+        grep -A3 '^\[airplay\]' "$ETC/home-companion.toml" 2>/dev/null | grep -q '^enabled *= *true' && AIRPLAY=${AIRPLAY:-yes}
+    fi
     AIRPLAY=${AIRPLAY:-no}
 fi
 [ "$AIRPLAY" = yes ] && [ "$AIRPLAY_RUNTIME" = no ] && note "AirPlay runtime missing:$AIRPLAY_MISSING"
@@ -315,6 +390,16 @@ else
     note "Debian packages: all there"
 fi
 
+# The Echo Show 5 has no Mesa image to rely on: every library must be there before anything is replaced
+if [ "$DEVICE" = echo ]; then
+    for b in "$BODY" home-companion-brain home-companion-reflex home-companion-panel; do
+        LACK=$(LD_LIBRARY_PATH=$HERE/opt/lib ldd "$HERE/opt/$b" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')
+        [ -z "$LACK" ] && continue
+        [ -n "$DRY" ] || die "$b: missing libraries: $LACK(nothing was replaced)"
+        warn "$b: missing libraries: $LACK(a real run installs the packages first, and stops if they are still missing)"
+    done
+fi
+
 # ---------------------------------------------------------------- users
 ensure_user() { # name home
     if ! getent passwd "$1" >/dev/null; then
@@ -324,12 +409,17 @@ ensure_user() { # name home
 say "users"
 ensure_user home-companion /var/lib/home-companion
 ensure_user home-companion-brain /var/lib/home-companion-brain
-ensure_user home-companion-web /var/lib/home-companion-web
+GROUPS_OF_BODY="home-companion-brain home-companion-web home-companion-panel"
+if [ "$DEVICE" = echo ]; then
+    GROUPS_OF_BODY="home-companion-brain home-companion-panel"
+else
+    ensure_user home-companion-web /var/lib/home-companion-web
+fi
 # the browser panel's process: no home, no state; it only reaches the body's panel.sock
 ensure_user home-companion-panel /nonexistent
 # the body reaches the brain's and the web helper's sockets through their groups; it is in the
 # panel's group to give its panel.sock to it (0660, group home-companion-panel)
-for g in home-companion-brain home-companion-web home-companion-panel; do
+for g in $GROUPS_OF_BODY; do
     if ! id -nG home-companion 2>/dev/null | tr ' ' '\n' | grep -qx "$g"; then
         run usermod -aG "$g" home-companion
     fi
@@ -352,8 +442,13 @@ tree() {
     run rm -rf "$2.old"
 }
 say "files in $PREFIX"
-run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/airplay" "$PREFIX/reflex"
-for b in home-companion home-companion-brain home-companion-reflex home-companion-panel; do
+if [ "$DEVICE" = echo ]; then
+    run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/reflex"
+else
+    run install -d -m 0755 "$PREFIX" "$PREFIX/lib" "$PREFIX/airplay" "$PREFIX/reflex"
+fi
+put "$HERE/opt/$BODY" "$PREFIX/home-companion" 0755
+for b in home-companion-brain home-companion-reflex home-companion-panel; do
     put "$HERE/opt/$b" "$PREFIX/$b" 0755
 done
 put "$HERE/opt/lib/libvosk.so" "$PREFIX/lib/libvosk.so" 0755
@@ -361,7 +456,7 @@ put "$HERE/opt/lib/libvosk.so" "$PREFIX/lib/libvosk.so" 0755
 put "$HERE/packaging/home-companion-update.sh" "$PREFIX/home-companion-update.sh" 0755
 # A reboot for an audio that does not start (crates/home-companion/src/audio_down.rs): home-companion.service
 put "$HERE/packaging/home-companion-audio-reboot.sh" "$PREFIX/home-companion-audio-reboot.sh" 0755
-put "$HERE/opt/airplay/uxplay" "$PREFIX/airplay/uxplay" 0755
+[ "$DEVICE" = echo ] || put "$HERE/opt/airplay/uxplay" "$PREFIX/airplay/uxplay" 0755
 if [ "$WEB_AVAILABLE" = yes ]; then
     put "$HERE/opt/home-companion-web" "$PREFIX/home-companion-web" 0755
 fi
@@ -423,7 +518,7 @@ fi
 
 # ---------------------------------------------------------------- configuration files
 toml_bool() { [ "$1" = yes ] && echo true || echo false; }
-# fill TEMPLATE DEST OWNER-GROUP
+# fill TEMPLATE DEST OWNER-GROUP [EXTRA]: EXTRA, the device's own values, goes after the template
 fill() {
     if [ -e "$2" ]; then
         run cp -p "$2" "$2.prev"
@@ -431,6 +526,7 @@ fill() {
     if [ -n "$DRY" ]; then
         printf '    + write %s (language %s, name "%s", url "%s", reflexes %s, web %s, airplay %s)\n' \
             "$2" "${LANGUAGE:-unset}" "$DEVICE_NAME" "${HA_URL:-unset}" "$(toml_bool "$REFLEXES")" "$(toml_bool "${WEB:-no}")" "$(toml_bool "${AIRPLAY:-no}")"
+        [ -z "${4:-}" ] || printf '    + with the values of %s\n' "${4##*/}"
         return
     fi
     # Home Assistant's address, when it is an IPv4 literal, may connect before the QR link too (a
@@ -447,6 +543,7 @@ fill() {
         -e "s|@NAME@|$DEVICE_NAME|g" \
         -e "s|@REFLEXES@|$(toml_bool "$REFLEXES")|g" -e "s|@WEB@|$(toml_bool "${WEB:-no}")|g" \
         -e "s|@AIRPLAY@|$(toml_bool "${AIRPLAY:-no}")|g" "$1" >"$2.new"
+    [ -z "${4:-}" ] || { echo; grep -v '^# SPDX-' "$4"; } >>"$2.new"
     chown "root:$3" "$2.new"
     chmod 0640 "$2.new"
     mv -f "$2.new" "$2"
@@ -454,7 +551,9 @@ fill() {
 say "configuration in $ETC"
 run install -d -m 0755 "$ETC"
 if [ "$CONFIG_MODE" = new ]; then
-    fill "$HERE/packaging/home-companion.toml.in" "$ETC/home-companion.toml" home-companion
+    DEVICE_TOML=
+    [ "$DEVICE" = echo ] && DEVICE_TOML=$HERE/packaging/echo-show-5.toml
+    fill "$HERE/packaging/home-companion.toml.in" "$ETC/home-companion.toml" home-companion "$DEVICE_TOML"
     if [ ! -e "$ETC/brain.toml" ] || [ "$CONFIG_EXISTS" = yes ]; then
         fill "$HERE/packaging/brain.toml.in" "$ETC/brain.toml" home-companion-brain
     fi
@@ -472,6 +571,10 @@ fi
 # ---------------------------------------------------------------- systemd, udev, firewall
 say "services, udev rule, firewall"
 put "$HERE/packaging/home-companion.service" "$UNITS/home-companion.service" 0644
+if [ "$DEVICE" = echo ]; then
+    run install -d -m 0755 "${ECHO_DROPIN%/*}"
+    put "$HERE/packaging/echo-show-5.service.conf" "$ECHO_DROPIN" 0644
+fi
 put "$HERE/packaging/home-companion-brain.service" "$UNITS/home-companion-brain.service" 0644
 put "$HERE/packaging/home-companion-update.service" "$UNITS/home-companion-update.service" 0644
 put "$HERE/packaging/home-companion-update.path" "$UNITS/home-companion-update.path" 0644
@@ -497,9 +600,12 @@ elif have_unit home-companion-web.service; then
     run systemctl disable home-companion-web.service
     run rm -f "$UNITS/home-companion-web.service"
 fi
-put "$HERE/packaging/99-home-companion-backlight.rules" "$UDEV_RULE" 0644
-run udevadm control --reload
-run udevadm trigger -s backlight
+# The Echo Show 5's light is not a "backlight" for the kernel: its system has a rule of its own
+if [ "$DEVICE" != echo ]; then
+    put "$HERE/packaging/99-home-companion-backlight.rules" "$UDEV_RULE" 0644
+    run udevadm control --reload
+    run udevadm trigger -s backlight
+fi
 if [ -d /etc/nftables.d ] && grep -qs 'nftables.d' /etc/nftables.conf; then
     if [ -e "$NFT_FILE" ] && cmp -s "$HERE/packaging/home-companion.nft" "$NFT_FILE"; then
         note "firewall: $NFT_FILE unchanged"
@@ -541,6 +647,8 @@ run systemctl enable --now home-companion-update.path
 # the browser panel: systemd listens, the panel starts at the first connection (off on the screen
 # until the user switches it on)
 run systemctl enable --now home-companion-panel.socket
+# before the body starts: it finds the speaker, the microphones and the button as they stay
+[ "$DEVICE" = echo ] && mute_button program
 # a panel already running (an upgrade) takes the new binary and unit at its next start
 run systemctl try-restart home-companion-panel.service
 if [ -n "$DRY" ] || systemctl -q is-active home-companion.service; then

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+# Echo Show 5 (1st generation) with echo-show-debian: install.sh adds these to a new
+# home-companion.toml, whose defaults are the ThinkSmart View's.
+
+[audio]
+backend = "alsa"
+playback_device = "hw:0,23"
+# The system's own name for the two microphones as one channel
+capture_device = "microphones"
+capture_channels = 1
+volume = 0.3
+# No mixer control for the volume: home-companion scales the sound itself
+volume_control = ""
+# The amplifier is on only while something plays
+keep_open = false
+
+[ui]
+# No GPU: drawn by the processor on /dev/fb0
+renderer = "software"
+rotation = "90"
+
+[screen]
+# A "leds" light for the kernel, 0 to 255
+backlight = "/sys/class/leds/lcd-backlight"
+idle_brightness = 110
+active_brightness = 180
+night_brightness = 10
+night_active_brightness = 40
+# Neither its light sensor nor its accelerometer is used
+auto_brightness = false
+accelerometer = ""
