@@ -1362,3 +1362,43 @@ fn an_announcement_is_not_the_message_that_waits() {
     assert_eq!(signals(&r), ["queued"]);
     assert_eq!(last_message(&r), Some((false, false)));
 }
+
+/// Do not disturb goes on while a message plays and another one waits: that one is on the
+/// widget and in the window, to be repeated.
+#[test]
+fn a_message_that_waits_for_another_one_is_kept_in_do_not_disturb() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 700 },
+                voice(2500),
+                Step::Sleep { ms: 300 },
+                voice(1400),
+                Step::Sleep { ms: 7000 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ask_record),
+                press(When::View(Phase::Listening), 100, message),
+                press(When::Ms(500), 0, third_message),
+                press(When::View(Phase::Speaking), 500, quiet),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 3.4)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "queued", "missed:dnd", "played"]);
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    let last = homes(&r).last().unwrap().last.clone().unwrap();
+    assert_eq!(
+        (&last.from[..], last.heard, last.voice),
+        ("Attic", false, true)
+    );
+    let window = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Intercom(v) => Some(v.clone()),
+        _ => None,
+    });
+    let window = window.flatten().unwrap();
+    assert_eq!(Some(window.shown), message_window(false, true));
+    assert_eq!(window.name, "Attic");
+}

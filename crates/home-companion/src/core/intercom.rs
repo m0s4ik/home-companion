@@ -499,13 +499,20 @@ impl Core {
             };
             let why = if dnd { "dnd" } else { "late" };
             log::info!(event = "intercom_unqueued", from = w.from.name.as_str(), why = why; "intercom: the message of {} is not played ({why})", w.from.name);
-            let last = self.kept.as_mut().filter(|k| k.id == w.id);
-            let is_last = last.is_some();
-            if let Some(k) = last {
-                k.waits = false;
-                k.voice = w.voice;
-            }
+            // The last one that came, also when an older one plays just now.
+            let is_last = self.kept.as_ref().is_none_or(|k| k.id <= w.id);
             let acts = self.intercom.not_played(&w.from, why, is_last, now);
+            if is_last {
+                self.kept = Some(Kept {
+                    id: w.id,
+                    from: w.from,
+                    at: w.at,
+                    heard: false,
+                    waits: false,
+                    length_ms: w.length_ms,
+                    voice: w.voice,
+                });
+            }
             self.intercom_do(acts);
         }
         if self.queue.is_empty() || !self.voice_free() {
