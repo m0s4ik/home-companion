@@ -137,9 +137,9 @@ impl Core {
                 self.rooms = Some(r);
                 return;
             }
-            Cmd::AskRooms => {
+            Cmd::AskRooms { now } => {
                 if let Some(l) = &self.d.intercom {
-                    l.ask_rooms();
+                    l.ask_rooms(now);
                 }
                 return;
             }

@@ -26,11 +26,20 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The page opened: as it is now, and the rooms asked again (one may have been switched off
-    /// since).
+    /// The house's satellites may have changed, or did while Home Assistant was away: the rooms
+    /// asked again, and this device's own satellite looked for (it may have another name).
+    pub(super) fn rooms_changed(&self) {
+        if let Some(s) = self.ha_setup.borrow().as_ref() {
+            let _ = s.tx.send(crate::ha::setup::SetupCmd::Satellite);
+        }
+        self.send(UiEvent::Intercom(Cmd::AskRooms { now: false }));
+    }
+
+    /// The page opened: as it is now, and the rooms asked again at once (one may have been
+    /// switched off since), before a finger comes to them.
     pub(super) fn intercom_page_opened(&self) {
         self.refresh_intercom_page();
-        self.send(UiEvent::Intercom(Cmd::AskRooms));
+        self.send(UiEvent::Intercom(Cmd::AskRooms { now: true }));
     }
 
     /// A button of the widget or of the page.

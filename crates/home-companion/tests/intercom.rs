@@ -386,7 +386,7 @@ fn the_widget_calls_a_room() {
 /// the widget shows the new ones, never one that is gone.
 #[test]
 fn the_rooms_are_asked_again() {
-    let ask = || UiEvent::Intercom(Cmd::AskRooms);
+    let ask = || UiEvent::Intercom(Cmd::AskRooms { now: true });
     let fewer = || {
         UiEvent::Intercom(Cmd::Rooms(vec![Peer {
             entities: vec![THERE.into()],

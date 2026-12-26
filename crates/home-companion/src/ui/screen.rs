@@ -8753,10 +8753,11 @@ impl<S: Screen> Ui<S> {
                 super::webview::set_ha_link(up, last_seen);
                 self.board_link(up);
                 self.hub_link(up);
+                if up {
+                    self.rooms_changed();
+                }
             }
-            HubMsg::RoomsChanged => {
-                self.send(UiEvent::Intercom(crate::intercom::Cmd::AskRooms));
-            }
+            HubMsg::RoomsChanged => self.rooms_changed(),
             HubMsg::Intercom(s) => {
                 self.send(UiEvent::Intercom(crate::intercom::Cmd::Signal(s)));
             }
@@ -11681,7 +11682,7 @@ mod tests {
         let open = || {
             tap_on(w, 600.0, 456.0);
             assert_eq!(w.get_page(), "intercom");
-            assert_eq!(asked(), [Cmd::AskRooms], "as they are now");
+            assert_eq!(asked(), [Cmd::AskRooms { now: true }], "as they are now");
         };
         open();
         assert_eq!(
@@ -11720,15 +11721,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Home Assistant says that its satellites changed: the rooms are asked again.
+    /// Home Assistant says that its satellites changed, or is back (they may have changed
+    /// meanwhile): the rooms are asked again, and this device's own satellite looked for.
     #[test]
     fn a_change_in_home_assistant_asks_the_rooms_again() {
+        use crate::ha::setup::{Setup, SetupCmd};
         let (ui, dir, rx) = headless_ui_rx("intercom-rooms");
-        ui.apply_hub(HubMsg::RoomsChanged);
-        assert!(rx.try_iter().any(|e| matches!(
-            e,
-            CoreEvent::Ui(UiEvent::Intercom(crate::intercom::Cmd::AskRooms))
-        )));
+        let (setup, cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let link = |up| HubMsg::Link { up, last_seen: 0 };
+        for (msg, asked) in [
+            (HubMsg::RoomsChanged, true),
+            (link(false), false),
+            (link(true), true),
+        ] {
+            let what = format!("{msg:?}");
+            ui.apply_hub(msg);
+            let rooms = rx.try_iter().any(|e| {
+                matches!(
+                    e,
+                    CoreEvent::Ui(UiEvent::Intercom(crate::intercom::Cmd::AskRooms {
+                        now: false
+                    }))
+                )
+            });
+            let own = cmds.try_iter().any(|c| c == SetupCmd::Satellite);
+            assert_eq!((rooms, own), (asked, asked), "{what}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

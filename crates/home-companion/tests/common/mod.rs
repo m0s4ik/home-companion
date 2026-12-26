@@ -117,7 +117,7 @@ impl home_companion::intercom::Link for FakeRooms {
     fn signal(&self, req: Value) {
         home_companion::brain_link::BrainPort::send(&self.brain, req);
     }
-    fn ask_rooms(&self) {
+    fn ask_rooms(&self, _now: bool) {
         let req = serde_json::json!({"cmd": "intercom.rooms"});
         home_companion::brain_link::BrainPort::send(&self.brain, req);
     }

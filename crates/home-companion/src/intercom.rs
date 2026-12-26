@@ -53,6 +53,9 @@ const OPENS: Duration = Duration::from_secs(60);
 /// yet.
 const ROOMS_EVERY: Duration = Duration::from_secs(600);
 const ROOMS_RETRY: Duration = Duration::from_secs(20);
+/// Once more this long after a change: a Home Assistant that has just started (the power came
+/// back) has the other satellites a while after itself.
+const ROOMS_AGAIN: Duration = Duration::from_secs(60);
 /// Changes come in a row (an integration added: its device, its entities, its area): the rooms
 /// are asked this long after one.
 const ROOMS_SETTLE: Duration = Duration::from_secs(2);
@@ -1183,8 +1186,9 @@ pub enum Cmd {
     Sent { call: String, ok: bool },
     /// The other rooms with a voice satellite (the brain, now and then).
     Rooms(Vec<Peer>),
-    /// They may have changed, or someone is about to look at them: ask again.
-    AskRooms,
+    /// They may have changed (more changes may follow), or someone is looking at them (`now`):
+    /// ask again.
+    AskRooms { now: bool },
     /// The widget's buttons.
     Press(Press),
 }
@@ -1255,8 +1259,9 @@ pub trait Link: Send {
     fn signal(&self, req: Value);
     /// A recording; [`Cmd::Sent`] once it was played there.
     fn send(&self, req: Value, pcm: Vec<i16>);
-    /// The other rooms again, now: [`Cmd::Rooms`] when they are known.
-    fn ask_rooms(&self);
+    /// The other rooms again, `now` or once the changes are over: [`Cmd::Rooms`] when they are
+    /// known.
+    fn ask_rooms(&self, now: bool);
 }
 
 /// Through home-companion-brain's control socket.
@@ -1265,7 +1270,7 @@ pub struct BrainWay {
     /// The setup's state, where the satellite's entity is.
     setup: PathBuf,
     signals: std::sync::mpsc::Sender<Value>,
-    rooms: std::sync::mpsc::Sender<()>,
+    rooms: std::sync::mpsc::Sender<bool>,
     on: Arc<dyn Fn(Cmd) + Send + Sync>,
 }
 
@@ -1278,13 +1283,13 @@ impl BrainWay {
     ) -> BrainWay {
         let on: Arc<dyn Fn(Cmd) + Send + Sync> = Arc::new(on);
         let asks = on.clone();
-        let (ask_rooms, rooms_asked) = std::sync::mpsc::channel::<()>();
+        let (ask_rooms, rooms_asked) = std::sync::mpsc::channel::<bool>();
         let changed = ask_rooms.clone();
         crate::brain_link::subscribe_only(socket.clone(), &["intercom"], move |v| {
             if let Some((id, action, to)) = parse_ask(&v) {
                 asks(Cmd::Ask { id, action, to });
             } else if rooms_changed(&v) {
-                let _ = changed.send(());
+                let _ = changed.send(true);
             }
         });
         let (path, rooms) = (socket.clone(), on.clone());
@@ -1292,6 +1297,7 @@ impl BrainWay {
             .name("intercom-rooms".into())
             .spawn(move || {
                 let mut told = String::new();
+                let mut again = true;
                 loop {
                     let r = ask_brain(
                         &path,
@@ -1310,10 +1316,11 @@ impl BrainWay {
                     if why != told && !why.is_empty() {
                         log::info!(event = "intercom_rooms"; "intercom: the other rooms are not known: {why}");
                     }
-                    let wait = if why.is_empty() { ROOMS_EVERY } else { ROOMS_RETRY };
+                    let wait = rooms_wait(why.is_empty(), &mut again);
                     told = why;
-                    if !wait_to_ask(&rooms_asked, wait, ROOMS_SETTLE) {
-                        return;
+                    match wait_to_ask(&rooms_asked, wait, ROOMS_SETTLE) {
+                        Some(asked) => again |= asked,
+                        None => return,
                     }
                 }
             });
@@ -1353,8 +1360,8 @@ impl Link for BrainWay {
         let _ = self.signals.send(req);
     }
 
-    fn ask_rooms(&self) {
-        let _ = self.rooms.send(());
+    fn ask_rooms(&self, now: bool) {
+        let _ = self.rooms.send(now);
     }
 
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
@@ -1381,18 +1388,41 @@ impl Link for BrainWay {
     }
 }
 
-/// Until the rooms are to be asked again: `wait` from now, or `settle` after the first request
-/// (the ones that come meanwhile are the same one). False: nobody can ask any more.
-fn wait_to_ask(asked: &std::sync::mpsc::Receiver<()>, wait: Duration, settle: Duration) -> bool {
+/// How long until the rooms are asked by themselves; `again`: they changed, so once more soon
+/// after they are known.
+fn rooms_wait(known: bool, again: &mut bool) -> Duration {
+    if !known {
+        ROOMS_RETRY
+    } else if std::mem::take(again) {
+        ROOMS_AGAIN
+    } else {
+        ROOMS_EVERY
+    }
+}
+
+/// Until the rooms are to be asked again: `wait` from now (false), or at a request (true): at
+/// once for one that says now, else `settle` after the first (the ones that come meanwhile are
+/// the same one). None: nobody can ask any more.
+fn wait_to_ask(
+    asked: &std::sync::mpsc::Receiver<bool>,
+    wait: Duration,
+    settle: Duration,
+) -> Option<bool> {
     use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
     match asked.recv_timeout(wait) {
-        Ok(()) => {
-            std::thread::sleep(settle);
+        Ok(mut now) => {
+            let until = Instant::now() + settle;
+            while !now {
+                match asked.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(n) => now = n,
+                    Err(_) => break,
+                }
+            }
             while asked.try_recv().is_ok() {}
-            true
+            Some(true)
         }
-        Err(Timeout) => true,
-        Err(Disconnected) => false,
+        Err(Timeout) => Some(false),
+        Err(Disconnected) => None,
     }
 }
 
@@ -1823,20 +1853,37 @@ mod tests {
         let (long, short) = (Duration::from_secs(60), Duration::from_millis(20));
         let t = Instant::now();
         for _ in 0..3 {
-            tx.send(()).unwrap();
+            tx.send(false).unwrap();
         }
-        assert!(wait_to_ask(&rx, long, short));
+        assert_eq!(wait_to_ask(&rx, long, short), Some(true));
         assert!(
             t.elapsed() < Duration::from_secs(30),
             "at once, not in a minute"
         );
         assert!(rx.try_recv().is_err(), "the three are one");
-        assert!(
+        assert_eq!(
             wait_to_ask(&rx, short, short),
+            Some(false),
             "nobody asked: the time is over"
         );
+        // Someone looks at them: no wait for more changes, also while it waits for them.
+        tx.send(true).unwrap();
+        assert_eq!(wait_to_ask(&rx, long, long), Some(true));
+        tx.send(false).unwrap();
+        tx.send(true).unwrap();
+        assert_eq!(wait_to_ask(&rx, long, long), Some(true));
+        assert!(t.elapsed() < Duration::from_secs(30));
         drop(tx);
-        assert!(!wait_to_ask(&rx, long, short));
+        assert_eq!(wait_to_ask(&rx, long, short), None);
+    }
+
+    /// Home Assistant started again: it answers, but the other satellites come after it.
+    #[test]
+    fn after_a_change_the_rooms_are_asked_once_more_soon() {
+        let mut again = true;
+        assert_eq!(rooms_wait(false, &mut again), ROOMS_RETRY);
+        assert_eq!(rooms_wait(true, &mut again), ROOMS_AGAIN);
+        assert_eq!(rooms_wait(true, &mut again), ROOMS_EVERY);
     }
 
     #[test]

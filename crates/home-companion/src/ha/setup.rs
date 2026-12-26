@@ -718,6 +718,34 @@ fn satellite_device(api: &mut dyn Api, entry: &str) -> Option<(String, String)> 
         .map(|d| (s(d, "id").to_string(), s(d, "area_id").to_string()))
 }
 
+/// The satellite's entity by the name it has now: the user may rename it in Home Assistant (with
+/// its device), and the brain and the intercom know this device by it. Only the entity of the
+/// entry in the state; true: `st` changed.
+pub fn follow_satellite(api: &mut dyn Api, st: &mut State) -> Result<bool, String> {
+    if st.wyoming_entry.is_empty() || st.satellite.is_empty() {
+        return Ok(false);
+    }
+    let entry = st.wyoming_entry.clone();
+    let own = |e: &Value| {
+        s(e, "config_entry_id") == entry && s(e, "unique_id").ends_with("-assist_satellite")
+    };
+    // The whole registry may be megabytes: only when this one is not it any more.
+    let known = json!({"type": "config/entity_registry/get", "entity_id": st.satellite});
+    if api.ws(known).is_ok_and(|e| own(&e)) {
+        return Ok(false);
+    }
+    let all = entity_registry(api)?;
+    let Some(now) = all.iter().find(|e| own(e)).map(|e| s(e, "entity_id")) else {
+        return Ok(false);
+    };
+    if now.is_empty() || now == st.satellite {
+        return Ok(false);
+    }
+    log::info!(event = "ha_setup"; "the satellite was {}, now it is {now}", st.satellite);
+    st.satellite = now.to_string();
+    Ok(true)
+}
+
 /// The satellite's device into the room chosen on the screen, once (a later change made in Home
 /// Assistant stays). Nothing without a choice or a satellite.
 fn follow_room(api: &mut dyn Api, seen: &Seen, st: &mut State, body: &Body) {
@@ -2698,6 +2726,8 @@ pub enum SetupCmd {
     Unlink,
     /// The AI's precise use, when its integration counts it (ha/usage.rs); quiet, no "busy".
     Usage,
+    /// The body's own satellite may have another name ([`follow_satellite`]); quiet too.
+    Satellite,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2852,6 +2882,20 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             usage_run(&cfg, &st, &mut usage, &ev);
             continue;
         }
+        if cmd == SetupCmd::Satellite {
+            if st.configured && cfg.auth.is_linked() {
+                match connect(&cfg).and_then(|mut api| follow_satellite(&mut api, &mut st)) {
+                    Ok(true) => {
+                        if let Err(e) = st.save(&cfg.state_file) {
+                            log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => log::info!(event = "ha_setup"; "the satellite's name: {e}"),
+                }
+            }
+            continue;
+        }
         if ev.send(SetupEvent::Busy(true)).is_err() {
             return;
         }
@@ -2943,7 +2987,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                     }
                 }
                 // Answered above, without "busy".
-                SetupCmd::Usage => {}
+                SetupCmd::Usage | SetupCmd::Satellite => {}
                 SetupCmd::Unlink => {
                     let errors = unlink(&mut api, &st, &body.name);
                     if errors.is_empty() {
@@ -3121,6 +3165,8 @@ mod tests {
         /// States deleted (`DELETE /api/states/…`).
         deleted_states: Vec<String>,
         writes: u32,
+        /// How often the whole entity registry was read.
+        lists: u32,
         /// The name of the body whose entries are being made (None: "Alfred").
         title: Option<&'static str>,
         areas: Vec<Value>,
@@ -3544,7 +3590,16 @@ mod tests {
                     self.refresh_options();
                     json!(null)
                 }
-                "config/entity_registry/list" => Value::Array(self.registry.clone()),
+                "config/entity_registry/list" => {
+                    self.lists += 1;
+                    Value::Array(self.registry.clone())
+                }
+                "config/entity_registry/get" => self
+                    .registry
+                    .iter()
+                    .find(|e| e["entity_id"] == msg["entity_id"])
+                    .cloned()
+                    .ok_or("Entity not found")?,
                 "config/area_registry/list" => Value::Array(self.areas.clone()),
                 "config/device_registry/list" => Value::Array(
                     self.of_domain("wyoming")
@@ -4633,6 +4688,44 @@ mod tests {
         let p = ha.pipelines.iter().find(|p| p["name"] == "Alfred").unwrap();
         assert_eq!(p["conversation_engine"], "conversation.alfred");
         assert!(!attention(&rows));
+    }
+
+    /// The satellite renamed in Home Assistant: the state has its new name, and only its own.
+    #[test]
+    fn the_satellites_new_name_is_followed() {
+        let mut ha = FakeHa::new();
+        let file = tmp("satellite-renamed");
+        let mut st = State::default();
+        assert_eq!(follow_satellite(&mut ha, &mut st), Ok(false), "not set up");
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        let lists = ha.lists;
+        assert_eq!(follow_satellite(&mut ha, &mut st), Ok(false));
+        assert_eq!(ha.lists, lists, "the same: the registry is not read");
+
+        // Renamed, and another device takes the name it had.
+        let rename = |ha: &mut FakeHa, to: &str| {
+            for e in ha.registry.iter_mut().chain(ha.states.iter_mut()) {
+                if e["entity_id"] == "assist_satellite.alfred" {
+                    e["entity_id"] = json!(to);
+                }
+            }
+        };
+        rename(&mut ha, "assist_satellite.study");
+        ha.add_entity(
+            "OTHER",
+            None,
+            "assist_satellite.alfred",
+            "OTHER-assist_satellite",
+            json!({}),
+        );
+        assert_eq!(follow_satellite(&mut ha, &mut st), Ok(true));
+        assert_eq!(st.satellite, "assist_satellite.study");
+        assert_eq!(follow_satellite(&mut ha, &mut st), Ok(false));
+
+        // Its entry removed: another device's is never taken for it.
+        ha.registry.retain(|e| e["config_entry_id"] == "OTHER");
+        assert_eq!(follow_satellite(&mut ha, &mut st), Ok(false));
+        assert_eq!(st.satellite, "assist_satellite.study");
     }
 
     #[test]
