@@ -668,6 +668,14 @@ run systemctl enable --now home-companion-panel.socket
 # a panel already running (an upgrade) takes the new binary and unit at its next start
 run systemctl try-restart home-companion-panel.service
 if [ -n "$DRY" ] || systemctl -q is-active home-companion.service; then
+    # Installing for the updater (Settings -> Updates): the screen counts the seconds down before the
+    # restart, which would look like a crash (crates/home-companion/src/update.rs, restart_in).
+    UPDATE_STATUS=/var/lib/home-companion/update/status
+    if [ -z "$DRY" ] && grep -qx 'phase=installing' "$UPDATE_STATUS" 2>/dev/null; then
+        sed -e 's/^left=.*/left=5/' -e "s/^at=.*/at=$(date +%s)/" "$UPDATE_STATUS" >"$UPDATE_STATUS.tmp" &&
+            chown home-companion:home-companion "$UPDATE_STATUS.tmp" &&
+            mv -f "$UPDATE_STATUS.tmp" "$UPDATE_STATUS" && sleep 5
+    fi
     say "restarting the services"
     # home-companion-web is PartOf home-companion: it restarts with it
     run systemctl restart home-companion.service home-companion-brain.service

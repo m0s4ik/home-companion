@@ -67,6 +67,8 @@ cat >"$T/bin/systemctl" <<SHIM
 #!/bin/sh
 echo "systemctl \$*" >>"$LOG"
 case "\$*" in
+"restart home-companion.service home-companion-brain.service")
+    cp /var/lib/home-companion/update/status "$T/status-at-restart" 2>/dev/null || : ;;
 *is-active*) [ -e "$T/active" ] ;;
 *NRestarts*) # one more at every question while the body does not stay up
     [ ! -e "$T/restarting" ] || echo x >>"$T/restarting"
@@ -338,6 +340,8 @@ CASE="Echo Show 5, update from the screen"
 echo "version=0.0.1" >"$OPT/VERSION"
 passes update
 is "done" phase "done"
+is "the screen told of the restart before it" grep -qx "left=5" "$T/status-at-restart"
+is "while installing" grep -qx "phase=installing" "$T/status-at-restart"
 is "the new version" grep -qx "version=$VERSION" "$OPT/VERSION"
 is "the configuration kept" cmp "$TOML" "$T/toml"
 CASE="Echo Show 5, an update that fails"
