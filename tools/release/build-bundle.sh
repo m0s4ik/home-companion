@@ -86,6 +86,8 @@ check_needed() {
 BASE_LIBS="libasound.so.2 libstdc++.so.6 libgcc_s.so.1 libm.so.6 libc.so.6 ld-linux-aarch64.so.1"
 check_needed "$STAGE/opt/home-companion-software" "$BASE_LIBS"
 check_needed "$STAGE/opt/home-companion" "$BASE_LIBS libgbm.so.1"
+# and the ThinkSmart View's really draws with the GPU: without it, it would fall back to software and only log it
+echo "$needed" | grep -qxF libgbm.so.1 || { echo "opt/home-companion does not ask for libgbm.so.1: built without the GPU" >&2; exit 1; }
 
 echo "== web helper"
 if [ -n "${WEB_HELPER:-}" ]; then
