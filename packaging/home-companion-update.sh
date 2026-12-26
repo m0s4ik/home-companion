@@ -116,6 +116,7 @@ awk -v h="$SHA" -v n="$NAME.tar.gz" 'tolower($1) == h && ($2 == n || $2 == "*" n
     "$WORK/SHA256SUMS" ||
     fail "$NAME.tar.gz is not in SHA256SUMS with the confirmed SHA-256"
 tar -C "$WORK" -xzf "$WORK/$NAME.tar.gz" || fail "the bundle does not unpack"
+rm -f "$WORK/$NAME.tar.gz" # some 130 MB, wanted for the packages on the Echo Show 5
 [ -x "$WORK/$NAME/install.sh" ] || fail "no install.sh in the bundle"
 
 # ---------------------------------------------------------------- keep what runs now
