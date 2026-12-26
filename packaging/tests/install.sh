@@ -514,6 +514,24 @@ passes "$I" --yes --no-reflexes
 says "dpkg was interrupted"
 airplay_is "on" "1 true "
 is "its packages" test -e /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstlibav.so
+CASE="Echo Show 5, by hand after an update cut short"
+stale() { printf 'phase=installing\nstep=installing\nversion=9.9.9\nmessage=\nbytes=0\ntotal=0\nleft=0\nat=%s\n' "$1" >/var/lib/home-companion/update/status; }
+rm -f "$T/status-at-restart"
+stale "$(($(date +%s) - 60))"
+passes "$I" --yes --no-reflexes
+isnt "no restart of another version told" test -e "$T/status-at-restart"
+isnt "the screen does not wait for that update any more" test -e /var/lib/home-companion/update/status
+mkdir -p /var/tmp/home-companion-update
+cp -R "$B" /var/tmp/home-companion-update/
+stale 1000000000
+passes "/var/tmp/home-companion-update/$NAME/install.sh" --yes --no-reflexes
+isnt "nor from the bundle it left" test -e "$T/status-at-restart"
+isnt "(there)" test -e /var/lib/home-companion/update/status
+stale 1000000000
+sed -i 's/^phase=.*/phase=done/' /var/lib/home-companion/update/status
+passes "$I" --yes --no-reflexes
+is "how the last one went stays" phase "done"
+rm -rf /var/tmp/home-companion-update
 cp "$T/toml" "$TOML"
 CASE="Echo Show 5, an update that does not stay up on a full disk"
 echo "version=0.0.1" >"$OPT/VERSION"

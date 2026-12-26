@@ -853,6 +853,20 @@ for b in home-companion home-companion-brain home-companion-reflex home-companio
 done
 
 # ---------------------------------------------------------------- start
+# Run by the updater, which wrote so less than its service's 30 minutes ago; or by hand, maybe from a bundle it left
+BY_UPDATER=
+if [ -z "$DRY" ] && [ -f "$UPDATE_STATUS" ]; then
+    case "$HERE" in "$UPDATE_WORK"/*)
+        at=$(sed -n 's/^at=\([0-9]\{1,\}\)$/\1/p' "$UPDATE_STATUS")
+        if grep -qx 'phase=installing' "$UPDATE_STATUS" && [ $(($(date +%s) - ${at:-0})) -lt 1800 ]; then
+            BY_UPDATER=1
+        fi ;;
+    esac
+    # An update that was cut short, and that this installation puts right: the screen must not wait for its end
+    if [ -z "$BY_UPDATER" ] && ! grep -qxE 'phase=(done|failed|rolled-back)' "$UPDATE_STATUS"; then
+        rm -f "$UPDATE_STATUS"
+    fi
+fi
 UNITS_ON="home-companion.service home-companion-brain.service"
 [ "$WEB_AVAILABLE" = yes ] && UNITS_ON="$UNITS_ON home-companion-web.service"
 # shellcheck disable=SC2086
@@ -868,7 +882,7 @@ run systemctl try-restart home-companion-panel.service
 if [ -n "$DRY" ] || systemctl -q is-active home-companion.service; then
     # Installing for the updater (Settings -> Updates): the screen counts the seconds down before the
     # restart, which would look like a crash (crates/home-companion/src/update.rs, restart_in).
-    if [ -z "$DRY" ] && grep -qx 'phase=installing' "$UPDATE_STATUS" 2>/dev/null; then
+    if [ -n "$BY_UPDATER" ]; then
         sed -e 's/^left=.*/left=5/' -e "s/^at=.*/at=$(date +%s)/" "$UPDATE_STATUS" >"$UPDATE_STATUS.tmp" &&
             chown home-companion:home-companion "$UPDATE_STATUS.tmp" &&
             mv -f "$UPDATE_STATUS.tmp" "$UPDATE_STATUS" && sleep 5
