@@ -1,11 +1,35 @@
 # Installing home-companion on the device
 
-For the ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3 or
-later: Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace), ALSA, avahi and a firewall
-that includes `/etc/nftables.d/*.nft`. Optional layers of the image: `WEB=1` (WPE WebKit 2.54, for "Casa", Home
-Assistant's view) and `AIRPLAY=1` (the GStreamer runtime UxPlay needs). The device must already be on the network:
-Wi-Fi is set when the image is built (`WIFI_SSID`/`WIFI_PSK` in its config.env); to change it later, on the device,
-`nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
+One bundle and one `install.sh` for two devices, told apart by `VARIANT_ID` in `/etc/os-release`:
+
+| | ThinkSmart View | Echo Show 5, 1st generation |
+|---|---|---|
+| System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3 or later: Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
+| `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5` |
+| The body installed | `opt/home-companion` (`fbdev,gpu`) | `opt/home-companion-software` (`fbdev`: the other asks for `libgbm.so.1`, and does not start without it) |
+| Home Assistant's view, AirPlay | with the image's `WEB=1` (WPE WebKit 2.54) and `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | no |
+| A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
+| `home-companion.service` | as it is | with [echo-show-5.service.conf](echo-show-5.service.conf) as `home-companion.service.d/echoshow.conf`: nothing of the ThinkSmart View's hardware; no permission to suspend, so Settings has no Suspend |
+| Backlight | our udev rule | the system's own rule |
+| Mute button | a switch the body reads | `MUTE_BUTTON=program` in `/etc/default/echoshow-audio` (`power` again with `--uninstall`) |
+
+Any other `VARIANT_ID` stops the installer before it changes anything. Both systems have ALSA, avahi and a firewall
+that includes `/etc/nftables.d/*.nft`. The device must already be on the network; to change the Wi-Fi later, on the
+device, `nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
+
+## In one command
+
+On the device, as root or as a user of `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh -s -- --release <tag> --language it
+```
+
+[get.sh](get.sh) downloads the latest release's bundle (or `--release`'s, release candidates too), checks it against
+the release's `SHA256SUMS` and runs its `install.sh --yes` with the other options. Releases before 0.6.0 do not know the
+Echo Show 5: their installer stops there. Until a release is out of its branch, take `get.sh` from that branch
+(`.../home-companion/<branch>/packaging/get.sh`).
 
 ## The release bundle
 
@@ -13,12 +37,14 @@ Wi-Fi is set when the image is built (`WIFI_SSID`/`WIFI_PSK` in its config.env);
 WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.1.0     # -> out/release/home-companion-0.1.0-arm64.tar.gz
 ```
 
-[tools/release/build-bundle.sh](../tools/release/build-bundle.sh) cross-builds and strips `home-companion` (`fbdev,gpu`),
+[tools/release/build-bundle.sh](../tools/release/build-bundle.sh) cross-builds and strips `home-companion` twice (`fbdev,gpu`, and `fbdev` alone as `home-companion-software`),
 `home-companion-brain`, `home-companion-panel` and `home-companion-reflex` (with libvosk 0.3.45 from `crates/spike-native/tools/fetch-vosk.sh`),
 builds UxPlay with `tools/airplay/build-uxplay.sh` (or takes `UXPLAY=<file>`), and puts them with the character, the
 locales, this directory's units, firewall and udev files, the configuration templates, `install.sh`,
 `tools/slim-vosk-model.py`, [INSTALL.md](INSTALL.md), the licences and `THIRD-PARTY.md` (every Rust crate inside with its
-licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, then refuses to finish if a
+licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
+`SHA256SUMS` beside the bundle (publish both), stops when the version is not the one of
+`crates/home-companion/Cargo.toml` or a body asks for a library it should not, and refuses to finish if a
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
 which the amd64 cross setup does not have: it is built where that exists (`make -C web/home-companion-web` on an arm64
 Debian 13 with the WPE backport) and passed as `WEB_HELPER`; the script builds it itself when the arm64 pkg-config file
@@ -49,12 +75,13 @@ On the device, as root, from the unpacked bundle ([INSTALL.md](INSTALL.md) is th
 
 What it does, in order (a step already done is skipped, so the same run is the upgrade):
 
-1. Checks the system: arm64, Debian 13, systemd, `mesa-freedreno` installed and `libgbm.so.1`; looks for WPE and the
-   AirPlay runtime.
+1. Checks the system: arm64, Debian 13, systemd, which device it is; on the ThinkSmart View `mesa-freedreno` installed
+   and `libgbm.so.1`, and looks for WPE and the AirPlay runtime.
 2. Debian packages: `libasound2t64 libdrm2 libstdc++6 libgcc-s1 libatomic1 python3 curl ca-certificates nftables
-   avahi-daemon avahi-utils`, plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
+   avahi-daemon avahi-utils iw` (`libdrm2` on the ThinkSmart View only), plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
    (`apt-get -s`): if apt would remove anything (`Remv`, e.g. `mesa-freedreno` for Debian's Mesa) it stops, else
-   `apt-get install --no-install-recommends`.
+   `apt-get install --no-install-recommends`. On the Echo Show 5 it then checks the programs' libraries, and stops with
+   nothing replaced if one is missing.
 3. Users and groups, system users without a login: `home-companion` (also in `home-companion-brain` and
    `home-companion-web`, to reach their sockets), `home-companion-brain`, `home-companion-web`. The device groups
    (`audio video input tty`, `render`) come from the units' `SupplementaryGroups`.
@@ -77,13 +104,17 @@ What it does, in order (a step already done is skipped, so the same run is the u
 
 `--uninstall` stops, disables and removes the units, the udev rule, the firewall file and `/opt/home-companion`
 (the downloaded models too); `/etc/home-companion`, the state and the users stay unless `--purge`. The Debian
-packages it installed stay.
+packages it installed stay. On the Echo Show 5
+the drop-in goes too, and the mute button is the system's again.
+
+[tests/install.sh](tests/install.sh) tries all this for both devices in a throwaway Debian 13 arm64 container (the CI
+runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/install.sh`.
 
 ## Reference: what goes where
 
 | Path | What |
 |---|---|
-| `/opt/home-companion/home-companion` | the body (`cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu`) |
+| `/opt/home-companion/home-companion` | the body (`cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu`; on the Echo Show 5 `--features fbdev`) |
 | `/opt/home-companion/characters/`, `/opt/home-companion/locales/` | the character (with its wake and stop word models) and the on-screen text |
 | `/opt/home-companion/VERSION` | the installed bundle's version and commit |
 | `/etc/home-companion/home-companion.toml` | configuration (`home-companion --print-config` shows every key with its value) |
@@ -108,6 +139,7 @@ Settings → Suspend puts the whole device to sleep (s2idle; Vol+ or Vol− wake
 `mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending
 or an alarm is on, so the RTC wakes the device 10 s before the first of them rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
 the governors) gives group `home-companion` write access to both files at every start (sysfs modes do not survive a reboot).
+Where the body cannot open `/sys/power/state` for writing, Settings has no Suspend.
 `Environment=HOME_COMPANION_SUSPEND_DRY_RUN=1` (e.g. in a drop-in) checks both files and logs what would be written instead.
 
 Screen behaviour (`[screen]` in the configuration, defaults shown by `home-companion --print-config`): the home screen is dim

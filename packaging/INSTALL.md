@@ -3,12 +3,24 @@
 
 # Installing home-companion
 
-For a Lenovo ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian)
-v0.3-rc3 or later (Debian 13 arm64 with its `mesa-freedreno`). Build the system image with `WEB=1` for Home
-Assistant's view on the screen and `AIRPLAY=1` for the AirPlay receiver; both are optional and found by the
-installer. The device must already be on the network: Wi-Fi is set when the image is built (`WIFI_SSID`,
-`WIFI_PSK` in its config.env). To change it later, on the device:
+For one of two devices, which the installer tells apart by itself; it stops on any other:
+
+- a Lenovo ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3
+  or later (Debian 13 arm64 with its `mesa-freedreno`). Build the system image with `WEB=1` for Home Assistant's view
+  on the screen and `AIRPLAY=1` for the AirPlay receiver; both are optional and found by the installer;
+- an Amazon Echo Show 5, 1st generation, running [echo-show-debian](https://github.com/m0s4ik/echo-show-debian). No
+  AirPlay and no Home Assistant view there.
+
+The device must already be on the network. To change the Wi-Fi later, on the device:
 `nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
+
+In one command, on the device (it downloads the latest release, checks it and runs its `install.sh --yes`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
+```
+
+Or with this bundle, from a computer:
 
 ```sh
 scp home-companion-<version>-arm64.tar.gz root@<device>:/tmp/
@@ -18,7 +30,8 @@ cd /tmp && tar xzf home-companion-<version>-arm64.tar.gz && cd home-companion-<v
 ```
 
 It asks nothing (only, on a re-install, whether to keep the configuration: Enter keeps it). It installs the
-Debian packages it needs (never removing any: if apt wanted to replace `mesa-freedreno` it stops), downloads the
+Debian packages it needs (never removing any: if apt wanted to replace the ThinkSmart View's `mesa-freedreno` it
+stops), downloads the
 speech models of the reflexes for every language (~50-60 MB each), installs everything under `/opt/home-companion`,
 writes `/etc/home-companion/home-companion.toml` and `brain.toml`, and starts the services. AirPlay and Home
 Assistant's view are switched on when the system has what they need. The language and Home Assistant's address are

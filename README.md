@@ -69,13 +69,12 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 | Device | State | System under it |
 |---|---|---|
 | **Lenovo ThinkSmart View** (CD-18781Y), 2 GB, 8" 1280 x 800 | **Supported** | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) |
-| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview** | A Debian 13 of its own, coming in its own repository |
+| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview** | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian) |
 
 **About the Echo Show 5.** home-companion runs on a real one, on its own Debian 13: the voice, the screen, the touch and
-the buttons work. The camera, Bluetooth, AirPlay, the Home Assistant view and the light sensor do not. The system gets a
-repository of its own, with the installation in it: **the instructions below are for the ThinkSmart View only**, and
-its installer does not work on an Echo Show. It replaces Amazon's software and needs a bootloader unlocked by the owner
-first, which erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
+the buttons work. The camera, Bluetooth, AirPlay, the Home Assistant view, the light sensor and the suspend do not. Its
+Debian, [echo-show-debian](https://github.com/m0s4ik/echo-show-debian), needs a bootloader unlocked by the owner first,
+which erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
 
 ## From your automations
 
@@ -108,9 +107,10 @@ intents" off. Only the answer to a follow-up question goes straight to the agent
 
 ## Install
 
-For the Lenovo ThinkSmart View. The Echo Show 5 is installed from its own system's repository: [supported devices](#supported-devices).
+Two steps: the device's Debian, a different one for each device, then home-companion, the same command on both. On a
+ThinkSmart View one command from a computer does the two together.
 
-### In one command, from a computer
+### ThinkSmart View: everything in one command, from a computer
 
 On Linux or macOS, with a **Lenovo ThinkSmart View** (CD-18781Y), its power supply, a USB-A to USB-C cable, about
 12 GB of free disk and Python 3.9 or newer:
@@ -132,21 +132,31 @@ The device then restarts and shows a QR code and a six-digit code: scan the firs
 page that opens, give it the Wi-Fi and a login, and it downloads and installs home-companion by itself. Then follow
 the screen: language → Home Assistant (found on the network) → QR code.
 
-### By hand, on a device that already runs Debian
+### On a device that already runs its Debian: one command
 
-You need a **Lenovo ThinkSmart View with [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian)
-v0.5** (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), `AIRPLAY=1` (AirPlay) and `CAMERA=1` (the camera) if you want them. The
-Wi-Fi and your ssh key are set in the system image, or from a phone at the first boot (v0.6). Then, on the device:
+You need one of the two, on the network:
+
+- a **Lenovo ThinkSmart View with [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.5**
+  (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), `AIRPLAY=1` (AirPlay) and `CAMERA=1` (the
+  camera) if you want them;
+- an **Amazon Echo Show 5, 1st generation, with [echo-show-debian](https://github.com/m0s4ik/echo-show-debian)**.
+
+Their Wi-Fi and login are set from a phone at the first boot (on the ThinkSmart View from v0.6; before, in the system
+image). Then, on the device, over ssh:
 
 ```sh
-curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.6.0/home-companion-0.6.0-arm64.tar.gz
-tar xzf home-companion-0.6.0-arm64.tar.gz
-cd home-companion-0.6.0-arm64 && ./install.sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
 ```
 
-The installer asks nothing: it checks the system (it never lets apt replace the image's Mesa), installs the
-programs and the services, downloads the speech models of every language and starts. Then follow the screen, as above.
-Options (`--language`, `--ha-url`, `--no-airplay`, `--uninstall`, `--dry-run`…) and the manual steps are in
+It downloads the latest release, checks it against its `SHA256SUMS` and runs its installer, which finds out which of
+the two devices it is on and stops on any other. Nothing is asked (but your password, for `sudo`, if you are not
+root): it installs the programs and the services, downloads the speech models of every language and starts; on the
+ThinkSmart View it never lets apt replace the image's Mesa. Then follow the screen, as above. The same command again
+upgrades, and keeps the configuration.
+
+Options go after `| sh -s --`: `--release <tag>` for another release than the latest (a release candidate, which may
+need the script of its own branch in place of `main`), and the installer's (`--language`, `--ha-url`, `--no-airplay`,
+`--dry-run`…). They, how to do it without this command and how to remove it are in
 [packaging/README.md](packaging/README.md).
 
 ### Updating, and the Wi-Fi
@@ -155,8 +165,7 @@ Options (`--language`, `--ha-url`, `--no-airplay`, `--uninstall`, `--dry-run`…
 device restarts by itself, its settings stay; if the new version does not start, the one before comes back). It
 looks once a day at the releases of `[update] repo` in `/etc/home-companion/home-companion.toml`, this repository by
 default: point it at your fork to get your own builds. Release candidates are offered too with **Release candidates too** on the same page. The
-repository is read from that root-owned file only, never from the screen. By hand it is the same three lines with
-the new version.
+repository is read from that root-owned file only, never from the screen. Or run the command above again.
 
 To change the Wi-Fi later: `nmcli device wifi connect "<ssid>" password "<password>"` on the device.
 

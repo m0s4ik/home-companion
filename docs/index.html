@@ -328,7 +328,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
           <a class="btn" href="https://github.com/m0s4ik/home-companion">Read the source</a>
         </div>
-        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and a preview on the Echo Show 5. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>.</p>
+        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and a preview on the Echo Show 5. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
       </div>
       <figure>
         <img src="images/device-home.png" width="943" height="525" alt="A ThinkSmart View on a desk showing Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather, a laundry reminder, an egg timer, AirPlay music, and the HA, Talk and More buttons">
@@ -511,7 +511,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="head">
       <div>
         <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
-        <p>One command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 12&nbsp;GB of free disk and Python 3.9 or newer.</p>
+        <p>With a ThinkSmart View, one command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 12&nbsp;GB of free disk and Python 3.9 or newer.</p>
       </div>
     </div>
     <ol class="steps">
@@ -524,13 +524,11 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
       <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh <span class="keep">| sh -s --</span> <span class="keep">--app home-companion</span></pre>
     </div>
     <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. The program that talks to the display, <a href="https://github.com/bkerler/edl">edl</a>, is installed if you agree; that takes git, and Homebrew on macOS. To look before you install, add <code>--dry-run</code> (nothing is written to the display) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
-    <h3 class="by-hand">Already on Debian? By hand</h3>
-    <p class="after">On a display that already runs thinksmart-view-debian, three lines. The installer asks nothing: it checks the system, installs the programs and the speech models, and starts.</p>
+    <h3 class="by-hand">Already on Debian, or an Echo Show 5? One line</h3>
+    <p class="after">On a ThinkSmart View that already runs thinksmart-view-debian, or an Echo Show 5 (1st generation) with <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>, the same line. It downloads the latest release, checks it, sees which of the two it is on, installs the programs and the speech models, and starts. An Echo Show 5 has to be unlocked by its owner first, which erases it and can leave it unusable if it goes wrong.</p>
     <div class="cmd">
-      <div class="cmd-bar"><span>On the device, over ssh · v0.6.0</span><button class="copy-btn" type="button">Copy</button></div>
-      <pre>curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.6.0/home-companion-0.6.0-arm64.tar.gz
-tar xzf home-companion-0.6.0-arm64.tar.gz
-cd home-companion-0.6.0-arm64 &amp;&amp; ./install.sh</pre>
+      <div class="cmd-bar"><span>On the device, over ssh</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh <span class="keep">| sh</span></pre>
     </div>
     <p class="after">Later versions install from the screen: Settings → Info says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
   </section>
