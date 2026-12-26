@@ -176,7 +176,7 @@ its ring and the gold fill) and No stays a target that wins.
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
   **Radio** (`Kind::Radio`, `ui/radio_view.rs`; always in the turn when on: with no favourite and nothing on it
-  invites, the radio's tile, "Choose a station" and "From here or from the browser" in `text-3`, a chevron, full
+  invites, the radio's tile, "Choose a station" and "Tap here" in `text-3`, a chevron, full
   or on one line, and a tap opens the Stations page, back to the home): the
   turn **holds on it while it plays or connects** (`Band::pin`; a swipe still turns away, and after the minute's
   hold it comes back), and what plays is drawn as it changes (the one page that is not a photograph). Its controls
@@ -207,8 +207,8 @@ its ring and the gold fill) and No stays a target that wins.
   everyone"; a tap elsewhere on it opens the Intercom page. On the full size, which has it all, a tap elsewhere does
   nothing. A drag across, also from a key, turns the page.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
-  with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
-  browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
+  with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · in Settings > Access
+  from the browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
   chevron left of it) opens the Stations page; back goes to More. The
   default order (`Kind::ALL`) goes by how little a page needs to have something to say: Coming up, Weather, Radio,
   Sounds, Intercom, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
@@ -429,9 +429,11 @@ browser panel. Named "Board" ("Plancia" in Italian).
   Wi-Fi and the time (28 Tnum, `text-2`) right-aligned at x 1255. A grid of **6 x 4 cells of 195 x 157 px, 12
   apart, at x 25, y 96** (1230 x 664, to y 760); the pages' dots at y 776 (6 px, 16 apart). Up to six pages of 24
   tiles; a page without tiles is not shown; pages laid out for the earlier 4 x 4 grid stay as they are. With nothing
-  on the board yet: three rows of dashed places with a plus (`#24262d`, the plus `#33353d`) and, in the fourth,
-  "Add tiles from the browser: Settings > Access from the browser." in `text-3`, on one line (keep it short in every
-  language).
+  on the board yet: one row of dashed places with a plus (`#24262d`, the plus `#33353d`); under
+  it (26 in `text-2`, 980 wide) what the board is, why it is put together from a phone or a computer, and the steps:
+  turn on Access from the browser, scan the code or type the address, "Board" → "Page" on the page. With the access on
+  already the steps start from its address. The gold button opens Access from the browser (the QR code stays there: it
+  lets a device in, and the board can be seen from the remote screen).
 - **A conversation over it** ("Okay Alfred" with the board open): the face gets a 3 px ring in the state's colour
   (`state-color`), and the words come in the bar of Home Assistant's view (§8), here at x 96, y 8 beside the face
   and over the page's name, without a face of its own. An answer too long for the bar (over 70 characters,

@@ -249,7 +249,7 @@ pub fn tile_line(on: usize, status: Option<&Status>, t: &dyn Fn(&str) -> String)
 }
 
 /// The Widgets page's line under Radio: "Jazz 24 and 5 more", or the widget's invitation
-/// ("Choose a station · From here or from the browser").
+/// ("Choose a station · Tap here").
 pub fn favourites_hint(favourites: &[Station], t: &dyn Fn(&str) -> String) -> String {
     match favourites {
         [] => format!(
@@ -662,7 +662,7 @@ mod tests {
             "radio_tile_failed" => "Radio not reachable",
             "radio_and_more" => "{name} and {n} more",
             "widget_radio_invite" => "Choose a station",
-            "widget_radio_invite_text" => "From here or from the browser",
+            "widget_radio_invite_text" => "Tap here",
             "radio_favourites" => "Favourites",
             "radio_your_country" => "Your country",
             "radio_popular" => "Popular",
@@ -803,10 +803,7 @@ mod tests {
         let favs: Vec<Station> = (0..6).map(|i| st(&format!("S{i}"), &[], "", 0)).collect();
         assert_eq!(favourites_hint(&favs, &t), "S0 and 5 more");
         assert_eq!(favourites_hint(&favs[..1], &t), "S0");
-        assert_eq!(
-            favourites_hint(&[], &t),
-            "Choose a station · From here or from the browser"
-        );
+        assert_eq!(favourites_hint(&[], &t), "Choose a station · Tap here");
     }
 
     #[test]

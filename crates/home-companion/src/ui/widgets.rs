@@ -1927,7 +1927,7 @@ mod tests {
             away: "away",
             radio: "Radio",
             radio_invite: "Choose a station",
-            radio_invite_text: "From here or from the browser",
+            radio_invite_text: "Tap here",
             decimal: '.',
             group: ',',
         }
@@ -2840,7 +2840,7 @@ mod tests {
         assert_eq!(invite.title, "Radio");
         assert_eq!(invite.rows.len(), 1);
         assert_eq!(invite.rows[0].text, "Choose a station");
-        assert_eq!(invite.rows[0].right, "From here or from the browser");
+        assert_eq!(invite.rows[0].right, "Tap here");
         assert_eq!(invite.rows[0].note, RADIO_INVITE);
         assert!(invite.rows[0].key.is_empty());
         assert!(invites(invite));

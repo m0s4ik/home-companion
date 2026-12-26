@@ -7929,9 +7929,8 @@ impl<S: Screen> Ui<S> {
         let kind = page.kind;
         let count = match kind {
             WidgetKind::Quotes | WidgetKind::Cities | WidgetKind::Sensors => {
-                Some(self.widget_chosen(page))
+                self.widget_chosen(page)
             }
-            WidgetKind::Check | WidgetKind::Playing | WidgetKind::Home | WidgetKind::Custom => None,
             WidgetKind::Notes => return l.text("widgets_hint_notes").to_string(),
             WidgetKind::Radio => {
                 return super::radio_view::favourites_hint(&self.radio.borrow().favourites, &|k| {
@@ -7940,15 +7939,13 @@ impl<S: Screen> Ui<S> {
             }
             _ => return String::new(),
         };
-        let browser = l.text("widgets_hint_browser");
-        match count {
-            Some(n) if n > 0 => format!(
-                "{} · {browser}",
-                l.text(&format!("widgets_hint_{}", kind.key()))
-                    .replace("{n}", &n.to_string())
-            ),
-            _ => browser.to_string(),
-        }
+        // Where they are chosen, how many or none yet.
+        format!(
+            "{} · {}",
+            l.text(&format!("widgets_hint_{}", kind.key()))
+                .replace("{n}", &count.to_string()),
+            l.text("widgets_hint_browser")
+        )
     }
 
     /// How many items of a page are chosen from the browser (markets, cities, sensors).
@@ -12383,10 +12380,7 @@ mod tests {
             .map(|i| slint::Model::row_data(&pages, i).unwrap())
             .find(|p| p.key == "radio")
             .unwrap();
-        assert_eq!(
-            radio.hint,
-            "Choose a station · From here or from the browser"
-        );
+        assert_eq!(radio.hint, "Choose a station · Tap here");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -13215,7 +13209,7 @@ mod tests {
         assert_eq!(key(10), "quotes");
         assert_eq!(
             w.get_widget_pages().row_data(10).unwrap().hint,
-            "Chosen from the browser"
+            "0 chosen · in Settings > Access from the browser"
         );
         // The first switch: Next off, a card again.
         tap(1172.0, 258.0);

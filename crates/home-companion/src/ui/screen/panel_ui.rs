@@ -283,6 +283,23 @@ impl<S: Screen> Ui<S> {
         a
     }
 
+    /// The panel's page on the home network; "" with the access off, or without a network.
+    pub(super) fn panel_url(&self) -> String {
+        let (on, port) = {
+            let p = self.panel.borrow();
+            (p.on, p.cfg.port)
+        };
+        let host = if on {
+            self.panel_address()
+        } else {
+            String::new()
+        };
+        if host.is_empty() {
+            return host;
+        }
+        format!("http://{host}:{port}/")
+    }
+
     /// Settings → Access from the browser and the Settings row, as they are.
     pub(super) fn refresh_panel(&self) {
         let l = self.locale.borrow();
@@ -298,11 +315,7 @@ impl<S: Screen> Ui<S> {
         } else {
             String::new()
         };
-        let address = if host.is_empty() {
-            String::new()
-        } else {
-            format!("http://{host}:{port}/")
-        };
+        let address = self.panel_url();
         let (devices, ticket) = if self.opts.demo.is_some() {
             (
                 self.panel.borrow().demo.clone(),

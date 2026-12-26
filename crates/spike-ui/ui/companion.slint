@@ -269,6 +269,7 @@ export struct Words {
     widgets_every: string,
     widgets_by_hand: string,
     widgets_hint: string,
+    board_empty_open: string,
     radio: string,
     radio_favourites: string,
     radio_all_stations: string,
@@ -6538,8 +6539,8 @@ export component CompanionWindow inherits Window {
                 tiles: root.board-tiles;
                 columns: 6;
                 cell-width: root.board-cell;
-                // Nothing on it yet: three rows of places, the fourth says where tiles come from.
-                rows: root.board-empty ? 3 : 4;
+                // Nothing on it yet: one row of places, under it what goes there and how.
+                rows: root.board-empty ? 1 : 4;
                 empty-cells: root.board-empty;
                 tapped(id) => {
                     root.board-tapped("page", id);
@@ -6554,17 +6555,31 @@ export component CompanionWindow inherits Window {
                     root.board-drop(dx);
                 }
             }
-            if root.board-empty && root.board-hint != "": Text {
-                x: 25px;
-                y: 3 * (157px + 12px);
-                width: root.width - 50px;
-                height: 157px;
-                text: root.board-hint;
-                font-size: 24px;
-                color: Theme.text-3;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
+            // What the board is, why it is put together elsewhere, and how to: then straight there.
+            if root.board-empty && root.board-hint != "": VerticalLayout {
+                x: (root.width - self.width) / 2;
+                y: 157px + 28px;
+                width: 980px;
+                height: 664px - self.y;
+                alignment: start;
+                spacing: 28px;
+                Text {
+                    text: root.board-hint;
+                    font-size: 26px;
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    PillButton {
+                        width: 520px;
+                        label: root.t.board-empty-open;
+                        primary: true;
+                        clicked => {
+                            root.page = "panel";
+                        }
+                    }
+                }
             }
             BoardGrid {
                 x: 25px - root.width;

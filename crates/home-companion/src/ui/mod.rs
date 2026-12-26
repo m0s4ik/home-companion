@@ -996,6 +996,7 @@ macro_rules! impl_screen {
                     widgets_every,
                     widgets_by_hand,
                     widgets_hint,
+                    board_empty_open,
                     radio,
                     radio_favourites,
                     radio_all_stations,
