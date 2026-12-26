@@ -502,6 +502,11 @@ pub fn brain_info() -> Option<crate::ha::setup::BrainInfo> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        name: st
+            .get("mcp_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
     })
 }
 

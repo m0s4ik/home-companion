@@ -18,10 +18,11 @@
 //! from why its setup failed, from its reconfigure form, from what the body wrote itself. MCP
 //! tells none of the first two: an entry nobody remembers (the body installed again, with
 //! another name) is found by asking for a reload and seeing whether this body's tools are read
-//! ([`reads_these_tools`]).
+//! ([`is_this_body`]).
 
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Api, Body, BrainFn, Seen, State, auth, entry_state, find_mcp, find_wyoming, flow, s};
@@ -34,8 +35,15 @@ const CONNECT_WAIT: Duration = if cfg!(test) {
 };
 
 /// How long the brain has to say that its tools were read, after an MCP entry's reload (which
-/// ends once they are).
+/// ends once they are): short, a tool called meanwhile reads them too.
 const READ_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(1)
+};
+
+/// How long nobody may read the tools, after the reloads, for their readings to count.
+const QUIET: Duration = if cfg!(test) {
     Duration::from_millis(10)
 } else {
     Duration::from_secs(3)
@@ -45,9 +53,33 @@ const READ_WAIT: Duration = if cfg!(test) {
 /// timeout where nobody answers).
 const SEARCH_TIME: Duration = Duration::from_secs(45);
 
-/// What a run did to an address, or could not do, for its row: (row, "moved", "refused" or
-/// "taken", the address).
+/// What a run did to an address, or could not do, for its row: (row, "moved" or "refused", the
+/// address).
 pub type Note = (String, String, String);
+
+/// The body's MCP address is another entry's, not known whose: only the user can remove it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Taken {
+    pub address: String,
+    /// The entries it may be.
+    pub entries: Vec<String>,
+}
+
+impl Taken {
+    /// The names of those entries, as Home Assistant shows them. None: no longer so (the body is
+    /// elsewhere, one of them was removed).
+    pub(super) fn names(&self, seen: &Seen, here: &str) -> Option<String> {
+        let names: Option<Vec<&str>> = self
+            .entries
+            .iter()
+            .map(|id| seen.entry(id).map(|e| s(e, "title")))
+            .collect();
+        (self.address == here)
+            .then_some(names?)
+            .map(|n| n.join(", "))
+    }
+}
 
 pub(super) fn satellite_address(body: &Body) -> String {
     address(&body.host, &body.wyoming_port.to_string())
@@ -83,15 +115,15 @@ pub(super) fn known(e: &Value, written: &str) -> Option<String> {
     failed_at(e).or_else(|| (!written.is_empty()).then(|| written.to_string()))
 }
 
-fn reload(api: &mut dyn Api, id: &str) {
-    // A refusal shows in the state read next.
-    if let Err(e) = api.rest(
+/// False: refused, or not over in time (it shows in the state read next, too).
+fn reload(api: &mut dyn Api, id: &str) -> bool {
+    api.rest(
         "POST",
         &format!("/api/config/config_entries/entry/{id}/reload"),
         None,
-    ) {
-        log::info!(event = "ha_setup"; "reload: {e}");
-    }
+    )
+    .inspect_err(|e| log::info!(event = "ha_setup"; "reload: {e}"))
+    .is_ok()
 }
 
 fn delete(api: &mut dyn Api, id: &str) -> Result<(), String> {
@@ -314,6 +346,15 @@ pub(super) fn wyoming(
     Ok(())
 }
 
+/// The MCP entry the body had when a run began.
+struct Old {
+    id: String,
+    /// Something answers where it points.
+    answers: bool,
+    /// The body made it.
+    ours: bool,
+}
+
 /// The tools' integration at the body's address; Home Assistant reads the tools again. A new
 /// entry is a new set of tools: `st.retool` asks for them on the agent.
 pub(super) fn mcp(
@@ -324,13 +365,15 @@ pub(super) fn mcp(
     brain: BrainFn,
 ) -> Result<(), String> {
     let here = body.mcp_url();
-    let mut old: Option<(String, bool)> = None;
+    st.mcp_taken = None;
+    let mut old: Option<Old> = None;
     if let Some(id) = find_mcp(seen, st, body) {
         let adopted = st.mcp_entry != id;
         if adopted {
             st.mcp_entry = id.clone();
             st.mcp_ours = false;
             st.mcp_address.clear();
+            st.retool = true;
         }
         let e = seen.entry(&id).cloned().unwrap_or(Value::Null);
         if !s(&e, "disabled_by").is_empty() {
@@ -373,8 +416,13 @@ pub(super) fn mcp(
             }
         }
         // One that answers may be another body's: only the flow below tells.
-        old = Some((id, !answers || st.mcp_ours));
+        old = Some(Old {
+            id,
+            answers,
+            ours: st.mcp_ours,
+        });
     }
+    let mut searched = false;
     let new = match flow(api, "mcp", json!({"url": here})) {
         Ok(r) if s(&r, "type") == "create_entry" => {
             log::info!(event = "ha_setup"; "MCP integration created: {here}");
@@ -385,15 +433,31 @@ pub(super) fn mcp(
                 .to_string()
         }
         Ok(r) if s(&r, "reason") == "already_configured" => {
-            match at_this_address(api, body, st, brain)? {
-                Some(id) => id,
-                // The body was reached: the network is fine, an entry is in the way.
-                None => {
-                    log::warn!(event = "ha_setup"; "MCP: an entry has {here} already, not known which");
-                    st.note("mcp", "taken", &here);
-                    return Ok(());
-                }
+            let id = match at_this_address(api, body, &st.mcp_entry)? {
+                Here::Known(id) => id,
+                Here::Among(others) => match search(api, others, body, brain) {
+                    Ok(id) => {
+                        searched = true;
+                        id
+                    }
+                    // The body was reached: the network is fine, an entry is in the way.
+                    Err(mut entries) => {
+                        if entries.is_empty() {
+                            entries = ids(seen.entries.iter().filter(|e| s(e, "domain") == "mcp"));
+                        }
+                        log::warn!(event = "ha_setup"; "MCP: an entry has {here} already, not known which");
+                        st.mcp_taken = Some(Taken {
+                            address: here,
+                            entries,
+                        });
+                        return Ok(());
+                    }
+                },
+            };
+            if id != st.mcp_entry {
+                st.mcp_ours = false;
             }
+            id
         }
         Ok(r) => return Err(format!("mcp: {}", s(&r, "reason"))),
         Err(e) if unreachable(&e) => {
@@ -404,131 +468,201 @@ pub(super) fn mcp(
         Err(e) => return Err(e),
     };
     st.mcp_address = here.clone();
-    if let Some((id, dead)) = old
-        && id != new
+    if let Some(old) = old
+        && old.id != new
     {
-        if dead {
-            delete(api, &id)?;
+        let remove = if old.answers {
+            // Something answers at the body's old address. Another body there has no other entry
+            // than this one (Home Assistant takes an address once): left to it.
+            old.ours && is_this_body(api, &old.id, brain) == Some(true)
+        } else {
+            // One the body only took for its name, while its own was another: a namesake's, off.
+            old.ours || !searched
+        };
+        if remove {
+            delete(api, &old.id)?;
+        } else if old.ours {
+            st.mcp_left = old.id;
+        }
+        if remove || old.ours {
             st.note("mcp", "moved", &here);
         }
+    }
+    // Also when the one before was removed in Home Assistant: the agent still names it.
+    if st.mcp_entry != new {
         st.retool = true;
     }
     st.mcp_entry = new;
     Ok(())
 }
 
+/// The MCP entry with the body's address.
+enum Here {
+    Known(String),
+    /// One of these.
+    Among(Vec<Value>),
+}
+
 /// Home Assistant has an MCP entry with the body's address already: which one. It does not say;
 /// among the ones with the body's name, the one in use if it answers, else another that does
 /// (an entry waiting to try again is asked to, now that the address answered). None with that
 /// name (the body had another one then): the only entry there is, or the one whose form says it.
-/// Still none: the one that reads this body's tools when reloaded.
-fn at_this_address(
-    api: &mut dyn Api,
-    body: &Body,
-    st: &mut State,
-    brain: BrainFn,
-) -> Result<Option<String>, String> {
+fn at_this_address(api: &mut dyn Api, body: &Body, in_use: &str) -> Result<Here, String> {
     let all: Vec<Value> = entries(api)?
         .into_iter()
         .filter(|e| s(e, "domain") == "mcp")
         .collect();
-    let mut mine: Vec<Value> = all
-        .iter()
-        .filter(|e| s(e, "title") == body.name)
-        .cloned()
-        .collect();
     // The entries that may be this one: not known to be elsewhere, not tried by name.
-    let mut others: Vec<Value> = Vec::new();
+    let (mut mine, mut others): (Vec<Value>, Vec<Value>) = all
+        .into_iter()
+        .partition(|e| s(e, "title") == body.name && is_on(e));
     if mine.is_empty() {
         let here = body.mcp_url();
-        let only = all.len() == 1;
-        for e in all {
+        let only = others.len() == 1;
+        for e in std::mem::take(&mut others) {
             let at = open_reconfigure(api, &e).and_then(|(f, at)| {
                 close_flow(api, &f);
                 at
             });
-            if only || at.as_deref() == Some(here.as_str()) {
+            if is_on(&e) && (only || at.as_deref() == Some(here.as_str())) {
                 mine.push(e);
             } else if at.is_none() {
                 others.push(e);
             }
         }
-    } else {
-        others.extend(all.into_iter().filter(|e| s(e, "title") != body.name));
     }
-    mine.sort_by_key(|e| s(e, "entry_id") != st.mcp_entry);
+    mine.sort_by_key(|e| s(e, "entry_id") != in_use);
     for e in &mine {
         let id = s(e, "entry_id");
         if entry_state(e) != "loaded" {
             reload(api, id);
         }
         if entry_state(&entry(api, id)?) == "loaded" {
-            if id != st.mcp_entry {
-                st.mcp_ours = false;
-            }
-            return Ok(Some(id.to_string()));
+            return Ok(Here::Known(id.to_string()));
         }
     }
-    let found = search(api, others, body, brain);
-    if let Some(id) = &found
-        && *id != st.mcp_entry
-    {
-        st.mcp_ours = false;
-    }
-    Ok(found)
+    Ok(Here::Among(others))
 }
 
-/// Among MCP entries that do not say where they point, the one that points here. Each is only
-/// reloaded, one at a time, the likely ones first (an earlier name of the body, without its room;
-/// then the ones that work), so that other bodies' are seldom touched; the ones the user switched
-/// off never. None: no entry read the tools, or the brain does not answer and it cannot tell.
+/// An entry the user did not switch off.
+fn is_on(e: &Value) -> bool {
+    s(e, "disabled_by").is_empty()
+}
+
+fn ids<'a>(entries: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    entries
+        .into_iter()
+        .map(|e| s(e, "entry_id").to_string())
+        .collect()
+}
+
+/// Among MCP entries that do not say where they point, the one that points here; else the ones it
+/// may be (empty: it cannot tell). Each is only reloaded, one at a time, the likely ones first (the
+/// body's name or an earlier one, without its room; then the ones that work), so that other bodies'
+/// are seldom touched: one that is off loses its tools until it is back. Never the ones the user
+/// switched off, nor the ones known to have another program's tools.
 fn search(
     api: &mut dyn Api,
-    mut entries: Vec<Value>,
+    entries: Vec<Value>,
     body: &Body,
     brain: BrainFn,
-) -> Option<String> {
+) -> Result<String, Vec<String>> {
     let until = Instant::now() + SEARCH_TIME;
-    entries.retain(|e| s(e, "disabled_by").is_empty());
-    entries.sort_by_key(|e| {
-        (
-            !body.name.starts_with(s(e, "title")),
-            entry_state(e) != "loaded",
-        )
-    });
-    for e in &entries {
+    let mut may: Vec<(bool, Value)> = Vec::new();
+    for e in entries {
+        let server = server(api, &e);
+        if server.as_ref().is_none_or(|x| x.alfred) {
+            let named = server.is_some_and(|x| x.name == body.name)
+                || body.name.starts_with(s(&e, "title"));
+            may.push((named, e));
+        }
+    }
+    may.sort_by_key(|(named, e)| (!named, entry_state(e) != "loaded"));
+    let mut left = ids(may.iter().map(|(_, e)| e));
+    for (_, e) in may.iter().filter(|(_, e)| is_on(e)) {
         if Instant::now() >= until {
             break;
         }
+        // Reloads are slow where nobody answers: Home Assistant's pings are answered meanwhile,
+        // or it closes the WebSocket the rest of the run needs.
+        let _ = api.ws(json!({"type": "auth/current_user"}));
         let id = s(e, "entry_id");
-        // Twice: once may be a coincidence (Home Assistant reads the tools by itself every 30
-        // minutes, or the reload of the entry before ended late).
-        if reads_these_tools(api, id, brain) && reads_these_tools(api, id, brain) {
-            log::info!(event = "ha_setup"; "MCP: \"{}\" is this body's, under another name", s(e, "title"));
-            return Some(id.to_string());
+        match is_this_body(api, id, brain) {
+            Some(true) => {
+                log::info!(event = "ha_setup"; "MCP: \"{}\" is this body's, under another name", s(e, "title"));
+                return Ok(id.to_string());
+            }
+            Some(false) => left.retain(|x| x != id),
+            None => {}
         }
     }
-    None
+    Err(left)
 }
 
-/// Whether an MCP entry points at this body: reloaded, it reads the tools, and the brain says
-/// when they were last read. False too when the brain does not answer (nothing is reloaded then).
-fn reads_these_tools(api: &mut dyn Api, id: &str, brain: BrainFn) -> bool {
-    let Some(before) = brain().map(|b| b.tools_listed_at) else {
-        return false;
-    };
+/// What answers at an MCP entry's address, as Home Assistant last read it.
+struct Server {
+    name: String,
+    /// It has a body's tools.
+    alfred: bool,
+}
+
+/// From the entry's diagnostics: Home Assistant 2026.11 and later, for an entry that works.
+fn server(api: &mut dyn Api, e: &Value) -> Option<Server> {
+    if entry_state(e) != "loaded" {
+        return None;
+    }
+    let path = format!("/api/diagnostics/config_entry/{}", s(e, "entry_id"));
+    let (_, v) = api.rest("GET", &path, None).ok()?;
+    let tools = v.pointer("/data/tools")?.as_array()?;
+    Some(Server {
+        name: v
+            .pointer("/data/server/serverInfo/name")?
+            .as_str()?
+            .to_string(),
+        alfred: tools.iter().any(|t| s(t, "name") == "remember"),
+    })
+}
+
+/// Whether an MCP entry points at this body: reloaded, it reads the tools. None: it cannot tell
+/// (the brain does not answer, or the tools are being read by something else too).
+///
+/// A reading by itself proves nothing: Home Assistant reads the tools every 30 minutes and with
+/// every tool it calls. So: twice, the entry works, its server has the brain's name (where Home
+/// Assistant tells), and then nobody reads them for a while.
+fn is_this_body(api: &mut dyn Api, id: &str, brain: BrainFn) -> Option<bool> {
+    for _ in 0..2 {
+        if !reads_these_tools(api, id, brain)? {
+            return Some(false);
+        }
+    }
+    let e = entry(api, id).ok()?;
+    if entry_state(&e) != "loaded" {
+        return Some(false);
+    }
+    let now = brain()?;
+    if !now.name.is_empty() && server(api, &e).is_some_and(|x| x.name != now.name) {
+        return Some(false);
+    }
+    std::thread::sleep(QUIET);
+    (brain()?.tools_listed_at == now.tools_listed_at).then_some(true)
+}
+
+/// Whether the brain's tools are read when an MCP entry is reloaded. None: the brain does not
+/// answer (nothing is reloaded then), or the reload did not end.
+fn reads_these_tools(api: &mut dyn Api, id: &str, brain: BrainFn) -> Option<bool> {
+    let before = brain()?.tools_listed_at;
     // The brain counts in seconds: another reading within this one would not show.
     if before == auth::now_secs() {
         std::thread::sleep(Duration::from_secs(1));
     }
-    reload(api, id);
+    let ended = reload(api, id);
     let until = Instant::now() + READ_WAIT;
     loop {
-        if brain().is_some_and(|b| b.tools_listed_at > before) {
-            return true;
+        if brain()?.tools_listed_at > before {
+            return Some(true);
         }
         if Instant::now() >= until {
-            return false;
+            return ended.then_some(false);
         }
         std::thread::sleep(READ_WAIT / 10);
     }

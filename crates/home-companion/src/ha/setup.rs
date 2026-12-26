@@ -196,6 +196,10 @@ pub struct State {
     /// The MCP integration is another one than the agent knows: its tools are still to be
     /// attached to it.
     pub retool: bool,
+    /// The MCP entry the body had, now another body's: taken off the agent with `retool`.
+    pub mcp_left: String,
+    /// Why there is no MCP entry: one the user has to remove first.
+    pub mcp_taken: Option<address::Taken>,
     /// What this run did to an address, for its row ([`address`]).
     #[serde(skip)]
     pub notes: Vec<address::Note>,
@@ -416,12 +420,13 @@ impl Body {
     }
 }
 
-/// What the brain says about the tools (its `status`): when Home Assistant last read them and
-/// their hash. None = the brain does not answer.
+/// What the brain says about the tools (its `status`): when Home Assistant last read them, their
+/// hash and the name its MCP server gives. None = the brain does not answer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BrainInfo {
     pub tools_listed_at: u64,
     pub tools_hash: String,
+    pub name: String,
 }
 
 /// Home Assistant as one check saw it.
@@ -1179,6 +1184,16 @@ fn rows_of(
             (None, Some(b)) => Row::new("mcp", Level::Ok, "ok").arg("time", hm(b.tools_listed_at)),
         },
     });
+    // No repair helps while another entry has the body's address.
+    if let Some(names) = (st.mcp_taken.as_ref()).and_then(|t| t.names(seen, &body.mcp_url()))
+        && let Some(r) = rows.last_mut()
+        && r.level == Level::Bad
+        && r.key != "ha_mcp_disabled"
+    {
+        *r = Row::new("mcp", Level::Bad, "taken")
+            .arg("address", body.mcp_url())
+            .arg("entries", names);
+    }
 
     // The AI and the agent.
     let ai = find_ai(seen, st, &body.choice.ai);
@@ -1597,6 +1612,7 @@ pub fn repair(
                 st.prompt_written = body.prompt.clone();
                 st.web_search_done = true;
                 st.retool = false;
+                st.mcp_left.clear();
                 log::info!(event = "ha_setup"; "agent created under {}", s(&ai, "title"));
             }
             save(st);
@@ -1605,11 +1621,12 @@ pub fn repair(
             let mcps: Vec<String> = seen
                 .entries
                 .iter()
-                .filter(|e| s(e, "domain") == "mcp")
+                .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
                 .map(|e| mcp_api(s(e, "entry_id")))
                 .collect();
             add_tools(api, &ai_id, &st.agent_sub, &st.mcp_entry, &mcps)?;
             st.retool = false;
+            st.mcp_left.clear();
             save(st);
         }
         {
@@ -3133,8 +3150,12 @@ mod tests {
         reconfigure_flows: HashMap<String, String>,
         /// A failed setup says which address it tried.
         says_why: bool,
-        /// The body's tools are read by themselves during the next reload, whatever it reloads.
-        coincidence: bool,
+        /// The body's tools are read by something else during each of the next reloads, whatever
+        /// they reload (Home Assistant's own reading, a tool it calls).
+        readings: u32,
+        /// Home Assistant tells what an MCP server said of itself (2026.11): the servers' names
+        /// and one of their tools, by url. None: it does not.
+        servers: Option<HashMap<&'static str, (&'static str, &'static str)>>,
     }
 
     const HERE: &str = "192.0.2.7:10700";
@@ -3146,8 +3167,14 @@ mod tests {
         /// Whether the fake is connected to the satellite (a test has its own thread), away
         /// for long at first.
         static PRESENCE: Presence = Presence::away_for(super::super::presence::GRACE);
-        /// When the body's tools were last read, as its brain says.
+        /// When the body's tools were last read, as its brain says: a count, or the real time.
         static LISTED: std::cell::Cell<u64> = const { std::cell::Cell::new(1_800_000_000) };
+        static REAL_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn tools_read() {
+        let real = REAL_TIME.with(|r| r.get()).then(auth::now_secs);
+        LISTED.with(|l| l.set(real.unwrap_or(l.get() + 1)));
     }
 
     impl FakeHa {
@@ -3176,7 +3203,7 @@ mod tests {
                 _ => Value::Null,
             };
             if up && at == HERE_MCP {
-                LISTED.with(|l| l.set(l.get() + 1));
+                tools_read();
             }
             self.connect();
         }
@@ -3694,8 +3721,9 @@ mod tests {
                     }
                     ("POST", ["entry", id, "reload"]) => {
                         self.reloads.push(id.to_string());
-                        if std::mem::take(&mut self.coincidence) {
-                            LISTED.with(|l| l.set(l.get() + 1));
+                        if self.readings > 0 {
+                            self.readings -= 1;
+                            tools_read();
                         }
                         self.start_entry(id);
                         json!(null)
@@ -3703,6 +3731,15 @@ mod tests {
                     ("DELETE", ["entry", id]) => {
                         self.remove_entry(id);
                         json!(null)
+                    }
+                    ("GET", ["", "api", "diagnostics", "config_entry", id]) => {
+                        let (name, tool) = self
+                            .servers
+                            .as_ref()
+                            .and_then(|s| s.get(self.points[*id].as_str()))
+                            .ok_or("HTTP 404")?;
+                        json!({"data": {"server": {"serverInfo": {"name": name}},
+                                        "tools": [{"name": tool}]}})
                     }
                     ("DELETE", ["", "api", "states", id]) => {
                         self.deleted_states.push(id.to_string());
@@ -3847,6 +3884,7 @@ mod tests {
         Some(BrainInfo {
             tools_listed_at: LISTED.with(|l| l.get()),
             tools_hash: "abc".into(),
+            name: String::new(),
         })
     }
 
@@ -5040,11 +5078,11 @@ mod tests {
     #[test]
     fn the_tools_entry_under_an_earlier_name_is_found_by_what_it_reads() {
         for title in ["Alfred", "Jarvis"] {
-            for coincidence in [false, true] {
+            for readings in [0, 1] {
                 let mut ha = FakeHa::new();
                 let ai = ha.add_ai();
                 let (theirs, mine, b) = renamed(&mut ha, title);
-                ha.coincidence = coincidence;
+                ha.readings = readings;
                 let file = tmp("renamed");
                 let mut st = State::default();
                 let rows = repair(
@@ -5105,14 +5143,28 @@ mod tests {
             .unwrap();
             assert_eq!(level(&rows, "mcp"), (Level::Bad, "ha_mcp_taken".into()));
             let row = rows.iter().find(|r| r.id == "mcp").unwrap();
-            assert_eq!(row.detail(|_| "{address}".into()), HERE_MCP);
+            // The ones it may be: not the other body's, when it was tried.
+            let names = if disabled {
+                "Alfred"
+            } else {
+                "Alfred, Butler Bedroom"
+            };
+            assert_eq!(
+                row.detail(|_| "{address}: {entries}".into()),
+                format!("{HERE_MCP}: {names}")
+            );
             assert!(attention(&rows));
+            // The page opened again says the same.
+            let rows = check(&mut ha, &State::load(&file), &b, brain);
+            assert_eq!(level(&rows, "mcp").1, "ha_mcp_taken");
             assert!(st.mcp_entry.is_empty() && !st.mcp_ours);
             assert_eq!(ha.of_domain("mcp"), [theirs.clone(), mine.clone()]);
             assert!(!ha.reloads.contains(&mine));
             assert_eq!(ha.reloads.contains(&theirs), disabled);
             // Removed by hand, as the row says: the next run makes its own.
             ha.remove_entry(&mine);
+            let rows = check(&mut ha, &State::load(&file), &b, brain);
+            assert_eq!(level(&rows, "mcp").1, "ha_mcp_missing");
             let rows = repair(
                 &mut ha,
                 &mut st,
@@ -5126,6 +5178,194 @@ mod tests {
             assert_eq!(level(&rows, "mcp").0, Level::Ok);
             assert!(st.mcp_ours && ha.of_domain("mcp").contains(&theirs));
         }
+    }
+
+    fn repaired(ha: &mut FakeHa, st: &mut State, b: &Body, brain: BrainFn) -> Vec<Row> {
+        repair(
+            ha,
+            st,
+            &tmp(&b.name.replace(' ', "-")),
+            b,
+            brain,
+            Scope::Missing,
+            &mut |_| {},
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tool_called_during_the_search_proves_nothing() {
+        // Two in a row, one in each reading of the other body's entry: its server has another name.
+        let mut ha = FakeHa::new();
+        let (theirs, mine, b) = renamed(&mut ha, "Jarvis");
+        ha.servers = Some(HashMap::from([
+            (HERE_MCP, ("Alfred Kitchen", "remember")),
+            (
+                "http://192.0.2.77:10701/mcp",
+                ("Butler Bedroom", "remember"),
+            ),
+        ]));
+        // The likely one is the one Home Assistant read under the body's name already.
+        let mut st = State::default();
+        repaired(&mut ha, &mut st, &b, brain);
+        assert_eq!(st.mcp_entry, mine);
+        assert!(!ha.reloads.contains(&theirs));
+        ha.servers.as_mut().unwrap().remove(HERE_MCP);
+        ha.readings = 2;
+        let named: BrainFn = || {
+            Some(BrainInfo {
+                name: "Alfred Kitchen".into(),
+                ..brain().unwrap()
+            })
+        };
+        let mut st = State::default();
+        repaired(&mut ha, &mut st, &b, named);
+        assert_eq!((&st.mcp_entry, ha.readings), (&mine, 0));
+        assert!(ha.reloads.contains(&theirs));
+        // Home Assistant does not tell, and the tools are read all the time: not known.
+        ha.servers = None;
+        let busy: BrainFn = || {
+            tools_read();
+            brain()
+        };
+        let mut st = State::default();
+        let rows = repaired(&mut ha, &mut st, &b, busy);
+        assert_eq!(level(&rows, "mcp").1, "ha_mcp_taken");
+        assert_eq!(ha.of_domain("mcp"), [theirs, mine]);
+    }
+
+    #[test]
+    fn another_programs_tools_are_not_reloaded_by_the_search() {
+        let mut ha = FakeHa::new();
+        let (theirs, mine, b) = renamed(&mut ha, "Jarvis");
+        ha.servers = Some(HashMap::from([(
+            "http://192.0.2.77:10701/mcp",
+            ("Search", "web_search"),
+        )]));
+        let mut st = State::default();
+        repaired(&mut ha, &mut st, &b, brain);
+        assert_eq!(st.mcp_entry, mine);
+        assert!(!ha.reloads.contains(&theirs));
+        // Nor named among the ones to remove.
+        let mut st = State::default();
+        let rows = repaired(&mut ha, &mut st, &b, || None);
+        let row = rows.iter().find(|r| r.id == "mcp").unwrap();
+        assert_eq!(row.detail(|_| "{entries}".into()), "Jarvis");
+    }
+
+    /// The brain counts in seconds: two readings within one are told apart.
+    #[test]
+    fn the_search_with_the_real_time() {
+        REAL_TIME.with(|r| r.set(true));
+        let mut ha = FakeHa::new();
+        let (_, mine, b) = renamed(&mut ha, "Jarvis");
+        let mut st = State::default();
+        repaired(&mut ha, &mut st, &b, brain);
+        assert_eq!(st.mcp_entry, mine);
+    }
+
+    /// The body's own entry is dead at an old address and one from before is found: the dead one
+    /// goes, the found one is not the body's to remove.
+    #[test]
+    fn an_entry_found_is_not_ours_even_after_one_that_was() {
+        let mut ha = FakeHa::new();
+        let (theirs, mine, b) = renamed(&mut ha, "Jarvis");
+        let dead = ha.left_behind("mcp", OLD_MCP);
+        let mut st = State {
+            mcp_entry: dead,
+            mcp_ours: true,
+            mcp_address: OLD_MCP.into(),
+            ..Default::default()
+        };
+        let rows = repaired(&mut ha, &mut st, &b, brain);
+        assert_eq!(level(&rows, "mcp").1, "ha_mcp_moved");
+        assert_eq!((&st.mcp_entry, st.mcp_ours), (&mine, false));
+        assert_eq!(ha.of_domain("mcp"), [theirs, mine]);
+    }
+
+    /// Another body with this one's name (no room on either) is off: its entry is not deleted
+    /// when this one finds its own under another name.
+    #[test]
+    fn a_namesake_that_is_off_keeps_its_entry() {
+        let mut ha = FakeHa::new();
+        ha.other_body = Some("192.0.2.77:");
+        let theirs = ha.left_behind("mcp", "http://192.0.2.77:10701/mcp");
+        ha.other_body = None;
+        ha.title = Some("Jarvis");
+        let mine = ha.left_behind("mcp", HERE_MCP);
+        ha.title = None;
+        let mut st = State::default();
+        repaired(&mut ha, &mut st, &body(), brain);
+        assert_eq!((&st.mcp_entry, st.mcp_ours), (&mine, false));
+        assert_eq!(ha.of_domain("mcp"), [theirs, mine]);
+    }
+
+    /// The tools of the agent `name`.
+    fn tools_of(ha: &FakeHa, ai: &str, name: &str) -> Value {
+        let sub = ha.subs[ai].iter().find(|x| x["title"] == name).unwrap();
+        sub["data"]["llm_hass_api"].clone()
+    }
+
+    /// New leases: the kitchen's body comes where the bedroom's was, that one goes elsewhere.
+    /// Repaired in either order, each has its own tools and only them.
+    #[test]
+    fn two_bodies_whose_addresses_moved_on() {
+        for kitchen_first in [true, false] {
+            let mut ha = FakeHa::new();
+            let ai = ha.add_ai();
+            let at = |name: &str, host: &str| Body {
+                name: name.into(),
+                host: host.into(),
+                ..body()
+            };
+            let (mut k, mut b) = (State::default(), State::default());
+            ha.other_body = Some("192.0.2.99:");
+            ha.title = Some("Alfred Kitchen");
+            repaired(&mut ha, &mut k, &at("Alfred Kitchen", "192.0.2.99"), brain);
+            ha.title = Some("Alfred Bedroom");
+            repaired(&mut ha, &mut b, &at("Alfred Bedroom", "192.0.2.7"), brain);
+
+            // LISTED is the body's at 192.0.2.7: the kitchen's from now on.
+            ha.other_body = Some("192.0.2.77:");
+            let quiet: BrainFn = || {
+                Some(BrainInfo {
+                    tools_listed_at: 1,
+                    ..Default::default()
+                })
+            };
+            for kitchen in [kitchen_first, !kitchen_first] {
+                if kitchen {
+                    ha.title = Some("Alfred Kitchen");
+                    repaired(&mut ha, &mut k, &at("Alfred Kitchen", "192.0.2.7"), brain);
+                } else {
+                    ha.title = Some("Alfred Bedroom");
+                    repaired(&mut ha, &mut b, &at("Alfred Bedroom", "192.0.2.77"), quiet);
+                }
+            }
+            assert_eq!(ha.points[&k.mcp_entry], HERE_MCP, "{kitchen_first}");
+            assert_eq!(ha.points[&b.mcp_entry], "http://192.0.2.77:10701/mcp");
+            assert_eq!(ha.of_domain("mcp").len(), 2);
+            for (st, name) in [(&k, "Alfred Kitchen"), (&b, "Alfred Bedroom")] {
+                assert_eq!(
+                    tools_of(&ha, &ai, name),
+                    json!([mcp_api(&st.mcp_entry)]),
+                    "{name}, {kitchen_first}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_tools_entry_removed_by_hand_is_made_again_and_given_to_the_agent() {
+        let mut ha = FakeHa::new();
+        let ai = ha.add_ai();
+        let file = tmp("by-hand");
+        let mut st = State::default();
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        ha.remove_entry(&st.mcp_entry.clone());
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(wrong(&rows), Vec::<String>::new());
+        assert_eq!(agents_tools(&ha, &ai), json!([mcp_api(&st.mcp_entry)]));
     }
 
     /// Nothing is searched where the name or the number of entries tells.
@@ -5310,7 +5550,6 @@ mod tests {
             for id in ["wyoming", "mcp"] {
                 keys.extend(["moved", "refused"].map(|w| format!("ha_{id}_{w}")));
             }
-            keys.push("ha_mcp_taken".into());
             assert!(keys.len() > 30, "{keys:?}");
             for key in keys {
                 assert_ne!(l.text(&key), key, "{lang}: {key}");
