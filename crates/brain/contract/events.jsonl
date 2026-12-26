@@ -22,3 +22,4 @@
 {"event":"sounds","id":13,"action":"list"}
 {"event":"intercom","id":14,"action":"call","to":["assist_satellite.kitchen"],"room":"Kitchen"}
 {"event":"intercom","id":15,"action":"hang_up","to":[],"room":""}
+{"event":"intercom","action":"rooms"}

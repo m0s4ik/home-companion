@@ -48,10 +48,14 @@ const ANSWERABLE: Duration = Duration::from_secs(600);
 const TOLD: Duration = Duration::from_secs(6);
 /// The microphone asked for that never opened (the device was busy).
 const OPENS: Duration = Duration::from_secs(60);
-/// The rooms are asked again this often (a device added, one switched off), and while the brain
-/// does not know them yet.
+/// The rooms are asked again when something says that they changed ([`Link::ask_rooms`]), this
+/// often all the same (one switched off tells nobody), and while the brain does not know them
+/// yet.
 const ROOMS_EVERY: Duration = Duration::from_secs(600);
 const ROOMS_RETRY: Duration = Duration::from_secs(20);
+/// Changes come in a row (an integration added: its device, its entities, its area): the rooms
+/// are asked this long after one.
+const ROOMS_SETTLE: Duration = Duration::from_secs(2);
 /// An announcement that ended this long before its `talk` signal came is that turn's.
 const LATE_SIGNAL: Duration = Duration::from_secs(4);
 /// How long after its signal a voice is still taken for it.
@@ -148,6 +152,35 @@ pub fn parse_ask(v: &Value) -> Option<(i64, Action, Peer)> {
     }
     let name = crate::feeds::clean_text(v.get("room").and_then(Value::as_str).unwrap_or(""), 80);
     Some((v.get("id")?.as_i64()?, action, Peer { entities, name }))
+}
+
+/// The brain says that the other rooms may have changed: to be asked again.
+pub fn rooms_changed(v: &Value) -> bool {
+    v["event"] == "intercom" && v["action"] == "rooms"
+}
+
+/// The events on Home Assistant's bus after which a room may have a satellite more or less, or
+/// another name (any user may follow them).
+pub const REGISTRY_EVENTS: [&str; 3] = [
+    "entity_registry_updated",
+    "device_registry_updated",
+    "area_registry_updated",
+];
+
+/// One of [`REGISTRY_EVENTS`] that may change the rooms: a satellite added, removed or changed,
+/// a device moved to another area, an area renamed or removed.
+pub fn moves_rooms(msg: &Value) -> bool {
+    let ev = &msg["event"];
+    let d = &ev["data"];
+    let changed = |k: &str| d["changes"].get(k).is_some();
+    match ev["event_type"].as_str() {
+        Some("entity_registry_updated") => d["entity_id"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("assist_satellite.")),
+        Some("device_registry_updated") => changed("area_id") || changed("name_by_user"),
+        Some("area_registry_updated") => d["action"] == "update" || d["action"] == "remove",
+        _ => false,
+    }
 }
 
 /// The answer to the brain's `intercom` event.
@@ -1150,6 +1183,8 @@ pub enum Cmd {
     Sent { call: String, ok: bool },
     /// The other rooms with a voice satellite (the brain, now and then).
     Rooms(Vec<Peer>),
+    /// They may have changed, or someone is about to look at them: ask again.
+    AskRooms,
     /// The widget's buttons.
     Press(Press),
 }
@@ -1220,6 +1255,8 @@ pub trait Link: Send {
     fn signal(&self, req: Value);
     /// A recording; [`Cmd::Sent`] once it was played there.
     fn send(&self, req: Value, pcm: Vec<i16>);
+    /// The other rooms again, now: [`Cmd::Rooms`] when they are known.
+    fn ask_rooms(&self);
 }
 
 /// Through home-companion-brain's control socket.
@@ -1228,6 +1265,7 @@ pub struct BrainWay {
     /// The setup's state, where the satellite's entity is.
     setup: PathBuf,
     signals: std::sync::mpsc::Sender<Value>,
+    rooms: std::sync::mpsc::Sender<()>,
     on: Arc<dyn Fn(Cmd) + Send + Sync>,
 }
 
@@ -1240,15 +1278,20 @@ impl BrainWay {
     ) -> BrainWay {
         let on: Arc<dyn Fn(Cmd) + Send + Sync> = Arc::new(on);
         let asks = on.clone();
+        let (ask_rooms, rooms_asked) = std::sync::mpsc::channel::<()>();
+        let changed = ask_rooms.clone();
         crate::brain_link::subscribe_only(socket.clone(), &["intercom"], move |v| {
             if let Some((id, action, to)) = parse_ask(&v) {
                 asks(Cmd::Ask { id, action, to });
+            } else if rooms_changed(&v) {
+                let _ = changed.send(());
             }
         });
         let (path, rooms) = (socket.clone(), on.clone());
         let _ = std::thread::Builder::new()
             .name("intercom-rooms".into())
             .spawn(move || {
+                let mut told = String::new();
                 loop {
                     let r = ask_brain(
                         &path,
@@ -1256,14 +1299,22 @@ impl BrainWay {
                         &[],
                         Duration::from_secs(15),
                     );
-                    let known = match r.map(|v| parse_rooms(&v)) {
+                    let why = match r.map(|v| parse_rooms(&v)) {
                         Ok(Some(l)) => {
                             rooms(Cmd::Rooms(l));
-                            true
+                            String::new()
                         }
-                        _ => false,
+                        Ok(None) => "no rooms in the answer".into(),
+                        Err(e) => e,
                     };
-                    std::thread::sleep(if known { ROOMS_EVERY } else { ROOMS_RETRY });
+                    if why != told && !why.is_empty() {
+                        log::info!(event = "intercom_rooms"; "intercom: the other rooms are not known: {why}");
+                    }
+                    let wait = if why.is_empty() { ROOMS_EVERY } else { ROOMS_RETRY };
+                    told = why;
+                    if !wait_to_ask(&rooms_asked, wait, ROOMS_SETTLE) {
+                        return;
+                    }
                 }
             });
         let (tx, rx) = std::sync::mpsc::channel::<Value>();
@@ -1287,6 +1338,7 @@ impl BrainWay {
             socket,
             setup,
             signals: tx,
+            rooms: ask_rooms,
             on,
         }
     }
@@ -1299,6 +1351,10 @@ impl Link for BrainWay {
 
     fn signal(&self, req: Value) {
         let _ = self.signals.send(req);
+    }
+
+    fn ask_rooms(&self) {
+        let _ = self.rooms.send(());
     }
 
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
@@ -1322,6 +1378,21 @@ impl Link for BrainWay {
         if let Err(e) = r {
             log::warn!("intercom thread: {e}");
         }
+    }
+}
+
+/// Until the rooms are to be asked again: `wait` from now, or `settle` after the first request
+/// (the ones that come meanwhile are the same one). False: nobody can ask any more.
+fn wait_to_ask(asked: &std::sync::mpsc::Receiver<()>, wait: Duration, settle: Duration) -> bool {
+    use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    match asked.recv_timeout(wait) {
+        Ok(()) => {
+            std::thread::sleep(settle);
+            while asked.try_recv().is_ok() {}
+            true
+        }
+        Err(Timeout) => true,
+        Err(Disconnected) => false,
     }
 }
 
@@ -1703,6 +1774,7 @@ mod tests {
             (14, Action::Call, "Kitchen")
         );
         assert_eq!(asks[1].1, Action::HangUp);
+        assert_eq!(lines.iter().filter(|l| rooms_changed(l)).count(), 1);
         let req: Vec<Value> = include_str!("../../brain/contract/requests.jsonl")
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -1721,6 +1793,50 @@ mod tests {
         assert_eq!(r, Some(vec![there()]));
         assert_eq!(parse_rooms(&json!({"ok": true, "rooms": []})), Some(vec![]));
         assert_eq!(parse_rooms(&json!({"ok": true})), None);
+    }
+
+    #[test]
+    fn what_changes_the_rooms() {
+        let ev =
+            |t: &str, data: Value| moves_rooms(&json!({"event": {"event_type": t, "data": data}}));
+        let entity = "entity_registry_updated";
+        assert!(ev(entity, json!({"action": "remove", "entity_id": THERE})));
+        assert!(ev(entity, json!({"action": "create", "entity_id": THERE})));
+        assert!(!ev(
+            entity,
+            json!({"action": "create", "entity_id": "light.x"})
+        ));
+        let device = "device_registry_updated";
+        let to = json!({"action": "update", "device_id": "d", "changes": {"area_id": null}});
+        assert!(ev(device, to), "from no area to one");
+        let version = json!({"action": "update", "device_id": "d", "changes": {"sw_version": "1"}});
+        assert!(!ev(device, version));
+        let area = "area_registry_updated";
+        assert!(ev(area, json!({"action": "update", "area_id": "kitchen"})));
+        assert!(!ev(area, json!({"action": "create", "area_id": "kitchen"})));
+        assert!(!ev(EVENT, json!({"kind": "ring"})));
+    }
+
+    #[test]
+    fn the_rooms_are_asked_once_for_changes_in_a_row() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (long, short) = (Duration::from_secs(60), Duration::from_millis(20));
+        let t = Instant::now();
+        for _ in 0..3 {
+            tx.send(()).unwrap();
+        }
+        assert!(wait_to_ask(&rx, long, short));
+        assert!(
+            t.elapsed() < Duration::from_secs(30),
+            "at once, not in a minute"
+        );
+        assert!(rx.try_recv().is_err(), "the three are one");
+        assert!(
+            wait_to_ask(&rx, short, short),
+            "nobody asked: the time is over"
+        );
+        drop(tx);
+        assert!(!wait_to_ask(&rx, long, short));
     }
 
     #[test]

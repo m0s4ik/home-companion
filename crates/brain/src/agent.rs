@@ -2819,7 +2819,7 @@ impl Brain {
 
     /// The other rooms with a voice satellite (`intercom.rooms`).
     pub fn intercom_rooms(&self) -> Result<Value, String> {
-        Ok(self.satellites()?.list())
+        self.satellites()?.list()
     }
 
     /// The `announce` tool: a message said by the other rooms' voice satellites.
@@ -3354,16 +3354,23 @@ impl Brain {
         if let Some(u) = url {
             self.ha.set_url(u);
         }
+        let mut moved = false;
         if let Some(s) = satellite
             && self.cfg.jobs.satellite_entity.is_empty()
             && s.starts_with("assist_satellite.")
         {
-            *self.satellite.lock().unwrap_or_else(|e| e.into_inner()) = s.to_string();
+            let mut own = self.satellite.lock().unwrap_or_else(|e| e.into_inner());
+            moved = *own != s;
+            *own = s.to_string();
         }
         if !self.ha.configured() {
             return Err("no Home Assistant address (brain.toml or the body)".into());
         }
         self.ha.set_token(token, expires_at);
+        if moved && let Some(h) = self.hub.get() {
+            // The other rooms are all but this one.
+            h.broadcast(&[crate::events::intercom_rooms()]);
+        }
         Ok(())
     }
 

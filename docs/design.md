@@ -136,8 +136,11 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   (`ha/hub.rs`). The **voice** is an `assist_satellite.announce` with a `media_id`: a WAV the sender's brain serves on
   the port of its tools (10701, open to Home Assistant only) under a random 128-bit name, kept two minutes at most and
   in memory only. The service returns once the other satellite has played it: that is how the sender knows.
-- **The rooms** are the areas of Home Assistant's `assist_satellite` entities, read when needed. A room nobody has,
-  two that fit, or this device's own: the agent gets the reason and the names, and asks.
+- **The rooms** are the areas of Home Assistant's `assist_satellite` entities, read when needed. The widget's list is
+  read again when Home Assistant's registries say that a satellite came, went or moved (`intercom.rs`, `moves_rooms`),
+  when the page opens and every ten minutes (a device switched off changes no registry). It waits until the brain
+  knows which satellite is this device's own: before, it would be one of the other rooms. A room nobody has, two that
+  fit, or this device's own: the agent gets the reason and the names, and asks.
 - **Who does what**: Home Assistant's agent understands the sentence and calls the tool `intercom` (message, record,
   call, reply, hang_up); the brain finds the room and hands it to the body, which has the microphone, the speaker and
   the last utterance. "Answer" and "hang up" are reflexes too. `announce` is for the whole house; asked for a room the

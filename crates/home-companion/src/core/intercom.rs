@@ -137,6 +137,12 @@ impl Core {
                 self.rooms = Some(r);
                 return;
             }
+            Cmd::AskRooms => {
+                if let Some(l) = &self.d.intercom {
+                    l.ask_rooms();
+                }
+                return;
+            }
             Cmd::Press(p) => self.intercom_press(p, now),
         };
         self.intercom_do(acts);

@@ -134,6 +134,12 @@ pub fn intercom(id: i64, action: &str, to: &[String], room: &str) -> Value {
     json!({"event": "intercom", "id": id, "action": action, "to": to, "room": room})
 }
 
+/// The other rooms may not be the ones last told (this device's satellite is another): the body
+/// asks `intercom.rooms` again. No answer.
+pub fn intercom_rooms() -> Value {
+    json!({"event": "intercom", "action": "rooms"})
+}
+
 /// The board's notes, all of them.
 pub fn notes(items: &[crate::notes::Note]) -> Value {
     json!({"event": "notes", "items": items})
@@ -200,6 +206,7 @@ mod tests {
             crate::sounds::Action::List.event(13),
             intercom(14, "call", &["assist_satellite.kitchen".into()], "Kitchen"),
             intercom(15, "hang_up", &[], ""),
+            intercom_rooms(),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

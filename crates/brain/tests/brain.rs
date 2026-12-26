@@ -832,6 +832,56 @@ fn the_intercom_finds_the_room_and_asks_the_body() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The other rooms are not told before this device knows which satellite is its own; the body
+/// hears when it does, and when it is another one.
+#[test]
+fn the_rooms_wait_for_this_devices_own_satellite() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![
+            ("assist_satellite.old", "Alfred"),
+            ("assist_satellite.kitchen", "Kitchen"),
+            ("assist_satellite.hall", "Hall"),
+        ],
+        ..Fake::default()
+    };
+    let (cfg, dir) = setup("rooms", &fake_ha(f));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    let _screen = Screen::connect(&b, &dir);
+    let mut s = body(&dir);
+    s.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"intercom\"]}\n")
+        .unwrap();
+    let mut sub = BufReader::new(s);
+    assert_eq!(line(&mut sub)["ok"], true);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let rooms = || {
+        let mut s = body(&dir);
+        writeln!(s, "{}", json!({"cmd": "intercom.rooms"})).unwrap();
+        line(&mut BufReader::new(s))
+    };
+    let own = |e: Option<&str>| b.set_ha_token("t".into(), u64::MAX, None, e).unwrap();
+    own(None);
+    assert_eq!(rooms()["ok"], false);
+    let changed = json!({"event": "intercom", "action": "rooms"});
+    let names = |v: Value| -> Vec<String> {
+        assert_eq!(v["ok"], true, "{v}");
+        let l = v["rooms"].as_array().unwrap().iter();
+        l.map(|r| r["name"].as_str().unwrap().to_string()).collect()
+    };
+    own(Some("assist_satellite.old"));
+    assert_eq!(line(&mut sub), changed);
+    assert_eq!(names(rooms()), ["Hall", "Kitchen"]);
+    // The same one again (every minute): nothing said; then another.
+    own(Some("assist_satellite.old"));
+    own(Some("assist_satellite.hall"));
+    assert_eq!(line(&mut sub), changed);
+    assert_eq!(names(rooms()), ["Alfred", "Kitchen"]);
+    own(Some("assist_satellite.gone"));
+    assert_eq!(line(&mut sub), changed);
+    assert_eq!(rooms()["ok"], false);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn a_recorded_voice_goes_out_as_an_announcement_after_its_signal() {
     use std::io::{BufReader, Write};

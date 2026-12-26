@@ -8736,6 +8736,9 @@ impl<S: Screen> Ui<S> {
                 self.board_link(up);
                 self.hub_link(up);
             }
+            HubMsg::RoomsChanged => {
+                self.send(UiEvent::Intercom(crate::intercom::Cmd::AskRooms));
+            }
             HubMsg::Intercom(s) => {
                 self.send(UiEvent::Intercom(crate::intercom::Cmd::Signal(s)));
             }
@@ -11608,6 +11611,18 @@ mod tests {
         home(0, None);
         assert_eq!(tap(1060.0, 348.0), []);
         assert_eq!(w.get_page(), "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Home Assistant says that its satellites changed: the rooms are asked again.
+    #[test]
+    fn a_change_in_home_assistant_asks_the_rooms_again() {
+        let (ui, dir, rx) = headless_ui_rx("intercom-rooms");
+        ui.apply_hub(HubMsg::RoomsChanged);
+        assert!(rx.try_iter().any(|e| matches!(
+            e,
+            CoreEvent::Ui(UiEvent::Intercom(crate::intercom::Cmd::AskRooms))
+        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

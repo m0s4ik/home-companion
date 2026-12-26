@@ -74,6 +74,9 @@ impl Satellite {
 pub struct Satellites {
     pub all: Vec<Satellite>,
     pub own: String,
+    /// Home Assistant has `own` (reachable or not): only then can this device be told from the
+    /// others. Not before the body said which one it is, nor after it was removed or renamed.
+    pub own_there: bool,
 }
 
 /// Lower case, no accents, words only.
@@ -211,6 +214,11 @@ impl Satellites {
         Satellites {
             all,
             own: own.to_string(),
+            own_there: states
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|s| text(s, "entity_id").as_deref() == Some(own)),
         }
     }
 
@@ -236,8 +244,12 @@ impl Satellites {
     }
 
     /// The other rooms as the body's widget lists them, in the alphabet's order: a room's name
-    /// and its satellites.
-    pub fn list(&self) -> Value {
+    /// and its satellites. An error while this device cannot be told from them: it would be one
+    /// of its own "other" rooms.
+    pub fn list(&self) -> Result<Value, String> {
+        if !self.own_there {
+            return Err("this device's own satellite is not known yet".into());
+        }
         let mut rooms: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for s in self.others() {
             rooms
@@ -245,10 +257,10 @@ impl Satellites {
                 .or_default()
                 .push(&s.entity);
         }
-        rooms
+        Ok(rooms
             .into_iter()
             .map(|(name, entities)| json!({"name": name, "entities": entities}))
-            .collect()
+            .collect())
     }
 
     /// The satellites a spoken room (or an `assist_satellite.*` entity) means; `names`:
@@ -663,6 +675,7 @@ mod tests {
         let alone = Satellites {
             all: vec![h.all[1].clone()],
             own: h.own.clone(),
+            own_there: true,
         };
         assert!(
             alone
@@ -670,6 +683,33 @@ mod tests {
                 .unwrap_err()
                 .contains("only this one")
         );
+    }
+
+    /// The widget's rooms: never this device's, and none while it cannot be told from them.
+    #[test]
+    fn this_device_is_never_one_of_the_other_rooms() {
+        let names = |s: &Satellites| -> Vec<String> {
+            let l = s.list().unwrap();
+            let l = l.as_array().unwrap().iter();
+            l.map(|r| r["name"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(names(&house()), ["Camera Anna", "Camera Luca", "Studio"]);
+        let of = |own: &str, state: &str| {
+            let states = json!([
+                {"entity_id": "assist_satellite.me", "state": state, "attributes": {"friendly_name": "Alfred"}},
+                {"entity_id": "assist_satellite.a", "state": "idle", "attributes": {"friendly_name": "Kitchen"}}]);
+            let none = json!([]);
+            Satellites::from(&states, &json!({"entities": []}), &none, &none, own)
+        };
+        assert_eq!(names(&of("assist_satellite.me", "idle")), ["Kitchen"]);
+        // Its own one not connected yet: known all the same.
+        assert_eq!(
+            names(&of("assist_satellite.me", "unavailable")),
+            ["Kitchen"]
+        );
+        // Before the setup found it, and once it has another name in Home Assistant.
+        assert!(of("", "idle").list().is_err());
+        assert!(of("assist_satellite.renamed", "idle").list().is_err());
     }
 
     #[test]

@@ -382,6 +382,34 @@ fn the_widget_calls_a_room() {
     assert_eq!(shown(&r), [Some(Shown::Calling { rings: false })]);
 }
 
+/// The rooms asked again (Home Assistant changed, the page opened): the request goes out, and
+/// the widget shows the new ones, never one that is gone.
+#[test]
+fn the_rooms_are_asked_again() {
+    let ask = || UiEvent::Intercom(Cmd::AskRooms);
+    let fewer = || {
+        UiEvent::Intercom(Cmd::Rooms(vec![Peer {
+            entities: vec![THERE.into()],
+            name: "Kitchen".into(),
+        }]))
+    };
+    let r = run_setup(Setup::new(
+        sc(vec![Step::Sleep { ms: 800 }, Step::Disconnect]),
+        vec![
+            press(When::View(Phase::Home), 50, rooms),
+            press(When::Ms(100), 0, ask),
+            press(When::Ms(200), 0, fewer),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(r.port("intercom.rooms").len(), 1);
+    let told: Vec<usize> = homes(&r)
+        .iter()
+        .map(|h| h.rooms.as_ref().map_or(0, Vec::len))
+        .collect();
+    assert_eq!(told, [2, 1]);
+}
+
 /// "Tell everyone" on the widget: the microphone opens, one recording goes to every room.
 #[test]
 fn the_widget_tells_everyone() {
