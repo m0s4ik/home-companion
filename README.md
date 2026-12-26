@@ -152,11 +152,12 @@ It downloads the latest release, checks it against its `SHA256SUMS` and runs its
 the two devices it is on and stops on any other. Nothing is asked (but your password, for `sudo`, if you are not
 root): it installs the programs and the services, downloads the speech models of every language and starts; on the
 ThinkSmart View it never lets apt replace the image's Mesa. Then follow the screen, as above. The same command again
-upgrades, and keeps the configuration.
+upgrades, and keeps the configuration; a release candidate newer than the latest release stays. To remove it:
+`/opt/home-companion/install.sh --uninstall`, as root (`--uninstall --purge` for the configuration too).
 
 Options go after `| sh -s --`: `--release <tag>` for another release than the latest (a release candidate, which may
 need the script of its own branch in place of `main`), and the installer's (`--language`, `--ha-url`, `--no-airplay`,
-`--dry-run`…). They, how to do it without this command and how to remove it are in
+`--dry-run`…). They, and how to do it without this command, are in
 [packaging/README.md](packaging/README.md).
 
 ### Updating, and the Wi-Fi

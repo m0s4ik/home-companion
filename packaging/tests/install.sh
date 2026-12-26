@@ -68,7 +68,9 @@ cat >"$T/bin/systemctl" <<SHIM
 echo "systemctl \$*" >>"$LOG"
 case "\$*" in
 *is-active*) [ -e "$T/active" ] ;;
-*NRestarts*) echo 0 ;;
+*NRestarts*) # one more at every question while the body does not stay up
+    [ ! -e "$T/restarting" ] || echo x >>"$T/restarting"
+    cat "$T/restarting" 2>/dev/null | wc -l ;;
 esac
 SHIM
 printf '#!/bin/sh\necho "udevadm $*" >>"%s"\n' "$LOG" >"$T/bin/udevadm"
@@ -93,6 +95,13 @@ cp "$SRC/packaging/install.sh" "$B/install.sh"
 chmod +x "$B/install.sh"
 cp "$SRC/tools/slim-vosk-model.py" "$B/tools/"
 echo "version=$VERSION" >"$B/VERSION"
+CASE="build-bundle.sh"
+# this bundle has the whole of packaging/, the real one what build-bundle.sh lists
+grep -oE 'packaging/[A-Za-z0-9._-]+' "$SRC/tools/release/build-bundle.sh" | sort -u >"$T/listed"
+grep -oE 'HERE/packaging/[A-Za-z0-9._-]+' "$SRC/packaging/install.sh" | sed 's/^HERE.//' | sort -u >"$T/wanted"
+while read -r f; do
+    is "$f, which install.sh wants, is in the bundle" grep -qxF "$f" "$T/listed"
+done <"$T/wanted"
 CLEAN_PATH=$PATH
 export PATH="$T/bin:$PATH"
 I=$B/install.sh
@@ -168,7 +177,18 @@ done
 
 # ---------------------------------------------------------------- the ThinkSmart View, installed
 CASE="ThinkSmart View, install"
+# the package lists are older than the mirror: the first download fails
+cat >"$T/bin/apt-get" <<SHIM
+#!/bin/sh
+echo "apt-get \$*" >>"$LOG"
+case "\$*" in *-s\ *) ;; install*) [ -e "$T/apt-failed" ] || { touch "$T/apt-failed"; exit 100; } ;; esac
+exec /usr/bin/apt-get "\$@"
+SHIM
+chmod +x "$T/bin/apt-get"
 passes "$I" --yes --no-reflexes
+says "again, with new package lists"
+is "the second time apt may remove nothing" grep -q 'apt-get install .*--no-remove' "$LOG"
+rm "$T/bin/apt-get"
 is "the body with the GPU" cmp "$B/opt/home-companion" "$OPT/home-companion"
 is "UxPlay" test -x "$OPT/airplay/uxplay"
 is "the backlight's rule" test -e /etc/udev/rules.d/99-home-companion-backlight.rules
@@ -176,8 +196,12 @@ is "iw installed" test -x /usr/sbin/iw
 isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
 isnt "no Echo values in the configuration" grep -q 'lcd-backlight' "$TOML"
 is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
-CASE="ThinkSmart View, uninstall"
-passes "$I" --uninstall --purge
+says "Remove:        $OPT/install.sh --uninstall"
+CASE="ThinkSmart View, uninstall with the copy left on the device"
+stops "$OPT/install.sh" --yes
+says "only --uninstall"
+passes "$OPT/install.sh" --uninstall --purge
+isnt "users gone" getent passwd home-companion
 isnt "programs gone" test -e "$OPT"
 isnt "configuration gone" test -e /etc/home-companion
 is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
@@ -237,7 +261,7 @@ sed -i 's/^\[update\]$/[update]\ncheck = false/' "$TOML"
 cp "$TOML" "$T/toml"
 passes "$I" --yes --no-reflexes
 is "the configuration kept" cmp "$TOML" "$T/toml"
-says "check = false"
+says "does not look for new versions by itself"
 isnt "echoshow-audio not restarted: nothing changed" grep -q 'echoshow-audio' "$LOG"
 
 # ---------------------------------------------------------------- the units
@@ -288,7 +312,7 @@ while [ \$# -gt 0 ]; do
     shift
 done
 case "\$url" in
-*/releases/latest) [ -z "\$effective" ] || echo "https://github.com/m0s4ik/home-companion/releases/tag/v$VERSION"; exit 0 ;;
+*/releases/latest) [ -z "\$effective" ] || echo "https://github.com/m0s4ik/home-companion/releases/tag/\$(cat "$T/latest")"; exit 0 ;;
 https://github.com/m0s4ik/home-companion/releases/download/v$VERSION/*) f=$T/github/\${url##*/} ;;
 *) exit 22 ;;
 esac
@@ -296,6 +320,7 @@ esac
 if [ -n "\$head" ]; then echo "content-length: \$(stat -c %s "\$f")"; else cp "\$f" "\$out"; fi
 SHIM
 chmod +x "$T/bin/curl"
+echo "v$VERSION" >"$T/latest"
 SHA=$(cut -d' ' -f1 "$T/github/SHA256SUMS")
 sed 's/^SETTLE=.*/SETTLE=2/' "$SRC/packaging/home-companion-update.sh" >"$T/update.sh"
 update() {
@@ -331,6 +356,7 @@ isnt "the drop-in gone" test -e "$UNITS/home-companion.service.d"
 is "the mute button as the system had it" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
 is "echoshow-audio restarted" grep -q 'restart echoshow-audio' "$LOG"
 isnt "programs gone" test -e "$OPT"
+isnt "the updater's copy of the ones before too" test -e /var/lib/home-companion-update
 is "the configuration kept" cmp "$TOML" "$T/toml"
 passes "$I" --uninstall --purge
 isnt "and gone with --purge" test -e /etc/home-companion
@@ -346,10 +372,54 @@ passes update
 is "done" phase "done"
 is "the body with the GPU" cmp "$B/opt/home-companion" "$OPT/home-companion"
 isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
+
+# An older version, told apart in a program, a unit and the lack of the firewall file: back as it was
+snapshot() {
+    find "$OPT" "$UNITS"/home-companion* /etc/home-companion /etc/nftables.d -printf '%p %y %m %u:%g\n' | sort
+    find "$OPT" "$UNITS"/home-companion* /etc/home-companion /etc/nftables.d -type f -exec sha256sum {} + | sort
+}
+older() {
+    echo "version=0.0.1" >"$OPT/VERSION"
+    echo older >>"$OPT/home-companion"
+    echo '# older' >>"$UNITS/home-companion.service"
+    rm -f "$OPT/install.sh" /etc/nftables.d/home-companion.nft
+    snapshot >"$T/before"
+}
+CASE="ThinkSmart View, an update whose install.sh fails late"
+older
+echo 'include "/etc/nftables.d/*.nft"' >>/etc/nftables.conf # the image's does, Debian's does not
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/nft"
+chmod +x "$T/bin/nft"
+stops update
+is "the firewall refused it" grep -q 'the firewall rejects' /var/lib/home-companion/update/install.log
+is "rolled back" phase rolled-back
+snapshot >"$T/after"
+is "everything as it was" cmp "$T/before" "$T/after"
+printf '#!/bin/sh\nexit 0\n' >"$T/bin/nft"
+CASE="ThinkSmart View, an update that does not stay up"
+older
+: >"$T/restarting"
+stops update
+rm "$T/restarting"
+is "rolled back" phase rolled-back
+is "for that" grep -q 'did not stay up' /var/lib/home-companion/update/status
+is "the services restarted" grep -q 'restart home-companion-brain.service home-companion.service' "$LOG"
+rm -f /etc/nftables.d/home-companion.nft # the updater leaves a firewall file that was not there: harmless
+snapshot >"$T/after"
+is "everything as it was" cmp "$T/before" "$T/after"
 passes "$I" --uninstall --purge
+rm "$T/bin/nft"
+sed -i '$d' /etc/nftables.conf
+
+CASE="get.sh, the real install.sh"
+G=$SRC/packaging/get.sh
+passes sh "$G" --no-reflexes
+is "installed" grep -qx "version=$VERSION" "$OPT/VERSION"
+REMOVE=$(sed -n 's/^Remove: *\([^ ]*\) .*/\1/p' "$OUT")
+passes "$REMOVE" --uninstall --purge
+isnt "removed with the command it printed" test -e "$OPT"
 
 CASE="get.sh"
-G=$SRC/packaging/get.sh
 # a bundle whose install.sh only says how it was called
 printf '#!/bin/sh\necho "install.sh $*" >>"%s"\n' "$LOG" >"$B/install.sh"
 (cd "$T" && tar -czf "github/$NAME.tar.gz" "$NAME" && cd github && sha256sum "$NAME.tar.gz" >SHA256SUMS)
@@ -357,6 +427,37 @@ passes sh "$G"
 is "the latest release, install.sh --yes" grep -qx "install.sh --yes" "$LOG"
 passes sh "$G" --language it --release "v$VERSION" --name "Two Words"
 is "that release, the other options to install.sh" grep -qx "install.sh --yes --language it --name Two Words" "$LOG"
+# latest, installed: the installed one is newer (a release candidate comes before its release)
+mkdir -p "$OPT"
+for v in "v1.0.0-rc1 1.0.0" "v1.0.0-rc1 1.0.0-rc2" "v0.9.0 1.0.0-rc1"; do
+    echo "${v% *}" >"$T/latest"
+    echo "version=${v#* }" >"$OPT/VERSION"
+    stops sh "$G"
+    says "home-companion ${v#* } is installed, newer than the latest release"
+    isnt "nothing downloaded" grep -q 'releases/download' "$LOG"
+done
+passes sh "$G" --release "v$VERSION"
+for v in "v1.0.0 1.0.0-rc1" "v1.0.0 1.0.0"; do
+    echo "${v% *}" >"$T/latest"
+    echo "version=${v#* }" >"$OPT/VERSION"
+    stops sh "$G"
+    says "no release v1.0.0" # not in this GitHub: it got as far as the download
+done
+echo "v$VERSION" >"$T/latest"
+echo "version=99.0.0" >"$OPT/VERSION"
+passes sh "$G" --uninstall
+is "a newer one is removed all the same" grep -qx "install.sh --yes --uninstall" "$LOG"
+rm -r "$OPT"
+# cut anywhere before its last line, it runs nothing
+: >"$LOG"
+size=$(($(wc -c <"$G") - $(tail -n 1 "$G" | wc -c)))
+cut=100
+while [ "$cut" -lt "$size" ]; do
+    head -c "$cut" "$G" | sh >/dev/null 2>&1 || true
+    cut=$((cut + 100))
+done
+head -c "$size" "$G" | sh >/dev/null 2>&1 || true
+isnt "a download cut in half runs nothing" test -s "$LOG"
 stops sh "$G" --release v9.9.9
 says "no release v9.9.9"
 stops sh "$G" --release "../x"

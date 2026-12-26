@@ -23,9 +23,9 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 Or with this bundle, from a computer:
 
 ```sh
-scp home-companion-<version>-arm64.tar.gz root@<device>:/tmp/
+scp home-companion-<version>-arm64.tar.gz root@<device>:/var/tmp/
 ssh root@<device>
-cd /tmp && tar xzf home-companion-<version>-arm64.tar.gz && cd home-companion-<version>-arm64
+cd /var/tmp && tar xzf home-companion-<version>-arm64.tar.gz && cd home-companion-<version>-arm64
 ./install.sh
 ```
 
@@ -45,7 +45,8 @@ satellite, its tools, the conversation agent, the voice pipeline). Say "Okay Alf
 
 - **Upgrade**: unpack the newer bundle and run its `install.sh`; the configuration and the state are kept
   (on a terminal it asks whether to keep the configuration: Enter keeps it) and the services restart.
-- **Remove**: `./install.sh --uninstall` (configuration and state stay), `--uninstall --purge` (everything).
+- **Remove**: `/opt/home-companion/install.sh --uninstall` on the device, as root (configuration and state stay), or
+  `--uninstall --purge` (everything).
 - **Log**: `journalctl -u home-companion -f`. Configuration keys and defaults:
   `/opt/home-companion/home-companion --print-config`.
 

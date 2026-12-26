@@ -11,6 +11,7 @@
 #   ./install.sh --language it --ha-url http://192.0.2.10:8123
 #   ./install.sh --dry-run           # prints what it would do, changes nothing
 #   ./install.sh --uninstall [--purge]
+# On the device its copy, /opt/home-companion/install.sh, only removes: it needs no bundle.
 #
 # Idempotent: run it again (or a newer bundle's) to upgrade; the configuration in /etc/home-companion and
 # the state in /var/lib/home-companion* are kept, the services restarted. Layout: packaging/README.md.
@@ -144,8 +145,11 @@ yesno() {
     done
 }
 
-{ [ -f "$HERE/VERSION" ] && [ -d "$HERE/opt" ]; } || die "run install.sh from the unpacked release bundle ($HERE has no VERSION/opt)"
-BUNDLE_VERSION=$(sed -n 's/^version=//p' "$HERE/VERSION")
+# To remove no bundle is needed: the copy in $PREFIX does it
+if [ -z "$UNINSTALL" ]; then
+    { [ -f "$HERE/VERSION" ] && [ -d "$HERE/opt" ]; } || die "run install.sh from the unpacked release bundle ($HERE has no VERSION/opt); from here only --uninstall [--purge]"
+    BUNDLE_VERSION=$(sed -n 's/^version=//p' "$HERE/VERSION")
+fi
 if [ "$(id -u)" != 0 ]; then
     [ -n "$DRY" ] || die "run it as root"
     warn "not root: a dry run only, some checks may be incomplete"
@@ -206,7 +210,10 @@ if [ -n "$UNINSTALL" ]; then
         run rm -f "$NFT_FILE"
         systemctl -q is-active nftables 2>/dev/null && run systemctl reload nftables
     fi
-    [ -d "$PREFIX" ] && run rm -rf "$PREFIX"
+    # the programs, and the copy of the ones before that the updater keeps (home-companion-update.sh, KEEP)
+    for d in "$PREFIX" /var/lib/home-companion-update; do
+        [ -e "$d" ] && run rm -rf "$d"
+    done
     run systemctl daemon-reload
     run udevadm control --reload
     if [ -n "$PURGE" ]; then
@@ -219,7 +226,7 @@ if [ -n "$UNINSTALL" ]; then
         done
         say "removed, configuration, state and users included"
     else
-        say "removed; kept: $ETC, /var/lib/home-companion*, /var/cache/home-companion-web, the users (--purge removes them)"
+        say "removed; kept: $ETC, /var/lib/home-companion, -brain and -web, /var/cache/home-companion-web, the users (--uninstall --purge removes them)"
     fi
     note "Debian packages installed for home-companion stay (apt-get autoremove does not know them)."
     exit 0
@@ -256,7 +263,7 @@ esac
 
 PREVIOUS=$(sed -n 's/^version=//p' "$PREFIX/VERSION" 2>/dev/null || true)
 if [ -n "$PREVIOUS" ]; then
-    note "installed: $PREVIOUS (upgrade)"
+    note "installed now: $PREVIOUS"
 elif [ -x "$PREFIX/home-companion" ]; then
     note "installed: an earlier copy without a version (upgrade)"
 fi
@@ -344,7 +351,7 @@ else
         if awk '/^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s) }
             s ~ /^\[update\]/ && /^[[:space:]]*check[[:space:]]*=[[:space:]]*false/ { f = 1 }
             END { exit !f }' "$ETC/home-companion.toml"; then
-            warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions; remove the line to get them"
+            warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions by itself; remove the line to have them announced"
         fi
     else
         grep -A3 '^\[airplay\]' "$ETC/home-companion.toml" 2>/dev/null | grep -q '^enabled *= *true' && AIRPLAY=${AIRPLAY:-yes}
@@ -379,7 +386,14 @@ if [ -n "$MISSING" ]; then
         fi
         note "$(printf '%s\n' "$SIM" | grep -c '^Inst ') packages, nothing removed"
         # shellcheck disable=SC2086
-        run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $MISSING
+        if ! run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $MISSING; then
+            # old package lists name files the mirror no longer has: once more with new ones
+            warn "apt did not install them: again, with new package lists"
+            run apt-get update -q
+            # shellcheck disable=SC2086
+            run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove $MISSING ||
+                die "apt cannot install$MISSING"
+        fi
     elif [ -n "$DRY" ]; then
         warn "apt cannot install$MISSING yet (no package lists?): a real run updates them first"
     else
@@ -454,6 +468,8 @@ done
 put "$HERE/opt/lib/libvosk.so" "$PREFIX/lib/libvosk.so" 0755
 # Updates from the screen (Settings -> Info): the root side (crates/home-companion/src/update.rs)
 put "$HERE/packaging/home-companion-update.sh" "$PREFIX/home-companion-update.sh" 0755
+# To remove it all without the bundle
+put "$HERE/install.sh" "$PREFIX/install.sh" 0755
 # A reboot for an audio that does not start (crates/home-companion/src/audio_down.rs): home-companion.service
 put "$HERE/packaging/home-companion-audio-reboot.sh" "$PREFIX/home-companion-audio-reboot.sh" 0755
 [ "$DEVICE" = echo ] || put "$HERE/opt/airplay/uxplay" "$PREFIX/airplay/uxplay" 0755
@@ -676,5 +692,5 @@ Next:
 
 Configuration: $ETC/home-companion.toml (then systemctl restart home-companion)
 Log:           journalctl -u home-companion -f
-Remove:        $HERE/install.sh --uninstall [--purge]
+Remove:        $PREFIX/install.sh --uninstall [--purge]
 EOF

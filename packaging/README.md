@@ -27,7 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 ```
 
 [get.sh](get.sh) downloads the latest release's bundle (or `--release`'s, release candidates too), checks it against
-the release's `SHA256SUMS` and runs its `install.sh --yes` with the other options. Releases before 0.6.0 do not know the
+the release's `SHA256SUMS` and runs its `install.sh --yes` with the other options. When the installed version is newer
+than the latest release (a release candidate) it stops: `--release <tag>` goes back to an older one on purpose. Releases before 0.6.0 do not know the
 Echo Show 5: their installer stops there. Until a release is out of its branch, take `get.sh` from that branch
 (`.../home-companion/<branch>/packaging/get.sh`).
 
@@ -44,7 +45,7 @@ locales, this directory's units, firewall and udev files, the configuration temp
 `tools/slim-vosk-model.py`, [INSTALL.md](INSTALL.md), the licences and `THIRD-PARTY.md` (every Rust crate inside with its
 licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
 `SHA256SUMS` beside the bundle (publish both), stops when the version is not the one of
-`crates/home-companion/Cargo.toml` or a body asks for a library it should not, and refuses to finish if a
+`crates/home-companion/Cargo.toml` or a body asks for a library it should not (or the ThinkSmart View's not for `libgbm.so.1`), and refuses to finish if a
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
 which the amd64 cross setup does not have: it is built where that exists (`make -C web/home-companion-web` on an arm64
 Debian 13 with the WPE backport) and passed as `WEB_HELPER`; the script builds it itself when the arm64 pkg-config file
@@ -60,7 +61,7 @@ On the device, as root, from the unpacked bundle ([INSTALL.md](INSTALL.md) is th
 ./install.sh                                   # nothing is asked: language and Home Assistant on the screen
 ./install.sh --language it --ha-url http://192.0.2.10:8123 --name Alfred
 ./install.sh --dry-run                         # what it would do, nothing changed
-./install.sh --uninstall [--purge]
+./install.sh --uninstall [--purge]             # or, without the bundle, /opt/home-companion/install.sh --uninstall [--purge]
 ```
 
 | Option | |
@@ -80,7 +81,7 @@ What it does, in order (a step already done is skipped, so the same run is the u
 2. Debian packages: `libasound2t64 libdrm2 libstdc++6 libgcc-s1 libatomic1 python3 curl ca-certificates nftables
    avahi-daemon avahi-utils iw` (`libdrm2` on the ThinkSmart View only), plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
    (`apt-get -s`): if apt would remove anything (`Remv`, e.g. `mesa-freedreno` for Debian's Mesa) it stops, else
-   `apt-get install --no-install-recommends`. On the Echo Show 5 it then checks the programs' libraries, and stops with
+   `apt-get install --no-install-recommends` (once more with new package lists if that fails). On the Echo Show 5 it then checks the programs' libraries, and stops with
    nothing replaced if one is missing.
 3. Users and groups, system users without a login: `home-companion` (also in `home-companion-brain` and
    `home-companion-web`, to reach their sockets), `home-companion-brain`, `home-companion-web`. The device groups
@@ -102,10 +103,12 @@ What it does, in order (a step already done is skipped, so the same run is the u
 9. Prints the next step: Altro → Home Assistant on the screen shows the QR code; after the link the device sets up
    Home Assistant by itself (Wyoming satellite, MCP tools, agent, pipeline).
 
-`--uninstall` stops, disables and removes the units, the udev rule, the firewall file and `/opt/home-companion`
-(the downloaded models too); `/etc/home-companion`, the state and the users stay unless `--purge`. The Debian
-packages it installed stay. On the Echo Show 5
-the drop-in goes too, and the mute button is the system's again.
+`--uninstall` stops, disables and removes the units, the udev rule, the firewall file, `/opt/home-companion`
+(the downloaded models too) and the previous version the updater keeps in `/var/lib/home-companion-update`;
+`/etc/home-companion`, the state and the users stay unless `--purge`. The Debian packages it installed stay. On the
+Echo Show 5 the drop-in goes too, and the mute button is the system's again. Every installation leaves a copy of
+`install.sh` in `/opt/home-companion` for this; after an `--uninstall` it is gone too, and a later `--uninstall --purge`
+goes through `get.sh`: `curl … get.sh | sh -s -- --uninstall --purge`.
 
 [tests/install.sh](tests/install.sh) tries all this for both devices in a throwaway Debian 13 arm64 container (the CI
 runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/install.sh`.
@@ -117,6 +120,7 @@ runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/inst
 | `/opt/home-companion/home-companion` | the body (`cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu`; on the Echo Show 5 `--features fbdev`) |
 | `/opt/home-companion/characters/`, `/opt/home-companion/locales/` | the character (with its wake and stop word models) and the on-screen text |
 | `/opt/home-companion/VERSION` | the installed bundle's version and commit |
+| `/opt/home-companion/install.sh` | the installer that put it there, kept for `--uninstall [--purge]` |
 | `/etc/home-companion/home-companion.toml` | configuration (`home-companion --print-config` shows every key with its value) |
 | `/var/lib/home-companion/` | state (timers, settings, the QR link's tokens in `ha-auth.json`, AirPlay), created by systemd (`StateDirectory`) |
 | `/etc/systemd/system/home-companion.service` | [home-companion.service](home-companion.service) |

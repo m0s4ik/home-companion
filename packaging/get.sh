@@ -8,18 +8,23 @@
 #   curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
 #   ... | sh -s -- --release v0.6.0-rc3        # that release instead of the latest (release candidates too)
 #   ... | sh -s -- --language it               # every other option goes to install.sh (packaging/README.md)
+#   ... | sh -s -- --uninstall [--purge]       # like /opt/home-companion/install.sh, which downloads nothing
 #
 # It downloads the release's bundle, checks it against the release's SHA256SUMS and runs its
 # install.sh --yes, which knows the device, stops on any other and keeps an existing configuration.
+# An installed version newer than the latest release (a release candidate) stays: only --release goes back.
 set -eu
 
 REPO=m0s4ik/home-companion
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+# newer A B: version A comes after B (0.6.0-rc2 before 0.6.0, as ~ says to dpkg and - does not)
+newer() { dpkg --compare-versions "$(echo "$1" | sed 's/-/~/')" gt "$(echo "$2" | sed 's/-/~/')"; }
+
 # In a function, called on the last line: a download cut in half runs nothing.
 main() {
-    TAG=
+    TAG='' REMOVE=''
     # What is not ours stays in "$@", for install.sh
     n=$#
     while [ "$n" -gt 0 ]; do
@@ -34,7 +39,10 @@ main() {
             n=$((n - 1))
             ;;
         --release=*) TAG=${a#*=} ;;
-        *) set -- "$@" "$a" ;;
+        *)
+            [ "$a" != --uninstall ] || REMOVE=1
+            set -- "$@" "$a"
+            ;;
         esac
     done
 
@@ -57,6 +65,10 @@ main() {
         */releases/tag/*) TAG=${URL##*/} ;;
         *) die "no latest release at https://github.com/$REPO/releases: name one with --release TAG" ;;
         esac
+        NOW=$(sed -n 's/^version=//p' /opt/home-companion/VERSION 2>/dev/null) || NOW=
+        if [ -n "$NOW" ] && [ -z "$REMOVE" ] && newer "$NOW" "${TAG#v}"; then
+            die "home-companion $NOW is installed, newer than the latest release ${TAG#v}: nothing was changed (--release $TAG goes back to it)"
+        fi
     fi
     case "$TAG" in
     *[!A-Za-z0-9._-]* | -* | .*) die "not a release tag: $TAG" ;;
