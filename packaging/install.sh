@@ -57,8 +57,13 @@ AIRPLAY_PLUGINS="libgstapp.so libgstaudioconvert.so libgstaudioresample.so libgs
 # tools/airplay/uxplay-1.73.7-home-companion.patch, check_plugins.
 ECHO_AIRPLAY_PACKAGES="gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64"
 ECHO_AIRPLAY_PLUGINS="libgstcoreelements.so libgstapp.so libgstlibav.so libgstaudioconvert.so libgstaudioresample.so libgstvolume.so"
-# Room that must stay free there once they are in, in KiB
+# Room that must stay free there besides what echo_room counts, in KiB
 ECHO_AIRPLAY_SPARE=65536
+# Updates from the screen (home-companion-update.sh): where it unpacks this bundle, what it keeps of the version
+# before, how it says it goes
+UPDATE_WORK=/var/tmp/home-companion-update
+UPDATE_KEEP=/var/lib/home-companion-update/previous
+UPDATE_STATUS=/var/lib/home-companion/update/status
 # In [airplay] of a configuration from before the Echo Show 5 had AirPlay: install.sh has set `enabled` once
 AIRPLAY_MARK="Set by install.sh when the Echo Show 5 got AirPlay"
 WPE_MIN=2.54
@@ -138,6 +143,16 @@ run() {
 installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 pkg_version() { dpkg-query -W -f='${Version}' "$1" 2>/dev/null; }
 have_unit() { [ -f "$UNITS/$1" ]; }
+
+kib() { du -sk "$@" 2>/dev/null | awk '{ n = $1 } END { print n + 0 }'; } # of the last one, what it alone holds
+# What apt and dpkg left half done (the power gone in the middle of it) stops every installation after
+dpkg_repair() {
+    [ -n "$(dpkg --audit 2>/dev/null)" ] || ls /var/lib/dpkg/updates/[0-9]* >/dev/null 2>&1 || return 0
+    say "dpkg was interrupted: finishing what it had begun"
+    run env DEBIAN_FRONTEND=noninteractive dpkg --configure -a ||
+        run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-remove --fix-broken ||
+        warn "dpkg could not finish: see dpkg --audit"
+}
 
 # yesno VAR "question" yes|no: on a terminal the answer (Enter = the default); with --yes the default.
 yesno() {
@@ -432,6 +447,7 @@ fi
 [ "$AIRPLAY" = yes ] && [ "$AIRPLAY_RUNTIME" = no ] && [ "$DEVICE" != echo ] && note "AirPlay runtime missing:$AIRPLAY_MISSING"
 
 # ---------------------------------------------------------------- Debian packages
+dpkg_repair
 MISSING=
 for p in $CORE_PACKAGES; do installed "$p" || MISSING="$MISSING $p"; done
 # (the Echo Show 5's come after the files: echo_airplay)
@@ -600,9 +616,123 @@ else
     note "reflexes: no models (--no-reflexes)"
 fi
 
+# ---------------------------------------------------------------- systemd, udev, firewall
+say "services, udev rule, firewall"
+put "$HERE/packaging/home-companion.service" "$UNITS/home-companion.service" 0644
+if [ "$DEVICE" = echo ]; then
+    run install -d -m 0755 "${ECHO_DROPIN%/*}"
+    put "$HERE/packaging/echo-show-5.service.conf" "$ECHO_DROPIN" 0644
+fi
+put "$HERE/packaging/home-companion-brain.service" "$UNITS/home-companion-brain.service" 0644
+put "$HERE/packaging/home-companion-update.service" "$UNITS/home-companion-update.service" 0644
+put "$HERE/packaging/home-companion-update.path" "$UNITS/home-companion-update.path" 0644
+put "$HERE/packaging/home-companion-panel.socket" "$UNITS/home-companion-panel.socket" 0644
+put "$HERE/packaging/home-companion-panel.service" "$UNITS/home-companion-panel.service" 0644
+# where the body asks for an update (the path unit watches it) and the service says how it goes
+run install -d -m 0750 -o home-companion -g home-companion /var/lib/home-companion/update
+if [ "$WEB_AVAILABLE" = yes ]; then
+    put "$HERE/packaging/home-companion-web.service" "$UNITS/home-companion-web.service" 0644
+    # mesa-freedreno 26.3.0-2 fixes freedreno's GMEM loop: the browser no longer needs sysmem rendering
+    if dpkg --compare-versions "$(pkg_version mesa-freedreno)" ge "$MESA_GMEM_FIXED" 2>/dev/null; then
+        run mkdir -p "$UNITS/home-companion-web.service.d"
+        if [ -n "$DRY" ]; then
+            printf '    + write %s\n' "$WEB_MESA_DROPIN"
+        else
+            printf '# written by install.sh: mesa-freedreno %s has the GMEM fix\n[Service]\nEnvironment=FD_MESA_DEBUG=\n' \
+                "$(pkg_version mesa-freedreno)" > "$WEB_MESA_DROPIN"
+        fi
+    elif [ -e "$WEB_MESA_DROPIN" ]; then
+        run rm -f "$WEB_MESA_DROPIN"
+    fi
+elif have_unit home-companion-web.service; then
+    run systemctl disable home-companion-web.service
+    run rm -f "$UNITS/home-companion-web.service"
+fi
+# The Echo Show 5's light is not a "backlight" for the kernel: its system has a rule of its own
+if [ "$DEVICE" != echo ]; then
+    put "$HERE/packaging/99-home-companion-backlight.rules" "$UDEV_RULE" 0644
+    run udevadm control --reload
+    run udevadm trigger -s backlight
+fi
+if [ -d /etc/nftables.d ] && grep -qs 'nftables.d' /etc/nftables.conf; then
+    if [ -e "$NFT_FILE" ] && cmp -s "$HERE/packaging/home-companion.nft" "$NFT_FILE"; then
+        note "firewall: $NFT_FILE unchanged"
+    else
+        [ -e "$NFT_FILE" ] && run cp -p "$NFT_FILE" "$NFT_FILE.prev"
+        put "$HERE/packaging/home-companion.nft" "$NFT_FILE" 0644
+        if [ -n "$DRY" ]; then
+            printf '    + nft -c -f /etc/nftables.conf && systemctl reload nftables\n'
+        elif nft -c -f /etc/nftables.conf; then
+            rm -f "$NFT_FILE.prev"
+            systemctl -q is-active nftables && systemctl reload nftables
+        else
+            if [ -e "$NFT_FILE.prev" ]; then mv -f "$NFT_FILE.prev" "$NFT_FILE"; else rm -f "$NFT_FILE"; fi
+            die "the firewall rejects $NFT_FILE (left as it was): see the nft error above"
+        fi
+    fi
+else
+    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012) from the LAN by hand"
+fi
+
+# An upgrade is whole from here on: whatever stops the rest leaves the new version, not half of each
+run install -m 0644 "$HERE/VERSION" "$PREFIX/VERSION"
+run systemctl daemon-reload
+
 # ---------------------------------------------------------------- AirPlay on the Echo Show 5
-# Its packages, last of all that takes room: the device has little. What stops them (no room, no network) leaves
-# AirPlay off and says why; everything else is installed all the same.
+# Its packages, last of all that takes room and time: the device has little, and minutes of dpkg are long enough for
+# someone to pull the plug. What stops them (no room, no network) leaves AirPlay off and says why; everything else is
+# installed all the same.
+#
+# echo_room INSTALLED DOWNLOAD (KiB): false when they do not fit, WHY says it. They must not take the room of the
+# version before, put back when the new one does not stay up, nor of the next update from the screen.
+echo_room() {
+    bundle=$(kib "$HERE")
+    keep=0
+    if [ -z "$DRY" ]; then
+        case "$HERE" in "$UPDATE_WORK"/*)
+            # Nothing after this reads the programs of the bundle, nor (with the updater of a version before this
+            # one) its archive.
+            rm -rf "$HERE/opt"
+            rm -f "$HERE.tar.gz"
+            # That updater keeps a whole copy, the speech models too: the same files are one.
+            old=$UPDATE_KEEP/opt/reflex
+            if [ -d "$old" ] && diff -rq "$old" "$PREFIX/reflex" >/dev/null 2>&1; then
+                rm -rf "$old.new"
+                if cp -al "$PREFIX/reflex" "$old.new" 2>/dev/null; then
+                    rm -rf "$old"
+                    mv "$old.new" "$old"
+                else
+                    rm -rf "$old.new"
+                fi
+            fi
+            # and copies it once more to put it back
+            keep=$(kib "$UPDATE_KEEP/opt") ;;
+        esac
+    fi
+    # What goes by itself before the next update takes its room: this bundle, and the version kept (what it does not
+    # share with the one installed)
+    goes=0
+    case "$HERE" in /var/tmp/home-companion-*) goes=$(kib "$HERE") ;; esac
+    [ ! -d "$UPDATE_KEEP/opt" ] || goes=$((goes + $(kib "$PREFIX" "$UPDATE_KEEP/opt")))
+    # The next update: a bundle like this one, and its archive or the programs kept
+    next=$((2 * bundle - goes))
+    must=$2
+    [ "$must" -ge "$keep" ] || must=$keep
+    [ "$must" -ge "$next" ] || must=$next
+    must=$((must + $1 + ECHO_AIRPLAY_SPARE))
+    free=$(df -Pk "$ARCH_LIBS" | awk 'NR == 2 { print $4 }')
+    note "$(($1 / 1024)) MB, $(($2 / 1024)) MB of download; $((must / 1024)) MB must be free, $((free / 1024)) are"
+    [ "$free" -ge "$must" ] || {
+        WHY="not enough room, $((must / 1024)) MB must be free and there are $((free / 1024))"
+        return 1
+    }
+}
+# The download has a time limit: the updater's service has one for everything, and then stops where it is
+echo_apt() {
+    # shellcheck disable=SC2086
+    run env DEBIAN_FRONTEND=noninteractive timeout 480 apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false --download-only $MISSING &&
+        run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false $MISSING
+}
 echo_airplay() { # false: not done, WHY says it
     MISSING=
     for p in $AIRPLAY_PACKAGES; do installed "$p" || MISSING="$MISSING $p"; done
@@ -623,22 +753,14 @@ echo_airplay() { # false: not done, WHY says it
             return 1
         fi
         # shellcheck disable=SC2046
-        need=$(apt-cache show --no-all-versions $(printf '%s\n' "$SIM" | awk '$1 == "Inst" { print $2 }') |
-            awk '/^Installed-Size:/ { i += $2 } /^Size:/ { d += $2 } END { printf "%d", i + d / 1024 }')
-        # Started by the updater of a version before this one: the archive it has unpacked this from is still there
-        case "$HERE" in /var/tmp/home-companion-update/*) [ ! -f "$HERE.tar.gz" ] || run rm -f "$HERE.tar.gz" ;; esac
-        free=$(df -Pk "$ARCH_LIBS" | awk 'NR == 2 { print $4 }')
-        note "$(printf '%s\n' "$SIM" | grep -c '^Inst ') packages, $((need / 1024)) MB with their download, $((free / 1024)) MB free"
-        if [ "$free" -lt $((need + ECHO_AIRPLAY_SPARE)) ]; then
-            WHY="not enough room, $(((need + ECHO_AIRPLAY_SPARE) / 1024)) MB must be free and there are $((free / 1024))"
-            return 1
-        fi
-        # shellcheck disable=SC2086
-        if ! run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false $MISSING; then
+        SIZES=$(apt-cache show --no-all-versions $(printf '%s\n' "$SIM" | awk '$1 == "Inst" { print $2 }') |
+            awk '/^Installed-Size:/ { i += $2 } /^Size:/ { d += $2 } END { printf "%d %d", i, d / 1024 }')
+        note "$(printf '%s\n' "$SIM" | grep -c '^Inst ') packages"
+        echo_room "${SIZES% *}" "${SIZES#* }" || return 1
+        if ! echo_apt; then
             warn "apt did not install them: again, with new package lists"
-            # shellcheck disable=SC2086
-            if ! { run apt-get update -q &&
-                run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends --no-remove -o APT::Keep-Downloaded-Packages=false $MISSING; }; then
+            dpkg_repair
+            if ! { run apt-get update -q && echo_apt; }; then
                 run apt-get clean
                 WHY="apt cannot install$MISSING"
                 return 1
@@ -720,77 +842,17 @@ else
     fi
 fi
 
-# ---------------------------------------------------------------- systemd, udev, firewall
-say "services, udev rule, firewall"
-put "$HERE/packaging/home-companion.service" "$UNITS/home-companion.service" 0644
-if [ "$DEVICE" = echo ]; then
-    run install -d -m 0755 "${ECHO_DROPIN%/*}"
-    put "$HERE/packaging/echo-show-5.service.conf" "$ECHO_DROPIN" 0644
-fi
-put "$HERE/packaging/home-companion-brain.service" "$UNITS/home-companion-brain.service" 0644
-put "$HERE/packaging/home-companion-update.service" "$UNITS/home-companion-update.service" 0644
-put "$HERE/packaging/home-companion-update.path" "$UNITS/home-companion-update.path" 0644
-put "$HERE/packaging/home-companion-panel.socket" "$UNITS/home-companion-panel.socket" 0644
-put "$HERE/packaging/home-companion-panel.service" "$UNITS/home-companion-panel.service" 0644
-# where the body asks for an update (the path unit watches it) and the service says how it goes
-run install -d -m 0750 -o home-companion -g home-companion /var/lib/home-companion/update
-if [ "$WEB_AVAILABLE" = yes ]; then
-    put "$HERE/packaging/home-companion-web.service" "$UNITS/home-companion-web.service" 0644
-    # mesa-freedreno 26.3.0-2 fixes freedreno's GMEM loop: the browser no longer needs sysmem rendering
-    if dpkg --compare-versions "$(pkg_version mesa-freedreno)" ge "$MESA_GMEM_FIXED" 2>/dev/null; then
-        run mkdir -p "$UNITS/home-companion-web.service.d"
-        if [ -n "$DRY" ]; then
-            printf '    + write %s\n' "$WEB_MESA_DROPIN"
-        else
-            printf '# written by install.sh: mesa-freedreno %s has the GMEM fix\n[Service]\nEnvironment=FD_MESA_DEBUG=\n' \
-                "$(pkg_version mesa-freedreno)" > "$WEB_MESA_DROPIN"
-        fi
-    elif [ -e "$WEB_MESA_DROPIN" ]; then
-        run rm -f "$WEB_MESA_DROPIN"
-    fi
-elif have_unit home-companion-web.service; then
-    run systemctl disable home-companion-web.service
-    run rm -f "$UNITS/home-companion-web.service"
-fi
-# The Echo Show 5's light is not a "backlight" for the kernel: its system has a rule of its own
-if [ "$DEVICE" != echo ]; then
-    put "$HERE/packaging/99-home-companion-backlight.rules" "$UDEV_RULE" 0644
-    run udevadm control --reload
-    run udevadm trigger -s backlight
-fi
-if [ -d /etc/nftables.d ] && grep -qs 'nftables.d' /etc/nftables.conf; then
-    if [ -e "$NFT_FILE" ] && cmp -s "$HERE/packaging/home-companion.nft" "$NFT_FILE"; then
-        note "firewall: $NFT_FILE unchanged"
-    else
-        [ -e "$NFT_FILE" ] && run cp -p "$NFT_FILE" "$NFT_FILE.prev"
-        put "$HERE/packaging/home-companion.nft" "$NFT_FILE" 0644
-        if [ -n "$DRY" ]; then
-            printf '    + nft -c -f /etc/nftables.conf && systemctl reload nftables\n'
-        elif nft -c -f /etc/nftables.conf; then
-            rm -f "$NFT_FILE.prev"
-            systemctl -q is-active nftables && systemctl reload nftables
-        else
-            if [ -e "$NFT_FILE.prev" ]; then mv -f "$NFT_FILE.prev" "$NFT_FILE"; else rm -f "$NFT_FILE"; fi
-            die "the firewall rejects $NFT_FILE (left as it was): see the nft error above"
-        fi
-    fi
-else
-    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012) from the LAN by hand"
-fi
-
 # ---------------------------------------------------------------- libraries check
 for b in home-companion home-companion-brain home-companion-reflex home-companion-panel airplay/uxplay; do
     [ "$b" = airplay/uxplay ] && [ "$AIRPLAY" != yes ] && continue
     f=$PREFIX/$b
     [ -e "$f" ] || f=$HERE/opt/$b
-    if LD_LIBRARY_PATH=$HERE/opt/lib ldd "$f" 2>/dev/null | grep -q 'not found'; then
-        warn "$b: missing libraries: $(LD_LIBRARY_PATH=$HERE/opt/lib ldd "$f" | awk '/not found/ {print $1}' | tr '\n' ' ')"
+    if LD_LIBRARY_PATH=$PREFIX/lib:$HERE/opt/lib ldd "$f" 2>/dev/null | grep -q 'not found'; then
+        warn "$b: missing libraries: $(LD_LIBRARY_PATH=$PREFIX/lib:$HERE/opt/lib ldd "$f" | awk '/not found/ {print $1}' | tr '\n' ' ')"
     fi
 done
 
 # ---------------------------------------------------------------- start
-run install -m 0644 "$HERE/VERSION" "$PREFIX/VERSION"
-run systemctl daemon-reload
 UNITS_ON="home-companion.service home-companion-brain.service"
 [ "$WEB_AVAILABLE" = yes ] && UNITS_ON="$UNITS_ON home-companion-web.service"
 # shellcheck disable=SC2086
@@ -806,7 +868,6 @@ run systemctl try-restart home-companion-panel.service
 if [ -n "$DRY" ] || systemctl -q is-active home-companion.service; then
     # Installing for the updater (Settings -> Updates): the screen counts the seconds down before the
     # restart, which would look like a crash (crates/home-companion/src/update.rs, restart_in).
-    UPDATE_STATUS=/var/lib/home-companion/update/status
     if [ -z "$DRY" ] && grep -qx 'phase=installing' "$UPDATE_STATUS" 2>/dev/null; then
         sed -e 's/^left=.*/left=5/' -e "s/^at=.*/at=$(date +%s)/" "$UPDATE_STATUS" >"$UPDATE_STATUS.tmp" &&
             chown home-companion:home-companion "$UPDATE_STATUS.tmp" &&

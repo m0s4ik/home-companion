@@ -83,7 +83,7 @@ What it does, in order (a step already done is skipped, so the same run is the u
    avahi-daemon avahi-utils iw` (`libdrm2` on the ThinkSmart View only), plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
    (`apt-get -s`): if apt would remove anything (`Remv`, e.g. `mesa-freedreno` for Debian's Mesa) it stops, else
    `apt-get install --no-install-recommends` (once more with new package lists if that fails). On the Echo Show 5 it then checks the programs' libraries, and stops with
-   nothing replaced if one is missing; its AirPlay packages come after step 5 (see "AirPlay" below).
+   nothing replaced if one is missing; its AirPlay packages come after step 6 (see "AirPlay" below).
 3. Users and groups, system users without a login: `home-companion` (also in `home-companion-brain` and
    `home-companion-web`, to reach their sockets), `home-companion-brain`, `home-companion-web`. The device groups
    (`audio video input tty`, `render`) come from the units' `SupplementaryGroups`.
@@ -94,12 +94,12 @@ What it does, in order (a step already done is skipped, so the same run is the u
    alphacephei.com, checked, unpacked, slimmed with `slim-vosk-model.py` (the reflexes decode a closed grammar:
    `graph/Gr.fst` goes, about 50 MB less RAM) into `/opt/home-companion/reflex/<lang>`, with a `.model` file naming
    it. Only the active language's model is loaded; the others cost disk only.
-6. `/etc/home-companion/home-companion.toml` and `brain.toml` from [home-companion.toml.in](home-companion.toml.in)
-   and [brain.toml.in](brain.toml.in), only when missing (or `--new-config`); mode 640, group `home-companion` and
+6. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
+   then `systemctl reload nftables`; a file the firewall rejects is put back as it was), `/opt/home-companion/VERSION`.
+7. On the Echo Show 5 AirPlay's packages. Then `/etc/home-companion/home-companion.toml` and `brain.toml`
+   from [home-companion.toml.in](home-companion.toml.in) and [brain.toml.in](brain.toml.in), only when missing (or `--new-config`); mode 640, group `home-companion` and
    `home-companion-brain`. In one that is kept only `[airplay] enabled` may change, on the Echo Show 5 (see "AirPlay").
-7. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
-   then `systemctl reload nftables`; a file the firewall rejects is put back as it was).
-8. `ldd` on the installed binaries (a warning for a missing library), `/opt/home-companion/VERSION`, `systemctl
+8. `ldd` on the installed binaries (a warning for a missing library), `systemctl
    enable` and start (or restart, on an upgrade; `home-companion-web` restarts with the body, `PartOf`).
 9. Prints the next step: Altro → Home Assistant on the screen shows the QR code; after the link the device sets up
    Home Assistant by itself (Wyoming satellite, MCP tools, agent, pipeline).
@@ -227,9 +227,12 @@ pipeline and the body, in an arm64 container with these packages.
 - Packages: `gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64`, on
   echo-show-debian 122 with what they pull in: 223 MB installed, 72 MB of download. Not `-good` (26 MB more), nor
   `-bad` (some 430 more again, Mesa and LLVM among them).
-- `install.sh` installs them last, only when they fit with 64 MB to spare (about 350 MB free). No room, no network or
+- `install.sh` installs them last, after the units and `VERSION`, only when they fit with 64 MB to spare (about 350 MB
+  free, or more: below). No room, no network or
   something missing afterwards: a warning, AirPlay stays off, everything else is installed, and the next installation or
-  update tries again.
+  update tries again (`dpkg --configure -a` first, if the last one was cut short).
+- Room it leaves besides those 64 MB (`echo_room`): in an update from the screen, what the version before takes when it
+  is put back; always, twice the bundle, for the next update from the screen.
 - A configuration from before the Echo Show 5 had AirPlay says `enabled = false`, which nobody chose: `install.sh`
   (and so an update from the screen) turns it on once and marks it with a comment. After that `enabled = false` stays,
   and so does an `[airplay]` with any other key written by hand. The control centre's switch is kept apart, in the

@@ -248,6 +248,7 @@ cat >"$T/bin/apt-get" <<SHIM
 #!/bin/sh
 echo "apt-get \$*" >>"$LOG"
 case "\$*" in *-s\ *) ;; *) [ ! -e "$T/no-network" ] || exit 100 ;; esac
+case "\$*" in *download-only*) cp "$OPT/VERSION" "$T/version-at-download" 2>/dev/null || : ;; esac
 exec /usr/bin/apt-get "\$@"
 SHIM
 printf '#!/bin/sh\necho "rm $*" >>"%s"\nexec /bin/rm "$@"\n' "$T/removed" >"$T/bin/rm"
@@ -461,16 +462,57 @@ is "the configuration not touched" cmp "$TOML" "$T/before.toml"
 CASE="Echo Show 5, update from the screen, AirPlay in a configuration from before"
 room ""
 # as the updater before this one does: the archive is still there while the packages go in
-sed '/^rm .*some 130 MB/d' "$T/update.sh" >"$T/update-older.sh"
-isnt "(the updater of a version before)" cmp "$T/update.sh" "$T/update-older.sh"
-mv "$T/update.sh" "$T/update-now.sh"
-mv "$T/update-older.sh" "$T/update.sh"
+# and the version kept, and put back, is a whole copy
+# shellcheck disable=SC2016
+sed -e '/^rm .*some 130 MB/d' -e 's/cp -al/cp -a/' -e 's/mv "\$KEEP\/opt"/cp -a "$KEEP\/opt"/' \
+    -e 's/rm -rf "\$WORK" "\$OPT.new"/rm -rf "$OPT.new"/' "$T/update.sh" >"$T/update-older.sh"
+is "(the updater of a version before)" [ "$(diff "$T/update.sh" "$T/update-older.sh" | grep -c '^<')" = 4 ]
+cp "$T/update.sh" "$T/update-now.sh"
+cp "$T/update-older.sh" "$T/update.sh"
+mkdir -p "$OPT/reflex/it/graph"
+fallocate -l 150M "$OPT/reflex/it/graph/model"
+echo "version=0.0.1" >"$OPT/VERSION"
+# INSTALLED DOWNLOAD NEEDED, in MB, as it says them
+sizes() { sed -n 's/^ *\([0-9]*\) MB, \([0-9]*\) MB of download; \([0-9]*\) MB must be free.*/\1 \2 \3/p' "$1"; }
+room 20000
 passes update
-mv "$T/update-now.sh" "$T/update.sh"
 is "done" phase "done"
+is "no room: said in its log" grep -q 'no AirPlay: not enough room' /var/lib/home-companion/update/install.log
+# shellcheck disable=SC2046
+set -- $(sizes /var/lib/home-companion/update/install.log)
+is "room for the version before to be put back is left ($3 MB for $1 + 64)" [ "$3" -ge $(($1 + 64 + 150)) ]
+room $(($3 * 1024 - 2048))
+passes update
+is "just under it: no" grep -q 'no AirPlay: not enough room' /var/lib/home-companion/update/install.log
+room $((($3 + 1) * 1024))
+echo "version=0.0.1" >"$OPT/VERSION"
+passes update
+is "done" phase "done"
+is "its packages came when the new version was all there" grep -qx "version=$VERSION" "$T/version-at-download"
+is "the speech models are not kept twice" [ "$(stat -c %h "$OPT/reflex/it/graph/model")" = 2 ]
+room ""
+rm "$OPT/reflex/it/graph/model"
+cp "$T/update-now.sh" "$T/update.sh"
 is "its archive removed first" grep -q 'rm -f /var/tmp/home-companion-update/.*tar.gz' "$T/removed"
 airplay_is "on" "1 true "
 is "the rest as it was" only_airplay
+is "its packages" test -e /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstlibav.so
+CASE="Echo Show 5, AirPlay leaves room for the next update"
+before
+apt-get remove -y -q gstreamer1.0-libav >/dev/null 2>&1
+fallocate -l 300M "$B/opt/more"
+room 20000
+passes "$I" --yes --no-reflexes
+rm "$B/opt/more"
+# shellcheck disable=SC2046
+set -- $(sizes "$OUT")
+is "for a bundle as large as this one, twice ($3 MB)" [ "$3" -ge $(($1 + 64 + 500)) ]
+room ""
+CASE="Echo Show 5, AirPlay after an installation cut short"
+dpkg-query -s base-files >/var/lib/dpkg/updates/0000
+passes "$I" --yes --no-reflexes
+says "dpkg was interrupted"
+airplay_is "on" "1 true "
 is "its packages" test -e /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstlibav.so
 cp "$T/toml" "$TOML"
 CASE="Echo Show 5, an update that does not stay up on a full disk"
