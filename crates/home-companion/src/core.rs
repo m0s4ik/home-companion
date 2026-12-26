@@ -3384,19 +3384,43 @@ impl Core {
 
     /// Home Assistant cancels the run it is in to announce something, and says nothing about it.
     /// What was being said here goes to it again, from its start, unless it was understood
-    /// already (its command may have been carried out: not twice).
+    /// already (its command may have been carried out: not twice): then the conversation ends
+    /// here, as no answer comes any more.
     fn run_cancelled(&mut self) {
-        let Some(id) = self.run.as_ref().map(|r| r.conv) else {
+        let Some(r) = self.run.clone() else { return };
+        // An answer that has its words is on its way all the same.
+        let coming = |c: &Conversation| c.audio_start_at.is_some();
+        if r.answered
+            || self
+                .conv
+                .as_ref()
+                .is_some_and(|c| c.id == r.conv && coming(c))
+        {
+            return;
+        }
+        let id = r.conv;
+        let Some(c) = self.conv.as_mut().filter(|c| c.id == id) else {
+            self.run_over("an announcement");
             return;
         };
-        let open = matches!(self.phase, Phase::Listening | Phase::Thinking);
-        let Some(c) = self
-            .conv
-            .as_mut()
-            .filter(|c| c.id == id && open && c.transcript_at.is_none() && !c.policy.swallows())
-        else {
+        if c.policy.swallows() || c.transcript_at.is_some() {
+            log::info!(event = "pipeline_left", conversation = id; "Home Assistant left conversation {id} for an announcement: over");
+            // Someone waits for these words: the sound says that they do not come.
+            let awaited = c.policy == AnswerPolicy::Play && self.phase == Phase::Thinking;
+            let stopped = c.policy.swallows();
+            self.close(if stopped { "stopped" } else { "announcement" });
+            self.run_over("an announcement");
+            if awaited {
+                self.cue("cancelled");
+            }
+            if self.phase.in_conversation() {
+                self.go_idle();
+            }
             return;
-        };
+        }
+        if !matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            return;
+        }
         log::info!(event = "pipeline_again", conversation = id; "Home Assistant left conversation {id} for an announcement: its run again");
         c.no_retry = true;
         c.sent = self.said.clone();

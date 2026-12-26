@@ -156,7 +156,8 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   `played` tell the sender. Six at most, five minutes at most, in memory only: a device that starts again loses them, and
   the sender is told "not played there" after eight minutes. Do not disturb turns the ones that wait into missed ones.
   Home Assistant cancels the run it is in to announce something, without a word to the satellite: a question not
-  understood yet goes to it again from its start (`run_cancelled`). And it refuses an announcement while it plays
+  understood yet goes to it again from its start, one understood already ends there (`run_cancelled`: its command may
+  have been carried out, not twice). And it refuses an announcement while it plays
   another one: the sender's brain asks again for three minutes, only the satellites that refused.
 - **The last message is kept** (its voice too, as it came, twelve hours at most, in memory only): Listen on the widget
   and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do

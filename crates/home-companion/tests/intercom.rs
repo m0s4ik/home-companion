@@ -28,6 +28,37 @@ fn announce() -> Step {
     }
 }
 
+/// A message's voice as its brain hands it over: the chime, then a tone up to `ms`. The other
+/// announcements here ([`announce`]) have no chime, as Home Assistant's own.
+fn voice(ms: usize) -> Step {
+    Step::Announce {
+        path: voice_file(ms),
+    }
+}
+fn voice_file(ms: usize) -> std::path::PathBuf {
+    let mut pcm = home_companion::intercom::chime();
+    pcm.extend((pcm.len()..ms * 16).map(|i| ((i as f32 * 0.17).sin() * 6000.0) as i16));
+    let data: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut wav = Vec::new();
+    wav.extend(b"RIFF");
+    wav.extend((36 + data.len() as u32).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(16_000u32.to_le_bytes());
+    wav.extend(32_000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend((data.len() as u32).to_le_bytes());
+    wav.extend(data);
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("hc-voice-{}-{n}.wav", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, wav).unwrap();
+    path
+}
+
 fn from_there(kind: &str) -> UiEvent {
     UiEvent::Intercom(Cmd::Signal(Signal {
         kind: kind.into(),
@@ -1107,4 +1138,45 @@ fn the_turn_during_a_message_with_do_not_disturb() {
 fn the_turn_during_a_message_told_late_with_do_not_disturb() {
     let live = Step::AnnounceLive { path: answer_wav() };
     only_the_turn_was_heard(&a_message_then_the_turn(live, 1200, 300));
+}
+
+/// A question asked and understood, then `rest`.
+fn asked(rest: Vec<Step>, touches: Vec<common::Press>) -> Run {
+    let mut steps = vec![
+        Step::WaitDetection { timeout_ms: 9000 },
+        Step::CollectAudio {
+            min_ms: 900,
+            max_ms: 12000,
+        },
+        Step::SendTranscript {
+            text: "what time is it".into(),
+        },
+    ];
+    steps.extend(rest);
+    steps.push(Step::Disconnect);
+    let mut all = vec![TALK_AT_HOME];
+    all.extend(touches);
+    run_setup(Setup::new(sc(steps), all).mic(vec![Utt::says("")]))
+}
+
+/// Home Assistant leaves a question that it has understood to announce a message: no answer
+/// comes, and the conversation ends at once, not at the end of its time; then the message.
+#[test]
+fn a_question_left_for_a_message_ends_at_once() {
+    let r = asked(
+        vec![
+            Step::Sleep { ms: 500 },
+            Step::ForgetRun,
+            voice(900),
+            Step::Sleep { ms: 2000 },
+        ],
+        vec![press(When::View(Phase::Thinking), 100, message)],
+    );
+    clean(&r);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "announcement".into()));
+    assert_eq!(r.record.run_pipelines.len(), 1, "not asked twice");
+    assert_eq!((r.cues("cancelled"), r.cues("error")), (1, 0));
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((true, true)));
 }
