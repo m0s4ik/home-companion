@@ -473,6 +473,23 @@ airplay_is "on" "1 true "
 is "the rest as it was" only_airplay
 is "its packages" test -e /usr/lib/aarch64-linux-gnu/gstreamer-1.0/libgstlibav.so
 cp "$T/toml" "$TOML"
+CASE="Echo Show 5, an update that does not stay up on a full disk"
+echo "version=0.0.1" >"$OPT/VERSION"
+: >"$T/restarting"
+printf '#!/bin/sh\ncase "$*" in *previous/opt\\ */opt/home-companion.new) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$T/bin/cp"
+chmod +x "$T/bin/cp"
+stops update
+is "rolled back" phase rolled-back
+is "the version before" grep -qx "version=0.0.1" "$OPT/VERSION"
+rm "$T/bin/cp"
+CASE="Echo Show 5, an update whose version before cannot be put back"
+: >"$T/restarting"
+printf '#!/bin/sh\ncase "$*" in *previous/opt\\ *) exit 1 ;; esac\nexec /bin/mv "$@"\n' >"$T/bin/mv"
+chmod +x "$T/bin/mv"
+stops update
+rm "$T/bin/mv" "$T/restarting"
+is "not called rolled back" phase failed
+is "the new one stays, whole" grep -qx "version=$VERSION" "$OPT/VERSION"
 CASE="Echo Show 5, an update that fails"
 echo "version=0.0.1" >"$OPT/VERSION"
 printf '#!/bin/sh\necho "	libmissing.so.9 => not found"\n' >"$T/bin/ldd"
