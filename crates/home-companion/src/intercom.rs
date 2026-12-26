@@ -44,6 +44,14 @@ const RING_EVERY: Duration = Duration::from_secs(4);
 const THEIRS: Duration = Duration::from_secs(100);
 /// A message received can be answered, and its card stays, this long.
 const ANSWERABLE: Duration = Duration::from_secs(600);
+/// A message waits this long at the most for the voice of the device to be free, and so many
+/// of them.
+pub const QUEUE_FOR: Duration = Duration::from_secs(300);
+pub const QUEUE_MAX: usize = 6;
+/// What becomes of a message is awaited this long after it was sent: what is queued there, and
+/// what was sent there and played (its `queued` may come a moment after).
+const QUEUED_THERE: Duration = Duration::from_secs(480);
+const SETTLED: Duration = Duration::from_secs(20);
 /// A card that only tells how it went.
 const TOLD: Duration = Duration::from_secs(6);
 /// The microphone asked for that never opened (the device was busy).
@@ -215,6 +223,8 @@ pub enum Why {
     Busy,
     /// Do not disturb is on there.
     Dnd,
+    /// Queued there, and never played: it waited too long, or the device started again.
+    Late,
     /// The other device did not answer, or Home Assistant could not play the voice there.
     Unreachable,
     /// The microphone heard nobody.
@@ -226,7 +236,11 @@ pub enum Why {
 pub enum Shown {
     Sending,
     Sent,
+    /// The other room's voice is in use: the message is queued there.
+    Queued,
     Failed(Why),
+    /// A message came while the voice of this device is in use: it plays in a moment.
+    Waits,
     /// A message came (heard, or not: do not disturb, a conversation was on). `again`: its voice
     /// is kept, and Repeat plays it.
     Message {
@@ -265,6 +279,8 @@ impl Shown {
             | Shown::Theirs => true,
             Shown::Sending
             | Shown::Sent
+            | Shown::Queued
+            | Shown::Waits
             | Shown::Failed(_)
             | Shown::Message { .. }
             | Shown::MissedCall
@@ -311,9 +327,11 @@ pub enum Act {
 pub struct Situation {
     /// Do not disturb.
     pub dnd: bool,
-    /// A conversation is on, or the intercom's microphone: an announcement now would not be
-    /// heard.
+    /// A conversation is on, or the intercom's microphone. For a message: anything uses the
+    /// voice of the device (it waits in the queue).
     pub talking: bool,
+    /// The queue of the messages is full.
+    pub full: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,13 +380,26 @@ struct Card {
     until: Instant,
 }
 
+/// A message sent, until it is known what became of it everywhere.
+#[derive(Debug)]
+struct Out {
+    to: Peer,
+    at: Instant,
+    /// Home Assistant said how it went.
+    sent: bool,
+    /// Refused somewhere (do not disturb…): said already.
+    refused: bool,
+    /// The satellites it is queued on, and their rooms.
+    waits: Vec<(String, String)>,
+}
+
 /// The intercom of this device.
 #[derive(Debug)]
 pub struct Intercom {
     state: State,
     card: Option<Card>,
-    /// A message on its way: to whom, and whether it was refused there.
-    out: Option<(Peer, bool)>,
+    /// The messages on their way, or queued there, oldest first.
+    out: Vec<Out>,
     /// Who wrote or called last: "reply" goes there.
     last: Option<(Peer, Instant)>,
     /// The microphone records for the intercom (told by the core).
@@ -383,7 +414,7 @@ impl Default for Intercom {
         Intercom {
             state: State::Idle,
             card: None,
-            out: None,
+            out: Vec::new(),
             last: None,
             listening: false,
             announced: None,
@@ -499,14 +530,53 @@ impl Intercom {
         }
     }
 
-    /// The message that came last, said to be heard, was not played after all.
-    pub fn not_heard(&mut self, from: &Peer) -> Vec<Act> {
-        self.message_heard(false);
+    /// The turn that is about to play here was announced then.
+    pub fn turn_since(&self) -> Option<Instant> {
+        self.coming.filter(|_| self.turn_comes())
+    }
+
+    /// The message that came last waits for the voice of this device: its sender is told.
+    pub fn queued(&mut self, from: &Peer, now: Instant) -> Vec<Act> {
+        self.tell(Shown::Waits, &from.name, now, ANSWERABLE);
+        vec![signal("queued", "", from)]
+    }
+
+    /// A message that waited plays now: the window is its own, and "reply" goes to its sender.
+    pub fn plays(&mut self, from: &Peer, now: Instant) {
+        self.last = Some((from.clone(), now));
+        let shown = Shown::Message {
+            heard: true,
+            again: false,
+        };
+        self.tell(shown, &from.name, now, ANSWERABLE);
+    }
+
+    /// A message that waited was played: its sender is told.
+    pub fn played(&self, from: &Peer) -> Vec<Act> {
+        vec![signal("played", "", from)]
+    }
+
+    /// A message that waited is not played after all: do not disturb went on ("dnd"), or it
+    /// waited too long ("late"). `last`: it is the one the window shows.
+    pub fn not_played(
+        &mut self,
+        from: &Peer,
+        why: &'static str,
+        last: bool,
+        now: Instant,
+    ) -> Vec<Act> {
+        if last {
+            let shown = Shown::Message {
+                heard: false,
+                again: false,
+            };
+            self.tell(shown, &from.name, now, ANSWERABLE);
+        }
         vec![Act::Signal {
             kind: "missed",
             call: String::new(),
             to: from.entities.clone(),
-            why: "busy",
+            why,
         }]
     }
 
@@ -532,6 +602,19 @@ impl Intercom {
         });
     }
 
+    /// How a message of ours goes: not over one that came meanwhile, which has its answer there.
+    fn tell_of_ours(&mut self, shown: Shown, name: &str, now: Instant) {
+        let theirs = |c: &Card| {
+            matches!(
+                c.view.shown,
+                Shown::Message { .. } | Shown::Waits | Shown::MissedCall
+            )
+        };
+        if !self.card.as_ref().is_some_and(theirs) {
+            self.tell(shown, name, now, TOLD);
+        }
+    }
+
     fn fail(&mut self, why: Why, name: &str, now: Instant) -> Vec<Act> {
         self.tell(Shown::Failed(why), name, now, TOLD);
         let key = match why {
@@ -539,6 +622,7 @@ impl Intercom {
             Why::Declined => "intercom_declined",
             Why::Busy => "intercom_busy",
             Why::Dnd => "intercom_dnd",
+            Why::Late => "intercom_unplayed",
             Why::Unreachable => "intercom_unreachable",
             Why::Silence => "intercom_nothing_heard",
         };
@@ -624,7 +708,13 @@ impl Intercom {
             to: to.entities.clone(),
             pcm,
         };
-        self.out = Some((to, false));
+        self.out.push(Out {
+            to,
+            at: now,
+            sent: false,
+            refused: false,
+            waits: Vec::new(),
+        });
         vec![act]
     }
 
@@ -727,29 +817,69 @@ impl Intercom {
         };
         match s.kind.as_str() {
             "message" => {
-                let heard = !is.dnd && !is.talking;
-                self.last = Some((from, now));
-                let shown = Shown::Message {
-                    heard,
-                    again: false,
-                };
-                self.tell(shown, &s.from_name, now, ANSWERABLE);
+                self.last = Some((from.clone(), now));
                 self.coming = (!is.talking).then_some(now);
-                if heard {
-                    vec![]
+                if is.dnd {
+                    return self.not_played(&from, "dnd", true, now);
+                }
+                if is.talking && is.full {
+                    return self.not_played(&from, "busy", true, now);
+                }
+                if is.talking {
+                    return self.queued(&from, now);
+                }
+                self.plays(&from, now);
+                vec![]
+            }
+            // What became of a message sent there: the last one first queued, the oldest first
+            // played.
+            "queued" => {
+                let of = |o: &&mut Out| o.to.entities.contains(&s.from);
+                if let Some(o) = self.out.iter_mut().rev().find(of) {
+                    o.waits.push((s.from.clone(), s.from_name.clone()));
+                    let rooms: Vec<&str> = o.waits.iter().map(|w| w.1.as_str()).collect();
+                    let rooms = rooms.join(", ");
+                    self.tell_of_ours(Shown::Queued, &rooms, now);
+                }
+                vec![]
+            }
+            "played" => {
+                let Some((i, w)) = self.waits_there(&s.from) else {
+                    return vec![];
+                };
+                let o = &mut self.out[i];
+                o.waits.remove(w);
+                // The whole of it is heard, or this room of several.
+                let whole = o.waits.is_empty() && !o.refused;
+                let name = if whole { &o.to.name } else { &s.from_name }.clone();
+                self.tell_of_ours(Shown::Sent, &name, now);
+                if whole {
+                    vec![Act::Cue("done")]
                 } else {
-                    vec![back("missed", if is.dnd { "dnd" } else { "busy" })]
+                    vec![]
                 }
             }
             "missed" => {
-                let why = if s.why == "dnd" { Why::Dnd } else { Why::Busy };
-                match &mut self.out {
-                    Some((to, refused)) if to.entities.contains(&s.from) => {
-                        *refused = true;
-                        self.fail(why, &s.from_name, now)
+                let why = match s.why.as_str() {
+                    "dnd" => Why::Dnd,
+                    "late" => Why::Late,
+                    _ => Why::Busy,
+                };
+                let i = match self.waits_there(&s.from) {
+                    Some((i, w)) => {
+                        self.out[i].waits.remove(w);
+                        i
                     }
-                    _ => vec![],
-                }
+                    None => {
+                        let of = |o: &Out| o.to.entities.contains(&s.from);
+                        match self.out.iter().rposition(of) {
+                            Some(i) => i,
+                            None => return vec![],
+                        }
+                    }
+                };
+                self.out[i].refused = true;
+                self.fail(why, &s.from_name, now)
             }
             "ring" if is.dnd => {
                 self.last = Some((from, now));
@@ -878,6 +1008,14 @@ impl Intercom {
         }
     }
 
+    /// The oldest message still queued on that satellite: which one, and where among its rooms.
+    fn waits_there(&self, entity: &str) -> Option<(usize, usize)> {
+        self.out.iter().enumerate().find_map(|(i, o)| {
+            let w = o.waits.iter().position(|w| w.0 == entity)?;
+            Some((i, w))
+        })
+    }
+
     fn their_turn_over(&mut self, passed: bool, now: Instant) -> Vec<Act> {
         if let State::Call {
             turn,
@@ -975,17 +1113,26 @@ impl Intercom {
     /// The recording sent was played there, or not (`call`: the turn's, "" for a message).
     pub fn sent(&mut self, call: &str, ok: bool, now: Instant) -> Vec<Act> {
         if call.is_empty() {
-            let Some((to, refused)) = self.out.take() else {
+            let Some(o) = self.out.iter_mut().find(|o| !o.sent) else {
                 return vec![];
             };
-            if refused {
+            o.sent = true;
+            // What came back later than this is awaited from now on.
+            o.at = o.at.max(now);
+            let name = o.to.name.clone();
+            if o.refused {
                 return vec![];
             }
             if !ok {
-                return self.fail(Why::Unreachable, &to.name, now);
+                o.refused = true;
+                return self.fail(Why::Unreachable, &name, now);
+            }
+            if !o.waits.is_empty() {
+                // There, and still to be heard: `played` says when.
+                return vec![];
             }
             if self.idle() {
-                self.tell(Shown::Sent, &to.name, now, TOLD);
+                self.tell_of_ours(Shown::Sent, &name, now);
             }
             return vec![Act::Cue("done")];
         }
@@ -1018,6 +1165,17 @@ impl Intercom {
             self.card = None;
         }
         let after = |t: &Instant, d: Duration| now.saturating_duration_since(*t) >= d;
+        self.out
+            .retain(|o| !(o.sent && o.waits.is_empty() && after(&o.at, SETTLED)));
+        if let Some(i) = self.out.iter().position(|o| after(&o.at, QUEUED_THERE)) {
+            // Queued, and nothing since: that device started again, and lost it.
+            let o = self.out.remove(i);
+            if let Some((_, room)) = o.waits.first()
+                && self.idle()
+            {
+                return self.fail(Why::Late, &room.clone(), now);
+            }
+        }
         match &mut self.state {
             State::Idle => vec![],
             State::Record { to, since } => {
@@ -1375,7 +1533,10 @@ impl Link for BrainWay {
                 req["bytes"] = json!(bytes.len());
                 let seconds = pcm.len() as f64 / 16_000.0;
                 let t = Instant::now();
-                let r = send_to_brain(&path, &req, &bytes, Duration::from_secs_f64(seconds + 30.0));
+                // The brain tries again while Home Assistant plays something else there.
+                let tries = if call.is_empty() { 200.0 } else { 30.0 };
+                let within = Duration::from_secs_f64(seconds + 30.0 + tries);
+                let r = send_to_brain(&path, &req, &bytes, within);
                 match &r {
                     Ok(()) => log::info!(event = "intercom_sent", ok = true, seconds = seconds, took_s = t.elapsed().as_secs_f64(); "intercom: {seconds:.1} s of voice played there, after {:.1} s", t.elapsed().as_secs_f64()),
                     Err(e) => log::warn!(event = "intercom_sent", ok = false; "intercom: the voice was not played: {e}"),
@@ -1472,6 +1633,7 @@ mod tests {
     const FREE: Situation = Situation {
         dnd: false,
         talking: false,
+        full: false,
     };
 
     fn there() -> Peer {
@@ -1632,17 +1794,11 @@ mod tests {
         assert_eq!(shown(&i), Some(Shown::Record { listening: false }));
         // Do not disturb, a conversation, another call: refused at once, without a sound.
         for (is, back) in [
+            (Situation { dnd: true, ..FREE }, "busy:dnd"),
             (
                 Situation {
-                    dnd: true,
-                    talking: false,
-                },
-                "busy:dnd",
-            ),
-            (
-                Situation {
-                    dnd: false,
                     talking: true,
+                    ..FREE
                 },
                 "busy:busy",
             ),
@@ -1725,10 +1881,7 @@ mod tests {
         }
         assert!(!i.can_reply(t + s(601)));
         let mut i = Intercom::default();
-        let dnd = Situation {
-            dnd: true,
-            talking: false,
-        };
+        let dnd = Situation { dnd: true, ..FREE };
         assert_eq!(
             kinds(&i.signal(&sig("message", ""), ME, dnd, t)),
             ["missed:dnd"]
@@ -1737,11 +1890,118 @@ mod tests {
         // Said to be heard, but the microphone opened before its voice came.
         i.signal(&sig("message", ""), ME, FREE, t);
         assert_eq!(shown(&i), message(true, false));
-        assert_eq!(kinds(&i.not_heard(&there())), ["missed:busy"]);
-        assert_eq!(shown(&i), message(false, false));
+        assert_eq!(kinds(&i.queued(&there(), t)), ["queued"]);
+        assert_eq!(shown(&i), Some(Shown::Waits));
         i.button(Button::Close, t);
         assert_eq!(shown(&i), None);
         assert!(i.can_reply(t), "the card closed, not the answer");
+    }
+
+    /// A message for a device whose voice is in use: queued, never refused, unless do not
+    /// disturb is on or the queue is full.
+    #[test]
+    fn a_message_waits_for_the_voice() {
+        let t = Instant::now();
+        let mut i = Intercom::default();
+        let busy = Situation {
+            talking: true,
+            ..FREE
+        };
+        let m = sig("message", "");
+        assert_eq!(kinds(&i.signal(&m, ME, busy, t)), ["queued"]);
+        assert_eq!(shown(&i), Some(Shown::Waits));
+        assert!(i.idle() && !i.wants_mic());
+        i.plays(&there(), t);
+        assert_eq!(shown(&i), message(true, false));
+        assert_eq!(kinds(&i.played(&there())), ["played"]);
+        // Do not disturb went on, or it waited too long: the window says so if it is its own.
+        i.queued(&there(), t);
+        let a = i.not_played(&there(), "late", false, t);
+        assert_eq!(
+            (kinds(&a), shown(&i)),
+            (vec!["missed:late".into()], Some(Shown::Waits))
+        );
+        i.not_played(&there(), "dnd", true, t);
+        assert_eq!(shown(&i), message(false, false));
+        for (is, back) in [
+            (Situation { full: true, ..busy }, "missed:busy"),
+            (Situation { dnd: true, ..busy }, "missed:dnd"),
+        ] {
+            assert_eq!(kinds(&i.signal(&m, ME, is, t)), [back]);
+        }
+    }
+
+    /// The sender of a message to everyone: where it is queued, and when it was heard there.
+    #[test]
+    fn what_became_of_a_message_sent() {
+        let t = Instant::now();
+        let from = |kind: &str, entity: &str, name: &str, why: &str| Signal {
+            from: entity.into(),
+            from_name: name.into(),
+            why: why.into(),
+            ..sig(kind, "")
+        };
+        const ATTIC: &str = "assist_satellite.attic";
+        let everyone = Peer {
+            entities: vec![THERE.into(), ATTIC.into()],
+            name: "everyone".into(),
+        };
+        let send = |i: &mut Intercom| {
+            i.ask(
+                Action::Message,
+                everyone.clone(),
+                Some(vec![1; 9]),
+                String::new(),
+                t,
+            )
+        };
+        let says = |i: &Intercom| i.view().map(|v| (v.shown, v.name));
+        let is = |shown, name: &str| Some((shown, name.to_string()));
+        let mut i = Intercom::default();
+        send(&mut i).0.unwrap();
+        assert!(
+            i.signal(&from("queued", ATTIC, "Attic", ""), ME, FREE, t)
+                .is_empty()
+        );
+        assert_eq!(says(&i), is(Shown::Queued, "Attic"));
+        // Home Assistant is done: heard in one room, and not yet in the other.
+        assert!(i.sent("", true, t).is_empty());
+        assert_eq!(says(&i), is(Shown::Queued, "Attic"));
+        let played = from("played", ATTIC, "Attic", "");
+        assert_eq!(kinds(&i.signal(&played, ME, FREE, t)), ["cue done"]);
+        assert_eq!(says(&i), is(Shown::Sent, "everyone"));
+        assert!(i.signal(&played, ME, FREE, t).is_empty(), "once");
+        // The signal comes after Home Assistant's answer; one room refuses in the end.
+        send(&mut i).0.unwrap();
+        i.sent("", true, t);
+        i.signal(&from("queued", ATTIC, "Attic", ""), ME, FREE, t);
+        i.signal(&from("queued", THERE, "Kitchen", ""), ME, FREE, t);
+        assert_eq!(says(&i), is(Shown::Queued, "Attic, Kitchen"));
+        let dnd = from("missed", THERE, "Kitchen", "dnd");
+        assert_eq!(kinds(&i.signal(&dnd, ME, FREE, t)), ["say intercom_dnd"]);
+        assert!(i.signal(&played, ME, FREE, t).is_empty());
+        assert_eq!(says(&i), is(Shown::Sent, "Attic"));
+        // Two messages to the same room: the first one queued is the first one heard.
+        i.tick(t + s(30));
+        for _ in 0..2 {
+            i.ask(
+                Action::Message,
+                there(),
+                Some(vec![1; 9]),
+                String::new(),
+                t + s(30),
+            )
+            .0
+            .unwrap();
+            i.signal(&from("queued", THERE, "Kitchen", ""), ME, FREE, t + s(30));
+            i.sent("", true, t + s(30));
+        }
+        let heard = from("played", THERE, "Kitchen", "");
+        assert_eq!(kinds(&i.signal(&heard, ME, FREE, t + s(60))), ["cue done"]);
+        // Of the other nothing comes: that device started again and lost it.
+        assert!(i.tick(t + s(500)).is_empty());
+        assert_eq!(kinds(&i.tick(t + s(520))), ["say intercom_unplayed"]);
+        assert!(i.tick(t + s(530)).is_empty());
     }
 
     fn message(heard: bool, again: bool) -> Option<Shown> {
@@ -1752,11 +2012,8 @@ mod tests {
     fn a_message_is_repeated_from_its_window() {
         let t = Instant::now();
         let mut i = Intercom::default();
-        let busy = Situation {
-            dnd: false,
-            talking: true,
-        };
-        i.signal(&sig("message", ""), ME, busy, t);
+        let dnd = Situation { dnd: true, ..FREE };
+        i.signal(&sig("message", ""), ME, dnd, t);
         // Its voice is not here (yet): no Repeat, and a touch where it was does nothing.
         assert!(i.button(Button::No, t).is_empty());
         assert_eq!(shown(&i), message(false, false));

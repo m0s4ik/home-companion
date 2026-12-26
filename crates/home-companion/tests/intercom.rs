@@ -648,39 +648,41 @@ fn last_message(r: &Run) -> Option<(bool, bool)> {
     Some((last.heard, last.voice))
 }
 
-/// A message that comes while the microphone records for the intercom is not played: its sender
-/// is told, and its voice waits on the widget.
+/// A message that comes while the microphone records for the intercom waits: its sender is told,
+/// and it plays by itself once the recording is over.
 #[test]
-fn a_message_during_a_recording_is_told_back_and_kept() {
+fn a_message_during_a_recording_waits_for_its_end() {
     let r = run_setup(
         Setup::new(
             sc(vec![
                 Step::Sleep { ms: 1000 },
                 announce(),
-                Step::Sleep { ms: 9000 },
+                Step::Sleep { ms: 6000 },
                 Step::Disconnect,
             ]),
             vec![
                 press(When::View(Phase::Home), 100, ask_record),
                 press(When::View(Phase::Listening), 200, message),
-                press(When::Port("intercom.send", 1), 500, listen_again),
             ],
         )
-        .mic(vec![Utt::says("").speech(&[(1.2, 2.4)])]),
+        .mic(vec![Utt::says("").speech(&[(1.2, 3.4)])]),
     );
     clean(&r);
-    assert_eq!(signals(&r), ["missed:busy"]);
-    // The recording went out as if nothing came.
-    assert_eq!(r.port("intercom.send").len(), 1, "{:?}", shown(&r));
-    let states: Vec<(bool, bool)> = homes(&r)
-        .iter()
-        .filter_map(|h| h.last.as_ref())
-        .map(|m| (m.heard, m.voice))
-        .collect();
-    assert_eq!(states, [(false, false), (false, true), (true, true)]);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    // The recording went out as if nothing came, before the message played.
+    let sent = r.port_times("intercom.send");
+    assert_eq!(sent.len(), 1, "{:?}", shown(&r));
+    assert!(sent[0] < r.port_times("intercom.signal")[1]);
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    // The microphone opened once, for the recording.
+    assert_eq!((r.cues("wake"), r.record.run_pipelines.len()), (1, 0));
+    assert_eq!(heard_and_kept(&r), [(false, false), (true, true)]);
+    let s = shown(&r);
+    // Under the recording's window until then.
+    assert_eq!(*s.last().unwrap(), message_window(true, true), "{s:?}");
 }
 
-/// The microphone opens between the signal and the voice: not heard after all.
+/// The microphone opens between the signal and the voice: it waits after all.
 #[test]
 fn a_recording_begun_before_the_voice_of_a_message() {
     let r = run_setup(
@@ -688,7 +690,7 @@ fn a_recording_begun_before_the_voice_of_a_message() {
             sc(vec![
                 Step::Sleep { ms: 1000 },
                 announce(),
-                Step::Sleep { ms: 300 },
+                Step::Sleep { ms: 5000 },
                 Step::Disconnect,
             ]),
             vec![
@@ -696,22 +698,22 @@ fn a_recording_begun_before_the_voice_of_a_message() {
                 press(When::Ms(100), 0, ask_record),
             ],
         )
-        .mic(vec![Utt::says("").speech(&[(1.2, 9.0)])]),
+        .mic(vec![Utt::says("").speech(&[(1.2, 3.4)])]),
     );
     clean(&r);
-    assert_eq!(signals(&r), ["missed:busy"]);
-    assert_eq!(last_message(&r), Some((false, true)));
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(last_message(&r), Some((true, true)));
 }
 
-/// The voice was swallowed, the microphone is closed again, and only then its signal comes.
+/// The voice was held back, the microphone is closed again, and only then its signal comes.
 #[test]
-fn a_message_told_after_its_voice_was_swallowed() {
+fn a_message_told_after_its_voice_was_held_back() {
     let r = run_setup(
         Setup::new(
             sc(vec![
                 Step::Sleep { ms: 300 },
                 announce(),
-                Step::Sleep { ms: 1000 },
+                Step::Sleep { ms: 2500 },
                 Step::Disconnect,
             ]),
             vec![
@@ -723,8 +725,281 @@ fn a_message_told_after_its_voice_was_swallowed() {
         .mic(vec![Utt::says("").speech(&[(1.2, 9.0)])]),
     );
     clean(&r);
-    assert_eq!(signals(&r), ["missed:busy"]);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(last_message(&r), Some((true, true)));
+}
+
+/// What the widget was told of the last message: (heard, voice kept), in order.
+fn heard_and_kept(r: &Run) -> Vec<(bool, bool)> {
+    homes(r)
+        .iter()
+        .filter_map(|h| h.last.as_ref())
+        .map(|m| (m.heard, m.voice))
+        .collect()
+}
+
+/// A message in the middle of a question: Home Assistant cancels the question's run to
+/// announce, so the question goes to it again; its answer comes first, then the message.
+#[test]
+fn a_message_during_a_question_waits_for_the_answer() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::WaitDetection { timeout_ms: 9000 },
+                Step::CollectAudio {
+                    min_ms: 900,
+                    max_ms: 12000,
+                },
+                Step::ForgetRun,
+                announce(),
+                Step::WaitDetection { timeout_ms: 4000 },
+                Step::CollectAudio {
+                    min_ms: 800,
+                    max_ms: 12000,
+                },
+                Step::SendTranscript {
+                    text: "what time is it".into(),
+                },
+                Step::SendSynthesize {
+                    text: "Ten past eight.".into(),
+                },
+                Step::SendWav { path: answer_wav() },
+                Step::ExpectPlayed { timeout_ms: 6000 },
+                Step::Sleep { ms: 2500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                TALK_AT_HOME,
+                press(When::View(Phase::Listening), 50, message),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(0.1, 6.0)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "played".into()));
+    assert_eq!(r.summary.conversations.len(), 1, "{:?}", r.outcomes());
+    assert_eq!(r.answers().last().unwrap(), "Ten past eight.");
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    // The microphone opened for the question only.
+    assert_eq!((r.cues("wake"), r.record.run_pipelines.len()), (1, 2));
+    assert_eq!(last_message(&r), Some((true, true)));
+}
+
+/// A message while the answer of a question is said: right after it.
+#[test]
+fn a_message_during_an_answer_waits_for_its_end() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::WaitDetection { timeout_ms: 9000 },
+                Step::CollectAudio {
+                    min_ms: 900,
+                    max_ms: 12000,
+                },
+                Step::SendTranscript {
+                    text: "what time is it".into(),
+                },
+                Step::SendSynthesize {
+                    text: "Ten past eight.".into(),
+                },
+                Step::SendWav { path: answer_wav() },
+                Step::Sleep { ms: 300 },
+                announce(),
+                Step::ExpectPlayed { timeout_ms: 6000 },
+                Step::Sleep { ms: 2500 },
+                Step::Disconnect,
+            ]),
+            vec![
+                TALK_AT_HOME,
+                press(When::View(Phase::Speaking), 50, message),
+            ],
+        )
+        .mic(vec![Utt::says("")]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(r.outcomes()[0], ("talk".into(), "played".into()));
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    assert_eq!(r.record.run_pipelines.len(), 1);
+}
+
+/// Two messages of two rooms while the microphone records: both play, in the order they came.
+#[test]
+fn the_messages_of_two_rooms_play_in_their_order() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 700 },
+                announce(),
+                Step::Sleep { ms: 500 },
+                announce(),
+                Step::Sleep { ms: 7000 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ask_record),
+                press(When::View(Phase::Listening), 100, message),
+                press(When::Ms(700), 0, third_message),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 4.4)])]),
+    );
+    clean(&r);
+    let told: Vec<(String, String)> = r
+        .port("intercom.signal")
+        .iter()
+        .map(|s| {
+            (
+                s["kind"].as_str().unwrap().into(),
+                s["to"][0].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    let attic = "assist_satellite.attic";
+    let want = [
+        ("queued", THERE),
+        ("queued", attic),
+        ("played", THERE),
+        ("played", attic),
+    ];
+    assert_eq!(told, want.map(|(k, t)| (k.to_string(), t.to_string())));
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    let last = homes(&r).last().unwrap().last.clone().unwrap();
+    assert_eq!(
+        (&last.from[..], last.heard, last.voice),
+        ("Attic", true, true)
+    );
+}
+
+/// Do not disturb goes on while a message waits: not played, its sender told, its voice kept.
+#[test]
+fn a_message_that_waits_when_do_not_disturb_goes_on() {
+    let r = run_setup(
+        Setup::new(
+            sc(vec![
+                Step::Sleep { ms: 700 },
+                announce(),
+                Step::Sleep { ms: 5000 },
+                Step::Disconnect,
+            ]),
+            vec![
+                press(When::View(Phase::Home), 100, ask_record),
+                press(When::View(Phase::Listening), 100, message),
+                press(When::Ms(900), 0, quiet),
+            ],
+        )
+        .mic(vec![Utt::says("").speech(&[(1.2, 3.4)])]),
+    );
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "missed:dnd"]);
+    assert_eq!(speaking(&r), 0, "{:?}", r.views);
     assert_eq!(last_message(&r), Some((false, true)));
+}
+
+/// A third room's message in a call: the call goes on, the message plays when it is over.
+#[test]
+fn a_message_in_a_call_plays_after_it() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 1000 },
+            announce(),
+            Step::Sleep { ms: 4000 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::Ms(100), 0, third_message),
+            press(When::Ms(1800), 0, hangs_up),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(signals(&r), ["ringing", "accept", "queued", "played"]);
+    let s = shown(&r);
+    assert!(
+        !s.iter().any(|v| matches!(v, Some(Shown::Mine { .. }))),
+        "the message is not the other room's turn: {s:?}"
+    );
+    assert_eq!(speaking(&r), 1, "{:?}", r.views);
+    let last = homes(&r).last().unwrap().last.clone().unwrap();
+    assert_eq!((&last.from[..], last.heard), ("Attic", true));
+}
+
+/// A timer rings: the message plays when it is silent again, not over the bell.
+#[test]
+fn a_message_waits_for_the_bell() {
+    let start = press(When::View(Phase::Home), 100, || {
+        UiEvent::TimerStart(1, None)
+    });
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 2600 },
+            announce(),
+            Step::Sleep { ms: 6000 },
+            Step::Disconnect,
+        ]),
+        vec![start, press(When::View(Phase::Ringing), 100, message)],
+    ));
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    let at = |p: Phase| r.views.iter().position(|v| *v == p).unwrap();
+    let silent = r.views[at(Phase::Ringing)..]
+        .iter()
+        .position(|v| *v == Phase::Home)
+        .unwrap()
+        + at(Phase::Ringing);
+    assert!(at(Phase::Speaking) > silent, "{:?}", r.views);
+}
+
+/// Home Assistant plays one announcement at a time: the second message is told here at once,
+/// and its voice comes once the first is over.
+#[test]
+fn a_message_during_another_one() {
+    let r = run_setup(Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 600 },
+            announce(),
+            Step::Sleep { ms: 1500 },
+            announce(),
+            Step::Sleep { ms: 1500 },
+            Step::Disconnect,
+        ]),
+        vec![
+            press(When::View(Phase::Home), 100, message),
+            press(When::View(Phase::Speaking), 200, third_message),
+        ],
+    ));
+    clean(&r);
+    assert_eq!(signals(&r), ["queued", "played"]);
+    assert_eq!(speaking(&r), 2, "{:?}", r.views);
+    let last = homes(&r).last().unwrap().last.clone().unwrap();
+    assert_eq!(
+        (&last.from[..], last.heard, last.voice),
+        ("Attic", true, true)
+    );
+}
+
+/// Music does not hold a message back: it plays at once, over it.
+#[test]
+fn a_message_plays_over_the_music() {
+    let mut s = Setup::new(
+        sc(vec![
+            Step::Sleep { ms: 600 },
+            announce(),
+            Step::Sleep { ms: 800 },
+            Step::Disconnect,
+        ]),
+        vec![press(When::View(Phase::Home), 100, message)],
+    );
+    s.music = true;
+    let r = run_setup(s);
+    clean(&r);
+    assert!(signals(&r).is_empty(), "{:?}", signals(&r));
+    // Its phase turns the music down (core.rs, `ducks`), and the next one brings it back.
+    let i = r.views.iter().position(|v| *v == Phase::Speaking).unwrap();
+    assert_eq!(r.views[i + 1], Phase::Home, "{:?}", r.views);
+    assert_eq!(last_message(&r), Some((true, true)));
 }
 
 /// A message whose voice comes first, in a call with do not disturb on: not played, its sender

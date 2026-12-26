@@ -136,9 +136,14 @@ With more than one voice satellite in the house, Alfred speaks to the other room
   their turn. **Over** passes the turn at once, **Hang up** or "hang up" closes the call; two silent turns in a row
   close it too.
 
-You always know how it went: sent and heard, nobody answers, busy, do not disturb. With do not disturb on, during a
-conversation, or while the microphone is open for the intercom, a message is not played: its card stays on the screen
-for ten minutes, with *Repeat* to hear it, and the sender is told. You can still call a room with do not disturb on,
+A message is never refused because the other device is busy. While someone talks to Alfred there, a call is on, a timer
+rings or another message plays, it **waits its turn** and plays by itself as soon as the voice is free, in the order the
+messages came; the sender sees that it is queued, and then that it was heard. Music, the radio and the background sounds
+do not hold it back: they go down, and come back after it. A message waits five minutes at most.
+
+You always know how it went: sent and heard, queued, nobody answers, busy (a call only), do not disturb. With do not
+disturb on a message is not played: its card stays on the screen for ten minutes, with *Repeat* to hear it, and the
+sender is told. You can still call a room with do not disturb on,
 and in a call you hear the other room. The microphone of the other room never opens until someone there answers.
 
 The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*

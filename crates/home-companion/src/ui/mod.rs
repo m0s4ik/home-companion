@@ -175,12 +175,15 @@ impl IntercomWindow {
         let (icon, title, text, no, yes, busy) = match v.shown {
             Shown::Sending => (VOICE, "to", "sending", "", "", true),
             Shown::Sent => (DONE, "to", "sent", "", "", false),
+            Shown::Queued => (VOICE, "to", "queued", "", "", true),
+            Shown::Waits => (LETTER, "from", "waits", "", "reply", false),
             Shown::Failed(w) => {
                 let t = match w {
                     Why::NoAnswer => "no_answer",
                     Why::Declined => "declined",
                     Why::Busy => "busy",
                     Why::Dnd => "dnd",
+                    Why::Late => "unplayed",
                     Why::Unreachable => "unreachable",
                     Why::Silence => "nothing_heard",
                 };

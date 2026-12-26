@@ -599,6 +599,8 @@ struct Run {
     last_heard: Instant,
     /// The brain asked a question in it (then): the model is told to say nothing after it.
     asked_at: Option<Instant>,
+    /// Its answer's words came (`synthesize`): the audio that comes is their voice.
+    answered: bool,
 }
 
 impl Run {
@@ -636,6 +638,8 @@ const STT_STREAM_FAILED: &str = "stt-stream-failed";
 const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
 /// How long after an `stt-provider-missing` the run is tried again (an integration reload).
 const PROVIDER_RETRY_AFTER: Duration = Duration::from_secs(3);
+/// Home Assistant is done with an announcement this long after its `played`.
+const ANNOUNCED_AFTER: Duration = Duration::from_millis(300);
 /// At most this much audio (samples, 30 s) is kept for that retry.
 const RETRY_KEEP_MAX: usize = 16_000 * 30;
 /// After its question, a run quiet this long is over (Home Assistant ends it in about 2 s, the
@@ -771,6 +775,11 @@ pub struct Core {
     /// The other rooms (None: not known yet), and the last message with its voice.
     rooms: Option<Vec<crate::intercom::Peer>>,
     kept: Option<intercom::Kept>,
+    /// The messages that wait for the voice of the device, oldest first.
+    queue: std::collections::VecDeque<intercom::Waiting>,
+    /// A message that had waited plays: whose.
+    plays: Option<crate::intercom::Peer>,
+    message_id: u64,
     /// The announcement that comes, until it is known not to be a message.
     voice: Option<intercom::Voice>,
     intercom_home: crate::intercom::Home,
@@ -992,6 +1001,9 @@ impl Core {
             kept: None,
             voice: None,
             intercom_home: Default::default(),
+            queue: Default::default(),
+            plays: None,
+            message_id: 0,
             rec: None,
             said: Vec::new(),
             voice_here: false,
@@ -1149,7 +1161,7 @@ impl Core {
     /// Music goes down under the character's voice, a ringing timer and the user's, and for a
     /// moment after a wake word almost heard under it (near_wake).
     fn duck_music(&self, p: Phase) {
-        let duck = p.in_conversation() || p == Phase::Ringing || self.near_wake.active();
+        let duck = ducks(p) || self.near_wake.active();
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }
@@ -1596,6 +1608,7 @@ impl Core {
                 played: false,
                 last_heard: Instant::now(),
                 asked_at: None,
+                answered: false,
             });
         }
         self.summary.detections_sent += 1;
@@ -3092,12 +3105,18 @@ impl Core {
         if pipeline {
             if let Some(r) = &mut self.run {
                 r.last_heard = Instant::now();
+                r.answered |= matches!(m, Message::Synthesize(_));
             }
             let audio = matches!(
                 m,
                 Message::AudioStart { .. } | Message::AudioChunk { .. } | Message::AudioStop { .. }
             );
             let conv = self.conv.as_ref().map(|c| (c.id, c.trigger));
+            // A message for the queue, also in the middle of a run.
+            let start = matches!(m, Message::AudioStart { .. });
+            if audio && (self.stray_audio || (start && self.message_waits_here())) {
+                return self.on_stray_audio(m);
+            }
             match (&self.run, conv) {
                 // The current conversation's run.
                 (Some(r), Some((id, _))) if r.conv == id => {}
@@ -3344,8 +3363,14 @@ impl Core {
             Message::AudioStop { .. } if self.stray_audio => {
                 self.stray_audio = false;
                 let message = self.voice.as_ref().is_some_and(|v| v.message);
+                // A run opened while it came is not the one Home Assistant left for it.
+                let left = |at: Instant| self.run.as_ref().is_some_and(|r| r.opened < at);
+                let cancelled = self.voice.as_ref().is_some_and(|v| left(v.at));
                 self.voice_done();
                 self.send(&Message::Played);
+                if cancelled {
+                    self.run_cancelled();
+                }
                 if !message {
                     let acts = self.intercom.announcement_over(Instant::now());
                     self.intercom_do(acts);
@@ -3353,6 +3378,32 @@ impl Core {
             }
             _ => {}
         }
+    }
+
+    /// Home Assistant cancels the run it is in to announce something, and says nothing about it.
+    /// What was being said here goes to it again, from its start, unless it was understood
+    /// already (its command may have been carried out: not twice).
+    fn run_cancelled(&mut self) {
+        let Some(id) = self.run.as_ref().map(|r| r.conv) else {
+            return;
+        };
+        let open = matches!(self.phase, Phase::Listening | Phase::Thinking);
+        let Some(c) = self
+            .conv
+            .as_mut()
+            .filter(|c| c.id == id && open && c.transcript_at.is_none() && !c.policy.swallows())
+        else {
+            return;
+        };
+        log::info!(event = "pipeline_again", conversation = id; "Home Assistant left conversation {id} for an announcement: its run again");
+        c.no_retry = true;
+        c.sent = self.said.clone();
+        let at = Instant::now() + ANNOUNCED_AFTER;
+        c.retry_at = Some(at);
+        if self.phase == Phase::Thinking {
+            self.think_deadline = Some(at + self.cfg.think_timeout);
+        }
+        self.run_over("an announcement");
     }
 
     fn on_audio_start(&mut self, format: AudioFormat) {
@@ -5310,6 +5361,11 @@ pub(crate) fn dnd_default_until(now: i64, local: i64) -> u64 {
     }
 }
 
+/// The music, the radio and the background sounds go down in this phase, and come back after it.
+fn ducks(p: Phase) -> bool {
+    p.in_conversation() || p == Phase::Ringing
+}
+
 /// The soft tick of a timer's last seconds: only on the quiet home (not over a conversation,
 /// the bell or anything else playing), never with do not disturb or at night.
 fn final_tick_allowed(phase: Phase, speaker_busy: bool, dnd: bool, night: bool) -> bool {
@@ -5374,6 +5430,14 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    /// An announcement or a message plays in the Speaking phase, over the music.
+    #[test]
+    fn the_music_goes_down_under_a_voice() {
+        use super::{Phase, ducks};
+        assert!(ducks(Phase::Speaking) && ducks(Phase::Listening) && ducks(Phase::Ringing));
+        assert!(!ducks(Phase::Home) && !ducks(Phase::Offline));
+    }
 
     #[test]
     fn the_sounds_reflexes_plan() {

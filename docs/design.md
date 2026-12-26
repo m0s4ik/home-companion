@@ -150,6 +150,14 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
 - **One speaks at a time.** Full duplex would need the echo of the speaker cancelled from the microphone, on each
   device; and an announcement is a whole file, so a stream would need another transport. A turn ends about a second
   after the words do and is heard there a moment later.
+- **A message waits, it is not refused** (`core/intercom.rs`, `queue_sync`): with the voice of the device in use (a
+  conversation, a call, a recording, a bell, another message) it is kept as it comes, acknowledged to Home Assistant
+  with `played` so that nothing waits there, and played when the voice is free, by the device itself; `queued` and
+  `played` tell the sender. Six at most, five minutes at most, in memory only: a device that starts again loses them, and
+  the sender is told "not played there" after eight minutes. Do not disturb turns the ones that wait into missed ones.
+  Home Assistant cancels the run it is in to announce something, without a word to the satellite: a question not
+  understood yet goes to it again from its start (`run_cancelled`). And it refuses an announcement while it plays
+  another one: the sender's brain asks again for three minutes, only the satellites that refused.
 - **The last message is kept** (its voice too, as it came, twelve hours at most, in memory only): Listen on the widget
   and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
   not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is

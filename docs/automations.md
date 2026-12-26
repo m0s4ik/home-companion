@@ -199,11 +199,12 @@ event_data:
   from_name: Kitchen                # its room
   to: [assist_satellite.office]     # who it is for: the others ignore it
   call: 19b1c2d3e4f-12              # the call's own id ("" for messages)
-  why: ""                           # with busy and missed: dnd | busy
+  why: ""                           # with busy and missed: dnd | busy | late
 ```
 
-`message` comes just before a recorded message is played, `missed` tells its sender that it was not (do not disturb, a
-conversation, the microphone open for the intercom). A call goes `ring`, `ringing` (the other device shows it), then
+`message` comes just before a recorded message is played. When it cannot be played at once `queued` tells its sender so,
+and `played` when it was heard there; `missed` says that it was not (`why`: do not disturb, `late` when it waited too
+long, `busy` when too many wait). A call goes `ring`, `ringing` (the other device shows it), then
 `accept`, `decline` or `busy`; in it `talk` comes before each recording, `pass` is a turn in which nobody spoke,
 `hangup` ends it. The recordings themselves are never in the event.
 

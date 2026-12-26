@@ -6,7 +6,9 @@
 //! [`Core::intercom_sync`] makes the screen and the microphone follow the intercom's state.
 
 use super::*;
-use crate::intercom::{Act, Action, Button, Cmd, Home, LastMessage, Peer, Press, Situation, View};
+use crate::intercom::{
+    Act, Action, Button, Cmd, Home, LastMessage, Peer, Press, QUEUE_FOR, QUEUE_MAX, Situation, View,
+};
 
 /// The room still rings with the wake cue this long after its end (samples).
 const CUE_TAIL: usize = 16_000 * 15 / 100;
@@ -42,11 +44,27 @@ const KEPT_S: usize = 65;
 
 /// The last message received.
 pub(super) struct Kept {
+    id: u64,
     from: Peer,
     /// Unix seconds.
     at: i64,
     heard: bool,
+    /// It waits in the queue for the voice of the device.
+    waits: bool,
     /// Its voice as Home Assistant sent it, once it is all here.
+    voice: Option<(audio::StreamFormat, Vec<u8>)>,
+}
+
+/// A message that came while the voice of the device was in use (a conversation, a call, another
+/// message, a bell): played as soon as it is free.
+pub(super) struct Waiting {
+    id: u64,
+    from: Peer,
+    /// Unix seconds.
+    at: i64,
+    since: Instant,
+    /// Not here yet: Home Assistant plays one announcement at a time, and the brain of the
+    /// sender tries again.
     voice: Option<(audio::StreamFormat, Vec<u8>)>,
 }
 
@@ -55,9 +73,11 @@ pub(super) struct Kept {
 pub(super) struct Voice {
     format: audio::StreamFormat,
     pcm: Vec<u8>,
-    at: Instant,
+    pub(super) at: Instant,
     /// It is a message's.
     pub(super) message: bool,
+    /// Which one's.
+    id: u64,
     done: bool,
     /// Not played: the microphone was open.
     swallowed: bool,
@@ -89,32 +109,43 @@ impl Core {
             }
             Cmd::Signal(s) => {
                 let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
+                let message = s.kind == "message" && s.from != me;
+                let dnd = self.dnd(now_unix());
                 let is = Situation {
-                    dnd: self.dnd(now_unix()),
+                    dnd,
                     // The intercom's own microphone too: what comes now is not played.
                     talking: self.conv.as_ref().is_some_and(|c| {
                         c.trigger != Trigger::Announcement && !c.policy.swallows()
                     }) || self.checking.is_some()
                         || self.rec.is_some()
                         || self.intercom.wants_mic()
-                        || (s.kind == "message" && self.voice_just_swallowed(now)),
+                        || (message
+                            && (self.voice_just_swallowed(now)
+                                || (!dnd && self.message_must_wait(now)))),
+                    full: self.queue.len() >= QUEUE_MAX,
                 };
                 if me.is_empty() || !s.to.contains(&me) {
                     return;
                 }
-                if s.kind == "message" && s.from != me {
+                if message {
+                    let waits = is.talking && !is.dnd && !is.full;
+                    self.message_id += 1;
                     self.kept = Some(Kept {
+                        id: self.message_id,
                         from: Peer {
                             entities: vec![s.from.clone()],
                             name: s.from_name.clone(),
                         },
                         at: now_unix() as i64,
                         heard: !is.dnd && !is.talking,
+                        waits,
                         voice: None,
                     });
+                    if waits {
+                        self.enqueue(now);
+                    }
                 }
                 log::info!(event = "intercom_signal", kind = s.kind.as_str(), from = s.from.as_str(), why = s.why.as_str(); "intercom: {} from {}", s.kind, s.from_name);
-                let message = s.kind == "message" && s.from != me;
                 let acts = self.intercom.signal(&s, &me, is, now);
                 if message {
                     self.message_told(now);
@@ -206,19 +237,33 @@ impl Core {
 
     /// An announcement starts (not a turn of a call): its voice is kept if it is a message.
     pub(super) fn voice_comes(&mut self, format: audio::StreamFormat) {
-        self.voice = (!self.intercom.turn_comes()).then(|| Voice {
+        self.voice = None;
+        if self.intercom.turn_comes() {
+            return;
+        }
+        let now = Instant::now();
+        let mut message = self.intercom.message_comes(now);
+        if !message && let Some(i) = self.queue.iter().position(|w| w.voice.is_none()) {
+            // One queued whose voice could not come until now.
+            if let Some(w) = self.queue.remove(i) {
+                self.now_plays(w);
+            }
+            message = true;
+        }
+        self.voice = Some(Voice {
             format,
             pcm: Vec::new(),
-            at: Instant::now(),
-            message: self.intercom.message_comes(Instant::now()),
+            at: now,
+            message,
+            id: self.kept.as_ref().map_or(0, |k| k.id),
             done: false,
             swallowed: false,
         });
     }
 
-    /// An announcement starts and is not played (the microphone is open): kept as well, if it
-    /// is a message. One that was to be heard, its signal come before the microphone opened, was
-    /// not: its sender is told.
+    /// An announcement starts and is not played (the voice of the device is in use): a message
+    /// is kept, and waits in the queue unless do not disturb is on. One that was to be heard,
+    /// its signal come before the microphone opened, waits as well: its sender is told.
     pub(super) fn voice_swallowed(&mut self, format: audio::StreamFormat) {
         self.voice = None;
         if self.intercom.turn_comes() {
@@ -229,20 +274,151 @@ impl Core {
         let due = self
             .kept
             .as_mut()
-            .filter(|k| k.voice.is_none() && now_unix() as i64 - k.at < EARLY);
+            .filter(|k| k.voice.is_none() && !k.waits && now_unix() as i64 - k.at < EARLY);
+        let id = match due {
+            Some(k) => {
+                let id = k.id;
+                if k.heard {
+                    k.heard = false;
+                    k.waits = true;
+                    let from = k.from.clone();
+                    self.enqueue(now);
+                    let acts = self.intercom.queued(&from, now);
+                    self.intercom_do(acts);
+                }
+                Some(id)
+            }
+            None => {
+                let mut q = self.queue.iter();
+                q.find(|w| w.voice.is_none()).map(|w| w.id)
+            }
+        };
         self.voice = Some(Voice {
             format,
             pcm: Vec::new(),
             at: now,
-            message: due.is_some(),
+            message: id.is_some(),
+            id: id.unwrap_or(0),
             done: false,
             swallowed: true,
         });
-        if let Some(k) = due.filter(|k| k.heard) {
-            k.heard = false;
-            let from = k.from.clone();
-            let acts = self.intercom.not_heard(&from);
+    }
+
+    // ---- the queue --------------------------------------------------------------------------
+
+    /// The last message waits for the voice of the device.
+    fn enqueue(&mut self, now: Instant) {
+        if let Some(k) = &self.kept {
+            log::info!(event = "intercom_queued", from = k.from.name.as_str(), before = self.queue.len(); "intercom: the voice is in use, the message of {} waits", k.from.name);
+            self.queue.push_back(Waiting {
+                id: k.id,
+                from: k.from.clone(),
+                at: k.at,
+                since: now,
+                voice: None,
+            });
+        }
+    }
+
+    /// Nothing speaks, listens, rings or is about to: a message can be played. Music, the radio
+    /// and the background sounds do not count, they are ducked under it.
+    fn voice_free(&self) -> bool {
+        matches!(self.phase, Phase::Home | Phase::Offline)
+            && !self.speaker_busy()
+            && self.conv.is_none()
+            && self.rec.is_none()
+            && self.checking.is_none()
+            && self.asking_voice.is_none()
+            && self.voice_wait.is_none()
+            && self.ringing.is_empty()
+            && !self.intercom.wants_mic()
+            && !self.intercom.in_call()
+    }
+
+    /// A message whose signal comes now cannot be heard at once.
+    fn message_must_wait(&self, now: Instant) -> bool {
+        // Its own voice, faster than the signal, plays already.
+        let plays = self.voice.as_ref().is_some_and(|v| {
+            !v.swallowed && !v.message && now.saturating_duration_since(v.at) < LATE
+        });
+        !plays && (!self.voice_free() || self.queue.iter().any(|w| w.voice.is_some()))
+    }
+
+    /// The announcement that starts now is a message's that has to wait: Home Assistant sends
+    /// it over anything, its own answer to someone here included.
+    pub(super) fn message_waits_here(&self) -> bool {
+        // The answer that Home Assistant has just given comes first.
+        if self.run.as_ref().is_some_and(|r| r.answered) || self.voice_free() {
+            return false;
+        }
+        let turn = self.intercom.turn_since();
+        let first = |since: Instant| turn.is_none_or(|t| since < t && since.elapsed() < LATE);
+        let kept = self.kept.as_ref().is_some_and(|k| {
+            k.heard && k.voice.is_none() && now_unix() as i64 - k.at < EARLY && turn.is_none()
+        });
+        let plays = |c: &Conversation| c.trigger == Trigger::Announcement;
+        !self.conv.as_ref().is_some_and(plays)
+            && (kept
+                || self
+                    .queue
+                    .iter()
+                    .any(|w| w.voice.is_none() && first(w.since)))
+    }
+
+    /// This message is the one on the screen, on the widget and in the air.
+    fn now_plays(&mut self, w: Waiting) {
+        self.intercom.plays(&w.from, Instant::now());
+        self.plays = Some(w.from.clone());
+        self.kept = Some(Kept {
+            id: w.id,
+            from: w.from,
+            at: w.at,
+            heard: true,
+            waits: false,
+            voice: w.voice,
+        });
+    }
+
+    /// The queue follows what the device does: the sender of the message that played is told,
+    /// the ones nobody can hear any more go, and the next one plays once the voice is free.
+    fn queue_sync(&mut self) {
+        let now = Instant::now();
+        let message = |c: &Conversation| c.trigger == Trigger::Announcement && c.message;
+        let on = (self.replay.is_some() && self.local_until.is_some())
+            || self.conv.as_ref().is_some_and(message);
+        if !on && let Some(from) = self.plays.take() {
+            self.voice_here = false;
+            let acts = self.intercom.played(&from);
             self.intercom_do(acts);
+        }
+        let dnd = self.dnd(now_unix());
+        let gone = |w: &Waiting| dnd || now.saturating_duration_since(w.since) >= QUEUE_FOR;
+        while self.queue.front().is_some_and(gone) {
+            let Some(w) = self.queue.pop_front() else {
+                break;
+            };
+            let why = if dnd { "dnd" } else { "late" };
+            log::info!(event = "intercom_unqueued", from = w.from.name.as_str(), why = why; "intercom: the message of {} is not played ({why})", w.from.name);
+            let last = self.kept.as_mut().filter(|k| k.id == w.id);
+            let is_last = last.is_some();
+            if let Some(k) = last {
+                k.waits = false;
+                k.voice = w.voice;
+            }
+            let acts = self.intercom.not_played(&w.from, why, is_last, now);
+            self.intercom_do(acts);
+        }
+        if self.queue.is_empty() || !self.voice_free() {
+            return;
+        }
+        let ready = self.queue.iter().position(|w| w.voice.is_some());
+        if let Some(w) = ready.and_then(|i| self.queue.remove(i)) {
+            log::info!(event = "intercom_dequeued", from = w.from.name.as_str(), waited_s = w.since.elapsed().as_secs_f64(), left = self.queue.len(); "intercom: the message of {} plays, after {:.1} s", w.from.name, w.since.elapsed().as_secs_f64());
+            self.now_plays(w);
+            self.play_kept();
+            // Someone's own words: none of them is a command, nor "stop".
+            self.voice_here = true;
+            self.refresh_stop_listening();
         }
     }
 
@@ -315,10 +491,14 @@ impl Core {
 
     fn keep_voice(&mut self) {
         if let Some(v) = self.voice.take_if(|v| v.message && v.done)
-            && let Some(k) = &mut self.kept
             && !v.pcm.is_empty()
         {
-            k.voice = Some((v.format, v.pcm));
+            let voice = Some((v.format, v.pcm));
+            if let Some(w) = self.queue.iter_mut().find(|w| w.id == v.id) {
+                w.voice = voice;
+            } else if let Some(k) = self.kept.as_mut().filter(|k| k.id == v.id) {
+                k.voice = voice;
+            }
         }
     }
 
@@ -329,6 +509,7 @@ impl Core {
             && now.saturating_duration_since(v.at) < LATE
         {
             v.message = true;
+            v.id = self.message_id;
             // Not the next announcement, then.
             let here = self.intercom.voice_starts(now);
             self.voice_here = here && !v.done;
@@ -353,17 +534,22 @@ impl Core {
             && !self.speaker_busy()
             && self.conv.is_none()
             && self.rec.is_none();
-        let voice = self.kept.as_mut().filter(|k| k.voice.is_some() && free);
-        let Some((format, pcm)) = voice.and_then(|k| {
-            k.heard = true;
-            k.voice.clone()
-        }) else {
+        let Some(k) = self.kept.as_mut().filter(|k| k.voice.is_some() && free) else {
             if !self.speaker_busy() {
                 self.cue("error");
             }
             return;
         };
+        k.heard = true;
         self.intercom.heard_again();
+        self.play_kept();
+    }
+
+    /// The last message's voice, in the device's own time.
+    fn play_kept(&mut self) {
+        let Some((format, pcm)) = self.kept.as_ref().and_then(|k| k.voice.clone()) else {
+            return;
+        };
         let second = format.rate as usize * format.width as usize * format.channels.max(1) as usize;
         let long = Duration::from_secs_f64(pcm.len() as f64 / second.max(1) as f64);
         let s = self.d.player.open_stream(format);
@@ -371,7 +557,7 @@ impl Core {
             log::warn!("intercom: {e}");
         }
         s.finish();
-        log::info!(event = "intercom_listen_again", seconds = long.as_secs_f64(); "intercom: the last message again ({:.1} s)", long.as_secs_f64());
+        log::info!(event = "intercom_listen_again", seconds = long.as_secs_f64(); "intercom: the last message plays ({:.1} s)", long.as_secs_f64());
         self.replay = Some(s);
         self.local_until = Some(Instant::now() + long + Duration::from_secs(2));
         self.ui(UiCommand::Heard(String::new()));
@@ -436,6 +622,7 @@ impl Core {
         if self.rec.is_none() && self.intercom.wants_mic() {
             self.intercom_mic_open();
         }
+        self.queue_sync();
         let home = Home {
             rooms: self
                 .rooms
