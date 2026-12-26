@@ -402,6 +402,9 @@ impl<S: Screen> Ui<S> {
         };
         s.save_ha_resume(false);
         if self.ha_linked.get() && self.ha_setup.borrow().is_some() && !self.ha_configured() {
+            // Home Assistant does not come to a satellite it does not have yet: the start-up
+            // animation would only hide the page.
+            self.end_loading();
             self.ha_page.borrow_mut().after_link = true;
             self.screen.set_page("ha");
         }
@@ -539,7 +542,8 @@ impl<S: Screen> Ui<S> {
             picks,
             step: p.step.clone(),
             // The pop-up only for what the user asked (a check when the page opens is silent).
-            popup: p.busy && p.asked,
+            // Not under the notice of a restart.
+            popup: p.busy && p.asked && self.restart.borrow().is_none(),
         });
     }
 
@@ -568,9 +572,9 @@ impl<S: Screen> Ui<S> {
         let mut settings = false;
         let mut view = false;
         let mut ask_room = false;
-        let mut renamed = false;
+        let mut renamed = None;
         for ev in got {
-            if renamed {
+            if renamed.is_some() {
                 break;
             }
             let mut p = self.ha_page.borrow_mut();
@@ -637,13 +641,13 @@ impl<S: Screen> Ui<S> {
                     p.status.clear();
                     ask_room = true;
                 }
-                SetupEvent::Renamed => {
-                    // The pop-up stays until the body starts again.
+                SetupEvent::Renamed(name) => {
+                    // Busy until the body starts again: nothing more with the old name.
                     p.busy = true;
                     p.asked = true;
                     p.status.clear();
                     drop(p);
-                    renamed = true;
+                    renamed = Some(name);
                 }
                 SetupEvent::Failed(why) => {
                     let (key, err) = why.split_once('\u{1f}').unwrap_or((why.as_str(), ""));
@@ -675,15 +679,12 @@ impl<S: Screen> Ui<S> {
                 }
             }
         }
-        if renamed {
+        if let Some(name) = renamed {
             if let Some(s) = &self.settings {
                 s.save_ha_resume(true);
             }
+            self.restart_soon(Why::Room(name), RESTART_IN);
             self.render_ha();
-            self.restart_timer
-                .start(TimerMode::SingleShot, Duration::from_millis(2500), || {
-                    crate::signals::request_restart();
-                });
             return;
         }
         if ask_room && self.screen.get_page() == "ha" {

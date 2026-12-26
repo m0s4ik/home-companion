@@ -27,6 +27,7 @@ pub mod platform_fb;
 pub mod radio_view;
 pub mod remote_input;
 pub mod renderer;
+pub mod restart;
 pub mod screen;
 pub mod sensors;
 pub mod sounds_view;
@@ -587,6 +588,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// instances (name, URL); a line of explanation ("" none).
     /// The first start's search; a row whose address is https is shown but cannot be picked.
     fn set_find(&self, state: &str, rows: &[(String, String)], line: &str);
+    /// The body is about to start again (restart.rs): the notice over everything, or none.
+    fn set_restart(&self, v: Option<&restart::RestartView>);
+    /// Its seconds left, and their part (1..0).
+    fn set_restart_left(&self, seconds: i32, left: f32);
     fn on_find_search(&self, f: impl Fn() + 'static);
     fn on_find_pick(&self, f: impl Fn(String) + 'static);
     /// The "Ricordi" page (home-companion-brain): present, the tile/row status, the page's first line,
@@ -1102,7 +1107,6 @@ macro_rules! impl_screen {
                     first_welcome,
                     find_title,
                     find_searching,
-                    find_restart_title,
                     find_found,
                     find_none,
                     find_again,
@@ -2156,6 +2160,18 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_find_state(self, state.into());
                 $m::CompanionWindow::set_find_rows(self, model!(v));
                 $m::CompanionWindow::set_find_line(self, line.into());
+            }
+            fn set_restart(&self, v: Option<&$crate::ui::restart::RestartView>) {
+                if let Some(v) = v {
+                    $m::CompanionWindow::set_restart_title(self, v.title.as_str().into());
+                    $m::CompanionWindow::set_restart_text(self, v.text.as_str().into());
+                    $m::CompanionWindow::set_restart_note(self, v.note.as_str().into());
+                }
+                $m::CompanionWindow::set_restart_shown(self, v.is_some());
+            }
+            fn set_restart_left(&self, seconds: i32, left: f32) {
+                $m::CompanionWindow::set_restart_seconds(self, seconds);
+                $m::CompanionWindow::set_restart_left(self, left);
             }
             fn on_find_search(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_find_search(self, f)

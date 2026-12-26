@@ -373,6 +373,13 @@ its ring and the gold fill) and No stays a target that wins.
   `settings.toml`; the configuration's address wins when set) and the body starts again (exit 5 for systemd's
   `Restart=`, or it executes itself) to wire Home Assistant; the QR page follows. Without an address, the Home
   Assistant tile and the HA button land here too. The name is the character's, never asked.
+- **Restarting** (`ui/restart.rs`, `RestartNotice`, `--state ha-restart`): before every restart that comes from a
+  choice on the screen, the same pop-up over everything, Home Assistant's view included: a turning icon, "Restarting
+  in a moment", why ("Now called "Alfred Kitchen". Restarting to take the new name…", the Home Assistant picked, the
+  version installed), five seconds counted down (64 Tnum, gold, with the pop-up's line), and that the screen goes dark
+  and comes back to go on from here. Nothing to touch. The first two restarts are the body's own (at 0); an update's is
+  the installer's, which writes `left=5` in its status and waits that long. Back from the room's, the start-up says
+  "Restarted: going on from where we were…" and gives way to the Home Assistant page at once.
 - **Start-up**: the loading animation on the stage, the character's name, "Starting…", a gold segment sliding on a
   hairline; no clock (the time may not be set yet).
 - **Night** (Settings → Screen, 23-07 by default): only the clock, `night` grey, where it is by day, and one line under

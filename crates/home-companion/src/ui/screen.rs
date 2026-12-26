@@ -27,6 +27,7 @@ use super::lamp::{Hand, LampArt};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
+use super::restart::{Countdown, RESTART_IN, RestartView, Why};
 use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
@@ -694,7 +695,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 205] = [
+pub const DEMO_STATES: [&str; 206] = [
     "home",
     "cards",
     "cards-setup",
@@ -723,6 +724,7 @@ pub const DEMO_STATES: [&str; 205] = [
     "usage",
     "usage-precise",
     "ha-working",
+    "ha-restart",
     "ha-done",
     "ha-fix",
     "ha-left",
@@ -1556,6 +1558,11 @@ impl Demo {
                 ha: 1,
                 ..page("ha")
             },
+            // The room chosen: about to start again with the new name.
+            "ha-restart" => Demo {
+                ha: 5,
+                ..page("ha")
+            },
             "ha-done" => Demo {
                 ha: 2,
                 ..page("ha")
@@ -1610,6 +1617,10 @@ impl Demo {
     }
 }
 
+/// How often the installer's status is read, for how an install ends…
+const UPDATE_WATCH: Duration = Duration::from_secs(3);
+/// … and while it installs: its restart is announced seconds before.
+const UPDATE_WATCH_INSTALLING: Duration = Duration::from_millis(500);
 /// How long the volume HUD stays after the last key.
 pub const VOLUME_BAR: Duration = Duration::from_secs(2);
 /// How long the card of the microphone's switch stays.
@@ -2063,8 +2074,8 @@ pub struct Ui<S: Screen> {
     language_pending: Cell<bool>,
     /// The first start's search for Home Assistant on the network, while it runs.
     find: RefCell<Option<Receiver<crate::ha::discover::Outcome>>>,
-    /// Home Assistant picked: the restart after "saving" has been on screen a moment.
-    restart_timer: Timer,
+    /// The body is about to start again for something the user chose: its notice.
+    restart: RefCell<Option<Countdown>>,
     /// v0.2: the "done" and Yes/No cards of the brain's house commands.
     house: RefCell<HouseCards>,
     /// The Yes/No question open, as last told to the core (UiEvent::Question).
@@ -2910,7 +2921,7 @@ impl<S: Screen> Ui<S> {
             ),
             language_pending: Cell::new(opts_first.language),
             find: RefCell::new(None),
-            restart_timer: Timer::default(),
+            restart: RefCell::new(None),
             house: RefCell::new(HouseCards::default()),
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
@@ -2956,7 +2967,7 @@ impl<S: Screen> Ui<S> {
         if ui.updater.is_some() && ui.opts.state_dir.is_some() {
             let w = Rc::downgrade(&ui);
             ui.update_watch
-                .start(TimerMode::Repeated, Duration::from_secs(3), move || {
+                .start(TimerMode::Repeated, UPDATE_WATCH, move || {
                     if let Some(ui) = w.upgrade() {
                         ui.update_result_check();
                     }
@@ -2988,6 +2999,11 @@ impl<S: Screen> Ui<S> {
                     ui.on_page("update");
                 }
             });
+        }
+        // Back after the start that gave the device its name: not the words of any start.
+        if ui.settings.as_ref().is_some_and(Settings::ha_resume) {
+            let line = word(&ui.locale.borrow(), "restart_resume", &ui.character.name);
+            ui.screen.set_phrase_starting(&line);
         }
         ui.set_welcome();
         ui.wire();
@@ -3021,10 +3037,8 @@ impl<S: Screen> Ui<S> {
                 ui.show(Phase::Offline);
                 ui.tick_clock();
                 if let Some(page) = ui.first_page() {
-                    if matches!(page, "welcome" | "find-ha") {
-                        // Nothing to wait for: the start-up animation would hide the page.
-                        ui.end_loading();
-                    }
+                    // Nothing to wait for: the start-up animation would hide the page.
+                    ui.end_loading();
                     log::info!(event = "first_start", page = page; "first start: page {page}");
                     ui.screen.set_page(page);
                     ui.on_page(page);
@@ -4270,6 +4284,9 @@ impl<S: Screen> Ui<S> {
         self.poll_find();
         self.poll_brain();
         self.poll_ha();
+        if self.tick_restart(Instant::now()) {
+            crate::signals::request_restart();
+        }
         self.poll_house();
         self.poll_poses();
         self.sounds_pads_settle();
@@ -5368,7 +5385,11 @@ impl<S: Screen> Ui<S> {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
             }
-            if d.ha >= 3 {
+            if d.ha == 5 {
+                self.show_restart(&Why::Room("Alfred Kitchen".into()));
+                self.screen.set_restart_left(3, 0.5);
+            }
+            if matches!(d.ha, 3 | 4) {
                 let old = [("address", "http://192.0.2.10:10701/mcp")];
                 let what = if d.ha == 3 { "elsewhere" } else { "refused" };
                 p.rows[2] = row("mcp", Level::Bad, what, &old, false);
@@ -5399,11 +5420,11 @@ impl<S: Screen> Ui<S> {
                     let why = word(&l, "setup_https", &self.character.name);
                     self.screen.set_find("found", &rows, &why);
                 }
-                "saving" => self.screen.set_find(
-                    "saving",
-                    &[],
-                    &word(&l, "find_saving", &self.character.name),
-                ),
+                "saving" => {
+                    self.screen.set_find("saving", &[], "");
+                    self.show_restart(&Why::HomeAssistant);
+                    self.screen.set_restart_left(3, 0.5);
+                }
                 "none" => self.screen.set_find(
                     "none",
                     &[],
@@ -6420,6 +6441,27 @@ impl<S: Screen> Ui<S> {
             })
     }
 
+    /// The installer is about to restart the body: the notice, on whatever page (the Updates
+    /// page may have been left minutes ago). Looked for more often while it installs.
+    fn update_restart_check(&self, s: &crate::update::Status, now: i64) {
+        let installing = s.phase == "installing" && now - s.at < 600;
+        let every = if installing {
+            UPDATE_WATCH_INSTALLING
+        } else {
+            UPDATE_WATCH
+        };
+        if self.update_watch.interval() != every {
+            self.update_watch.set_interval(every);
+        }
+        let up = self.restart.borrow().as_ref().map(|n| n.why.ours());
+        if let (None, Some(left)) = (up, crate::update::restart_in(s, now)) {
+            self.restart_soon(Why::Update(s.version.clone()), left);
+        } else if up == Some(false) && !installing {
+            // It failed instead: how, in its own dialog.
+            self.restart_off();
+        }
+    }
+
     /// How the last install ended, if it is recent and not acknowledged yet: a dialog with OK.
     fn update_result_check(&self) {
         let Some(dir) = self.opts.state_dir.as_deref() else {
@@ -6428,6 +6470,7 @@ impl<S: Screen> Ui<S> {
         let Some(s) = crate::update::status(dir) else {
             return;
         };
+        self.update_restart_check(&s, now_unix() as i64);
         if !matches!(s.phase.as_str(), "done" | "failed" | "rolled-back")
             || now_unix() as i64 - s.at > 86_400
         {
@@ -7018,23 +7061,61 @@ impl<S: Screen> Ui<S> {
             log::info!("demo: nothing saved");
             return;
         };
-        let l = self.locale.borrow().clone();
         if let Err(e) = s.save_ha_url(url) {
             log::warn!("{}: {e}", s.path.display());
-            let line = l.text("find_failed").replace("{error}", &e.to_string());
+            let line = self
+                .locale
+                .borrow()
+                .text("find_failed")
+                .replace("{error}", &e.to_string());
             self.screen.set_find("none", &[], &line);
             return;
         }
         s.clear_setup_later();
-        self.screen.set_find(
-            "saving",
-            &[],
-            &word(&l, "find_saving", &self.character.name),
-        );
-        self.restart_timer
-            .start(TimerMode::SingleShot, Duration::from_millis(3500), || {
-                crate::signals::request_restart();
-            });
+        self.screen.set_find("saving", &[], "");
+        self.restart_soon(Why::HomeAssistant, RESTART_IN);
+    }
+
+    /// The body starts again `left` from now: the notice says so, over everything, until then.
+    fn restart_soon(&self, why: Why, left: Duration) {
+        log::info!(event = "restart_notice", left_ms = left.as_millis() as u64; "restarting soon: {why:?}");
+        self.wake(WakeSource::Setup);
+        self.show_restart(&why);
+        let now = Instant::now();
+        *self.restart.borrow_mut() = Some(Countdown::new(why, now, left));
+        self.tick_restart(now);
+    }
+
+    fn show_restart(&self, why: &Why) {
+        let l = self.locale.borrow();
+        let w = |k: &str| word(&l, k, &self.character.name);
+        let (key, what) = why.words();
+        self.screen.set_restart(Some(&RestartView {
+            title: w("restart_title"),
+            text: w(key).replace("{what}", what),
+            note: w("restart_note"),
+        }));
+    }
+
+    /// The countdown on the screen; true once it is over and the restart is the body's own.
+    fn tick_restart(&self, now: Instant) -> bool {
+        let r = self.restart.borrow();
+        let Some(n) = r.as_ref() else { return false };
+        let (seconds, left) = n.left(now);
+        self.screen.set_restart_left(seconds, left);
+        if n.why.ours() {
+            return n.over(now);
+        }
+        if n.late(now) {
+            drop(r);
+            self.restart_off();
+        }
+        false
+    }
+
+    fn restart_off(&self) {
+        *self.restart.borrow_mut() = None;
+        self.screen.set_restart(None);
     }
 
     /// The link's news (from [`Ui::poll`]).
@@ -9497,11 +9578,15 @@ impl<S: Screen> Ui<S> {
     }
 
     /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
-    /// question, its done pop-up and the intercom's window take every touch (a tap around one
+    /// question, its done pop-up, the intercom's window and the notice of a restart take every touch (a tap around one
     /// that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
-        if h.ask.is_some() || h.popup() || self.intercom_window.get() {
+        if self.restart.borrow().is_some()
+            || h.ask.is_some()
+            || h.popup()
+            || self.intercom_window.get()
+        {
             return true;
         }
         // The card: 672 x 88 centred at the top, at the bottom during a conversation (its bar
@@ -10085,18 +10170,112 @@ mod tests {
         assert_eq!(asked(), [SetupCmd::Choose("room".into(), "kitchen".into())]);
         w.set_page("ha".into());
         events.send(SetupEvent::Busy(true)).unwrap();
-        events.send(SetupEvent::Renamed).unwrap();
+        events
+            .send(SetupEvent::Renamed("Alfred Kitchen".into()))
+            .unwrap();
         ui.poll_ha();
         let _ = rx.try_iter().count();
         w.invoke_ha_check();
         ui.poll_ha();
         assert_eq!(asked(), [], "nothing more with the old name");
-        assert!(w.get_ha_busy() && w.get_ha_popup());
+        // The notice, over the page: why, and a countdown; not the setup's own pop-up under it.
+        assert!(w.get_ha_busy() && !w.get_ha_popup());
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Now called \"Alfred Kitchen\". Restarting to take the new name…"
+        );
+        assert_eq!(w.get_restart_seconds(), 5);
+        let now = Instant::now();
+        assert!(!ui.tick_restart(now + Duration::from_secs(3)));
+        assert_eq!(w.get_restart_seconds(), 2);
+        assert!(
+            ui.tick_restart(now + RESTART_IN),
+            "the body restarts itself"
+        );
         assert!(ui.settings.as_ref().is_some_and(|s| s.ha_resume()));
         assert!(
             !rx.try_iter()
                 .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Say(_))))
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update: the installer says when it restarts the body, and the same notice counts down;
+    /// it goes if the install fails instead, or if the restart never comes.
+    #[test]
+    fn the_notice_of_an_updates_restart() {
+        let (ui, dir) = headless_ui("update-restart");
+        let w = &ui.screen;
+        let st = |phase: &str, left| crate::update::Status {
+            phase: phase.into(),
+            version: "1.2.3".into(),
+            left,
+            at: 1000,
+            ..Default::default()
+        };
+        ui.update_restart_check(&st("installing", 0), 1001);
+        assert!(!w.get_restart_shown());
+        ui.update_restart_check(&st("installing", 5), 1001);
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Version 1.2.3 is installed. Restarting to use it…"
+        );
+        assert_eq!(w.get_restart_seconds(), 4);
+        assert!(ui.house_overlay(1.0, 1.0), "over Home Assistant's view too");
+        let now = Instant::now();
+        assert!(!ui.tick_restart(now + RESTART_IN), "not the body's restart");
+        assert!(w.get_restart_shown());
+        ui.update_restart_check(&st("rolled-back", 0), 1008);
+        assert!(!w.get_restart_shown());
+        ui.update_restart_check(&st("installing", 5), 1001);
+        assert!(!ui.tick_restart(now + Duration::from_secs(60)));
+        assert!(!w.get_restart_shown(), "it never came");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Back after the restart for the name: the start-up says so, then Home Assistant's page at
+    /// once (nothing connects to a satellite not set up yet), the room not asked again.
+    #[test]
+    fn the_setup_goes_on_after_the_restart() {
+        use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, |d| {
+            Settings::in_dir(d).save_ha_resume(true)
+        });
+        let w = &ui.screen;
+        assert!(w.get_starting());
+        assert_eq!(
+            w.get_phrase_starting(),
+            "Restarted: going on from where we were…"
+        );
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.resume_ha();
+        assert!(!w.get_starting());
+        assert_eq!(w.get_page(), "ha");
+        assert!(!ui.settings.as_ref().unwrap().ha_resume(), "once");
+        events
+            .send(SetupEvent::Choices(Choices {
+                room: vec![Pick {
+                    id: "kitchen".into(),
+                    name: "Kitchen".into(),
+                }],
+                current: Choice {
+                    room: "kitchen".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha", "the room is known");
+        let _ = cmds.try_iter().count();
+        w.invoke_ha_check();
+        assert!(cmds.try_iter().any(|c| c == SetupCmd::Repair));
+        assert_eq!(w.get_page(), "ha");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -10283,15 +10462,21 @@ mod tests {
         let s = Settings::in_dir(&dir);
         assert_eq!(s.ha_url().as_deref(), Some("http://192.0.2.10:8123"));
         assert_eq!(w.get_find_state(), "saving");
-        assert!(ui.restart_timer.running());
-        ui.restart_timer.stop();
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Mi riavvio per collegarmi a questo Home Assistant…"
+        );
+        assert_eq!(w.get_restart_seconds(), 5);
+        ui.restart_off();
+        assert!(!w.get_restart_shown());
         // "Later": not again at start; a pick afterwards brings the link page back.
         w.invoke_setup_later();
         assert!(s.setup_later());
         w.invoke_find_pick("http://192.0.2.11:8123".into());
         assert!(!s.setup_later());
         assert_eq!(s.ha_url().as_deref(), Some("http://192.0.2.11:8123"));
-        ui.restart_timer.stop();
+        ui.restart_off();
         // Settings → how readily he answers to his name: normal at first, one step at a time,
         // never past the ends; each step told to the core (which saves it and applies it).
         assert_eq!(w.get_wake_step(), 0);

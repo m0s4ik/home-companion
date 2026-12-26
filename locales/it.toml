@@ -360,8 +360,14 @@ find_none_text = "Home Assistant deve essere sulla stessa rete di {name}. Altrim
 find_missing = "Per cercare serve il pacchetto avahi-utils (lo aggiunge l'installatore). Oppure indichi l'indirizzo di Home Assistant: --ha-url dell'installatore, o [home_assistant] url in /etc/home-companion/home-companion.toml."
 find_failed = "La ricerca non è riuscita ({error}). avahi-daemon è acceso?"
 find_again = "Cerca ancora"
-find_saving = "Mi riavvio per collegarmi a questo Home Assistant. Lo schermo resta nero qualche secondo."
-find_restart_title = "Torno subito"
+# Un riavvio dovuto a una scelta fatta sullo schermo: l'avviso con il conto alla rovescia
+# ({what} = il nuovo nome del dispositivo, o la versione installata), e la riga all'avvio dopo.
+restart_title = "Tra un attimo mi riavvio"
+restart_room = "Ora mi chiamo \"{what}\". Mi riavvio per prendere il nuovo nome…"
+restart_ha = "Mi riavvio per collegarmi a questo Home Assistant…"
+restart_update = "La versione {what} è installata. Mi riavvio per usarla…"
+restart_note = "Lo schermo diventa nero. Torno tra pochi secondi e riprendo da qui."
+restart_resume = "Riavviato: riprendo da dove eravamo…"
 ha_attention = "Qualcosa in Home Assistant va sistemato."
 ha_failed = "Non ci sono riuscito: {error}"
 ha_failed_admin = "Serve un account amministratore di Home Assistant: collega {name} con un amministratore."

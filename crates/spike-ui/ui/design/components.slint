@@ -1590,6 +1590,37 @@ export component Dialog inherits Rectangle {
     }
 }
 
+// The program is about to start again for something the user chose: why, the seconds left (a
+// number and the line under it), and that it goes on from here. Nothing to touch.
+export component RestartNotice inherits Dialog {
+    in property <int> seconds;
+    in property <string> note;
+    icon: Icons.refresh-48;
+    spinning: !root.still;
+    content-height: 156px;
+    Text {
+        x: 48px;
+        y: 0;
+        width: root.box-width - 96px;
+        text: root.seconds;
+        font-family: "Inter Tnum";
+        font-size: 64px;
+        font-weight: 300;
+        color: Theme.accent;
+        horizontal-alignment: center;
+    }
+    Text {
+        x: 48px;
+        y: 88px;
+        width: root.box-width - 96px;
+        text: root.note;
+        font-size: 24px;
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 // The volume HUD (volume keys, 2 s): next to the keys, on the desk side of the screen; at 270
 // degrees the keys are on the top edge near the right corner, so it sits top right and grows
 // towards Vol+. Never over the action band or the stage.

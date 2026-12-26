@@ -547,7 +547,8 @@ pub struct Status {
     /// The download: bytes so far and in all (0 = not known).
     pub bytes: u64,
     pub total: u64,
-    /// Seconds left of the check that the new version stays up.
+    /// Seconds left of the check that the new version stays up; while "installing", before the
+    /// restart ([`restart_in`]).
     pub left: u64,
     /// Seconds since the epoch, when it was written.
     pub at: i64,
@@ -631,6 +632,17 @@ pub fn steps(status: Option<&Status>) -> [StepState; 5] {
         };
     }
     out
+}
+
+/// How long until the installer restarts the body, once it says so: install.sh writes `left`
+/// while still "installing", then waits that long. None before it, and once it is past.
+pub fn restart_in(s: &Status, now: i64) -> Option<std::time::Duration> {
+    if s.phase != "installing" || s.left == 0 {
+        return None;
+    }
+    let left = (s.at + s.left.min(60) as i64).saturating_sub(now);
+    // (Written in the future: the clock was set meanwhile, the installer does not wait longer.)
+    (left > 0).then(|| std::time::Duration::from_secs((left as u64).min(s.left)))
 }
 
 /// An install asked and not yet picked up by the service.
@@ -850,6 +862,26 @@ mod tests {
             ("installing", "0.3.1", 1_794_700_000)
         );
         assert_eq!(parse_status("garbage"), None);
+    }
+
+    #[test]
+    fn the_installer_says_when_it_restarts() {
+        let at = |phase: &str, left, now| {
+            let s = Status {
+                phase: phase.into(),
+                left,
+                at: 1000,
+                ..Default::default()
+            };
+            restart_in(&s, now).map(|d| d.as_secs())
+        };
+        assert_eq!(at("installing", 0, 1000), None, "still at work");
+        assert_eq!(at("installing", 5, 1000), Some(5));
+        assert_eq!(at("installing", 5, 1002), Some(3));
+        // The new version reads the same line after the restart: not announced again.
+        assert_eq!(at("installing", 5, 1005), None);
+        assert_eq!(at("installing", 5, 990), Some(5), "the clock set back");
+        assert_eq!(at("waiting", 60, 1000), None);
     }
 
     #[test]

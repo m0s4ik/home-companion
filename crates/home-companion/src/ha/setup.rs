@@ -910,12 +910,24 @@ fn name_taken(api: &mut dyn Api, seen: &Seen, body: &Body, name: &str) -> Result
     Ok(false)
 }
 
+/// A device's name without the room it ends with (`before`).
+fn without_room<'a>(name: &'a str, before: &str) -> &'a str {
+    match name.strip_suffix(before) {
+        Some(p) if !before.is_empty() && !p.trim().is_empty() => p.trim_end(),
+        _ => name,
+    }
+}
+
+/// The device's name once started again: the room just kept in the settings, after the name it
+/// had (`before`: the room in that).
+fn new_name(name: &str, before: &str, settings: &crate::settings::Settings) -> String {
+    let called = settings.room().unwrap_or_default().called;
+    crate::settings::named_with_room(without_room(name, before), &called)
+}
+
 /// The room as it goes into the device's name: numbered when another device has that name.
 fn free_name(api: &mut dyn Api, body: &Body, before: &str, room: &str) -> Result<String, String> {
-    let plain = match body.name.strip_suffix(before) {
-        Some(p) if !before.is_empty() && !p.trim().is_empty() => p.trim_end(),
-        _ => body.name.as_str(),
-    };
+    let plain = without_room(&body.name, before);
     let seen = read(api)?;
     for n in 1..100 {
         let called = if n == 1 {
@@ -2743,8 +2755,8 @@ pub enum SetupEvent {
     Attention(bool),
     /// Nothing was done: the room comes before the first setup.
     AskRoom,
-    /// The device has a new name (its room is in it): the body starts again with it.
-    Renamed,
+    /// The device has a new name (its room is in it), this one: the body starts again with it.
+    Renamed(String),
     /// Done: what the body made is gone, the link too.
     Unlinked,
     /// The AI's precise use (None: its integration does not count it, the body estimates).
@@ -2923,11 +2935,12 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             }
             match &cmd {
                 SetupCmd::Choose(kind, id) if kind == "room" => {
+                    let before = cfg.settings.room().unwrap_or_default().called;
                     let renamed = choose_room(&mut api, &mut st, &mut body, &cfg.settings, id)?;
                     let _ = st.save(&cfg.state_file);
                     restarting = renamed;
                     let _ = ev.send(if renamed {
-                        SetupEvent::Renamed
+                        SetupEvent::Renamed(new_name(&body.name, &before, &cfg.settings))
                     } else {
                         SetupEvent::Choices(choices(&mut api, &st, &body)?)
                     });
@@ -4688,6 +4701,27 @@ mod tests {
         let p = ha.pipelines.iter().find(|p| p["name"] == "Alfred").unwrap();
         assert_eq!(p["conversation_engine"], "conversation.alfred");
         assert!(!attention(&rows));
+    }
+
+    /// What the notice of the restart calls the device: the name it will have.
+    #[test]
+    fn the_name_after_the_restart() {
+        let dir = std::env::temp_dir().join(format!("hc-new-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = crate::settings::Settings::in_dir(&dir);
+        settings
+            .save_room(&crate::settings::Room {
+                id: "kitchen".into(),
+                name: "Kitchen".into(),
+                called: "Kitchen 2".into(),
+            })
+            .unwrap();
+        assert_eq!(new_name("Alfred", "", &settings), "Alfred Kitchen 2");
+        assert_eq!(
+            new_name("Alfred Studio", "Studio", &settings),
+            "Alfred Kitchen 2"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The satellite renamed in Home Assistant: the state has its new name, and only its own.

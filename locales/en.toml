@@ -370,8 +370,14 @@ find_none_text = "Home Assistant must be on the same network as {name}. Otherwis
 find_missing = "Searching needs the avahi-utils package (the installer adds it). Or write Home Assistant's address: the installer's --ha-url, or [home_assistant] url in /etc/home-companion/home-companion.toml."
 find_failed = "The search did not work ({error}). Is avahi-daemon running?"
 find_again = "Search again"
-find_saving = "Starting again to use this Home Assistant. The screen stays dark for a few seconds."
-find_restart_title = "Back in a moment"
+# The body is about to start again for something chosen on the screen: the notice with its countdown
+# ({what} = the device's new name, or the version installed), and the start-up's line afterwards.
+restart_title = "Restarting in a moment"
+restart_room = "Now called \"{what}\". Restarting to take the new name…"
+restart_ha = "Restarting to use this Home Assistant…"
+restart_update = "Version {what} is installed. Restarting to use it…"
+restart_note = "The screen goes dark. It will be back in a few seconds, and goes on from here."
+restart_resume = "Restarted: going on from where we were…"
 ha_attention = "Something in Home Assistant needs fixing."
 ha_failed = "That did not work: {error}"
 ha_failed_admin = "A Home Assistant administrator account is needed: link {name} with an administrator."

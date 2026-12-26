@@ -23,7 +23,7 @@ import { Icons } from "design/icons.slint";
 import { ScrollFade, MusicBar, CornerClock,
     Icon, BareButton, PrimaryButton, PillButton, InfoCard, TimerCard, NowPlayingCard, PageHeader,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
-    Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
+    Step, Stepper, Chip, Dialog, RestartNotice, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
     DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
     SoundGlyph, SoundsNotice, Lamp, CharacterLamp, IntercomPage
 } from "design/components.slint";
@@ -380,7 +380,6 @@ export struct Words {
     first_welcome: string,
     find_title: string,
     find_searching: string,
-    find_restart_title: string,
     find_found: string,
     find_none: string,
     find_again: string,
@@ -1227,6 +1226,13 @@ export component CompanionWindow inherits Window {
     // A line under the steps: linked (gold) or what went wrong (danger); "" = none.
     in property <string> setup-status: "";
     in property <bool> setup-linked: false;
+    // The body is about to start again: why, the seconds left and their part (1..0).
+    in property <bool> restart-shown: false;
+    in property <string> restart-title: "";
+    in property <string> restart-text: "";
+    in property <string> restart-note: "";
+    in property <int> restart-seconds: 0;
+    in property <float> restart-left: 0;
     // Home Assistant's address was picked on the screen, not configured: "Search again" is there.
     in property <bool> setup-search: false;
     // ---- v0.2: what the brain's house commands show (crates/home-companion/src/ui/house.rs).
@@ -6193,16 +6199,6 @@ export component CompanionWindow inherits Window {
         }
     }
     // Ask first switched off: what it means, before it is.
-    // Home Assistant picked at the first start: the body starts again with it, and says so first
-    // (a few seconds of dark screen follow).
-    if root.page == "find-ha" && root.find-state == "saving": Dialog {
-        icon: Icons.refresh-48;
-        spinning: !root.still;
-        busy-bar: true;
-        still: root.still;
-        title: root.t.find-restart-title;
-        text: root.find-line;
-    }
     if root.dialog == "remote-confirm-off": Dialog {
         icon: Icons.monitor-cellphone-48;
         icon-color: Theme.danger;
@@ -7498,6 +7494,18 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
+    }
+
+    // ---- The body is about to start again (ui/restart.rs): over everything, on every page and
+    // over Home Assistant's view.
+    if root.restart-shown: RestartNotice {
+        centre-x: root.dialog-cx;
+        still: root.still;
+        title: root.restart-title;
+        text: root.restart-text;
+        note: root.restart-note;
+        seconds: root.restart-seconds;
+        left: root.restart-left;
     }
 
     // ---- The microphone's switch moved: a big card in the middle, over everything.
