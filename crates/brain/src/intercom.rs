@@ -34,9 +34,15 @@ pub const EVENT: &str = "home_companion_intercom";
 /// The signals' kinds (docs/automations.md says what each means).
 pub const KINDS: &[&str] = &[
     "message", "ring", "ringing", "accept", "decline", "busy", "talk", "pass", "hangup", "missed",
+    "queued", "played",
 ];
 /// How long the brain waits for the body's `intercom.result`.
 pub const WAIT: Duration = Duration::from_secs(5);
+/// Home Assistant plays one announcement at a time on a satellite and refuses the others: a
+/// voice is tried again this often, for so long (a turn of a call does not wait).
+pub const TRY_EVERY: Duration = Duration::from_millis(1500);
+pub const MESSAGE_TRIES: Duration = Duration::from_secs(180);
+pub const TURN_TRIES: Duration = Duration::from_secs(15);
 /// The longest voice taken: a minute of 16 kHz mono 16-bit samples, and a little.
 pub const MAX_CLIP: usize = 65 * 32_000;
 /// A voice nobody fetched any more goes after this long.
@@ -408,6 +414,12 @@ impl Satellites {
 /// The same room written two ways (accents, case, an article).
 fn rank_same(a: &str, b: &str) -> bool {
     !b.is_empty() && room_words(a) == room_words(b)
+}
+
+/// Home Assistant refused an announcement because it plays another one there
+/// (`SatelliteBusyError`, an error with no words of its own: only its code comes).
+pub fn announcing(error: &str) -> bool {
+    error.ends_with("home_assistant_error") || error.to_lowercase().contains("busy")
 }
 
 // ---- voices on their way -------------------------------------------------------------------

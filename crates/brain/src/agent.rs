@@ -3021,26 +3021,58 @@ impl Brain {
             .rsplit_once(':')
             .and_then(|(_, p)| p.parse::<u16>().ok())
             .ok_or("listen: no port")?;
-        let path = self.clips.put(pcm)?;
-        let url = format!("http://{}{path}", std::net::SocketAddr::new(me, my_port));
+        let address = std::net::SocketAddr::new(me, my_port);
         let seconds = pcm.len() as f64 / 32_000.0;
         let t = std::time::Instant::now();
-        let r = ha.call_many(
-            vec![
-                ev,
+        let turn = req.get("kind").and_then(Value::as_str) == Some("talk");
+        let tries = if turn {
+            crate::intercom::TURN_TRIES
+        } else {
+            crate::intercom::MESSAGE_TRIES
+        };
+        let mut to: Vec<Value> = to.as_array().cloned().unwrap_or_default();
+        let mut signal = Some(ev);
+        let mut failed = None;
+        loop {
+            let path = self.clips.put(pcm)?;
+            // One call a satellite: each says how it went there, and only the busy ones are
+            // asked again.
+            let announce = to.iter().map(|e| {
                 json!({"type": "call_service", "domain": "assist_satellite", "service": "announce",
-                    "service_data": {"media_id": url, "preannounce": false},
-                    "target": {"entity_id": to}}),
-            ],
-            Duration::from_secs_f64(seconds + 20.0),
-        );
-        self.clips.drop_path(&path);
-        let mut r = r?.into_iter();
-        // A user who may not send events: the voice plays all the same, without its name.
-        if let Some(Err(e)) = r.next() {
-            log::warn!(event = "brain_intercom"; "the signal was refused: {e}");
+                    "service_data": {"media_id": format!("http://{address}{path}"), "preannounce": false},
+                    "target": {"entity_id": [e]}})
+            });
+            let first = signal.take();
+            let signalled = first.is_some();
+            let cmds = first.into_iter().chain(announce).collect();
+            let r = ha.call_many(cmds, Duration::from_secs_f64(seconds + 20.0));
+            self.clips.drop_path(&path);
+            let mut r = r?.into_iter();
+            // A user who may not send events: the voice plays all the same, without its name.
+            if signalled && let Some(Err(e)) = r.next() {
+                log::warn!(event = "brain_intercom"; "the signal was refused: {e}");
+            }
+            let mut busy = Vec::new();
+            for (e, r) in to.into_iter().zip(r) {
+                match r {
+                    Err(why) if crate::intercom::announcing(&why) => busy.push(e),
+                    Err(why) => failed = Some(why),
+                    Ok(_) => {}
+                }
+            }
+            if busy.is_empty() {
+                break;
+            }
+            if t.elapsed() >= tries {
+                return Err("Home Assistant was announcing something else there all along".into());
+            }
+            log::info!(event = "brain_intercom", busy = busy.len(); "another announcement plays there: again in a moment");
+            to = busy;
+            std::thread::sleep(crate::intercom::TRY_EVERY);
         }
-        r.next().unwrap_or_else(|| Err("no answer".into()))?;
+        if let Some(e) = failed {
+            return Err(e);
+        }
         log::info!(event = "brain_intercom", seconds = seconds, took_s = t.elapsed().as_secs_f64(); "voice of {seconds:.1} s played in {:.1} s", t.elapsed().as_secs_f64());
         Ok(())
     }

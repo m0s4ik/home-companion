@@ -183,6 +183,8 @@ impl Ha {
                             let why = v
                                 .pointer("/error/message")
                                 .and_then(Value::as_str)
+                                .filter(|m| !m.is_empty())
+                                .or_else(|| v.pointer("/error/code").and_then(Value::as_str))
                                 .unwrap_or("failed");
                             Err(format!("Home Assistant: {why}"))
                         });

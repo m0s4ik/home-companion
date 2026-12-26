@@ -953,6 +953,48 @@ fn a_recorded_voice_goes_out_as_an_announcement_after_its_signal() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A satellite that plays another message refuses this one: it is asked again until it takes
+/// it, the other rooms are not, and the signal goes once.
+#[test]
+fn a_recorded_voice_waits_for_another_announcement() {
+    use std::io::{BufReader, Write};
+    let f = Fake {
+        states: vec![
+            ("assist_satellite.kitchen", "Alfred"),
+            ("assist_satellite.attic", "Attic"),
+            ("assist_satellite.hall", "Hall"),
+        ],
+        ..Fake::default()
+    };
+    f.announcing
+        .lock()
+        .unwrap()
+        .push("assist_satellite.kitchen".into());
+    let (cfg, dir) = setup("voice-busy", &fake_ha(f.clone()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    b.set_ha_token("t".into(), u64::MAX, None, Some("assist_satellite.hall"))
+        .unwrap();
+    let _screen = Screen::connect(&b, &dir);
+    let mut s = body(&dir);
+    let head = json!({"cmd": "intercom.send", "kind": "message", "bytes": 4,
+        "to": ["assist_satellite.kitchen", "assist_satellite.attic"]});
+    writeln!(s, "{head}").unwrap();
+    s.write_all(&[7; 4]).unwrap();
+    let r = line(&mut BufReader::new(s));
+    assert_eq!(r["ok"], true, "{r}");
+    let calls = f.calls.lock().unwrap().clone();
+    let there: Vec<&str> = calls
+        .iter()
+        .filter(|c| c["service"] == "announce")
+        .map(|c| c["target"]["entity_id"][0].as_str().unwrap())
+        .collect();
+    let (kitchen, attic) = ("assist_satellite.kitchen", "assist_satellite.attic");
+    assert_eq!(there, [kitchen, attic, kitchen]);
+    let signals = calls.iter().filter(|c| c["type"] == "fire_event");
+    assert_eq!(signals.count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A brain with the fake Home Assistant and conversations that close at once.
 fn brain_with(name: &str, f: &Fake) -> (Brain, std::path::PathBuf) {
     let (mut cfg, dir) = setup(name, &fake_ha(f.clone()));
