@@ -15,13 +15,16 @@
 //! - an address that is right and yet not reachable is not touched: the row says so.
 //!
 //! Home Assistant does not tell an entry's data. What it points at is read, in this order,
-//! from why its setup failed, from its reconfigure form, from what the body wrote itself.
+//! from why its setup failed, from its reconfigure form, from what the body wrote itself. MCP
+//! tells none of the first two: an entry nobody remembers (the body installed again, with
+//! another name) is found by asking for a reload and seeing whether this body's tools are read
+//! ([`reads_these_tools`]).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Api, Body, Seen, State, entry_state, find_mcp, find_wyoming, flow, s};
+use super::{Api, Body, BrainFn, Seen, State, auth, entry_state, find_mcp, find_wyoming, flow, s};
 
 /// How long Home Assistant has to connect to the satellite after its integration (re)started.
 const CONNECT_WAIT: Duration = if cfg!(test) {
@@ -30,8 +33,20 @@ const CONNECT_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(15)
 };
 
-/// What a run did to an address, or could not do, for its row: (row, "moved" or "refused",
-/// the address).
+/// How long the brain has to say that its tools were read, after an MCP entry's reload (which
+/// ends once they are).
+const READ_WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(3)
+};
+
+/// No other MCP entry is tried after this long (a reload takes Home Assistant up to its own
+/// timeout where nobody answers).
+const SEARCH_TIME: Duration = Duration::from_secs(45);
+
+/// What a run did to an address, or could not do, for its row: (row, "moved", "refused" or
+/// "taken", the address).
 pub type Note = (String, String, String);
 
 pub(super) fn satellite_address(body: &Body) -> String {
@@ -306,6 +321,7 @@ pub(super) fn mcp(
     seen: &Seen,
     st: &mut State,
     body: &Body,
+    brain: BrainFn,
 ) -> Result<(), String> {
     let here = body.mcp_url();
     let mut old: Option<(String, bool)> = None;
@@ -368,13 +384,17 @@ pub(super) fn mcp(
                 .unwrap_or("")
                 .to_string()
         }
-        Ok(r) if s(&r, "reason") == "already_configured" => match at_this_address(api, body, st)? {
-            Some(id) => id,
-            None => {
-                st.note("mcp", "refused", &here);
-                return Ok(());
+        Ok(r) if s(&r, "reason") == "already_configured" => {
+            match at_this_address(api, body, st, brain)? {
+                Some(id) => id,
+                // The body was reached: the network is fine, an entry is in the way.
+                None => {
+                    log::warn!(event = "ha_setup"; "MCP: an entry has {here} already, not known which");
+                    st.note("mcp", "taken", &here);
+                    return Ok(());
+                }
             }
-        },
+        }
         Ok(r) => return Err(format!("mcp: {}", s(&r, "reason"))),
         Err(e) if unreachable(&e) => {
             log::warn!(event = "ha_setup"; "{e}: {here}");
@@ -401,10 +421,12 @@ pub(super) fn mcp(
 /// among the ones with the body's name, the one in use if it answers, else another that does
 /// (an entry waiting to try again is asked to, now that the address answered). None with that
 /// name (the body had another one then): the only entry there is, or the one whose form says it.
+/// Still none: the one that reads this body's tools when reloaded.
 fn at_this_address(
     api: &mut dyn Api,
     body: &Body,
     st: &mut State,
+    brain: BrainFn,
 ) -> Result<Option<String>, String> {
     let all: Vec<Value> = entries(api)?
         .into_iter()
@@ -415,6 +437,8 @@ fn at_this_address(
         .filter(|e| s(e, "title") == body.name)
         .cloned()
         .collect();
+    // The entries that may be this one: not known to be elsewhere, not tried by name.
+    let mut others: Vec<Value> = Vec::new();
     if mine.is_empty() {
         let here = body.mcp_url();
         let only = all.len() == 1;
@@ -425,8 +449,12 @@ fn at_this_address(
             });
             if only || at.as_deref() == Some(here.as_str()) {
                 mine.push(e);
+            } else if at.is_none() {
+                others.push(e);
             }
         }
+    } else {
+        others.extend(all.into_iter().filter(|e| s(e, "title") != body.name));
     }
     mine.sort_by_key(|e| s(e, "entry_id") != st.mcp_entry);
     for e in &mine {
@@ -441,5 +469,67 @@ fn at_this_address(
             return Ok(Some(id.to_string()));
         }
     }
-    Ok(None)
+    let found = search(api, others, body, brain);
+    if let Some(id) = &found
+        && *id != st.mcp_entry
+    {
+        st.mcp_ours = false;
+    }
+    Ok(found)
+}
+
+/// Among MCP entries that do not say where they point, the one that points here. Each is only
+/// reloaded, one at a time, the likely ones first (an earlier name of the body, without its room;
+/// then the ones that work), so that other bodies' are seldom touched; the ones the user switched
+/// off never. None: no entry read the tools, or the brain does not answer and it cannot tell.
+fn search(
+    api: &mut dyn Api,
+    mut entries: Vec<Value>,
+    body: &Body,
+    brain: BrainFn,
+) -> Option<String> {
+    let until = Instant::now() + SEARCH_TIME;
+    entries.retain(|e| s(e, "disabled_by").is_empty());
+    entries.sort_by_key(|e| {
+        (
+            !body.name.starts_with(s(e, "title")),
+            entry_state(e) != "loaded",
+        )
+    });
+    for e in &entries {
+        if Instant::now() >= until {
+            break;
+        }
+        let id = s(e, "entry_id");
+        // Twice: once may be a coincidence (Home Assistant reads the tools by itself every 30
+        // minutes, or the reload of the entry before ended late).
+        if reads_these_tools(api, id, brain) && reads_these_tools(api, id, brain) {
+            log::info!(event = "ha_setup"; "MCP: \"{}\" is this body's, under another name", s(e, "title"));
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
+/// Whether an MCP entry points at this body: reloaded, it reads the tools, and the brain says
+/// when they were last read. False too when the brain does not answer (nothing is reloaded then).
+fn reads_these_tools(api: &mut dyn Api, id: &str, brain: BrainFn) -> bool {
+    let Some(before) = brain().map(|b| b.tools_listed_at) else {
+        return false;
+    };
+    // The brain counts in seconds: another reading within this one would not show.
+    if before == auth::now_secs() {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    reload(api, id);
+    let until = Instant::now() + READ_WAIT;
+    loop {
+        if brain().is_some_and(|b| b.tools_listed_at > before) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(READ_WAIT / 10);
+    }
 }

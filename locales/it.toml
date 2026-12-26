@@ -406,6 +406,7 @@ ha_mcp_not_loaded = "Home Assistant non riesce a leggerlo: la riparazione gli d�
 ha_mcp_unknown = "Da controllare."
 ha_mcp_disabled = "Disattivato in Home Assistant, in Dispositivi e servizi, Model Context Protocol: lo riattivi lì."
 ha_mcp_refused = "Home Assistant non riceve risposta da {name} all'indirizzo {address}. Controlli che siano sulla stessa rete, poi ripari di nuovo."
+ha_mcp_taken = "Home Assistant ha già una voce all'indirizzo {address}, forse con un vecchio nome: la elimini in Dispositivi e servizi, Model Context Protocol, poi ripari di nuovo."
 ha_mcp_moved = "Puntava a un vecchio indirizzo di {name}: aggiornato."
 ha_mcp_elsewhere = "Home Assistant lo cerca a un vecchio indirizzo ({address}): la riparazione lo corregge."
 ha_ai_ok = "{ai}."

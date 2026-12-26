@@ -1532,7 +1532,7 @@ pub fn repair(
     let r = address::wyoming(api, &seen, st, body);
     save(st);
     r?;
-    let r = address::mcp(api, &seen, st, body);
+    let r = address::mcp(api, &seen, st, body, brain);
     save(st);
     r?;
     if let Some(b) = brain() {
@@ -3133,6 +3133,8 @@ mod tests {
         reconfigure_flows: HashMap<String, String>,
         /// A failed setup says which address it tried.
         says_why: bool,
+        /// The body's tools are read by themselves during the next reload, whatever it reloads.
+        coincidence: bool,
     }
 
     const HERE: &str = "192.0.2.7:10700";
@@ -3144,6 +3146,8 @@ mod tests {
         /// Whether the fake is connected to the satellite (a test has its own thread), away
         /// for long at first.
         static PRESENCE: Presence = Presence::away_for(super::super::presence::GRACE);
+        /// When the body's tools were last read, as its brain says.
+        static LISTED: std::cell::Cell<u64> = const { std::cell::Cell::new(1_800_000_000) };
     }
 
     impl FakeHa {
@@ -3171,6 +3175,9 @@ mod tests {
                 }
                 _ => Value::Null,
             };
+            if up && at == HERE_MCP {
+                LISTED.with(|l| l.set(l.get() + 1));
+            }
             self.connect();
         }
 
@@ -3687,6 +3694,9 @@ mod tests {
                     }
                     ("POST", ["entry", id, "reload"]) => {
                         self.reloads.push(id.to_string());
+                        if std::mem::take(&mut self.coincidence) {
+                            LISTED.with(|l| l.set(l.get() + 1));
+                        }
                         self.start_entry(id);
                         json!(null)
                     }
@@ -3835,7 +3845,7 @@ mod tests {
 
     fn brain() -> Option<BrainInfo> {
         Some(BrainInfo {
-            tools_listed_at: 1_800_000_000,
+            tools_listed_at: LISTED.with(|l| l.get()),
             tools_hash: "abc".into(),
         })
     }
@@ -5011,6 +5021,136 @@ mod tests {
         assert_eq!(ha.of_domain("mcp"), [theirs.1]);
     }
 
+    /// Installed again at the same address, now with its room in the name: Home Assistant has the
+    /// tools' entry of before under `title`, and another body's. (The two entries, the body.)
+    fn renamed(ha: &mut FakeHa, title: &'static str) -> (String, String, Body) {
+        ha.other_body = Some("192.0.2.77:");
+        ha.title = Some("Butler Bedroom");
+        let theirs = ha.left_behind("mcp", "http://192.0.2.77:10701/mcp");
+        ha.title = Some(title);
+        let mine = ha.left_behind("mcp", HERE_MCP);
+        ha.title = Some("Alfred Kitchen");
+        let b = Body {
+            name: "Alfred Kitchen".into(),
+            ..body()
+        };
+        (theirs, mine, b)
+    }
+
+    #[test]
+    fn the_tools_entry_under_an_earlier_name_is_found_by_what_it_reads() {
+        for title in ["Alfred", "Jarvis"] {
+            for coincidence in [false, true] {
+                let mut ha = FakeHa::new();
+                let ai = ha.add_ai();
+                let (theirs, mine, b) = renamed(&mut ha, title);
+                ha.coincidence = coincidence;
+                let file = tmp("renamed");
+                let mut st = State::default();
+                let rows = repair(
+                    &mut ha,
+                    &mut st,
+                    &file,
+                    &b,
+                    brain,
+                    Scope::Missing,
+                    &mut |_| {},
+                )
+                .unwrap();
+                assert_eq!(wrong(&rows), Vec::<String>::new(), "{title}");
+                assert_eq!(level(&rows, "mcp").1, "ha_mcp_ok");
+                assert_eq!((&st.mcp_entry, st.mcp_ours), (&mine, false));
+                assert_eq!(st.mcp_address, HERE_MCP);
+                assert_eq!(agents_tools(&ha, &ai), json!([mcp_api(&mine)]));
+                // The likely one first: the other body's is not even reloaded.
+                assert_eq!(ha.reloads.contains(&theirs), title == "Jarvis");
+                assert_eq!(ha.of_domain("mcp"), [theirs.clone(), mine.clone()]);
+                // Known from now on, and left there when unlinked.
+                let mut st = State::load(&file);
+                ha.reloads.clear();
+                let seen = read(&mut ha).unwrap();
+                address::mcp(&mut ha, &seen, &mut st, &b, brain).unwrap();
+                assert_eq!(ha.reloads, [mine.as_str()]);
+                unlink(&mut ha, &st, &b.name);
+                assert_eq!(ha.of_domain("mcp"), [theirs, mine]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tools_entry_that_cannot_be_told_is_the_users_to_remove() {
+        for disabled in [false, true] {
+            let mut ha = FakeHa::new();
+            let (theirs, mine, b) = renamed(&mut ha, "Alfred");
+            // The brain does not answer; or it does, and the entry is switched off.
+            let says: BrainFn = if disabled { brain } else { || None };
+            if disabled {
+                let e = ha
+                    .entries
+                    .iter_mut()
+                    .find(|e| e["entry_id"] == mine.as_str());
+                e.unwrap()["disabled_by"] = json!("user");
+            }
+            let mut st = State::default();
+            let file = tmp("taken");
+            let rows = repair(
+                &mut ha,
+                &mut st,
+                &file,
+                &b,
+                says,
+                Scope::Missing,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(level(&rows, "mcp"), (Level::Bad, "ha_mcp_taken".into()));
+            let row = rows.iter().find(|r| r.id == "mcp").unwrap();
+            assert_eq!(row.detail(|_| "{address}".into()), HERE_MCP);
+            assert!(attention(&rows));
+            assert!(st.mcp_entry.is_empty() && !st.mcp_ours);
+            assert_eq!(ha.of_domain("mcp"), [theirs.clone(), mine.clone()]);
+            assert!(!ha.reloads.contains(&mine));
+            assert_eq!(ha.reloads.contains(&theirs), disabled);
+            // Removed by hand, as the row says: the next run makes its own.
+            ha.remove_entry(&mine);
+            let rows = repair(
+                &mut ha,
+                &mut st,
+                &file,
+                &b,
+                brain,
+                Scope::Missing,
+                &mut |_| {},
+            )
+            .unwrap();
+            assert_eq!(level(&rows, "mcp").0, Level::Ok);
+            assert!(st.mcp_ours && ha.of_domain("mcp").contains(&theirs));
+        }
+    }
+
+    /// Nothing is searched where the name or the number of entries tells.
+    #[test]
+    fn the_tools_entry_by_name_or_alone_is_taken_as_before() {
+        let mut ha = FakeHa::new();
+        let (theirs, mine, b) = renamed(&mut ha, "Alfred");
+        let none: BrainFn = || None;
+        // Alone, under another name.
+        ha.remove_entry(&theirs);
+        let mut st = State::default();
+        let seen = read(&mut ha).unwrap();
+        address::mcp(&mut ha, &seen, &mut st, &b, none).unwrap();
+        assert_eq!((&st.mcp_entry, st.mcp_ours), (&mine, false));
+        assert!(ha.reloads.is_empty() && st.notes.is_empty());
+        // By name, among others.
+        let mut ha = FakeHa::new();
+        let (theirs, mine, b) = renamed(&mut ha, "Alfred Kitchen");
+        let mut st = State::default();
+        let seen = read(&mut ha).unwrap();
+        address::mcp(&mut ha, &seen, &mut st, &b, none).unwrap();
+        assert_eq!((&st.mcp_entry, st.mcp_ours), (&mine, false));
+        assert!(!ha.reloads.contains(&theirs) && st.notes.is_empty());
+    }
+
     #[test]
     fn a_body_home_assistant_cannot_reach_stays_red_and_says_so() {
         // Nothing there yet.
@@ -5170,6 +5310,7 @@ mod tests {
             for id in ["wyoming", "mcp"] {
                 keys.extend(["moved", "refused"].map(|w| format!("ha_{id}_{w}")));
             }
+            keys.push("ha_mcp_taken".into());
             assert!(keys.len() > 30, "{keys:?}");
             for key in keys {
                 assert_ne!(l.text(&key), key, "{lang}: {key}");
