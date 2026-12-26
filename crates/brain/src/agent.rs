@@ -3401,6 +3401,8 @@ impl Brain {
             "tools_listed_at": self.tools_listed_at.load(std::sync::atomic::Ordering::Relaxed),
             // Another hash after an update: the body has Home Assistant read the tools again.
             "tools_hash": self.tools_hash(),
+            // What Home Assistant knows the MCP server by.
+            "mcp_name": self.device_name(),
         })
     }
 
