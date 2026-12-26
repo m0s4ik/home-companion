@@ -53,6 +53,8 @@ const COVER_BEFORE_TITLE: Duration = Duration::from_secs(3);
 const MAX_QUEUED: Duration = Duration::from_millis(300);
 /// A DACP request: the sender answers at once or not at all.
 const DACP_TIMEOUT: Duration = Duration::from_secs(3);
+/// This body can draw a mirrored screen's frames (crate::ui::mirror_video).
+const CAN_MIRROR: bool = cfg!(feature = "gpu");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -61,6 +63,10 @@ pub struct AirplayCfg {
     pub enabled: bool,
     /// The name in the AirPlay menu ("" = the satellite's name).
     pub name: String,
+    /// Screen mirroring too: it needs the ThinkSmart View's hardware decoder and GPU. Off, UxPlay
+    /// takes music only and its video plugins need not be installed. The body built without the
+    /// GPU (the Echo Show 5's) cannot draw the frames: always off there ([`CAN_MIRROR`]).
+    pub video: bool,
     /// UxPlay with our patch (tools/airplay/uxplay-1.73.7-home-companion.patch).
     pub uxplay: String,
     /// UxPlay's ports: TCP this one and the next, UDP this one and the next two (packaging/home-companion.nft).
@@ -74,6 +80,7 @@ impl Default for AirplayCfg {
         AirplayCfg {
             enabled: false,
             name: String::new(),
+            video: true,
             uxplay: "/opt/home-companion/airplay/uxplay".into(),
             port: 6010,
             duck: 0.15,
@@ -217,7 +224,11 @@ impl Music {
         let dir = state_dir.join("airplay");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let name = if cfg.name.is_empty() { name } else { &cfg.name }.to_string();
-        let m = Music::build(cfg, &name, dir, player, events);
+        let cfg = AirplayCfg {
+            video: cfg.video && CAN_MIRROR,
+            ..cfg.clone()
+        };
+        let m = Music::build(&cfg, &name, dir, player, events);
         {
             let m = m.clone();
             std::thread::Builder::new()
@@ -233,7 +244,7 @@ impl Music {
                 .map_err(|e| e.to_string())?;
         }
         open_debug_log();
-        log::info!(event = "airplay", name = name.as_str(); "AirPlay: \"{name}\"");
+        log::info!(event = "airplay", name = name.as_str(), video = cfg.video; "AirPlay: \"{name}\"{}", if cfg.video { "" } else { ", music only" });
         Ok(m)
     }
 
@@ -297,6 +308,11 @@ impl Music {
                 self.kill_child();
             }
         }
+    }
+
+    /// Music only, no screen mirroring (`[airplay] video = false`).
+    pub fn audio_only(&self) -> bool {
+        !self.0.cfg.video
     }
 
     pub fn muted(&self) -> bool {
@@ -522,7 +538,7 @@ impl Music {
         // unixfdsink binds the video socket when UxPlay starts and never removes it: one left
         // by the previous run makes the bind (and UxPlay) fail.
         let _ = std::fs::remove_file(video_socket(&self.0.dir));
-        let args = uxplay_args(&self.0.name, self.0.cfg.port, &self.0.dir);
+        let args = uxplay_args(&self.0.name, self.0.cfg.port, &self.0.dir, self.0.cfg.video);
         let mut c = Command::new(&self.0.cfg.uxplay);
         c.args(&args)
             // GStreamer's warnings and errors on stderr (the RAM debug log), without colours.
@@ -668,6 +684,8 @@ impl Music {
             return;
         }
         match ev {
+            // Music only: a phone that mirrors its screen all the same is heard, not shown.
+            Event::Mirror(_) | Event::MirrorAspect(_) if !self.0.cfg.video => {}
             Event::Dacp { id, active_remote } => {
                 log::info!(event = "airplay_dacp"; "AirPlay: the sender has a remote");
                 lock(&self.0.state).dacp = Some(Dacp {
@@ -796,34 +814,44 @@ pub fn video_socket(dir: &Path) -> PathBuf {
     dir.join("video.sock")
 }
 
-/// UxPlay's command line: music and screen mirroring, a new sender takes over from the
-/// current one, a stable pairing key, our events.
+/// UxPlay's command line: music and, with `video`, screen mirroring; a new sender takes over
+/// from the current one, a stable pairing key, our events.
 ///
 /// The video: the iPhone declares an sRGB transfer the hardware decoder refuses, so the caps
 /// say BT.709; venus decodes into dma-bufs (no display delay), handed on as they are through
 /// `unixfdsink` (the patch tells the decoder the receiver reads their layout, else it copies).
-pub fn uxplay_args(name: &str, port: u16, dir: &Path) -> Vec<String> {
+/// Without: `-vs 0`, UxPlay builds no video pipeline, and with our patch asks for none of its
+/// plugins. The audio is the same in both.
+pub fn uxplay_args(name: &str, port: u16, dir: &Path, video: bool) -> Vec<String> {
     let d = dir.to_string_lossy().into_owned();
-    vec![
+    let mut args: Vec<String> = vec![
         "-n".into(),
         name.into(),
         "-nh".into(),
         "-p".into(),
         port.to_string(),
-        "-s".into(),
-        "1280x800".into(),
-        "-fps".into(),
-        "30".into(),
-        "-srgb".into(),
-        "no".into(),
-        "-vp".into(),
-        "h264parse ! capssetter caps=\"video/x-h264,colorimetry=(string)1:3:5:1\"".into(),
-        "-vd".into(),
-        "v4l2h264dec capture-io-mode=dmabuf extra-controls=\"c,display_delay_enable=1,display_delay=0\"".into(),
-        "-vc".into(),
-        "video/x-raw(memory:DMABuf)".into(),
-        "-vs".into(),
-        format!("unixfdsink socket-path={}", video_socket(dir).display()),
+    ];
+    if video {
+        args.extend([
+            "-s".into(),
+            "1280x800".into(),
+            "-fps".into(),
+            "30".into(),
+            "-srgb".into(),
+            "no".into(),
+            "-vp".into(),
+            "h264parse ! capssetter caps=\"video/x-h264,colorimetry=(string)1:3:5:1\"".into(),
+            "-vd".into(),
+            "v4l2h264dec capture-io-mode=dmabuf extra-controls=\"c,display_delay_enable=1,display_delay=0\"".into(),
+            "-vc".into(),
+            "video/x-raw(memory:DMABuf)".into(),
+            "-vs".into(),
+            format!("unixfdsink socket-path={}", video_socket(dir).display()),
+        ]);
+    } else {
+        args.extend(["-vs".into(), "0".into()]);
+    }
+    args.extend([
         "-as".into(),
         AUDIO_SINK.into(),
         // Each packet at the time it carries: the sender sends about 2 s ahead of its own
@@ -836,7 +864,8 @@ pub fn uxplay_args(name: &str, port: u16, dir: &Path) -> Vec<String> {
         "1".into(),
         "-hc".into(),
         d,
-    ]
+    ]);
+    args
 }
 
 /// One `@hc` line of our UxPlay patch.
@@ -1202,7 +1231,12 @@ mod tests {
 
     #[test]
     fn command_line() {
-        let a = uxplay_args("Alfred", 6010, Path::new("/var/lib/home-companion/airplay"));
+        let a = uxplay_args(
+            "Alfred",
+            6010,
+            Path::new("/var/lib/home-companion/airplay"),
+            true,
+        );
         let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
         assert_eq!(a[pos("-n") + 1], "Alfred");
         assert_eq!(a[pos("-p") + 1], "6010");
@@ -1222,6 +1256,99 @@ mod tests {
             a.contains(&"-async".to_string()),
             "packets played at their own time"
         );
+    }
+
+    /// Music only: no decoder, no video element, no socket; everything else as with the video.
+    #[test]
+    fn command_line_without_the_video() {
+        let dir = Path::new("/var/lib/home-companion/airplay");
+        let with = uxplay_args("Alfred", 6010, dir, true);
+        let without = uxplay_args("Alfred", 6010, dir, false);
+        let vs = without.iter().position(|x| x == "-vs").unwrap();
+        assert_eq!(without[vs + 1], "0");
+        let video = ["-s", "-fps", "-srgb", "-vp", "-vd", "-vc", "-vs"];
+        assert!(
+            without
+                .iter()
+                .all(|x| x == "-vs" || !video.contains(&x.as_str()))
+        );
+        for word in ["h264", "v4l2", "unixfdsink", "DMABuf"] {
+            assert!(!without.iter().any(|x| x.contains(word)), "{word}");
+        }
+        // each of the video's options has one value
+        let mut rest = Vec::new();
+        let mut i = 0;
+        while i < with.len() {
+            if video.contains(&with[i].as_str()) {
+                i += 2;
+            } else {
+                rest.push(with[i].clone());
+                i += 1;
+            }
+        }
+        let mut other = without.clone();
+        other.drain(vs..vs + 2);
+        assert_eq!(rest, other);
+    }
+
+    #[test]
+    fn the_video_is_on_unless_switched_off() {
+        let c: AirplayCfg = toml::from_str("enabled = true").unwrap();
+        assert!(c.enabled && c.video);
+        let c: AirplayCfg = toml::from_str("enabled = true\nvideo = false").unwrap();
+        assert!(c.enabled && !c.video);
+    }
+
+    /// Music only: the mirroring page never opens, whatever UxPlay says; the music is as ever.
+    #[test]
+    fn without_the_video_a_mirrored_screen_is_not_shown() {
+        let a = audio::Audio::start(
+            &audio::AudioConfig {
+                backend: audio::Backend::Null,
+                realtime: false,
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        for video in [true, false] {
+            let got = Arc::new(Mutex::new(Vec::new()));
+            let g = got.clone();
+            let m = Music::build(
+                &AirplayCfg {
+                    video,
+                    ..Default::default()
+                },
+                "Example",
+                std::env::temp_dir(),
+                a.player(),
+                move |e| g.lock().unwrap().push(e),
+            );
+            assert_eq!(m.audio_only(), !video);
+            for l in [
+                "@hc client iPhone",
+                "@hc mirror-size 1112 1600 556 800",
+                "@hc mirror start",
+                "@hc meta minm Azzurro",
+                "@hc cover /x/cover.jpg",
+                "@hc volume -15.0",
+                "@hc mirror stop",
+                "@hc end",
+            ] {
+                m.on_line(l);
+            }
+            let got = got.lock().unwrap();
+            let mirrored = got
+                .iter()
+                .filter(|e| matches!(e, MusicEvent::Mirror(_) | MusicEvent::MirrorAspect(_)))
+                .count();
+            assert_eq!(mirrored, if video { 3 } else { 0 });
+            assert!(got.contains(&MusicEvent::Volume(50)));
+            assert!(got.iter().any(
+                |e| matches!(e, MusicEvent::Now(n) if n.title == "Azzurro" && n.cover.is_some())
+            ));
+            assert_eq!(got.last(), Some(&MusicEvent::Gone));
+        }
     }
 
     #[test]
