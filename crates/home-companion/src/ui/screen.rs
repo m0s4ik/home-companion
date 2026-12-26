@@ -8579,6 +8579,8 @@ impl<S: Screen> Ui<S> {
                     .text("update_available_short")
                     .replace("{v}", env!("CARGO_PKG_VERSION"))
                     .replace("{new}", &r.version),
+                // The demos' own, always the same: the golden screenshots outlive a release.
+                None if self.opts.demo.is_some() => "home-companion 1.2.3".into(),
                 None => format!("home-companion {}", env!("CARGO_PKG_VERSION")),
             },
             screen_status: screen,
