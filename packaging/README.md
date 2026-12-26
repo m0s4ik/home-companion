@@ -97,10 +97,11 @@ What it does, in order (a step already done is skipped, so the same run is the u
 6. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
    then `systemctl reload nftables`; a file the firewall rejects is put back as it was), `/opt/home-companion/VERSION`.
 7. On the Echo Show 5 AirPlay's packages. Then `/etc/home-companion/home-companion.toml` and `brain.toml`
-   from [home-companion.toml.in](home-companion.toml.in) and [brain.toml.in](brain.toml.in), only when missing (or `--new-config`); mode 640, group `home-companion` and
-   `home-companion-brain`. In one that is kept only `[airplay] enabled` may change, on the Echo Show 5 (see "AirPlay").
-8. `ldd` on the installed binaries (a warning for a missing library), `systemctl
-   enable` and start (or restart, on an upgrade; `home-companion-web` restarts with the body, `PartOf`).
+   from [home-companion.toml.in](home-companion.toml.in) and [brain.toml.in](brain.toml.in), only when missing (or
+   `--new-config`); mode 640, group `home-companion` and `home-companion-brain`. In one that is kept only `[airplay]
+   enabled` may change, on the Echo Show 5 (see "AirPlay").
+8. `ldd` on the installed binaries (a warning for a missing library), `systemctl enable` and start (or restart, on an
+   upgrade; `home-companion-web` restarts with the body, `PartOf`).
 9. Prints the next step: Altro → Home Assistant on the screen shows the QR code; after the link the device sets up
    Home Assistant by itself (Wyoming satellite, MCP tools, agent, pipeline).
 
