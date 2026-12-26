@@ -30,7 +30,7 @@ jobs:
       - name: no private data
         run: tools/check-private.sh
       - name: shellcheck (packaging)
-        run: shellcheck packaging/*.sh tools/release/build-bundle.sh
+        run: shellcheck packaging/*.sh packaging/tests/*.sh tools/release/build-bundle.sh
 
   test-x86:
     runs-on: ubuntu-24.04
@@ -151,3 +151,17 @@ jobs:
             ${{ env.T }}/fake-ha
             ${{ env.T }}/wakeword-run
             ${{ env.T }}/audio-bench
+
+  # install.sh on both devices, get.sh and the updater, in a Debian 13 arm64 container (packaging/tests/install.sh),
+  # with the bodies just built: the software one must start where there is no libgbm.
+  install-arm64:
+    needs: cross-aarch64
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: home-companion-aarch64
+          path: bodies
+      - name: install, upgrade, uninstall
+        run: docker run --rm -v "$PWD:/src:ro" -v "$PWD/bodies/dist:/bodies:ro" debian:13 /src/packaging/tests/install.sh /bodies

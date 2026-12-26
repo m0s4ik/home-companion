@@ -1,0 +1,375 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+#
+# Tests of install.sh, the units, get.sh and the updater on both devices, without a device: in a throwaway
+# Debian 13 arm64 container, as root, with the repository at /src (read only will do):
+#
+#   docker run --rm -v "$PWD:/src:ro" [-v <dir>:/bodies:ro] debian:13 /src/packaging/tests/install.sh [/bodies]
+#
+# <dir>: home-companion and home-companion-software built for arm64 (the CI's artifact): then the body's
+# libraries and the configuration written for the Echo Show 5 are checked too, else stand-ins are installed.
+# It installs for real, with systemctl, udevadm and the downloads replaced: never run it on a real system.
+set -eu
+
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
+BODIES=${1:-}
+[ "$(id -u)" = 0 ] || { echo "run it as root in a container" >&2; exit 2; }
+{ [ -e /.dockerenv ] || [ -e /run/.containerenv ]; } || { echo "only in a container: it changes the system" >&2; exit 2; }
+[ "$(dpkg --print-architecture)" = arm64 ] || { echo "an arm64 container is needed" >&2; exit 2; }
+
+T=$(mktemp -d)
+LOG=$T/calls
+OUT=$T/out
+FAILED=0
+CASE=
+UNITS=/etc/systemd/system
+OPT=/opt/home-companion
+TOML=/etc/home-companion/home-companion.toml
+ECHO_AUDIO=/etc/default/echoshow-audio
+ok() { echo "ok    $CASE: $1"; }
+bad() { echo "FAIL  $CASE: $1"; FAILED=$((FAILED + 1)); }
+# is "what" COMMAND...: the command succeeds; isnt: it fails
+is() { w=$1; shift; if "$@" >/dev/null 2>&1; then ok "$w"; else bad "$w"; fi; }
+isnt() { w=$1; shift; if "$@" >/dev/null 2>&1; then bad "$w"; else ok "$w"; fi; }
+says() { is "says \"$1\"" grep -qF -- "$1" "$OUT"; }
+says_not() { isnt "does not say \"$1\"" grep -qF -- "$1" "$OUT"; }
+# passes|stops COMMAND...: its output in $OUT
+passes() { : >"$LOG"; if "$@" >"$OUT" 2>&1 </dev/null; then ok "exit 0"; else bad "exit $?"; tail -n 15 "$OUT"; fi; }
+stops() { : >"$LOG"; if "$@" >"$OUT" 2>&1 </dev/null; then bad "exit 0, a stop was due"; else ok "stops"; fi; }
+
+# ---------------------------------------------------------------- the container as a device
+echo "== packages"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q >/dev/null
+apt-get install -y -q --no-install-recommends systemd curl ca-certificates >/dev/null 2>&1
+mkdir -p /run/systemd/system /etc/nftables.d /etc/udev/rules.d "$T/bin"
+cp /etc/os-release "$T/os-release"
+device() { # VARIANT_ID or ""
+    rm -f /etc/os-release
+    cp "$T/os-release" /etc/os-release
+    [ -z "$1" ] || echo "VARIANT_ID=$1" >>/etc/os-release
+}
+mesa() { # yes|no: a stand-in for thinksmart-view-debian's mesa-freedreno
+    if [ "$1" = no ]; then
+        dpkg --purge mesa-freedreno >/dev/null 2>&1 || true
+        return
+    fi
+    if [ ! -f "$T/mesa.deb" ]; then
+        mkdir -p "$T/mesa/DEBIAN" "$T/mesa/usr/lib/aarch64-linux-gnu"
+        printf 'Package: mesa-freedreno\nVersion: 26.3.0-2\nArchitecture: arm64\nMaintainer: test <test@example.org>\nDescription: stand-in\n' >"$T/mesa/DEBIAN/control"
+        ln -s libm.so.6 "$T/mesa/usr/lib/aarch64-linux-gnu/libgbm.so.1"
+        dpkg-deb --root-owner-group --build "$T/mesa" "$T/mesa.deb" >/dev/null
+    fi
+    dpkg -i "$T/mesa.deb" >/dev/null 2>&1
+}
+cat >"$T/bin/systemctl" <<SHIM
+#!/bin/sh
+echo "systemctl \$*" >>"$LOG"
+case "\$*" in
+*is-active*) [ -e "$T/active" ] ;;
+*NRestarts*) echo 0 ;;
+esac
+SHIM
+printf '#!/bin/sh\necho "udevadm $*" >>"%s"\n' "$LOG" >"$T/bin/udevadm"
+chmod +x "$T/bin/systemctl" "$T/bin/udevadm"
+
+# ---------------------------------------------------------------- a bundle
+VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$SRC/crates/home-companion/Cargo.toml" | head -n 1)
+NAME=home-companion-$VERSION-arm64
+B=$T/$NAME
+mkdir -p "$B/opt/lib" "$B/opt/airplay" "$B/opt/icons" "$B/tools"
+for b in home-companion home-companion-software home-companion-brain home-companion-reflex home-companion-panel home-companion-web airplay/uxplay lib/libvosk.so; do
+    install -m 0755 /bin/true "$B/opt/$b"
+    echo "$b" >>"$B/opt/$b" # told apart by cmp
+done
+if [ -n "$BODIES" ]; then
+    install -m 0755 "$BODIES/home-companion" "$BODIES/home-companion-software" "$B/opt/"
+fi
+echo '{}' >"$B/opt/icons/mdi.json"
+cp -R "$SRC/characters" "$SRC/locales" "$SRC/sounds" "$B/opt/"
+cp -R "$SRC/packaging" "$B/packaging"
+cp "$SRC/packaging/install.sh" "$B/install.sh"
+chmod +x "$B/install.sh"
+cp "$SRC/tools/slim-vosk-model.py" "$B/tools/"
+echo "version=$VERSION" >"$B/VERSION"
+CLEAN_PATH=$PATH
+export PATH="$T/bin:$PATH"
+I=$B/install.sh
+
+# ---------------------------------------------------------------- which device
+untouched() {
+    isnt "nothing installed" test -e "$OPT"
+    isnt "no configuration" test -e /etc/home-companion
+    isnt "no user" getent passwd home-companion
+    isnt "no change asked to systemd" grep -vqE 'is-active' "$LOG"
+}
+printf 'SPEAKER=on\n# MUTE_BUTTON says what a press does\nMUTE_BUTTON=power\n' >"$ECHO_AUDIO"
+cp "$ECHO_AUDIO" "$T/echoshow-audio"
+
+CASE="dry run, Echo Show 5"
+device echo-show-5
+passes "$I" --dry-run --yes
+says "Debian 13 arm64, Echo Show 5"
+says "opt/home-companion-software $OPT/home-companion.new"
+says "echo-show-5.toml"
+says "home-companion.service.d/echoshow.conf"
+says "MUTE_BUTTON=program"
+says "web false, airplay false"
+says_not "uxplay"
+says_not "backlight.rules"
+says_not "home-companion-web"
+says_not "libdrm2"
+untouched
+is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
+
+for o in --web --airplay; do
+    CASE="Echo Show 5, $o"
+    stops "$I" --yes "$o"
+    says "$o: the Echo Show 5 has no"
+    untouched
+done
+
+CASE="no VARIANT_ID, no mesa-freedreno"
+device ""
+stops "$I" --yes
+says "mesa-freedreno is not installed"
+untouched
+
+CASE="unknown device"
+device some-other-tablet
+stops "$I" --yes
+says "unknown device \"some-other-tablet\""
+untouched
+stops "$I" --dry-run --yes
+says "unknown device"
+
+mesa yes
+CASE="unknown device with mesa-freedreno"
+stops "$I" --yes
+says "unknown device \"some-other-tablet\""
+untouched
+
+for v in "" thinksmart-view; do
+    CASE="dry run, ThinkSmart View (VARIANT_ID ${v:-absent})"
+    device "$v"
+    passes "$I" --dry-run --yes
+    says "mesa-freedreno 26.3.0-2"
+    says "opt/home-companion $OPT/home-companion.new"
+    says "opt/airplay/uxplay"
+    says "backlight.rules"
+    says "libdrm2"
+    says " iw"
+    says_not "echo"
+    says_not "MUTE_BUTTON"
+    says_not "home-companion-software"
+    untouched
+done
+
+# ---------------------------------------------------------------- the ThinkSmart View, installed
+CASE="ThinkSmart View, install"
+passes "$I" --yes --no-reflexes
+is "the body with the GPU" cmp "$B/opt/home-companion" "$OPT/home-companion"
+is "UxPlay" test -x "$OPT/airplay/uxplay"
+is "the backlight's rule" test -e /etc/udev/rules.d/99-home-companion-backlight.rules
+is "iw installed" test -x /usr/sbin/iw
+isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
+isnt "no Echo values in the configuration" grep -q 'lcd-backlight' "$TOML"
+is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
+CASE="ThinkSmart View, uninstall"
+passes "$I" --uninstall --purge
+isnt "programs gone" test -e "$OPT"
+isnt "configuration gone" test -e /etc/home-companion
+is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
+
+# ---------------------------------------------------------------- the Echo Show 5, installed
+mesa no
+device echo-show-5
+printf '#!/bin/sh\necho "	libmissing.so.9 => not found"\n' >"$T/bin/ldd"
+chmod +x "$T/bin/ldd"
+CASE="Echo Show 5, a library missing"
+stops "$I" --yes --no-reflexes
+says "missing libraries: libmissing.so.9"
+isnt "nothing installed" test -e "$OPT"
+isnt "no user" getent passwd home-companion
+rm "$T/bin/ldd"
+
+CASE="Echo Show 5, install"
+# a drop-in made by hand, as before this installer knew the device: replaced
+mkdir -p "$UNITS/home-companion.service.d"
+echo '# by hand' >"$UNITS/home-companion.service.d/echoshow.conf"
+passes "$I" --yes --no-reflexes
+is "the body without the GPU" cmp "$B/opt/home-companion-software" "$OPT/home-companion"
+isnt "no UxPlay" test -e "$OPT/airplay"
+isnt "no web helper" test -e "$OPT/home-companion-web"
+isnt "no web unit" test -e "$UNITS/home-companion-web.service"
+isnt "no web user" getent passwd home-companion-web
+isnt "no backlight rule" test -e /etc/udev/rules.d/99-home-companion-backlight.rules
+is "the drop-in" cmp "$SRC/packaging/echo-show-5.service.conf" "$UNITS/home-companion.service.d/echoshow.conf"
+is "the updater's units" test -e "$UNITS/home-companion-update.path"
+is "the mute button for the program" grep -qx 'MUTE_BUTTON=program' "$ECHO_AUDIO"
+is "the rest of that file as it was" sh -c "sed 's/^MUTE_BUTTON=.*/MUTE_BUTTON=power/' $ECHO_AUDIO | cmp - $T/echoshow-audio"
+is "echoshow-audio restarted before the body starts" awk '/restart echoshow-audio/ { a = NR } / start home-companion.service/ { b = NR } END { exit !(a && b && a < b) }' "$LOG"
+is "the Echo's values" grep -q '^backlight = "/sys/class/leds/lcd-backlight"' "$TOML"
+isnt "no template marks left" grep -q '@[A-Z_]*@' "$TOML"
+is "owned root:home-companion, 640" sh -c "[ \"\$(stat -c %U:%G:%a $TOML)\" = root:home-companion:640 ]"
+if [ -n "$BODIES" ]; then
+    isnt "every library of the body is there" sh -c "ldd $OPT/home-companion | grep 'not found'"
+    isnt "without libgbm" sh -c "ldconfig -p | grep libgbm"
+    is "the body with the GPU would not start here" sh -c "ldd $B/opt/home-companion | grep 'libgbm.so.1 => not found'"
+    "$OPT/home-companion" --config "$TOML" --print-config >"$T/config" 2>"$T/config.err" || { bad "--print-config"; cat "$T/config.err"; }
+    # section.key = value, as the body read them
+    awk '/^\[/ { s = $0; gsub(/[][]/, "", s); next } / = / { print s "." $0 }' "$T/config" >"$T/flat"
+    for l in 'audio.playback_device = "hw:0,23"' 'audio.capture_device = "microphones"' 'audio.capture_channels = 1' \
+        'audio.volume = 0.3' 'audio.volume_control = ""' 'audio.keep_open = false' 'audio.record.enabled = false' \
+        'ui.renderer = "software"' 'ui.rotation = "90"' 'screen.backlight = "/sys/class/leds/lcd-backlight"' \
+        'screen.idle_brightness = 110' 'screen.active_brightness = 180' 'screen.night_brightness = 10' \
+        'screen.night_active_brightness = 40' 'screen.auto_brightness = false' 'screen.accelerometer = ""' \
+        'web.enabled = false' 'airplay.enabled = false' 'reflexes.enabled = false' 'update.check = true'; do
+        is "read by the body: $l" grep -qxF -- "$l" "$T/flat"
+    done
+else
+    echo "      no bodies given: the libraries and the configuration are not checked"
+fi
+
+CASE="Echo Show 5, again"
+sed -i 's/^\[update\]$/[update]\ncheck = false/' "$TOML"
+cp "$TOML" "$T/toml"
+passes "$I" --yes --no-reflexes
+is "the configuration kept" cmp "$TOML" "$T/toml"
+says "check = false"
+isnt "echoshow-audio not restarted: nothing changed" grep -q 'echoshow-audio' "$LOG"
+
+# ---------------------------------------------------------------- the units
+CASE="units"
+verify() { PATH=$CLEAN_PATH systemd-analyze verify "$UNITS/home-companion.service"; }
+# only what is said of our unit counts: the container has not the units it comes after
+passes verify
+isnt "with the drop-in, nothing to say" grep -q 'home-companion' "$OUT"
+mv "$UNITS/home-companion.service.d" "$T/dropin"
+passes verify
+isnt "without it, nothing to say" grep -q 'home-companion' "$OUT"
+mv "$T/dropin" "$UNITS/home-companion.service.d"
+# The light sensor's line, with /sys and /dev moved to a directory of ours
+line=$(sed -n "s/^ExecStartPre=-+\/bin\/sh -c '\(.*vcnl4000.*\)'\$/\1/p" "$SRC/packaging/home-companion.service")
+is "the light sensor's line found" test -n "$line"
+sensor() { sh -c "$(printf '%s' "$line" | sed "s#/sys/bus/iio/devices#$T/iio#; s#\"/dev/#\"$T/dev/#g")"; }
+modes() { stat -c '%n %U:%G %a' "$T/dev" "$T"/dev/*; }
+mkdir -p "$T/dev" "$T/iio"
+: >"$T/dev/i2c-3"
+chmod 755 "$T/dev"
+chmod 600 "$T/dev/i2c-3"
+modes >"$T/before"
+passes sensor
+modes >"$T/after"
+is "without the sensor /dev is unchanged" cmp "$T/before" "$T/after"
+mkdir -p "$T/sys/i2c-3/3-0051/iio:device0"
+echo vcnl4000 >"$T/sys/i2c-3/3-0051/iio:device0/name"
+ln -s "$T/sys/i2c-3/3-0051/iio:device0" "$T/iio/iio:device0"
+passes sensor
+is "with it, its bus is the group's" sh -c "[ \"\$(stat -c %G:%a $T/dev/i2c-3)\" = home-companion:660 ]"
+is "and /dev is not" sh -c "[ \"\$(stat -c %G:%a $T/dev)\" = root:755 ]"
+
+# ---------------------------------------------------------------- the updater and get.sh, GitHub replaced
+mkdir -p "$T/github"
+(cd "$T" && tar -czf "github/$NAME.tar.gz" "$NAME" && cd github && sha256sum "$NAME.tar.gz" >SHA256SUMS)
+cat >"$T/bin/curl" <<SHIM
+#!/bin/sh
+echo "curl \$*" >>"$LOG"
+out= url= head= effective=
+while [ \$# -gt 0 ]; do
+    case "\$1" in
+    -o) out=\$2; shift ;;
+    -w) effective=1; shift ;;
+    --max-time | --retry) shift ;;
+    -*I*) head=1 ;;
+    http*) url=\$1 ;;
+    esac
+    shift
+done
+case "\$url" in
+*/releases/latest) [ -z "\$effective" ] || echo "https://github.com/m0s4ik/home-companion/releases/tag/v$VERSION"; exit 0 ;;
+https://github.com/m0s4ik/home-companion/releases/download/v$VERSION/*) f=$T/github/\${url##*/} ;;
+*) exit 22 ;;
+esac
+[ -f "\$f" ] || exit 22
+if [ -n "\$head" ]; then echo "content-length: \$(stat -c %s "\$f")"; else cp "\$f" "\$out"; fi
+SHIM
+chmod +x "$T/bin/curl"
+SHA=$(cut -d' ' -f1 "$T/github/SHA256SUMS")
+sed 's/^SETTLE=.*/SETTLE=2/' "$SRC/packaging/home-companion-update.sh" >"$T/update.sh"
+update() {
+    # the speech models are there already: nothing to download
+    for l in de en it nl; do
+        mkdir -p "$OPT/reflex/$l/graph" "$OPT/reflex/$l/am"
+        touch "$OPT/reflex/$l/graph/words.txt" "$OPT/reflex/$l/am/final.mdl"
+    done
+    echo "v$VERSION $SHA" >/var/lib/home-companion/update/request
+    sh "$T/update.sh"
+}
+phase() { grep -qx "phase=$1" /var/lib/home-companion/update/status; }
+touch "$T/active"
+CASE="Echo Show 5, update from the screen"
+echo "version=0.0.1" >"$OPT/VERSION"
+passes update
+is "done" phase "done"
+is "the new version" grep -qx "version=$VERSION" "$OPT/VERSION"
+is "the configuration kept" cmp "$TOML" "$T/toml"
+CASE="Echo Show 5, an update that fails"
+echo "version=0.0.1" >"$OPT/VERSION"
+printf '#!/bin/sh\necho "	libmissing.so.9 => not found"\n' >"$T/bin/ldd"
+chmod +x "$T/bin/ldd"
+stops update
+rm "$T/bin/ldd"
+is "rolled back" phase rolled-back
+is "the version before" grep -qx "version=0.0.1" "$OPT/VERSION"
+is "its drop-in too" test -e "$UNITS/home-companion.service.d/echoshow.conf"
+
+CASE="Echo Show 5, uninstall"
+passes "$I" --uninstall
+isnt "the drop-in gone" test -e "$UNITS/home-companion.service.d"
+is "the mute button as the system had it" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
+is "echoshow-audio restarted" grep -q 'restart echoshow-audio' "$LOG"
+isnt "programs gone" test -e "$OPT"
+is "the configuration kept" cmp "$TOML" "$T/toml"
+passes "$I" --uninstall --purge
+isnt "and gone with --purge" test -e /etc/home-companion
+rm "$T/active"
+
+CASE="ThinkSmart View, update from the screen"
+mesa yes
+device ""
+passes "$I" --yes --no-reflexes
+echo "version=0.0.1" >"$OPT/VERSION"
+touch "$T/active"
+passes update
+is "done" phase "done"
+is "the body with the GPU" cmp "$B/opt/home-companion" "$OPT/home-companion"
+isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
+passes "$I" --uninstall --purge
+
+CASE="get.sh"
+G=$SRC/packaging/get.sh
+# a bundle whose install.sh only says how it was called
+printf '#!/bin/sh\necho "install.sh $*" >>"%s"\n' "$LOG" >"$B/install.sh"
+(cd "$T" && tar -czf "github/$NAME.tar.gz" "$NAME" && cd github && sha256sum "$NAME.tar.gz" >SHA256SUMS)
+passes sh "$G"
+is "the latest release, install.sh --yes" grep -qx "install.sh --yes" "$LOG"
+passes sh "$G" --language it --release "v$VERSION" --name "Two Words"
+is "that release, the other options to install.sh" grep -qx "install.sh --yes --language it --name Two Words" "$LOG"
+stops sh "$G" --release v9.9.9
+says "no release v9.9.9"
+stops sh "$G" --release "../x"
+says "not a release tag"
+sed "s/^./0/; s/^../00/" "$T/github/SHA256SUMS" >"$T/sums" && cp "$T/sums" "$T/github/SHA256SUMS"
+stops sh "$G"
+says "nothing was installed"
+isnt "install.sh not run" grep -q '^install.sh' "$LOG"
+isnt "nothing left behind" sh -c "ls -d /var/tmp/home-companion-get.*"
+
+echo
+if [ "$FAILED" -gt 0 ]; then
+    echo "$FAILED failed"
+    exit 1
+fi
+echo "all passed"
