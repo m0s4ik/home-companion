@@ -384,6 +384,10 @@ pub struct Setup {
     pub alarm_ring: Option<Duration>,
     /// The timers kept in this file (None: in memory).
     pub timers: Option<std::path::PathBuf>,
+    /// The body's state directory (None: no settings).
+    pub state_dir: Option<std::path::PathBuf>,
+    /// The setup found that the voice goes only through the brain.
+    pub sealed: bool,
 }
 
 impl Setup {
@@ -402,6 +406,8 @@ impl Setup {
             alarm_at: None,
             alarm_ring: None,
             timers: None,
+            state_dir: None,
+            sealed: false,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -612,8 +618,10 @@ pub fn run_setup(setup: Setup) -> Run {
         let at = home_companion::alarms::Now::at(t);
         alarms.add(at.hour as u8, at.minute as u8, 0);
     }
+    let presence = home_companion::ha::presence::Presence::default();
+    presence.set_sealed(setup.sealed);
     let deps = Deps {
-        presence: Default::default(),
+        presence,
         sender: server.sender(),
         player,
         recorder: None,
@@ -629,7 +637,7 @@ pub fn run_setup(setup: Setup) -> Run {
             None => Timers::in_memory(),
         },
         alarms,
-        settings: None,
+        settings: (setup.state_dir.as_deref()).map(home_companion::settings::Settings::in_dir),
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,

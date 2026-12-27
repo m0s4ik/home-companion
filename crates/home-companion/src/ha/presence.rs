@@ -13,6 +13,9 @@
 //! The core tells it as it happens ([`Presence::set`]). A command in another process
 //! (`home-companion ha-setup check`) has no core: [`Presence::of_port`] looks for the
 //! connection among the system's ([`established`]).
+//!
+//! It carries one more thing, the other way round: the setup tells the core whether that
+//! connection leads only to the body's own agent and tools ([`Presence::sealed`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,6 +30,8 @@ struct Now {
     since: Instant,
     /// Read from the system's connections to this port instead of told by the core.
     port: Option<u16>,
+    /// See [`Presence::sealed`].
+    sealed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +49,7 @@ impl Presence {
             connected: false,
             since: Instant::now(),
             port,
+            sealed: false,
         })))
     }
 
@@ -65,6 +71,17 @@ impl Presence {
             n.connected = connected;
             n.since = Instant::now();
         }
+    }
+
+    /// Told by the setup, from its last check ([`crate::ha::setup::seal`]).
+    pub fn set_sealed(&self, sealed: bool) {
+        self.lock().sealed = sealed;
+    }
+
+    /// What is said here reaches the house only through the brain; false until a check found
+    /// it so. "Only its room" sends no speech otherwise.
+    pub fn sealed(&self) -> bool {
+        self.lock().sealed
     }
 
     pub fn is_away(&self) -> bool {

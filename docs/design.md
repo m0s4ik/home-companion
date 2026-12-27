@@ -85,6 +85,15 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
+**"Only its room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
+rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
+Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
+through the brain (the agent has the body's tools and no others, its pipeline and its satellite are on it). With the
+mode on and that not so, or not known, the body sends no speech to Home Assistant: it says that it takes a grown-up,
+the reflexes stay, and Settings → Home Assistant shows the reason in red. There a repair puts all of it back, the user's
+own choices included. A change made in Home Assistant is seen at the next check: at start, once a day, when Home
+Assistant connects again, when the page is opened.
+
 ### home-companion-brain
 
 A small Rust process on the device (`crates/brain`, its own user and systemd unit) that lends Home Assistant's agent
