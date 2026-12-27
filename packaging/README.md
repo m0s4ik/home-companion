@@ -326,7 +326,9 @@ by itself after the QR link; until then by hand): Settings → Devices & service
 Protocol, URL `http://<device>:10701/mcp`; a conversation agent under the AI integration with Alfred's tools only (not
 "Assist", so the gates cannot be bypassed) and the character's instructions; a pipeline for the device with that agent
 and "Prefer handling commands locally" off, chosen on the device's satellite. With `allow` empty only Home Assistant's
-own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. `[safety]`: alarms, locks and door, gate and garage covers (and
+own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. With
+entries (addresses or host names, not networks) only those and the learned addresses may: an entry that does not
+resolve lets nobody in, even when it is the only one, is reported in the journal and is tried again until it does. `[safety]`: alarms, locks and door, gate and garage covers (and
 covers and switches named like them, whatever their class) are never controlled by voice; other covers and valves only after a spoken yes the satellite
 heard. Home Assistant reads the tool list at setup and every 30 minutes: reload the MCP integration after an update.
 

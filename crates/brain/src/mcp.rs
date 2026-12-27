@@ -10,15 +10,16 @@
 //! connection and `initialize` for every tool list (every 30 min) and every tool call, 30 s
 //! timeout, Streamable HTTP first (POST, `Accept: application/json, text/event-stream`), SSE
 //! only after a 404/405 before the session starts. No authentication: only Home Assistant's
-//! address may connect (`allow`).
+//! address may connect (allow.rs).
 
-use std::net::{IpAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::agent::Brain;
+use crate::allow::Allow;
 
 const MAX_BODY: usize = 1 << 20;
 
@@ -152,14 +153,13 @@ fn serve(brain: &Brain, stream: TcpStream) -> std::io::Result<()> {
     }
 }
 
-/// Serves until the process ends; one thread per connection, only from `allow`.
-pub fn run(brain: Arc<Brain>, listener: TcpListener, allow: Vec<IpAddr>) {
+/// Serves until the process ends; one thread per connection, only from `allow` and the
+/// addresses the body learned.
+pub fn run(brain: Arc<Brain>, listener: TcpListener, allow: Arc<Allow>) {
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         let peer = stream.peer_addr().map(|a| a.ip()).ok();
-        let ok = peer.is_some_and(|p| {
-            allow.is_empty() || allow.contains(&p) || brain.learned_allow().contains(&p)
-        });
+        let ok = peer.is_some_and(|p| allow.lets_in(p, &brain.learned_allow()));
         if !ok {
             log::warn!(event = "brain_refused"; "MCP connection from {peer:?} refused");
             continue;
@@ -287,7 +287,9 @@ mod tests {
         let brain = Arc::new(Brain::new(cfg).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || run(brain, listener, Vec::new()));
+        // No `allow` and no Home Assistant URL: loopback only.
+        let allow = Arc::new(Allow::new(&crate::config::Config::default()));
+        std::thread::spawn(move || run(brain, listener, allow));
         let ask = |raw: Vec<u8>| {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
             s.write_all(&raw).unwrap();
@@ -325,6 +327,38 @@ mod tests {
             MAX_BODY + 1
         );
         assert!(ask(big.into_bytes()).starts_with("HTTP/1.1 413"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A filled `allow` that resolves to nothing closes the connection unanswered, until the
+    /// body hands over Home Assistant's address.
+    #[test]
+    fn unresolved_allow_refuses() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!(
+            "home-companion-brain-mcp-allow-{}",
+            std::process::id()
+        ));
+        let mut cfg = crate::config::Config::default();
+        cfg.memory.dir = dir.display().to_string();
+        cfg.allow = vec!["192.0.2.0/24".into()];
+        let allow = Arc::new(Allow::new(&cfg));
+        allow.resolve(crate::allow::lookup);
+        let brain = Arc::new(Brain::new(cfg).unwrap());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let b = brain.clone();
+        std::thread::spawn(move || run(b, listener, allow));
+        let ask = || {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = s.write_all(b"GET /mcp HTTP/1.1\r\n\r\n");
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        assert_eq!(ask(), "");
+        brain.set_learned_allow(&["127.0.0.1".into()]);
+        assert!(ask().starts_with("HTTP/1.1 405"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

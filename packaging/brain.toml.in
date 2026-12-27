@@ -9,7 +9,8 @@
 # device itself after the QR link)
 listen = "0.0.0.0:10701"
 # Who may connect: empty = Home Assistant's own address (from [home_assistant] url, and the addresses
-# the device learns after the QR link)
+# the device learns after the QR link). Else addresses or host names, not networks ("192.0.2.0/24"): only they and
+# the learned addresses. A name that does not resolve lets nobody in and is tried again until it does
 allow = []
 character_dir = "/opt/home-companion/characters/alfred"
 @LANG_SET@language = "@LANGUAGE@"
