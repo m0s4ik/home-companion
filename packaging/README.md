@@ -65,7 +65,7 @@ WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.6.0     # 
 builds UxPlay with `tools/airplay/build-uxplay.sh` (or takes `UXPLAY=<file>`), and puts them with the character, the
 locales, this directory's units, firewall and udev files, the configuration templates, `install.sh`,
 `tools/slim-vosk-model.py`, [INSTALL.md](INSTALL.md), the licences and `THIRD-PARTY.md` (every Rust crate inside with its
-licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
+licence; the UxPlay, femtovg and Slint patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
 `SHA256SUMS` beside the bundle (publish both), stops when the version is not the one of
 `crates/home-companion/Cargo.toml` or a body asks for a library it should not (or the ThinkSmart View's not for `libgbm.so.1`), and refuses to finish if a
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
