@@ -192,9 +192,58 @@ pub(super) struct LockUi {
     /// The setup's last answer on the voice (None: asked, not come yet), and where it comes.
     seal: Option<Seal>,
     seal_from: Option<Receiver<Seal>>,
-    /// The brain's room as it last acknowledged it, and what it has not answered yet.
-    told: Option<Option<String>>,
+    told: Told,
+}
+
+/// What the brain knows of the room (None: the mode is off), as far as the body can tell, and so
+/// what it is to be told ([`Ui::tell_brain`]). It answers each request, in their order.
+#[derive(Debug, Default)]
+struct Told {
+    /// The brain is there: nothing is sent to one that is not, it hears when it comes.
+    present: bool,
+    /// As it last took it, on this connection.
+    known: Option<Option<String>>,
+    /// Not answered yet; `stale`: sent before this connection, to a brain that may have gone.
     sent: VecDeque<Option<String>>,
+    stale: bool,
+    /// It was said in the log that it does not take it: once until it does.
+    complained: bool,
+}
+
+impl Told {
+    /// The brain came or went: whatever it knew, it is told again.
+    fn connected(&mut self, present: bool) {
+        self.present = present;
+        self.known = None;
+        self.stale = true;
+        self.complained = false;
+    }
+
+    /// What to send it now, if anything, for it to hold `want` (None: the file cannot be read, it
+    /// keeps what it knows). Asked at every change and every minute.
+    fn next(&mut self, want: Option<Option<String>>) -> Option<Option<String>> {
+        let want = want.filter(|_| self.present)?;
+        let last = self.sent.back().filter(|_| !self.stale);
+        if last.or(self.known.as_ref()) == Some(&want) {
+            return None;
+        }
+        self.stale = false;
+        self.sent.push_back(want.clone());
+        Some(want)
+    }
+
+    /// Its answer to the oldest request. True: not taken, to be said in the log.
+    fn answered(&mut self, answer: Option<&Value>) -> bool {
+        let Some(sent) = self.sent.pop_front() else {
+            return false;
+        };
+        // A brain that does not know the mode holds nothing: right when it is off.
+        let took = answer.is_some_and(|a| a["ok"] == true || sent.is_none());
+        self.known = took.then_some(sent);
+        let say = !took && !self.complained;
+        self.complained = !took;
+        say
+    }
 }
 
 impl LockUi {
@@ -220,8 +269,7 @@ impl LockUi {
             here: Here::Asking,
             seal: None,
             seal_from: None,
-            told: None,
-            sent: VecDeque::new(),
+            told: Told::default(),
         }
     }
 
@@ -789,7 +837,7 @@ impl<S: Screen> Ui<S> {
                 } else if r.seal_from.is_some() {
                     v.trouble = l.text("ha_checking").to_string();
                     v.trouble_bad = false;
-                } else if r.told != r.wanted_room() {
+                } else if r.told.known != r.wanted_room() {
                     v.trouble = word(&l, "room_lock_not_told", name);
                     v.trouble_bad = false;
                 }
@@ -920,18 +968,15 @@ impl<S: Screen> Ui<S> {
     fn tell_brain(&self) {
         let Some(b) = &self.brain else { return };
         let mut r = self.room_lock.borrow_mut();
-        let Some(want) = r.wanted_room() else { return };
-        let last = r.sent.back().or(r.told.as_ref());
-        if last == Some(&want) {
-            return;
+        let want = r.wanted_room();
+        if let Some(room) = r.told.next(want) {
+            b.send(brain_link::room_lock_set(room.as_deref()));
         }
-        b.send(brain_link::room_lock_set(want.as_deref()));
-        r.sent.push_back(want);
     }
 
     /// A new connection to the brain: told again, whatever it knew.
     pub(super) fn room_lock_brain(&self, present: bool) {
-        self.room_lock.borrow_mut().told = None;
+        self.room_lock.borrow_mut().told.connected(present);
         if present {
             self.reload_room_lock();
             self.tell_brain();
@@ -941,20 +986,12 @@ impl<S: Screen> Ui<S> {
 
     /// The brain's answer to `room_lock.*` (None: it did not answer).
     pub(super) fn room_lock_reply(&self, cmd: &str, answer: Option<&Value>) {
-        let ok = answer.is_some_and(|a| a["ok"] == true);
         let old = answer
             .and_then(|a| a["error"].as_str())
             .is_some_and(|e| e.starts_with("unknown command"));
         match cmd {
             "room_lock.set" => {
-                let mut r = self.room_lock.borrow_mut();
-                let Some(sent) = r.sent.pop_front() else {
-                    return;
-                };
-                // A brain that does not know the mode holds nothing: right when it is off.
-                if ok || (answer.is_some() && sent.is_none()) {
-                    r.told = Some(sent);
-                } else {
+                if self.room_lock.borrow_mut().told.answered(answer) {
                     log::warn!(event = "room_lock"; "room lock: the brain has not taken the room: {}", answer.map_or("no answer".into(), |a| a["error"].to_string()));
                 }
             }
@@ -1580,6 +1617,7 @@ mod tests {
         let (ui, dir, _rx) = headless_ui_rx("lock-page");
         ui.end_loading();
         let w = &ui.screen;
+        ui.room_lock_brain(true);
         open(&ui, PAGE);
         // Until the brain says the room, and without a brain, it cannot be turned on.
         assert!(!w.get_room_lock_can_turn_on());
@@ -1861,7 +1899,92 @@ mod tests {
         done(&dir);
     }
 
-    /// The brain hears of the room at every connection, once, and never of a file nobody can read.
+    /// The brain hears of the room at every connection and at every change, once, and again (at
+    /// the next minute) until it takes it.
+    #[test]
+    fn the_brain_is_told_until_it_takes_it() {
+        let kids = || Some(Some("kids_room".to_string()));
+        let ok = json!({"ok": true});
+        let old = json!({"ok": false, "error": "unknown command room_lock.set"});
+        let mut t = Told::default();
+        // Not there: nothing is asked of it, minute after minute.
+        assert_eq!(t.next(Some(None)), None);
+        t.connected(false);
+        assert_eq!(t.next(kids()), None);
+
+        t.connected(true);
+        assert_eq!(t.next(kids()), kids());
+        assert_eq!(t.next(kids()), None, "on its way");
+        assert_eq!(t.known, None);
+        assert!(!t.answered(Some(&ok)));
+        assert_eq!(t.known, kids());
+        assert_eq!(t.next(kids()), None, "taken");
+
+        // Turned off: one answer that does not come, said once, then asked again.
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert!(t.answered(None));
+        assert_eq!(t.known, None);
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert!(!t.answered(None), "said already");
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert!(!t.answered(Some(&old)), "an old brain holds nothing");
+        assert_eq!(t.known, Some(None));
+        // Which is not enough to hold it to a room.
+        assert_eq!(t.next(kids()), kids());
+        assert!(t.answered(Some(&old)));
+        assert_eq!(t.known, None);
+
+        // Another connection: told again, also with an answer of the one before still to come.
+        assert_eq!(t.next(kids()), kids());
+        t.connected(false);
+        assert_eq!(t.next(kids()), None);
+        t.connected(true);
+        assert_eq!(t.next(kids()), kids());
+        assert!(t.answered(None));
+        assert_eq!(t.next(kids()), None, "the second is on its way");
+        assert!(!t.answered(Some(&ok)));
+        assert_eq!(t.known, kids());
+        t.connected(true);
+        assert_eq!(t.next(kids()), kids());
+        assert!(!t.answered(Some(&ok)));
+
+        // Two changes in a row: the answers are theirs, in order.
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert_eq!(t.next(kids()), kids());
+        t.answered(Some(&ok));
+        assert_eq!(t.known, Some(None));
+        t.answered(Some(&ok));
+        assert_eq!(t.known, kids());
+        // A file nobody can read: it keeps the room it knows.
+        assert_eq!(t.next(None), None);
+    }
+
+    /// The same from the screen: the connection, the minutes, a change of the mode.
+    #[test]
+    fn the_brain_is_told_from_the_screen() {
+        let (ui, dir, _rx) = locked("lock-tell");
+        let sent = || ui.room_lock.borrow().told.sent.clone();
+        let ok = json!({"ok": true});
+        ui.tick_room_lock(Instant::now(), true);
+        assert!(sent().is_empty(), "no brain, no request");
+        ui.room_lock_brain(true);
+        assert_eq!(sent(), [Some("kids_room".to_string())]);
+        ui.room_lock_reply("room_lock.set", None);
+        ui.tick_room_lock(Instant::now(), false);
+        assert!(sent().is_empty(), "not every second");
+        ui.tick_room_lock(Instant::now(), true);
+        assert_eq!(sent().len(), 1);
+        ui.room_lock_reply("room_lock.set", Some(&ok));
+        ui.tick_room_lock(Instant::now(), true);
+        assert!(sent().is_empty(), "taken");
+        // The file removed from a terminal: off for the brain too.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        ui.tick_room_lock(Instant::now(), true);
+        assert_eq!(sent(), [None]);
+        done(&dir);
+    }
+
+    /// Never of a file nobody can read.
     #[test]
     fn what_the_brain_is_told() {
         let mut l = LockUi::new(None);
