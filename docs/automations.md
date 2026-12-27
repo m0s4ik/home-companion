@@ -205,7 +205,8 @@ conditions:
 "At eight set the blind to 20%" becomes an automation of yours: named "Alfred: …", with an id that begins with
 `home_companion_later_`. Under Settings → Automations you can rename it, move its time or delete it, and Alfred's list
 follows. Change what it does and Alfred only shows its name, as one changed in Home Assistant: from then on it is yours,
-and he neither cancels it nor deletes it once it has run. If making one fails with "automations.yaml", this line is
+and he neither cancels it nor deletes it once it has run. **More → Scheduled** on the device lists them all
+([the house, later](features.md#-the-house-later)). If making one fails with "automations.yaml", this line is
 missing in `configuration.yaml`:
 
 ```yaml

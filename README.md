@@ -35,6 +35,8 @@ already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API ke
   there in your own voice; "call the kitchen" rings there.
 - **[The house, with a safety net](docs/features.md#-the-house-with-a-safety-net).** Lights act with an Undo, blinds ask
   first, locks, alarms, doors and gates are never moved by voice.
+- **[The house, later](docs/features.md#-the-house-later).** "At eight set the blind to 20%", "every weekday at seven":
+  Home Assistant does it, also with the device off, and one list on every screen says what is to come.
 - **[Only its own room](docs/features.md#-only-its-own-room).** In a child's room: the voice moves what is there, the rest
   of the house and the settings wait for a PIN on the screen.
 - **[Home Assistant on the screen](docs/features.md#-home-assistant-on-the-screen).** Your dashboard, or the

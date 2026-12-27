@@ -188,18 +188,39 @@ or no by voice or with a tap; after a spoken yes you have two seconds to take it
 says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice:
 a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls it a shutter.
 
-**Later, too**: "at eight set the bedroom blind to 20%", "turn the light off in half an hour", "every weekday at seven
-open the blinds". A light or a switch is set at once, a cover asks for its yes **now**, with the day and the time in the
-question; at eight nobody asks anything. Repeating is every day, every week, on weekdays or at the weekend. Home
-Assistant does it, so it works with Alfred switched off, and "what is planned?" tells the same list on every device in
-the house; "cancel it" takes one away. In Home Assistant they are automations named "Alfred: …", yours to change or
-delete. A single one goes away once it has run; if Home Assistant was off at that time it is not done late: a card
-says so. It takes a Home Assistant user who is an **administrator** behind the device (Alfred says so if he is not),
-and the same time zone on both.
-
 <p align="center">
 <img src="images/house-ask.png" width="400" alt="Living room blind: close it? No and Yes, and the time left to answer"> <!-- state: house-ask -->
 <img src="images/house-done-asked.png" width="400" alt="The same window after the yes: Living room blind, Closed, with Undo and its time"> <!-- state: house-done-asked -->
+</p>
+
+## 📅 The house, later
+
+"At eight set the bedroom blind to 20%", "turn the light off in half an hour", "every weekday at seven open the
+blinds": the same commands, at a time. A light or a switch is set at once; a cover asks for its yes **now**, with the
+day and the time in the question, and at eight nobody asks anything. Alfred tells you what he will do and when, and a
+card with **Cancel** says it too. Repeating is every day, every week, from Monday to Friday or at the weekend.
+
+**Home Assistant does it**, so it works with Alfred switched off, and the list is one for all the devices in the house.
+"What is planned?" tells it, and **More → Scheduled** shows it above the device's reminders: what, when, how often, the
+room it was asked in, and what went wrong if something did.
+
+- **To cancel**: "cancel the blind at eight", or touch **Cancel** on its row, and once more to confirm. On a device kept
+  to [its own room](#-only-its-own-room) everybody can read the list; cancelling what reaches outside the room takes the
+  PIN.
+- **In Home Assistant** they are automations named "Alfred: …", yours to change or delete
+  ([more](automations.md#the-commands-for-later)). One you changed there stays on the list, and is cancelled there.
+- **A single one goes away once it has run.** If Home Assistant was off at that time it is not done late: a card says so.
+
+What it takes: the device linked to Home Assistant as an **administrator** (only they can make automations; the page
+says so when it is not), and the same time zone on both.
+
+What it does not do: more than 20 at a time, a year ahead or more, "when I come home" or "if it rains" (an automation of
+yours does that), a step up or down ("a bit brighter"), and never locks, alarms, doors and gates. An hour that does not
+exist because the clocks go forward that night is refused, and you are asked for another.
+
+<p align="center">
+<img src="images/scheduled.png" width="400" alt="Scheduled: two house commands, each with when it runs and Cancel, and a reminder under them"> <!-- state: scheduled -->
+<img src="images/later-set.png" width="400" alt="Living room blind to 20%, tomorrow at 08:00, Monday to Friday, with Cancel"> <!-- state: later-set -->
 </p>
 
 ## 🔒 Only its own room
