@@ -25,6 +25,7 @@ pub mod poses;
 pub mod radio;
 pub mod reflex;
 pub mod repeat;
+pub mod room_lock;
 pub mod settings;
 pub mod settings_model;
 pub mod sounds;
