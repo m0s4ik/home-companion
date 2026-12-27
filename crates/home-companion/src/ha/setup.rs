@@ -3038,6 +3038,8 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
         let brain = cfg.brain;
         let t0 = Instant::now();
         let mut restarting = false;
+        // False: it stopped before looking at anything.
+        let mut looked = true;
         let result = (|| -> Result<(), String> {
             let mut body = body_of(&cfg)?;
             // Chosen after an earlier setup, since unlinked: not in the name, asked again.
@@ -3095,6 +3097,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                         let c = choices(&mut api, &st, &body)?;
                         send_choices(&cfg, &ev, c);
                         let _ = ev.send(SetupEvent::AskRoom);
+                        looked = false;
                         return Ok(());
                     }
                     let scope = match &cmd {
@@ -3170,7 +3173,11 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             }
         }
         if let SetupCmd::CheckSeal(to) | SetupCmd::RepairSeal(to) = &cmd {
-            let _ = to.0.send(st.seal.clone());
+            let _ = to.0.send(if looked {
+                st.seal.clone()
+            } else {
+                Seal::default()
+            });
         }
         // The name this thread knows is the old one: nothing more until the body starts again.
         if restarting {
@@ -6343,6 +6350,30 @@ mod tests {
         assert!(presence.sealed());
         let tools = ha.lock().unwrap().subs[&ai][0]["data"]["llm_hass_api"].clone();
         assert_eq!(tools, json!([own]));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// The repair before the first setup stops to ask for the room: whatever an earlier check
+    /// said is not its outcome.
+    #[test]
+    fn a_repair_that_asks_for_the_room_seals_nothing() {
+        let mut ha = FakeHa::new();
+        ha.areas = vec![json!({"area_id": "kids_room", "name": "Kids room"})];
+        let file = tmp("seal-room");
+        State {
+            seal: Seal::of(vec![]),
+            ..Default::default()
+        }
+        .save(&file)
+        .unwrap();
+        let presence = Presence::default();
+        presence.set(true);
+        let url = on_the_network(Arc::new(Mutex::new(ha)));
+        let setup = thread_on(&url, &file, &presence);
+        let seal = setup.repair_seal().recv_timeout(LONG).unwrap();
+        assert!(!seal.is_sealed());
+        let told: Vec<_> = setup.rx.try_iter().collect();
+        assert!(told.contains(&SetupEvent::AskRoom), "{told:?}");
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
