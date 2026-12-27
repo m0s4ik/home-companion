@@ -125,6 +125,33 @@ among them, before the wake word is needed again: the count starts over only wit
 television cannot keep it going. No window opens over a ringing timer, a reminder on the screen, playing music or
 with the microphone off.
 
+### Only its own room
+
+For a device in a child's room. Settings → Only its own room holds the voice to the Home Assistant area the device is
+in; anything else asks for a 4-digit PIN **typed on the screen**, never taken by voice nor from a browser. Off, nothing
+changes. This is the body's half; which command is outside the room is the brain's.
+
+- **State** (`crates/home-companion/src/room_lock.rs`): `<state_dir>/room-lock.json`, readable only by the body: the
+  area, a salted SHA-256 of the PIN, the wrong tries. The mode is on if and only if the file is there. A file that
+  cannot be read is the mode on with no PIN that opens; removing the file from a terminal is the way back in.
+- **Wrong PINs**: after the fifth in a row a wait of 1 minute, then 5, 15 and 60, 60 again for each further one. The
+  count is on disk before the answer, and a clock set back shortens nothing.
+- **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
+  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, or "stop" while he says it, is a No.
+- **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
+  asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
+  until it is typed. The pages lock again at the home, when Home Assistant's view closes, with the screen off, when a
+  phone mirrors its screen, and after two minutes without a touch. Home Assistant's view, "Repair" on the home and a
+  browser's request to be let in are behind the same PIN. A page the device would open by itself stays shut.
+- **Turning it on** also needs the voice to reach the house only through the brain, which the setup's check says
+  (`seal_from_setup`, the one place where the page asks it): with something missing the page says what and offers
+  "Repair", and an answer that never comes counts as missing.
+- **The brain** is told the area (`room_lock.set`) at every connection and at every change, and again each minute until
+  it takes it. The body is the source, the brain keeps the last one across its restarts.
+
+What it is not: a way to keep out someone with a terminal, Home Assistant's own app or the network. Four digits hold a
+curious finger because of the waits, not because of the hash.
+
 ### The intercom
 
 Messages in the user's own voice and calls between the rooms (`crates/brain/src/intercom.rs`,
@@ -348,7 +375,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   brain's MCP server).
 - **The body** decides (`crates/home-companion/src/panel/`): every request becomes one line on its Unix socket
   (`panel.sock`), from a closed list (`protocol.rs`). A new browser is let in only after comparing a code on the
-  device's screen (`sessions.rs`, at most five, each revocable there); what the panel shows (the widget's preview,
+  device's screen (`sessions.rs`, at most five, each revocable there; with the PIN, where the device is held to its
+  room); what the panel shows (the widget's preview,
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop

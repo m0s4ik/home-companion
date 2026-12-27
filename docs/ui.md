@@ -114,6 +114,14 @@ While it rings, listens or is in a call the remote screen is hidden; a window th
 Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
 microphone); Repeat and the widget's Listen, which only play, work from there too.
 
+The **PIN pad** (`design/pin.slint`: `PinEntry`, and `PinDialog` around it) is one for its four places: under a question
+about something outside the device's room, over the page where something behind the PIN was touched, under a browser's
+request (with its code), on the page that chooses the PIN. Four dots, a line (a hint, or in `danger` "Wrong PIN. Tries
+left: 3"), keys 180 x 84 with a gap of 10: 1-9, then Cancel · 0 · delete. During a wait the keys give way to the time
+left (96, `accent`) and why; with a file that cannot be read, to how to reset it. The keys tell Rust which was touched
+and Rust says only how many digits are in. A pad that opened by itself takes nothing for its first 700 ms; one opened
+by a touch closes after a minute alone.
+
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken
 yes is taken back for one second: meanwhile the gold Yes button pulses (`confirm-blink`, about three pulses between
@@ -300,9 +308,13 @@ its ring and the gold fill) and No stays a target that wins.
   without the wake word for `[conversation] follow_up_seconds`, and
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
-  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; **Suspend {name}** →
+  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
   "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
   itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
+- **Only its own room** (Settings, `room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
+  device is in, what keeps it from being turned on (no room yet, the brain not answering) with "Try again", or
+  "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN, and a notice while the brain has not
+  taken it. Only on the screen, not in the browser panel nor sent to the remote screen.
 - **Home Assistant** (the tile in More, the setup card, the control centre): linked, one row per check of the setup
   in Home Assistant (link, listening and voice, the brain's tools, the AI, the character's agent, speech and voice,
   who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line.
@@ -551,6 +563,9 @@ browser panel. Named "Board" ("Plancia" in Italian).
  A phone mirrors its screen ──▶ Screen mirroring ──home──▶ Home (card ──tap──▶ back to it)
                                        └──the session ends──▶ the page it opened over
 ```
+
+With the device held to its room, a way to a page behind the PIN (Settings and all under it, Conversations, Memories,
+Widgets, Home Assistant and its view) goes through the pad and comes back here with Cancel.
 
 ## 10. Motion and cost
 
