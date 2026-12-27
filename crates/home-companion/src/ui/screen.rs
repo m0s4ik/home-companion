@@ -11514,7 +11514,7 @@ mod tests {
 
     /// The same with the radio on or off, `before` given the state directory first (settings
     /// written before the screen starts).
-    fn headless_ui_with(
+    pub(super) fn headless_ui_with(
         name: &str,
         radio: bool,
         before: impl FnOnce(&Path),

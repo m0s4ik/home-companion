@@ -1163,10 +1163,15 @@ impl<S: Screen> Ui<S> {
     }
 }
 
+/// The house behind the brain of the tests that have the brain itself.
+#[cfg(test)]
+#[path = "../../../../brain/tests/common/mod.rs"]
+mod house;
+
 #[cfg(test)]
 mod tests {
     use super::super::remote_ui::{remote_dialog_allowed, remote_page, tests::slint_pages};
-    use super::super::tests::{headless_demo, headless_ui, headless_ui_rx};
+    use super::super::tests::{headless_demo, headless_ui, headless_ui_rx, headless_ui_with};
     use super::*;
     use crate::brain_link::Via;
     use crate::core::CoreEvent;
@@ -2045,6 +2050,117 @@ mod tests {
         assert_ne!(w.get_room_lock_trouble(), why);
         assert!(!w.get_room_lock_can_repair());
         done(&dir);
+    }
+
+    /// The screen and the brain itself on their socket: turned on from the page, a command on
+    /// another room asks for the PIN on the pad and goes with it, turned off everything goes.
+    #[test]
+    fn with_the_brain_from_the_page_to_the_pin() {
+        let rooms = house::Fake {
+            exposed: house::exposed(&[
+                ("light.living", "Living room light", ""),
+                ("cover.living", "Living room blind", "shutter"),
+            ]),
+            areas: vec![
+                ("light.living", "Living room"),
+                ("cover.living", "Living room"),
+                ("assist_satellite.kids", "Kids room"),
+            ],
+            states: vec![("assist_satellite.kids", "Alfred Kids")],
+            ..house::Fake::default()
+        };
+        let (mut cfg, brain_dir) = house::setup("screen", &house::fake_ha(rooms.clone()));
+        cfg.jobs.satellite_entity = "assist_satellite.kids".into();
+        let b = std::sync::Arc::new(brain::agent::Brain::new(cfg).unwrap());
+        // The socket is there before the screen looks for it.
+        let (ui, dir, rx) = headless_ui_with("lock-brain", true, |dir| {
+            let hub = std::sync::Arc::new(brain::control::Hub::default());
+            b.set_hub(hub.clone());
+            let sock = dir.join("brain.sock").display().to_string();
+            brain::control::start(b.clone(), hub, &sock).unwrap();
+        });
+        ui.end_loading();
+        let w = &ui.screen;
+        let until = |what: &str, done: &dyn Fn() -> bool| {
+            for _ in 0..1000 {
+                b.poll_questions();
+                ui.poll_brain();
+                ui.tick_room_lock(Instant::now(), false);
+                if done() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("never: {what}");
+        };
+        let moved = || {
+            let mut all = house::services(&rooms);
+            all.retain(|s| !s.starts_with("scene.create"));
+            all
+        };
+
+        let cmds = with_setup(&ui);
+        open(&ui, PAGE);
+        answered(&ui, &cmds, false, &[]);
+        until("its room", &|| w.get_room_lock_name() == "Kids room");
+        assert!(w.get_room_lock_can_turn_on());
+        w.invoke_room_lock_action("on".into());
+        type_pin(&ui, "2580");
+        type_pin(&ui, "2580");
+        assert_eq!(w.get_room_lock_view(), "on");
+        until("the brain held to it", &|| {
+            b.room_lock().as_deref() == Some("kids_room")
+        });
+
+        sent(&rx);
+        let close = json!({"entity_id": "cover.living", "service": "close_cover"});
+        b.mcp_call("home_control", &close);
+        let mut asked = Vec::new();
+        for _ in 0..1000 {
+            ui.poll_brain();
+            asked.extend(sent(&rx).into_iter().filter_map(|e| match e {
+                UiEvent::PinQuestion(id, _) => Some(id),
+                UiEvent::Question(..) => panic!("without the PIN"),
+                _ => None,
+            }));
+            if !asked.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let [id] = asked[..] else {
+            panic!("one question: {asked:?}")
+        };
+        let answers = || {
+            let mut v = sent(&rx);
+            v.retain(|e| matches!(e, UiEvent::PinAnswer(_) | UiEvent::QuestionAnswer { .. }));
+            v
+        };
+        type_pin(&ui, "0000");
+        assert_eq!(answers(), []);
+        type_pin(&ui, "2580");
+        assert_eq!(answers(), [UiEvent::PinAnswer(id)]);
+        assert_eq!(moved(), Vec::<String>::new());
+        // As the core sends it on.
+        let yes = brain_link::confirm_answer(id, true, Via::Pin);
+        ui.brain.as_ref().unwrap().send(yes);
+        until("the blind", &|| !moved().is_empty());
+        assert_eq!(moved(), ["cover.close_cover cover.living"]);
+        until("the question over", &|| ui.asking.get().is_none());
+
+        open(&ui, PAGE);
+        if w.get_dialog() == "pin" {
+            type_pin(&ui, "2580");
+        }
+        w.invoke_room_lock_action("off".into());
+        until("the brain free", &|| b.room_lock().is_none());
+        b.mcp_call(
+            "home_control",
+            &json!({"entity_id": "light.living", "service": "turn_off"}),
+        );
+        assert_eq!(moved().last().unwrap(), "light.turn_off light.living");
+        done(&dir);
+        done(&brain_dir);
     }
 
     /// The brain hears of the room at every connection and at every change, once, and again (at

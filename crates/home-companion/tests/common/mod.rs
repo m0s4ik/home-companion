@@ -11,9 +11,10 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use home_companion::brain_link::BrainPort;
 use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, MicMode, Phase, Summary, UiCommand, UiEvent,
 };
@@ -73,15 +74,26 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The brain's side of the port: every request, in order, with when it came.
+/// The brain's side of the port: every request, in order, with when it came, and handed on to
+/// the real brain if the test has one ([`Setup::brain`]).
 #[derive(Clone, Default)]
-pub struct FakeBrain(pub Arc<Mutex<Vec<(Instant, Value)>>>);
+pub struct FakeBrain(
+    pub Arc<Mutex<Vec<(Instant, Value)>>>,
+    Arc<OnceLock<Box<dyn BrainPort>>>,
+);
 
-impl home_companion::brain_link::BrainPort for FakeBrain {
+impl BrainPort for FakeBrain {
     fn send(&self, req: Value) {
-        self.0.lock().unwrap().push((Instant::now(), req));
+        self.0.lock().unwrap().push((Instant::now(), req.clone()));
+        if let Some(real) = self.1.get() {
+            real.send(req);
+        }
     }
 }
+
+/// A real brain behind the core's port: given the way to the core (what the screen forwards of
+/// the brain's events), where the core's requests go.
+pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort>>;
 
 impl FakeBrain {
     pub fn all(&self) -> Vec<Value> {
@@ -115,18 +127,18 @@ impl home_companion::intercom::Link for FakeRooms {
         HERE.into()
     }
     fn signal(&self, req: Value) {
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn ask_rooms(&self, _now: bool) {
         let req = serde_json::json!({"cmd": "intercom.rooms"});
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
         let call = req["call"].as_str().unwrap_or("").to_string();
         let id = req["id"].as_u64().unwrap_or(0);
         req["cmd"] = "intercom.send".into();
         req["samples"] = pcm.len().into();
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
         let done = home_companion::intercom::Cmd::Sent { call, id, ok: true };
         let _ = self
             .tx
@@ -388,6 +400,8 @@ pub struct Setup {
     pub state_dir: Option<std::path::PathBuf>,
     /// The setup found that the voice goes only through the brain.
     pub sealed: bool,
+    /// The brain itself (None: only what it is sent is recorded).
+    pub brain: Option<Wire>,
 }
 
 impl Setup {
@@ -408,6 +422,7 @@ impl Setup {
             timers: None,
             state_dir: None,
             sealed: false,
+            brain: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -604,6 +619,9 @@ pub fn run_setup(setup: Setup) -> Run {
         )
     });
     let brain = FakeBrain::default();
+    if let Some(wire) = setup.brain {
+        let _ = brain.1.set(wire(core_tx.clone()));
+    }
     let mut alarms = home_companion::alarms::Alarms::in_memory();
     if setup.alarm {
         // Not in a minute's last seconds: the core must see the same one.
