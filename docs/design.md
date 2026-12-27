@@ -135,7 +135,8 @@ changes. This is the body's half; which command is outside the room is the brain
   area, a salted SHA-256 of the PIN, the wrong tries. The mode is on if and only if the file is there. A file that
   cannot be read is the mode on with no PIN that opens; removing the file from a terminal is the way back in.
 - **Wrong PINs**: after the fifth in a row a wait of 1 minute, then 5, 15 and 60, 60 again for each further one. The
-  count is on disk before the answer, and a clock set back shortens nothing.
+  count is on disk before the answer, and a clock set back shortens nothing, nor does a disk that cannot be written:
+  the body goes on from its own count, until it starts again.
 - **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
   not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, or "stop" while he says it, is a No.
 - **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it

@@ -197,6 +197,13 @@ impl RoomLock {
         if new == self.state {
             return false;
         }
+        if let (State::On(had), State::On(read)) = (&self.state, &new)
+            && (&had.area_id, &had.salt, &had.pin) == (&read.area_id, &read.salt, &read.pin)
+        {
+            // The same PIN for the same room: the tries and the wait are counted here, the file
+            // only follows. What could not be written (a full disk) is not forgiven.
+            return false;
+        }
         if new == State::Broken {
             log::error!(event = "room_lock"; "{}: cannot be read: the mode stays on and no PIN opens; remove the file to turn it off", path.display());
         }
@@ -548,6 +555,38 @@ pub(crate) mod tests {
         };
         assert!(!l.reload(set_forward));
         assert!(l.wait_left(set_forward).is_some());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A disk that is full or read-only: the file stays as it was, readable. What was counted
+    /// here is not forgiven by reading it again.
+    #[test]
+    fn a_count_that_cannot_be_written_is_not_forgiven() {
+        let (mut l, d) = locked("full");
+        // In the way of every write (for root too, unlike a directory's permissions).
+        let new = d.join("room-lock.json.new");
+        std::fs::create_dir_all(new.join("in-the-way")).unwrap();
+        for left in [4, 3, 2, 1] {
+            assert!(!l.reload(t(0)), "nothing changed on disk");
+            assert_eq!(l.check("0000", t(0)), Check::Wrong { left });
+        }
+        assert!(!l.reload(t(0)));
+        assert_eq!(l.check("0000", t(0)), Check::Wait(WAITS[0]));
+        assert!(!l.reload(t(1)));
+        assert!(matches!(l.check("2580", t(1)), Check::Wait(_)));
+        assert!(!l.reload(t(60)));
+        assert_eq!(l.check("0000", t(60)), Check::Wait(WAITS[1]));
+        // Another PIN or another room is another state, count and all.
+        let mut other = RoomLock::load(&d, t(61));
+        std::fs::remove_dir_all(&new).unwrap();
+        other
+            .change_pin("1470", &mut |b: &mut [u8]| {
+                b.fill(7);
+                true
+            })
+            .unwrap();
+        assert!(l.reload(t(62)));
+        assert_eq!(l.check("1470", t(62)), Check::Right);
         let _ = std::fs::remove_dir_all(d);
     }
 
