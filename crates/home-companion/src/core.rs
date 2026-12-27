@@ -116,6 +116,13 @@ pub enum UiEvent {
     MirrorStop,
     /// The brain's "done" card for a house command is on the screen (BrainMsg::Changed).
     HouseDone,
+    /// A house command for later was made, and its card is on the screen (BrainMsg::Later): as
+    /// [`UiEvent::HouseDone`], but Home Assistant's answer is spoken however short: it says what
+    /// and when.
+    LaterSet,
+    /// After a yes, a command for later was not made: the error sound and these words (the yes
+    /// said aloud that it would run).
+    LaterNotSet(String),
     /// The control center's "do not disturb": on until this unix time (Some) or off (None), the
     /// same as the reflex.
     DoNotDisturb(Option<u64>),
@@ -1494,6 +1501,23 @@ impl Core {
         );
         self.run = None;
         self.release_waiting();
+    }
+
+    /// A house command went through (or was made for later): the "ok" at once, with the card
+    /// (the AI's words and their voice come many seconds later). Once per conversation, never
+    /// over an answer already speaking or the bell, and not again after a spoken yes's own
+    /// (QuestionPending).
+    fn on_house_done(&mut self) {
+        let first = self.conv.as_mut().is_some_and(|c| {
+            let first = c.policy == AnswerPolicy::Play;
+            if first {
+                c.policy = AnswerPolicy::AfterCommand;
+            }
+            first
+        });
+        if first && self.dinged.is_none() {
+            self.success_cue();
+        }
     }
 
     /// The success sound for a house command or a spoken yes received: never over an answer
@@ -3305,8 +3329,9 @@ impl Core {
                     c.synth_at = Some(Instant::now());
                     if !c.policy.swallows() {
                         c.answer = s.text.clone();
-                        quiet =
-                            c.policy == AnswerPolicy::AfterCommand && quiet_after_command(&s.text);
+                        quiet = c.policy == AnswerPolicy::AfterCommand
+                            && !c.for_later
+                            && quiet_after_command(&s.text);
                         if !quiet {
                             self.ui(UiCommand::Answer(s.text));
                         }
@@ -4154,21 +4179,18 @@ impl Core {
             UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
-            UiEvent::HouseDone => {
-                let first = self.conv.as_mut().is_some_and(|c| {
-                    let first = c.policy == AnswerPolicy::Play;
-                    if first {
-                        c.policy = AnswerPolicy::AfterCommand;
-                    }
-                    first
-                });
-                // The command went through: the "ok" at once, with the card (the AI's words
-                // and their voice come many seconds later). Once per conversation, never over
-                // an answer already speaking or the bell, and not again after a spoken yes's
-                // own (QuestionPending).
-                if first && self.dinged.is_none() {
-                    self.success_cue();
+            UiEvent::HouseDone => self.on_house_done(),
+            UiEvent::LaterSet => {
+                if let Some(c) = &mut self.conv {
+                    c.for_later = true;
                 }
+                self.on_house_done();
+            }
+            UiEvent::LaterNotSet(text) => {
+                if self.phase != Phase::Ringing && !self.dnd(now_unix()) {
+                    self.cue("error");
+                }
+                self.notice(&text);
             }
             UiEvent::MirrorStop => {
                 if let Some(m) = &self.d.music {

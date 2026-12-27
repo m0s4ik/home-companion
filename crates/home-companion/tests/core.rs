@@ -897,6 +897,39 @@ fn a_reflex_answer_is_said_aloud() {
     );
 }
 
+/// A command for later that takes a yes: the question, what will be done and when after the yes,
+/// and why not when Home Assistant did not make it, are all said aloud.
+#[test]
+fn a_command_for_later_says_what_and_when_after_the_yes() {
+    const WHAT: &str = "Domani alle 8:00 sposto la tapparella del soggiorno al 20%";
+    const NOT: &str = "Tapparella del soggiorno al 20%: Home Assistant non risponde.";
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (_, _, summary) = reflex_run_voice(
+        "che timer ho",
+        1.0,
+        Some(Box::new(FakeVoice(asked.clone()))),
+        |tx| {
+            let ui = |e| tx.send(CoreEvent::Ui(e)).unwrap();
+            // While he answers: at home a question is only shown.
+            ui(UiEvent::Question(42, format!("{WHAT}?")));
+            std::thread::sleep(Duration::from_millis(300));
+            let now_ms = (home_companion::timers::now_unix() * 1000.0) as u64;
+            ui(UiEvent::QuestionPending(42, now_ms + 1000));
+            // Told once, however often the brain says that it is pending.
+            ui(UiEvent::QuestionPending(42, now_ms + 1000));
+            ui(UiEvent::LaterNotSet(NOT.into()));
+            std::thread::sleep(Duration::from_millis(300));
+        },
+    );
+    let said: Vec<String> = asked.lock().unwrap().iter().map(|a| a.1.clone()).collect();
+    assert_eq!(
+        said[1..],
+        [format!("{WHAT}?"), format!("{WHAT}."), NOT.to_string()],
+        "{said:?}"
+    );
+    assert_eq!(summary.detections_sent, 0);
+}
+
 #[test]
 fn not_a_reflex_without_home_assistant_ends_offline() {
     // Unsure words: not a reflex; with no Home Assistant the conversation ends.

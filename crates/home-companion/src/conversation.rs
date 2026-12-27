@@ -35,7 +35,8 @@ pub enum AnswerPolicy {
     /// Shown and spoken.
     Play,
     /// The brain carried out a house command here (its "done" card is up, the success sound
-    /// played): a short answer is not spoken ([`Swallow::HouseQuiet`]), a silent Home Assistant
+    /// played): a short answer is not spoken ([`Swallow::HouseQuiet`]) unless a command for later
+    /// is what it tells ([`Conversation::for_later`]), a silent Home Assistant
     /// ends the conversation quietly ("house_done_silent"), not as an error.
     AfterCommand,
     /// Never shown nor spoken; its audio, when it comes, is acknowledged with `played`.
@@ -86,6 +87,9 @@ pub struct Conversation {
     pub answer_format: Option<wyoming::AudioFormat>,
     /// What happens to Home Assistant's answer in this conversation ([`AnswerPolicy`]).
     pub policy: AnswerPolicy,
+    /// A house command for later was made in it: its answer says what and when, so that it is
+    /// spoken however short ([`AnswerPolicy::AfterCommand`]).
+    pub for_later: bool,
     /// The brain's Yes/No question this conversation was opened to hear the answer to (the
     /// microphone opened by itself when the question appeared): its id.
     pub answering: Option<i64>,
@@ -161,6 +165,7 @@ impl Conversation {
             answer_bytes: 0,
             answer_format: None,
             policy: AnswerPolicy::Play,
+            for_later: false,
             answering: None,
             audio_stop_sent: false,
             window: false,

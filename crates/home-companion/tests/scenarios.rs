@@ -634,6 +634,73 @@ fn c16_a_long_answer_after_a_house_command_is_spoken() {
     assert_eq!(r.answers(), vec![long.to_string()]);
 }
 
+/// A command for later made by the brain when it has the turn ("domani alle 8 spegni la luce"):
+/// `events` as its card comes, then Home Assistant's `after`.
+fn for_later(events: &[fn() -> UiEvent], after: Vec<Step>, think_s: Option<u64>) -> Run {
+    let mut presses = vec![TALK_AT_HOME];
+    for (i, e) in events.iter().enumerate() {
+        presses.push(if i == 0 {
+            press(When::Port("turn", 1), 50, *e)
+        } else {
+            press(When::Ms(50), 0, *e)
+        });
+    }
+    let mut s = Setup::new(
+        sc(cat(vec![
+            hello(),
+            hear("domani alle otto spegni la luce", 800),
+            vec![Step::Sleep { ms: 400 }],
+            after,
+        ])),
+        presses,
+    )
+    .mic(vec![Utt::says("")]);
+    s.think_timeout = think_s.map(std::time::Duration::from_secs);
+    run_setup(s)
+}
+
+/// For later, the answer is what tells what and when: spoken however short, with one success
+/// sound, also when something else is done in the same turn (in either order).
+#[test]
+fn c16_a_command_for_later_is_told_aloud() {
+    let set: fn() -> UiEvent = || UiEvent::LaterSet;
+    let done: fn() -> UiEvent = || UiEvent::HouseDone;
+    let words = "Domani alle 8 la spengo.";
+    for events in [&[set][..], &[set, done], &[done, set]] {
+        let r = for_later(events, cat(vec![answer(words), bye(500)]), None);
+        assert_clean(&r);
+        assert_eq!(r.outcomes(), vec![pair("talk", "played")]);
+        assert_eq!(r.answers(), vec![words.to_string()]);
+        assert_eq!(r.cues("success"), 1, "{:?}", r.summary.cues);
+    }
+}
+
+/// Its card is up: a Home Assistant that says nothing is no error.
+#[test]
+fn c16_silence_after_a_command_for_later_ends_quietly() {
+    let r = for_later(&[|| UiEvent::LaterSet], bye(3000), Some(2));
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("talk", "house_done_silent")]);
+}
+
+/// After a yes, it could not be made: the error sound, once, and no success.
+#[test]
+fn c16_a_command_for_later_not_made_after_a_yes_is_an_error() {
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![hello(), bye(1500)])),
+            vec![press(When::View(Phase::Home), 200, || {
+                UiEvent::LaterNotSet("Tapparella al 20%: Non programmato.".into())
+            })],
+        )
+        .utts(vec![]),
+    );
+    assert_clean(&r);
+    assert_eq!(r.cues("error"), 1, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("success"), 0, "{:?}", r.summary.cues);
+    assert!(r.summary.conversations.is_empty());
+}
+
 /// The milliseconds of audio in the release's burst: the chunks that came within 30 ms of the
 /// first.
 fn burst_ms(r: &Run) -> usize {
@@ -1301,6 +1368,33 @@ fn c27_a_question_with_the_pin_opens_no_microphone() {
     assert!(r.answers().is_empty(), "{:?}", r.answers());
     assert_eq!(r.port("confirm.answer"), vec![confirm(true, "pin")]);
     assert_eq!(r.summary.detections_sent, 1);
+}
+
+/// A command for later that needs a yes, or the PIN, is asked as one for now: the same question,
+/// so the same microphone (or none) and the same answers.
+#[test]
+fn c27_a_command_for_later_is_asked_as_one_for_now() {
+    const WHAT: &str = "Domani alle 8:00 sposto la tapparella del soggiorno al 20%?";
+    let ask = |asks: fn() -> UiEvent, answers: &[Press]| {
+        let mut presses = vec![TALK_AT_HOME, press(When::Port("turn", 1), 50, asks)];
+        presses.extend_from_slice(answers);
+        let r = run_setup(
+            Setup::new(asking(1500, late_question(), bye(2500)), presses)
+                .utts(vec![chiudi(), Utt::says("sì")]),
+        );
+        assert_clean(&r);
+        let listening = r.views.iter().filter(|p| **p == Phase::Listening).count();
+        (listening, r.port("confirm.answer"))
+    };
+    let (listening, answers) = ask(|| UiEvent::Question(42, WHAT.into()), &[]);
+    assert_eq!(listening, 2, "the request, and its answer");
+    assert_eq!(answers, vec![confirm(true, "voice_reflex")]);
+    let (listening, answers) = ask(
+        || UiEvent::PinQuestion(42, WHAT.into()),
+        &[press(When::Ms(600), 0, || UiEvent::PinAnswer(42))],
+    );
+    assert_eq!(listening, 1, "a yes would be no answer");
+    assert_eq!(answers, vec![confirm(true, "pin")]);
 }
 
 /// At home, Cancel on the pad is a No like any other; the PIN of a question that asks none
