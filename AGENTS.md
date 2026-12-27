@@ -58,8 +58,8 @@ and never move or delete a tag of a published one.
 
 1. Commit the version: `version` in `Cargo.toml` and in `crates/home-companion/Cargo.toml`, the same (`Cargo.lock` follows).
 2. Start [release.yml](.github/workflows/release.yml), in one of two ways: push the tag `v<version>`, or by hand
-   `gh workflow run release.yml --ref <branch> -f version=0.6.0 -f commit=<sha>` (without `commit`, the branch's head;
-   the tag is then made by GitHub when the draft is published). It refuses a version that is not the one in Cargo.toml
+   `gh workflow run release.yml --ref <branch> -f version=0.6.0`, which takes the branch's head (the tag is then made by
+   GitHub when the draft is published). It refuses a version that is not the one in Cargo.toml
    at that commit, one already published, and a tag that is on another commit.
 3. It runs the whole CI on that commit, builds the bundle in a Debian 13 arm64 container
    ([tools/release/container.sh](tools/release/container.sh)), tries it

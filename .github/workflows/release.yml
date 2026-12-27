@@ -5,8 +5,8 @@
 # the notes. Nothing here publishes: that is the maintainer's click, after writing the notes (AGENTS.md, "Releasing").
 #
 # - a tag v<version> pushed: that commit;
-# - by hand (Actions > release > Run workflow, or `gh workflow run release.yml`): a version and a commit. The tag is made
-#   by GitHub when the draft is published.
+# - by hand (Actions > release > Run workflow, or `gh workflow run release.yml`): a version, on the head of a branch.
+#   The tag is made by GitHub when the draft is published.
 # The version must be the one in Cargo.toml at that commit.
 name: release
 run-name: release ${{ inputs.version || github.ref_name }}
@@ -19,10 +19,6 @@ on:
       version:
         description: Version, as in Cargo.toml at that commit (0.6.0, 0.6.0-rc4)
         required: true
-        type: string
-      commit:
-        description: Commit to release (empty - the head of the branch chosen above)
-        required: false
         type: string
 
 permissions:
@@ -43,20 +39,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # every branch and tag: the commit is looked for in them
+          fetch-depth: 0 # the tags, and main to compare with
       - name: version and commit
         id: v
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version || github.ref_name }}
-          COMMIT: ${{ inputs.commit || github.sha }}
+          COMMIT: ${{ github.sha }}
         run: |
           die() { echo "::error::$1"; exit 1; }
           version=${VERSION#v}
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || die "\"$version\" is not a version like 0.6.0 or 0.6.0-rc4"
-          commit=$(git rev-parse --verify --quiet --end-of-options "$COMMIT^{commit}") ||
-            commit=$(git rev-parse --verify --quiet --end-of-options "origin/$COMMIT^{commit}") ||
-            die "no commit \"$COMMIT\" in this repository's branches and tags"
+          commit=$(git rev-parse --verify "$COMMIT^{commit}")
           for f in Cargo.toml crates/home-companion/Cargo.toml; do
             has=$(git show "$commit:$f" | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1)
             [ "$has" = "$version" ] || die "version $version asked, but $f at ${commit:0:7} says $has: commit the new version first"
@@ -86,8 +80,6 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     uses: ./.github/workflows/ci.yml
-    with:
-      ref: ${{ needs.version.outputs.commit }}
 
   bundle:
     needs: version
