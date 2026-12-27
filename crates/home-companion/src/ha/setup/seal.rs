@@ -20,7 +20,8 @@
 //! the next check: at start and once a day, after every repair, whenever the screen's page asks
 //! for one ([`Setup::check_seal`]); with the mode on also when Home Assistant connects again and,
 //! while not sealed, every now and then ([`Again`]), so that a check made while Home Assistant
-//! was starting does not keep the voice off.
+//! was starting does not keep the voice off. With the mode on the setup's rows say what is
+//! missing, in red ([`explain`]).
 //!
 //! [`Presence::sealed`]: crate::ha::presence::Presence::sealed
 //! [`Setup::check_seal`]: super::Setup::check_seal
@@ -216,6 +217,42 @@ pub(super) fn sealed(
         gaps.push(Gap::Namesake);
     }
     Seal::of(gaps)
+}
+
+/// With the mode on, the rows say why the voice is off: the row of each reason red, with its own
+/// words if it has some, else with the reason's (what is a choice of the user's otherwise, or
+/// nothing wrong at all, keeps the character silent now).
+pub(super) fn explain(rows: &mut [Row], seal: &Seal) {
+    for gap in seal.gaps() {
+        let id = match gap {
+            Gap::Unchecked => "link",
+            Gap::NoAi => "ai",
+            Gap::Agent | Gap::NoTools | Gap::OtherTools => "agent",
+            Gap::Mcp => "mcp",
+            // Nothing to say of it before there is an agent to bring it to.
+            Gap::Pipeline
+                if seal
+                    .gaps()
+                    .iter()
+                    .any(|g| matches!(g, Gap::NoAi | Gap::Agent)) =>
+            {
+                continue;
+            }
+            Gap::Pipeline | Gap::LocalCommands => "pipeline",
+            Gap::NotConnected => "wyoming",
+            Gap::Satellite | Gap::Namesake => "satellite",
+        };
+        let Some(r) = rows.iter_mut().find(|r| r.id == id) else {
+            continue;
+        };
+        // "No voice" is another matter.
+        let says_why =
+            r.level == Level::Bad || (r.level == Level::Warn && r.key != "ha_pipeline_no_voice");
+        if !says_why {
+            r.key = gap.key().into();
+        }
+        r.level = Level::Bad;
+    }
 }
 
 /// When to check again by itself, with the mode on: as soon as Home Assistant is connected again

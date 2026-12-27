@@ -1190,8 +1190,11 @@ pub fn check_all(
         }
     };
     let mut cache = AgentCache::default();
-    let rows = rows_of(api, &seen, st, body, brain, &mut cache);
+    let mut rows = rows_of(api, &seen, st, body, brain, &mut cache);
     let seal = sealed(&rows, &seen, st, body, cache.settings.as_ref());
+    if st.room_locked {
+        seal::explain(&mut rows, &seal);
+    }
     (rows, Some(choices_of(api, &seen, st, body)), seal)
 }
 
@@ -2000,9 +2003,12 @@ pub fn repair(
     save(st);
     seen = read(api)?;
     cache = AgentCache::default();
-    let rows = rows_of(api, &seen, st, body, brain, &mut cache);
+    let mut rows = rows_of(api, &seen, st, body, brain, &mut cache);
     st.set_seal(sealed(&rows, &seen, st, body, cache.settings.as_ref()));
     save(st);
+    if st.room_locked {
+        seal::explain(&mut rows, &st.seal);
+    }
     progress(&rows);
     Ok(rows)
 }
@@ -6033,7 +6039,7 @@ mod tests {
     /// The voice goes to the satellite that connected last: another entry of the same body.
     #[test]
     fn a_second_satellite_of_the_same_name_on_another_assistant() {
-        let (mut ha, st, _, _) = with_ai("seal-namesake");
+        let (mut ha, st, file, _) = with_ai("seal-namesake");
         let second = ha.id();
         ha.entries.push(
             json!({"entry_id": second, "domain": "wyoming", "title": "Alfred",
@@ -6048,6 +6054,22 @@ mod tests {
             ha.add_entity(&second, None, entity, &uid, json!({"state": state}));
         }
         assert_eq!(gaps(&mut ha, &st), [Gap::Namesake]);
+
+        // With the mode on the page says why nobody answers: red, in the satellite's row.
+        let key = |ha: &mut FakeHa, st: &State| level(&check(ha, st, &body(), brain), "satellite");
+        assert_eq!(key(&mut ha, &st), (Level::Ok, "ha_satellite_ok".into()));
+        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        let mut st = State::load(&file);
+        let said = (Level::Bad, "seal_namesake".to_string());
+        assert_eq!(key(&mut ha, &st), said);
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(
+            level(&rows, "satellite"),
+            said,
+            "no repair helps: still said"
+        );
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+
         let select = ha.states.last_mut().unwrap();
         select["state"] = json!("Alfred");
         assert_eq!(gaps(&mut ha, &st), []);
@@ -6107,6 +6129,43 @@ mod tests {
         assert_eq!(tools(&ha), json!([own]));
         assert!(st.seal.is_sealed(), "{:?}", st.seal);
         assert_eq!(level(&rows, "agent").0, Level::Ok);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// With the mode on, whatever keeps the voice off is red on the page, also where the row
+    /// alone finds nothing wrong, or a choice of the user's.
+    #[test]
+    fn with_only_its_room_every_reason_is_a_red_row() {
+        let (mut ha, _, file, ai) = with_ai("seal-rows");
+        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        let st = State::load(&file);
+        let own = json!([format!("mcp-{}", st.mcp_entry)]);
+        let red = |ha: &mut FakeHa| {
+            check(ha, &st, &body(), brain)
+                .iter()
+                .filter(|r| r.level != Level::Ok && r.id != "ai_task")
+                .map(|r| (r.level, r.key.clone()))
+                .collect::<Vec<_>>()
+        };
+        let bad = |k: &str| vec![(Level::Bad, k.to_string())];
+        assert_eq!(red(&mut ha), []);
+        set_tools(&mut ha, &ai, json!(["assist", own[0]]));
+        assert_eq!(red(&mut ha), bad("ha_agent_more_tools"));
+        set_tools(&mut ha, &ai, own);
+        set_pipeline(&mut ha, "prefer_local_intents", Value::Null);
+        assert_eq!(red(&mut ha), bad("seal_local_commands"));
+        set_pipeline(&mut ha, "prefer_local_intents", json!(false));
+        put_satellite_on(&mut ha, "preferred");
+        assert_eq!(red(&mut ha), bad("ha_satellite_changed_preferred"));
+        put_satellite_on(&mut ha, "Alfred");
+        // Not of the voice's way: a choice as always.
+        ha.ws(json!({"type": "call_service", "service_data":
+            {"entity_id": "select.alfred_vad", "option": "default"}}))
+            .unwrap();
+        assert_eq!(
+            red(&mut ha),
+            [(Level::Warn, "ha_vad_changed_default".to_string())]
+        );
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
