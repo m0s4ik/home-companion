@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! "Only its room" and Home Assistant's pipeline: with the mode on, no speech leaves the body
+//! "Only its own room" and Home Assistant's pipeline: with the mode on, no speech leaves the body
 //! while the setup's check does not say that the pipeline answers only through the brain
 //! (`ha/setup/seal.rs`); the reflexes stay, and it is said and shown that it takes an adult.
 

@@ -1815,6 +1815,8 @@ pub struct UiOptions {
     /// `[sounds] enabled`: off, the background sounds are never offered (every command is
     /// refused with `Refusal::Disabled`).
     pub sounds: bool,
+    /// The brain's socket ([`brain_link::socket_path`]; never opened by `--state`).
+    pub brain: PathBuf,
 }
 
 /// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
@@ -2813,6 +2815,7 @@ impl<S: Screen> Ui<S> {
         screen.set_notifications_hidden(false);
         let now = Instant::now();
         let demo = opts.demo.is_some();
+        let brain = opts.brain.clone();
         let animated = opts.screen.animations && !demo;
         // The loading animation first, then what the home needs, then the states (loaded below).
         let mut wanted: Vec<Animation> = Vec::new();
@@ -2984,7 +2987,7 @@ impl<S: Screen> Ui<S> {
             link: RefCell::new(None),
             link_done: Cell::new(None),
             wifi_name: RefCell::new(None),
-            brain: (!demo).then(BrainLink::start),
+            brain: (!demo).then(|| BrainLink::start_at(brain)),
             hub_tx: RefCell::new(None),
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
@@ -10611,6 +10614,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
@@ -11585,6 +11589,7 @@ mod tests {
             panel: None,
             radio,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         (
             Ui::new(prepared.screen, character, opts, tx).unwrap(),
@@ -13540,6 +13545,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let status = |ui: &Ui<_>| ui.card_kinds.borrow().contains(&"status");
@@ -13631,6 +13637,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let (hub, fired) = std::sync::mpsc::channel();

@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(handled_by("stopped", 0.0, "Ok"), "home_assistant");
         assert_eq!(handled_by("no speech", 0.0, ""), "none");
         assert_eq!(handled_by("stopped", 0.0, ""), "none");
-        // "Only its room" refused it: its answer is the body's own, also after a first try.
+        // "Only its own room" refused it: its answer is the body's own, also after a first try.
         assert_eq!(handled_by("voice_off", 0.0, "I need a grown-up."), "none");
         assert_eq!(handled_by("voice_off", 1.2, "I need a grown-up."), "none");
     }

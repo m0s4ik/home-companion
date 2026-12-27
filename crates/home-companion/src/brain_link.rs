@@ -157,7 +157,7 @@ pub fn room_lock_here() -> Value {
     json!({"cmd": "room_lock.here"})
 }
 
-/// The answer to [`room_lock_here`]: (area_id, its name). None: the device has no area.
+/// The answer to [`room_lock_here`]: (area_id, its name). None: none ([`no_area`]), or not known.
 pub fn room_of(answer: &Value) -> Option<(String, String)> {
     if answer.get("ok") != Some(&Value::Bool(true)) {
         return None;
@@ -171,13 +171,10 @@ pub fn room_of(answer: &Value) -> Option<(String, String)> {
     Some((area.into(), room.into()))
 }
 
-/// An answer to [`room_lock_here`] without a room says that the device has no area in Home
-/// Assistant. Any other error: the brain cannot tell now (the contract has no codes, only words).
+/// An answer to [`room_lock_here`] says that the device has no area in Home Assistant. Any other
+/// error: the brain cannot tell now.
 pub fn no_area(answer: &Value) -> bool {
-    answer["ok"] == true
-        || answer["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("no area"))
+    answer["code"] == "no_area"
 }
 
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
@@ -350,10 +347,6 @@ pub fn request_within(path: &std::path::Path, req: &Value, wait: Duration) -> Op
 }
 
 impl BrainLink {
-    pub fn start() -> BrainLink {
-        Self::start_at(socket_path())
-    }
-
     pub fn start_at(path: PathBuf) -> BrainLink {
         let (req_tx, req_rx) = channel::<Value>();
         let (tx, rx) = channel::<BrainMsg>();
@@ -827,18 +820,23 @@ mod tests {
             Some(("kids_room".into(), "kids_room".into()))
         );
         for none in [
-            json!({"ok": false, "error": "no area"}),
+            json!({"ok": false, "code": "no_area", "error": "no area"}),
             json!({"ok": true, "area_id": null}),
             json!({"ok": true, "area_id": ""}),
             json!(null),
         ] {
             assert_eq!(room_of(&none), None, "{none}");
         }
-        assert!(no_area(&json!({"ok": true, "area_id": null})));
-        let error = |e: &str| json!({"ok": false, "error": e});
-        assert!(no_area(&error("this device has no area in Home Assistant")));
-        assert!(!no_area(&error("Home Assistant is not configured")));
-        assert!(!no_area(&json!({"ok": false})));
+        assert!(no_area(
+            &json!({"ok": false, "code": "no_area", "error": "none"})
+        ));
+        for unknown in [
+            json!({"ok": false, "error": "Home Assistant is not configured"}),
+            json!({"ok": false}),
+            json!(null),
+        ] {
+            assert!(!no_area(&unknown), "{unknown}");
+        }
     }
 
     #[test]

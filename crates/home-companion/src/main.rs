@@ -243,6 +243,7 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         panel: a.state.is_none().then(|| cfg.panel.clone()),
         radio: cfg.radio.enabled,
         sounds: cfg.sounds.enabled,
+        brain: home_companion::brain_link::socket_path(),
         link: (a.state.is_none() && !cfg.home_assistant.url.is_empty()).then(|| {
             home_companion::ha::link::LinkSetup {
                 hass_url: cfg.home_assistant.url.clone(),

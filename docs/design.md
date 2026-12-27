@@ -85,7 +85,7 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
-**"Only its room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
+**"Only its own room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
 rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
 Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
 through the brain (the agent has the body's tools and no others, its pipeline and its satellite are on it). With the
@@ -155,7 +155,8 @@ changes. This is the body's half; which command is outside the room is the brain
   count is on disk before the answer, and a clock set back shortens nothing, nor does a disk that cannot be written:
   the body goes on from its own count, until it starts again.
 - **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
-  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, or "stop" while he says it, is a No.
+  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, "stop" while he says it, or a "no" after the wake
+  word is a No.
 - **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
   asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
   until it is typed. The pages lock again at the home, when Home Assistant's view closes, with the screen off, when a

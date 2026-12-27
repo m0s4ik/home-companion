@@ -29,8 +29,9 @@ use super::panel_ui::ASK_READY_AFTER;
 use super::{Screen, Ui, word};
 use crate::brain_link::{self, View};
 use crate::core::{Phase, UiEvent};
+use crate::ha::setup::seal::{Gap, Seal};
 use crate::panel::sessions::{Now, system_random};
-use crate::room_lock::{Check, PIN_LEN, RoomLock, Seal};
+use crate::room_lock::{Check, PIN_LEN, RoomLock};
 use crate::ui::{PinView, RoomLockView};
 
 /// The pages stay open this long without a touch ([`Ui::unlock_idle`]).
@@ -729,14 +730,16 @@ impl<S: Screen> Ui<S> {
 
     // ---- Settings → Only its own room ----------------------------------------------------------
 
-    /// THE HOOK of the setup's check, the only one: whether the voice reaches the house only
-    /// through the brain, now; `repair`: after having made it so. The answer comes on the receiver
-    /// when it comes; one whose sender is gone means that nobody can tell, so not sealed. Until
-    /// ha/setup.rs answers here (its `check_seal` and `repair_seal`) it always is.
-    fn seal_from_setup(&self, _repair: bool) -> Receiver<Seal> {
-        let (to, from) = channel();
-        let _ = to.send(Seal::of(Vec::new()));
-        from
+    /// Whether the voice reaches the house only through the brain, now (`ha/setup/seal.rs`), the
+    /// one place where the page asks it; `repair`: after having made it so. The answer comes on
+    /// the receiver when it comes; one whose sender is gone (no setup here, its thread ended)
+    /// means that nobody can tell, so not sealed.
+    fn seal_from_setup(&self, repair: bool) -> Receiver<Seal> {
+        match self.ha_setup.borrow().as_ref() {
+            Some(s) if repair => s.repair_seal(),
+            Some(s) => s.check_seal(),
+            None => channel().1,
+        }
     }
 
     /// The setup is asked ([`Ui::seal_from_setup`]): when the page opens, for its "Repair", and
@@ -1138,7 +1141,7 @@ impl<S: Screen> Ui<S> {
                 page.can_retry = true;
             }
             "repair" => {
-                page.trouble = word(&l, "ha_agent_no_tools", name);
+                page.trouble = word(&l, Gap::NoTools.key(), name);
                 page.can_repair = true;
             }
             "on" => {
@@ -1168,7 +1171,7 @@ mod tests {
     use crate::brain_link::Via;
     use crate::core::CoreEvent;
     use crate::ha::setup::{Setup, SetupCmd};
-    use crate::room_lock::{FILE, Gap};
+    use crate::room_lock::FILE;
     use crate::ui::sw::CompanionWindow;
     use crate::ui::webview::{Casa, WebCfg, WebOptions, visible};
     use serde_json::json;
@@ -1221,6 +1224,25 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The setup's thread, by hand: what the page asks it comes here ([`answered`]).
+    fn with_setup(ui: &Screen) -> Receiver<SetupCmd> {
+        let (setup, cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        cmds
+    }
+
+    /// The setup answers what the page asked: the check, or the repair; `gaps`: what is missing.
+    fn answered(ui: &Screen, cmds: &Receiver<SetupCmd>, repair: bool, gaps: &[Gap]) {
+        let to = cmds.try_iter().find_map(|c| match c {
+            SetupCmd::CheckSeal(to) if !repair => Some(to),
+            SetupCmd::RepairSeal(to) if repair => Some(to),
+            _ => None,
+        });
+        let to = to.expect("the page asked for it");
+        to.0.send(Seal::of(gaps.to_vec())).unwrap();
+        ui.tick_room_lock(Instant::now(), false);
     }
 
     fn protected() -> impl Iterator<Item = &'static str> {
@@ -1637,8 +1659,10 @@ mod tests {
         let (ui, dir, _rx) = headless_ui_rx("lock-page");
         ui.end_loading();
         let w = &ui.screen;
+        let cmds = with_setup(&ui);
         ui.room_lock_brain(true);
         open(&ui, PAGE);
+        answered(&ui, &cmds, false, &[]);
         // Until the brain says the room, and without a brain, it cannot be turned on.
         assert!(!w.get_room_lock_can_turn_on());
         ui.room_lock_reply("room_lock.here", None);
@@ -1647,7 +1671,7 @@ mod tests {
         assert_eq!(w.get_room_lock_view(), "off");
         ui.room_lock_reply(
             "room_lock.here",
-            Some(&json!({"ok": false, "error": "this device has no area in Home Assistant"})),
+            Some(&json!({"ok": false, "code": "no_area", "error": "none"})),
         );
         assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
         let no_room = w.get_room_lock_trouble();
@@ -1684,6 +1708,7 @@ mod tests {
         open(&ui, PAGE);
         assert_eq!(w.get_room_lock_view(), "off");
         ui.room_lock_reply("room_lock.here", Some(&here));
+        answered(&ui, &cmds, false, &[]);
         w.invoke_room_lock_action("on".into());
         type_pin(&ui, "2580");
         type_pin(&ui, "2580");
@@ -1691,6 +1716,8 @@ mod tests {
         assert_eq!(w.get_room_lock_view(), "on");
         assert_eq!(w.get_room_lock_summary(), "Kids room");
         assert_eq!(w.get_page(), PAGE, "whoever turned it on is still there");
+        // Checked again now that the mode is on: from here on the setup holds the voice to it.
+        answered(&ui, &cmds, false, &[]);
         // Not in force by voice until the brain says so.
         assert_ne!(w.get_room_lock_trouble(), "");
         // The first answer is to what it was told at the start (off).
@@ -1799,10 +1826,12 @@ mod tests {
         let (ui, dir, _rx) = headless_ui_rx("lock-digits-new");
         ui.end_loading();
         let w = &ui.screen;
+        let cmds = with_setup(&ui);
         let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
         for _ in 0..2 {
             open(&ui, PAGE);
             ui.room_lock_reply("room_lock.here", Some(&here));
+            answered(&ui, &cmds, false, &[]);
             w.invoke_room_lock_action("on".into());
             assert_eq!(
                 (w.get_room_lock_view(), w.get_pin_dots()),
@@ -1940,48 +1969,81 @@ mod tests {
     }
 
     /// The setup's check: no turning on before it has answered, with something missing, or when
-    /// nobody can tell; what is missing is said, with "Repair".
+    /// nobody can tell; what is missing is said, with "Repair", which makes it so.
     #[test]
     fn it_turns_on_only_with_the_voice_sealed() {
         let (ui, dir, _rx) = headless_ui_rx("lock-seal");
         ui.end_loading();
         let w = &ui.screen;
-        open(&ui, PAGE);
+        let l = locale::load(&locale::repo_locales(), "en").unwrap();
         let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
-        ui.room_lock_reply("room_lock.here", Some(&here));
-        assert!(w.get_room_lock_can_turn_on());
-        let asked = || {
-            let (to, from) = channel();
-            let mut r = ui.room_lock.borrow_mut();
-            r.seal = None;
-            r.seal_from = Some(from);
-            drop(r);
-            ui.tick_room_lock(Instant::now(), false);
-            ui.refresh_room_lock();
-            to
-        };
         let refused = || {
             assert!(!w.get_room_lock_can_turn_on());
             w.invoke_room_lock_action("on".into());
             assert_eq!(w.get_room_lock_view(), "off");
         };
-        let to = asked();
+        // No setup here (Home Assistant's address is not known): nobody can tell.
+        open(&ui, PAGE);
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        refused();
+        assert_eq!(w.get_room_lock_trouble(), l.text(Gap::Unchecked.key()));
+        open(&ui, "settings");
+
+        let cmds = with_setup(&ui);
+        open(&ui, PAGE);
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        // Asked, not answered yet: no "Repair" either.
         refused();
         assert_ne!(w.get_room_lock_trouble(), "");
         assert!(!w.get_room_lock_trouble_bad() && !w.get_room_lock_can_repair());
-        to.send(Seal::of(vec![Gap("ha_agent_no_tools")])).unwrap();
-        ui.tick_room_lock(Instant::now(), false);
+        // Home Assistant's own tools next to the brain's: said in words, the first thing first.
+        answered(&ui, &cmds, false, &[Gap::OtherTools, Gap::Satellite]);
         refused();
+        assert_eq!(
+            w.get_room_lock_trouble(),
+            l.text("seal_other_tools").replace("{name}", "Alfred")
+        );
         assert!(w.get_room_lock_trouble_bad() && w.get_room_lock_can_repair());
+        // "Repair" is the one that leaves the brain's tools alone, not the setup's usual one. It
+        // may not be enough (no AI in Home Assistant): no turning on.
+        w.invoke_room_lock_action("repair".into());
+        assert!(!w.get_room_lock_can_repair(), "one at a time");
+        answered(&ui, &cmds, true, &[Gap::NoAi]);
+        refused();
+        w.invoke_room_lock_action("repair".into());
+        answered(&ui, &cmds, true, &[]);
+        assert_eq!(w.get_room_lock_trouble(), "");
+        assert!(w.get_room_lock_can_turn_on());
         // The setup's thread gone without a word: not sealed.
-        drop(asked());
+        drop(cmds);
+        w.invoke_room_lock_action("check".into());
+        ui.room_lock_reply("room_lock.here", Some(&here));
         ui.tick_room_lock(Instant::now(), false);
         refused();
         assert!(w.get_room_lock_can_repair());
-        // Repaired (today's hook: always).
+        done(&dir);
+    }
+
+    /// On already and something changed in Home Assistant: the page says what keeps the voice
+    /// off, and its "Repair" asks for the same repair.
+    #[test]
+    fn on_and_no_longer_sealed_the_page_says_why() {
+        let (ui, dir, _rx) = locked("lock-unsealed");
+        let w = &ui.screen;
+        let cmds = with_setup(&ui);
+        open(&ui, PAGE);
+        assert_eq!(cmds.try_iter().count(), 0, "nothing before the PIN");
+        type_pin(&ui, "2580");
+        assert_eq!(w.get_room_lock_view(), "on");
+        answered(&ui, &cmds, false, &[Gap::LocalCommands]);
+        let l = locale::load(&locale::repo_locales(), "en").unwrap();
+        let why = l.text("seal_local_commands").replace("{name}", "Alfred");
+        assert_eq!(w.get_room_lock_trouble(), why);
+        assert!(w.get_room_lock_trouble_bad() && w.get_room_lock_can_repair());
         w.invoke_room_lock_action("repair".into());
-        assert_eq!(w.get_room_lock_trouble(), "");
-        assert!(w.get_room_lock_can_turn_on());
+        answered(&ui, &cmds, true, &[]);
+        assert_ne!(w.get_room_lock_trouble(), why);
+        assert!(!w.get_room_lock_can_repair());
         done(&dir);
     }
 

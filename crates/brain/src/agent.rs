@@ -888,17 +888,18 @@ impl Brain {
         lock(&self.room_lock).clone()
     }
 
-    /// `room_lock.here`: the room this device is in now (area id, name), from its own satellite.
-    pub fn room_lock_here(&self) -> Result<(String, String), String> {
+    /// `room_lock.here`: the room this device is in now (area id, name), from its own satellite;
+    /// None when Home Assistant says it is in none.
+    pub fn room_lock_here(&self) -> Result<Option<(String, String)>, String> {
         let own = self.satellite();
         if own.is_empty() {
             return Err("this device's own satellite is not known yet".into());
         }
-        self.ha()
+        let here = self
+            .ha()
             .ok_or("Home Assistant is not configured")?
-            .area_of(&own, Duration::from_secs(10))?
-            .map(|(id, name)| (id, sanitize(&name, 60)))
-            .ok_or_else(|| "this device has no area in Home Assistant".into())
+            .area_of(&own, Duration::from_secs(10))?;
+        Ok(here.map(|(id, name)| (id, sanitize(&name, 60))))
     }
 
     /// Only after the PIN: the room lock is on and this entity is not wholly in the room (its

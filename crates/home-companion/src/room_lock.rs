@@ -6,7 +6,7 @@
 //! 4-digit PIN typed on the screen. Pure: the time ([`Now`]) and the random bytes come from the
 //! caller; the file is `<state_dir>/room-lock.json` (0600).
 //!
-//! - The mode is on **if and only if the file is there**: removing it from a terminal is the way
+//! - The mode is on **if and only if the file is there** ([`is_on`]): removing it from a terminal is the way
 //!   back in for who forgot the PIN. A file that is there but cannot be read (damaged, wrong
 //!   permissions) is the mode on with no PIN that opens: it fails closed, and the pad says to
 //!   reset it from a terminal.
@@ -111,50 +111,26 @@ pub enum Check {
     Off,
 }
 
-/// One way round the brain's gates that is still open: the key of its sentence in `locales`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Gap(pub &'static str);
-
-impl Gap {
-    pub fn key(self) -> &'static str {
-        self.0
-    }
-}
-
-/// Whether the voice reaches the house only through the brain, whose gates ask for the PIN (Home
-/// Assistant's own assistant would control all of it without them): what is missing, nothing =
-/// sealed. Not known at first. Who answers: the screen's `seal_from_setup`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Seal {
-    gaps: Vec<Gap>,
-}
-
-impl Default for Seal {
-    fn default() -> Seal {
-        Seal::of(vec![Gap("ha_agent_unknown")])
-    }
-}
-
-impl Seal {
-    pub fn of(gaps: Vec<Gap>) -> Seal {
-        Seal { gaps }
-    }
-
-    pub fn is_sealed(&self) -> bool {
-        self.gaps.is_empty()
-    }
-
-    pub fn gaps(&self) -> &[Gap] {
-        &self.gaps
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct RoomLock {
     /// None: nothing on disk (demos): the mode can be set for the pictures only.
     path: Option<PathBuf>,
     state: State,
     wait: Option<Wait>,
+}
+
+/// The mode is on for the body that keeps its state in `dir`: its file is there, readable or
+/// not. The one rule, for the screen, for the voice (`Core::voice_off`) and for the setup's check
+/// (`ha/setup/seal.rs`): only what certainly is not there is off.
+pub fn is_on(dir: &Path) -> bool {
+    there(&dir.join(FILE))
+}
+
+fn there(file: &Path) -> bool {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Four ASCII digits, nothing else.
@@ -191,8 +167,8 @@ impl RoomLock {
                 Ok(s) if s.sound() => State::On(s),
                 _ => State::Broken,
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::Off,
-            Err(_) => State::Broken,
+            Err(_) if there(path) => State::Broken,
+            Err(_) => State::Off,
         };
         if new == self.state {
             return false;
@@ -531,11 +507,14 @@ pub(crate) mod tests {
             assert_eq!(l.check("2580", t(0)), Check::Broken);
             assert!(l.change_pin("1234", &mut counter()).is_err());
         }
-        // Not a file at all: on too.
+        // Not a file at all, or one that leads nowhere: on too.
         std::fs::remove_file(d.join(FILE)).unwrap();
         std::fs::create_dir(d.join(FILE)).unwrap();
-        assert!(RoomLock::load(&d, t(0)).broken());
+        assert!(RoomLock::load(&d, t(0)).broken() && is_on(&d));
         std::fs::remove_dir(d.join(FILE)).unwrap();
+        std::os::unix::fs::symlink(d.join("gone"), d.join(FILE)).unwrap();
+        assert!(RoomLock::load(&d, t(0)).broken() && is_on(&d));
+        std::fs::remove_file(d.join(FILE)).unwrap();
         // Removed from a terminal while the body runs: off at the next look.
         std::fs::write(d.join(FILE), "{").unwrap();
         assert!(l.reload(t(1)) && l.on());
@@ -543,6 +522,27 @@ pub(crate) mod tests {
         std::fs::remove_file(d.join(FILE)).unwrap();
         assert!(l.reload(t(3)) && !l.on());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The voice and the setup's check ask without reading the file, the screen reads it: they
+    /// never disagree.
+    #[test]
+    fn everyone_finds_the_mode_on_by_the_same_rule() {
+        let d = dir("rule");
+        let both = |on: bool| {
+            assert_eq!((is_on(&d), RoomLock::load(&d, t(0)).on()), (on, on));
+        };
+        both(false);
+        let mut l = RoomLock::load(&d, t(0));
+        l.enable("kids_room", "Kids room", "2580", &mut counter())
+            .unwrap();
+        both(true);
+        std::fs::write(d.join(FILE), "not json").unwrap();
+        both(true);
+        l.disable().unwrap();
+        both(false);
+        std::fs::remove_dir_all(&d).unwrap();
+        both(false);
     }
 
     #[test]

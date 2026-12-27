@@ -1639,11 +1639,11 @@ impl Core {
         ok
     }
 
-    /// "Only its room" is on and Home Assistant's pipeline is not known to answer only through
+    /// "Only its own room" is on and Home Assistant's pipeline is not known to answer only through
     /// the brain (`ha/setup/seal.rs`): no speech goes there. The reflexes stay.
     fn voice_off(&self) -> bool {
         let dir = self.d.settings.as_ref().and_then(|s| s.path.parent());
-        dir.is_some_and(crate::ha::setup::seal::room_lock_on) && !self.d.presence.sealed()
+        dir.is_some_and(crate::room_lock::is_on) && !self.d.presence.sealed()
     }
 
     /// The conversation whose pipeline did not open ends: said and shown that it takes an
@@ -1659,7 +1659,7 @@ impl Core {
             self.go_idle();
             return;
         }
-        log::warn!(event = "voice_off"; "only its room: the voice is not sealed, nothing sent to Home Assistant");
+        log::warn!(event = "voice_off"; "only its own room: the voice is not sealed, nothing sent to Home Assistant");
         let text = match &self.d.reflexes {
             Some(r) => r.text("reflex_adult_needed", &[]),
             // Without the reflexes the core has no words of the locale.
@@ -2368,10 +2368,15 @@ impl Core {
 
     /// A reflex the verdict accepted. "Sì", "no" and "basta" answer the brain's question when
     /// this conversation was opened for it; any other time "sì" is for Home Assistant and "no"
-    /// or "basta" end the conversation.
+    /// or "basta" end the conversation (and close a question that waits for the PIN).
     fn reflex(&mut self, cmd: Reflex, heard: &str) {
         let answering = self.conv.as_ref().and_then(|c| c.answering);
-        match (&cmd, answering) {
+        // The one that needs the PIN opens no microphone for its answer: a "no" said after the
+        // wake word is its No all the same (a "yes" never is anything to it).
+        let refused = self
+            .question
+            .filter(|_| self.question_pin && matches!(cmd, Reflex::No | Reflex::Silence));
+        match (&cmd, answering.or(refused)) {
             (Reflex::Yes | Reflex::No | Reflex::Silence, Some(id)) => {
                 let yes = cmd == Reflex::Yes;
                 log::info!(event = "question_answer", id = id, yes = yes, via = "voice_reflex"; "question {id}: {} (said)", if yes { "yes" } else { "no" });

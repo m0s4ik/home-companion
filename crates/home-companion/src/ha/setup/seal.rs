@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! "Only its room": whether the voice reaches the house only through the brain, where the
-//! commands on other rooms wait for the PIN. Home Assistant's pipeline is the user's to change,
-//! and an agent with Home Assistant's own tools ("Assist"), another agent or its local commands
-//! would control everything it exposes without the brain ever hearing of it. So with the mode on
-//! the core sends no speech to a pipeline that is not sealed ([`Presence::sealed`]).
+//! "Only its own room" ([`crate::room_lock`]): whether the voice reaches the house only through
+//! the brain, where the commands on other rooms wait for the PIN. Home Assistant's pipeline is the
+//! user's to change, and an agent with Home Assistant's own tools ("Assist"), another agent or its
+//! local commands would control everything it exposes without the brain ever hearing of it. So
+//! with the mode on the core sends no speech to a pipeline that is not sealed
+//! ([`Presence::sealed`]), and without this the mode cannot be turned on (the page asks
+//! [`Setup::check_seal`], its "Repair" [`Setup::repair_seal`]).
 //!
 //! **Sealed** ([`sealed`], pure, over what a check read) is all of this:
 //!
@@ -25,8 +27,8 @@
 //!
 //! [`Presence::sealed`]: crate::ha::presence::Presence::sealed
 //! [`Setup::check_seal`]: super::Setup::check_seal
+//! [`Setup::repair_seal`]: super::Setup::repair_seal
 
-use std::io;
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime};
@@ -38,18 +40,6 @@ use super::{
     Body, Level, Row, Seen, State, agent_of, entry_state, find_ai, find_wyoming, has_api, mcp_api,
     named, s,
 };
-
-/// The mode's own file, in the body's state directory.
-const ROOM_LOCK_FILE: &str = "room-lock.json";
-
-/// "Only its room" is on: its file is there, readable or not. Only a file that certainly is not
-/// there is "off".
-pub fn room_lock_on(state_dir: &Path) -> bool {
-    match std::fs::symlink_metadata(state_dir.join(ROOM_LOCK_FILE)) {
-        Ok(_) => true,
-        Err(e) => e.kind() != io::ErrorKind::NotFound,
-    }
-}
 
 /// One thing that keeps the voice from being sealed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,26 +316,6 @@ impl Again {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_mode_is_on_when_its_file_is_there_whatever_it_holds() {
-        let dir = std::env::temp_dir().join(format!("home-companion-seal-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(!room_lock_on(&dir), "not even the directory");
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(!room_lock_on(&dir));
-        let file = dir.join(ROOM_LOCK_FILE);
-        std::fs::write(&file, "not json").unwrap();
-        assert!(room_lock_on(&dir));
-        std::fs::remove_file(&file).unwrap();
-        // Something there that cannot be read as a file, or leads nowhere.
-        std::fs::create_dir(&file).unwrap();
-        assert!(room_lock_on(&dir));
-        std::fs::remove_dir(&file).unwrap();
-        std::os::unix::fs::symlink(dir.join("gone"), &file).unwrap();
-        assert!(room_lock_on(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn nothing_known_is_not_sealed() {

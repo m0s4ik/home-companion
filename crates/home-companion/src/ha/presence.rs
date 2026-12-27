@@ -79,7 +79,7 @@ impl Presence {
     }
 
     /// What is said here reaches the house only through the brain; false until a check found
-    /// it so. "Only its room" sends no speech otherwise.
+    /// it so. "Only its own room" sends no speech otherwise.
     pub fn sealed(&self) -> bool {
         self.lock().sealed
     }

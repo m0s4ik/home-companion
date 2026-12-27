@@ -459,7 +459,7 @@ ha_vad_unknown = "To be checked."
 ha_ai_task_ok = "At night it tidies up the memories with {entity}."
 ha_ai_task_none = "Skipped: it comes with the AI."
 ha_ai_task_unknown = "To be checked."
-# "Only its room" (ha/setup/seal.rs): what keeps the voice from going only through {name}'s own tools.
+# "Only its own room" (ha/setup/seal.rs): what keeps the voice from going only through {name}'s own tools.
 seal_unchecked = "Not checked yet, or Home Assistant does not answer."
 seal_no_ai = "Home Assistant needs an AI: its basic assistant controls the whole house."
 seal_agent = "{name}'s character is missing in Home Assistant."

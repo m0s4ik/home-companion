@@ -111,7 +111,7 @@ pub struct Conversation {
     pub retry_at: Option<Instant>,
     /// An announcement that is a message of the intercom, not the other room's turn in a call.
     pub message: bool,
-    /// "Only its room": its speech could not go to Home Assistant, an adult was asked for. That
+    /// "Only its own room": its speech could not go to Home Assistant, an adult was asked for. That
     /// is its outcome ("voice_off"), however it ends.
     pub voice_off: bool,
 }

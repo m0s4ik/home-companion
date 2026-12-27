@@ -33,7 +33,7 @@
 //! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `pin` (the right PIN was typed, checked by the body), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A question with `needs` = `pin` takes only `pin` for a yes, carried out at once: any other yes changes nothing. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
 //! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id`; an error when it is too late, and with the room lock on for a device that is not in the room any more |
 //! | `{"cmd":"room_lock.set","area_id":"kids_room"}` | `{"ok":true}`: the room lock on: a command on anything not wholly in that area (its own or its device's; a group with all its members) and on every scene, script and button is a question with `needs` = `pin`. `area_id` null = off; without the key: an error. Kept in the database: a brain that starts is limited at once. The same again changes nothing; a change closes the question still open (`confirm_done`, `replaced`) and forgets the undos |
-//! | `{"cmd":"room_lock.here"}` | `{"ok":true,"area_id":"kids_room","room":"Kids room"}`: the area this device's satellite is in now; an error when it has none, or Home Assistant does not answer |
+//! | `{"cmd":"room_lock.here"}` | `{"ok":true,"area_id":"kids_room","room":"Kids room"}`: the area this device's satellite is in now; an error when it has none (then with `"code":"no_area"`), when the satellite is not known yet, or Home Assistant does not answer |
 //!
 //! The examples both sides test against: `contract/requests.jsonl` and `contract/events.jsonl`.
 //!
@@ -257,10 +257,13 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             _ => Err("area_id: an area's id, or null to turn the room lock off".into()),
         }
         .map_or_else(err, |_| json!({"ok": true})),
-        "room_lock.here" => brain.room_lock_here().map_or_else(
-            err,
-            |(area, room)| json!({"ok": true, "area_id": area, "room": room}),
-        ),
+        "room_lock.here" => match brain.room_lock_here() {
+            Ok(Some((area, room))) => json!({"ok": true, "area_id": area, "room": room}),
+            // The one the user can do something about: told apart by its code, not its words.
+            Ok(None) => json!({"ok": false, "code": "no_area",
+                "error": "this device has no area in Home Assistant"}),
+            Err(e) => err(e),
+        },
         "notes.list" => json!({"ok": true, "notes": brain.notes_list()}),
         "notes.add" | "notes.edit" | "notes.delete" => {
             let text = req.get("text").and_then(Value::as_str).unwrap_or("");

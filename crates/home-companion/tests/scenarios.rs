@@ -1334,6 +1334,47 @@ fn c28_no_closes_a_question_with_the_pin() {
     assert!(r.summary.conversations.is_empty());
 }
 
+/// No microphone opens for the answer to a question that needs the PIN: a "no" (or "basta") after
+/// the wake word closes it, a "sì" is no answer to it and goes to Home Assistant as any words.
+#[test]
+fn c29_a_spoken_no_closes_a_question_with_the_pin() {
+    let said = |word: &'static str, rest: Vec<Step>| {
+        let r = run_setup(
+            Setup::new(
+                sc(cat(vec![hello(), rest])),
+                vec![
+                    press(When::View(Phase::Home), 100, || {
+                        UiEvent::PinQuestion(42, "Per spegnere X serve il PIN.".into())
+                    }),
+                    press(When::Ms(300), 0, talk),
+                ],
+            )
+            .utts(vec![Utt::says(word)]),
+        );
+        assert_clean(&r);
+        r
+    };
+    for word in ["no", "basta"] {
+        let r = said(word, bye(3500));
+        assert_eq!(
+            r.port("confirm.answer"),
+            vec![confirm(false, "voice_reflex")],
+            "{word}"
+        );
+        assert_eq!(r.summary.detections_sent, 0, "{word}");
+        assert_eq!(r.outcomes(), vec![pair("talk", "reflex")], "{word}");
+    }
+    let r = said(
+        "sì",
+        cat(vec![hear("sì", 800), answer("Va bene."), bye(500)]),
+    );
+    assert!(r.port("confirm.answer").is_empty(), "{:?}", r.port);
+    assert_eq!(
+        r.port("turn"),
+        vec![json!({"cmd": "turn", "id": 1, "text": "sì", "answers": null})]
+    );
+}
+
 /// The asking turn's `turn.end`s and their times, and the first time the fake sent `kind`
 /// after the transcript of the asking request.
 fn asking_end(r: &Run, kind: &str) -> (Vec<Value>, f64, f64) {

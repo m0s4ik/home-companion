@@ -1059,11 +1059,13 @@ fn the_room_this_device_is_in() {
     };
     r.f.move_to("assist_satellite.kids", "");
     refused("no area");
+    assert_eq!(here()["code"], "no_area");
     r.f.refusing
         .lock()
         .unwrap()
         .push("config/area_registry/list");
     refused("refused");
+    assert_eq!(here()["code"], json!(null), "not known, not none");
     r.f.set_down(true);
     refused("Home Assistant");
 }

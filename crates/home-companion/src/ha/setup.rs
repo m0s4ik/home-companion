@@ -210,7 +210,7 @@ pub struct State {
     /// What this run did to an address, for its row ([`address`]).
     #[serde(skip)]
     pub notes: Vec<address::Note>,
-    /// "Only its room" was on when the state was read ([`seal::room_lock_on`]).
+    /// "Only its own room" was on when the state was read ([`crate::room_lock::is_on`]).
     #[serde(skip)]
     pub room_locked: bool,
 }
@@ -381,7 +381,7 @@ impl State {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        st.room_locked = path.parent().is_some_and(seal::room_lock_on);
+        st.room_locked = path.parent().is_some_and(crate::room_lock::is_on);
         st
     }
 
@@ -1298,7 +1298,7 @@ fn rows_of(
                         .arg("agent", entity.clone())
                         .repairable()
                 }
-                // "Only its room": other tools would go round the brain and its gates.
+                // "Only its own room": other tools would go round the brain and its gates.
                 Some(m)
                     if st.room_locked
                         && !settings.is_null()
@@ -1451,7 +1451,7 @@ pub enum Scope {
     Missing,
     /// That row too, even if it is the user's choice ("Repair" on the row).
     Row(String),
-    /// Everything "only its room" needs ([`seal`]), before it is switched on; with it on, every
+    /// Everything "only its own room" needs ([`seal`]), before it is switched on; with it on, every
     /// repair does this too.
     Seal,
 }
@@ -2348,7 +2348,7 @@ fn add_tools(
     })
 }
 
-/// The body's tools and no others on the agent, the rest of its settings kept: "only its room".
+/// The body's tools and no others on the agent, the rest of its settings kept: "only its own room".
 fn set_only_tools(api: &mut dyn Api, ai: &str, sub: &str, mcp: &str) -> Result<(), String> {
     reconfigure_agent(api, ai, sub, |data| {
         data.insert("llm_hass_api".into(), json!([mcp_api(mcp)]));
@@ -2957,7 +2957,7 @@ fn conclude(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, seal: Seal
     unsaved.save(st, &cfg.state_file);
 }
 
-/// "Only its room" is on and the voice is not sealed: the character does not answer, somebody
+/// "Only its own room" is on and the voice is not sealed: the character does not answer, somebody
 /// has to repair.
 fn voice_off(st: &State) -> bool {
     st.room_locked && !st.seal.is_sealed()
@@ -3007,7 +3007,7 @@ impl ByItself {
     }
 
     /// Nobody asked for anything: a minute after the start, then once a day; with "only its
-    /// room" on also between two ([`seal::Again`]), and with a long-lived token too, since the
+    /// own room" on also between two ([`seal::Again`]), and with a long-lived token too, since the
     /// voice depends on it.
     fn turn(
         &mut self,
@@ -3279,7 +3279,7 @@ fn check_and_tell(
     }
 }
 
-/// A check by itself that could not be made; with "only its room" on it keeps the voice off, so
+/// A check by itself that could not be made; with "only its own room" on it keeps the voice off, so
 /// the screen says it.
 fn not_checked(
     cfg: &SetupConfig,
@@ -3296,7 +3296,7 @@ fn not_checked(
     }
 }
 
-/// With "only its room" on, a check that changes nothing in Home Assistant ([`ByItself`]).
+/// With "only its own room" on, a check that changes nothing in Home Assistant ([`ByItself`]).
 fn check_again(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, ev: &Sender<SetupEvent>) {
     match body_of(cfg).and_then(|b| connect(cfg).map(|api| (api, b))) {
         Ok((mut api, body)) => check_and_tell(cfg, &mut api, st, unsaved, &body, ev),
@@ -6014,7 +6014,7 @@ mod tests {
         assert!(slim_registry(json!({"x": 1})).is_empty());
     }
 
-    // ---- "only its room" (seal.rs) ----
+    // ---- "only its own room" (seal.rs) ----
 
     use seal::Gap;
     use std::sync::Mutex;
@@ -6135,7 +6135,7 @@ mod tests {
         // With the mode on the page says why nobody answers: red, in the satellite's row.
         let key = |ha: &mut FakeHa, st: &State| level(&check(ha, st, &body(), brain), "satellite");
         assert_eq!(key(&mut ha, &st), (Level::Ok, "ha_satellite_ok".into()));
-        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
         let mut st = State::load(&file);
         let said = (Level::Bad, "seal_namesake".to_string());
         assert_eq!(key(&mut ha, &st), said);
@@ -6194,7 +6194,7 @@ mod tests {
         assert_eq!(ha.writes, writes, "nothing to do, nothing written");
 
         // The mode on: the row says it, and any repair puts it right.
-        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
         st = State::load(&file);
         assert!(st.room_locked);
         spoil(&mut ha);
@@ -6214,7 +6214,7 @@ mod tests {
     #[test]
     fn with_only_its_room_every_reason_is_a_red_row() {
         let (mut ha, _, file, ai) = with_ai("seal-rows");
-        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
         let st = State::load(&file);
         let own = json!([format!("mcp-{}", st.mcp_entry)]);
         let red = |ha: &mut FakeHa| {
@@ -6384,7 +6384,7 @@ mod tests {
     #[test]
     fn the_threads_outcome_reaches_the_core_and_the_screen() {
         let (ha, url, file, ai) = sealed_on_the_network("seal-net");
-        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
         let own = format!("mcp-{}", State::load(&file).mcp_entry);
         let presence = Presence::default();
         presence.set(true);
@@ -6467,7 +6467,7 @@ mod tests {
 
         set_tools(&mut ha.lock().unwrap(), &ai, json!(["assist", own]));
         assert_eq!(turn(61), (sealed.clone(), false), "the mode is off");
-        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
         assert_eq!(turn(62), (spoiled.clone(), true));
         assert!(!presence.sealed());
 
@@ -6500,7 +6500,7 @@ mod tests {
         let (ev, told) = channel();
         for locked in [false, true] {
             if locked {
-                std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+                std::fs::write(file.with_file_name(crate::room_lock::FILE), "{}").unwrap();
             }
             let mut st = State::load(&file);
             background(&cfg, &mut st, &mut Unsaved::default(), false, &ev);
