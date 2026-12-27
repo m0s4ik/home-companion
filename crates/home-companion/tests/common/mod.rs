@@ -400,6 +400,8 @@ pub struct Setup {
     pub state_dir: Option<std::path::PathBuf>,
     /// The setup found that the voice goes only through the brain.
     pub sealed: bool,
+    /// The stop word is said once, as soon as it is listened for.
+    pub stop_word: bool,
     /// The brain itself (None: only what it is sent is recorded).
     pub brain: Option<Wire>,
 }
@@ -422,6 +424,7 @@ impl Setup {
             timers: None,
             state_dir: None,
             sealed: false,
+            stop_word: false,
             brain: None,
         }
     }
@@ -638,6 +641,23 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     let presence = home_companion::ha::presence::Presence::default();
     presence.set_sealed(setup.sealed);
+    if setup.stop_word {
+        let (mic, tx, stop) = (mic.clone(), core_tx.clone(), pump_stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if mic.stop_listening() {
+                    let _ = tx.send(CoreEvent::StopWord(wakeword::Detection {
+                        name: "stop_alfred".into(),
+                        probability: 0.98,
+                        at_samples: 32_000,
+                        at: Duration::from_secs(2),
+                    }));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
     let deps = Deps {
         presence,
         sender: server.sender(),

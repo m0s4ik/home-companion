@@ -1375,6 +1375,29 @@ fn c29_a_spoken_no_closes_a_question_with_the_pin() {
     );
 }
 
+/// The stop word too, while that question waits on the screen: it is listened for then, and is a
+/// No. A question with a Yes and a No is as it was: its time runs out by itself.
+#[test]
+fn c29_the_stop_word_closes_a_question_with_the_pin() {
+    let stopped = |asks: fn() -> UiEvent| {
+        let mut s = Setup::new(
+            sc(cat(vec![hello(), bye(2500)])),
+            vec![press(When::View(Phase::Home), 300, asks)],
+        )
+        .utts(vec![]);
+        s.stop_word = true;
+        let r = run_setup(s);
+        assert_clean(&r);
+        assert!(r.summary.conversations.is_empty());
+        r.port("confirm.answer")
+    };
+    assert_eq!(
+        stopped(|| UiEvent::PinQuestion(42, "Per spegnere X serve il PIN.".into())),
+        vec![confirm(false, "stop")]
+    );
+    assert_eq!(stopped(question), Vec::<Value>::new());
+}
+
 /// The asking turn's `turn.end`s and their times, and the first time the fake sent `kind`
 /// after the transcript of the asking request.
 fn asking_end(r: &Run, kind: &str) -> (Vec<Value>, f64, f64) {

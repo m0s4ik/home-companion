@@ -1768,13 +1768,22 @@ impl Core {
     }
 
     /// The stop word listens only while there is something to stop: an answer, a bell, a due
-    /// reminder on the screen, the second in which a spoken yes can still be taken back.
+    /// reminder on the screen, the second in which a spoken yes can still be taken back, a
+    /// question that waits for the PIN.
     fn stop_wanted(&self, p: Phase) -> bool {
         matches!(p, Phase::Thinking | Phase::Ringing)
             || (p == Phase::Speaking && !self.voice_here)
             || (self.intercom.in_call() && matches!(p, Phase::Home | Phase::Offline))
             || (self.noticing && matches!(p, Phase::Home | Phase::Offline))
             || self.confirming_now().is_some()
+            || self.pin_waits(p).is_some()
+    }
+
+    /// The question on the screen that waits for the PIN, with nothing else going on: no
+    /// microphone opens for it, so the stop word is its No.
+    fn pin_waits(&self, p: Phase) -> Option<i64> {
+        self.question
+            .filter(|_| self.question_pin && matches!(p, Phase::Home | Phase::Offline))
     }
 
     /// The stop word detector follows [`Self::stop_wanted`] now.
@@ -1826,7 +1835,16 @@ impl Core {
             _ if self.confirming_now().is_some() => self.on_stop(),
             Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(),
             Phase::Home | Phase::Offline if self.noticing => self.ui(UiCommand::NoticeStop),
-            _ => {}
+            _ => {
+                if let Some(id) = self.pin_waits(self.phase) {
+                    log::info!(event = "question_answer", id = id, yes = false, via = "stop"; "question {id}: no (stop word)");
+                    self.brain_send(crate::brain_link::confirm_answer(
+                        id,
+                        false,
+                        crate::brain_link::Via::Stop,
+                    ));
+                }
+            }
         }
     }
 
@@ -4342,6 +4360,7 @@ impl Core {
         self.question = Some(id);
         self.question_text = text;
         self.question_pin = pin;
+        self.refresh_stop_listening();
         if let Some(r) = &mut self.run {
             let now = Instant::now();
             r.asked_at = Some(now);
@@ -4534,8 +4553,8 @@ impl Core {
         }
         if self.confirming.is_some_and(|(c, _)| c == id) {
             self.confirming = None;
-            self.refresh_stop_listening();
         }
+        self.refresh_stop_listening();
         if self.dinged == Some(id) {
             self.dinged = None;
         }

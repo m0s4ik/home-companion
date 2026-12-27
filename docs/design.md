@@ -155,8 +155,8 @@ changes. This is the body's half; which command is outside the room is the brain
   count is on disk before the answer, and a clock set back shortens nothing, nor does a disk that cannot be written:
   the body goes on from its own count, until it starts again.
 - **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
-  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, "stop" while he says it, or a "no" after the wake
-  word is a No.
+  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, the stop word (it is listened for as long as the
+  question waits on the screen) or a "no" after the wake word is a No.
 - **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
   asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
   until it is typed. The pages lock again at the home, when Home Assistant's view closes, with the screen off, when a
