@@ -92,6 +92,14 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
+- **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
+  is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
+  scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
+  owns the lock and the PIN, typed on its screen and checked there; the brain is told the area (`room_lock.set`) and
+  "the PIN was right" (`confirm.answer`, `via` `pin`), never the PIN. A yes by voice or a touch is ignored, a no closes
+  the question. One rule decides (`Brain::needs_pin`), when a command is asked for, again right before it runs and at
+  its Undo. The area is kept in the brain's database, so a brain that restarts is limited before the body connects;
+  what cannot be told (no area, the registry not read) needs the PIN. Never stays never, also with it.
 - **Memory is kept on the device, one store of facts**: SQLite with FTS5 (no embeddings) in the brain's state
   directory. A fact is *active* (the agent knows it), a *candidate* (heard once: shown on the screen under "To
   confirm", not told to the agent) or *rejected* (deleted by the user, kept a while so it is not learned again).
