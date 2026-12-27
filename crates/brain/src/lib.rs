@@ -15,6 +15,7 @@ pub mod ha;
 pub mod house;
 pub mod intercom;
 pub mod jobs;
+pub mod later;
 pub mod lists;
 pub mod llm;
 pub mod mcp;
