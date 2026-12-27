@@ -504,10 +504,12 @@ mod tests {
             name: name.into(),
             device: String::new(),
             area: area.into(),
+            area_id: area.to_lowercase().replace(' ', "_"),
             state: "on".into(),
             device_class: String::new(),
             attributes: json!({}),
             members: Vec::new(),
+            reach: Vec::new(),
         }
     }
 

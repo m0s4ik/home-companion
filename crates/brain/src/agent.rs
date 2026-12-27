@@ -3844,6 +3844,8 @@ mod tests {
             device_class: String::new(),
             attributes: json!({}),
             members: Vec::new(),
+            area_id: "office".into(),
+            reach: Vec::new(),
         };
         let all = vec![
             ent("light.office", "Office", ""),
