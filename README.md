@@ -63,7 +63,7 @@ What each of them does:
 | Home Assistant's dashboard on the screen | ✅ | no: the board |
 | Suspend, light sensor | ✅ | no |
 | Bluetooth | ✅ | no |
-| Photos with its camera | with `CAMERA=1` in its image | no |
+| Photos with its camera | ✅ | no |
 
 The other Echo Show models are untested.
 
