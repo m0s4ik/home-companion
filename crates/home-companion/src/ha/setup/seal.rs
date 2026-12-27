@@ -29,7 +29,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -253,6 +253,37 @@ pub(super) fn explain(rows: &mut [Row], seal: &Seal) {
         }
         r.level = Level::Bad;
     }
+}
+
+/// The last outcome while the state's file does not hold it (a full or read-only disk): the
+/// file, read again twice a second, would bring the one before back.
+#[derive(Debug, Default)]
+pub(super) struct Unsaved(Option<(Option<SystemTime>, Seal)>);
+
+impl Unsaved {
+    /// Over a state just read, until somebody writes the file.
+    pub(super) fn put_over(&mut self, st: &mut State, file: &Path) {
+        match &self.0 {
+            Some((then, seal)) if *then == written(file) => st.seal = seal.clone(),
+            _ => self.0 = None,
+        }
+    }
+
+    /// The outcome in `st` into the file, unless it is there.
+    pub(super) fn save(&mut self, st: &State, file: &Path) {
+        self.0 = None;
+        if State::load(file).seal == st.seal {
+            return;
+        }
+        if let Err(e) = st.save(file) {
+            log::warn!(event = "ha_setup"; "{}: {e}", file.display());
+            self.0 = Some((written(file), st.seal.clone()));
+        }
+    }
+}
+
+fn written(file: &Path) -> Option<SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 
 /// When to check again by itself, with the mode on: as soon as Home Assistant is connected again

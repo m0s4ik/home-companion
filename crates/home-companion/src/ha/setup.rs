@@ -56,7 +56,7 @@ use super::auth::{self, Auth};
 use super::presence::Presence;
 use super::ws::{Message, WebSocket};
 use super::{Endpoint, endpoint};
-use seal::{Seal, SealTo, only_api, sealed};
+use seal::{Seal, SealTo, Unsaved, only_api, sealed};
 
 /// What the body made, in `<state_dir>/ha-setup.json`.
 pub const STATE_FILE: &str = "ha-setup.json";
@@ -350,14 +350,13 @@ impl State {
         self.notes.push((row.into(), what.into(), address.into()));
     }
 
-    /// A check's outcome ([`seal`]); true when it is another one.
-    fn set_seal(&mut self, seal: Seal) -> bool {
+    /// A check's outcome ([`seal`]).
+    fn set_seal(&mut self, seal: Seal) {
         if self.seal == seal {
-            return false;
+            return;
         }
         log::info!(event = "ha_seal", sealed = seal.is_sealed(); "the voice goes only through the body's tools: {}", if seal.is_sealed() { "yes".into() } else { format!("no, {:?}", seal.gaps()) });
         self.seal = seal;
-        true
     }
 
     /// Another satellite in Home Assistant: its selects are to be set as the first time.
@@ -2951,14 +2950,11 @@ fn send_choices(cfg: &SetupConfig, ev: &Sender<SetupEvent>, c: Choices) {
     let _ = ev.send(SetupEvent::Choices(c));
 }
 
-/// A check's outcome kept, and told to the core.
-fn conclude(cfg: &SetupConfig, st: &mut State, seal: Seal) {
-    if st.set_seal(seal)
-        && let Err(e) = st.save(&cfg.state_file)
-    {
-        log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
-    }
+/// A check's outcome told to the core, and kept.
+fn conclude(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, seal: Seal) {
+    st.set_seal(seal);
     cfg.presence.set_sealed(st.seal.is_sealed());
+    unsaved.save(st, &cfg.state_file);
 }
 
 /// "Only its room" is on and the voice is not sealed: the character does not answer, somebody
@@ -2979,6 +2975,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
     let mut started_check_done = false;
     let mut usage = super::usage::Tracker::default();
     let mut again = seal::Again::default();
+    let mut unsaved = Unsaved::default();
     loop {
         if stop() {
             return;
@@ -2989,6 +2986,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             Err(_) => return,
         };
         let mut st = State::load(&cfg.state_file);
+        unsaved.put_over(&mut st, &cfg.state_file);
         // At start, and after `home-companion ha-setup` in another process.
         cfg.presence.set_sealed(st.seal.is_sealed());
         let Some(cmd) = cmd else {
@@ -3001,7 +2999,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             if due && st.configured && cfg.auth.is_linked() {
                 let first = !started_check_done;
                 started_check_done = true;
-                background(&cfg, &mut st, first, &ev);
+                background(&cfg, &mut st, &mut unsaved, first, &ev);
                 continue;
             }
             started_check_done |= due;
@@ -3009,9 +3007,9 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 let away = cfg.presence.is_away();
                 if !cfg.auth.has_token() {
                     // Nothing can be checked any more.
-                    conclude(&cfg, &mut st, Seal::default());
+                    conclude(&cfg, &mut st, &mut unsaved, Seal::default());
                 } else if again.due(st.seal.is_sealed(), away, Instant::now()) {
-                    check_again(&cfg, &mut st, &ev);
+                    check_again(&cfg, &mut st, &mut unsaved, &ev);
                 }
             }
             continue;
@@ -3051,7 +3049,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 // Said on the page, in its first row; nothing else is known.
                 Err(e) if cmd != SetupCmd::Unlink && e != "not_admin" => {
                     log::warn!(event = "ha_setup"; "{cmd:?}: {e}");
-                    conclude(&cfg, &mut st, Seal::default());
+                    conclude(&cfg, &mut st, &mut unsaved, Seal::default());
                     let _ = ev.send(SetupEvent::Rows(unreachable_rows(e)));
                     return Ok(());
                 }
@@ -3074,7 +3072,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 }
                 SetupCmd::Check | SetupCmd::CheckSeal(_) => {
                     let (rows, choices, seal) = check_all(&mut api, &st, &body, brain);
-                    conclude(&cfg, &mut st, seal);
+                    conclude(&cfg, &mut st, &mut unsaved, seal);
                     let _ = ev.send(SetupEvent::Attention(
                         st.configured && (attention(&rows) || voice_off(&st)),
                     ));
@@ -3117,7 +3115,8 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                         scope,
                         &mut progress,
                     )?;
-                    cfg.presence.set_sealed(st.seal.is_sealed());
+                    let seal = st.seal.clone();
+                    conclude(&cfg, &mut st, &mut unsaved, seal);
                     let not_ok: Vec<&str> = rows
                         .iter()
                         .filter(|r| !matches!(r.level, Level::Ok | Level::Skipped))
@@ -3138,7 +3137,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 SetupCmd::Usage | SetupCmd::Satellite => {}
                 SetupCmd::Unlink => {
                     // The satellite goes back to the assistant it had before.
-                    conclude(&cfg, &mut st, Seal::default());
+                    conclude(&cfg, &mut st, &mut unsaved, Seal::default());
                     let errors = unlink(&mut api, &st, &body.name);
                     if errors.is_empty() {
                         let _ = std::fs::remove_file(&cfg.state_file);
@@ -3156,7 +3155,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
         if let Err(e) = result {
             log::warn!(event = "ha_setup"; "{cmd:?}: {e}");
             // Stopped half way: whatever it left is not known.
-            conclude(&cfg, &mut st, Seal::default());
+            conclude(&cfg, &mut st, &mut unsaved, Seal::default());
             let key = if e == "not_admin" {
                 "ha_failed_admin"
             } else {
@@ -3210,11 +3209,12 @@ fn check_and_tell(
     cfg: &SetupConfig,
     api: &mut dyn Api,
     st: &mut State,
+    unsaved: &mut Unsaved,
     body: &Body,
     ev: &Sender<SetupEvent>,
 ) {
     let (rows, choices, seal) = check_all(api, st, body, cfg.brain);
-    conclude(cfg, st, seal);
+    conclude(cfg, st, unsaved, seal);
     let _ = ev.send(SetupEvent::Attention(attention(&rows) || voice_off(st)));
     let _ = ev.send(SetupEvent::Rows(rows));
     if let Some(c) = choices {
@@ -3223,18 +3223,24 @@ fn check_and_tell(
 }
 
 /// With "only its room" on, the check between two daily ones ([`seal::Again`]).
-fn check_again(cfg: &SetupConfig, st: &mut State, ev: &Sender<SetupEvent>) {
+fn check_again(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, ev: &Sender<SetupEvent>) {
     match body_of(cfg).and_then(|b| connect(cfg).map(|api| (api, b))) {
-        Ok((mut api, body)) => check_and_tell(cfg, &mut api, st, &body, ev),
+        Ok((mut api, body)) => check_and_tell(cfg, &mut api, st, unsaved, &body, ev),
         Err(e) => {
             log::info!(event = "ha_setup"; "check: {e}");
-            conclude(cfg, st, Seal::default());
+            conclude(cfg, st, unsaved, Seal::default());
         }
     }
 }
 
 /// The check by itself: at start the tools are read again if they changed; then the rows.
-fn background(cfg: &SetupConfig, st: &mut State, at_start: bool, ev: &Sender<SetupEvent>) {
+fn background(
+    cfg: &SetupConfig,
+    st: &mut State,
+    unsaved: &mut Unsaved,
+    at_start: bool,
+    ev: &Sender<SetupEvent>,
+) {
     let brain = (cfg.brain)();
     let r = (|| -> Result<(), String> {
         let body = body_of(cfg)?;
@@ -3268,12 +3274,12 @@ fn background(cfg: &SetupConfig, st: &mut State, at_start: bool, ev: &Sender<Set
                 Err(e) => log::warn!(event = "ha_setup"; "language of the voice: {e}"),
             }
         }
-        check_and_tell(cfg, &mut api, st, &body, ev);
+        check_and_tell(cfg, &mut api, st, unsaved, &body, ev);
         Ok(())
     })();
     if let Err(e) = r {
         log::info!(event = "ha_setup"; "check: {e}");
-        conclude(cfg, st, Seal::default());
+        conclude(cfg, st, unsaved, Seal::default());
     }
     st.checked_at = auth::now_secs();
     if let Err(e) = st.save(&cfg.state_file) {
@@ -5941,6 +5947,7 @@ mod tests {
     // ---- "only its room" (seal.rs) ----
 
     use seal::Gap;
+    use std::sync::Mutex;
 
     fn gaps(ha: &mut FakeHa, st: &State) -> Vec<Gap> {
         let writes = ha.writes;
@@ -6169,6 +6176,217 @@ mod tests {
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
+    // The thread, with the fake Home Assistant on a real socket.
+
+    /// The fake on this machine's network. The body it knows is at 192.0.2.7: the addresses are
+    /// changed on the way, both ways.
+    fn on_the_network(ha: Arc<Mutex<FakeHa>>) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let ha = ha.clone();
+                std::thread::spawn(move || serve(s.unwrap(), &ha));
+            }
+        });
+        url
+    }
+
+    fn serve(mut s: std::net::TcpStream, ha: &Mutex<FakeHa>) -> Option<()> {
+        use std::io::{Read, Write};
+        fn more(s: &mut std::net::TcpStream, buf: &mut Vec<u8>) -> Option<()> {
+            let mut c = [0u8; 4096];
+            let n = s.read(&mut c).ok().filter(|n| *n > 0)?;
+            buf.extend_from_slice(&c[..n]);
+            Some(())
+        }
+        fn send(s: &mut std::net::TcpStream, v: &Value) -> Option<()> {
+            let text = v.to_string().replace("192.0.2.7", "127.0.0.1");
+            let mut f = vec![0x81u8, 127];
+            f.extend_from_slice(&(text.len() as u64).to_be_bytes());
+            f.extend_from_slice(text.as_bytes());
+            s.write_all(&f).ok()
+        }
+        let there = |b: &[u8]| -> Value {
+            let text = String::from_utf8_lossy(b).replace("127.0.0.1", "192.0.2.7");
+            serde_json::from_str(&text).unwrap_or(Value::Null)
+        };
+        let mut buf = Vec::new();
+        let end = loop {
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break i + 4;
+            }
+            more(&mut s, &mut buf)?;
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).to_string();
+        buf.drain(..end);
+        let mut first = head.split(' ');
+        let (method, path) = (first.next()?, first.next()?);
+        if path == "/api/websocket" {
+            s.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+                .ok()?;
+            send(&mut s, &json!({"type": "auth_required"}))?;
+            let mut known = false;
+            loop {
+                let Some(f) = super::super::ws::decode_frame(&buf).ok()? else {
+                    more(&mut s, &mut buf)?;
+                    continue;
+                };
+                buf.drain(..f.used);
+                if f.opcode != 1 {
+                    continue;
+                }
+                let v = there(&f.payload);
+                if !std::mem::replace(&mut known, true) {
+                    send(&mut s, &json!({"type": "auth_ok"}))?;
+                    continue;
+                }
+                let id = v["id"].clone();
+                let r = ha.lock().unwrap().ws(v);
+                let mut out = json!({"id": id, "type": "result", "success": r.is_ok()});
+                match r {
+                    Ok(r) => out["result"] = r,
+                    Err(e) => out["error"] = json!({"code": "failed", "message": e}),
+                }
+                send(&mut s, &out)?;
+            }
+        }
+        let long = head
+            .lines()
+            .find_map(|l| l.strip_prefix("Content-Length: "));
+        let long: usize = long.map_or(0, |n| n.trim().parse().unwrap());
+        while buf.len() < long {
+            more(&mut s, &mut buf)?;
+        }
+        let body = (long > 0).then(|| there(&buf));
+        let (status, v) = match ha.lock().unwrap().rest(method, path, body) {
+            Ok(r) => r,
+            Err(e) => (400, json!({"message": e})),
+        };
+        let text = v.to_string().replace("192.0.2.7", "127.0.0.1");
+        let head = format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+            text.len()
+        );
+        s.write_all(format!("{head}{text}").as_bytes()).ok()
+    }
+
+    /// With a long-lived token (not linked).
+    fn config_on(url: &str, file: &Path, presence: &Presence) -> SetupConfig {
+        let dir = file.parent().unwrap();
+        std::fs::write(dir.join("token"), "test-token").unwrap();
+        SetupConfig {
+            url: url.into(),
+            auth: Arc::new(Auth::new(url, &dir.join("token"), dir)),
+            state_file: file.into(),
+            name: "Alfred".into(),
+            wyoming_port: 10700,
+            mcp_port: 10701,
+            prompt: "Sei Alfred.".into(),
+            voices: Vec::new(),
+            language: "it".into(),
+            brain,
+            learned: None,
+            presence: presence.clone(),
+            settings: crate::settings::Settings::in_dir(dir),
+        }
+    }
+
+    /// The thread as the body starts it.
+    fn thread_on(url: &str, file: &Path, presence: &Presence) -> Setup {
+        spawn(config_on(url, file, presence), || false).unwrap()
+    }
+
+    /// Set up at this machine's address and sealed, and on the network.
+    fn sealed_on_the_network(name: &str) -> (Arc<Mutex<FakeHa>>, String, PathBuf, String) {
+        let (ha, _, file, ai) = with_ai(name);
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("192.0.2.7", "127.0.0.1")).unwrap();
+        let ha = Arc::new(Mutex::new(ha));
+        let url = on_the_network(ha.clone());
+        (ha, url, file, ai)
+    }
+
+    const LONG: Duration = Duration::from_secs(30);
+
+    /// A real check and a real repair by the thread: the outcome to who asked, to the core, to
+    /// the file, and the reason to the screen.
+    #[test]
+    fn the_threads_outcome_reaches_the_core_and_the_screen() {
+        let (ha, url, file, ai) = sealed_on_the_network("seal-net");
+        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        let own = format!("mcp-{}", State::load(&file).mcp_entry);
+        let presence = Presence::default();
+        presence.set(true);
+        let setup = thread_on(&url, &file, &presence);
+
+        let seal = setup.check_seal().recv_timeout(LONG).unwrap();
+        assert_eq!(seal.gaps(), []);
+        assert!(presence.sealed());
+
+        set_tools(&mut ha.lock().unwrap(), &ai, json!(["assist", own]));
+        let _ = setup.rx.try_iter().count();
+        let seal = setup.check_seal().recv_timeout(LONG).unwrap();
+        assert_eq!(seal.gaps(), [Gap::OtherTools]);
+        assert!(!presence.sealed());
+        assert_eq!(State::load(&file).seal, seal);
+        let told: Vec<_> = setup.rx.try_iter().collect();
+        assert!(told.contains(&SetupEvent::Attention(true)), "{told:?}");
+        assert!(
+            told.iter().any(|e| matches!(e, SetupEvent::Rows(rows)
+                if level(rows, "agent") == (Level::Bad, "ha_agent_more_tools".into()))),
+            "{told:?}"
+        );
+
+        let seal = setup.repair_seal().recv_timeout(LONG).unwrap();
+        assert_eq!(seal.gaps(), []);
+        assert!(presence.sealed());
+        let tools = ha.lock().unwrap().subs[&ai][0]["data"]["llm_hass_api"].clone();
+        assert_eq!(tools, json!([own]));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// The disk is full or read-only: the file still says "sealed" and is read again twice a
+    /// second, the last check does not.
+    #[test]
+    fn an_outcome_that_cannot_be_saved_holds_all_the_same() {
+        let file = tmp("seal-unsaved");
+        State {
+            configured: true,
+            seal: Seal::of(vec![]),
+            ..Default::default()
+        }
+        .save(&file)
+        .unwrap();
+        // Where the new file is written before it takes the old one's place (root writes
+        // through any permission, not through this).
+        let blocked = file.with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let presence = Presence::default();
+        let setup = thread_on("http://127.0.0.1:1", &file, &presence);
+        assert!(!setup.check_seal().recv_timeout(LONG).unwrap().is_sealed());
+        assert!(State::load(&file).seal.is_sealed(), "not saved");
+        let until = Instant::now() + Duration::from_millis(1600);
+        while Instant::now() < until {
+            assert!(!presence.sealed());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // It can be written again: the next check, with the same outcome, does.
+        std::fs::remove_dir(&blocked).unwrap();
+        assert!(!setup.check_seal().recv_timeout(LONG).unwrap().is_sealed());
+        assert!(!State::load(&file).seal.is_sealed());
+        // Another process (`home-companion ha-setup repair`) says otherwise: that one holds.
+        let mut st = State::load(&file);
+        st.seal = Seal::of(vec![]);
+        st.save(&file).unwrap();
+        let until = Instant::now() + LONG;
+        while !presence.sealed() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(presence.sealed());
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     /// The thread: the last outcome is the core's from the start; a check that cannot reach Home
     /// Assistant answers "not sealed", tells the core and keeps it.
     #[test]
@@ -6185,36 +6403,17 @@ mod tests {
         let presence = Presence::default();
         // Nobody listens there.
         let url = "http://127.0.0.1:1";
-        let setup = spawn(
-            SetupConfig {
-                url: url.into(),
-                auth: Arc::new(Auth::new(url, &dir.join("token"), &dir)),
-                state_file: file.clone(),
-                name: "Alfred".into(),
-                wyoming_port: 10700,
-                mcp_port: 10701,
-                prompt: String::new(),
-                voices: Vec::new(),
-                language: "en".into(),
-                brain,
-                learned: None,
-                presence: presence.clone(),
-                settings: crate::settings::Settings::in_dir(&dir),
-            },
-            || false,
-        )
-        .unwrap();
+        let setup = thread_on(url, &file, &presence);
         let until = Instant::now() + Duration::from_secs(10);
         while !presence.sealed() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(presence.sealed(), "as the last check left it");
-        let wait = Duration::from_secs(30);
-        let seal = setup.check_seal().recv_timeout(wait).unwrap();
+        let seal = setup.check_seal().recv_timeout(LONG).unwrap();
         assert_eq!(seal.gaps(), [Gap::Unchecked]);
         assert!(!presence.sealed());
         assert!(!State::load(&file).seal.is_sealed());
-        let seal = setup.repair_seal().recv_timeout(wait).unwrap();
+        let seal = setup.repair_seal().recv_timeout(LONG).unwrap();
         assert!(!seal.is_sealed());
         let _ = std::fs::remove_dir_all(dir);
     }
