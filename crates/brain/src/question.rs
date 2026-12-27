@@ -15,8 +15,13 @@
 //! that needs the PIN ([`Needs::Pin`]): only the PIN, checked by the body on its screen, is a yes
 //! to it ([`Via::Pin`]). A yes by voice or on the screen changes nothing; a no from anywhere
 //! closes it.
+//!
+//! The same question comes before a command for a later time ([`Then::Schedule`]): the yes makes
+//! it, nothing is asked when its time comes. Taking one away asks only for the PIN
+//! ([`Then::Cancel`]), when it is about something outside the room.
 
 use crate::house::Action;
+use crate::later::Timing;
 
 /// How long a question waits for an answer (ms).
 pub const ASK_MS: i64 = 30_000;
@@ -32,7 +37,7 @@ pub const CLOCK_STEP_MS: i64 = 5_000;
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
      you will not see the answer and nothing is pending for you. Every later request, even the same \
-     one, is a new call to home_control";
+     one, is a new call to home_control (or home_later)";
 
 /// What a question takes for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +64,17 @@ impl Needs {
             Needs::Pin => PIN_MS,
         }
     }
+}
+
+/// What the yes does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Then {
+    /// The commands, now.
+    Do,
+    /// The commands at this time: an automation in Home Assistant (agent/planned.rs).
+    Schedule(Timing),
+    /// The command for later with this id is taken away.
+    Cancel(String),
 }
 
 /// Where an answer came from (or why the question closed without one).
@@ -192,8 +208,9 @@ pub struct Question {
     pub id: i64,
     pub key: Vec<(String, String, String)>,
     pub actions: Vec<Action>,
+    pub then: Then,
     pub text: String,
-    /// The full name of each action's device.
+    /// The full name of each action's device (the command's, for [`Then::Cancel`]).
     pub names: Vec<String>,
     pub asked_ms: i64,
     /// The brain's sequence number of the turn that asked (None: no turn was open).
@@ -217,12 +234,19 @@ impl Question {
             key: crate::house::key_of(&actions),
             names: actions.iter().map(|a| a.entity.full_name()).collect(),
             actions,
+            then: Then::Do,
             text,
             asked_ms,
             turn,
             needs,
             state: State::Open,
         }
+    }
+
+    /// The same question, about something else than doing its commands now.
+    pub fn then(mut self, then: Then) -> Self {
+        self.then = then;
+        self
     }
 
     /// When the question closes unanswered (unix s), as the screen shows it.

@@ -17,6 +17,7 @@
 //! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere |
 //! | `confirm_pending` | `id`, `until_ms` (unix ms) | a spoken yes was heard: the commands run at `until_ms` unless a no (or the stop word) comes first |
 //! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
+//! | `later` | `change`: `set` (`id`, `name`, `when`, `repeat`, `pin`), `cancelled` (`id`, `name`), `missed` and `failed` (`id`, `name`, `when`, `repeat`), `not_set` (`name`, `why`) | a house command for later (agent/planned.rs). `set`: a card with its time and "Cancel" (`later.cancel`; it asks the PIN when `pin`). `cancelled`: that card, and the row of the list, go. `missed`, `failed`: a card without a sound: at `when` it did not run (Home Assistant was off), or Home Assistant refused it; told once, by the device that made it. `not_set`: after a yes, it was not made; `why` is one of the `code`s of `later.list` and `later.cancel` (control.rs), and the `confirm_done` that follows names its devices in `failed`. With any of them, a list that is open is read again (`later.list`). What other devices make or cancel is not told |
 //! | `show_view` | `path` (a Home Assistant path) or `camera` (a `camera.*` entity) | opens Home Assistant's view there |
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
@@ -27,6 +28,7 @@
 
 use serde_json::{Value, json};
 
+use crate::later::Repeat;
 use crate::question::Needs;
 
 /// A timer of `seconds`, with what it is for ("pasta") when the user said it.
@@ -86,6 +88,62 @@ pub fn confirm_pending(id: i64, until_ms: i64) -> Value {
 /// not do it after a yes.
 pub fn confirm_done(id: i64, yes: Option<bool>, via: &str, failed: &[String]) -> Value {
     json!({"event": "confirm_done", "id": id, "yes": yes, "via": via, "failed": failed})
+}
+
+/// What happened to a house command for later.
+pub enum Change<'a> {
+    /// Made: `when` it runs (first), and whether cancelling it takes the PIN.
+    Set {
+        id: &'a str,
+        name: &'a str,
+        when: i64,
+        repeat: Repeat,
+        pin: bool,
+    },
+    Cancelled {
+        id: &'a str,
+        name: &'a str,
+    },
+    /// It should have run at `when`: Home Assistant was off, or refused it (`failed`).
+    DidNotRun {
+        id: &'a str,
+        name: &'a str,
+        failed: bool,
+        when: i64,
+        repeat: Repeat,
+    },
+    /// Not made, after a yes: `why` as in agent/planned.rs.
+    NotSet {
+        name: &'a str,
+        why: &'a str,
+    },
+}
+
+pub fn later(change: Change) -> Value {
+    match change {
+        Change::Set {
+            id,
+            name,
+            when,
+            repeat,
+            pin,
+        } => json!({"event": "later", "change": "set", "id": id, "name": name, "when": when,
+            "repeat": repeat.name(), "pin": pin}),
+        Change::Cancelled { id, name } => {
+            json!({"event": "later", "change": "cancelled", "id": id, "name": name})
+        }
+        Change::DidNotRun {
+            id,
+            name,
+            failed,
+            when,
+            repeat,
+        } => json!({"event": "later", "change": if failed { "failed" } else { "missed" },
+            "id": id, "name": name, "when": when, "repeat": repeat.name()}),
+        Change::NotSet { name, why } => {
+            json!({"event": "later", "change": "not_set", "name": name, "why": why})
+        }
+    }
 }
 
 /// What to open in Home Assistant's view.
@@ -222,6 +280,35 @@ mod tests {
                 1_794_150_060,
                 Needs::Pin,
             ),
+            later(Change::Set {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                when: 1_794_211_200,
+                repeat: Repeat::Once,
+                pin: false,
+            }),
+            later(Change::Cancelled {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+            }),
+            later(Change::DidNotRun {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                failed: false,
+                when: 1_794_211_200,
+                repeat: Repeat::Weekdays,
+            }),
+            later(Change::DidNotRun {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                failed: true,
+                when: 1_794_211_200,
+                repeat: Repeat::Once,
+            }),
+            later(Change::NotSet {
+                name: "Living room blind to 20%",
+                why: "not_loaded",
+            }),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

@@ -713,7 +713,8 @@ mod tests {
             .collect()
     }
 
-    const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+    // `later`: for the page of the commands for later, which the screen does not have yet.
+    const OWN: [&str; 4] = ["radio", "sounds", "intercom", "later"];
 
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
@@ -870,7 +871,8 @@ mod tests {
         assert_eq!(room_lock_set(None), req[20]);
         assert_eq!(room_lock_here(), req[21]);
         assert_eq!(confirm_answer(45, true, Via::Pin), req[22]);
-        assert_eq!(req.len(), 23);
+        // `later.list` and `later.cancel` (two): not sent yet.
+        assert_eq!(req.len(), 26);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

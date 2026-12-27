@@ -34,6 +34,8 @@
 //! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id`; an error when it is too late, and with the room lock on for a device that is not in the room any more |
 //! | `{"cmd":"room_lock.set","area_id":"kids_room"}` | `{"ok":true}`: the room lock on: a command on anything not wholly in that area (its own or its device's; a group with all its members) and on every scene, script and button is a question with `needs` = `pin`. `area_id` null = off; without the key: an error. Kept in the database: a brain that starts is limited at once. The same again changes nothing; a change closes the question still open (`confirm_done`, `replaced`) and forgets the undos |
 //! | `{"cmd":"room_lock.here"}` | `{"ok":true,"area_id":"kids_room","room":"Kids room"}`: the area this device's satellite is in now; an error when it has none (then with `"code":"no_area"`), when the satellite is not known yet, or Home Assistant does not answer |
+//! | `{"cmd":"later.list"}` | `{"ok":true,"items":[{"id":"home_companion_later_…","name":"Living room blind to 20%","when":1794211200,"last":null,"repeat":"once","status":"waiting","edited":false,"pin":false,"room":"Kitchen","missing":[]}]}`: the house commands for later, of the whole house and from any device (agent/planned.rs), the next one first. `when`: when it runs next, `last`: when it was last due (unix s, or null); `repeat`: `once`, `daily`, `weekly`, `weekdays`, `weekend`; `status`: `waiting`, `running`, `done` (rare: a single one that ran is deleted at this very request), `missed` (it did not run at `last`: Home Assistant was off), `failed` (Home Assistant refused it), `switched_off` (by hand, there), `unknown`; `edited`: changed by hand in Home Assistant into something else: only its name is known (`repeat`, `room`, `when`, `last` null) and it cannot be cancelled from here; `pin`: cancelling it takes the PIN; `room`: where it was asked, null = unknown; `missing`: the entity ids that Home Assistant does not have any more. Errors have a `code`: see `later.cancel` |
+//! | `{"cmd":"later.cancel","id":"home_companion_later_…","via":V}` | `{"ok":true}`: deleted in Home Assistant (also a `later` event, `cancelled`). `via` = `screen` (default), or `pin` (the right PIN was typed, checked by the body). Errors, with `"code"`: `pin` (with the room lock on, it is not wholly about this room: again with `via` = `pin`), `gone` (it ran, or somebody cancelled it: read the list again), `edited`, `not_admin` (the Home Assistant user of this device is not an administrator), `refused`, `unreachable` (Home Assistant does not answer). Both requests wait for Home Assistant: a second as a rule, up to 30 when it does not answer |
 //!
 //! The examples both sides test against: `contract/requests.jsonl` and `contract/events.jsonl`.
 //!
@@ -81,12 +83,19 @@ impl Hub {
         if events.is_empty() {
             return;
         }
+        // One write for a line: in pieces, a few events fill the socket of a body busy elsewhere.
+        let lines: Vec<(&str, String)> = events
+            .iter()
+            .map(|e| {
+                let name = e.get("event").and_then(Value::as_str).unwrap_or("");
+                (name, format!("{e}\n"))
+            })
+            .collect();
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain_mut(|s| {
-            events.iter().all(|e| {
-                let name = e.get("event").and_then(Value::as_str).unwrap_or("");
-                !s.wants(name) || writeln!(s.stream, "{e}").is_ok()
-            })
+            lines
+                .iter()
+                .all(|(name, line)| !s.wants(name) || s.stream.write_all(line.as_bytes()).is_ok())
         });
     }
 
@@ -264,6 +273,28 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                 "error": "this device has no area in Home Assistant"}),
             Err(e) => err(e),
         },
+        "later.list" => match brain.later_list() {
+            Ok(items) => {
+                let items: Vec<Value> = items.iter().map(|p| p.to_json()).collect();
+                json!({"ok": true, "items": items})
+            }
+            Err(e) => json!({"ok": false, "code": e.why.code(), "error": e.text}),
+        },
+        "later.cancel" => {
+            let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+            match req.get("via").and_then(Value::as_str) {
+                None | Some("screen") => Some(false),
+                Some("pin") => Some(true),
+                Some(_) => None,
+            }
+            .map_or_else(
+                || err("via: screen or pin".into()),
+                |pin| match brain.later_cancel(id, pin) {
+                    Ok(()) => json!({"ok": true}),
+                    Err(e) => json!({"ok": false, "code": e.why.code(), "error": e.text}),
+                },
+            )
+        }
         "notes.list" => json!({"ok": true, "notes": brain.notes_list()}),
         "notes.add" | "notes.edit" | "notes.delete" => {
             let text = req.get("text").and_then(Value::as_str).unwrap_or("");
