@@ -82,6 +82,17 @@ impl AskCard {
         }
     }
 
+    /// The same over the PIN pad, whose keys leave less room: the first names only when there are
+    /// more than [`POPUP_NAMES`], then `others` ("and {n} more").
+    pub fn names_short(&self, others: &str) -> String {
+        if self.names.len() <= POPUP_NAMES {
+            return self.names_line();
+        }
+        let (first, rest) = self.names.split_at(POPUP_NAMES - 1);
+        let others = others.replace("{n}", &rest.len().to_string());
+        format!("{} {others}", first.join(", "))
+    }
+
     /// A yes came (spoken, waiting for its seconds, or touched): the window says "Doing it…"
     /// with Cancel only, until the brain closes the question and its "done" takes the window.
     pub fn working(&self) -> bool {

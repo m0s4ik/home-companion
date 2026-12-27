@@ -1869,6 +1869,23 @@ mod tests {
         done(&dir);
     }
 
+    /// A question about the whole house names a few of its devices: the pad fits the screen.
+    #[test]
+    fn a_question_about_many_devices_fits() {
+        let (ui, dir, _rx) = locked("lock-many");
+        let names: Vec<String> = (1..=40).map(|n| format!("Light number {n}")).collect();
+        let until = super::super::now_unix() as i64 + 60;
+        ui.house
+            .borrow_mut()
+            .confirm(42, "Turn them off?".into(), names, until, true, ui.now());
+        ui.render_house();
+        assert_eq!(
+            ui.screen.get_ask_names(),
+            "Light number 1, Light number 2 and 38 more"
+        );
+        done(&dir);
+    }
+
     /// The setup's check: no turning on before it has answered, with something missing, or when
     /// nobody can tell; what is missing is said, with "Repair".
     #[test]

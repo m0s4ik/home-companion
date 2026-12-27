@@ -9705,8 +9705,15 @@ impl<S: Screen> Ui<S> {
         match (&h.ask, self.board_question(Instant::now())) {
             (Some(a), _) => {
                 self.screen.set_ask_icon("");
-                self.screen.set_ask(true, &a.text, &a.names_line(), left);
-                let title = a.working_title(self.locale.borrow().text("house_others"));
+                let l = self.locale.borrow();
+                let others = l.text("house_others");
+                let names = if a.needs_pin {
+                    a.names_short(others)
+                } else {
+                    a.names_line()
+                };
+                self.screen.set_ask(true, &a.text, &names, left);
+                let title = a.working_title(others);
                 self.screen
                     .set_ask_working(a.working(), &title, a.undo_wanted());
             }
