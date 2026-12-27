@@ -543,6 +543,10 @@ impl Seen {
 
     /// Adds what Home Assistant's logbook (`logbook/get_events` with this `entity_ids`, from
     /// before the due time) tells: it survives a crash, the states do not.
+    ///
+    /// "It started" is a row of the automation without a state ("triggered by time"). Which
+    /// automation is in its `item_id`, but not in every version of Home Assistant (2026.12.3 has
+    /// it): without it, the entity id and the text have to do.
     pub fn with_logbook(mut self, events: &Value) -> Seen {
         for e in events.as_array().into_iter().flatten() {
             if e.get("entity_id").and_then(Value::as_str) != Some(self.entity_id.as_str()) {
@@ -551,10 +555,17 @@ impl Seen {
             let Some(when) = e.get("when").and_then(Value::as_f64).map(|t| t as i64) else {
                 continue;
             };
-            if e.get("state").and_then(Value::as_str) == Some("off") {
+            let field = |k: &str| e.get(k).and_then(Value::as_str);
+            let started = match field("item_id") {
+                Some(id) => id == self.id,
+                None => {
+                    field("domain") == Some("automation")
+                        && field("message").is_some_and(|m| m.starts_with("triggered"))
+                }
+            };
+            if field("state") == Some("off") {
                 self.off_at = self.off_at.max(Some(when));
-            } else if e.get("item_id").and_then(Value::as_str) == Some(self.id.as_str()) {
-                // "triggered by time": its actions started.
+            } else if started {
                 self.last_triggered = self.last_triggered.max(Some(when));
             }
         }
@@ -1300,6 +1311,18 @@ mod tests {
         assert_eq!(st(&log(json!([started, on])), at + 600), Status::Failed);
         assert_eq!(st(&log(json!([on])), at + 600), Status::Missed);
         assert_eq!(st(&log(Value::Null), at + 600), Status::Missed);
+        // An older Home Assistant does not say which automation in `item_id`: the entity does.
+        let mut old = started.clone();
+        old.as_object_mut().unwrap().remove("item_id");
+        assert_eq!(st(&log(json!([old, off, on])), at + 600), Status::Done);
+        assert_eq!(st(&log(json!([old])), at + 600), Status::Failed);
+        // Under this entity id there was another automation; a note somebody wrote about it.
+        let mut before = started.clone();
+        before["item_id"] = json!("1700000000000");
+        assert_eq!(st(&log(json!([before])), at + 600), Status::Missed);
+        let mut note = old.clone();
+        note["message"] = json!("was looked at");
+        assert_eq!(st(&log(json!([note])), at + 600), Status::Missed);
         // Another automation's rows say nothing.
         let mut other = started.clone();
         other["entity_id"] = json!("automation.night");
