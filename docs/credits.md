@@ -7,9 +7,10 @@
   CC0-1.0 ([characters/alfred](../characters/alfred)).
 - Third parties, all listed in the release bundle's `THIRD-PARTY.md`: [UxPlay](https://github.com/FDH2/UxPlay)
   (GPL-3.0, patched: `tools/airplay/`), [femtovg](https://github.com/femtovg/femtovg) (MIT/Apache-2.0, patched:
-  `third_party/`), [Slint](https://slint.dev) (GPL-3.0), [Vosk](https://alphacephei.com/vosk) (Apache-2.0),
-  TensorFlow Lite Micro (Apache-2.0), [Material Design Icons](https://pictogrammers.com/library/mdi/) by
-  Pictogrammers (Apache-2.0: the screen's icons and the board's, `icons/mdi.json` in the bundle),
+  `third_party/`), [Slint](https://slint.dev) (GPL-3.0, its core patched: `third_party/`),
+  [Vosk](https://alphacephei.com/vosk) (Apache-2.0), TensorFlow Lite Micro (Apache-2.0),
+  [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers (Apache-2.0: the screen's icons and
+  the board's, `icons/mdi.json` in the bundle),
   [gridstack.js](https://gridstackjs.com/) (MIT: the browser panel's board editor, `crates/panel/web/vendor/`).
 - Background sounds (`sounds/ambient/`, taken from [Blanket](https://github.com/rafaelmardojai/blanket), mono and
   re-encoded): birds by kvgarlic, wind by felix.blume, stream by gluckose (CC0 1.0, freesound.org); fireplace by

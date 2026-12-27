@@ -65,7 +65,7 @@ WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.6.0     # 
 builds UxPlay with `tools/airplay/build-uxplay.sh` (or takes `UXPLAY=<file>`), and puts them with the character, the
 locales, this directory's units, firewall and udev files, the configuration templates, `install.sh`,
 `tools/slim-vosk-model.py`, [INSTALL.md](INSTALL.md), the licences and `THIRD-PARTY.md` (every Rust crate inside with its
-licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
+licence; the UxPlay, femtovg and Slint patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
 `SHA256SUMS` beside the bundle (publish both), stops when the version is not the one of
 `crates/home-companion/Cargo.toml` or a body asks for a library it should not (or the ThinkSmart View's not for `libgbm.so.1`), and refuses to finish if a
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
@@ -326,9 +326,13 @@ by itself after the QR link; until then by hand): Settings → Devices & service
 Protocol, URL `http://<device>:10701/mcp`; a conversation agent under the AI integration with Alfred's tools only (not
 "Assist", so the gates cannot be bypassed) and the character's instructions; a pipeline for the device with that agent
 and "Prefer handling commands locally" off, chosen on the device's satellite. With `allow` empty only Home Assistant's
-own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. `[safety]`: alarms, locks and door, gate and garage covers (and
-covers and switches named like them, whatever their class) are never controlled by voice; other covers and valves only after a spoken yes the satellite
-heard. Home Assistant reads the tool list at setup and every 30 minutes: reload the MCP integration after an update.
+own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. With
+entries (addresses or host names, not networks) only those and the learned addresses may: a name that does not resolve
+lets nobody in, even when it is the only entry, is reported in the journal and is tried again until it does; what is
+neither an address nor a name is reported once and ignored. `[safety]`: alarms, locks and door, gate and garage covers
+(and covers and switches named like them, whatever their class) are never controlled by voice; other covers and valves
+only after a spoken yes the satellite heard. Home Assistant reads the tool list at setup and every 30 minutes: reload
+the MCP integration after an update.
 
 The body's control socket (`control_socket`, `/run/home-companion-brain/brain.sock`): the "Ricordi" page (what the brain knows,
 each fact deletable; what it heard once, Right / Wrong; "Dimentica tutto"), the reminder cards, and what the agent always

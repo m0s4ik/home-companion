@@ -8,26 +8,42 @@
 name: ci
 
 on:
+  # A branch is checked through its pull request: a push there too would run everything twice. A tag's checks are the
+  # release workflow's, which calls this one.
   push:
-    branches: ['**'] # a tag's checks are the release workflow's, which calls this one
+    branches: [main]
   pull_request:
+  workflow_dispatch: # a branch without a pull request, or whose pull request has conflicts (GitHub runs nothing for it)
   workflow_call: # on the caller's own commit: another one could write into the caches every branch shares
 
 permissions:
   contents: read
 
+# A new push to a pull request stops the checks of the one before. Every other run (main, by hand, a release's) is a
+# group of its own: never stopped, never left out.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   NEW_CRATES: -p wyoming -p audio -p wakeword -p home-companion -p httpd -p panel
+  # What the x86_64 build links or reads headers of
+  X86_LIBS: >-
+    libasound2-dev libudev-dev libinput-dev libxkbcommon-dev libwayland-dev libgbm-dev libegl1-mesa-dev
+    libgles2-mesa-dev libdrm-dev libfontconfig-dev libfreetype-dev
 
+# main's branch protection asks for check, test-x86 and cross-aarch64 by name: renaming one blocks every pull request
 jobs:
+  # The quick checks first, then clippy: here and not in a job of its own, so that a pull request cannot be merged
+  # without it
   check:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - name: rustfmt (M1 crates)
         run: cargo fmt -p wyoming -p audio -p wakeword -p home-companion -- --check
       - name: SPDX headers
@@ -36,23 +52,38 @@ jobs:
         run: tools/check-private.sh
       - name: shellcheck (packaging, release)
         run: shellcheck packaging/*.sh packaging/tests/*.sh tools/release/*.sh
+      - name: system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $X86_LIBS
+      # test-x86's cache, only read: it has the build scripts and the macros compiled, the slow part of the
+      # dependencies. Checking the others takes half a minute, less than a second cache is worth (10 GB in all).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: x86
+          save-if: false
+      - name: TFLite Micro cache
+        uses: actions/cache@v6
+        with:
+          path: crates/wakeword/third_party
+          key: tflm-${{ hashFiles('crates/wakeword/tools/fetch-tflm.sh') }}
+      - name: fetch TFLite Micro (pinned)
+        run: crates/wakeword/tools/fetch-tflm.sh
+      - name: clippy
+        run: cargo clippy --release $NEW_CRATES --all-targets -- -D warnings
 
   test-x86:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - name: system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev libinput-dev libxkbcommon-dev \
-            libwayland-dev libgbm-dev libegl1-mesa-dev libgles2-mesa-dev libdrm-dev \
-            libfontconfig-dev libfreetype-dev libxkbcommon-x11-0 xvfb xauth
+          sudo apt-get install -y $X86_LIBS libxkbcommon-x11-0 xvfb xauth
       - uses: Swatinem/rust-cache@v2
         with:
-          key: x86
+          shared-key: x86 # check reads it too
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -65,8 +96,6 @@ jobs:
       - name: test
         # Every crate but the spikes, as the build above: a new one is tested without being named here
         run: cargo test --workspace --release --exclude spike-native --exclude spike-audio --exclude spike-ui
-      - name: clippy
-        run: cargo clippy --release $NEW_CRATES --all-targets -- -D warnings
       - name: end to end (home-companion <-> fake Home Assistant)
         run: crates/home-companion/tools/run-e2e.sh
       - name: golden screenshots

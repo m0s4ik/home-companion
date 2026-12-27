@@ -9,12 +9,13 @@
 //!   home-companion-brain tidy [--config FILE]         the nightly tidy-up, now (tests)
 //!   home-companion-brain --print-config               the effective configuration
 
-use std::net::{IpAddr, TcpListener, ToSocketAddrs};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use brain::agent::Brain;
+use brain::allow::Allow;
 use brain::config::Config;
 
 struct Logger;
@@ -92,30 +93,9 @@ fn main() -> std::process::ExitCode {
         );
         return 0.into();
     }
-    let allow: Vec<IpAddr> = cfg
-        .allow
-        .iter()
-        .filter_map(|a| {
-            (a.as_str(), 0)
-                .to_socket_addrs()
-                .ok()?
-                .next()
-                .map(|s| s.ip())
-        })
-        .collect();
     // Nobody but Home Assistant: `allow`, or else Home Assistant's own address from its URL.
-    let allow = if cfg.allow.is_empty() {
-        brain::ha::endpoint(&cfg.home_assistant.url)
-            .ok()
-            .and_then(|(h, p, _)| (h.as_str(), p).to_socket_addrs().ok()?.next())
-            .map(|a| vec![a.ip()])
-            .unwrap_or_else(|| vec!["127.0.0.1".parse().unwrap()])
-    } else {
-        allow
-    };
-    if !cfg.allow.is_empty() && allow.len() != cfg.allow.len() {
-        log::warn!("some `allow` entries do not resolve: only {allow:?}");
-    }
+    let allow = Arc::new(Allow::new(&cfg));
+    allow.resolve(brain::allow::lookup);
     let listener = match TcpListener::bind(&cfg.listen) {
         Ok(l) => l,
         Err(e) => {
@@ -123,7 +103,11 @@ fn main() -> std::process::ExitCode {
             return 1.into();
         }
     };
-    log::info!("connections accepted only from {allow:?}");
+    allow.log();
+    if !allow.unresolved().is_empty() {
+        let a = allow.clone();
+        std::thread::spawn(move || a.keep_resolving(brain::allow::lookup, std::thread::sleep));
+    }
     log::info!(
         "home-companion-brain {}: {} on {} (Home Assistant's AI), memory in {}",
         env!("CARGO_PKG_VERSION"),

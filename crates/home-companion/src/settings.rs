@@ -115,6 +115,12 @@ impl Settings {
         }
     }
 
+    /// Settings in a file of any name (a test's that cannot be written).
+    #[cfg(test)]
+    pub(crate) fn in_file(path: PathBuf) -> Settings {
+        Settings { path }
+    }
+
     pub fn language(&self) -> Option<String> {
         self.table()?
             .get("language")?

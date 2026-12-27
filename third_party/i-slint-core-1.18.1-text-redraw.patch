@@ -1,0 +1,16 @@
+diff -ru a/textlayout/sharedparley.rs b/textlayout/sharedparley.rs
+--- a/textlayout/sharedparley.rs	2026-12-27 20:01:18
++++ b/textlayout/sharedparley.rs	2026-12-27 20:01:25
+@@ -178,6 +178,12 @@
+     let text_overflow = text.overflow();
+     let text_color = text.color().color();
+ 
++    // PATCH (home-companion, 2026-12-27): read here what otherwise only the shaping reads, under the
++    // tracker of the text's cache entry. The renderer's tracker then depends on the text by itself,
++    // and still knows of a change after the cache dropped the entry (slint-ui/slint#14435).
++    let _ = text.text();
++    let _ = text.link_color();
++
+     let _ = with_text_layout(
+         cache,
+         item_rc,

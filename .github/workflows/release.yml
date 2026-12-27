@@ -46,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version || github.ref_name }}
           COMMIT: ${{ github.sha }}
+          NEW_TAG: ${{ github.event.created }} # of a pushed tag: false when it was there and has been moved
         run: |
           die() { echo "::error::$1"; exit 1; }
           version=${VERSION#v}
@@ -60,10 +61,14 @@ jobs:
           [ -z "$tagged" ] || [ "$tagged" = "$commit" ] || die "the tag v$version is on ${tagged:0:7}, not on ${commit:0:7}"
           build=true
           # A published release is never touched. Publishing a draft makes its tag, which starts this workflow: nothing to do
-          if gh release view "v$version" --json isDraft -q .isDraft >published 2>/dev/null && grep -qx false published; then
+          # (this address answers for published releases only: 404 is the one answer that means "not published")
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" >/dev/null 2>published; then
             [ "$GITHUB_EVENT_NAME" = push ] || die "v$version is already published"
+            [ "$NEW_TAG" = true ] || die "v$version is already published, and its tag has been moved to ${commit:0:7}: put it back"
             build=false
             echo "v$version is published already: nothing to build" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif ! grep -q 'HTTP 404' published; then
+            die "cannot tell whether v$version is published: $(cat published)"
           fi
           # A release's README and installer are read from main: it can be built before the merge, not published
           case "$version" in
@@ -148,9 +153,14 @@ jobs:
           (cd release && sha256sum -c SHA256SUMS)
           tag=v$VERSION
           case "$VERSION" in *-rc*) pre=true ;; *) pre=false ;; esac
-          of_tag() { gh api --paginate "repos/$GH_REPO/releases?per_page=100" -q ".[] | select(.tag_name == \"$tag\") | \"\(.id) \(.draft)\""; }
+          # The tag may have been made since the first job looked
+          git fetch -q origin '+refs/tags/*:refs/tags/*'
+          tagged=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}") || tagged=
+          [ -z "$tagged" ] || [ "$tagged" = "$COMMIT" ] || { echo "::error::$tag is now on ${tagged:0:7}, not on ${COMMIT:0:7}"; exit 1; }
+          # A draft with a publication date was public once (GitHub makes it a draft again when its tag is deleted)
+          of_tag() { gh api --paginate "repos/$GH_REPO/releases?per_page=100" -q ".[] | select(.tag_name == \"$tag\") | \"\(.id) \(.draft and .published_at == null)\""; }
           of_tag >found
-          ! grep -q ' false$' found || { echo "::error::$tag was published meanwhile: not touched"; exit 1; }
+          ! grep -q ' false$' found || { echo "::error::$tag has been published: not touched"; exit 1; }
           if [ -s found ]; then
             # A draft of this version from a run before: the new files and commit, the notes as they are there
             [ "$(wc -l <found)" -eq 1 ] || { echo "::error::more than one draft of $tag: delete the ones too many"; exit 1; }
