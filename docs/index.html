@@ -10,7 +10,11 @@
 <meta property="og:title" content="Alfred · home-companion 0.6">
 <meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.6: the intercom between rooms.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/device-home.png">
+<meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/og-devices.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An Echo Show 5 and a ThinkSmart View, each with Alfred's home screen">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#03050d">
 <style>
 /* Direction: the household's own paperwork. Warm paper, black ink, a claret seal and brass;
@@ -76,7 +80,7 @@ html { scrollbar-color: var(--rule) var(--paper); accent-color: var(--claret); }
 
 /* ── hero ─────────────────────────────── */
 .hero { padding-block: clamp(40px, 7vw, 88px) clamp(48px, 7vw, 96px); }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
 .edition { display: flex; align-items: center; gap: 12px; color: var(--claret); }
 .edition::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
 .hero h1 { margin-top: 0; font: 400 clamp(44px, 5.6vw, 84px)/.98 var(--serif); letter-spacing: -.015em; }
@@ -156,6 +160,7 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .plates { margin-top: 26px; display: grid; gap: 14px; }
 .plate { margin: 0; }
 .plate img { border-radius: 10px; box-shadow: 0 0 0 1px #262832; }
+.plate.cutout img { border-radius: 0; box-shadow: none; }
 .plate figcaption { margin-top: 8px; color: #8f8775; font: 400 13.5px/1.45 var(--sans); }
 .night .plate figcaption b { color: #c9bfa9; font-weight: 600; }
 .room .saying { margin-top: 20px; padding: 16px 18px; border: 1px solid var(--rule); border-radius: 10px; background: var(--night-2); color: var(--night-text); font: italic 400 18px/1.45 var(--serif); }
@@ -332,8 +337,8 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
         <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and a preview on the Echo Show 5. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
       </div>
       <figure>
-        <img src="images/device-home.png" width="943" height="525" alt="A ThinkSmart View on a desk showing Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather, a laundry reminder, an egg timer, AirPlay music, and the HA, Talk and More buttons">
-        <figcaption>The home screen, with sample data. A render of the device.</figcaption>
+        <img src="images/devices-hero.webp" width="1411" height="626" alt="A white Echo Show 5 in front of a larger, black ThinkSmart View, each with Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather; the Radio widget on the first, a laundry reminder, an egg timer and AirPlay music on the second">
+        <figcaption>The home screen on an Echo Show 5 and a ThinkSmart View, with sample data.</figcaption>
       </figure>
     </div>
   </div>
@@ -404,7 +409,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
           <h3>The <i>Echo Show 5</i></h3>
           <p>A preview on Amazon's first-generation Echo Show 5, on its own Debian, with a layout for its smaller screen. Voice, screen, touch and buttons work; AirPlay is for music only.</p>
           <div class="plates">
-            <figure class="plate"><img loading="lazy" src="images/devices.jpg" width="1800" height="733" alt="An Echo Show 5 and a ThinkSmart View side by side, each with Alfred's home screen"><figcaption><b>Side by side.</b> Echo Show 5 and ThinkSmart View.</figcaption></figure>
+            <figure class="plate cutout"><img loading="lazy" src="images/echo-show-5.webp" width="574" height="340" alt="A white Echo Show 5 with Alfred's home screen: the clock, the weather and the Radio widget with a station on air"><figcaption><b>The home.</b> On the Echo Show 5, with the Radio widget.</figcaption></figure>
           </div>
           <p class="saying">One file, one command, two devices.<span>The <a href="#install">installer</a> recognises the device, and stops on any other before it changes anything.</span></p>
           <p class="small-print">No camera, Bluetooth or Home Assistant view there. The bootloader has to be unlocked by the owner first, which erases the device and can leave it unusable if it goes wrong.</p>
