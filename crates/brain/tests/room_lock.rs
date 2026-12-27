@@ -775,6 +775,81 @@ fn it_survives_a_restart_and_forgetting_everything() {
     assert_eq!(a["done"], json!(["Living room light"]), "{a}");
 }
 
+/// The brain's database, from another connection.
+fn database(r: &R) -> rusqlite::Connection {
+    rusqlite::Connection::open(PathBuf::from(&r.cfg.memory.dir).join("brain.db")).unwrap()
+}
+
+/// The row of the lock can be neither written nor removed (a full disk), until [`heal`].
+fn break_saving(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "CREATE TRIGGER no_set BEFORE INSERT ON meta WHEN NEW.key = 'room_lock'
+         BEGIN SELECT RAISE(FAIL, 'disk full'); END;
+         CREATE TRIGGER no_del BEFORE DELETE ON meta WHEN OLD.key = 'room_lock'
+         BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+    )
+    .unwrap();
+}
+
+fn heal(db: &rusqlite::Connection) {
+    db.execute_batch("DROP TRIGGER no_set; DROP TRIGGER no_del;")
+        .unwrap();
+}
+
+/// Turned on but not saved, it holds, and it is an error until it is saved: the body says it
+/// again at every connection.
+#[test]
+fn turned_on_and_not_saved_it_holds_and_is_saved_later() {
+    let mut r = R::open("not-saved");
+    let db = database(&r);
+    let set = json!({"cmd": "room_lock.set", "area_id": "kids_room"});
+    let start = |r: &R| Brain::with_clock(r.cfg.clone(), r.clock.clone()).unwrap();
+    break_saving(&db);
+    for _ in 0..2 {
+        let a = r.request(set.clone());
+        assert_eq!(a["ok"], false, "{a}");
+        assert!(a["error"].as_str().unwrap().contains("not saved"), "{a}");
+        assert_eq!(r.b.room_lock().as_deref(), Some("kids_room"));
+    }
+    let q = r.needs_pin(on("light.living"));
+    assert_eq!(start(&r).room_lock(), None, "what a restart would find");
+    heal(&db);
+    assert_eq!(r.request(set), json!({"ok": true}));
+    assert_eq!(start(&r).room_lock().as_deref(), Some("kids_room"));
+    // Only the saving was missing: the question stays.
+    r.nothing_but(&["confirm"]);
+    assert_eq!(r.answer(q, false, "screen")["state"], "no");
+}
+
+/// Not turned off in the database, it is not off.
+#[test]
+fn turned_off_and_not_saved_it_stays_on() {
+    let mut r = R::locked("off-not-saved");
+    let db = database(&r);
+    break_saving(&db);
+    let off = json!({"cmd": "room_lock.set", "area_id": null});
+    assert_eq!(r.request(off)["ok"], false);
+    assert_eq!(r.b.room_lock().as_deref(), Some("kids_room"));
+    r.needs_pin(on("light.living"));
+    heal(&db);
+    r.unlock();
+    assert_eq!(r.b.room_lock(), None);
+}
+
+/// A row that cannot be read is not "off": there is no brain rather than one without limits.
+#[test]
+fn an_unreadable_lock_is_not_off() {
+    let r = R::locked("unreadable");
+    let n = database(&r)
+        .execute("UPDATE meta SET value = x'ff' WHERE key = 'room_lock'", [])
+        .unwrap();
+    assert_eq!(n, 1);
+    let e = Brain::with_clock(r.cfg.clone(), r.clock.clone())
+        .err()
+        .expect("no brain");
+    assert!(e.contains("the room lock"), "{e}");
+}
+
 // ---- the model and the body around it ------------------------------------------------------
 
 /// The model calls again in the same turn: the same question, its state, nothing new.

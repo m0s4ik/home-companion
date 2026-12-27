@@ -833,7 +833,8 @@ impl Brain {
     }
 
     /// `room_lock.set`: the room lock on for the area `area_id`, or off (None). The body says it at
-    /// every connection: the same again changes nothing. A change closes the question still
+    /// every connection: the same again changes nothing, but is saved if it was not (an error
+    /// then, until it is: a restart would not find it). A change closes the question still
     /// open (asked under the other rules) and forgets what could be undone.
     pub fn set_room_lock(&self, area_id: Option<&str>) -> Result<(), String> {
         if area_id.is_some_and(|a| a.trim().is_empty()) {
@@ -846,12 +847,16 @@ impl Brain {
             let mut qs = lock(&self.questions);
             let m = self.mem();
             let mut cur = lock(&self.room_lock);
-            if *cur == area {
+            let same = *cur == area;
+            if same && m.room_lock().is_ok_and(|saved| saved == area) {
                 return Ok(());
             }
             let saved = m
                 .set_room_lock(area.as_deref())
                 .map_err(|e| format!("the room lock was not saved: {e}"));
+            if same {
+                return saved;
+            }
             if saved.is_err() && area.is_none() {
                 return saved;
             }
