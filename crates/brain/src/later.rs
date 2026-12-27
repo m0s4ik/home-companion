@@ -36,7 +36,8 @@
 
 use serde_json::{Map, Value, json};
 
-/// What every id starts with: automations without it are the user's and never touched.
+/// What every id starts with. Which automations are ours says [`is_our_id`], nothing else: the
+/// others are the user's and never touched.
 pub const ID_PREFIX: &str = "home_companion_later_";
 /// How long after its time a command may still be starting, before it counts as missed (s).
 pub const GRACE: i64 = 60;
@@ -278,7 +279,7 @@ pub struct Later {
 /// Why an automation is not a command of ours.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreadable {
-    /// The user's: no prefix in its id. Never shown, changed or deleted by us.
+    /// The user's: its id is not one of ours ([`is_our_id`]). Never shown, changed or deleted.
     NotOurs,
     /// Ours by its id, changed by hand into something we cannot tell: it goes on in Home
     /// Assistant; in the list it has only its name.
@@ -291,7 +292,8 @@ pub fn new_id(now_ms: i64, salt: u32) -> String {
     format!("{ID_PREFIX}{}_{salt:08x}", now_ms.max(0))
 }
 
-/// Ours: the prefix, then 1 to 40 of `a-z 0-9 _` (it goes into a URL as it is).
+/// Ours: the prefix, then 1 to 40 of `a-z 0-9 _`. It goes into the URL that deletes as it is: the
+/// prefix alone is not enough (`…later_x/../1700000000000` would be another automation).
 pub fn is_our_id(id: &str) -> bool {
     id.strip_prefix(ID_PREFIX)
         .is_some_and(|r| (1..=40).contains(&r.len()) && r.bytes().all(slug_byte))
@@ -414,7 +416,7 @@ pub fn to_automation(c: &Later) -> Result<Value, String> {
 /// [`Unreadable::Edited`].
 pub fn from_automation(config: &Value) -> Result<Later, Unreadable> {
     let id = config.get("id").and_then(Value::as_str).unwrap_or("");
-    if !id.starts_with(ID_PREFIX) {
+    if !is_our_id(id) {
         return Err(Unreadable::NotOurs);
     }
     let name = name_of(config.get("alias").and_then(Value::as_str).unwrap_or(""));
@@ -560,7 +562,7 @@ impl Seen {
     }
 }
 
-/// Our automations among the states (`get_states`): only by the prefix of their id, never by
+/// Our automations among the states (`get_states`): only by their id ([`is_our_id`]), never by
 /// their name.
 pub fn find_ours(states: &Value) -> Vec<Seen> {
     states
@@ -570,7 +572,7 @@ pub fn find_ours(states: &Value) -> Vec<Seen> {
         .filter_map(|s| {
             let entity_id = s.get("entity_id")?.as_str()?;
             let id = s.pointer("/attributes/id")?.as_str()?;
-            if !entity_id.starts_with("automation.") || !id.starts_with(ID_PREFIX) {
+            if !entity_id.starts_with("automation.") || !is_our_id(id) {
                 return None;
             }
             Some(Seen {
@@ -1060,6 +1062,12 @@ mod tests {
             json!("1700000000000"),
             json!("my_home_companion_later_1"),
             json!("HOME_COMPANION_LATER_1"),
+            // Our prefix, but no id of ours: written by hand. In a URL these would be another path.
+            json!("home_companion_later_"),
+            json!("home_companion_later_x/../1700000000000"),
+            json!("home_companion_later_x?y"),
+            json!("home_companion_later_A b"),
+            json!(format!("home_companion_later_{}", "1".repeat(41))),
             json!(5),
             Value::Null,
         ] {
@@ -1228,6 +1236,8 @@ mod tests {
             {"entity_id": "light.desk", "state": "on", "attributes": {}},
             {"entity_id": "automation.night", "state": "on",
              "attributes": {"id": "1700000000000", "friendly_name": "home_companion_later_1"}},
+            {"entity_id": "automation.by_hand", "state": "on",
+             "attributes": {"id": "home_companion_later_x/../1700000000000"}},
             {"entity_id": "automation.yaml_only", "state": "on", "attributes": {}},
             {"entity_id": "automation.alfred_blind", "state": "off",
              "attributes": {"id": "home_companion_later_1", "friendly_name": "Alfred: Blind",
