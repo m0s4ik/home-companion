@@ -120,7 +120,8 @@ request (with its code), on the page that chooses the PIN. Four dots, a line (a 
 left: 3"), keys 180 x 84 with a gap of 10: 1-9, then Cancel · 0 · delete. During a wait the keys give way to the time
 left (96, `accent`) and why; with a file that cannot be read, to how to reset it. The keys tell Rust which was touched
 and Rust says only how many digits are in. A pad that opened by itself takes nothing for its first 700 ms; one opened
-by a touch closes after a minute alone.
+by a touch closes after a minute alone. A pad that closes, however, leaves no digit to the next one. Under a question
+about more than three devices the first two are named, then "and 5 more": the keys need the room.
 
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken

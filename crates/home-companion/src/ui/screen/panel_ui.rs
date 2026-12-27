@@ -219,6 +219,7 @@ impl<S: Screen> Ui<S> {
     fn close_panel_ask(&self) {
         self.panel.borrow_mut().asking = None;
         self.panel.borrow().ask_timer.stop();
+        self.drop_browser_pad();
         if self.screen.get_dialog() == "panel-ask" {
             self.screen.set_dialog("");
         }
@@ -551,6 +552,7 @@ impl<S: Screen> PanelHost for Ui<S> {
             );
         }
         self.screen.set_dialog("panel-ask");
+        self.drop_browser_pad();
         self.render_pin();
         self.wake(WakeSource::Setup);
         self.send(UiEvent::Tap);

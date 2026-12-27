@@ -391,6 +391,7 @@ impl<S: Screen> Ui<S> {
             };
             if setting {
                 self.room_lock.borrow_mut().step = Step::Idle;
+                self.drop_pad(Pad::New);
             }
             if moved && self.opts.demo.is_none() && self.screen.get_dialog() == "pin" {
                 // Something else opened a page of its own over it ("take a photo").
@@ -431,16 +432,33 @@ impl<S: Screen> Ui<S> {
         {
             let mut r = self.room_lock.borrow_mut();
             r.wanted = Some(w);
-            r.pad = None;
             r.key_at = Instant::now();
         }
+        self.drop_pad(Pad::Door);
         self.screen.set_control_open(false);
         self.screen.set_dialog("pin");
         self.render_pin();
     }
 
+    /// The pad `which` opens anew, or has closed: nothing typed in it stays for the next one,
+    /// whose first moment starts then.
+    fn drop_pad(&self, which: Pad) {
+        let mut r = self.room_lock.borrow_mut();
+        if r.pad == Some(which) {
+            r.pad = None;
+            r.typed.clear();
+            r.wrong = None;
+        }
+    }
+
+    /// The same for a browser's request (panel_ui.rs opens and closes its dialog).
+    pub(super) fn drop_browser_pad(&self) {
+        self.drop_pad(Pad::Browser);
+    }
+
     fn close_door(&self) {
         self.room_lock.borrow_mut().wanted = None;
+        self.drop_pad(Pad::Door);
         if self.screen.get_dialog() == "pin" {
             self.screen.set_dialog("");
         }
@@ -812,6 +830,9 @@ impl<S: Screen> Ui<S> {
         }
         let on = self.room_locked();
         self.room_lock.borrow_mut().not_saved = false;
+        if matches!(what, "on" | "change") {
+            self.drop_pad(Pad::New);
+        }
         match what {
             "on" if !on => {
                 let mut r = self.room_lock.borrow_mut();
@@ -1014,7 +1035,8 @@ impl<S: Screen> Ui<S> {
                 self.ask_pin(Wanted::Show(v));
             }
         }
-        if pad {
+        // One that closed without a key too (its page left, its request run out).
+        if pad || self.room_lock.borrow().pad.is_some() {
             self.render_pin();
         }
     }
@@ -1666,6 +1688,61 @@ mod tests {
         assert_eq!(shown("room-lock-new").0, "again");
         let (ui, dir) = headless_demo("settings-end");
         assert_eq!(ui.screen.get_room_lock_summary(), "Off");
+        done(&dir);
+    }
+
+    /// Digits left in a pad that closed by itself are not the next one's, which takes nothing
+    /// for its first moment.
+    #[test]
+    fn a_pad_that_closed_leaves_no_digit() {
+        let (ui, dir, _rx) = locked("lock-digits");
+        let w = &ui.screen;
+        ui.panel.borrow_mut().on = true;
+        let ask = |peer: &str| {
+            ui.panel_sessions.borrow_mut().skip_pause();
+            ui.panel_call(&json!({"op": "pair.request", "peer": peer,
+                "agent": {"browser": "Chrome", "os": "macOS"}}))
+        };
+        ask("192.0.2.24");
+        type_pin(&ui, "258");
+        assert_eq!(w.get_pin_dots(), 3);
+        // Nobody finished: the request runs out.
+        let now = Now::system();
+        ui.panel_sessions.borrow_mut().expire(Now {
+            mono: now.mono + crate::panel::sessions::REQUEST_TTL,
+            ..now
+        });
+        ui.tick_panel();
+        assert_eq!(w.get_dialog(), "");
+        let r = ask("192.0.2.25");
+        assert_eq!((w.get_dialog(), w.get_pin_dots()), ("panel-ask".into(), 0));
+        w.invoke_pin_key("0".into());
+        assert_eq!(w.get_pin_dots(), 0, "it just appeared");
+        assert_eq!(
+            ui.panel_call(&json!({"op": "pair.status", "id": r["id"]}))["status"],
+            "waiting"
+        );
+        done(&dir);
+    }
+
+    /// Nor in the page that chooses the PIN, left with some digits in.
+    #[test]
+    fn a_new_pin_left_halfway_leaves_no_digit() {
+        let (ui, dir, _rx) = headless_ui_rx("lock-digits-new");
+        ui.end_loading();
+        let w = &ui.screen;
+        let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
+        for _ in 0..2 {
+            open(&ui, PAGE);
+            ui.room_lock_reply("room_lock.here", Some(&here));
+            w.invoke_room_lock_action("on".into());
+            assert_eq!(
+                (w.get_room_lock_view(), w.get_pin_dots()),
+                ("new".into(), 0)
+            );
+            type_pin(&ui, "258");
+            open(&ui, "settings");
+        }
         done(&dir);
     }
 
