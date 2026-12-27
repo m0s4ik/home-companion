@@ -388,9 +388,29 @@ pub struct Later {
     /// An object, `{}` when the service takes nothing.
     pub data: Value,
     pub timing: Timing,
-    /// The room it was asked from (for "cancelling another room's asks for the PIN"). None:
-    /// unknown, to be treated as another room.
+    /// The room it was asked from: text for the list, that anybody may change in Home Assistant.
+    /// It does not say where the devices are: whether a command is "of this room" is told by the
+    /// rooms of all its `entity_ids`. None: unknown.
     pub room: Option<String>,
+}
+
+impl Later {
+    /// Its devices that are not among the states (`get_states`) any more: removed, or with
+    /// another entity id. Home Assistant runs the command all the same, without an error.
+    pub fn missing(&self, states: &Value) -> Vec<&str> {
+        let there = |e: &str| {
+            states
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|s| s.get("entity_id").and_then(Value::as_str) == Some(e))
+        };
+        self.entity_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|e| !there(e))
+            .collect()
+    }
 }
 
 /// Why an automation is not a command of ours.
@@ -741,7 +761,7 @@ pub enum Status {
     Waiting,
     Running,
     /// Once: its actions ran to the end. Home Assistant sent the command; a device that does not
-    /// answer, or an entity that is gone, still ends here: never "the light
+    /// answer, or an entity that is gone ([`Later::missing`]), still ends here: never "the light
     /// is off". By the states alone also one that failed and was then switched off by hand: read
     /// the logbook ([`Seen::with_logbook`]) before saying "done".
     Done,
@@ -1572,6 +1592,57 @@ mod tests {
         assert!(ours[1].armed() && ours[1].running);
         assert_eq!(ours[1].last_triggered, None);
         assert!(find_ours(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn devices_that_are_gone() {
+        let mut c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+        c.entity_ids.push("cover.blind_2".into());
+        let states = json!([
+            {"entity_id": "cover.blind", "state": "unavailable", "attributes": {}},
+            {"entity_id": "cover.blind_20", "state": "open", "attributes": {}},
+        ]);
+        assert_eq!(c.missing(&states), ["cover.blind_2"]);
+        assert_eq!(c.missing(&json!([])).len(), 2);
+        c.entity_ids.pop();
+        assert!(c.missing(&states).is_empty());
+    }
+
+    /// As Home Assistant 2026.12 gives them back: `automation/config` answers with the
+    /// configuration that was posted, its keys in Home Assistant's order.
+    #[test]
+    fn read_from_home_assistant() {
+        let read = |s: &str| from_automation(&serde_json::from_str(s).unwrap()).unwrap();
+        let c = read(
+            r#"{"id": "home_companion_later_1800000000123_00000007", "alias": "Alfred: Blind to 20%",
+                "description": "home-companion; room: Kids room",
+                "triggers": [{"trigger": "time", "at": "08:00:00"}],
+                "conditions": [{"condition": "template",
+                    "value_template": "{{ now().strftime('%Y-%m-%d %z') == '2027-01-02 +0100' }}"}],
+                "actions": [{"action": "cover.set_cover_position",
+                        "target": {"entity_id": ["cover.blind"]}, "data": {"position": 20}},
+                    {"action": "automation.turn_off",
+                        "target": {"entity_id": "{{ this.entity_id }}"},
+                        "data": {"stop_actions": false}}],
+                "mode": "single"}"#,
+        );
+        assert_eq!(c, blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once)));
+        // Weekly, saved again from the editor: `metadata`, and a text for a list of one.
+        let c = read(
+            r#"{"id": "home_companion_later_1800000000123_00000007", "alias": "Alfred: Blind to 20%",
+                "description": "home-companion; room: Kids room",
+                "triggers": [{"trigger": "time", "at": "08:00:00"}],
+                "conditions": [{"condition": "template",
+                    "value_template": "{{ now().strftime('%Y-%m-%d') >= '2027-01-02' }}"},
+                    {"condition": "time", "weekday": "sat"}],
+                "actions": [{"action": "cover.set_cover_position", "metadata": {},
+                    "target": {"entity_id": "cover.blind"}, "data": {"position": 20}}],
+                "mode": "single"}"#,
+        );
+        assert_eq!(
+            c,
+            blind(timing("2027-01-02T08:00:00+01:00", Repeat::Weekly))
+        );
     }
 
     #[test]
