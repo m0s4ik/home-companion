@@ -27,6 +27,8 @@ import { ScrollFade, MusicBar, CornerClock,
     DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
     SoundGlyph, SoundsNotice, Lamp, CharacterLamp, IntercomPage
 } from "design/components.slint";
+import { PinDialog } from "design/pin.slint";
+import { RoomLockPage } from "room-lock.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
 export { ForecastRow, ChoiceRow } from "ha-pages.slint";
@@ -310,6 +312,15 @@ export struct Words {
     panel_ask_text: string,
     panel_allow: string,
     panel_refuse: string,
+    room_lock: string,
+    room_lock_intro: string,
+    room_lock_room: string,
+    room_lock_turn_on: string,
+    room_lock_turn_off: string,
+    room_lock_change_pin: string,
+    room_lock_retry: string,
+    room_lock_pin_page: string,
+    room_lock_pin_browser: string,
     panel_screen: string,
     panel_screen_hint: string,
     panel_screen_confirm: string,
@@ -973,6 +984,35 @@ export component CompanionWindow inherits Window {
     in property <string> panel-ask-code: "";
     // The dialog's buttons answer only once it has been on screen a moment (700 ms).
     in property <bool> panel-ask-ready: true;
+    // "Only its own room" (Rust: ui/screen/room_lock_ui.rs). `pages-locked`: on, and nobody has
+    // typed the PIN: a page that `page-free` does not let through is not drawn, whoever opened
+    // it, until Rust has taken the screen back and shown the pad (dialog "pin").
+    in property <bool> pages-locked: false;
+    pure callback page-free(string) -> bool;
+    // A question, or a browser's request, that only the PIN allows.
+    in property <bool> ask-needs-pin: false;
+    in property <bool> panel-ask-pin: false;
+    // The pad, whatever it is open for: how many digits are in, the line under them, or why it
+    // takes none. The digits are Rust's.
+    in property <int> pin-dots: 0;
+    in property <string> pin-message: "";
+    in property <bool> pin-message-bad: false;
+    in property <bool> pin-closed: false;
+    in property <string> pin-closed-big: "";
+    in property <string> pin-closed-text: "";
+    callback pin-key(string);
+    // Settings → Only its own room: the view ("off", "on", "new", "again"), the room, what is
+    // in the way, the buttons there are, the Settings row's value.
+    in property <string> room-lock-view: "off";
+    in property <string> room-lock-name: "";
+    in property <string> room-lock-trouble: "";
+    in property <bool> room-lock-trouble-bad: true;
+    in property <bool> room-lock-can-turn-on: false;
+    in property <bool> room-lock-can-repair: false;
+    in property <bool> room-lock-can-retry: false;
+    in property <string> room-lock-pin-title: "";
+    in property <string> room-lock-summary: "";
+    callback room-lock-action(string);
     callback panel-toggled(bool);
     callback panel-revoke(string);
     callback panel-revoke-all();
@@ -1614,7 +1654,10 @@ export component CompanionWindow inherits Window {
     // The desk page drawn under the mirrored screen is the one it opened over: the home steps
     // back as it was while the mirror comes in (and comes forward as it is), not an empty desk.
     property <string> page-under: "home";
-    property <string> desk-page: root.page == "mirror" ? root.page-under : root.page;
+    // A page behind the PIN is drawn only once it is given: until then nothing is (and Rust, told
+    // of the change, goes back and asks for it).
+    property <string> asked-page: root.page == "mirror" ? root.page-under : root.page;
+    out property <string> desk-page: root.pages-locked && !root.page-free(root.asked-page) ? "" : root.asked-page;
     changed settings-open => {
         if (root.settings-open) {
             root.page = "settings";
@@ -3338,7 +3381,7 @@ export component CompanionWindow inherits Window {
                     text: root.t.section-device;
                 }
                 Group {
-                    height: (root.suspend-shown ? 5 : 4) * 76px;
+                    height: (root.suspend-shown ? 6 : 5) * 76px;
                     Row {
                         y: 0;
                         width: parent.width;
@@ -3368,8 +3411,19 @@ export component CompanionWindow inherits Window {
                             root.page = "panel";
                         }
                     }
-                    if root.suspend-shown: Row {
+                    // The device's voice held to its room, the rest behind a PIN.
+                    Row {
                         y: 228px;
+                        width: parent.width;
+                        icon: Icons.lock-28;
+                        label: root.t.room_lock;
+                        value: root.room-lock-summary;
+                        clicked => {
+                            root.page = "room-lock";
+                        }
+                    }
+                    if root.suspend-shown: Row {
+                        y: 304px;
                         width: parent.width;
                         icon: Icons.power-sleep-28;
                         label: root.t.suspend-row;
@@ -3379,7 +3433,7 @@ export component CompanionWindow inherits Window {
                         }
                     }
                     Row {
-                        y: root.suspend-shown ? 304px : 228px;
+                        y: root.suspend-shown ? 380px : 304px;
                         width: parent.width;
                         icon: Icons.information-28;
                         label: root.t.info;
@@ -3390,6 +3444,42 @@ export component CompanionWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // ---- Settings → Only its own room.
+    if root.desk && root.desk-page == "room-lock": RoomLockPage {
+        clock: root.clock;
+        t: {
+            title: root.t.room_lock,
+            intro: root.t.room_lock_intro,
+            room: root.t.room_lock_room,
+            turn_on: root.t.room_lock_turn_on,
+            turn_off: root.t.room_lock_turn_off,
+            change_pin: root.t.room_lock_change_pin,
+            repair: root.t.ha-repair,
+            again: root.t.room_lock_retry,
+            cancel: root.t.cancel,
+        };
+        view: root.room-lock-view;
+        room: root.room-lock-name;
+        trouble: root.room-lock-trouble;
+        trouble-bad: root.room-lock-trouble-bad;
+        can-turn-on: root.room-lock-can-turn-on;
+        can-repair: root.room-lock-can-repair;
+        can-retry: root.room-lock-can-retry;
+        pin-title: root.room-lock-pin-title;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        back => {
+            root.page = "settings";
+        }
+        action(what) => {
+            root.room-lock-action(what);
+        }
+        key(k) => {
+            root.pin-key(k);
         }
     }
 
@@ -6137,7 +6227,7 @@ export component CompanionWindow inherits Window {
 
     // ---- Dialogs on the desk.
     // A browser asks to be let in: who, and the code its page shows; Refuse · Allow.
-    if root.dialog == "panel-ask": Dialog {
+    if root.dialog == "panel-ask" && !root.panel-ask-pin: Dialog {
         icon: Icons.monitor-cellphone-48;
         title: root.t.panel-ask-title;
         text: root.t.panel-ask-text;
@@ -6169,6 +6259,38 @@ export component CompanionWindow inherits Window {
         answered(yes) => {
             root.dialog = "";
             root.panel-answered(yes);
+        }
+    }
+    // The same with the device held to its room: the PIN is the Allow.
+    if root.dialog == "panel-ask" && root.panel-ask-pin: PinDialog {
+        title: root.t.panel-ask-title;
+        text: root.t.room_lock_pin_browser + "\n" + root.panel-ask-line;
+        code: root.panel-ask-code;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.panel-refuse;
+        key(k) => {
+            root.pin-key(k);
+        }
+    }
+    // Something behind the PIN was touched: the pad, over the page it was touched on.
+    if root.dialog == "pin": PinDialog {
+        title: root.t.room_lock;
+        text: root.t.room_lock_pin_page;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.cancel;
+        centre-x: root.dialog-cx;
+        key(k) => {
+            root.pin-key(k);
         }
     }
     // A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
@@ -7269,7 +7391,26 @@ export component CompanionWindow inherits Window {
     // within a spoken yes's seconds, else an undo as soon as it is done), then the done ("Closed",
     // Cancel = Undo, its time left), then it closes. One window, one Cancel in one place.
     property <bool> ask-done: !root.ask-shown && root.done-shown && root.done-popup && root.done-from-ask;
-    if (root.ask-shown || root.ask-done) && !root.starting: Dialog {
+    // One about something outside the room the device is held to: the pad under the question, its
+    // Cancel is the No; after the PIN the same window goes on as after a yes.
+    property <bool> ask-pin-open: root.ask-shown && root.ask-needs-pin && !root.ask-working;
+    if root.ask-pin-open && !root.starting: PinDialog {
+        title: root.ask-text;
+        text: root.ask-names;
+        left: root.ask-left;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.cancel;
+        centre-x: root.dialog-cx;
+        key(k) => {
+            root.pin-key(k);
+        }
+    }
+    if (root.ask-shown || root.ask-done) && !root.ask-pin-open && !root.starting: Dialog {
         property <bool> asking: root.ask-shown && !root.ask-working;
         // The veil stays to the end: one window, and the page under it does not read through.
         scrim: true;

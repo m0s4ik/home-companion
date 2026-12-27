@@ -51,6 +51,7 @@ mod intercom_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
+mod room_lock_ui;
 pub mod samples;
 mod sounds_ui;
 use crate::timers::{TimerView, now_unix};
@@ -672,6 +673,8 @@ pub struct Demo {
     pub house_group: bool,
     /// The question's window after a spoken yes: "Doing it…", Cancel only.
     pub house_pending: bool,
+    /// "Only its own room" (room_lock_ui.rs), its pictures by name: `pin-page`, `room-lock-on`…
+    pub room_lock: &'static str,
     /// `--state house-done-asked`: the done going on in the question's window.
     pub house_from_ask: bool,
     /// `--state mic-*`: the microphone off by the switch (line and tile); `mic_hud` = the
@@ -725,7 +728,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 207] = [
+pub const DEMO_STATES: [&str; 217] = [
     "home",
     "cards",
     "cards-setup",
@@ -786,6 +789,16 @@ pub const DEMO_STATES: [&str; 207] = [
     "house-done-speaking",
     "house-ask",
     "house-ask-pending",
+    "house-ask-pin",
+    "pin-page",
+    "pin-wait",
+    "pin-broken",
+    "panel-ask-pin",
+    "room-lock",
+    "room-lock-no-room",
+    "room-lock-repair",
+    "room-lock-on",
+    "room-lock-new",
     "house-done-asked",
     "dnd",
     "control-dnd",
@@ -1105,6 +1118,48 @@ impl Demo {
             "house-ask" => Demo {
                 house: 2,
                 ..home.clone()
+            },
+            "house-ask-pin" => Demo {
+                house: 2,
+                room_lock: "ask",
+                ..home.clone()
+            },
+            "pin-page" => Demo {
+                room_lock: "door",
+                ..page("altro")
+            },
+            "pin-wait" => Demo {
+                room_lock: "wait",
+                ..page("altro")
+            },
+            "pin-broken" => Demo {
+                room_lock: "broken",
+                ..page("altro")
+            },
+            "panel-ask-pin" => Demo {
+                panel: 2,
+                room_lock: "browser",
+                ..home.clone()
+            },
+            "room-lock" => Demo {
+                room_lock: "off",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-no-room" => Demo {
+                room_lock: "no-room",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-repair" => Demo {
+                room_lock: "repair",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-on" => Demo {
+                room_lock: "on",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-new" => Demo {
+                room_lock: "again",
+                ..page(room_lock_ui::PAGE)
             },
             "house-done-asked" => Demo {
                 house: 1,
@@ -1855,7 +1910,15 @@ const LAZY_CLIPS: [&[&str]; 5] = [
     &SATISFIED_CLIPS,
 ];
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 6] = ["settings", "language", "screen", "panel", "update", "poses"];
+const SETTINGS_PAGES: [&str; 7] = [
+    "settings",
+    "language",
+    "screen",
+    "panel",
+    "update",
+    "poses",
+    room_lock_ui::PAGE,
+];
 /// One of [`LAZY_CLIPS`].
 fn lazy_clip(name: &str) -> bool {
     LAZY_CLIPS.iter().any(|g| g.contains(&name))
@@ -2127,6 +2190,8 @@ pub struct Ui<S: Screen> {
     /// the sessions are borrowed while a request is answered, the rest is drawn meanwhile.
     panel_sessions: RefCell<crate::panel::sessions::Sessions>,
     panel: RefCell<panel_ui::PanelUi>,
+    /// "Only its own room" (room_lock_ui.rs): the PIN, what is open, the pad.
+    room_lock: RefCell<room_lock_ui::LockUi>,
     /// The remote screen (remote_ui.rs): the switch, the sign, the capture.
     remote: RefCell<remote_ui::RemoteUi>,
     /// Settings applied but not written yet, and the timer that writes them (settings_model).
@@ -2693,8 +2758,9 @@ fn local_offset(t: i64) -> i64 {
 /// A house event of the brain, gathered while its messages are read (BrainMsg).
 enum HouseEvent {
     Done(i64, String, bool),
-    /// A question: id, text, the devices' names, expires_at.
-    Ask(i64, String, Vec<String>, i64),
+    /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
+    /// a yes.
+    Ask(i64, String, Vec<String>, i64, bool),
     /// A spoken yes received: id, until_ms.
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
@@ -2963,6 +3029,9 @@ impl<S: Screen> Ui<S> {
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
             dnd: Cell::new(Dnd::default()),
+            room_lock: RefCell::new(room_lock_ui::LockUi::new(
+                opts_state_dir.as_deref().filter(|_| !demo),
+            )),
             panel_sessions: panel_ui::load_sessions(opts_state_dir.as_deref()),
             panel: RefCell::new(panel_ui::PanelUi::new(opts_panel, panel_on)),
             remote: RefCell::new(remote_ui::RemoteUi {
@@ -3031,6 +3100,10 @@ impl<S: Screen> Ui<S> {
                         && now_unix() as i64 - s.at < 600
                 });
                 if going && let Some(ui) = w.upgrade() {
+                    if ui.room_locked() {
+                        // Nobody touched anything: no page behind the PIN, and no pad for it.
+                        return;
+                    }
                     log::info!(event = "update"; "update: back after the restart, its page");
                     ui.screen.set_page("update");
                     ui.on_page("update");
@@ -3049,6 +3122,7 @@ impl<S: Screen> Ui<S> {
         ui.set_welcome();
         ui.wire();
         ui.wire_panel();
+        ui.wire_room_lock();
         ui.wire_remote();
         ui.wire_board();
         ui.load_board();
@@ -3409,13 +3483,7 @@ impl<S: Screen> Ui<S> {
                     ui.board_answer(yes, "screen");
                     return;
                 }
-                // The core sends it to the brain; the card stays until the brain closes it.
-                let id = ui.house.borrow_mut().answer(ui.now(), yes);
-                if let Some(id) = id {
-                    log::info!(event = "house_answer", id = id, yes = yes; "house: {} to {id}", if yes { "yes" } else { "no" });
-                    ui.send(UiEvent::QuestionAnswer { id, yes });
-                    ui.render_house();
-                }
+                ui.house_answered(yes);
             }
         });
         let ui = Rc::downgrade(self);
@@ -4312,6 +4380,7 @@ impl<S: Screen> Ui<S> {
         log::info!(event = "screen_sleep"; "screen: to sleep (Vol+ and Vol- together)");
         // Put to sleep on purpose: no access dialog lights it up (the browser waits).
         self.panel.borrow_mut().keys_asleep = true;
+        self.lock_away("to sleep");
         self.motion.borrow_mut().awake.sleep(Instant::now());
         self.step();
     }
@@ -5090,6 +5159,9 @@ impl<S: Screen> Ui<S> {
                 self.demo_remote(d.panel);
             }
         }
+        if !d.room_lock.is_empty() {
+            self.demo_room_lock(d.room_lock);
+        }
         if let Some((w, h)) = d.mirror {
             let info = MirrorInfo {
                 source: l.sample("mirror_source").to_string(),
@@ -5618,8 +5690,11 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_done_from_ask(d.house_from_ask);
             }
             2 => {
-                self.screen
-                    .set_ask(true, l.sample("house_question"), "", 0.62);
+                let question = match d.room_lock {
+                    "" => "house_question",
+                    _ => "house_pin_question",
+                };
+                self.screen.set_ask(true, l.sample(question), "", 0.62);
                 self.screen
                     .set_ask_working(d.house_pending, l.sample("house_blind"), false);
             }
@@ -5849,6 +5924,7 @@ impl<S: Screen> Ui<S> {
             }
             UiCommand::Suspending => {
                 self.remote_suspended(true);
+                self.lock_away("suspended");
                 self.screen.set_settings_open(false);
                 self.motion.borrow_mut().awake.sleep(Instant::now());
                 self.step();
@@ -5957,6 +6033,10 @@ impl<S: Screen> Ui<S> {
     /// opens over what was on screen (Home Assistant's view and the control center close), and
     /// closes back to it at the end; while the user is home a card brings it back.
     fn set_mirror(&self, m: Option<MirrorInfo>) {
+        if m.is_some() && self.desk.borrow().mirror.is_none() {
+            // What was behind the PIN is not under it, nor what its end comes back to.
+            self.lock_away("mirroring");
+        }
         let page = self.screen.get_page();
         let was = self.desk.borrow().mirror.is_some();
         let back = self.desk.borrow().mirror_back.clone();
@@ -6085,6 +6165,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_night_line();
             self.refresh_tiles();
         }
+        self.tick_room_lock(now, new_minute);
         // A page left alone goes home (not the setup page, not with a question open, not the
         // music page while there is music, not the board: like Home Assistant's view, it is
         // what the screen is for then).
@@ -7030,7 +7111,7 @@ impl<S: Screen> Ui<S> {
     /// chosen, then Home Assistant never found (until "Più tardi"), then the QR link (until
     /// "Più tardi" or linked).
     fn first_page(&self) -> Option<&'static str> {
-        if !self.opts.setup_at_start {
+        if !self.opts.setup_at_start || self.room_locked() {
             return None;
         }
         if self.language_pending.get() {
@@ -7207,6 +7288,7 @@ impl<S: Screen> Ui<S> {
                     true,
                 );
                 drop(l);
+                self.pass_view();
                 super::webview::request_open();
             }
         }
@@ -7239,6 +7321,10 @@ impl<S: Screen> Ui<S> {
     }
 
     fn on_page(self: &Rc<Self>, page: &str) {
+        // Behind the PIN: nothing of it starts before that is typed.
+        if !self.page_passes(page) {
+            return;
+        }
         // Before anything is drawn: the remote screen's capture learns what may be sent.
         self.sync_remote();
         // No scene of a Home Assistant that is away on the pages that set it up, and back to it
@@ -7329,6 +7415,7 @@ impl<S: Screen> Ui<S> {
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),
+            room_lock_ui::PAGE => self.room_lock_opened(),
             "memories" => self.refresh_memories(),
             "what" => self.refresh_what(),
             "ha" => {
@@ -9168,6 +9255,8 @@ impl<S: Screen> Ui<S> {
         let mut dnd: Option<Option<u64>> = None;
         let mut alarms: Vec<(u8, u8, u8)> = Vec::new();
         let mut house_cards: Vec<HouseEvent> = Vec::new();
+        let mut lock_present: Option<bool> = None;
+        let mut lock_replies: Vec<(String, Option<serde_json::Value>)> = Vec::new();
         while let Some(m) = b.try_recv() {
             let l = self.locale.borrow();
             let name = self.character.name.clone();
@@ -9178,6 +9267,7 @@ impl<S: Screen> Ui<S> {
                     if p {
                         house_cards.push(HouseEvent::Resubscribed);
                     }
+                    lock_present = Some(p);
                     mv.present = p;
                     if !p {
                         mv.status = word(&l, "brain_off", &name);
@@ -9187,6 +9277,9 @@ impl<S: Screen> Ui<S> {
                     if p {
                         b.ask("status");
                     }
+                }
+                BrainMsg::Reply { cmd, answer } if cmd.starts_with("room_lock.") => {
+                    lock_replies.push((cmd, answer));
                 }
                 BrainMsg::Reply { answer: None, .. } => {
                     mv.status = word(&l, "brain_off", &name);
@@ -9316,9 +9409,10 @@ impl<S: Screen> Ui<S> {
                     text,
                     names,
                     expires_at,
+                    needs_pin,
                 } => {
-                    log::info!(event = "house_confirm", id = id; "house: asks {text:?}");
-                    house_cards.push(HouseEvent::Ask(id, text, names, expires_at));
+                    log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks {text:?}");
+                    house_cards.push(HouseEvent::Ask(id, text, names, expires_at, needs_pin));
                 }
                 BrainMsg::ConfirmPending { id, until_ms } => {
                     log::info!(event = "house_confirm_pending", id = id; "house: yes to {id} received");
@@ -9389,6 +9483,12 @@ impl<S: Screen> Ui<S> {
             let mv = self.desk.borrow().memories.clone();
             self.screen.set_memories(&mv);
         }
+        for (cmd, answer) in lock_replies {
+            self.room_lock_reply(&cmd, answer.as_ref());
+        }
+        if let Some(p) = lock_present {
+            self.room_lock_brain(p);
+        }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));
         }
@@ -9452,12 +9552,15 @@ impl<S: Screen> Ui<S> {
                 // just before, nor the night's, that the touch is for).
                 self.wake(WakeSource::Conversation);
             }
-            HouseEvent::Ask(id, text, names, expires_at) => {
-                if !self
-                    .house
-                    .borrow_mut()
-                    .confirm(id, text, names, expires_at, self.now())
-                {
+            HouseEvent::Ask(id, text, names, expires_at, needs_pin) => {
+                if !self.house.borrow_mut().confirm(
+                    id,
+                    text,
+                    names,
+                    expires_at,
+                    needs_pin,
+                    self.now(),
+                ) {
                     log::info!(event = "house_confirm", id = id; "house: question {id} over already");
                     return;
                 }
@@ -9504,7 +9607,7 @@ impl<S: Screen> Ui<S> {
         log::info!(event = "show_view", shown = true; "brain: open the view {v:?}");
         self.wake(WakeSource::Conversation);
         self.screen.set_control_open(false);
-        super::webview::request_view(v);
+        self.view_by_voice(v);
     }
 
     /// The cards' time (every poll): the done card goes, the question expires, the countdown
@@ -9568,7 +9671,11 @@ impl<S: Screen> Ui<S> {
             }
             self.asking.set(open);
             if let Some(a) = h.ask.as_ref() {
-                self.send(UiEvent::Question(a.id, a.text.clone()));
+                self.send(if a.needs_pin {
+                    UiEvent::PinQuestion(a.id, a.text.clone())
+                } else {
+                    UiEvent::Question(a.id, a.text.clone())
+                });
             }
         }
         match &h.done {
@@ -9593,11 +9700,20 @@ impl<S: Screen> Ui<S> {
         if h.ask.is_some() {
             self.board_question_yields();
         }
+        self.screen
+            .set_ask_needs_pin(h.ask.as_ref().is_some_and(|a| a.needs_pin));
         match (&h.ask, self.board_question(Instant::now())) {
             (Some(a), _) => {
                 self.screen.set_ask_icon("");
-                self.screen.set_ask(true, &a.text, &a.names_line(), left);
-                let title = a.working_title(self.locale.borrow().text("house_others"));
+                let l = self.locale.borrow();
+                let others = l.text("house_others");
+                let names = if a.needs_pin {
+                    a.names_short(others)
+                } else {
+                    a.names_line()
+                };
+                self.screen.set_ask(true, &a.text, &names, left);
+                let title = a.working_title(others);
                 self.screen
                     .set_ask_working(a.working(), &title, a.undo_wanted());
             }
@@ -9613,6 +9729,18 @@ impl<S: Screen> Ui<S> {
             }
         }
         self.screen.set_done_from_ask(h.popup_from_ask());
+        self.render_pin();
+    }
+
+    /// Yes or No touched on the brain's question: the core sends it to the brain; the card stays
+    /// until the brain closes it.
+    fn house_answered(&self, yes: bool) {
+        let id = self.house.borrow_mut().answer(self.now(), yes);
+        if let Some(id) = id {
+            log::info!(event = "house_answer", id = id, yes = yes; "house: {} to {id}", if yes { "yes" } else { "no" });
+            self.send(UiEvent::QuestionAnswer { id, yes });
+            self.render_house();
+        }
     }
 
     /// The done card's Undo (or Cancel in the question's window once it is done): newest first,
@@ -9665,6 +9793,7 @@ impl<S: Screen> Ui<S> {
             super::webview::request_home();
         }
         self.screen.set_control_open(false);
+        self.lock_away("screen off");
         log::info!(event = "screen_sleep", by; "screen: off (asked by {by})");
         self.motion.borrow_mut().awake.sleep(Instant::now());
         self.step();
@@ -10291,7 +10420,7 @@ mod tests {
     fn the_setup_goes_on_after_the_restart() {
         use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, |d| {
+        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, None, |d| {
             Settings::in_dir(d).save_ha_resume(true)
         });
         let w = &ui.screen;
@@ -11050,6 +11179,7 @@ mod tests {
             "Open the valve?".into(),
             Vec::new(),
             now_unix() as i64 + 30,
+            false,
             ui.now(),
         );
         ui.render_house();
@@ -11186,7 +11316,7 @@ mod tests {
         // The same question's window once it is done (a shutter after its yes).
         ui.house
             .borrow_mut()
-            .confirm(2, "Close?".into(), Vec::new(), 100, 0.0);
+            .confirm(2, "Close?".into(), Vec::new(), 100, false, 0.0);
         ui.house.borrow_mut().pending(2, 0);
         ui.house
             .borrow_mut()
@@ -11362,13 +11492,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
+    pub(super) fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
         let (ui, dir, _rx) = headless_ui_rx(name);
         (ui, dir)
     }
 
     /// [`headless_ui`] with what it sends to the core.
-    fn headless_ui_rx(
+    pub(super) fn headless_ui_rx(
         name: &str,
     ) -> (
         Rc<Ui<super::super::sw::CompanionWindow>>,
@@ -11390,15 +11520,28 @@ mod tests {
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        headless_ui_of(name, alfred, false, radio, before)
+        headless_ui_of(name, alfred, false, radio, None, before)
     }
 
-    /// The same with any character, its animations on or off.
+    /// The picture `--state` makes ([`Demo::parse`]).
+    pub(super) fn headless_demo(
+        state: &str,
+    ) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let demo = Demo::parse(state);
+        assert!(demo.is_some(), "{state}");
+        let (ui, dir, _rx) =
+            headless_ui_of(&format!("demo-{state}"), alfred, false, true, demo, |_| {});
+        (ui, dir)
+    }
+
+    /// The same with any character, its animations on or off, or a picture.
     fn headless_ui_of(
         name: &str,
         character: Character,
         animations: bool,
         radio: bool,
+        demo: Option<Demo>,
         before: impl FnOnce(&Path),
     ) -> (
         Rc<Ui<super::super::sw::CompanionWindow>>,
@@ -11422,7 +11565,7 @@ mod tests {
             locales: locale::repo_locales(),
             language: "en".into(),
             sample_weather: false,
-            demo: None,
+            demo,
             screen: ScreenOptions {
                 animations,
                 ..Default::default()
@@ -11557,7 +11700,7 @@ mod tests {
     fn a_character_without_a_lamp() {
         let mut c = character::load(&character::repo_characters().join("alfred")).unwrap();
         c.lamp = None;
-        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
@@ -11574,7 +11717,7 @@ mod tests {
     fn the_cord_is_pulled_on_the_home_only() {
         let c = character::load(&character::repo_characters().join("alfred")).unwrap();
         let pull = c.lamp.as_ref().unwrap().pull;
-        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
@@ -12921,6 +13064,7 @@ mod tests {
             "Close the shutter?".into(),
             Vec::new(),
             now_unix() as i64 + 30,
+            false,
             ui.now(),
         );
         ui.render_house();

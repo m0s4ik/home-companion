@@ -57,6 +57,11 @@ pub enum UiEvent {
     /// is still busy with the request that asked it, the microphone opens at once for the
     /// answer, where "sì" and "no" are reflexes.
     Question(i64, String),
+    /// The brain's question `id` needs the PIN on the screen (room_lock.rs): its words are said,
+    /// the microphone does not open: no spoken answer counts.
+    PinQuestion(i64, String),
+    /// The right PIN was typed for question `id`: its yes, sent to the brain as such.
+    PinAnswer(i64),
     /// Yes or No touched on the question `id`: the core sends the answer to the brain.
     QuestionAnswer {
         id: i64,
@@ -728,6 +733,8 @@ pub struct Core {
     dnd_until: Option<u64>,
     /// The brain's Yes/No question on the screen (UiEvent::Question).
     question: Option<i64>,
+    /// That question is answered with the PIN only (UiEvent::PinQuestion).
+    question_pin: bool,
     /// The open question's words ("Chiudo la tapparella?"), said aloud and echoed on a yes.
     question_text: String,
     /// The question being said aloud before the microphone opens for its answer.
@@ -982,6 +989,7 @@ impl Core {
             replay: None,
             dnd_until: None,
             question: None,
+            question_pin: false,
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
@@ -4066,8 +4074,14 @@ impl Core {
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
             UiEvent::Intercom(c) => self.on_intercom(c),
-            UiEvent::Question(id, text) => self.on_question(id, text),
-            UiEvent::QuestionAnswer { id, yes } => self.on_question_answer(id, yes),
+            UiEvent::Question(id, text) => self.on_question(id, text, false),
+            UiEvent::PinQuestion(id, text) => self.on_question(id, text, true),
+            UiEvent::QuestionAnswer { id, yes } => {
+                self.on_question_answer(id, yes, crate::brain_link::Via::Screen)
+            }
+            UiEvent::PinAnswer(id) => {
+                self.on_question_answer(id, true, crate::brain_link::Via::Pin)
+            }
             UiEvent::QuestionPending(id, until_ms) => self.on_question_pending(id, until_ms),
             UiEvent::QuestionClosed { id, yes, via } => self.on_question_closed(id, yes, &via),
             UiEvent::MessageOk(_) => {
@@ -4313,14 +4327,16 @@ impl Core {
     /// The brain's question `id` is on the screen. While the character works on the request
     /// that asked it (thinking, or saying it), the spoken question is dropped (the screen shows
     /// it) and the microphone opens at once for "sì" or "no": a new conversation answering
-    /// `id`. Any other time (home, a bell, an announcement) only the pop-up.
-    fn on_question(&mut self, id: i64, text: String) {
+    /// `id`. Any other time (home, a bell, an announcement) only the pop-up. One that needs the
+    /// PIN is said, and then nothing listens.
+    fn on_question(&mut self, id: i64, text: String, pin: bool) {
         if self.question == Some(id) {
             // The brain's replay after a new subscription.
             return;
         }
         self.question = Some(id);
         self.question_text = text;
+        self.question_pin = pin;
         if let Some(r) = &mut self.run {
             let now = Instant::now();
             r.asked_at = Some(now);
@@ -4375,7 +4391,9 @@ impl Core {
                 // What may be said right after the answer, ready in the cache by then (else a
                 // yes's "Chiudo la tapparella." comes 1.5 s into its two seconds to take it back).
                 if self.ha.is_connected() {
-                    v.prepare(&self.yes_notice());
+                    if !self.question_pin {
+                        v.prepare(&self.yes_notice());
+                    }
                     v.prepare(&self.reflex_text("question_no", &[]));
                 }
                 self.asking_voice = Some(AskVoice {
@@ -4393,11 +4411,17 @@ impl Core {
         }
     }
 
-    /// The microphone opens for the answer to question `id`.
+    /// The microphone opens for the answer to question `id` (never for one that needs the PIN:
+    /// back home, the pad waits on the screen).
     fn listen_for_question(&mut self, id: i64) {
         self.asking_voice = None;
         if self.question != Some(id) {
             // Answered (touched) or closed while it was being said.
+            self.go_idle();
+            return;
+        }
+        if self.question_pin {
+            log::info!(event = "question_pin", id = id; "question {id}: waits for the PIN on the screen");
             self.go_idle();
             return;
         }
@@ -4444,13 +4468,14 @@ impl Core {
 
     /// Yes or No touched: the answer goes to the brain; the conversation that waited for it
     /// (or the one that asked it) ends without a word.
-    fn on_question_answer(&mut self, id: i64, yes: bool) {
-        log::info!(event = "question_answer", id = id, yes = yes, via = "screen"; "question {id}: {} (touched)", if yes { "yes" } else { "no" });
-        self.brain_send(crate::brain_link::confirm_answer(
-            id,
-            yes,
-            crate::brain_link::Via::Screen,
-        ));
+    fn on_question_answer(&mut self, id: i64, yes: bool, via: crate::brain_link::Via) {
+        let by_pin = via == crate::brain_link::Via::Pin;
+        if yes && self.question == Some(id) && self.question_pin != by_pin {
+            log::warn!(event = "question_answer", id = id, yes = yes, via = via.as_str(); "question {id}: a yes without its PIN is no answer");
+            return;
+        }
+        log::info!(event = "question_answer", id = id, yes = yes, via = via.as_str(); "question {id}: {} (touched)", if yes { "yes" } else { "no" });
+        self.brain_send(crate::brain_link::confirm_answer(id, yes, via));
         let ours = self.conv.as_mut().is_some_and(|c| {
             let ours = c.answering == Some(id) || c.policy == AnswerPolicy::Swallow(Swallow::Asked);
             if ours {

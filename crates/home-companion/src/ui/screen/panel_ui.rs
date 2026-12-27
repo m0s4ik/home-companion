@@ -177,7 +177,7 @@ impl<S: Screen> Ui<S> {
                 return;
             };
             s.expire(t);
-            let shown = self.panel.borrow().on && self.screen.get_page() == "panel";
+            let shown = self.panel.borrow().on && self.panel_page_shown();
             if shown {
                 // Someone is looking at the page: requests may come again.
                 s.unblock();
@@ -219,6 +219,7 @@ impl<S: Screen> Ui<S> {
     fn close_panel_ask(&self) {
         self.panel.borrow_mut().asking = None;
         self.panel.borrow().ask_timer.stop();
+        self.drop_browser_pad();
         if self.screen.get_dialog() == "panel-ask" {
             self.screen.set_dialog("");
         }
@@ -230,7 +231,26 @@ impl<S: Screen> Ui<S> {
     }
 
     /// Refuse or Allow in the dialog.
-    fn panel_answered(&self, yes: bool) {
+    pub(super) fn panel_answered(&self, yes: bool) {
+        if yes && self.room_locked() {
+            // The PIN is the Allow then ([`Ui::panel_let_in`]).
+            log::warn!(event = "panel"; "browser access: an Allow without the PIN is no answer");
+            return;
+        }
+        self.panel_decided(yes);
+    }
+
+    /// The right PIN under the request: its Allow.
+    pub(super) fn panel_let_in(&self) {
+        self.panel_decided(true);
+    }
+
+    /// Settings → Access from the browser is really on screen (not waiting for the PIN).
+    fn panel_page_shown(&self) -> bool {
+        self.screen.get_page() == "panel" && self.page_allowed("panel")
+    }
+
+    fn panel_decided(&self, yes: bool) {
         let Some(id) = self.panel.borrow_mut().asking.take() else {
             return;
         };
@@ -327,7 +347,7 @@ impl<S: Screen> Ui<S> {
                 return;
             };
             let t = now();
-            let ticket = (on && self.screen.get_page() == "panel")
+            let ticket = (on && self.panel_page_shown())
                 .then(|| s.ticket(t, &mut sessions::system_random).map(String::from))
                 .flatten();
             let devices = s
@@ -532,6 +552,8 @@ impl<S: Screen> PanelHost for Ui<S> {
             );
         }
         self.screen.set_dialog("panel-ask");
+        self.drop_browser_pad();
+        self.render_pin();
         self.wake(WakeSource::Setup);
         self.send(UiEvent::Tap);
     }

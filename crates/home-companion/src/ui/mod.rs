@@ -144,6 +144,34 @@ pub struct HaLine {
     pub repair: bool,
 }
 
+/// The PIN pad as the screen draws it: how many digits are in, never which.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PinView {
+    pub dots: usize,
+    /// The line under the dots, and whether it says something went wrong.
+    pub message: String,
+    pub bad: bool,
+    /// It takes no digit: (the time left or "", why).
+    pub closed: Option<(String, String)>,
+}
+
+/// Settings → Only its own room as the screen draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RoomLockView {
+    /// "off", "on", "new" (the PIN the first time), "again".
+    pub view: &'static str,
+    pub room: String,
+    /// What is in the way ("" nothing), in red or only a notice.
+    pub trouble: String,
+    pub trouble_bad: bool,
+    pub can_turn_on: bool,
+    pub can_repair: bool,
+    pub can_retry: bool,
+    pub pin_title: String,
+    /// The Settings row's value.
+    pub summary: String,
+}
+
 /// The intercom's window as the screen draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IntercomWindow {
@@ -392,6 +420,19 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
+    /// "Only its own room" (screen/room_lock_ui.rs): the pages behind the PIN are locked now, and
+    /// the browsers' requests need the PIN; the only list of the free pages is Rust's.
+    fn set_room_lock(&self, pages_locked: bool, pin_for_browsers: bool);
+    fn on_page_free(&self, f: impl Fn(String) -> bool + 'static);
+    /// The brain's question on screen needs the PIN.
+    fn set_ask_needs_pin(&self, on: bool);
+    /// The PIN pad, wherever it is open, and its keys ("0".."9", "delete", "cancel").
+    fn set_pin(&self, p: &PinView);
+    fn on_pin_key(&self, f: impl Fn(String) + 'static);
+    /// Settings → Only its own room, its Settings row, and its buttons ("on", "off", "change",
+    /// "repair", "check").
+    fn set_room_lock_page(&self, p: &RoomLockView);
+    fn on_room_lock_action(&self, f: impl Fn(String) + 'static);
     fn on_panel_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_panel_revoke(&self, f: impl Fn(String) + 'static);
     fn on_panel_revoke_all(&self, f: impl Fn() + 'static);
@@ -1044,6 +1085,15 @@ macro_rules! impl_screen {
                     panel_ask_text,
                     panel_allow,
                     panel_refuse,
+                    room_lock,
+                    room_lock_intro,
+                    room_lock_room,
+                    room_lock_turn_on,
+                    room_lock_turn_off,
+                    room_lock_change_pin,
+                    room_lock_retry,
+                    room_lock_pin_page,
+                    room_lock_pin_browser,
                     panel_screen,
                     panel_screen_hint,
                     panel_screen_confirm,
@@ -1324,6 +1374,42 @@ macro_rules! impl_screen {
             fn set_panel_ask(&self, line: &str, code: &str) {
                 $m::CompanionWindow::set_panel_ask_line(self, line.into());
                 $m::CompanionWindow::set_panel_ask_code(self, code.into());
+            }
+            fn set_room_lock(&self, pages_locked: bool, pin_for_browsers: bool) {
+                $m::CompanionWindow::set_pages_locked(self, pages_locked);
+                $m::CompanionWindow::set_panel_ask_pin(self, pin_for_browsers);
+            }
+            fn on_page_free(&self, f: impl Fn(String) -> bool + 'static) {
+                $m::CompanionWindow::on_page_free(self, move |p| f(p.into()))
+            }
+            fn set_ask_needs_pin(&self, on: bool) {
+                $m::CompanionWindow::set_ask_needs_pin(self, on);
+            }
+            fn set_pin(&self, p: &PinView) {
+                $m::CompanionWindow::set_pin_dots(self, p.dots as i32);
+                $m::CompanionWindow::set_pin_message(self, p.message.as_str().into());
+                $m::CompanionWindow::set_pin_message_bad(self, p.bad);
+                $m::CompanionWindow::set_pin_closed(self, p.closed.is_some());
+                let (big, text) = p.closed.clone().unwrap_or_default();
+                $m::CompanionWindow::set_pin_closed_big(self, big.into());
+                $m::CompanionWindow::set_pin_closed_text(self, text.into());
+            }
+            fn on_pin_key(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_pin_key(self, move |k| f(k.into()))
+            }
+            fn set_room_lock_page(&self, p: &RoomLockView) {
+                $m::CompanionWindow::set_room_lock_view(self, p.view.into());
+                $m::CompanionWindow::set_room_lock_name(self, p.room.as_str().into());
+                $m::CompanionWindow::set_room_lock_trouble(self, p.trouble.as_str().into());
+                $m::CompanionWindow::set_room_lock_trouble_bad(self, p.trouble_bad);
+                $m::CompanionWindow::set_room_lock_can_turn_on(self, p.can_turn_on);
+                $m::CompanionWindow::set_room_lock_can_repair(self, p.can_repair);
+                $m::CompanionWindow::set_room_lock_can_retry(self, p.can_retry);
+                $m::CompanionWindow::set_room_lock_pin_title(self, p.pin_title.as_str().into());
+                $m::CompanionWindow::set_room_lock_summary(self, p.summary.as_str().into());
+            }
+            fn on_room_lock_action(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_room_lock_action(self, move |a| f(a.into()))
             }
             fn on_panel_toggled(&self, f: impl Fn(bool) + 'static) {
                 $m::CompanionWindow::on_panel_toggled(self, f)

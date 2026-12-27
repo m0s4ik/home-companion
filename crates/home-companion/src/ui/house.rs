@@ -57,6 +57,8 @@ pub struct AskCard {
     pub names: Vec<String>,
     /// Unix seconds: the brain gives up then (and says so with `confirm_done`).
     pub expires_at: i64,
+    /// Only the PIN typed on the screen is a yes (outside the room the device is held to).
+    pub needs_pin: bool,
     /// When it came (unix seconds), for the countdown's full length.
     since: f64,
     /// Yes or No touched then (unix seconds): further taps are ignored.
@@ -78,6 +80,17 @@ impl AskCard {
         } else {
             String::new()
         }
+    }
+
+    /// The same over the PIN pad, whose keys leave less room: the first names only when there are
+    /// more than [`POPUP_NAMES`], then `others` ("and {n} more").
+    pub fn names_short(&self, others: &str) -> String {
+        if self.names.len() <= POPUP_NAMES {
+            return self.names_line();
+        }
+        let (first, rest) = self.names.split_at(POPUP_NAMES - 1);
+        let others = others.replace("{n}", &rest.len().to_string());
+        format!("{} {others}", first.join(", "))
     }
 
     /// A yes came (spoken, waiting for its seconds, or touched): the window says "Doing it…"
@@ -272,6 +285,7 @@ impl HouseCards {
         text: String,
         names: Vec<String>,
         expires_at: i64,
+        needs_pin: bool,
         now_unix: f64,
     ) -> bool {
         if (expires_at as f64) <= now_unix {
@@ -290,6 +304,7 @@ impl HouseCards {
             text,
             names,
             expires_at,
+            needs_pin,
             since: keep.as_ref().map_or(now_unix, |a| a.since),
             tapped: keep.as_ref().and_then(|a| a.tapped),
             pending_until_ms: keep.as_ref().and_then(|a| a.pending_until_ms),
@@ -342,8 +357,22 @@ impl HouseCards {
     }
 
     /// Yes or No touched: the question's id, once (further taps are ignored). The card stays
-    /// until the brain says the question is over (after a yes: "Doing it…").
+    /// until the brain says the question is over (after a yes: "Doing it…"). A yes to a question
+    /// that needs the PIN is no answer: [`HouseCards::pin_answer`] is.
     pub fn answer(&mut self, now_unix: f64, yes: bool) -> Option<i64> {
+        if yes && self.ask.as_ref().is_some_and(|a| a.needs_pin) {
+            return None;
+        }
+        self.tapped(now_unix, yes)
+    }
+
+    /// The right PIN was typed for question `id`: its yes, as [`HouseCards::answer`].
+    pub fn pin_answer(&mut self, id: i64, now_unix: f64) -> Option<i64> {
+        self.ask.as_ref().filter(|a| a.id == id && a.needs_pin)?;
+        self.tapped(now_unix, true)
+    }
+
+    fn tapped(&mut self, now_unix: f64, yes: bool) -> Option<i64> {
         let a = self.ask.as_mut()?;
         if a.tapped.is_some() || a.working() {
             return None;
@@ -690,15 +719,41 @@ mod tests {
             "Chiudo?".into(),
             vec!["Tapparella".into()],
             2000,
+            false,
             1000.0,
         )
+    }
+
+    #[test]
+    fn a_question_that_needs_the_pin_takes_no_plain_yes() {
+        let mut c = HouseCards::default();
+        let confirm = |c: &mut HouseCards| {
+            assert!(c.confirm(42, "Turn it off?".into(), vec![], 1060, true, 1000.0));
+        };
+        confirm(&mut c);
+        assert_eq!(c.answer(1001.0, true), None);
+        assert!(!c.ask.as_ref().unwrap().working());
+        assert_eq!(c.pin_answer(41, 1001.0), None, "another question's PIN");
+        // The brain's replay keeps it so, and Cancel is a No.
+        confirm(&mut c);
+        assert_eq!(c.answer(1002.0, false), Some(42));
+        assert_eq!(c.pin_answer(42, 1002.0), None, "answered already");
+        c.confirm_done(42, Some(false), "screen", vec![], Instant::now());
+        confirm(&mut c);
+        assert_eq!(c.pin_answer(42, 1003.0), Some(42));
+        assert!(c.ask.as_ref().unwrap().working());
+        // Where no PIN is asked, none is taken.
+        let mut c = HouseCards::default();
+        assert!(ask(&mut c, 43));
+        assert_eq!(c.pin_answer(43, 1001.0), None);
+        assert_eq!(c.answer(1001.0, true), Some(43));
     }
 
     #[test]
     fn ask_expires_and_counts_down() {
         let t0 = Instant::now();
         let mut c = HouseCards::default();
-        assert!(c.confirm(42, "Close the blind?".into(), vec![], 1030, 1000.0));
+        assert!(c.confirm(42, "Close the blind?".into(), vec![], 1030, false, 1000.0));
         assert_eq!(c.ask_left(1000.0), 1.0);
         assert!((c.ask_left(1015.0) - 0.5).abs() < 1e-6);
         assert!(!c.tick(t0, 1029.9));
@@ -716,7 +771,7 @@ mod tests {
         assert_eq!(c.take_closed(), None, "once");
         assert_eq!(c.ask_left(1031.0), 0.0);
         // Already over when it arrives: nothing.
-        assert!(!c.confirm(43, "late".into(), vec![], 999, 1000.0));
+        assert!(!c.confirm(43, "late".into(), vec![], 999, false, 1000.0));
         assert!(c.ask.is_none());
     }
 
@@ -883,6 +938,7 @@ mod tests {
             "Chiudo 2 tapparelle?".into(),
             vec!["Tapparella sinistra".into(), "Tapparella destra".into()],
             2000,
+            false,
             1000.0,
         );
         assert_eq!(
