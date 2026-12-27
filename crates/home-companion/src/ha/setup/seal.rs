@@ -54,8 +54,6 @@ pub fn room_lock_on(state_dir: &Path) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gap {
-    /// Not checked yet, or Home Assistant could not be read.
-    Unchecked,
     /// No AI in Home Assistant: its own assistant answers.
     NoAi,
     /// The body's agent is not there.
@@ -76,6 +74,10 @@ pub enum Gap {
     Satellite,
     /// Another satellite of the same name uses another pipeline.
     Namesake,
+    /// Not checked yet, or Home Assistant could not be read; also a reason written by a later
+    /// version.
+    #[serde(other)]
+    Unchecked,
 }
 
 impl Gap {
@@ -285,6 +287,11 @@ mod tests {
         assert_eq!(st.seal, Seal::default());
         let st: State = serde_json::from_str(r#"{"seal": {}}"#).unwrap();
         assert!(!st.seal.is_sealed());
+        // A reason of a later version, after going back to this one: still not sealed, and what
+        // the body made in Home Assistant is not forgotten with it.
+        let text = r#"{"configured": true, "seal": {"gaps": ["of_tomorrow"]}}"#;
+        let st: State = serde_json::from_str(text).unwrap();
+        assert!(st.configured && !st.seal.is_sealed());
         // Kept as it was.
         for seal in [Seal::of(vec![]), Seal::of(Gap::ALL.to_vec())] {
             let st = State {
