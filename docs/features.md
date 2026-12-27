@@ -211,8 +211,8 @@ For a device in a child's room. **Settings → Only its own room** keeps his voi
 The page shows the room, asks for the PIN twice and turns it on. Turning it off, or choosing another PIN, asks for the
 PIN again. It needs an AI in Home Assistant that reaches the
 house **only** through Alfred's tools: when something is in the way the page says what, and **Repair** puts right what
-it can. If that changes later, the device sends no more speech to Home Assistant and says that it takes a grown-up; the
-timers, the music and the other reflexes go on. The room stays the one it was turned on with, even if the device moves
+it can. If that changes later, or the brain has not confirmed the room, the device sends no more speech to Home Assistant and
+says that it takes a grown-up; the timers, the music and the other reflexes go on. The room stays the one it was turned on with, even if the device moves
 to another area: turn it off and on again.
 
 <p align="center">

@@ -3,7 +3,8 @@
 
 //! "Only its own room" and Home Assistant's pipeline: with the mode on, no speech leaves the body
 //! while the setup's check does not say that the pipeline answers only through the brain
-//! (`ha/setup/seal.rs`); the reflexes stay, and it is said and shown that it takes an adult.
+//! (`ha/setup/seal.rs`), or while the brain has not said that it holds the device to its room;
+//! the reflexes stay, and it is said and shown that it takes an adult.
 
 mod common;
 
@@ -85,6 +86,20 @@ fn not_sealed_no_speech_leaves_and_an_adult_is_asked_for() {
     // Shown, then back to the wake word.
     let said = r.views.iter().position(|p| *p == Phase::Speaking).unwrap();
     assert!(r.views[said..].contains(&Phase::Home), "{:?}", r.views);
+}
+
+/// Sealed, but the brain it leads to does not hold the device to its room (an older one, one that
+/// lost its database, a mode whose file nobody can read): it would do any command at once.
+#[test]
+fn sealed_with_a_brain_that_does_not_hold_the_room_sends_nothing() {
+    let dir = StateDir::new("not-held", true);
+    let mut s = Setup::new(quiet_house(8000), vec![TALK_AT_HOME]);
+    s.state_dir = dir.path();
+    s.sealed = true;
+    let r = run_setup(s);
+    nothing_sent(&r);
+    assert_eq!(r.answers(), ["I can't answer now: I need a grown-up."]);
+    assert_eq!(r.outcomes(), [refused()]);
 }
 
 #[test]
@@ -174,7 +189,7 @@ fn not_sealed_the_reflexes_stay() {
     assert_eq!(r.outcomes(), [refused(), ("talk".into(), "reflex".into())]);
 }
 
-/// Sealed with the mode on, or not sealed with it off: a conversation as always.
+/// Sealed and held with the mode on, or neither with it off: a conversation as always.
 #[test]
 fn sealed_or_with_the_mode_off_the_voice_goes_on() {
     for (name, locked, sealed) in [("sealed", true, true), ("mode-off", false, false)] {
@@ -185,6 +200,7 @@ fn sealed_or_with_the_mode_off_the_voice_goes_on() {
         );
         s.state_dir = dir.path();
         s.sealed = sealed;
+        s.held = sealed;
         let r = run_setup(s);
         assert!(r.record.failures.is_empty(), "{name}: {:?}", r.record);
         assert_eq!(r.summary.detections_sent, 1, "{name}");

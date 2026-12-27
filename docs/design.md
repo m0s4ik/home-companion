@@ -90,7 +90,8 @@ rooms are stopped in the brain, and an agent with Home Assistant's own tools, an
 Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
 through the brain (the agent has the body's tools and no others, its pipeline and its satellite are on it). With the
 mode on and that not so, or not known, the body sends no speech to Home Assistant: it says that it takes a grown-up,
-the reflexes stay, and Settings → Home Assistant shows the reason in red. There a repair puts all of it back, the user's
+the reflexes stay, and Settings → Home Assistant shows the reason in red. The same while the brain itself has not said
+that it holds the device to its room ([Only its own room](#only-its-own-room)). There a repair puts all of it back, the user's
 own choices included. A change made in Home Assistant is seen at the next check: at start, once a day, when Home
 Assistant connects again, when the page is opened.
 
@@ -169,7 +170,9 @@ changes. This is the body's half; which command is outside the room is the brain
   (`seal_from_setup`, the one place where the page asks it): with something missing the page says what and offers
   "Repair", and an answer that never comes counts as missing.
 - **The brain** is told the area (`room_lock.set`) at every connection and at every change, and again each minute until
-  it takes it. The body is the source, the brain keeps the last one across its restarts.
+  it takes it. The body is the source, the brain keeps the last one across its restarts. The voice waits for its answer
+  (`Presence::held`): on every new connection, with a brain that refuses it or does not know the mode, and with a file
+  that cannot be read (which room it was is not known then), no speech goes to Home Assistant.
 
 What it is not: a way to keep out someone with a terminal, Home Assistant's own app or the network. Four digits hold a
 curious finger because of the waits, not because of the hash.

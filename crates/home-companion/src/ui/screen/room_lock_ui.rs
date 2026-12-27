@@ -15,6 +15,8 @@
 //!   and changing its PIN ask for it once more: whoever finds the page open cannot.
 //! - A page the device opens by itself (after a restart, at the end of a mirroring) neither asks
 //!   for the PIN nor goes round it: it does not open.
+//! - The brain is what holds the voice to the room: the core sends no speech until it has said that
+//!   it does ([`LockUi::held`]).
 //! - The pad takes the PIN from fingers only: never from a voice, and the remote screen neither
 //!   sees nor touches it (remote_ui.rs: its dialogs, its page and every question are hidden).
 
@@ -246,8 +248,10 @@ impl Told {
         let Some(sent) = self.sent.pop_front() else {
             return false;
         };
-        // A brain that does not know the mode holds nothing: right when it is off.
-        let took = answer.is_some_and(|a| a["ok"] == true || sent.is_none());
+        // A brain that does not know the mode holds nothing: right when it is off. Any other No
+        // to that is one that still holds the room (it could not save).
+        let took = answer
+            .is_some_and(|a| a["ok"] == true || (sent.is_none() && brain_link::unknown_command(a)));
         self.known = took.then_some(sent);
         let say = !took && !self.complained;
         self.complained = !took;
@@ -289,6 +293,16 @@ impl LockUi {
             return None;
         }
         Some(self.lock.room().map(|(a, _)| a.to_string()))
+    }
+
+    /// The brain has said, on this connection, that it holds the device to the room of the file.
+    /// Never with a file that cannot be read: which room it was is not known here, and a brain
+    /// that lost it too would hold none.
+    fn held(&self) -> bool {
+        let taken = self.told.known.as_ref().and_then(Option::as_deref);
+        self.lock
+            .room()
+            .is_some_and(|(area, _)| taken == Some(area))
     }
 }
 
@@ -855,7 +869,7 @@ impl<S: Screen> Ui<S> {
                 } else if r.seal_from.is_some() {
                     v.trouble = l.text("ha_checking").to_string();
                     v.trouble_bad = false;
-                } else if r.told.known != r.wanted_room() {
+                } else if !r.held() {
                     v.trouble = word(&l, "room_lock_not_told", name);
                     v.trouble_bad = false;
                 }
@@ -876,6 +890,7 @@ impl<S: Screen> Ui<S> {
                     (Here::OldBrain, _) => word(&l, "room_lock_old_brain", name),
                     (Here::Room(..), Some(why)) => why,
                     (Here::Room(..), None) if r.seal.is_none() => l.text("ha_checking").to_string(),
+                    _ if r.told.complained => word(&l, "room_lock_still_held", name),
                     _ => String::new(),
                 };
                 v.can_retry = matches!(
@@ -990,8 +1005,16 @@ impl<S: Screen> Ui<S> {
 
     // ---- The brain ---------------------------------------------------------------------------
 
+    /// The core is told whether the brain holds the device to its room ([`LockUi::held`]): after
+    /// every change of the two.
+    pub(super) fn tell_core(&self) {
+        let held = self.room_lock.borrow().held();
+        self.presence.borrow().set_held(held);
+    }
+
     /// The brain is told the room it is to hold the device to (or none), once until it changes.
     fn tell_brain(&self) {
+        self.tell_core();
         let Some(b) = &self.brain else { return };
         let mut r = self.room_lock.borrow_mut();
         let want = r.wanted_room();
@@ -1000,31 +1023,29 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A new connection to the brain: told again, whatever it knew.
+    /// A new connection to the brain, or none any more: told again, whatever it knew.
     pub(super) fn room_lock_brain(&self, present: bool) {
         self.room_lock.borrow_mut().told.connected(present);
         if present {
             self.reload_room_lock();
-            self.tell_brain();
         }
+        self.tell_brain();
         self.refresh_room_lock();
     }
 
     /// The brain's answer to `room_lock.*` (None: it did not answer).
     pub(super) fn room_lock_reply(&self, cmd: &str, answer: Option<&Value>) {
-        let old = answer
-            .and_then(|a| a["error"].as_str())
-            .is_some_and(|e| e.starts_with("unknown command"));
         match cmd {
             "room_lock.set" => {
                 if self.room_lock.borrow_mut().told.answered(answer) {
                     log::warn!(event = "room_lock"; "room lock: the brain has not taken the room: {}", answer.map_or("no answer".into(), |a| a["error"].to_string()));
                 }
+                self.tell_core();
             }
             "room_lock.here" => {
                 let here = match answer {
                     None => Here::NoBrain,
-                    Some(_) if old => Here::OldBrain,
+                    Some(a) if brain_link::unknown_command(a) => Here::OldBrain,
                     Some(a) => match brain_link::room_of(a) {
                         Some((area, room)) => Here::Room(area, room),
                         None if brain_link::no_area(a) => Here::None,
@@ -2164,6 +2185,8 @@ mod tests {
         until("the brain held to it", &|| {
             b.room_lock().as_deref() == Some("kids_room")
         });
+        // The voice goes out from here on.
+        until("the body told so", &|| ui.presence.borrow().held());
 
         sent(&rx);
         let close = json!({"entity_id": "cover.living", "service": "close_cover"});
@@ -2275,6 +2298,95 @@ mod tests {
         assert_eq!(t.known, kids());
         // A file nobody can read: it keeps the room it knows.
         assert_eq!(t.next(None), None);
+
+        // Turned off, and the brain cannot save it: it still holds the room, and is told again.
+        let full = json!({"ok": false, "error": "the room lock was not saved: disk full"});
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert!(t.answered(Some(&full)));
+        assert_eq!(t.known, None);
+        assert_eq!(t.next(Some(None)), Some(None));
+        assert!(!t.answered(Some(&ok)));
+        assert_eq!(t.known, Some(None));
+    }
+
+    /// The core sends no speech until the brain has said, on this connection, that it holds the
+    /// device to its room ([`crate::ha::presence::Presence::held`]).
+    #[test]
+    fn the_voice_waits_for_a_brain_that_holds_the_room() {
+        let (ui, dir, _rx) = locked("lock-held");
+        let held = || ui.presence.borrow().held();
+        let set = |answer: Option<&Value>| ui.room_lock_reply("room_lock.set", answer);
+        let ok = json!({"ok": true});
+        let old = json!({"ok": false, "error": "unknown command \"room_lock.set\""});
+        let minute = || ui.tick_room_lock(Instant::now(), true);
+        assert!(!held());
+        ui.room_lock_brain(true);
+        assert!(!held(), "told, not answered");
+        for refused in [None, Some(&old)] {
+            set(refused);
+            assert!(!held(), "{refused:?}");
+            minute();
+        }
+        set(Some(&ok));
+        assert!(held());
+        // The brain gone, or another one there: not known until it answers.
+        ui.room_lock_brain(false);
+        assert!(!held());
+        ui.room_lock_brain(true);
+        assert!(!held());
+        set(Some(&ok));
+        assert!(held());
+        // Another room of the same connection: neither until it is taken.
+        ui.room_lock
+            .borrow_mut()
+            .lock
+            .enable("attic", "Attic", "2580", &mut system_random)
+            .unwrap();
+        minute();
+        assert!(!held());
+        set(Some(&ok));
+        assert!(held());
+        // A file nobody can read says no room: the brain may hold one or none.
+        std::fs::write(dir.join(FILE), "?").unwrap();
+        minute();
+        assert!(ui.room_locked() && !held());
+        ui.room_lock_brain(true);
+        assert!(!held());
+        // Off: nothing to hold it to.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        minute();
+        set(Some(&ok));
+        assert!(!ui.room_locked() && !held());
+        done(&dir);
+    }
+
+    /// The mode turned off and the brain still held to the room (it cannot save it): the page
+    /// says so, and the brain is told again every minute.
+    #[test]
+    fn off_and_the_brain_not_yet_the_page_says_so() {
+        let (ui, dir, _rx) = locked("lock-off-not-told");
+        let w = &ui.screen;
+        let cmds = with_setup(&ui);
+        let ok = json!({"ok": true});
+        let full = json!({"ok": false, "error": "the room lock was not saved: disk full"});
+        let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
+        ui.room_lock_brain(true);
+        ui.room_lock_reply("room_lock.set", Some(&ok));
+        open(&ui, PAGE);
+        type_pin(&ui, "2580");
+        answered(&ui, &cmds, false, &[]);
+        assert_eq!(w.get_room_lock_trouble(), "");
+        w.invoke_room_lock_action("off".into());
+        type_pin(&ui, "2580");
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        assert_eq!(w.get_room_lock_view(), "off");
+        assert_eq!(w.get_room_lock_trouble(), "", "on its way");
+        ui.room_lock_reply("room_lock.set", Some(&full));
+        assert_ne!(w.get_room_lock_trouble(), "");
+        ui.tick_room_lock(Instant::now(), true);
+        ui.room_lock_reply("room_lock.set", Some(&ok));
+        assert_eq!(w.get_room_lock_trouble(), "");
+        done(&dir);
     }
 
     /// The same from the screen: the connection, the minutes, a change of the mode.

@@ -1640,10 +1640,12 @@ impl Core {
     }
 
     /// "Only its own room" is on and Home Assistant's pipeline is not known to answer only through
-    /// the brain (`ha/setup/seal.rs`): no speech goes there. The reflexes stay.
+    /// the brain (`ha/setup/seal.rs`), or the brain not known to hold the device to its room
+    /// (`ui/screen/room_lock_ui.rs`): no speech goes there. The reflexes stay.
     fn voice_off(&self) -> bool {
         let dir = self.d.settings.as_ref().and_then(|s| s.path.parent());
-        dir.is_some_and(crate::room_lock::is_on) && !self.d.presence.sealed()
+        dir.is_some_and(crate::room_lock::is_on)
+            && !(self.d.presence.sealed() && self.d.presence.held())
     }
 
     /// The conversation whose pipeline did not open ends: said and shown that it takes an
@@ -1659,7 +1661,8 @@ impl Core {
             self.go_idle();
             return;
         }
-        log::warn!(event = "voice_off"; "only its own room: the voice is not sealed, nothing sent to Home Assistant");
+        let (sealed, held) = (self.d.presence.sealed(), self.d.presence.held());
+        log::warn!(event = "voice_off", sealed = sealed, held = held; "only its own room: nothing sent to Home Assistant (only through the brain: {sealed}; the brain holds the room: {held})");
         let text = match &self.d.reflexes {
             Some(r) => r.text("reflex_adult_needed", &[]),
             // Without the reflexes the core has no words of the locale.

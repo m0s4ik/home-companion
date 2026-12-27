@@ -8,8 +8,8 @@
 //!
 //! - The mode is on **if and only if the file is there** ([`is_on`]): removing it from a terminal is the way
 //!   back in for who forgot the PIN. A file that is there but cannot be read (damaged, wrong
-//!   permissions) is the mode on with no PIN that opens: it fails closed, and the pad says to
-//!   reset it from a terminal.
+//!   permissions) is the mode on with no PIN that opens and no speech for Home Assistant: it fails
+//!   closed, and the pad says to reset it from a terminal.
 //! - Only a salted SHA-256 of the PIN is kept. Four digits are ten thousand tries for whoever has
 //!   the file: the hash keeps the PIN out of sight, what keeps a finger out are the waits.
 //! - [`FREE_TRIES`] wrong PINs, then a wait after each further one ([`WAITS`], the last repeats).

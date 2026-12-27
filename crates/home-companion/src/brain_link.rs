@@ -177,6 +177,13 @@ pub fn no_area(answer: &Value) -> bool {
     answer["code"] == "no_area"
 }
 
+/// The brain's answer to a request it does not know: an older version.
+pub fn unknown_command(answer: &Value) -> bool {
+    answer["error"]
+        .as_str()
+        .is_some_and(|e| e.starts_with("unknown command"))
+}
+
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
 /// question open on the screen when the user spoke (None: it answers nothing). `follows`: the
 /// microphone opened by itself after an answer (his question, conversation mode), so the user

@@ -14,8 +14,10 @@
 //! (`home-companion ha-setup check`) has no core: [`Presence::of_port`] looks for the
 //! connection among the system's ([`established`]).
 //!
-//! It carries one more thing, the other way round: the setup tells the core whether that
-//! connection leads only to the body's own agent and tools ([`Presence::sealed`]).
+//! It carries two more things, the other way round, both for "Only its own room": the setup tells
+//! the core whether that connection leads only to the body's own agent and tools
+//! ([`Presence::sealed`]), and the screen whether the brain behind them holds the device to its
+//! room ([`Presence::held`]).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,6 +34,8 @@ struct Now {
     port: Option<u16>,
     /// See [`Presence::sealed`].
     sealed: bool,
+    /// See [`Presence::held`].
+    held: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +54,7 @@ impl Presence {
             since: Instant::now(),
             port,
             sealed: false,
+            held: false,
         })))
     }
 
@@ -82,6 +87,18 @@ impl Presence {
     /// it so. "Only its own room" sends no speech otherwise.
     pub fn sealed(&self) -> bool {
         self.lock().sealed
+    }
+
+    /// Told by the screen, from the brain's last answer (`ui/screen/room_lock_ui.rs`).
+    pub fn set_held(&self, held: bool) {
+        self.lock().held = held;
+    }
+
+    /// The brain has said, on this connection, that it holds the device to the room it is kept
+    /// to: one that has not would do any command at once. "Only its own room" sends no speech
+    /// otherwise.
+    pub fn held(&self) -> bool {
+        self.lock().held
     }
 
     pub fn is_away(&self) -> bool {

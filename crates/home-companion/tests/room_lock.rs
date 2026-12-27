@@ -192,7 +192,8 @@ impl Rig {
         })
     }
 
-    /// The body with this brain; `room`: held to it, its voice sealed.
+    /// The body with this brain; `room`: held to it (the brain has said so before the body
+    /// starts, [`Rig::wire`]), its voice sealed.
     fn body(&self, room: Option<&'static str>, steps: Vec<Step>, presses: Vec<Press>) -> Setup {
         let state = self.dir.join("body");
         std::fs::create_dir_all(&state).unwrap();
@@ -202,6 +203,7 @@ impl Rig {
         let mut s = Setup::new(Scenario { ping: false, steps }, presses);
         s.state_dir = Some(state);
         s.sealed = room.is_some();
+        s.held = room.is_some();
         s.brain = Some(self.wire(room));
         s
     }

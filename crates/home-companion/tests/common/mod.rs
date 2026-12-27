@@ -400,6 +400,8 @@ pub struct Setup {
     pub state_dir: Option<std::path::PathBuf>,
     /// The setup found that the voice goes only through the brain.
     pub sealed: bool,
+    /// The brain said that it holds the device to its room.
+    pub held: bool,
     /// The stop word is said once, as soon as it is listened for.
     pub stop_word: bool,
     /// The brain itself (None: only what it is sent is recorded).
@@ -424,6 +426,7 @@ impl Setup {
             timers: None,
             state_dir: None,
             sealed: false,
+            held: false,
             stop_word: false,
             brain: None,
         }
@@ -641,6 +644,7 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     let presence = home_companion::ha::presence::Presence::default();
     presence.set_sealed(setup.sealed);
+    presence.set_held(setup.held);
     if setup.stop_word {
         let (mic, tx, stop) = (mic.clone(), core_tx.clone(), pump_stop.clone());
         std::thread::spawn(move || {

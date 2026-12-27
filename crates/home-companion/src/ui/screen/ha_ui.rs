@@ -364,6 +364,7 @@ impl<S: Screen> Ui<S> {
     /// Whether Home Assistant is connected to the satellite (the core tells it).
     pub fn set_presence(&self, p: crate::ha::presence::Presence) {
         *self.presence.borrow_mut() = p;
+        self.tell_core();
     }
 
     pub fn set_ha_setup(&self, s: crate::ha::setup::Setup) {
