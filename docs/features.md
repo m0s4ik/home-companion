@@ -193,6 +193,47 @@ a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls i
 <img src="images/house-done-asked.png" width="400" alt="The same window after the yes: Living room blind, Closed, with Undo and its time"> <!-- state: house-done-asked -->
 </p>
 
+## 🔒 Only its own room
+
+For a device in a child's room. **Settings → Only its own room** keeps his voice commands to the room the device is in
+(its area in Home Assistant):
+
+- what is in that room works as always: lights at once, a blind after the yes;
+- **anything else in the house waits for a 4-digit PIN** typed on the screen within a minute. A spoken "yes" does
+  nothing, and the PIN is never taken by voice;
+- scenes, scripts and buttons always need the PIN, even in the room: they can act anywhere. So does a group with a
+  member elsewhere, and a device without a room;
+- the settings, the memories, the conversations, Home Assistant's pages and view, and letting in a new browser are
+  behind the same PIN. They lock again at the home screen, with the screen off, or after a while without a touch;
+- locks, alarms, doors and gates stay out of reach, PIN or not.
+
+The page shows the room, asks for the PIN twice and turns it on. It needs an AI in Home Assistant that reaches the
+house **only** through Alfred's tools: when something is in the way the page says what, and **Repair** puts right what
+it can. If that changes later, the device sends no more speech to Home Assistant and says that it takes a grown-up; the
+timers, the music and the other reflexes go on. The room stays the one it was turned on with, even if the device moves
+to another area: turn it off and on again.
+
+<p align="center">
+<img src="images/house-ask-pin.png" width="400" alt="To turn off the kitchen light the PIN is needed: a keypad, Cancel and the time left"> <!-- state: house-ask-pin -->
+<img src="images/room-lock.png" width="400" alt="Only its own room: what it does, the room of the device and Turn on"> <!-- state: room-lock -->
+</p>
+
+**Forgotten PIN**: from a terminal on the device, `sudo rm /var/lib/home-companion/room-lock.json` turns it off within
+a minute. After five wrong PINs each further one waits: 1, 5, 15, then 60 minutes.
+
+What it does **not** stop:
+
+- your own automations started by a sentence: Home Assistant runs them before the AI ever hears it
+  ([how to keep one to some devices](automations.md#sentences-and-a-device-kept-to-its-room));
+- questions: "is the front door open?" is still answered;
+- the tiles on the board, which are the ones you put there, and the browsers already let in;
+- what Home Assistant shows as something of that room but acts elsewhere: a group of lights made in the Zigbee bridge
+  looks like one light, a helper (a switch, a number, a list) or a robot vacuum goes where it goes. Give those no
+  room, and they need the PIN.
+
+A change of the AI or of the voice assistant made in Home Assistant is noticed at the next check: at start, when Home
+Assistant connects again, once a day, or when that page is opened.
+
 ## 🔕 The control centre and do not disturb
 
 A pull from the top edge opens the control centre: Wi-Fi, AirPlay, the microphone, night mode, do not disturb and

@@ -185,6 +185,21 @@ automation:
         data: {volume_level: "{{ before }}"}
 ```
 
+## Sentences, and a device kept to its room
+
+A sentence that starts an automation (`trigger: conversation`) is run by Home Assistant itself, before the AI and the
+device's tools: [Only its own room](features.md#-only-its-own-room) never sees it, whatever it moves. Keep such an
+automation away from a child's device with a condition on where the sentence was said:
+
+```yaml
+triggers:
+  - trigger: conversation
+    command: open the garage
+conditions:
+  # Not from this satellite; one that was typed (no device) passes.
+  - "{{ trigger.device_id != device_id('assist_satellite.alfred_kids_room') }}"
+```
+
 ## The intercom's signals
 
 Two companions tell each other about their messages and calls with the event `home_companion_intercom` on Home
