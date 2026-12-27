@@ -33,8 +33,8 @@
 //! (with the satellite's options as they were) and [`unlink`] removes exactly that. A row that
 //! differs because of the user's choice in Home Assistant (another pipeline on the satellite, the
 //! agent's tools changed) is yellow, and only its own "Repair" puts it back. Not so with "only its
-//! room" on: there every repair leaves the agent the body's tools alone, and the pipeline and the
-//! satellite on it ([`seal`]).
+//! own room" on: there every repair leaves the agent the body's tools alone, and the pipeline and
+//! the satellite on it ([`seal`]).
 //!
 //! Everything goes through [`Api`] (Home Assistant's WebSocket and REST APIs): [`HaApi`] on the
 //! device, a fake in the tests.
