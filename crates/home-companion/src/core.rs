@@ -653,6 +653,8 @@ const RETRY_KEEP_MAX: usize = 16_000 * 30;
 const ASKED_QUIET: Duration = Duration::from_secs(6);
 /// A local answer stays on screen this long.
 const LOCAL_ANSWER: Duration = Duration::from_secs(5);
+/// `reflex_adult_needed` when no words are loaded (the reflexes off in the configuration).
+const ADULT_NEEDED: &str = "I can't answer now: I need a grown-up.";
 
 const BARS: usize = 72;
 
@@ -1579,10 +1581,7 @@ impl Core {
             self.open_pipeline()
         };
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         let listen = if window {
@@ -1596,8 +1595,12 @@ impl Core {
     }
 
     /// Starts Home Assistant's pipeline for the current conversation (detection, run-pipeline,
-    /// audio-start); false if the connection failed. Only with no run open (see [`Run`]).
+    /// audio-start); false if the connection failed, or if the speech may not go there
+    /// ([`Self::voice_off`]): then [`Self::not_opened`]. Only with no run open (see [`Run`]).
     fn open_pipeline(&mut self) -> bool {
+        if self.voice_off() {
+            return false;
+        }
         let detection = Message::Detection(wyoming::Detection {
             name: Some(self.cfg.wake_name.clone()),
             timestamp: None,
@@ -1625,6 +1628,57 @@ impl Core {
         }
         self.summary.detections_sent += 1;
         ok
+    }
+
+    /// "Only its room" is on and Home Assistant's pipeline is not known to answer only through
+    /// the brain (`ha/setup/seal.rs`): no speech goes there. The reflexes stay.
+    fn voice_off(&self) -> bool {
+        let dir = self.d.settings.as_ref().and_then(|s| s.path.parent());
+        dir.is_some_and(crate::ha::setup::seal::room_lock_on) && !self.d.presence.sealed()
+    }
+
+    /// The conversation whose pipeline did not open ends: said and shown that it takes an
+    /// adult if the voice is off, quietly if the connection failed.
+    fn not_opened(&mut self) {
+        self.mic_idle();
+        self.d.mic.request_reset();
+        self.stop_recorder();
+        self.listen_deadline = None;
+        self.think_deadline = None;
+        if !self.voice_off() {
+            self.close("disconnected");
+            self.go_idle();
+            return;
+        }
+        log::warn!(event = "voice_off"; "only its room: the voice is not sealed, nothing sent to Home Assistant");
+        let text = match &self.d.reflexes {
+            Some(r) => r.text("reflex_adult_needed", &[]),
+            // Without the reflexes the core has no words of the locale.
+            None => ADULT_NEEDED.to_string(),
+        };
+        self.speaking_text = text.clone();
+        let clip = self.clip("error");
+        match (&self.d.voice, clip) {
+            (Some(v), Some(cue)) if !self.dnd(now_unix()) => {
+                let id = self.next_voice_id;
+                v.say(id, &text, self.ha.is_connected());
+                self.next_voice_id += 1;
+                self.voice_wait = Some(VoiceWait {
+                    id,
+                    cue,
+                    text: text.clone(),
+                    deadline: Instant::now() + crate::voice::VOICE_WAIT,
+                });
+            }
+            _ => self.cue("error"),
+        }
+        if let Some(c) = &mut self.conv {
+            c.answer = text.clone();
+        }
+        self.ui(UiCommand::Answer(text));
+        self.wave.clear();
+        self.local_until = Some(Instant::now() + LOCAL_ANSWER);
+        self.set_phase(Phase::Speaking);
     }
 
     /// The run that failed with `stt-provider-missing`, once more: the pipeline again, the audio
@@ -1668,10 +1722,7 @@ impl Core {
             c.live_offset = frames;
         }
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         if self.phase == Phase::Thinking {
@@ -2453,10 +2504,7 @@ impl Core {
             if over { ", speech over" } else { ", then live" }
         );
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         if over {
