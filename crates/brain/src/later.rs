@@ -1,0 +1,1335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! House commands for later ("turn the light off in half an hour"), as Home Assistant
+//! automations: Home Assistant carries them out, with every device of ours switched off. This
+//! module is the pure part: a command to an automation's configuration ([`to_automation`]) and
+//! back ([`from_automation`]), and how a command went ([`status`]). No Home Assistant, no clock,
+//! no gates here: whoever calls has passed the command through `safety` first.
+//!
+//! The automation (tried on Home Assistant 2026.12.3):
+//!
+//! - a `time` trigger at the local time;
+//! - a condition on the date. Once: the full date with the year and the UTC offset, so it never
+//!   runs on another day (Home Assistant off at that time = missed, never late) nor in the wrong
+//!   one of the two hours when the clocks go back. Repeating: from the first date on, and the
+//!   days of the week;
+//! - the command;
+//! - once: as the last step the automation switches itself off. Off = it ran to the end; still
+//!   on after running = the command failed; on and never ran = missed.
+//!
+//! Home Assistant evaluates strings with `{{` or `{%` in conditions, targets and data. The two
+//! templates here are written by this module around digits of its own; entity ids, services and
+//! values are checked by strict rules ([`check`]), both before writing and after reading. The
+//! name and the room are free text and go only where nothing is evaluated (`alias`,
+//! `description`).
+//!
+//! For the callers:
+//!
+//! - an id is used once: an automation made again under an old id starts switched off when the
+//!   old one had ended. After creating, wait for the automation in the states ([`find_ours`]) and
+//!   see that it is on ([`Seen::armed`]): Home Assistant answers "ok" also when its configuration
+//!   does not load `automations.yaml`, and older versions may give a new automation the state of
+//!   a deleted one with the same name;
+//! - a Home Assistant that crashed forgets up to 15 minutes of states: a command that ran may
+//!   look missed. Before saying so, read its logbook ([`Seen::with_logbook`]).
+
+use serde_json::{Map, Value, json};
+
+/// What every id starts with: automations without it are the user's and never touched.
+pub const ID_PREFIX: &str = "home_companion_later_";
+/// How long after its time a command may still be starting, before it counts as missed (s).
+pub const GRACE: i64 = 60;
+/// A command is made at least this long before its time: Home Assistant has to load it (s).
+pub const MIN_LEAD: i64 = 5;
+/// And at most this long (s): a year.
+pub const MAX_LEAD: i64 = 366 * DAY;
+/// Devices in one command.
+pub const MAX_ENTITIES: usize = 50;
+
+const DAY: i64 = 86_400;
+const NAME_MAX: usize = 120;
+const TEXT_MAX: usize = 100;
+const ROOM: &str = "home-companion; room: ";
+const NO_ROOM: &str = "home-companion";
+const ONCE: (&str, &str) = ("{{ now().strftime('%Y-%m-%d %z') == '", "' }}");
+const FROM: (&str, &str) = ("{{ now().strftime('%Y-%m-%d') >= '", "' }}");
+const WEEK: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// Services whose effect depends on the state they find: at a later time nobody knows it.
+const RELATIVE: &[&str] = &[
+    "toggle",
+    "volume_up",
+    "volume_down",
+    "media_play_pause",
+    "media_next_track",
+    "media_previous_track",
+];
+const PERCENT: &[&str] = &["position", "brightness_pct", "percentage", "humidity"];
+
+/// The word of the tool for how often.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Once,
+    Daily,
+    Weekly,
+    Weekdays,
+    Weekend,
+}
+
+impl Repeat {
+    pub fn parse(s: &str) -> Option<Repeat> {
+        Some(match s {
+            "" | "once" => Repeat::Once,
+            "daily" => Repeat::Daily,
+            "weekly" => Repeat::Weekly,
+            "weekdays" => Repeat::Weekdays,
+            "weekend" => Repeat::Weekend,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Repeat::Once => "once",
+            Repeat::Daily => "daily",
+            Repeat::Weekly => "weekly",
+            Repeat::Weekdays => "weekdays",
+            Repeat::Weekend => "weekend",
+        }
+    }
+}
+
+/// The days of a repeating command (0 = Monday).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Days {
+    All,
+    One(u8),
+    Weekdays,
+    Weekend,
+}
+
+impl Days {
+    fn has(self, day: i64) -> bool {
+        let w = weekday(day);
+        match self {
+            Days::All => true,
+            Days::One(d) => w == d,
+            Days::Weekdays => w < 5,
+            Days::Weekend => w >= 5,
+        }
+    }
+
+    /// The names in Home Assistant's time condition (none for every day: no condition).
+    fn names(self) -> &'static [&'static str] {
+        match self {
+            Days::All => &[],
+            Days::One(d) => &WEEK[(d as usize % 7)..=(d as usize % 7)],
+            Days::Weekdays => &WEEK[..5],
+            Days::Weekend => &WEEK[5..],
+        }
+    }
+
+    fn of(names: &[&str]) -> Option<Days> {
+        let mut at: Vec<usize> = names
+            .iter()
+            .map(|n| WEEK.iter().position(|w| w == n))
+            .collect::<Option<_>>()?;
+        at.sort_unstable();
+        match at.as_slice() {
+            [d] => Some(Days::One(*d as u8)),
+            [0, 1, 2, 3, 4] => Some(Days::Weekdays),
+            [5, 6] => Some(Days::Weekend),
+            [0, 1, 2, 3, 4, 5, 6] => Some(Days::All),
+            _ => None,
+        }
+    }
+}
+
+/// When: a moment, or a local time on some days of the week.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Timing {
+    Once {
+        /// Seconds since the epoch.
+        at: i64,
+        /// Home Assistant's local time then: seconds east of UTC, whole minutes.
+        offset: i64,
+    },
+    Every {
+        days: Days,
+        /// The first local day it may run (days since 1970-01-01).
+        from: i64,
+        /// Seconds after local midnight.
+        second: u32,
+    },
+}
+
+/// Seconds east of UTC at a moment, in Home Assistant's time zone (`clock::local(t).offset` on a
+/// device with the same zone). Home Assistant's trigger is on its own clock: with the wrong zone
+/// a command does not run at a wrong time, its date check makes it missed.
+pub type Zone<'a> = &'a dyn Fn(i64) -> i64;
+
+impl Timing {
+    /// The time of a new command asked at `now`: `at` is its (first) time.
+    pub fn new(at: i64, repeat: Repeat, now: i64, zone: Zone) -> Result<Timing, String> {
+        if at < now + MIN_LEAD {
+            return Err("when: that time is already past".into());
+        }
+        if at > now + MAX_LEAD {
+            return Err("when: at most a year from now".into());
+        }
+        let offset = zone(at);
+        if offset % 60 != 0 || offset.abs() >= DAY {
+            return Err("when: this time zone is not supported".into());
+        }
+        let day = (at + offset).div_euclid(DAY);
+        let days = match repeat {
+            Repeat::Once => return Ok(Timing::Once { at, offset }),
+            Repeat::Daily => Days::All,
+            Repeat::Weekly => Days::One(weekday(day)),
+            Repeat::Weekdays => Days::Weekdays,
+            Repeat::Weekend => Days::Weekend,
+        };
+        Ok(Timing::Every {
+            days,
+            from: day,
+            second: (at + offset).rem_euclid(DAY) as u32,
+        })
+    }
+
+    pub fn repeat(&self) -> Repeat {
+        match self {
+            Timing::Once { .. } => Repeat::Once,
+            Timing::Every { days, .. } => match days {
+                Days::All => Repeat::Daily,
+                Days::One(_) => Repeat::Weekly,
+                Days::Weekdays => Repeat::Weekdays,
+                Days::Weekend => Repeat::Weekend,
+            },
+        }
+    }
+
+    /// The next time it is due after `now` (None: a single one that is past).
+    pub fn next(&self, now: i64, zone: Zone) -> Option<i64> {
+        match *self {
+            Timing::Once { at, .. } => (at > now).then_some(at),
+            Timing::Every { from, .. } => {
+                let today = (now + zone(now)).div_euclid(DAY).max(from);
+                // Two weeks: a weekly one whose day has no such hour runs the week after.
+                (today..=today + 14)
+                    .filter_map(|d| self.on(d, zone))
+                    .find(|t| *t > now)
+            }
+        }
+    }
+
+    /// The last time it was due, up to `now`.
+    pub fn last(&self, now: i64, zone: Zone) -> Option<i64> {
+        match *self {
+            Timing::Once { at, .. } => (at <= now).then_some(at),
+            Timing::Every { from, .. } => {
+                let today = (now + zone(now)).div_euclid(DAY);
+                (from.max(today - 14)..=today)
+                    .rev()
+                    .filter_map(|d| self.on(d, zone))
+                    .find(|t| *t <= now)
+            }
+        }
+    }
+
+    /// When a repeating command is due on a local day: None on the other days, and on the day
+    /// whose clocks skip that hour (Home Assistant does not run it then). On the day that has
+    /// the hour twice Home Assistant runs it twice (the same absolute command): the first.
+    fn on(&self, day: i64, zone: Zone) -> Option<i64> {
+        let Timing::Every { days, from, second } = *self else {
+            return None;
+        };
+        if day < from || !days.has(day) {
+            return None;
+        }
+        let wall = day * DAY + second as i64;
+        [zone(wall - DAY), zone(wall + DAY)]
+            .into_iter()
+            .filter(|o| zone(wall - o) == *o)
+            .map(|o| wall - o)
+            .min()
+    }
+}
+
+/// One command for later.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Later {
+    /// [`new_id`]'s, prefix included.
+    pub id: String,
+    /// What the user reads in our list and in Home Assistant's ("Alfred: Blind to 20%").
+    pub name: String,
+    /// One kind of device (one domain): several kinds are several commands.
+    pub entity_ids: Vec<String>,
+    /// Without the domain: `turn_off`.
+    pub service: String,
+    /// An object, `{}` when the service takes nothing.
+    pub data: Value,
+    pub timing: Timing,
+    /// The room it was asked from (for "cancelling another room's asks for the PIN"). None:
+    /// unknown, to be treated as another room.
+    pub room: Option<String>,
+}
+
+/// Why an automation is not a command of ours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreadable {
+    /// The user's: no prefix in its id. Never shown, changed or deleted by us.
+    NotOurs,
+    /// Ours by its id, changed by hand into something we cannot tell: it goes on in Home
+    /// Assistant; in the list it has only its name.
+    Edited { name: String, why: String },
+}
+
+/// A new id: the time in milliseconds and any number that differs between two devices asking in
+/// the same one.
+pub fn new_id(now_ms: i64, salt: u32) -> String {
+    format!("{ID_PREFIX}{}_{salt:08x}", now_ms.max(0))
+}
+
+/// Ours: the prefix, then 1 to 40 of `a-z 0-9 _` (it goes into a URL as it is).
+pub fn is_our_id(id: &str) -> bool {
+    id.strip_prefix(ID_PREFIX)
+        .is_some_and(|r| (1..=40).contains(&r.len()) && r.bytes().all(slug_byte))
+}
+
+/// Everything Home Assistant would evaluate, before it is written and after it is read:
+///
+/// - the id is one of ours;
+/// - entity ids: `domain.object`, only `a-z 0-9 _`, `object` not empty, not starting or ending
+///   with `_`, all of one domain, none twice, 1 to [`MAX_ENTITIES`] (no `all`, no templates);
+/// - the service is one `home_control` knows for that domain, by its own name, and absolute (no
+///   `toggle`, no `volume_up`);
+/// - data: only the fields of that service; numbers, booleans, up to 4 numbers in a list
+///   (a colour), or a text of up to 100 characters without braces and control characters;
+///   percentages from 0 to 100; a service that sets something says what.
+pub fn check(c: &Later) -> Result<(), String> {
+    if !is_our_id(&c.id) {
+        return Err("id: not one of ours".into());
+    }
+    let first = c.entity_ids.first().ok_or("entity_ids: which devices?")?;
+    if c.entity_ids.len() > MAX_ENTITIES {
+        return Err(format!("entity_ids: at most {MAX_ENTITIES} devices"));
+    }
+    let domain = domain_of(first)?;
+    for (i, e) in c.entity_ids.iter().enumerate() {
+        if domain_of(e)? != domain {
+            return Err("entity_ids: one kind of device per command".into());
+        }
+        if c.entity_ids[..i].contains(e) {
+            return Err(format!("entity_ids: {e} is there twice"));
+        }
+    }
+    let service = c.service.as_str();
+    let (known, fields) = crate::house::canonical(domain, service)?;
+    if known != service {
+        return Err(format!("service: use {known}"));
+    }
+    if RELATIVE.contains(&service) {
+        return Err(format!(
+            "{service} depends on the state at that time: use an exact command"
+        ));
+    }
+    let data = c.data.as_object().ok_or("data: an object")?;
+    let sets = service.starts_with("set_")
+        || matches!(service, "select_option" | "volume_set" | "volume_mute");
+    if sets && data.is_empty() {
+        return Err(format!("{service} needs data: {}", fields.join(", ")));
+    }
+    for (k, v) in data {
+        if !fields.contains(&k.as_str()) {
+            return Err(format!("{service} does not take this field"));
+        }
+        if PERCENT.contains(&k.as_str()) && !v.as_f64().is_some_and(|n| (0.0..=100.0).contains(&n))
+        {
+            return Err(format!("{k}: a number from 0 to 100"));
+        }
+        if !plain(v) {
+            return Err(format!("{k}: a number, a boolean or a short plain text"));
+        }
+    }
+    match c.timing {
+        Timing::Once { at, offset } => {
+            // 1970..9999, as `clock::parse_rfc3339` reads them.
+            let ok = (DAY..=253_402_000_000).contains(&at);
+            if !ok || offset % 60 != 0 || offset.abs() >= DAY {
+                return Err("when: not a time".into());
+            }
+        }
+        Timing::Every { days, from, second } => {
+            let one = !matches!(days, Days::One(d) if d > 6);
+            if !one || !(1..=2_932_000).contains(&from) || second as i64 >= DAY {
+                return Err("when: not a time".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The configuration to POST to `/api/config/automation/config/<id>`.
+pub fn to_automation(c: &Later) -> Result<Value, String> {
+    check(c)?;
+    let domain = domain_of(&c.entity_ids[0])?;
+    let mut actions = vec![json!({
+        "action": format!("{domain}.{}", c.service),
+        "target": {"entity_id": c.entity_ids},
+        "data": c.data,
+    })];
+    let (second, conditions) = match c.timing {
+        Timing::Once { at, offset } => {
+            actions.push(switch_itself_off());
+            let wall = at + offset;
+            let day = format!("{} {}", date(wall.div_euclid(DAY)), offset_text(offset));
+            (wall.rem_euclid(DAY), vec![on_date(ONCE, &day)])
+        }
+        Timing::Every { days, from, second } => {
+            let mut v = vec![on_date(FROM, &date(from))];
+            if days != Days::All {
+                v.push(json!({"condition": "time", "weekday": days.names()}));
+            }
+            (second as i64, v)
+        }
+    };
+    Ok(json!({
+        "id": c.id,
+        "alias": name_of(&c.name),
+        "description": match c.room.as_deref().map(|r| tidy(r, NAME_MAX)) {
+            Some(r) if !r.is_empty() => format!("{ROOM}{r}"),
+            _ => NO_ROOM.into(),
+        },
+        "triggers": [{"trigger": "time", "at": time(second)}],
+        "conditions": conditions,
+        "actions": actions,
+        "mode": "single",
+    }))
+}
+
+/// A configuration read from Home Assistant (the `config` of the WebSocket command
+/// `automation/config`) back to the command. What was changed by hand and is still one of our
+/// commands (another time, date, value, name) is read as it is now; anything else is
+/// [`Unreadable::Edited`].
+pub fn from_automation(config: &Value) -> Result<Later, Unreadable> {
+    let id = config.get("id").and_then(Value::as_str).unwrap_or("");
+    if !id.starts_with(ID_PREFIX) {
+        return Err(Unreadable::NotOurs);
+    }
+    let name = name_of(config.get("alias").and_then(Value::as_str).unwrap_or(""));
+    read(config, id, &name).map_err(|why| Unreadable::Edited { name, why })
+}
+
+fn read(config: &Value, id: &str, name: &str) -> Result<Later, String> {
+    let c = object(
+        config,
+        "automation",
+        &[
+            "id",
+            "alias",
+            "description",
+            "triggers",
+            "conditions",
+            "actions",
+            "mode",
+        ],
+    )?;
+    if c.get("mode").is_some_and(|m| m != "single") {
+        return Err("mode".into());
+    }
+    let [trigger] = list(c, "triggers") else {
+        return Err("triggers".into());
+    };
+    let t = object(trigger, "trigger", &["trigger", "at"])?;
+    if text(t, "trigger")? != "time" {
+        return Err("trigger".into());
+    }
+    let clock = text(t, "at")?;
+
+    let (exec, once) = match list(c, "actions") {
+        [a] => (a, false),
+        [a, off] if without_metadata(off) == switch_itself_off() => (a, true),
+        _ => return Err("actions".into()),
+    };
+    let conditions = list(c, "conditions");
+    let timing = if once {
+        let [d] = conditions else {
+            return Err("conditions".into());
+        };
+        let day = date_in(d, ONCE)?;
+        let (day, offset) = day.split_once(' ').ok_or("date")?;
+        let at = moment(day, clock, offset)?;
+        let wall = moment(day, clock, "Z")?;
+        Timing::Once {
+            at,
+            offset: wall - at,
+        }
+    } else {
+        let (d, days) = match conditions {
+            [d] => (d, Days::All),
+            [d, w] => {
+                let w = object(w, "condition", &["condition", "weekday"])?;
+                if text(w, "condition")? != "time" {
+                    return Err("condition".into());
+                }
+                let names = strings(w.get("weekday")).ok_or("weekday")?;
+                (d, Days::of(&names).ok_or("weekday")?)
+            }
+            _ => return Err("conditions".into()),
+        };
+        let from = date_in(d, FROM)?;
+        Timing::Every {
+            days,
+            from: moment(from, "00:00:00", "Z")?.div_euclid(DAY),
+            second: moment("2000-01-01", clock, "Z")?.rem_euclid(DAY) as u32,
+        }
+    };
+
+    let exec = without_metadata(exec);
+    let e = object(&exec, "action", &["action", "target", "data"])?;
+    let (domain, service) = text(e, "action")?.split_once('.').ok_or("action")?;
+    let target = object(
+        e.get("target").unwrap_or(&Value::Null),
+        "target",
+        &["entity_id"],
+    )?;
+    let ids = strings(target.get("entity_id")).ok_or("target")?;
+    let later = Later {
+        id: id.into(),
+        name: name.into(),
+        entity_ids: ids.into_iter().map(str::to_string).collect(),
+        service: service.into(),
+        data: e.get("data").cloned().unwrap_or_else(|| json!({})),
+        timing,
+        room: c
+            .get("description")
+            .and_then(Value::as_str)
+            .and_then(|d| d.strip_prefix(ROOM))
+            .map(|r| tidy(r, NAME_MAX))
+            .filter(|r| !r.is_empty()),
+    };
+    check(&later)?;
+    if domain_of(&later.entity_ids[0])? != domain {
+        return Err("the service is not of these devices".into());
+    }
+    Ok(later)
+}
+
+/// An automation as Home Assistant's states show it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Seen {
+    pub entity_id: String,
+    /// Our id (the state's attribute `id`).
+    pub id: String,
+    pub name: String,
+    /// "on", "off", "unavailable" (its configuration has an error, or is no longer loaded).
+    pub state: String,
+    /// When its actions last started (also by hand, with Home Assistant's "Run").
+    pub last_triggered: Option<i64>,
+    /// Its actions are running now.
+    pub running: bool,
+    /// When it last switched off, from the logbook if that was read.
+    pub off_at: Option<i64>,
+}
+
+impl Seen {
+    /// Loaded by Home Assistant and switched on: what a command just created must become.
+    pub fn armed(&self) -> bool {
+        self.state == "on"
+    }
+
+    /// Adds what Home Assistant's logbook (`logbook/get_events` with this `entity_ids`, from
+    /// before the due time) tells: it survives a crash, the states do not.
+    pub fn with_logbook(mut self, events: &Value) -> Seen {
+        for e in events.as_array().into_iter().flatten() {
+            if e.get("entity_id").and_then(Value::as_str) != Some(self.entity_id.as_str()) {
+                continue;
+            }
+            let Some(when) = e.get("when").and_then(Value::as_f64).map(|t| t as i64) else {
+                continue;
+            };
+            if e.get("state").and_then(Value::as_str) == Some("off") {
+                self.off_at = self.off_at.max(Some(when));
+            } else if e.get("item_id").and_then(Value::as_str) == Some(self.id.as_str()) {
+                // "triggered by time": its actions started.
+                self.last_triggered = self.last_triggered.max(Some(when));
+            }
+        }
+        self
+    }
+}
+
+/// Our automations among the states (`get_states`): only by the prefix of their id, never by
+/// their name.
+pub fn find_ours(states: &Value) -> Vec<Seen> {
+    states
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let entity_id = s.get("entity_id")?.as_str()?;
+            let id = s.pointer("/attributes/id")?.as_str()?;
+            if !entity_id.starts_with("automation.") || !id.starts_with(ID_PREFIX) {
+                return None;
+            }
+            Some(Seen {
+                entity_id: entity_id.into(),
+                id: id.into(),
+                name: name_of(
+                    s.pointer("/attributes/friendly_name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                ),
+                state: s.get("state").and_then(Value::as_str).unwrap_or("").into(),
+                last_triggered: s
+                    .pointer("/attributes/last_triggered")
+                    .and_then(Value::as_str)
+                    .and_then(crate::clock::parse_rfc3339),
+                running: s
+                    .pointer("/attributes/current")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|n| n > 0),
+                off_at: None,
+            })
+        })
+        .collect()
+}
+
+/// How a command is going.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Its time has not come (a repeating one: its last time went well, or is to come).
+    Waiting,
+    Running,
+    /// Once: its actions ran to the end. Home Assistant sent the command; a device that does not
+    /// answer, or an entity that is gone, still ends here: never "the light is off".
+    Done,
+    /// Its time passed and it did not run: Home Assistant was off, or it crashed right after
+    /// (see [`Seen::with_logbook`]). Once: it never will. Repeating: only the last time.
+    Missed,
+    /// Once: it started and Home Assistant refused the command. (For a repeating one the states
+    /// do not tell: `Waiting`.)
+    Failed,
+    /// Switched off by hand in Home Assistant: it does not run.
+    SwitchedOff,
+    /// Home Assistant does not load it, or shows it in a way we do not know.
+    Unknown,
+}
+
+pub fn status(timing: &Timing, seen: &Seen, now: i64, zone: Zone) -> Status {
+    let once = matches!(timing, Timing::Once { .. });
+    // The due time that is over: a second's slack, the two clocks are not the same.
+    let due = timing.last(now - GRACE, zone).map(|t| t - 1);
+    let started = |t: i64| seen.last_triggered.is_some_and(|l| l >= t);
+    match seen.state.as_str() {
+        "on" | "off" if seen.running => Status::Running,
+        "off" if once && seen.last_triggered.is_some() => Status::Done,
+        "off" => Status::SwitchedOff,
+        "on" if once => match *timing {
+            // On again after it ran to the end: Home Assistant crashed before keeping its state.
+            Timing::Once { at, .. } if started(at - 1) => {
+                if seen.off_at.is_some_and(|o| o >= at - 1) {
+                    Status::Done
+                } else {
+                    Status::Failed
+                }
+            }
+            _ if due.is_some() => Status::Missed,
+            _ => Status::Waiting,
+        },
+        "on" => match due {
+            Some(t) if !started(t) => Status::Missed,
+            _ => Status::Waiting,
+        },
+        _ => Status::Unknown,
+    }
+}
+
+// ------------------------------------------------------------ pieces
+
+/// The last step of a single command. `this` is the automation itself: its entity id is Home
+/// Assistant's choice, and the user may rename it.
+fn switch_itself_off() -> Value {
+    json!({
+        "action": "automation.turn_off",
+        "target": {"entity_id": "{{ this.entity_id }}"},
+        "data": {"stop_actions": false},
+    })
+}
+
+fn on_date((before, after): (&str, &str), day: &str) -> Value {
+    json!({"condition": "template", "value_template": format!("{before}{day}{after}")})
+}
+
+fn date_in<'a>(v: &'a Value, (before, after): (&str, &str)) -> Result<&'a str, String> {
+    let c = object(v, "condition", &["condition", "value_template"])?;
+    if text(c, "condition")? != "template" {
+        return Err("condition".into());
+    }
+    text(c, "value_template")?
+        .strip_prefix(before)
+        .and_then(|t| t.strip_suffix(after))
+        .ok_or_else(|| "date".into())
+}
+
+/// `2027-01-02`, `08:00` or `08:00:00`, `+0100` or `Z`: nothing else.
+fn moment(day: &str, time: &str, offset: &str) -> Result<i64, String> {
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit() || b == b':');
+    if day.len() != 10 || !matches!(time.len(), 5 | 8) || !digits(time) || time.ends_with(":60") {
+        return Err("time".into());
+    }
+    if offset != "Z" && (offset.len() != 5 || !offset.starts_with(['+', '-'])) {
+        return Err("time".into());
+    }
+    crate::clock::parse_rfc3339(&format!("{day}T{time}{offset}")).ok_or_else(|| "time".into())
+}
+
+fn time(second: i64) -> String {
+    let s = second.rem_euclid(DAY);
+    format!("{:02}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60)
+}
+
+/// `+0100`, as Python's `%z`.
+fn offset_text(offset: i64) -> String {
+    crate::clock::offset_text(offset).replace(':', "")
+}
+
+/// Monday is 0 (1970-01-01 was a Thursday).
+fn weekday(day: i64) -> u8 {
+    (day + 3).rem_euclid(7) as u8
+}
+
+/// `2027-01-02` from days since 1970-01-01.
+fn date(day: i64) -> String {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn slug_byte(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+}
+
+fn domain_of(entity_id: &str) -> Result<&str, String> {
+    entity_id
+        .split_once('.')
+        .filter(|(d, o)| {
+            entity_id.len() <= 255
+                && !d.is_empty()
+                && !o.is_empty()
+                && d.bytes().all(slug_byte)
+                && o.bytes().all(slug_byte)
+                && !o.starts_with('_')
+                && !o.ends_with('_')
+        })
+        .map(|(d, _)| d)
+        .ok_or_else(|| "entity_ids: an entity id like light.desk".into())
+}
+
+/// A value that Home Assistant takes as it is.
+fn plain(v: &Value) -> bool {
+    match v {
+        Value::Bool(_) | Value::Number(_) => true,
+        Value::String(s) => {
+            !s.trim().is_empty()
+                && s.chars().count() <= TEXT_MAX
+                && !s.chars().any(|c| c.is_control() || c == '{' || c == '}')
+        }
+        Value::Array(a) => (1..=4).contains(&a.len()) && a.iter().all(Value::is_number),
+        _ => false,
+    }
+}
+
+/// Free text for a place that is only shown: one line, no control or direction characters.
+fn tidy(s: &str, max: usize) -> String {
+    let clean: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .filter(|c| !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect();
+    let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    line.chars()
+        .take(max)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+fn name_of(s: &str) -> String {
+    let n = tidy(s, NAME_MAX);
+    if n.is_empty() { NO_ROOM.into() } else { n }
+}
+
+/// An object with no field besides `known`: whatever else is there was added by hand.
+fn object<'a>(v: &'a Value, what: &str, known: &[&str]) -> Result<&'a Map<String, Value>, String> {
+    v.as_object()
+        .filter(|o| o.keys().all(|k| known.contains(&k.as_str())))
+        .ok_or_else(|| what.to_string())
+}
+
+fn text<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    o.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| key.to_string())
+}
+
+fn list<'a>(o: &'a Map<String, Value>, key: &str) -> &'a [Value] {
+    o.get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// One text or a list of them, as Home Assistant's editor writes either.
+fn strings(v: Option<&Value>) -> Option<Vec<&str>> {
+    match v? {
+        Value::String(s) => Some(vec![s]),
+        Value::Array(a) => a.iter().map(Value::as_str).collect(),
+        _ => None,
+    }
+}
+
+/// Home Assistant's editor adds an empty `metadata` to the steps it saves.
+fn without_metadata(v: &Value) -> Value {
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        if o.get("metadata") == Some(&json!({})) {
+            o.remove("metadata");
+        }
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 3600;
+
+    fn ts(s: &str) -> i64 {
+        crate::clock::parse_rfc3339(s).unwrap()
+    }
+
+    /// Central European time in 2027: summer time from 28 March to 31 October, 01:00 UTC.
+    fn cet(t: i64) -> i64 {
+        let summer = ts("2027-03-28T01:00:00Z")..ts("2027-10-31T01:00:00Z");
+        if summer.contains(&t) { 2 * HOUR } else { HOUR }
+    }
+
+    fn timing(at: &str, repeat: Repeat) -> Timing {
+        Timing::new(ts(at), repeat, ts(at) - HOUR, &cet).unwrap()
+    }
+
+    fn blind(t: Timing) -> Later {
+        Later {
+            id: new_id(1_800_000_000_123, 7),
+            name: "Alfred: Blind to 20%".into(),
+            entity_ids: vec!["cover.blind".into()],
+            service: "set_cover_position".into(),
+            data: json!({"position": 20}),
+            timing: t,
+            room: Some("Kids room".into()),
+        }
+    }
+
+    fn edited(v: &Value) -> bool {
+        matches!(from_automation(v), Err(Unreadable::Edited { .. }))
+    }
+
+    #[test]
+    fn the_automation_home_assistant_was_tried_with() {
+        let c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+        assert_eq!(
+            to_automation(&c).unwrap(),
+            json!({
+                "id": "home_companion_later_1800000000123_00000007",
+                "alias": "Alfred: Blind to 20%",
+                "description": "home-companion; room: Kids room",
+                "triggers": [{"trigger": "time", "at": "08:00:00"}],
+                "conditions": [{"condition": "template",
+                    "value_template": "{{ now().strftime('%Y-%m-%d %z') == '2027-01-02 +0100' }}"}],
+                "actions": [
+                    {"action": "cover.set_cover_position",
+                     "target": {"entity_id": ["cover.blind"]}, "data": {"position": 20}},
+                    {"action": "automation.turn_off",
+                     "target": {"entity_id": "{{ this.entity_id }}"},
+                     "data": {"stop_actions": false}}],
+                "mode": "single",
+            })
+        );
+        // Weekly: the day of the week of its first time (2 January 2027 is a Saturday).
+        let c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Weekly));
+        let a = to_automation(&c).unwrap();
+        assert_eq!(
+            a["conditions"],
+            json!([
+                {"condition": "template",
+                 "value_template": "{{ now().strftime('%Y-%m-%d') >= '2027-01-02' }}"},
+                {"condition": "time", "weekday": ["sat"]}])
+        );
+        assert_eq!(a["actions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn there_and_back_for_every_repeat() {
+        for r in ["once", "daily", "weekly", "weekdays", "weekend"] {
+            let repeat = Repeat::parse(r).unwrap();
+            assert_eq!(repeat.name(), r);
+            for at in [
+                "2027-01-02T08:00:00+01:00",
+                "2027-07-05T23:59:59+02:00",
+                "2028-02-29T00:00:00+01:00",
+            ] {
+                let mut c = blind(timing(at, repeat));
+                c.entity_ids.push("cover.blind_2".into());
+                let back = from_automation(&to_automation(&c).unwrap()).unwrap();
+                assert_eq!(back, c, "{r} {at}");
+                assert_eq!(back.timing.repeat(), repeat);
+                assert!(back.timing.next(ts(at) - 1, &cet).unwrap() >= ts(at));
+            }
+        }
+        assert_eq!(Repeat::parse("hourly"), None);
+        // No room, no data, a zone with a half hour behind UTC.
+        let mut c = blind(Timing::Once {
+            at: ts("2027-05-01T12:00:00Z"),
+            offset: -(3 * HOUR + 1800),
+        });
+        c.room = None;
+        c.service = "close_cover".into();
+        c.data = json!({});
+        let a = to_automation(&c).unwrap();
+        assert_eq!(a["triggers"][0]["at"], "08:30:00");
+        assert_eq!(a["description"], "home-companion");
+        assert_eq!(from_automation(&a).unwrap(), c);
+    }
+
+    #[test]
+    fn times_that_are_refused() {
+        let now = ts("2027-01-02T08:00:00Z");
+        let new = |at| Timing::new(at, Repeat::Once, now, &cet);
+        assert!(new(now - 1).is_err());
+        assert!(new(now + 1).is_err());
+        assert!(new(now + MIN_LEAD).is_ok());
+        assert!(new(now + 365 * DAY).is_ok());
+        assert!(new(now + 400 * DAY).is_err());
+        assert!(Timing::new(now + 60, Repeat::Once, now, &|_| 1234).is_err());
+    }
+
+    #[test]
+    fn names_are_shown_never_evaluated() {
+        let mut c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+        c.name = "Alfred: {{ states('x') }} \"è\"\n- id: 'x' #!secret \u{202e}\u{1f4a1}".into();
+        c.room = Some("{% set x %}\r\nRoom".into());
+        let a = to_automation(&c).unwrap();
+        assert_eq!(
+            a["alias"],
+            "Alfred: {{ states('x') }} \"è\" - id: 'x' #!secret \u{1f4a1}"
+        );
+        assert_eq!(a["description"], "home-companion; room: {% set x %} Room");
+        // Nowhere else, and it comes back.
+        for k in ["triggers", "conditions", "actions"] {
+            let s = a[k].to_string();
+            assert!(!s.contains("states(") && !s.contains("set x"), "{s}");
+        }
+        let back = from_automation(&a).unwrap();
+        assert_eq!(to_automation(&back).unwrap(), a);
+        c.name = " \n ".into();
+        c.room = Some("\t".into());
+        let a = to_automation(&c).unwrap();
+        assert_eq!(a["alias"], "home-companion");
+        assert_eq!(from_automation(&a).unwrap().room, None);
+        c.name = "è".repeat(500);
+        let a = to_automation(&c).unwrap();
+        assert_eq!(a["alias"].as_str().unwrap().chars().count(), 120);
+    }
+
+    #[test]
+    fn nothing_evaluated_takes_free_text() {
+        let ok = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+        let bad = |f: &dyn Fn(&mut Later)| {
+            let mut c = ok.clone();
+            f(&mut c);
+            to_automation(&c).unwrap_err()
+        };
+        for e in [
+            "",
+            "all",
+            "cover.",
+            ".blind",
+            "cover.blind.x",
+            "cover.Blind",
+            "cover.bli nd",
+            "cover._blind",
+            "cover.blind_",
+            "cover.{{ 1 }}",
+            "{{ states('cover.x') }}",
+            "cover.blind\n",
+            "cover.blìnd",
+            "light.desk",
+            "lock.front_door",
+            "automation.other",
+        ] {
+            bad(&|c| c.entity_ids = vec![e.into()]);
+        }
+        bad(&|c| c.entity_ids.clear());
+        bad(&|c| c.entity_ids.push("cover.blind".into()));
+        bad(&|c| c.entity_ids.push("light.desk".into()));
+        bad(&|c| c.entity_ids = (0..=MAX_ENTITIES).map(|i| format!("cover.b{i}")).collect());
+        for s in [
+            "",
+            "open",
+            "toggle",
+            "nope",
+            "Open_cover",
+            "open_cover ",
+            "{{ x }}",
+            "cover.open_cover",
+        ] {
+            bad(&|c| {
+                c.service = s.into();
+                c.data = json!({});
+            });
+        }
+        for d in [
+            json!({}),
+            json!(null),
+            json!({"position": "{{ 20 }}"}),
+            json!({"position": 101}),
+            json!({"position": 20, "entity_id": "cover.other"}),
+            json!({"position": 20, "{{ x }}": 1}),
+        ] {
+            bad(&|c| c.data = d.clone());
+        }
+        for id in [
+            "",
+            "123",
+            "home_companion_later_",
+            "home_companion_later_../x",
+            "home_companion_later_a b",
+        ] {
+            bad(&|c| c.id = id.into());
+        }
+        // Texts and lists of the services that take them.
+        let mut light = ok.clone();
+        light.entity_ids = vec!["light.desk".into()];
+        light.service = "turn_on".into();
+        for good in [
+            json!({"effect": "Rainbow #2: 'slow'"}),
+            json!({"rgb_color": [255, 0, 10], "transition": 2.5}),
+        ] {
+            light.data = good;
+            let a = to_automation(&light).unwrap();
+            assert_eq!(from_automation(&a).unwrap(), light);
+        }
+        for evil in [
+            json!({"effect": "{{ x }}"}),
+            json!({"effect": "{% x %}"}),
+            json!({"effect": "{# x #}"}),
+            json!({"effect": "a\nb"}),
+            json!({"effect": ""}),
+            json!({"effect": "x".repeat(101)}),
+            json!({"effect": null}),
+            json!({"effect": {"a": 1}}),
+            json!({"rgb_color": ["{{ x }}", 0, 0]}),
+            json!({"rgb_color": [[1], 0, 0]}),
+        ] {
+            light.data = evil.clone();
+            assert!(to_automation(&light).is_err(), "{evil}");
+        }
+        for s in ["volume_up", "media_play_pause", "volume_set"] {
+            let mut tv = ok.clone();
+            tv.entity_ids = vec!["media_player.tv".into()];
+            tv.service = s.into();
+            tv.data = json!({});
+            assert!(to_automation(&tv).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_users_automations_are_not_ours() {
+        let mut a =
+            to_automation(&blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once))).unwrap();
+        for id in [
+            json!("1700000000000"),
+            json!("my_home_companion_later_1"),
+            json!("HOME_COMPANION_LATER_1"),
+            json!(5),
+            Value::Null,
+        ] {
+            a["id"] = id;
+            assert_eq!(from_automation(&a), Err(Unreadable::NotOurs));
+        }
+        assert_eq!(from_automation(&json!({})), Err(Unreadable::NotOurs));
+        assert_eq!(from_automation(&json!("x")), Err(Unreadable::NotOurs));
+    }
+
+    #[test]
+    fn changed_by_hand() {
+        let once =
+            to_automation(&blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once))).unwrap();
+        // Still a command: another time, value, name; what the editor adds.
+        let mut a = once.clone();
+        a["triggers"][0]["at"] = json!("09:30");
+        a["alias"] = json!("Blind at half past nine");
+        a["actions"][0]["data"]["position"] = json!(40);
+        a["actions"][0]["metadata"] = json!({});
+        a["actions"][1]["metadata"] = json!({});
+        a["actions"][0]["target"]["entity_id"] = json!("cover.blind");
+        let c = from_automation(&a).unwrap();
+        assert_eq!(c.timing, timing("2027-01-02T09:30:00+01:00", Repeat::Once));
+        assert_eq!(c.name, "Blind at half past nine");
+        assert_eq!(c.data, json!({"position": 40}));
+        // Another description: the room is not known any more.
+        a["description"] = json!("mine now");
+        assert_eq!(from_automation(&a).unwrap().room, None);
+
+        let change = |path: &str, v: Value| {
+            let mut a = once.clone();
+            *a.pointer_mut(path).unwrap() = v;
+            a
+        };
+        for (path, v) in [
+            ("/triggers", json!([])),
+            ("/triggers/0/trigger", json!("sunset")),
+            ("/triggers/0/at", json!("input_datetime.x")),
+            ("/triggers/0/at", json!("08:00:00Z")),
+            ("/triggers/0/at", json!("24:00:00")),
+            ("/triggers/0/at", json!(28800)),
+            ("/conditions", json!([])),
+            ("/conditions/0/value_template", json!("{{ true }}")),
+            (
+                "/conditions/0/value_template",
+                json!("{{ now().strftime('%Y-%m-%d %z') == '2027-02-30 +0100' }}"),
+            ),
+            (
+                "/conditions/0/value_template",
+                json!("{{ now().strftime('%Y-%m-%d %z') == '2027-01-02 +0100' or 'a' == 'a' }}"),
+            ),
+            ("/actions", json!([])),
+            ("/actions/0/action", json!("light.turn_on")),
+            ("/actions/0/action", json!("cover.toggle")),
+            ("/actions/0/target", json!({"area_id": "study"})),
+            ("/actions/0/target/entity_id", json!("{{ x }}")),
+            ("/actions/0/data/position", json!("{{ x }}")),
+            ("/actions/1/data/stop_actions", json!(true)),
+            ("/mode", json!("parallel")),
+        ] {
+            assert!(edited(&change(path, v.clone())), "{path} {v}");
+        }
+        // A field or a step more.
+        for (path, k) in [
+            ("", "variables"),
+            ("/triggers/0", "weekday"),
+            ("/actions/0", "enabled"),
+        ] {
+            let mut a = once.clone();
+            a.pointer_mut(path).unwrap()[k] = json!({"x": 1});
+            assert!(edited(&a), "{path} {k}");
+        }
+        let mut a = once.clone();
+        a["actions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"delay": 5}));
+        assert_eq!(
+            from_automation(&a),
+            Err(Unreadable::Edited {
+                name: "Alfred: Blind to 20%".into(),
+                why: "actions".into()
+            })
+        );
+        // Without its last step a single one would be read as a repeating one: it is not.
+        let mut a = once.clone();
+        a["actions"].as_array_mut().unwrap().pop();
+        assert!(edited(&a));
+        // Days that are none of our repeats.
+        let mut a =
+            to_automation(&blind(timing("2027-01-02T08:00:00+01:00", Repeat::Weekend))).unwrap();
+        a["conditions"][1]["weekday"] = json!(["mon", "wed"]);
+        assert!(edited(&a));
+        a["conditions"][1]["weekday"] = json!("wed");
+        let c = from_automation(&a).unwrap();
+        assert_eq!(c.timing.repeat(), Repeat::Weekly);
+        assert_eq!(
+            c.timing.next(ts("2027-01-02T00:00:00Z"), &cet),
+            Some(ts("2027-01-06T08:00:00+01:00"))
+        );
+    }
+
+    #[test]
+    fn next_and_last_times() {
+        let t = |s: &str| ts(s);
+        let d = timing("2027-01-04T08:00:00+01:00", Repeat::Weekdays); // a Monday
+        assert_eq!(d.last(t("2027-01-04T07:59:59+01:00"), &cet), None);
+        assert_eq!(
+            d.next(t("2027-01-01T00:00:00Z"), &cet),
+            Some(t("2027-01-04T08:00:00+01:00"))
+        );
+        let friday = t("2027-01-08T08:00:00+01:00");
+        assert_eq!(d.last(friday, &cet), Some(friday));
+        assert_eq!(d.next(friday, &cet), Some(friday + 3 * DAY));
+        assert_eq!(d.last(friday + 2 * DAY, &cet), Some(friday));
+        // Asked for a Monday "at the weekend": from the next Saturday.
+        let w = timing("2027-01-04T10:00:00+01:00", Repeat::Weekend);
+        assert_eq!(
+            w.next(t("2027-01-04T00:00:00Z"), &cet),
+            Some(t("2027-01-09T10:00:00+01:00"))
+        );
+    }
+
+    #[test]
+    fn when_the_clocks_change() {
+        let t = |s: &str| ts(s);
+        // Every day at eight stays at eight.
+        let d = timing("2027-03-27T08:00:00+01:00", Repeat::Daily);
+        assert_eq!(
+            d.next(t("2027-03-27T12:00:00Z"), &cet),
+            Some(t("2027-03-28T08:00:00+02:00"))
+        );
+        // The hour that is skipped: not that day, as Home Assistant does, and not missed.
+        let d = timing("2027-03-27T02:30:00+01:00", Repeat::Daily);
+        let after = t("2027-03-28T12:00:00+02:00");
+        assert_eq!(d.last(after, &cet), Some(t("2027-03-27T02:30:00+01:00")));
+        assert_eq!(d.next(after, &cet), Some(t("2027-03-29T02:30:00+02:00")));
+        let w = timing("2027-03-21T02:30:00+01:00", Repeat::Weekly);
+        assert_eq!(
+            w.next(t("2027-03-21T12:00:00Z"), &cet),
+            Some(t("2027-04-04T02:30:00+02:00"))
+        );
+        // The hour that comes twice: a repeating one counts from the first of the two.
+        let d = timing("2027-10-30T02:30:00+02:00", Repeat::Daily);
+        assert_eq!(
+            d.next(t("2027-10-30T12:00:00Z"), &cet),
+            Some(t("2027-10-31T02:30:00+02:00"))
+        );
+        // A single one runs in its own of the two: the date carries the offset.
+        let first = blind(timing("2027-10-31T02:30:00+02:00", Repeat::Once));
+        let second = blind(timing("2027-10-31T02:30:00+01:00", Repeat::Once));
+        let (a, b) = (
+            to_automation(&first).unwrap(),
+            to_automation(&second).unwrap(),
+        );
+        assert_eq!(a["triggers"], b["triggers"]);
+        assert_ne!(a["conditions"], b["conditions"]);
+        assert_eq!(from_automation(&a).unwrap(), first);
+        assert_eq!(from_automation(&b).unwrap(), second);
+    }
+
+    #[test]
+    fn ours_among_the_states() {
+        let states = json!([
+            {"entity_id": "light.desk", "state": "on", "attributes": {}},
+            {"entity_id": "automation.night", "state": "on",
+             "attributes": {"id": "1700000000000", "friendly_name": "home_companion_later_1"}},
+            {"entity_id": "automation.yaml_only", "state": "on", "attributes": {}},
+            {"entity_id": "automation.alfred_blind", "state": "off",
+             "attributes": {"id": "home_companion_later_1", "friendly_name": "Alfred: Blind",
+                "last_triggered": "2027-01-02T07:00:00.216300+00:00", "current": 0, "mode": "single"}},
+            {"entity_id": "automation.alfred_lamp", "state": "on",
+             "attributes": {"id": "home_companion_later_2", "friendly_name": "Alfred: Lamp",
+                "last_triggered": null, "current": 1}},
+        ]);
+        let ours = find_ours(&states);
+        assert_eq!(ours.len(), 2);
+        assert_eq!(ours[0].entity_id, "automation.alfred_blind");
+        assert_eq!(ours[0].last_triggered, Some(ts("2027-01-02T07:00:00Z")));
+        assert!(!ours[0].armed() && !ours[0].running);
+        assert!(ours[1].armed() && ours[1].running);
+        assert_eq!(ours[1].last_triggered, None);
+        assert!(find_ours(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn how_a_single_command_went() {
+        let at = ts("2027-01-02T08:00:00+01:00");
+        let once = timing("2027-01-02T08:00:00+01:00", Repeat::Once);
+        let see = |state: &str, last: Option<i64>| Seen {
+            entity_id: "automation.alfred_blind".into(),
+            state: state.into(),
+            last_triggered: last,
+            ..Seen::default()
+        };
+        let st = |s: &Seen, now| status(&once, s, now, &cet);
+        assert_eq!(st(&see("on", None), at - 60), Status::Waiting);
+        assert_eq!(st(&see("on", None), at + 30), Status::Waiting);
+        assert_eq!(st(&see("on", None), at + GRACE), Status::Missed);
+        assert_eq!(st(&see("off", Some(at)), at + 5), Status::Done);
+        assert_eq!(st(&see("on", Some(at)), at + 5), Status::Failed);
+        assert_eq!(st(&see("off", None), at - 60), Status::SwitchedOff);
+        assert_eq!(st(&see("off", None), at + 600), Status::SwitchedOff);
+        // Run by hand before its time: done; failed by hand, it still waits.
+        assert_eq!(st(&see("off", Some(at - 900)), at - 60), Status::Done);
+        assert_eq!(st(&see("on", Some(at - 900)), at - 60), Status::Waiting);
+        assert_eq!(st(&see("on", Some(at - 900)), at + 600), Status::Missed);
+        for s in ["unavailable", "unknown", ""] {
+            assert_eq!(st(&see(s, None), at), Status::Unknown);
+        }
+        let mut s = see("on", Some(at));
+        s.running = true;
+        assert_eq!(st(&s, at + 5), Status::Running);
+        // Home Assistant crashed after it ran: only the logbook knows.
+        let t = at as f64;
+        let log = |rows: Value| {
+            let mut s = see("on", None);
+            s.id = "home_companion_later_1".into();
+            s.with_logbook(&rows)
+        };
+        let started = json!({"entity_id": "automation.alfred_blind", "message": "triggered by time",
+            "item_id": "home_companion_later_1", "domain": "automation", "when": t + 0.4});
+        let off = json!({"entity_id": "automation.alfred_blind", "state": "off", "when": t + 0.5});
+        let on = json!({"entity_id": "automation.alfred_blind", "state": "on", "when": t + 300.0});
+        let ran = log(json!([started, off, on]));
+        assert_eq!(st(&ran, at + 600), Status::Done);
+        assert_eq!(st(&log(json!([started, on])), at + 600), Status::Failed);
+        assert_eq!(st(&log(json!([on])), at + 600), Status::Missed);
+        assert_eq!(st(&log(Value::Null), at + 600), Status::Missed);
+        // Another automation's rows say nothing.
+        let mut other = started.clone();
+        other["entity_id"] = json!("automation.night");
+        assert_eq!(st(&log(json!([other])), at + 600), Status::Missed);
+    }
+
+    #[test]
+    fn how_a_repeating_command_goes() {
+        let at = ts("2027-01-04T08:00:00+01:00");
+        let daily = timing("2027-01-04T08:00:00+01:00", Repeat::Daily);
+        let st = |state: &str, last: Option<i64>, now| {
+            let s = Seen {
+                state: state.into(),
+                last_triggered: last,
+                ..Seen::default()
+            };
+            status(&daily, &s, now, &cet)
+        };
+        assert_eq!(st("on", None, at - 60), Status::Waiting);
+        assert_eq!(st("on", None, at + 30), Status::Waiting);
+        assert_eq!(st("on", None, at + 90), Status::Missed);
+        assert_eq!(st("on", Some(at), at + 90), Status::Waiting);
+        assert_eq!(st("on", Some(at), at + DAY + 30), Status::Waiting);
+        assert_eq!(st("on", Some(at), at + DAY + 90), Status::Missed);
+        assert_eq!(st("off", Some(at), at + 90), Status::SwitchedOff);
+        assert_eq!(st("unavailable", None, at), Status::Unknown);
+    }
+
+    #[test]
+    fn dates() {
+        for (day, s) in [
+            (0, "1970-01-01"),
+            (20_762, "2026-11-05"),
+            (21_244, "2028-03-01"),
+            (21_243, "2028-02-29"),
+        ] {
+            assert_eq!(date(day), s);
+            assert_eq!(ts(&format!("{s}T00:00:00Z")), day * DAY);
+        }
+        assert_eq!(weekday(20_762), 3, "a Thursday");
+        assert_eq!(time(8 * HOUR + 65), "08:01:05");
+    }
+}
