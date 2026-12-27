@@ -6,7 +6,7 @@
 # thinksmart-view-debian or an Echo Show 5 (1st generation) with echo-show-debian. On the device:
 #
 #   curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
-#   ... | sh -s -- --release v0.6.0-rc3        # that release instead of the latest (release candidates too)
+#   ... | sh -s -- --release v0.6.0-rc4        # that release instead of the latest (release candidates too)
 #   ... | sh -s -- --language it               # every other option goes to install.sh (packaging/README.md)
 #   ... | sh -s -- --uninstall [--purge]       # like /opt/home-companion/install.sh, which downloads nothing
 #
