@@ -438,27 +438,21 @@ fn kind_plural(e: &Entity, lang: Lang) -> &'static str {
     lang.pick(it, en, nl, de)
 }
 
-/// The question for several actions: one service on up to three devices names them ("Chiudo
-/// A, B e C?"), on more counts them by kind and room ("Chiudo 5 tapparelle in Salone?"); mixed services: "Confermo 3
-/// comandi?".
-pub fn question_text(actions: &[Action], lang: Lang) -> String {
+/// All the actions do the same thing: one service with the same data.
+fn one_service(actions: &[Action]) -> bool {
+    actions
+        .iter()
+        .all(|a| a.service == actions[0].service && a.data == actions[0].data)
+}
+
+/// The devices of the actions in words: up to three by name ("A, B e C"), more by kind and room
+/// ("5 tapparelle in Salone").
+fn devices_text(actions: &[Action], lang: Lang) -> String {
     let Some(first) = actions.first() else {
         return String::new();
     };
-    let same = actions
-        .iter()
-        .all(|a| a.service == first.service && a.data == first.data);
-    if !same {
-        let n = actions.len();
-        return match lang {
-            Lang::It => format!("Confermo {n} comandi?"),
-            Lang::En => format!("Confirm {n} commands?"),
-            Lang::Nl => format!("{n} opdrachten bevestigen?"),
-            Lang::De => format!("{n} Befehle bestätigen?"),
-        };
-    }
     let names: Vec<String> = actions.iter().map(|a| a.entity.full_name()).collect();
-    let who = match names.as_slice() {
+    match names.as_slice() {
         [one] => one.clone(),
         many if many.len() <= 3 => {
             let (last, rest) = many.split_last().unwrap_or((&many[0], &[]));
@@ -486,8 +480,103 @@ pub fn question_text(actions: &[Action], lang: Lang) -> String {
                 format!("{} {noun}", many.len())
             }
         }
+    }
+}
+
+/// The question for several actions: one service on up to three devices names them ("Chiudo
+/// A, B e C?"), on more counts them by kind and room ("Chiudo 5 tapparelle in Salone?"); mixed services: "Confermo 3
+/// comandi?".
+pub fn question_text(actions: &[Action], lang: Lang) -> String {
+    let Some(first) = actions.first() else {
+        return String::new();
     };
+    if !one_service(actions) {
+        let n = actions.len();
+        return match lang {
+            Lang::It => format!("Confermo {n} comandi?"),
+            Lang::En => format!("Confirm {n} commands?"),
+            Lang::Nl => format!("{n} opdrachten bevestigen?"),
+            Lang::De => format!("{n} Befehle bestätigen?"),
+        };
+    }
+    let who = devices_text(actions, lang);
     confirm_question(&who, &first.service, &first.data, lang)
+}
+
+/// What a command does to `who`, as the sentence of [`pin_text`] needs it ("spegnere Luce
+/// salone", "turn off Living room light", "Lamp uit te zetten", "Lampe auszuschalten"); None for
+/// a service without a verb here.
+fn doing(who: &str, action: &Action, lang: Lang) -> Option<String> {
+    let number = |k: &str| action.data.get(k).and_then(Value::as_f64);
+    // Around the device's name: (before, after) in each language.
+    let around = |it: &str, en: &str, nl: &str, de: &str| match lang {
+        Lang::It => format!("{it} {who}"),
+        Lang::En => format!("{en} {who}"),
+        Lang::Nl => format!("{who} {nl}"),
+        Lang::De => format!("{who} {de}"),
+    };
+    let position = number("position");
+    Some(match (action.service.as_str(), action.entity.domain()) {
+        ("turn_on", "scene") => around("attivare", "activate", "te activeren", "zu aktivieren"),
+        ("turn_on", "script") => around("avviare", "run", "te starten", "zu starten"),
+        ("turn_on", _) => around("accendere", "turn on", "aan te zetten", "einzuschalten"),
+        ("turn_off", _) => around("spegnere", "turn off", "uit te zetten", "auszuschalten"),
+        ("open_cover" | "open_valve", _) => around("aprire", "open", "te openen", "zu öffnen"),
+        ("close_cover" | "close_valve", _) => {
+            around("chiudere", "close", "te sluiten", "zu schließen")
+        }
+        ("stop_cover" | "stop_valve", _) => around("fermare", "stop", "te stoppen", "zu stoppen"),
+        ("set_cover_position" | "set_valve_position", _) => match position? {
+            0.0 => around("chiudere", "close", "te sluiten", "zu schließen"),
+            100.0 => around("aprire", "open", "te openen", "zu öffnen"),
+            p => match lang {
+                Lang::It => format!("spostare {who} al {p}%"),
+                Lang::En => format!("move {who} to {p}%"),
+                Lang::Nl => format!("{who} naar {p}% te zetten"),
+                Lang::De => format!("{who} auf {p}% zu stellen"),
+            },
+        },
+        ("set_temperature", _) => {
+            let t = number("temperature")?.to_string();
+            match lang {
+                Lang::It => format!("portare {who} a {}°", t.replace('.', ",")),
+                Lang::En => format!("set {who} to {t}°"),
+                Lang::Nl => format!("{who} op {}° te zetten", t.replace('.', ",")),
+                Lang::De => format!("{who} auf {}° zu stellen", t.replace('.', ",")),
+            }
+        }
+        ("press", _) => match lang {
+            Lang::It => format!("premere {who}"),
+            Lang::En => format!("press {who}"),
+            Lang::Nl => format!("op {who} te drukken"),
+            Lang::De => format!("{who} zu drücken"),
+        },
+        _ => return None,
+    })
+}
+
+/// What a question that needs the PIN says ([`crate::question::Needs::Pin`]): what would be done
+/// and to what, so that whoever types the PIN knows what for ("Per spegnere Luce salone serve il
+/// PIN."); without a verb for it, or with mixed services, the devices alone ("Per Radio salone
+/// serve il PIN."). A statement, not a question: a yes is no answer to it.
+pub fn pin_text(actions: &[Action], lang: Lang) -> String {
+    let Some(first) = actions.first() else {
+        return String::new();
+    };
+    let who = devices_text(actions, lang);
+    let what = one_service(actions)
+        .then(|| doing(&who, first, lang))
+        .flatten();
+    match (what, lang) {
+        (Some(w), Lang::It) => format!("Per {w} serve il PIN."),
+        (Some(w), Lang::En) => format!("To {w}, the PIN is needed."),
+        (Some(w), Lang::Nl) => format!("Om {w} is de pincode nodig."),
+        (Some(w), Lang::De) => format!("Um {w}, ist die PIN nötig."),
+        (None, Lang::It) => format!("Per {who} serve il PIN."),
+        (None, Lang::En) => format!("For {who}, the PIN is needed."),
+        (None, Lang::Nl) => format!("Voor {who} is de pincode nodig."),
+        (None, Lang::De) => format!("Für {who} ist die PIN nötig."),
+    }
 }
 
 #[cfg(test)]
@@ -805,6 +894,101 @@ mod tests {
         assert_eq!(question_text(&mixed, Lang::De), "2 Befehle bestätigen?");
         assert_eq!(Lang::of("de-DE"), Lang::De);
         assert_eq!(Lang::of("fr"), Lang::En);
+    }
+
+    #[test]
+    fn the_pin_says_what_it_is_for() {
+        let one = |id: &str, name: &str, service: &str, data: Value| {
+            vec![Action {
+                entity: ent(id, name, "Living room"),
+                service: service.into(),
+                data,
+            }]
+        };
+        let light = one(
+            "light.living",
+            "Living room light",
+            "turn_off",
+            json!({"transition": 2}),
+        );
+        for (lang, text) in [
+            (Lang::It, "Per spegnere Living room light serve il PIN."),
+            (
+                Lang::En,
+                "To turn off Living room light, the PIN is needed.",
+            ),
+            (
+                Lang::Nl,
+                "Om Living room light uit te zetten is de pincode nodig.",
+            ),
+            (
+                Lang::De,
+                "Um Living room light auszuschalten, ist die PIN nötig.",
+            ),
+        ] {
+            assert_eq!(pin_text(&light, lang), text);
+        }
+        let it = |a: &[Action]| pin_text(a, Lang::It);
+        let at = |p: i64| {
+            one(
+                "cover.x",
+                "Tenda",
+                "set_cover_position",
+                json!({"position": p}),
+            )
+        };
+        assert_eq!(it(&at(0)), "Per chiudere Tenda serve il PIN.");
+        assert_eq!(it(&at(100)), "Per aprire Tenda serve il PIN.");
+        assert_eq!(it(&at(30)), "Per spostare Tenda al 30% serve il PIN.");
+        let warm = one(
+            "climate.x",
+            "Termostato",
+            "set_temperature",
+            json!({"temperature": 21.5}),
+        );
+        assert_eq!(it(&warm), "Per portare Termostato a 21,5° serve il PIN.");
+        assert_eq!(
+            pin_text(&warm, Lang::En),
+            "To set Termostato to 21.5°, the PIN is needed."
+        );
+        for (id, service, text) in [
+            ("scene.x", "turn_on", "Per attivare X serve il PIN."),
+            ("script.x", "turn_on", "Per avviare X serve il PIN."),
+            ("button.x", "press", "Per premere X serve il PIN."),
+            ("valve.x", "open_valve", "Per aprire X serve il PIN."),
+            // No verb for it: the device alone.
+            ("media_player.x", "volume_up", "Per X serve il PIN."),
+            // No position, no temperature to say.
+            ("cover.x", "set_cover_position", "Per X serve il PIN."),
+            ("climate.x", "set_temperature", "Per X serve il PIN."),
+        ] {
+            assert_eq!(it(&one(id, "X", service, json!({}))), text);
+        }
+        // Several: by name up to three, then by kind and room; mixed services: only the devices.
+        let mut two = light.clone();
+        two.extend(one("switch.tv", "TV", "turn_off", json!({"transition": 2})));
+        assert_eq!(
+            it(&two),
+            "Per spegnere Living room light e TV serve il PIN."
+        );
+        two[1].service = "toggle".into();
+        for (lang, text) in [
+            (Lang::It, "Per Living room light e TV serve il PIN."),
+            (Lang::En, "For Living room light and TV, the PIN is needed."),
+            (
+                Lang::Nl,
+                "Voor Living room light en TV is de pincode nodig.",
+            ),
+            (Lang::De, "Für Living room light und TV ist die PIN nötig."),
+        ] {
+            assert_eq!(pin_text(&two, lang), text);
+        }
+        let four = vec![light[0].clone(); 4];
+        assert_eq!(
+            it(&four),
+            "Per spegnere 4 luci in Living room serve il PIN."
+        );
+        assert_eq!(it(&[]), "");
     }
 
     #[test]

@@ -30,8 +30,10 @@
 //! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
 //! | `{"cmd":"heard","text":…}` / `{"cmd":"said","text":…}` | `{"ok":true}`: **deprecated**: `heard` = a `turn` with an id of the brain's own that answers nothing, `said` = the `turn.end` of the open turn |
-//! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
-//! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id` |
+//! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `pin` (the right PIN was typed, checked by the body), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A question with `needs` = `pin` takes only `pin` for a yes, carried out at once: any other yes changes nothing. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
+//! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id`; an error when it is too late, and with the room lock on for a device that is not in the room any more |
+//! | `{"cmd":"room_lock.set","area_id":"kids_room"}` | `{"ok":true}`: the room lock on: a command on anything not wholly in that area (its own or its device's; a group with all its members) and on every scene, script and button is a question with `needs` = `pin`. `area_id` null = off; without the key: an error. Kept in the database: a brain that starts is limited at once. The same again changes nothing; a change closes the question still open (`confirm_done`, `replaced`) and forgets the undos |
+//! | `{"cmd":"room_lock.here"}` | `{"ok":true,"area_id":"kids_room","room":"Kids room"}`: the area this device's satellite is in now; an error when it has none, or Home Assistant does not answer |
 //!
 //! The examples both sides test against: `contract/requests.jsonl` and `contract/events.jsonl`.
 //!
@@ -241,12 +243,24 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                     .answer(id, yes, via)
                     .map_or_else(err, |state| json!({"ok": true, "state": state})),
                 (None, _) => err("yes: true or false is required".into()),
-                (_, None) => err("via: screen, voice_reflex or stop".into()),
+                (_, None) => err("via: screen, pin, voice_reflex or stop".into()),
             }
         }
         "control.undo" => brain
             .undo_control(id)
             .map_or_else(err, |_| json!({"ok": true})),
+        // Off only when it says so: a request without `area_id` (or with something else in it)
+        // must not turn the lock off.
+        "room_lock.set" => match req.get("area_id") {
+            Some(Value::Null) => brain.set_room_lock(None),
+            Some(Value::String(area)) => brain.set_room_lock(Some(area)),
+            _ => Err("area_id: an area's id, or null to turn the room lock off".into()),
+        }
+        .map_or_else(err, |_| json!({"ok": true})),
+        "room_lock.here" => brain.room_lock_here().map_or_else(
+            err,
+            |(area, room)| json!({"ok": true, "area_id": area, "room": room}),
+        ),
         "notes.list" => json!({"ok": true, "notes": brain.notes_list()}),
         "notes.add" | "notes.edit" | "notes.delete" => {
             let text = req.get("text").and_then(Value::as_str).unwrap_or("");
@@ -408,7 +422,13 @@ mod tests {
             assert!(!error.starts_with("unknown command"), "{line}: {a}");
             if matches!(
                 req["cmd"].as_str(),
-                Some("ha.token" | "radio.result" | "sounds.result" | "intercom.result")
+                Some(
+                    "ha.token"
+                        | "radio.result"
+                        | "sounds.result"
+                        | "intercom.result"
+                        | "room_lock.set"
+                )
             ) {
                 assert_eq!(a["ok"], true, "{a}");
             }

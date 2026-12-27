@@ -152,7 +152,7 @@ fn main() -> std::process::ExitCode {
         }
     });
     // The Yes/No questions: woken by a new question or an answer, else at the next deadline
-    // (an answer's second, a question's 30 s), at most 5 s asleep; carries out the yeses.
+    // (an answer's second, a question's 30 or 60 s), at most 5 s asleep; carries out the yeses.
     let b = brain.clone();
     let _ = std::thread::Builder::new()
         .name("questions".into())

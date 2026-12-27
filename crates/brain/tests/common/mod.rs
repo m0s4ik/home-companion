@@ -46,6 +46,10 @@ pub struct Fake {
     pub calendar: Arc<Mutex<Value>>,
     /// Areas of exposed entities: (entity_id, area name).
     pub areas: Vec<(&'static str, &'static str)>,
+    /// Entities moved while a test runs: (entity_id, the name of its area now, "" = none).
+    pub moved: Arc<Mutex<Vec<(String, String)>>>,
+    /// Command types Home Assistant refuses (`success: false`).
+    pub refusing: Arc<Mutex<Vec<&'static str>>>,
     /// Groups among the exposed entities: (entity_id, members).
     pub groups: Vec<(&'static str, Vec<&'static str>)>,
     /// Entities whose `call_service` fails (`success: false`).
@@ -69,6 +73,29 @@ impl Fake {
 
     pub fn set_down(&self, down: bool) {
         self.down.store(down, Ordering::SeqCst);
+    }
+
+    /// Puts an entity in another area ("" = in none).
+    pub fn move_to(&self, entity_id: &str, area: &str) {
+        self.moved
+            .lock()
+            .unwrap()
+            .push((entity_id.into(), area.into()));
+    }
+
+    /// Where the entities are now: (entity_id, area name).
+    fn placed(&self) -> Vec<(String, String)> {
+        let moved = self.moved.lock().unwrap();
+        self.areas
+            .iter()
+            .map(|(id, area)| {
+                let now = moved.iter().rev().find(|(m, _)| m == id);
+                (
+                    id.to_string(),
+                    now.map_or(area.to_string(), |(_, a)| a.clone()),
+                )
+            })
+            .collect()
     }
 }
 
@@ -140,6 +167,11 @@ fn ws_send(s: &mut TcpStream, v: &Value) {
 
 fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
     f.calls.lock().unwrap().push(cmd.clone());
+    if let Some(t) = cmd["type"].as_str()
+        && f.refusing.lock().unwrap().contains(&t)
+    {
+        return Err(format!("{t} is refused"));
+    }
     if cmd["type"] == "call_service"
         && let Some(id) = cmd["service_data"]["entity_id"].as_str()
         && f.failing.lock().unwrap().iter().any(|x| x == id)
@@ -207,7 +239,8 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
                 json!({"context": {}, "response": f.calendar.lock().unwrap().clone()})
             }
             (Some("config/entity_registry/list_for_display"), _, _) => json!({"entities":
-            f.areas.iter().map(|(id, a)| json!({"ei": id, "ai": a.to_lowercase().replace(' ', "_")})).collect::<Vec<_>>()}),
+            f.placed().iter().map(|(id, a)| if a.is_empty() { json!({"ei": id}) } else {
+                json!({"ei": id, "ai": a.to_lowercase().replace(' ', "_")}) }).collect::<Vec<_>>()}),
             (Some("config/area_registry/list"), _, _) => {
                 json!(
                     f.areas
