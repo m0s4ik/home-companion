@@ -474,6 +474,12 @@ impl Radio {
         lock(&self.0.st).generation
     }
 
+    /// The status and the [`Radio::changes`] it belongs to, of the same moment.
+    pub fn status_and_changes(&self) -> (Option<Status>, u64) {
+        let st = lock(&self.0.st);
+        (st.status.clone(), st.generation)
+    }
+
     /// A station is current (playing, connecting, paused or failed): the radio is the music.
     pub fn is_on(&self) -> bool {
         lock(&self.0.st).status.is_some()
@@ -1060,7 +1066,7 @@ mod tests {
     /// what the file holds (m12 of the review).
     #[test]
     fn what_is_told_is_what_is_saved() {
-        let (r, _audio, dir, got) = radio_on("saved", "exit 7");
+        let (r, audio, dir, got) = radio_on("saved", "exit 7");
         for n in 0..MAX_FAVOURITES as u32 {
             r.command(Command::AddFavourite(st(n)));
         }
@@ -1072,19 +1078,59 @@ mod tests {
             matches!(&g[1], Event::Favourites(l) if l.len() == MAX_FAVOURITES && !l.contains(&st(99))),
             "{g:?}"
         );
-        // The settings' directory cannot be written any more: the old list is told.
+        r.shutdown();
+        // The same settings where they can be read but not written: the old list is told. The
+        // file's name is so long that the temporary file's is over the 255 bytes of a name,
+        // which stops root too (a directory without permissions does not).
+        let long = dir.join(format!("{}.toml", "s".repeat(245)));
+        std::fs::copy(dir.join("settings.toml"), &long).unwrap();
         lock(&got).clear();
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
-        mode(0o555).unwrap();
+        let g = got.clone();
+        let r = Radio::with_parts(
+            &RadioCfg::default(),
+            audio.player(),
+            Some(crate::settings::Settings::in_file(long)),
+            player::Opts::default(),
+            Curl::default(),
+            move |e| lock(&g).push(e),
+        );
         r.command(Command::RemoveFavourite(st(0).key().to_string()));
-        mode(0o755).unwrap();
         let g = lock(&got).clone();
         assert!(
             matches!(&g[..], [Event::Refused(Refusal::NotSaved), Event::Favourites(l)]
                 if l.len() == MAX_FAVOURITES && l[0] == st(0)),
             "the write failed: still all of them, {g:?}"
         );
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The status and its count are of the same moment, whatever another thread starts
+    /// meanwhile: an old status with a new count would pass for the new start's.
+    #[test]
+    fn a_status_comes_with_its_own_count() {
+        let (r, _audio, dir, _got) = radio_on("count", "exit 7");
+        let numbered = |n: u64| Status {
+            station: st(1),
+            state: PlayState::Paused,
+            artist: String::new(),
+            title: n.to_string(),
+        };
+        const CHANGES: u64 = 20_000;
+        let w = r.clone();
+        let writer = std::thread::spawn(move || {
+            for n in 1..=CHANGES {
+                assert_eq!(w.replace(Some(numbered(n))), n);
+            }
+        });
+        loop {
+            let (s, n) = r.status_and_changes();
+            assert_eq!(s, (n > 0).then(|| numbered(n)));
+            if n == CHANGES || writer.is_finished() {
+                break;
+            }
+        }
+        writer.join().unwrap();
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
