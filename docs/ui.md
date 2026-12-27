@@ -313,7 +313,7 @@ its ring and the gold fill) and No stays a target that wins.
   "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
   itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
 - **Only its own room** (Settings, `room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
-  device is in, what keeps it from being turned on (no room yet, the brain not answering) with "Try again", or
+  device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN, and a notice while the brain has not
   taken it. Only on the screen, not in the browser panel nor sent to the remote screen.
 - **Home Assistant** (the tile in More, the setup card, the control centre): linked, one row per check of the setup

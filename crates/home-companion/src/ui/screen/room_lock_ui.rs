@@ -163,6 +163,8 @@ enum Here {
     Room(String, String),
     /// The device has no area in Home Assistant.
     None,
+    /// The brain cannot tell now (Home Assistant does not answer, the satellite is not known yet).
+    Unknown,
     NoBrain,
     /// A brain that does not know the mode.
     OldBrain,
@@ -853,13 +855,17 @@ impl<S: Screen> Ui<S> {
                 v.trouble_bad = !(room && r.seal.is_none());
                 v.trouble = match (&r.here, gap) {
                     (Here::None, _) => word(&l, "room_lock_no_room", name),
+                    (Here::Unknown, _) => word(&l, "room_lock_unknown", name),
                     (Here::NoBrain, _) => word(&l, "room_lock_no_brain", name),
                     (Here::OldBrain, _) => word(&l, "room_lock_old_brain", name),
                     (Here::Room(..), Some(why)) => why,
                     (Here::Room(..), None) if r.seal.is_none() => l.text("ha_checking").to_string(),
                     _ => String::new(),
                 };
-                v.can_retry = matches!(r.here, Here::None | Here::NoBrain | Here::OldBrain);
+                v.can_retry = matches!(
+                    r.here,
+                    Here::None | Here::Unknown | Here::NoBrain | Here::OldBrain
+                );
             }
             if r.not_saved {
                 v.trouble = word(&l, "room_lock_not_saved", name);
@@ -1001,7 +1007,8 @@ impl<S: Screen> Ui<S> {
                     Some(_) if old => Here::OldBrain,
                     Some(a) => match brain_link::room_of(a) {
                         Some((area, room)) => Here::Room(area, room),
-                        None => Here::None,
+                        None if brain_link::no_area(a) => Here::None,
+                        None => Here::Unknown,
                     },
                 };
                 self.room_lock.borrow_mut().here = here;
@@ -1627,10 +1634,19 @@ mod tests {
         assert_eq!(w.get_room_lock_view(), "off");
         ui.room_lock_reply(
             "room_lock.here",
-            Some(&json!({"ok": false, "error": "no area"})),
+            Some(&json!({"ok": false, "error": "this device has no area in Home Assistant"})),
         );
-        assert!(!w.get_room_lock_can_turn_on());
-        assert!(w.get_room_lock_trouble().contains("room"));
+        assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
+        let no_room = w.get_room_lock_trouble();
+        assert!(no_room.contains("Choose it"), "{no_room}");
+        // Not known now is not a room to choose.
+        ui.room_lock_reply(
+            "room_lock.here",
+            Some(&json!({"ok": false, "error": "Home Assistant is not configured"})),
+        );
+        assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
+        let unknown = w.get_room_lock_trouble();
+        assert!(!unknown.is_empty() && unknown != no_room, "{unknown}");
         ui.room_lock_reply(
             "room_lock.here",
             Some(&json!({"ok": false, "error": "unknown command room_lock.here"})),

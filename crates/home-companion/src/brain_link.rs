@@ -171,6 +171,15 @@ pub fn room_of(answer: &Value) -> Option<(String, String)> {
     Some((area.into(), room.into()))
 }
 
+/// An answer to [`room_lock_here`] without a room says that the device has no area in Home
+/// Assistant. Any other error: the brain cannot tell now (the contract has no codes, only words).
+pub fn no_area(answer: &Value) -> bool {
+    answer["ok"] == true
+        || answer["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no area"))
+}
+
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
 /// question open on the screen when the user spoke (None: it answers nothing). `follows`: the
 /// microphone opened by itself after an answer (his question, conversation mode), so the user
@@ -825,6 +834,11 @@ mod tests {
         ] {
             assert_eq!(room_of(&none), None, "{none}");
         }
+        assert!(no_area(&json!({"ok": true, "area_id": null})));
+        let error = |e: &str| json!({"ok": false, "error": e});
+        assert!(no_area(&error("this device has no area in Home Assistant")));
+        assert!(!no_area(&error("Home Assistant is not configured")));
+        assert!(!no_area(&json!({"ok": false})));
     }
 
     #[test]
