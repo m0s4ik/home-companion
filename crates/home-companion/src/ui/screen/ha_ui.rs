@@ -26,7 +26,7 @@ const HUB_SETTLE: Duration = Duration::from_secs(45);
 
 /// The page waits for the user (a run at work, something left to fix) this long before it goes
 /// home by itself like the others: the home's card is the way back.
-const PAGE_HOLD: Duration = Duration::from_secs(600);
+pub(super) const PAGE_HOLD: Duration = Duration::from_secs(600);
 
 /// Home Assistant as the home shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

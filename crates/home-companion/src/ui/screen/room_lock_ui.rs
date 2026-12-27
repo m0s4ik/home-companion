@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::ha_ui::PAGE_HOLD;
 use super::panel_ui::ASK_READY_AFTER;
 use super::{Screen, Ui, word};
 use crate::brain_link::{self, View};
@@ -32,7 +33,7 @@ use crate::panel::sessions::{Now, system_random};
 use crate::room_lock::{Check, PIN_LEN, RoomLock, Seal};
 use crate::ui::{PinView, RoomLockView};
 
-/// The pages stay open this long without a touch.
+/// The pages stay open this long without a touch ([`Ui::unlock_idle`]).
 pub(super) const UNLOCK_IDLE: Duration = Duration::from_secs(2 * 60);
 /// A pad opened by a touch and left alone closes.
 const PAD_IDLE: Duration = Duration::from_secs(60);
@@ -1034,6 +1035,17 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// How long the pages stay open without a touch: longer while the work is not on this screen
+    /// (Home Assistant linked from a phone, the setup repairing it), as their own way home.
+    fn unlock_idle(&self, touched: Option<Instant>, now: Instant) -> Duration {
+        let elsewhere = match self.screen.get_page().as_str() {
+            "setup" => true,
+            "ha" | "ha-pick" => self.ha_page_waits(touched, now),
+            _ => false,
+        };
+        if elsewhere { PAGE_HOLD } else { UNLOCK_IDLE }
+    }
+
     /// Every second.
     pub(super) fn tick_room_lock(&self, now: Instant, new_minute: bool) {
         let pad = self.pad_now().is_some();
@@ -1045,6 +1057,7 @@ impl<S: Screen> Ui<S> {
         }
         self.poll_seal();
         let touched = self.desk.borrow().touched;
+        let hold = self.unlock_idle(touched, now);
         // Nothing over the home: no conversation, no ringing timer, no reminder.
         let at_home = matches!(self.view.get(), Phase::Home | Phase::Offline) && !self.noticing();
         let (idle, pad_idle, waited) = {
@@ -1059,7 +1072,7 @@ impl<S: Screen> Ui<S> {
             }
             let since = r.unlocked.max(r.view_pass);
             let idle = since.is_some_and(|s| {
-                now.saturating_duration_since(touched.map_or(s, |t| t.max(s))) >= UNLOCK_IDLE
+                now.saturating_duration_since(touched.map_or(s, |t| t.max(s))) >= hold
             });
             let pad_idle = now.saturating_duration_since(r.key_at) >= PAD_IDLE;
             r.view_waits.take_if(|(_, t)| t.elapsed() >= VIEW_WAITS);
@@ -1866,6 +1879,23 @@ mod tests {
         ui.pass_view();
         ui.tick_room_lock(later, false);
         assert!(!ui.view_allowed());
+        done(&dir);
+    }
+
+    /// Home Assistant is being linked from a phone: nobody touches the screen meanwhile.
+    #[test]
+    fn the_link_by_phone_has_time() {
+        let (ui, dir, _rx) = locked("lock-link");
+        let w = &ui.screen;
+        open(&ui, "settings");
+        type_pin(&ui, "2580");
+        open(&ui, "setup");
+        let now = Instant::now();
+        ui.tick_room_lock(now + UNLOCK_IDLE + Duration::from_secs(1), false);
+        assert_eq!(w.get_page(), "setup");
+        ui.tick_room_lock(now + PAGE_HOLD + Duration::from_secs(1), false);
+        assert_eq!(w.get_page(), "home", "not for ever");
+        assert!(!ui.page_allowed("settings"));
         done(&dir);
     }
 

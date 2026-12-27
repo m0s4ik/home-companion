@@ -142,7 +142,8 @@ changes. This is the body's half; which command is outside the room is the brain
 - **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
   asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
   until it is typed. The pages lock again at the home, when Home Assistant's view closes, with the screen off, when a
-  phone mirrors its screen, and after two minutes without a touch. Home Assistant's view, "Repair" on the home and a
+  phone mirrors its screen, and after two minutes without a touch (ten while the work is elsewhere: Home Assistant linked
+  from a phone, the setup repairing it). Home Assistant's view, "Repair" on the home and a
   browser's request to be let in are behind the same PIN. A page the device would open by itself stays shut.
 - **Turning it on** also needs the voice to reach the house only through the brain, which the setup's check says
   (`seal_from_setup`, the one place where the page asks it): with something missing the page says what and offers
