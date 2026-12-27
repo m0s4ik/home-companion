@@ -69,7 +69,80 @@ const RELATIVE: &[&str] = &[
     "media_next_track",
     "media_previous_track",
 ];
-const PERCENT: &[&str] = &["position", "brightness_pct", "percentage", "humidity"];
+
+/// What a field takes. Home Assistant checks the data only when it runs the command: a wrong one
+/// would be found out at the time, with nobody there.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    /// A number from, to.
+    Number(f64, f64),
+    /// Any number: what the device allows, only Home Assistant knows.
+    AnyNumber,
+    Flag,
+    /// Three numbers from 0 to 255.
+    Rgb,
+    /// One of these.
+    Word(&'static [&'static str]),
+    /// A short text without braces.
+    Text,
+}
+
+/// Every field of `house::SERVICES`, with Home Assistant's own limits (2026.12.3).
+const FIELDS: &[(&str, Kind)] = &[
+    ("position", Kind::Number(0.0, 100.0)),
+    ("brightness_pct", Kind::Number(0.0, 100.0)),
+    ("percentage", Kind::Number(0.0, 100.0)),
+    ("humidity", Kind::Number(0.0, 100.0)),
+    ("brightness", Kind::Number(0.0, 255.0)),
+    ("volume_level", Kind::Number(0.0, 1.0)),
+    ("transition", Kind::Number(0.0, 6553.0)),
+    ("color_temp_kelvin", Kind::Number(1.0, 100_000.0)),
+    ("temperature", Kind::AnyNumber),
+    ("target_temp_high", Kind::AnyNumber),
+    ("target_temp_low", Kind::AnyNumber),
+    ("value", Kind::AnyNumber),
+    ("is_volume_muted", Kind::Flag),
+    ("rgb_color", Kind::Rgb),
+    (
+        "hvac_mode",
+        Kind::Word(&[
+            "off",
+            "heat",
+            "cool",
+            "heat_cool",
+            "auto",
+            "dry",
+            "fan_only",
+        ]),
+    ),
+    ("color_name", Kind::Text),
+    ("effect", Kind::Text),
+    ("fan_mode", Kind::Text),
+    ("preset_mode", Kind::Text),
+    ("option", Kind::Text),
+];
+
+impl Kind {
+    fn check(self, v: &Value) -> Result<(), String> {
+        let within = |v: &Value, a, b| v.as_f64().is_some_and(|n| (a..=b).contains(&n));
+        let (ok, what) = match self {
+            Kind::Number(a, b) => (within(v, a, b), format!("a number from {a} to {b}")),
+            Kind::AnyNumber => (v.is_number(), "a number".into()),
+            Kind::Flag => (v.is_boolean(), "true or false".into()),
+            Kind::Rgb => (
+                v.as_array()
+                    .is_some_and(|c| c.len() == 3 && c.iter().all(|n| within(n, 0.0, 255.0))),
+                "three numbers from 0 to 255".into(),
+            ),
+            Kind::Word(words) => (
+                v.as_str().is_some_and(|w| words.contains(&w)),
+                format!("one of {}", words.join(", ")),
+            ),
+            Kind::Text => (v.as_str().is_some_and(plain), "a short plain text".into()),
+        };
+        if ok { Ok(()) } else { Err(what) }
+    }
+}
 
 /// The word of the tool for how often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,9 +382,9 @@ pub fn is_our_id(id: &str) -> bool {
 ///   with `_`, all of one domain, none twice, 1 to [`MAX_ENTITIES`] (no `all`, no templates);
 /// - the service is one `home_control` knows for that domain, by its own name, and absolute (no
 ///   `toggle`, no `volume_up`);
-/// - data: only the fields of that service; numbers, booleans, up to 4 numbers in a list
-///   (a colour), or a text of up to 100 characters without braces and control characters;
-///   percentages from 0 to 100; a service that sets something says what.
+/// - data: only the fields of that service, each with a value of its kind and within its limits;
+///   a text has up to 100 characters, no braces and no control characters; a service that sets
+///   something says what.
 pub fn check(c: &Later) -> Result<(), String> {
     if !is_our_id(&c.id) {
         return Err("id: not one of ours".into());
@@ -349,13 +422,11 @@ pub fn check(c: &Later) -> Result<(), String> {
         if !fields.contains(&k.as_str()) {
             return Err(format!("{service} does not take this field"));
         }
-        if PERCENT.contains(&k.as_str()) && !v.as_f64().is_some_and(|n| (0.0..=100.0).contains(&n))
-        {
-            return Err(format!("{k}: a number from 0 to 100"));
-        }
-        if !plain(v) {
-            return Err(format!("{k}: a number, a boolean or a short plain text"));
-        }
+        let (_, kind) = FIELDS
+            .iter()
+            .find(|(f, _)| f == k)
+            .ok_or_else(|| format!("{k}: not for later"))?;
+        kind.check(v).map_err(|what| format!("{k}: {what}"))?;
     }
     match c.timing {
         Timing::Once { at, offset } => {
@@ -765,18 +836,11 @@ fn domain_of(entity_id: &str) -> Result<&str, String> {
         .ok_or_else(|| "entity_ids: an entity id like light.desk".into())
 }
 
-/// A value that Home Assistant takes as it is.
-fn plain(v: &Value) -> bool {
-    match v {
-        Value::Bool(_) | Value::Number(_) => true,
-        Value::String(s) => {
-            !s.trim().is_empty()
-                && s.chars().count() <= TEXT_MAX
-                && !s.chars().any(|c| c.is_control() || c == '{' || c == '}')
-        }
-        Value::Array(a) => (1..=4).contains(&a.len()) && a.iter().all(Value::is_number),
-        _ => false,
-    }
+/// A text that Home Assistant takes as it is.
+fn plain(s: &str) -> bool {
+    !s.trim().is_empty()
+        && s.chars().count() <= TEXT_MAX
+        && !s.chars().any(|c| c.is_control() || c == '{' || c == '}')
 }
 
 /// Free text for a place that is only shown: one line, no control or direction characters.
@@ -1102,6 +1166,93 @@ mod tests {
             match from_automation(&a) {
                 Err(Unreadable::Edited { why: w, .. }) => assert_eq!(w, why),
                 other => panic!("{e} {s}: {other:?}"),
+            }
+        }
+    }
+
+    /// Home Assistant takes any data when an automation is made, and refuses it at the time.
+    #[test]
+    fn values_home_assistant_would_refuse_then() {
+        let try_ = |e: &str, s: &str, data: Value| {
+            let mut c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+            c.entity_ids = vec![e.into()];
+            c.service = s.into();
+            c.data = data;
+            to_automation(&c)
+        };
+        for (e, s, good, bad) in [
+            (
+                "media_player.tv",
+                "volume_set",
+                json!({"volume_level": 0.3}),
+                vec![
+                    json!({}),
+                    json!({"volume_level": 5}),
+                    json!({"volume_level": "0.3"}),
+                ],
+            ),
+            (
+                "media_player.tv",
+                "volume_mute",
+                json!({"is_volume_muted": true}),
+                vec![
+                    json!({"is_volume_muted": "yes"}),
+                    json!({"is_volume_muted": 1}),
+                ],
+            ),
+            (
+                "light.desk",
+                "turn_on",
+                json!({"brightness": 255, "rgb_color": [255, 0, 10], "transition": 2.5}),
+                vec![
+                    json!({"brightness": 256}),
+                    json!({"brightness": -1}),
+                    json!({"transition": "soon"}),
+                    json!({"transition": -1}),
+                    json!({"color_temp_kelvin": 0}),
+                    json!({"color_temp_kelvin": true}),
+                    json!({"color_name": 3}),
+                    json!({"rgb_color": [255, 0]}),
+                    json!({"rgb_color": [255, 0, 10, 0]}),
+                    json!({"rgb_color": [255, 0, 256]}),
+                    json!({"rgb_color": 255}),
+                ],
+            ),
+            (
+                "climate.study",
+                "set_temperature",
+                json!({"temperature": 20.5, "hvac_mode": "heat"}),
+                vec![
+                    json!({"temperature": [1, 2]}),
+                    json!({"temperature": "warm"}),
+                    json!({"temperature": 20, "hvac_mode": "hot"}),
+                ],
+            ),
+            (
+                "input_number.level",
+                "set_value",
+                json!({"value": -3}),
+                vec![json!({"value": "abc"}), json!({"value": false})],
+            ),
+            (
+                "input_select.scene",
+                "select_option",
+                json!({"option": "Evening"}),
+                vec![json!({"option": 3}), json!({"option": true})],
+            ),
+        ] {
+            assert!(try_(e, s, good.clone()).is_ok(), "{s} {good}");
+            for b in bad {
+                assert!(try_(e, s, b.clone()).is_err(), "{s} {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_field_has_its_kind() {
+        for (domain, services) in crate::house::SERVICES {
+            for f in services.iter().flat_map(|(_, fields)| *fields) {
+                assert!(FIELDS.iter().any(|(k, _)| k == f), "{domain}: {f}");
             }
         }
     }
