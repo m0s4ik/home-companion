@@ -188,6 +188,15 @@ or no by voice or with a tap; after a spoken yes you have two seconds to take it
 says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice:
 a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls it a shutter.
 
+**Later, too**: "at eight set the bedroom blind to 20%", "turn the light off in half an hour", "every weekday at seven
+open the blinds". A light or a switch is set at once, a cover asks for its yes **now**, with the day and the time in the
+question; at eight nobody asks anything. Repeating is every day, every week, on weekdays or at the weekend. Home
+Assistant does it, so it works with Alfred switched off, and "what is planned?" tells the same list on every device in
+the house; "cancel it" takes one away. In Home Assistant they are automations named "Alfred: …", yours to change or
+delete. A single one goes away once it has run; if Home Assistant was off at that time it is not done late: a card
+says so. It takes a Home Assistant user who is an **administrator** behind the device (Alfred says so if he is not),
+and the same time zone on both.
+
 <p align="center">
 <img src="images/house-ask.png" width="400" alt="Living room blind: close it? No and Yes, and the time left to answer"> <!-- state: house-ask -->
 <img src="images/house-done-asked.png" width="400" alt="The same window after the yes: Living room blind, Closed, with Undo and its time"> <!-- state: house-done-asked -->
@@ -201,6 +210,8 @@ For a device in a child's room. **Settings → Only its own room** keeps his voi
 - what is in that room works as always: lights at once, a blind after the yes;
 - **anything else in the house waits for a 4-digit PIN** typed on the screen within a minute. A spoken "yes" does
   nothing, and the PIN is never taken by voice;
+- a command for later is weighed the same when you ask for it, and cancelling one that reaches outside the room needs
+  the PIN;
 - scenes, scripts and buttons always need the PIN, even in the room: they can act anywhere. So does a group with a
   member elsewhere, and a device without a room;
 - the settings, the memories, the conversations, Home Assistant's pages and view, and letting in a new browser are

@@ -110,6 +110,35 @@ other covers and valves only after a spoken yes the satellite heard).
   the question. One rule decides (`Brain::needs_pin`), when a command is asked for, again right before it runs and at
   its Undo. The area is kept in the brain's database, so a brain that restarts is limited before the body connects;
   what cannot be told (no area, the registry not read) needs the PIN. Never stays never, also with it.
+- **Commands for later** ("at eight set the blind to 20%", also daily, weekly, on weekdays or at the weekend) are
+  **automations of Home Assistant**, made by the brain (`home_later`; `crates/brain/src/later.rs` what they look like,
+  `agent/planned.rs` making and reading them). Home Assistant runs them because it is on when a device is not, knows
+  its own clock and leaves a trace, and because the list is then one for all the devices in the house.
+  - *Everything is decided when it is asked*, by the gates above with the real entity and service: what is never moved
+    by voice is refused, a cover asks for its yes and what is outside a locked room for its PIN **before** the
+    automation is made, in a question that says the day and the time. Nothing is asked at that time. A permission
+    given holds if the room lock comes later; with the lock on, *cancelling* what is not wholly in the room needs the
+    PIN. Only absolute results (no toggle, no "30% more"), and only what `home_control` could do now.
+  - *What is made*: one automation for each kind of command, `home_companion_later_<ms>_<random>` (an id is never
+    used twice: Home Assistant remembers the state of a deleted one), named "Alfred: Kitchen blind to 20%", with a
+    `time` trigger, a condition on the date and its offset from UTC (or the days of the week) and the action; a single
+    one then turns itself off. It is an ordinary automation: the user sees it, changes it, deletes it. One changed into
+    something the brain would not have made is listed by name and never touched. Home Assistant does not expose new
+    automations to its voice assistant, and the brain never does.
+  - *What it takes*: the device's Home Assistant user must be an **administrator** (only they may make automations,
+    `POST`/`DELETE /api/config/automation/config/<id>`), `configuration.yaml` must load `automations.yaml` as a normal
+    installation does, and the two clocks must be in the same time zone. Each is checked when a command is asked for and
+    said in words. The first over the WebSocket, since Home Assistant counts every REST request refused as a failed
+    login; the second by looking, after the "ok", for an automation that is on (none: it is deleted again); the third
+    with a template, for a repeating command also half a year on.
+  - *Times*: "eight" is eight on the wall. Already past today, it is tomorrow (just past: asked again); a day in the
+    past, one a year away and an hour that the change of the clocks skips are refused. A repeating one does not run on
+    the day its hour is skipped. At most 20 wait in the whole house, and the same command asked for twice is one.
+  - *After*: a single one that ran is deleted by the first device that sees it: the one that made it looks a minute
+    after its time, all of them hourly and whenever the list is read; nothing is polled in between. One that did not
+    run (Home Assistant was off, or refused it) is never made up for: a card without a sound on the device that made
+    it, and a week in the list. Before saying so the brain reads Home Assistant's logbook, since after a crash its
+    states are up to a quarter of an hour old.
 - **Memory is kept on the device, one store of facts**: SQLite with FTS5 (no embeddings) in the brain's state
   directory. A fact is *active* (the agent knows it), a *candidate* (heard once: shown on the screen under "To
   confirm", not told to the agent) or *rejected* (deleted by the user, kept a while so it is not learned again).
