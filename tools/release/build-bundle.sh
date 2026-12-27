@@ -12,7 +12,8 @@
 #   tools/release/build-bundle.sh <version> [out-dir]        # out-dir defaults to out/release
 # <version> is the one of crates/home-companion/Cargo.toml.
 #
-# Runs on amd64 Debian 13 with the arm64 multiarch libraries, Rust's aarch64-unknown-linux-gnu target and
+# The release workflow (.github/workflows/release.yml) runs it through container.sh, in a Debian 13 arm64 container
+# where every part is built or fetched. It also runs on amd64 Debian 13 with the arm64 multiarch libraries, Rust's aarch64-unknown-linux-gnu target and
 # aarch64-linux-gnu-gcc, like the device builds, and npm (Debian's package npm) unless MDI_JS is set. Environment:
 #   WEB_HELPER=<file>  the web helper home-companion-web (web/, C) already built for arm64: it needs
 #                      libwpewebkit-2.0-dev 2.54, which an amd64 cross setup does not have; built here with
@@ -24,6 +25,7 @@
 #   JOBS=<n>           cargo's jobs (default 6)
 # The Vosk language models are not in the bundle (~50-90 MB each): install.sh downloads them.
 set -eu
+umask 022 # the bundle's permissions, whoever builds it
 
 VERSION=${1:?usage: build-bundle.sh <version> [out-dir]}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -94,9 +96,9 @@ echo "== web helper"
 if [ -n "${WEB_HELPER:-}" ]; then
     install -m 0755 "$WEB_HELPER" "$STAGE/opt/home-companion-web"
     WEB_FROM="prebuilt ($(basename "$WEB_HELPER"), sha256 $(sha256sum "$WEB_HELPER" | cut -c1-16))"
-elif PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig pkg-config --exists wpe-webkit-2.0; then
+elif PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig pkg-config --exists wpe-webkit-2.0; then
     make -C web/home-companion-web CC=aarch64-linux-gnu-gcc \
-        PKG_CONFIG="env PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig pkg-config" >/dev/null
+        PKG_CONFIG="env PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig pkg-config" >/dev/null
     $STRIP -o "$STAGE/opt/home-companion-web" web/home-companion-web/home-companion-web
     WEB_FROM="built from web/home-companion-web"
 else

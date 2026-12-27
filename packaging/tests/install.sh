@@ -6,14 +6,18 @@
 # Debian 13 arm64 container, as root, with the repository at /src (read only will do):
 #
 #   docker run --rm -v "$PWD:/src:ro" [-v <dir>:/bodies:ro] debian:13 /src/packaging/tests/install.sh [/bodies]
+#   docker run --rm -v "$PWD:/src:ro" -v <dir>:/release:ro debian:13 /src/packaging/tests/install.sh /release/<bundle>.tar.gz
 #
 # <dir>: home-companion and home-companion-software built for arm64 (the CI's artifact): then the body's
 # libraries and the configuration written for the Echo Show 5 are checked too, else stand-ins are installed.
+# <bundle>: a finished one of this version (tools/release/build-bundle.sh): that one is installed, no stand-in at all.
 # It installs for real, with systemctl, udevadm and the downloads replaced: never run it on a real system.
 set -eu
 
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 BODIES=${1:-}
+BUNDLE=
+case "$BODIES" in *.tar.gz) BUNDLE=$BODIES BODIES= ;; esac
 [ "$(id -u)" = 0 ] || { echo "run it as root in a container" >&2; exit 2; }
 { [ -e /.dockerenv ] || [ -e /run/.containerenv ]; } || { echo "only in a container: it changes the system" >&2; exit 2; }
 [ "$(dpkg --print-architecture)" = arm64 ] || { echo "an arm64 container is needed" >&2; exit 2; }
@@ -82,23 +86,29 @@ chmod +x "$T/bin/systemctl" "$T/bin/udevadm"
 VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$SRC/crates/home-companion/Cargo.toml" | head -n 1)
 NAME=home-companion-$VERSION-arm64
 B=$T/$NAME
-mkdir -p "$B/opt/lib" "$B/opt/airplay" "$B/opt/icons" "$B/tools"
-for b in home-companion home-companion-software home-companion-brain home-companion-reflex home-companion-panel home-companion-web airplay/uxplay lib/libvosk.so; do
-    install -m 0755 /bin/true "$B/opt/$b"
-    echo "$b" >>"$B/opt/$b" # told apart by cmp
-done
-if [ -n "$BODIES" ]; then
-    install -m 0755 "$BODIES/home-companion" "$BODIES/home-companion-software" "$B/opt/"
+if [ -n "$BUNDLE" ]; then
+    tar -C "$T" -xzf "$BUNDLE"
+    grep -qx "version=$VERSION" "$B/VERSION" || { echo "$BUNDLE is not version $VERSION" >&2; exit 2; }
+    BODIES=$B/opt
+else
+    mkdir -p "$B/opt/lib" "$B/opt/airplay" "$B/opt/icons" "$B/tools"
+    for b in home-companion home-companion-software home-companion-brain home-companion-reflex home-companion-panel home-companion-web airplay/uxplay lib/libvosk.so; do
+        install -m 0755 /bin/true "$B/opt/$b"
+        echo "$b" >>"$B/opt/$b" # told apart by cmp
+    done
+    if [ -n "$BODIES" ]; then
+        install -m 0755 "$BODIES/home-companion" "$BODIES/home-companion-software" "$B/opt/"
+    fi
+    echo '{}' >"$B/opt/icons/mdi.json"
+    cp -R "$SRC/characters" "$SRC/locales" "$SRC/sounds" "$B/opt/"
+    cp -R "$SRC/packaging" "$B/packaging"
+    cp "$SRC/packaging/install.sh" "$B/install.sh"
+    chmod +x "$B/install.sh"
+    cp "$SRC/tools/slim-vosk-model.py" "$B/tools/"
+    echo "version=$VERSION" >"$B/VERSION"
 fi
-echo '{}' >"$B/opt/icons/mdi.json"
-cp -R "$SRC/characters" "$SRC/locales" "$SRC/sounds" "$B/opt/"
-cp -R "$SRC/packaging" "$B/packaging"
-cp "$SRC/packaging/install.sh" "$B/install.sh"
-chmod +x "$B/install.sh"
-cp "$SRC/tools/slim-vosk-model.py" "$B/tools/"
-echo "version=$VERSION" >"$B/VERSION"
 CASE="build-bundle.sh"
-# this bundle has the whole of packaging/, the real one what build-bundle.sh lists
+# a stand-in has the whole of packaging/, the real one what build-bundle.sh lists
 grep -oE 'packaging/[A-Za-z0-9._-]+' "$SRC/tools/release/build-bundle.sh" | sort -u >"$T/listed"
 grep -oE 'HERE/packaging/[A-Za-z0-9._-]+' "$SRC/packaging/install.sh" | sed 's/^HERE.//' | sort -u >"$T/wanted"
 while read -r f; do

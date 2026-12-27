@@ -189,6 +189,12 @@ questions, the morning summary's fallback) in `Lang` of `crates/brain/src/house.
 
 ## Build from source
 
+The release bundle, on any arm64 machine with Docker, as GitHub builds the releases:
+
+```sh
+docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh 0.6.0
+```
+
 Cross-compiled from an amd64 Debian 13 with the arm64 multiarch libraries:
 
 ```sh
@@ -197,7 +203,7 @@ cargo run -p home-companion -- --simulator          # the screen in a window on 
 tools/release/build-bundle.sh 0.6.0                 # the release bundle
 ```
 
-The bundle also needs the web helper built for arm64 (`WEB_HELPER=<file>`), and `npm` (Debian's package `npm`) to
+There the bundle also needs the web helper built for arm64 (`WEB_HELPER=<file>`), and `npm` (Debian's package `npm`) to
 fetch the board's icons, or `MDI_JS=<file>`, the `mdi.js` of `@mdi/js` 7.4.47, instead:
 [packaging/README.md](packaging/README.md#the-release-bundle).
 

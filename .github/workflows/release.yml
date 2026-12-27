@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+#
+# A release, built and tried here, up to a DRAFT: the bundle for both devices and its SHA256SUMS, with the skeleton of
+# the notes. Nothing here publishes: that is the maintainer's click, after writing the notes (AGENTS.md, "Releasing").
+#
+# - a tag v<version> pushed: that commit;
+# - by hand (Actions > release > Run workflow, or `gh workflow run release.yml`): a version and a commit. The tag is made
+#   by GitHub when the draft is published.
+# The version must be the one in Cargo.toml at that commit.
+name: release
+run-name: release ${{ inputs.version || github.ref_name }}
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, as in Cargo.toml at that commit (0.6.0, 0.6.0-rc4)
+        required: true
+        type: string
+      commit:
+        description: Commit to release (empty - the head of the branch chosen above)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# One at a time, and a running one is never cut short
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      commit: ${{ steps.v.outputs.commit }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every branch and tag: the commit is looked for in them
+      - name: version and commit
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          die() { echo "::error::$1"; exit 1; }
+          version=${VERSION#v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || die "\"$version\" is not a version like 0.6.0 or 0.6.0-rc4"
+          commit=$(git rev-parse --verify --quiet --end-of-options "$COMMIT^{commit}") ||
+            commit=$(git rev-parse --verify --quiet --end-of-options "origin/$COMMIT^{commit}") ||
+            die "no commit \"$COMMIT\" in this repository's branches and tags"
+          for f in Cargo.toml crates/home-companion/Cargo.toml; do
+            has=$(git show "$commit:$f" | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1)
+            [ "$has" = "$version" ] || die "version $version asked, but $f at ${commit:0:7} says $has: commit the new version first"
+          done
+          git cat-file -e "$commit:tools/release/container.sh" || die "${commit:0:7} is from before this workflow: it has no tools/release/container.sh"
+          tagged=$(git rev-parse --verify --quiet "refs/tags/v$version^{commit}") || tagged=
+          [ -z "$tagged" ] || [ "$tagged" = "$commit" ] || die "the tag v$version is on ${tagged:0:7}, not on ${commit:0:7}"
+          build=true
+          # A published release is never touched. Publishing a draft makes its tag, which starts this workflow: nothing to do
+          if gh release view "v$version" --json isDraft -q .isDraft >published 2>/dev/null && grep -qx false published; then
+            [ "$GITHUB_EVENT_NAME" = push ] || die "v$version is already published"
+            build=false
+            echo "v$version is published already: nothing to build" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          printf 'version=%s\ncommit=%s\nbuild=%s\n' "$version" "$commit" "$build" | tee -a "$GITHUB_OUTPUT"
+
+  # Everything a push is checked with, on that commit
+  checks:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.version.outputs.commit }}
+
+  bundle:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: build in Debian 13
+        run: docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            out/release/home-companion-*-arm64.tar.gz
+            out/release/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  try-bundle:
+    needs: [version, bundle]
+    runs-on: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      COMMIT: ${{ needs.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: release
+      - name: what is in it, and that every program starts
+        run: docker run --rm -v "$PWD:/src:ro" -v "$PWD/release:/release:ro" debian:13 /src/tools/release/check-bundle.sh /release "$VERSION" "$COMMIT"
+      - name: install, upgrade, uninstall
+        run: docker run --rm -v "$PWD:/src:ro" -v "$PWD/release:/release:ro" debian:13 /src/packaging/tests/install.sh "/release/home-companion-$VERSION-arm64.tar.gz"
+
+  draft:
+    needs: [version, checks, bundle, try-bundle]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the draft; the only job that may write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      COMMIT: ${{ needs.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+          path: release
+      - name: draft
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          tag=v$VERSION
+          case "$VERSION" in *-rc*) pre=true ;; *) pre=false ;; esac
+          of_tag() { gh api --paginate "repos/$GH_REPO/releases?per_page=100" -q ".[] | select(.tag_name == \"$tag\") | \"\(.id) \(.draft)\""; }
+          of_tag >found
+          ! grep -q ' false$' found || { echo "::error::$tag was published meanwhile: not touched"; exit 1; }
+          if [ -s found ]; then
+            # A draft of this version from a run before: the new files and commit, the notes as they are there
+            [ "$(wc -l <found)" -eq 1 ] || { echo "::error::more than one draft of $tag: delete the ones too many"; exit 1; }
+            id=$(cut -d' ' -f1 found)
+            # The tag is said again: without it GitHub forgets a draft's
+            gh api -X PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$tag" -f target_commitish="$COMMIT" -F draft=true -F prerelease=$pre >/dev/null
+            gh release upload "$tag" release/* --clobber
+          else
+            tools/release/notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
+            gh release create "$tag" release/* --draft --prerelease=$pre --target "$COMMIT" \
+              --title "home-companion $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+      - name: the draft, read back
+        run: |
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" -q ".[] | select(.tag_name == \"v$VERSION\")" >draft.json
+          jq -e --arg c "$COMMIT" '.draft and .target_commitish == $c and (.assets | length) == 2' draft.json >/dev/null ||
+            { echo "::error::the draft is not what was asked"; jq 'del(.body)' draft.json; exit 1; }
+          mkdir back
+          gh release download "v$VERSION" -D back
+          (cd back && sha256sum -c SHA256SUMS)
+          cmp release/SHA256SUMS back/SHA256SUMS
+          {
+            echo "### home-companion $VERSION: a draft"
+            echo
+            echo "Built from ${COMMIT:0:7}. [Write its notes and publish it]($(jq -r .html_url draft.json))."
+            echo
+            jq -r '.assets[] | "- `\(.name)`, \(.size) bytes, `\(.digest)`"' draft.json
+          } >>"$GITHUB_STEP_SUMMARY"

@@ -35,8 +35,29 @@ Echo Show 5: their installer stops there. Until a release is out of its branch, 
 
 ## The release bundle
 
+GitHub builds the releases ([release.yml](../.github/workflows/release.yml); how to make one:
+[AGENTS.md](../AGENTS.md#releasing)). The same build on any arm64 machine with Docker, from a clean checkout:
+
 ```sh
-WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.1.0     # -> out/release/home-companion-0.1.0-arm64.tar.gz
+docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh 0.6.0     # -> out/release/home-companion-0.6.0-arm64.tar.gz
+```
+
+[tools/release/container.sh](../tools/release/container.sh) compiles everything of ours there, natively: the programs, UxPlay (from its tag, whose
+commit is checked, with our patch) and the web helper. What it does not compile comes with a fixed sum:
+
+| Part | From | To change it |
+|---|---|---|
+| WPE WebKit 2.54.2, which the web helper links (not in the bundle) | the release [wpe-2.54.2](https://github.com/m0s4ik/thinksmart-view-debian/releases/tag/wpe-2.54.2) of thinksmart-view-debian, built by its `image/build-wpe.sh`; the headers are Debian's `libwpewebkit-2.0-dev` 2.54.2-1, from snapshot.debian.org | `wpe` and `wpe-dev` in [fetch-parts.sh](../tools/release/fetch-parts.sh), together: the helper needs the version it was built with or a later one |
+| The board's icons | `@mdi/js` 7.4.47, from npm | `mdi` in fetch-parts.sh, and `check_mdi` in build-bundle.sh |
+| libvosk 0.3.45 | Vosk's own release | `crates/spike-native/tools/fetch-vosk.sh` |
+| TensorFlow Lite Micro and the microfrontend (compiled in) | their repositories, at fixed commits | `crates/wakeword/tools/fetch-tflm.sh` |
+
+The Debian packages and stable Rust are the ones of the day.
+
+By hand, on an amd64 Debian 13 set up for arm64, with the parts it cannot build there:
+
+```sh
+WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.6.0     # -> out/release/home-companion-0.6.0-arm64.tar.gz
 ```
 
 [tools/release/build-bundle.sh](../tools/release/build-bundle.sh) cross-builds and strips `home-companion` twice (`fbdev,gpu`, and `fbdev` alone as `home-companion-software`),
@@ -113,7 +134,8 @@ Echo Show 5 the drop-in goes too, and the mute button is the system's again. Eve
 goes through `get.sh`: `curl … get.sh | sh -s -- --uninstall --purge`.
 
 [tests/install.sh](tests/install.sh) tries all this for both devices in a throwaway Debian 13 arm64 container (the CI
-runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/install.sh`.
+runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/install.sh`. With a finished bundle as its
+argument it tries that one; [tools/release/check-bundle.sh](../tools/release/check-bundle.sh) checks what is in it.
 
 ## Reference: what goes where
 

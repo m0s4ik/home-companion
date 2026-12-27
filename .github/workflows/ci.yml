@@ -9,7 +9,14 @@ name: ci
 
 on:
   push:
+    branches: ['**'] # a tag's checks are the release workflow's, which calls this one
   pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        description: the commit to check
+        type: string
+        required: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,6 +27,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -29,13 +38,15 @@ jobs:
         run: tools/check-spdx.sh
       - name: no private data
         run: tools/check-private.sh
-      - name: shellcheck (packaging)
-        run: shellcheck packaging/*.sh packaging/tests/*.sh tools/release/build-bundle.sh
+      - name: shellcheck (packaging, release)
+        run: shellcheck packaging/*.sh packaging/tests/*.sh tools/release/*.sh
 
   test-x86:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -87,6 +98,8 @@ jobs:
       T: target/aarch64-unknown-linux-gnu/release
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-unknown-linux-gnu
@@ -159,6 +172,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@v7
         with:
           name: home-companion-aarch64

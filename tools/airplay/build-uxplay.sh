@@ -27,6 +27,7 @@
 set -eu
 
 VERSION=v1.73.7
+COMMIT=df67c212a433cf6dda3676dd40c097900d24e645 # what that tag is: one moved to other sources stops the build
 HERE=$(cd "$(dirname "$0")" && pwd)
 PATCH=$HERE/uxplay-1.73.7-home-companion.patch
 OUT=$(mkdir -p "${1:-out/uxplay}" && cd "${1:-out/uxplay}" && pwd)
@@ -35,6 +36,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 git -c advice.detachedHead=false clone -q --depth 1 -b "$VERSION" https://github.com/FDH2/UxPlay.git "$WORK/src"
 cd "$WORK/src"
+[ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "UxPlay $VERSION is $(git rev-parse HEAD), not $COMMIT" >&2; exit 1; }
 git apply "$PATCH"
 # D-Bus is optional upstream but picked up whenever its headers exist: never needed here.
 sed -i 's/^\(\s*\)pkg_check_modules(DBUS dbus-1>=1.4.12)/\1set(DBUS_FOUND OFF)/' CMakeLists.txt
