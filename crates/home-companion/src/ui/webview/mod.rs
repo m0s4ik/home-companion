@@ -250,6 +250,9 @@ fn take_view_request() -> Option<crate::brain_link::View> {
     VIEW_REQUESTED.lock().ok().and_then(|mut v| v.take())
 }
 
+/// Why the view closes when it is to come back by itself ([`Casa::close`]).
+const TAKEOVER: &str = "a long answer, a timer or a reminder";
+
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static HOME_REQUESTED: AtomicBool = AtomicBool::new(false);
 static LOGIN_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -948,9 +951,10 @@ impl<S: Screen> Casa<S> {
         self.inner.borrow_mut().navigated = true;
     }
 
-    /// The "Home Assistant" button.
+    /// The "Home Assistant" button. With the device held to its room the PIN comes first
+    /// (screen/room_lock_ui.rs), then this again.
     pub fn open(&self) {
-        if self.inner.borrow().visible {
+        if self.inner.borrow().visible || !self.ui.view_may_open() {
             return;
         }
         self.refresh_language();
@@ -1051,6 +1055,9 @@ impl<S: Screen> Casa<S> {
         self.ui.screen.casa_set_sync("", "", 0.0);
         VISIBLE.store(false, Ordering::Relaxed);
         log::info!(event = "casa_hide", reason = why; "casa: hidden ({why})");
+        if why != TAKEOVER {
+            self.ui.view_closed();
+        }
         // A view asked by the brain: the dashboard again for the next opening.
         if std::mem::take(&mut self.inner.borrow_mut().navigated) {
             self.send(Message::Load {
@@ -2075,6 +2082,11 @@ impl<S: Screen> Casa<S> {
         };
         if open_now {
             self.inner.borrow_mut().open_wanted = None;
+            if !self.ui.view_may_open() {
+                // Waiting for the PIN: nothing is loaded meanwhile.
+                self.inner.borrow_mut().view_wanted = None;
+                return;
+            }
             // From the setup page straight to Home Assistant; the home is under it on the way back.
             if self.ui.screen.get_page() == "setup" {
                 self.ui.screen.set_page("home");
@@ -2110,6 +2122,10 @@ impl<S: Screen> Casa<S> {
             let reopen = self.inner.borrow().reopen;
             if reopen && matches!(phase, Phase::Home | Phase::Offline) && !self.ui.noticing() {
                 self.inner.borrow_mut().reopen = false;
+                if !self.ui.view_allowed() {
+                    // Locked in the meantime: it does not come back by itself, nor ask.
+                    return;
+                }
                 log::info!("casa: shown again after {}", "a conversation or a timer");
                 self.open();
                 return;
@@ -2117,6 +2133,10 @@ impl<S: Screen> Casa<S> {
             if reopen && !phase.in_conversation() && phase != Phase::Ringing {
                 self.inner.borrow_mut().reopen = false;
             }
+        }
+        if visible && !self.ui.view_allowed() {
+            self.close("locked");
+            return;
         }
         if visible {
             self.update_sync(now);
@@ -2135,7 +2155,7 @@ impl<S: Screen> Casa<S> {
                 || (phase == Phase::Speaking && self.ui.long_answer())
                 || (matches!(phase, Phase::Home | Phase::Offline) && self.ui.noticing());
             if takeover {
-                self.close("a long answer, a timer or a reminder");
+                self.close(TAKEOVER);
                 self.inner.borrow_mut().reopen = true;
             } else if phase.in_conversation() || phase == Phase::Error {
                 // Nobody touches the page while talking: not "left alone".

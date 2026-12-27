@@ -1273,6 +1273,67 @@ fn c23_do_not_disturb_keeps_the_yes_received_sound() {
     assert!(r.summary.conversations.is_empty());
 }
 
+/// A question that needs the PIN (another room's, with the device held to one): the asking
+/// answer is swallowed as always, but the microphone never opens for it; a touched yes is no
+/// answer, the PIN's is sent as such.
+#[test]
+fn c27_a_question_with_the_pin_opens_no_microphone() {
+    let r = run_setup(
+        Setup::new(
+            asking(1500, late_question(), bye(2500)),
+            vec![
+                TALK_AT_HOME,
+                press(When::Port("turn", 1), 50, || {
+                    UiEvent::PinQuestion(42, "Chiudo la tapparella?".into())
+                }),
+                press(When::Ms(600), 0, || UiEvent::QuestionAnswer {
+                    id: 42,
+                    yes: true,
+                }),
+                press(When::Ms(100), 0, || UiEvent::PinAnswer(42)),
+            ],
+        )
+        .utts(vec![chiudi(), Utt::says("sì")]),
+    );
+    assert_clean(&r);
+    let listening = r.views.iter().filter(|p| **p == Phase::Listening).count();
+    assert_eq!(listening, 1, "only the request's: {:?}", r.views);
+    assert!(r.answers().is_empty(), "{:?}", r.answers());
+    assert_eq!(r.port("confirm.answer"), vec![confirm(true, "pin")]);
+    assert_eq!(r.summary.detections_sent, 1);
+}
+
+/// At home, Cancel on the pad is a No like any other; the PIN of a question that asks none
+/// opens nothing.
+#[test]
+fn c28_no_closes_a_question_with_the_pin() {
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![hello(), bye(2000)])),
+            vec![
+                press(When::View(Phase::Home), 100, || {
+                    UiEvent::PinQuestion(42, "Chiudo la tapparella?".into())
+                }),
+                press(When::Ms(200), 0, || UiEvent::QuestionAnswer {
+                    id: 42,
+                    yes: false,
+                }),
+                press(When::Ms(100), 0, || UiEvent::QuestionClosed {
+                    id: 42,
+                    yes: Some(false),
+                    via: "screen".into(),
+                }),
+                press(When::Ms(100), 0, question),
+                press(When::Ms(100), 0, || UiEvent::PinAnswer(42)),
+            ],
+        )
+        .utts(vec![]),
+    );
+    assert_clean(&r);
+    assert_eq!(r.port("confirm.answer"), vec![confirm(false, "screen")]);
+    assert!(r.summary.conversations.is_empty());
+}
+
 /// The asking turn's `turn.end`s and their times, and the first time the fake sent `kind`
 /// after the transcript of the asking request.
 fn asking_end(r: &Run, kind: &str) -> (Vec<Value>, f64, f64) {

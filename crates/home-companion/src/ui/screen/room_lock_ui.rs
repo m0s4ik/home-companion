@@ -1,0 +1,1743 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The screen's side of "Only its own room" ([`crate::room_lock`]): the pages and Home Assistant's
+//! view behind the PIN, the pad wherever it opens, Settings → Only its own room, and what the brain
+//! is told of it.
+//!
+//! - Which pages are free is [`LOCK_PAGES`], the only list: the layout asks it (`page-free`) and
+//!   draws nothing of a page that is not, whoever opened it and however; the change then comes to
+//!   [`Ui::page_passes`], before the page starts anything, which puts the page before back and
+//!   opens the pad. A page missing from the list asks for the PIN and fails a test.
+//! - The right PIN opens the pages until the home comes back, Home Assistant's view closes, the
+//!   screen goes off or mirrors a phone, or nobody touches it for [`UNLOCK_IDLE`]. It opens the
+//!   view alone when it was typed for the view.
+//! - A page the device opens by itself (after a restart, at the end of a mirroring) neither asks
+//!   for the PIN nor goes round it: it does not open.
+//! - The pad takes the PIN from fingers only: never from a voice, and the remote screen neither
+//!   sees nor touches it (remote_ui.rs: its dialogs, its page and every question are hidden).
+
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::panel_ui::ASK_READY_AFTER;
+use super::{Screen, Ui, word};
+use crate::brain_link::{self, View};
+use crate::core::{Phase, UiEvent};
+use crate::panel::sessions::{Now, system_random};
+use crate::room_lock::{Check, PIN_LEN, RoomLock, Seal};
+use crate::ui::{PinView, RoomLockView};
+
+/// The pages stay open this long without a touch.
+pub(super) const UNLOCK_IDLE: Duration = Duration::from_secs(2 * 60);
+/// A pad opened by a touch and left alone closes.
+const PAD_IDLE: Duration = Duration::from_secs(60);
+/// A view asked by voice waits this long for the conversation to end before its pad.
+const VIEW_WAITS: Duration = Duration::from_secs(60);
+/// A pass for the view that never opened (its helper is down) is good this long.
+const VIEW_OPENS: Duration = Duration::from_secs(20);
+
+pub(super) const PAGE: &str = "room-lock";
+
+/// Every page of the screen (companion.slint) and whether it is free with the device held to its
+/// room: what a child uses, and nothing that changes the device, shows what was said to it or
+/// lets anyone in. A page missing here asks for the PIN ([`page_free`]) and fails a test, so a
+/// page added later is decided, not born open.
+const LOCK_PAGES: &[(&str, bool)] = &[
+    ("home", true),
+    ("altro", true),
+    ("board", true),
+    ("timers", true),
+    ("reminders", true),
+    ("shopping", true),
+    ("notes", true),
+    ("to-check", true),
+    ("intercom", true),
+    ("weather", true),
+    ("city", true),
+    ("trends", true),
+    ("music", true),
+    ("radio", true),
+    ("stations", true),
+    ("sounds", true),
+    ("what", true),
+    ("camera", true),
+    ("photo", true),
+    ("photos", true),
+    // Someone's phone, shown by that phone: nothing of the device's. What is under it goes home
+    // when it starts, so its end opens nothing.
+    ("mirror", true),
+    ("settings", false),
+    ("language", false),
+    ("screen", false),
+    ("widgets", false),
+    ("poses", false),
+    ("usage", false),
+    ("ha-lists", false),
+    ("memories", false),
+    ("chat", false),
+    ("panel", false),
+    (PAGE, false),
+    ("setup", false),
+    ("ha", false),
+    ("ha-pick", false),
+    ("welcome", false),
+    ("find-ha", false),
+    ("update", false),
+];
+
+/// Every dialog, and whether it stays when the pages lock again: the ones of the pages behind the
+/// PIN go with them (a dialog is drawn over any page, its button works from there too).
+const LOCK_DIALOGS: &[(&str, bool)] = &[
+    ("", true),
+    ("pin", true),
+    ("new-timer", true),
+    ("new-alarm", true),
+    ("photo-delete", true),
+    ("update-result", true),
+    ("board-intro", true),
+    // Someone is at the door, not in the settings: they answer for themselves.
+    ("panel-ask", true),
+    ("remote-ask", true),
+    ("suspend", false),
+    ("update", false),
+    ("unlink", false),
+    ("forget", false),
+    ("clear", false),
+    ("remote-confirm-off", false),
+    ("panel-revoke-all", false),
+];
+
+fn listed(list: &[(&str, bool)], name: &str) -> bool {
+    list.iter().any(|(n, free)| *n == name && *free)
+}
+
+pub(super) fn page_free(page: &str) -> bool {
+    listed(LOCK_PAGES, page)
+}
+
+/// What the pad was opened for.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Wanted {
+    Page(String),
+    /// "Repair" from the home: Home Assistant's page, repairing already (`view` as asked).
+    FixHa(bool),
+    /// Home Assistant's view, its button.
+    HaView,
+    /// The view at what the brain was asked for.
+    Show(View),
+}
+
+/// Which pad is open: one at a time takes the keys, the one drawn on top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pad {
+    /// The brain's question on screen.
+    Ask(i64),
+    /// A browser asks to be let in.
+    Browser,
+    /// Something behind the PIN was touched ([`Wanted`]).
+    Door,
+    /// Settings → Only its own room: a new PIN.
+    New,
+}
+
+/// Settings → Only its own room: where the new PIN stands.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum Step {
+    #[default]
+    Idle,
+    First,
+    /// Typed once: this.
+    Again(String),
+}
+
+/// The device's room, as the brain says.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum Here {
+    #[default]
+    Asking,
+    Room(String, String),
+    /// The device has no area in Home Assistant.
+    None,
+    NoBrain,
+    /// A brain that does not know the mode.
+    OldBrain,
+}
+
+pub(super) struct LockUi {
+    pub(super) lock: RoomLock,
+    /// The pages are open since.
+    unlocked: Option<Instant>,
+    /// Home Assistant's view may be on screen, since.
+    view_pass: Option<Instant>,
+    /// The last page let through.
+    page_seen: String,
+    pad: Option<Pad>,
+    pad_since: Instant,
+    key_at: Instant,
+    typed: String,
+    /// The last PIN was wrong: tries left.
+    wrong: Option<u32>,
+    wanted: Option<Wanted>,
+    /// A view asked by voice, waiting for the conversation to end.
+    view_waits: Option<(View, Instant)>,
+    step: Step,
+    differs: bool,
+    not_saved: bool,
+    here: Here,
+    /// The setup's last answer on the voice (None: asked, not come yet), and where it comes.
+    seal: Option<Seal>,
+    seal_from: Option<Receiver<Seal>>,
+    /// The brain's room as it last acknowledged it, and what it has not answered yet.
+    told: Option<Option<String>>,
+    sent: VecDeque<Option<String>>,
+}
+
+impl LockUi {
+    pub(super) fn new(dir: Option<&std::path::Path>) -> LockUi {
+        let now = Instant::now();
+        LockUi {
+            lock: dir
+                .map(|d| RoomLock::load(d, Now::system()))
+                .unwrap_or_default(),
+            unlocked: None,
+            view_pass: None,
+            page_seen: "home".into(),
+            pad: None,
+            pad_since: now,
+            key_at: now,
+            typed: String::new(),
+            wrong: None,
+            wanted: None,
+            view_waits: None,
+            step: Step::Idle,
+            differs: false,
+            not_saved: false,
+            here: Here::Asking,
+            seal: None,
+            seal_from: None,
+            told: None,
+            sent: VecDeque::new(),
+        }
+    }
+
+    /// The room the brain is to hold the device to; None: the file cannot be read, and the brain
+    /// keeps the one it knows.
+    fn wanted_room(&self) -> Option<Option<String>> {
+        if self.lock.broken() {
+            return None;
+        }
+        Some(self.lock.room().map(|(a, _)| a.to_string()))
+    }
+}
+
+/// "4:32".
+fn minutes(left: Duration) -> String {
+    let s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// How to reset a file nobody can read, its path whole on a line of its own.
+fn broken_text(l: &locale::Locale, file: &str) -> String {
+    l.text("pin_broken")
+        .replace(" {file}", &format!("\n{file}"))
+}
+
+impl<S: Screen> Ui<S> {
+    pub(super) fn wire_room_lock(self: &Rc<Self>) {
+        self.screen.on_page_free(|p| page_free(&p));
+        let ui = Rc::downgrade(self);
+        self.screen.on_pin_key(move |k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.pin_key(&k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_room_lock_action(move |a| {
+            if let Some(ui) = ui.upgrade() {
+                ui.room_lock_action(&a);
+            }
+        });
+        self.show_room_lock();
+    }
+
+    // ---- What is open ------------------------------------------------------------------------
+
+    /// The device is held to its room.
+    pub(super) fn room_locked(&self) -> bool {
+        self.room_lock.borrow().lock.on()
+    }
+
+    /// `page` may be on screen now.
+    pub(super) fn page_allowed(&self, page: &str) -> bool {
+        let r = self.room_lock.borrow();
+        !r.lock.on() || r.unlocked.is_some() || page_free(page)
+    }
+
+    /// Home Assistant's view may be on screen now.
+    pub fn view_allowed(&self) -> bool {
+        let r = self.room_lock.borrow();
+        !r.lock.on() || r.unlocked.is_some() || r.view_pass.is_some()
+    }
+
+    /// Home Assistant's button: false when the view waits for the PIN (the pad is open). From
+    /// pages that are open the view opens, and stays when they lock behind it.
+    pub fn view_may_open(&self) -> bool {
+        if self.view_allowed() {
+            self.pass_view();
+            return true;
+        }
+        self.ask_pin(Wanted::HaView);
+        false
+    }
+
+    /// The view may stay open when the pages lock (it is about to open from one of them).
+    pub(super) fn pass_view(&self) {
+        let mut r = self.room_lock.borrow_mut();
+        if r.lock.on() && r.view_pass.is_none() {
+            r.view_pass = Some(Instant::now());
+        }
+    }
+
+    /// Home Assistant's view closed, not to come back by itself.
+    pub fn view_closed(&self) {
+        self.lock_all("the view closed");
+    }
+
+    /// The properties the layout's gate reads.
+    fn show_room_lock(&self) {
+        let (on, open) = {
+            let r = self.room_lock.borrow();
+            (r.lock.on(), r.unlocked.is_some())
+        };
+        self.screen.set_room_lock(on && !open, on);
+        self.refresh_room_lock();
+    }
+
+    fn unlock(&self) {
+        {
+            let mut r = self.room_lock.borrow_mut();
+            r.unlocked = r.lock.on().then(Instant::now);
+        }
+        self.show_room_lock();
+    }
+
+    /// The pages lock again; one behind the PIN goes home, with its dialogs.
+    pub(super) fn lock_pages(&self, why: &str) {
+        let was = {
+            let mut r = self.room_lock.borrow_mut();
+            let was = r.unlocked.take().is_some();
+            if !r.lock.on() {
+                return;
+            }
+            r.step = Step::Idle;
+            was
+        };
+        let page = self.screen.get_page();
+        let behind = !page_free(&page);
+        if !was && !behind {
+            return;
+        }
+        log::info!(event = "room_lock", open = false, why; "room lock: the pages ask for the PIN again ({why})");
+        self.show_room_lock();
+        // The QR code that lets a browser in is worth nothing off its page.
+        if let Ok(mut s) = self.panel_sessions.try_borrow_mut() {
+            s.drop_ticket();
+        }
+        if !listed(LOCK_DIALOGS, &self.screen.get_dialog()) {
+            self.screen.set_dialog("");
+        }
+        if behind {
+            self.go_home();
+        }
+    }
+
+    fn lock_all(&self, why: &str) {
+        {
+            let mut r = self.room_lock.borrow_mut();
+            r.view_pass = None;
+            r.view_waits = None;
+        }
+        self.lock_pages(why);
+    }
+
+    /// The screen goes off, or shows something else than itself: locked, and no pad left open.
+    pub(super) fn lock_away(&self, why: &str) {
+        if self.room_locked() {
+            self.close_door();
+            self.lock_all(why);
+        }
+    }
+
+    fn go_home(&self) {
+        self.screen.set_page("home");
+        if let Some(me) = self.this.borrow().upgrade() {
+            me.on_page("home");
+        }
+    }
+
+    /// The page just opened may stay. If not the one before is back, nothing of the new one has
+    /// started, and the pad is open for it.
+    pub(super) fn page_passes(&self, page: &str) -> bool {
+        if self.page_allowed(page) {
+            let (moved, setting) = {
+                let mut r = self.room_lock.borrow_mut();
+                let moved = std::mem::replace(&mut r.page_seen, page.to_string()) != page;
+                (moved, r.step != Step::Idle && page != PAGE)
+            };
+            if setting {
+                self.room_lock.borrow_mut().step = Step::Idle;
+            }
+            if moved && self.opts.demo.is_none() && self.screen.get_dialog() == "pin" {
+                // Something else opened a page of its own over it ("take a photo").
+                self.close_door();
+            }
+            if page == "home" {
+                self.lock_pages("home");
+            }
+            return true;
+        }
+        self.back_pending.take();
+        let before = {
+            let r = self.room_lock.borrow();
+            let gone =
+                r.page_seen == crate::ui::mirror::PAGE && self.desk.borrow().mirror.is_none();
+            if gone || !page_free(&r.page_seen) {
+                "home".to_string()
+            } else {
+                r.page_seen.clone()
+            }
+        };
+        self.screen.set_page(&before);
+        self.sync_remote();
+        self.ask_pin(Wanted::Page(page.to_string()));
+        false
+    }
+
+    // ---- The pad -----------------------------------------------------------------------------
+
+    /// The pad over what is on screen, for `w`.
+    pub(super) fn ask_pin(&self, w: Wanted) {
+        self.reload_room_lock();
+        if !self.room_locked() {
+            self.pass(w);
+            return;
+        }
+        log::info!(event = "room_lock", asks = true; "room lock: {w:?} waits for the PIN");
+        {
+            let mut r = self.room_lock.borrow_mut();
+            r.wanted = Some(w);
+            r.pad = None;
+            r.key_at = Instant::now();
+        }
+        self.screen.set_control_open(false);
+        self.screen.set_dialog("pin");
+        self.render_pin();
+    }
+
+    fn close_door(&self) {
+        self.room_lock.borrow_mut().wanted = None;
+        if self.screen.get_dialog() == "pin" {
+            self.screen.set_dialog("");
+        }
+    }
+
+    /// The PIN was right (or the mode is off by now): what it was asked for.
+    fn pass(&self, w: Wanted) {
+        self.close_door();
+        match w {
+            Wanted::Page(p) => {
+                self.unlock();
+                self.screen.set_page(&p);
+                if let Some(me) = self.this.borrow().upgrade() {
+                    me.on_page(&p);
+                }
+            }
+            Wanted::FixHa(view) => {
+                self.unlock();
+                self.fix_home_assistant(view);
+            }
+            Wanted::HaView => {
+                self.pass_view();
+                crate::ui::webview::request_open();
+            }
+            Wanted::Show(v) => {
+                self.pass_view();
+                crate::ui::webview::request_view(v);
+            }
+        }
+    }
+
+    /// A view the brain asks for: open already, or its pad once the conversation is over.
+    pub(super) fn view_by_voice(&self, v: View) {
+        if self.view_allowed() {
+            self.pass_view();
+            crate::ui::webview::request_view(v);
+            return;
+        }
+        log::info!(event = "show_view", shown = false; "brain: {v:?} waits for the PIN");
+        self.room_lock.borrow_mut().view_waits = Some((v, Instant::now()));
+    }
+
+    fn pad_now(&self) -> Option<Pad> {
+        let ask = self
+            .house
+            .borrow()
+            .ask
+            .as_ref()
+            .filter(|a| a.needs_pin && !a.working())
+            .map(|a| a.id);
+        if let Some(id) = ask {
+            return Some(Pad::Ask(id));
+        }
+        match self.screen.get_dialog().as_str() {
+            "panel-ask" if self.room_locked() => return Some(Pad::Browser),
+            "pin" => return Some(Pad::Door),
+            _ => {}
+        }
+        let choosing = self.room_lock.borrow().step != Step::Idle;
+        (choosing && self.screen.get_page() == PAGE).then_some(Pad::New)
+    }
+
+    /// The pad as it is now: which one, its dots, what it says. Another pad starts empty.
+    pub(super) fn render_pin(&self) {
+        if self.opts.demo.is_some() {
+            return;
+        }
+        let pad = self.pad_now();
+        let view = {
+            let mut r = self.room_lock.borrow_mut();
+            if r.pad != pad {
+                r.pad = pad;
+                r.pad_since = Instant::now();
+                r.typed.clear();
+                r.wrong = None;
+            }
+            if self.screen.get_dialog() != "pin" {
+                r.wanted = None;
+            }
+            let Some(pad) = pad else { return };
+            let l = self.locale.borrow();
+            let mut v = PinView {
+                dots: r.typed.len(),
+                message: match r.wrong {
+                    Some(left) => l.text("pin_wrong").replace("{n}", &left.to_string()),
+                    None => l.text("pin_hint").to_string(),
+                },
+                bad: r.wrong.is_some(),
+                closed: None,
+            };
+            if pad == Pad::New {
+                v.bad = r.differs;
+                v.message = if r.differs {
+                    l.text("pin_differs").to_string()
+                } else {
+                    String::new()
+                };
+            } else if r.lock.broken() {
+                let file = self
+                    .opts
+                    .state_dir
+                    .as_ref()
+                    .map(|d| d.join(crate::room_lock::FILE).display().to_string())
+                    .unwrap_or_default();
+                v.closed = Some((String::new(), broken_text(&l, &file)));
+            } else if !r.lock.on() {
+                // Turned off from a terminal while the question was up: there is no PIN to give.
+                v.closed = Some((String::new(), l.text("pin_off").to_string()));
+            } else if let Some(left) = r.lock.wait_left(Now::system()) {
+                v.closed = Some((minutes(left), l.text("pin_wait").to_string()));
+            }
+            v
+        };
+        self.screen.set_pin(&view);
+    }
+
+    /// A key of the pad.
+    pub(super) fn pin_key(&self, k: &str) {
+        self.render_pin();
+        let full = {
+            let mut r = self.room_lock.borrow_mut();
+            let Some(pad) = r.pad else { return };
+            // It just appeared by itself: a tap meant for what was there before.
+            if matches!(pad, Pad::Ask(_) | Pad::Browser) && r.pad_since.elapsed() < ASK_READY_AFTER
+            {
+                return;
+            }
+            r.key_at = Instant::now();
+            match k {
+                "cancel" => {
+                    r.typed.clear();
+                    drop(r);
+                    self.pin_cancelled(pad);
+                    return;
+                }
+                "delete" => {
+                    r.typed.pop();
+                }
+                d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => {
+                    r.wrong = None;
+                    r.differs = false;
+                    r.typed.push_str(d);
+                }
+                _ => return,
+            }
+            (r.typed.len() >= PIN_LEN).then(|| (pad, std::mem::take(&mut r.typed)))
+        };
+        match full {
+            Some((Pad::New, pin)) => self.new_pin_typed(pin),
+            Some((pad, pin)) => self.pin_typed(pad, &pin),
+            None => {}
+        }
+        self.render_pin();
+    }
+
+    fn pin_typed(&self, pad: Pad, pin: &str) {
+        self.reload_room_lock();
+        let got = {
+            let mut r = self.room_lock.borrow_mut();
+            let got = r.lock.check(pin, Now::system());
+            r.wrong = match got {
+                Check::Wrong { left } => Some(left),
+                _ => None,
+            };
+            got
+        };
+        match got {
+            Check::Right => {
+                log::info!(event = "room_lock", right = true; "room lock: the right PIN");
+                match pad {
+                    Pad::Ask(id) => {
+                        let id = self.house.borrow_mut().pin_answer(id, self.now());
+                        if let Some(id) = id {
+                            self.send(UiEvent::PinAnswer(id));
+                        }
+                        self.render_house();
+                    }
+                    Pad::Browser => {
+                        self.screen.set_dialog("");
+                        self.panel_let_in();
+                    }
+                    Pad::Door => {
+                        let w = self.room_lock.borrow_mut().wanted.take();
+                        if let Some(w) = w {
+                            self.pass(w);
+                        }
+                    }
+                    Pad::New => {}
+                }
+            }
+            Check::Off if pad == Pad::Door => {
+                let w = self.room_lock.borrow_mut().wanted.take();
+                if let Some(w) = w {
+                    self.pass(w);
+                }
+            }
+            Check::Off => {}
+            Check::Wrong { .. } | Check::Wait(_) | Check::Broken => self.send(UiEvent::Failed),
+        }
+    }
+
+    fn pin_cancelled(&self, pad: Pad) {
+        match pad {
+            Pad::Ask(_) => self.house_answered(false),
+            Pad::Browser => {
+                self.screen.set_dialog("");
+                self.panel_answered(false);
+            }
+            Pad::Door => self.close_door(),
+            Pad::New => {
+                self.room_lock.borrow_mut().step = Step::Idle;
+                self.refresh_room_lock();
+            }
+        }
+        self.render_pin();
+    }
+
+    // ---- Settings → Only its own room ----------------------------------------------------------
+
+    /// THE HOOK of the setup's check, the only one: whether the voice reaches the house only
+    /// through the brain, now; `repair`: after having made it so. The answer comes on the receiver
+    /// when it comes; one whose sender is gone means that nobody can tell, so not sealed. Until
+    /// ha/setup.rs answers here (its `check_seal` and `repair_seal`) it always is.
+    fn seal_from_setup(&self, _repair: bool) -> Receiver<Seal> {
+        let (to, from) = channel();
+        let _ = to.send(Seal::of(Vec::new()));
+        from
+    }
+
+    /// The setup is asked ([`Ui::seal_from_setup`]): when the page opens, for its "Repair", and
+    /// once the mode is on.
+    fn ask_seal(&self, repair: bool) {
+        let from = self.seal_from_setup(repair);
+        {
+            let mut r = self.room_lock.borrow_mut();
+            r.seal = None;
+            r.seal_from = Some(from);
+        }
+        self.poll_seal();
+    }
+
+    /// Its answer, if it has come.
+    fn poll_seal(&self) {
+        {
+            let mut r = self.room_lock.borrow_mut();
+            let seal = match r.seal_from.as_ref().map(Receiver::try_recv) {
+                None | Some(Err(TryRecvError::Empty)) => return,
+                Some(Ok(s)) => s,
+                Some(Err(TryRecvError::Disconnected)) => Seal::default(),
+            };
+            r.seal_from = None;
+            r.seal = Some(seal);
+        }
+        self.refresh_room_lock();
+    }
+
+    pub(super) fn room_lock_opened(&self) {
+        {
+            let mut r = self.room_lock.borrow_mut();
+            r.step = Step::Idle;
+            r.differs = false;
+            r.not_saved = false;
+        }
+        self.ask_seal(false);
+        self.ask_room_here();
+    }
+
+    fn ask_room_here(&self) {
+        self.room_lock.borrow_mut().here = match &self.brain {
+            Some(b) => {
+                b.send(brain_link::room_lock_here());
+                Here::Asking
+            }
+            None => Here::NoBrain,
+        };
+        self.refresh_room_lock();
+    }
+
+    /// The page and its Settings row, as they are.
+    pub(super) fn refresh_room_lock(&self) {
+        if self.opts.demo.is_some() {
+            self.screen.set_room_lock_page(&RoomLockView {
+                view: "off",
+                summary: self.locale.borrow().text("panel_access_off").to_string(),
+                ..Default::default()
+            });
+            return;
+        }
+        let v = {
+            let r = self.room_lock.borrow();
+            let l = self.locale.borrow();
+            let name = &self.character.name;
+            // What is missing for the voice, the first thing first; the rest at the next check.
+            let gap = r.seal.as_ref().and_then(|s| s.gaps().first());
+            let gap = gap.map(|g| word(&l, g.key(), name));
+            let on = r.lock.on();
+            let held = r.lock.room().map(|(_, n)| n.to_string());
+            let mut v = RoomLockView {
+                view: match r.step {
+                    Step::First => "new",
+                    Step::Again(_) => "again",
+                    Step::Idle if on => "on",
+                    Step::Idle => "off",
+                },
+                summary: match &held {
+                    Some(room) => room.clone(),
+                    None if on => "—".into(),
+                    None => l.text("panel_access_off").to_string(),
+                },
+                pin_title: l
+                    .text(if matches!(r.step, Step::Again(_)) {
+                        "pin_again"
+                    } else {
+                        "pin_new"
+                    })
+                    .to_string(),
+                trouble_bad: true,
+                ..Default::default()
+            };
+            if on {
+                v.room = held.unwrap_or_else(|| "—".into());
+                if let Some(why) = gap {
+                    v.trouble = why;
+                    v.can_repair = true;
+                } else if r.seal_from.is_some() {
+                    v.trouble = l.text("ha_checking").to_string();
+                    v.trouble_bad = false;
+                } else if r.told != r.wanted_room() {
+                    v.trouble = word(&l, "room_lock_not_told", name);
+                    v.trouble_bad = false;
+                }
+            } else {
+                v.room = match &r.here {
+                    Here::Room(_, n) => n.clone(),
+                    Here::Asking => l.text("ha_checking").to_string(),
+                    _ => "—".into(),
+                };
+                let room = matches!(r.here, Here::Room(..));
+                v.can_turn_on = room && r.seal.as_ref().is_some_and(Seal::is_sealed);
+                v.can_repair = room && gap.is_some();
+                v.trouble_bad = !(room && r.seal.is_none());
+                v.trouble = match (&r.here, gap) {
+                    (Here::None, _) => word(&l, "room_lock_no_room", name),
+                    (Here::NoBrain, _) => word(&l, "room_lock_no_brain", name),
+                    (Here::OldBrain, _) => word(&l, "room_lock_old_brain", name),
+                    (Here::Room(..), Some(why)) => why,
+                    (Here::Room(..), None) if r.seal.is_none() => l.text("ha_checking").to_string(),
+                    _ => String::new(),
+                };
+                v.can_retry = matches!(r.here, Here::None | Here::NoBrain | Here::OldBrain);
+            }
+            if r.not_saved {
+                v.trouble = word(&l, "room_lock_not_saved", name);
+                v.trouble_bad = true;
+            }
+            v
+        };
+        self.screen.set_room_lock_page(&v);
+    }
+
+    /// A button of the page.
+    pub(super) fn room_lock_action(&self, what: &str) {
+        // Only from the page itself, and only while it may be seen.
+        if self.screen.get_page() != PAGE || !self.page_allowed(PAGE) {
+            return;
+        }
+        let on = self.room_locked();
+        self.room_lock.borrow_mut().not_saved = false;
+        match what {
+            "on" if !on => {
+                let mut r = self.room_lock.borrow_mut();
+                let sealed = r.seal.as_ref().is_some_and(Seal::is_sealed);
+                if sealed && matches!(r.here, Here::Room(..)) {
+                    r.step = Step::First;
+                }
+            }
+            "change" if on => self.room_lock.borrow_mut().step = Step::First,
+            "off" if on => {
+                let r = self.room_lock.borrow_mut().lock.disable();
+                match r {
+                    Ok(()) => {
+                        log::info!(event = "room_lock", on = false; "room lock: off");
+                        self.room_lock.borrow_mut().view_pass = None;
+                        self.tell_brain();
+                        self.show_room_lock();
+                        self.ask_room_here();
+                    }
+                    Err(e) => {
+                        log::error!(event = "room_lock"; "room lock: still on: {e}");
+                        self.room_lock.borrow_mut().not_saved = true;
+                    }
+                }
+            }
+            "repair" => self.ask_seal(true),
+            "check" if !on => {
+                self.ask_seal(false);
+                self.ask_room_here();
+            }
+            _ => {}
+        }
+        self.refresh_room_lock();
+        self.render_pin();
+    }
+
+    fn new_pin_typed(&self, pin: String) {
+        let was_on = self.room_locked();
+        let saved = {
+            let mut r = self.room_lock.borrow_mut();
+            match std::mem::take(&mut r.step) {
+                Step::Again(first) if first == pin => {
+                    let done = match (&r.here, r.lock.on()) {
+                        (_, true) => Some(r.lock.change_pin(&pin, &mut system_random)),
+                        (Here::Room(area, room), false) => {
+                            let (area, room) = (area.clone(), room.clone());
+                            Some(r.lock.enable(&area, &room, &pin, &mut system_random))
+                        }
+                        // The room went away while the PIN was typed: nothing to hold it to.
+                        _ => None,
+                    };
+                    r.not_saved = matches!(done, Some(Err(_)));
+                    if let Some(Err(e)) = &done {
+                        log::error!(event = "room_lock"; "room lock: not saved: {e}");
+                    }
+                    matches!(done, Some(Ok(())))
+                }
+                Step::Again(_) => {
+                    r.differs = true;
+                    r.step = Step::First;
+                    false
+                }
+                _ => {
+                    r.step = Step::Again(pin);
+                    false
+                }
+            }
+        };
+        if saved {
+            log::info!(event = "room_lock", on = true; "room lock: on, with a new PIN");
+            self.send(UiEvent::Success);
+            // Whoever typed it is on its page: it stays open as after the PIN.
+            self.unlock();
+            self.tell_brain();
+            if !was_on {
+                self.ask_seal(false);
+            }
+        }
+        self.refresh_room_lock();
+    }
+
+    // ---- The brain ---------------------------------------------------------------------------
+
+    /// The brain is told the room it is to hold the device to (or none), once until it changes.
+    fn tell_brain(&self) {
+        let Some(b) = &self.brain else { return };
+        let mut r = self.room_lock.borrow_mut();
+        let Some(want) = r.wanted_room() else { return };
+        let last = r.sent.back().or(r.told.as_ref());
+        if last == Some(&want) {
+            return;
+        }
+        b.send(brain_link::room_lock_set(want.as_deref()));
+        r.sent.push_back(want);
+    }
+
+    /// A new connection to the brain: told again, whatever it knew.
+    pub(super) fn room_lock_brain(&self, present: bool) {
+        self.room_lock.borrow_mut().told = None;
+        if present {
+            self.reload_room_lock();
+            self.tell_brain();
+        }
+        self.refresh_room_lock();
+    }
+
+    /// The brain's answer to `room_lock.*` (None: it did not answer).
+    pub(super) fn room_lock_reply(&self, cmd: &str, answer: Option<&Value>) {
+        let ok = answer.is_some_and(|a| a["ok"] == true);
+        let old = answer
+            .and_then(|a| a["error"].as_str())
+            .is_some_and(|e| e.starts_with("unknown command"));
+        match cmd {
+            "room_lock.set" => {
+                let mut r = self.room_lock.borrow_mut();
+                let Some(sent) = r.sent.pop_front() else {
+                    return;
+                };
+                // A brain that does not know the mode holds nothing: right when it is off.
+                if ok || (answer.is_some() && sent.is_none()) {
+                    r.told = Some(sent);
+                } else {
+                    log::warn!(event = "room_lock"; "room lock: the brain has not taken the room: {}", answer.map_or("no answer".into(), |a| a["error"].to_string()));
+                }
+            }
+            "room_lock.here" => {
+                let here = match answer {
+                    None => Here::NoBrain,
+                    Some(_) if old => Here::OldBrain,
+                    Some(a) => match brain_link::room_of(a) {
+                        Some((area, room)) => Here::Room(area, room),
+                        None => Here::None,
+                    },
+                };
+                self.room_lock.borrow_mut().here = here;
+            }
+            _ => return,
+        }
+        self.refresh_room_lock();
+    }
+
+    // ---- The time ----------------------------------------------------------------------------
+
+    /// The file as it is on disk: removed from a terminal, the mode is off at once.
+    fn reload_room_lock(&self) {
+        let changed = self.room_lock.borrow_mut().lock.reload(Now::system());
+        if changed {
+            let on = self.room_locked();
+            log::info!(event = "room_lock", on = on; "room lock: the file changed: {}", if on { "on" } else { "off" });
+            self.show_room_lock();
+            self.tell_brain();
+            if on {
+                self.lock_all("the file changed");
+            }
+        }
+    }
+
+    /// Every second.
+    pub(super) fn tick_room_lock(&self, now: Instant, new_minute: bool) {
+        let pad = self.pad_now().is_some();
+        if new_minute || (pad && self.room_lock.borrow().lock.broken()) {
+            self.reload_room_lock();
+        }
+        if new_minute {
+            self.tell_brain();
+        }
+        self.poll_seal();
+        let touched = self.desk.borrow().touched;
+        // Nothing over the home: no conversation, no ringing timer, no reminder.
+        let at_home = matches!(self.view.get(), Phase::Home | Phase::Offline) && !self.noticing();
+        let (idle, pad_idle, waited) = {
+            let mut r = self.room_lock.borrow_mut();
+            // Hidden by a long answer or a ringing timer, it comes back: the pass waits for it.
+            if r.view_pass
+                .is_some_and(|t| now.saturating_duration_since(t) >= VIEW_OPENS)
+                && !crate::ui::webview::visible()
+                && at_home
+            {
+                r.view_pass = None;
+            }
+            let since = r.unlocked.max(r.view_pass);
+            let idle = since.is_some_and(|s| {
+                now.saturating_duration_since(touched.map_or(s, |t| t.max(s))) >= UNLOCK_IDLE
+            });
+            let pad_idle = now.saturating_duration_since(r.key_at) >= PAD_IDLE;
+            r.view_waits.take_if(|(_, t)| t.elapsed() >= VIEW_WAITS);
+            (idle, pad_idle, r.view_waits.is_some())
+        };
+        if crate::ui::backlight::screen_off() {
+            self.lock_away("the screen is off");
+        } else if idle {
+            self.lock_all("nobody touched it");
+        }
+        if pad_idle && self.screen.get_dialog() == "pin" {
+            self.close_door();
+        }
+        if waited && at_home && self.screen.get_dialog().is_empty() {
+            let v = self.room_lock.borrow_mut().view_waits.take();
+            if let Some((v, _)) = v {
+                self.ask_pin(Wanted::Show(v));
+            }
+        }
+        if pad {
+            self.render_pin();
+        }
+    }
+
+    /// The pictures (`--state pin-*`, `room-lock*`, `house-ask-pin`, `panel-ask-pin`).
+    pub(super) fn demo_room_lock(&self, which: &str) {
+        let l = self.locale.borrow();
+        let name = &self.character.name;
+        let mut pin = PinView {
+            dots: 2,
+            message: l.text("pin_hint").to_string(),
+            ..Default::default()
+        };
+        let mut page = RoomLockView {
+            view: "off",
+            room: l.sample("room_lock_room").to_string(),
+            pin_title: l.text("pin_again").to_string(),
+            trouble_bad: true,
+            ..Default::default()
+        };
+        match which {
+            "ask" => {
+                self.screen.set_ask_needs_pin(true);
+            }
+            "browser" => self.screen.set_room_lock(false, true),
+            "door" => {
+                pin.dots = 0;
+                pin.bad = true;
+                pin.message = l.text("pin_wrong").replace("{n}", "3");
+            }
+            "wait" => {
+                pin.closed = Some(("4:32".into(), l.text("pin_wait").to_string()));
+            }
+            "broken" => {
+                let file = "/var/lib/home-companion/room-lock.json";
+                pin.closed = Some((String::new(), broken_text(&l, file)));
+            }
+            "off" => page.can_turn_on = true,
+            "no-room" => {
+                page.room = "—".into();
+                page.trouble = word(&l, "room_lock_no_room", name);
+                page.can_retry = true;
+            }
+            "repair" => {
+                page.trouble = word(&l, "ha_agent_no_tools", name);
+                page.can_repair = true;
+            }
+            "on" => {
+                page.view = "on";
+                page.trouble = word(&l, "room_lock_not_told", name);
+                page.trouble_bad = false;
+            }
+            "again" => {
+                page.view = "again";
+                pin.message.clear();
+            }
+            _ => {}
+        }
+        if matches!(which, "door" | "wait" | "broken") {
+            self.screen.set_dialog("pin");
+        }
+        self.screen.set_pin(&pin);
+        self.screen.set_room_lock_page(&page);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::remote_ui::{remote_dialog_allowed, remote_page, tests::slint_pages};
+    use super::super::tests::{headless_ui, headless_ui_rx};
+    use super::*;
+    use crate::brain_link::Via;
+    use crate::core::CoreEvent;
+    use crate::ha::setup::{Setup, SetupCmd};
+    use crate::room_lock::{FILE, Gap};
+    use crate::ui::sw::CompanionWindow;
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+
+    type Screen = Rc<Ui<CompanionWindow>>;
+
+    fn turned_on(ui: &Screen) {
+        ui.room_lock
+            .borrow_mut()
+            .lock
+            .enable("kids_room", "Kids room", "2580", &mut system_random)
+            .unwrap();
+        ui.show_room_lock();
+    }
+
+    fn locked(name: &str) -> (Screen, PathBuf, Receiver<CoreEvent>) {
+        let (ui, dir, rx) = headless_ui_rx(name);
+        ui.end_loading();
+        turned_on(&ui);
+        (ui, dir, rx)
+    }
+
+    fn done(dir: &Path) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn type_pin(ui: &Screen, pin: &str) {
+        // The pads that open by themselves take nothing for a moment.
+        ui.render_pin();
+        let long_ago = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        ui.room_lock.borrow_mut().pad_since = long_ago;
+        for d in pin.chars() {
+            ui.screen.invoke_pin_key(d.to_string().into());
+        }
+    }
+
+    /// A finger opens `page`, as the layout does it: the page changes, then Rust hears of it.
+    fn open(ui: &Screen, page: &str) {
+        ui.screen.set_page(page.into());
+        ui.on_page(page);
+    }
+
+    fn sent(rx: &Receiver<CoreEvent>) -> Vec<UiEvent> {
+        rx.try_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Ui(e) => Some(e),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn protected() -> impl Iterator<Item = &'static str> {
+        LOCK_PAGES.iter().filter(|(_, free)| !free).map(|(p, _)| *p)
+    }
+
+    #[test]
+    fn every_page_and_dialog_is_classified() {
+        let pages = slint_pages();
+        let missing: Vec<_> = pages
+            .iter()
+            .filter(|p| !LOCK_PAGES.iter().any(|(q, _)| q == p))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "pages not classified in LOCK_PAGES (free with the device held to its room, or behind the PIN?): {missing:?}"
+        );
+        for (p, _) in LOCK_PAGES {
+            assert!(pages.contains(*p), "no such page any more: {p}");
+        }
+        // One nobody thought of asks for the PIN.
+        assert!(!page_free("a-page-added-later"));
+        let src = include_str!("../../../../spike-ui/ui/companion.slint");
+        for pat in ["dialog == \"", "dialog = \""] {
+            for (i, _) in src.match_indices(pat) {
+                let name = src[i + pat.len()..].split('"').next().unwrap();
+                assert!(
+                    LOCK_DIALOGS.iter().any(|(d, _)| *d == name),
+                    "dialog not classified in LOCK_DIALOGS: {name}"
+                );
+            }
+        }
+    }
+
+    /// The pad and its page are for a finger on the device, never for a browser.
+    #[test]
+    fn the_remote_screen_never_has_the_pad() {
+        assert!(!remote_dialog_allowed("pin"));
+        assert!(!remote_dialog_allowed("panel-ask"));
+        assert_eq!(remote_page(PAGE), Some("code"));
+    }
+
+    #[test]
+    fn no_page_behind_the_pin_is_drawn_or_started_before_it() {
+        let (ui, dir, _rx) = locked("lock-pages");
+        let w = &ui.screen;
+        let (setup, cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.ha_linked.set(true);
+        let _ = cmds.try_iter().count();
+        for from in ["home", "altro", "board"] {
+            open(&ui, from);
+            assert_eq!(w.get_desk_page(), from);
+            for page in protected() {
+                w.set_page(page.into());
+                assert_eq!(w.get_desk_page(), "", "{page} drawn before the PIN");
+                ui.on_page(page);
+                assert_eq!((w.get_page(), w.get_dialog()), (from.into(), "pin".into()));
+                assert!(ui.link.borrow().is_none() && ui.find.borrow().is_none());
+                assert!(!ui.update_timer.running(), "{page}");
+                assert_eq!(cmds.try_iter().count(), 0, "{page} started something");
+                w.invoke_pin_key("cancel".into());
+                assert_eq!((w.get_page(), w.get_dialog()), (from.into(), "".into()));
+            }
+        }
+        // Under a mirrored screen neither.
+        w.set_page("settings".into());
+        w.set_page("mirror".into());
+        assert_ne!(w.get_desk_page(), "settings");
+        for (page, _) in LOCK_PAGES.iter().filter(|(_, free)| *free) {
+            open(&ui, page);
+            assert_eq!(w.get_dialog(), "", "{page} is free");
+        }
+        done(&dir);
+    }
+
+    #[test]
+    fn with_the_mode_off_nothing_asks() {
+        let (ui, dir) = headless_ui("lock-off");
+        ui.end_loading();
+        for page in ["settings", "chat", "ha", PAGE] {
+            open(&ui, page);
+            assert_eq!(ui.screen.get_page(), page);
+            assert_eq!(ui.screen.get_desk_page(), page);
+            assert_eq!(ui.screen.get_dialog(), "");
+        }
+        assert!(ui.view_may_open());
+        assert!(!dir.join(FILE).exists());
+        done(&dir);
+    }
+
+    #[test]
+    fn the_pin_opens_the_pages_until_the_home_the_time_or_the_screen_off() {
+        let (ui, dir, _rx) = locked("lock-open");
+        let w = &ui.screen;
+        let enter = || {
+            open(&ui, "altro");
+            open(&ui, "settings");
+            type_pin(&ui, "2580");
+            assert_eq!(
+                (w.get_page(), w.get_dialog()),
+                ("settings".into(), "".into())
+            );
+            assert_eq!(w.get_desk_page(), "settings");
+            // Open too: every page behind the PIN, without another one.
+            open(&ui, "language");
+            assert_eq!(w.get_page(), "language");
+        };
+        enter();
+        open(&ui, "home");
+        open(&ui, "settings");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        w.invoke_pin_key("cancel".into());
+
+        // Two minutes without a touch: home, and a dialog of those pages goes too.
+        enter();
+        open(&ui, "settings");
+        w.set_dialog("suspend".into());
+        let now = Instant::now();
+        ui.tick_room_lock(now + UNLOCK_IDLE - Duration::from_secs(1), false);
+        assert_eq!(w.get_page(), "settings");
+        ui.tick_room_lock(now + UNLOCK_IDLE + Duration::from_secs(1), false);
+        assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+        assert!(!ui.page_allowed("settings"));
+
+        // The screen off, or a phone mirrored: nothing to come back to.
+        enter();
+        ui.lock_away("the screen is off");
+        assert_eq!(w.get_page(), "home");
+        enter();
+        ui.set_mirror(Some(crate::core::MirrorInfo {
+            source: "Phone".into(),
+            width: 1280,
+            height: 800,
+        }));
+        assert!(!ui.page_allowed("settings"));
+        ui.set_mirror(None);
+        ui.on_page(&w.get_page());
+        assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+        done(&dir);
+    }
+
+    #[test]
+    fn wrong_pins_then_a_wait_and_the_pad_left_alone_closes() {
+        let (ui, dir, rx) = locked("lock-wrong");
+        let w = &ui.screen;
+        open(&ui, "settings");
+        w.invoke_pin_key("1".into());
+        w.invoke_pin_key("2".into());
+        assert_eq!(w.get_pin_dots(), 2);
+        w.invoke_pin_key("delete".into());
+        assert_eq!(w.get_pin_dots(), 1);
+        w.invoke_pin_key("delete".into());
+        for left in [4, 3, 2, 1] {
+            type_pin(&ui, "0000");
+            assert_eq!(w.get_pin_dots(), 0);
+            assert!(w.get_pin_message_bad());
+            assert!(w.get_pin_message().contains(&left.to_string()));
+        }
+        assert!(!w.get_pin_closed());
+        let _ = rx.try_iter().count();
+        type_pin(&ui, "0000");
+        assert!(w.get_pin_closed());
+        assert!(["1:00", "0:59"].contains(&w.get_pin_closed_big().as_str()));
+        assert!(matches!(sent(&rx)[..], [UiEvent::Failed]));
+        // The right one now: not looked at.
+        type_pin(&ui, "2580");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        // Another door, another start of the body: the same wait.
+        w.invoke_pin_key("cancel".into());
+        open(&ui, "chat");
+        assert!(w.get_pin_closed());
+        assert!(
+            RoomLock::load(&dir, Now::system())
+                .wait_left(Now::system())
+                .is_some()
+        );
+        ui.tick_room_lock(Instant::now() + PAD_IDLE, false);
+        assert_eq!(w.get_dialog(), "");
+        done(&dir);
+    }
+
+    /// "Repair" on the home's card starts the setup before its page: the PIN comes before both.
+    #[test]
+    fn the_repair_from_the_home_waits_for_the_pin() {
+        let (ui, dir, _rx) = locked("lock-repair");
+        let w = &ui.screen;
+        let (setup, cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.ha_linked.set(true);
+        let _ = cmds.try_iter().count();
+        w.invoke_ha_fix();
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        assert_eq!(cmds.try_iter().count(), 0);
+        type_pin(&ui, "2580");
+        assert_eq!(w.get_page(), "ha");
+        assert!(cmds.try_iter().any(|c| c == SetupCmd::Repair));
+        // The Home Assistant button with something to fix goes the same way.
+        open(&ui, "home");
+        ui.link_state.set(super::super::ha_ui::Link::Away);
+        let _ = cmds.try_iter().count();
+        w.invoke_home_assistant_clicked();
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        assert_eq!(cmds.try_iter().count(), 0);
+        done(&dir);
+    }
+
+    #[test]
+    fn the_view_of_home_assistant_waits_for_the_pin_and_locks_when_it_closes() {
+        let (ui, dir, _rx) = locked("lock-view");
+        let w = &ui.screen;
+        assert!(!ui.view_may_open());
+        assert_eq!(w.get_dialog(), "pin");
+        type_pin(&ui, "2580");
+        assert!(ui.view_allowed());
+        // The pages stay shut behind it.
+        assert!(!ui.page_allowed("settings"));
+        ui.view_closed();
+        assert!(!ui.view_allowed());
+
+        // Asked by voice: the pad once the conversation is over, and not a minute later.
+        ui.view_by_voice(View::Path("/lovelace/0".into()));
+        assert_eq!(w.get_dialog(), "");
+        ui.view.set(Phase::Speaking);
+        ui.tick_room_lock(Instant::now(), false);
+        assert_eq!(w.get_dialog(), "");
+        ui.view.set(Phase::Home);
+        ui.tick_room_lock(Instant::now(), false);
+        assert_eq!(w.get_dialog(), "pin");
+        assert!(!ui.view_allowed());
+        w.invoke_pin_key("cancel".into());
+        ui.tick_room_lock(Instant::now(), false);
+        assert_eq!(w.get_dialog(), "");
+
+        // From a page that is open the view opens, and stays when the home locks the pages.
+        open(&ui, "settings");
+        type_pin(&ui, "2580");
+        assert!(ui.view_may_open());
+        open(&ui, "home");
+        assert!(ui.view_allowed() && !ui.page_allowed("settings"));
+        ui.tick_room_lock(Instant::now() + UNLOCK_IDLE + Duration::from_secs(1), false);
+        assert!(!ui.view_allowed());
+        done(&dir);
+    }
+
+    #[test]
+    fn a_browser_comes_in_with_the_pin_and_the_qr_code_only_from_its_page() {
+        let (ui, dir, _rx) = locked("lock-browser");
+        let w = &ui.screen;
+        ui.panel.borrow_mut().on = true;
+        let ask = || {
+            ui.panel_sessions.borrow_mut().skip_pause();
+            ui.panel_call(&json!({"op": "pair.request", "peer": "192.0.2.24",
+                "agent": {"browser": "Chrome", "os": "macOS"}}))
+        };
+        let status = |r: &Value| {
+            ui.panel_call(&json!({"op": "pair.status", "id": r["id"]}))["status"].clone()
+        };
+        let r = ask();
+        assert_eq!(w.get_dialog(), "panel-ask");
+        assert!(w.get_panel_ask_pin());
+        // Just appeared: a key meant for what was there before.
+        w.invoke_pin_key("cancel".into());
+        assert_eq!(w.get_dialog(), "panel-ask");
+        // The plain Allow is no answer.
+        w.invoke_panel_answered(true);
+        assert_eq!(status(&r), "waiting");
+        type_pin(&ui, "0000");
+        assert_eq!(status(&r), "waiting");
+        type_pin(&ui, "2580");
+        assert_eq!(status(&r), "allowed");
+        assert_eq!(w.get_dialog(), "");
+        assert!(!ui.page_allowed("settings"), "the PIN was for the browser");
+        let r = ask();
+        type_pin(&ui, "");
+        w.invoke_pin_key("cancel".into());
+        assert_eq!(status(&r), "refused");
+
+        // The QR code's ticket: none while its page waits for the PIN, dead once it locks.
+        let ticket = || ui.panel.borrow().ticket_shown.clone();
+        w.set_page("panel".into());
+        ui.tick_panel();
+        ui.refresh_panel();
+        assert_eq!(ticket(), None);
+        ui.on_page("panel");
+        type_pin(&ui, "2580");
+        ui.refresh_panel();
+        let t = ticket().expect("the page is open");
+        ui.lock_away("the screen is off");
+        let q = ui.panel_call(&json!({"op": "pair.qr", "ticket": t, "peer": "192.0.2.40"}));
+        assert_eq!(q["ok"], false, "{q}");
+        done(&dir);
+    }
+
+    #[test]
+    fn a_question_with_the_pin_takes_only_the_pin() {
+        let (ui, dir, rx) = locked("lock-ask");
+        let w = &ui.screen;
+        let ask = |id: i64| {
+            ui.house.borrow_mut().confirm(
+                id,
+                "Turn off the kitchen light?".into(),
+                vec!["Kitchen light".into()],
+                super::super::now_unix() as i64 + 60,
+                true,
+                ui.now(),
+            );
+            ui.render_house();
+        };
+        ask(42);
+        assert!(w.get_ask_needs_pin());
+        assert!(
+            sent(&rx)
+                .iter()
+                .any(|e| matches!(e, UiEvent::PinQuestion(42, _)))
+        );
+        w.invoke_ask_answered(true);
+        assert!(!w.get_ask_working());
+        type_pin(&ui, "0000");
+        assert!(
+            !sent(&rx)
+                .iter()
+                .any(|e| matches!(e, UiEvent::PinAnswer(_) | UiEvent::QuestionAnswer { .. }))
+        );
+        type_pin(&ui, "2580");
+        assert!(w.get_ask_working());
+        assert!(
+            sent(&rx)
+                .iter()
+                .any(|e| matches!(e, UiEvent::PinAnswer(42)))
+        );
+        assert!(!ui.page_allowed("settings"), "the PIN was for the question");
+        assert_eq!(Via::Pin.as_str(), "pin");
+        // Another one: Cancel is its No, and digits typed for one are not another's.
+        ask(43);
+        type_pin(&ui, "25");
+        ask(44);
+        type_pin(&ui, "80");
+        assert_eq!(w.get_pin_dots(), 2);
+        w.invoke_pin_key("cancel".into());
+        assert!(
+            sent(&rx)
+                .iter()
+                .any(|e| matches!(e, UiEvent::QuestionAnswer { id: 44, yes: false }))
+        );
+        // A question that needs none has its Yes and No.
+        ui.house
+            .borrow_mut()
+            .confirm(45, "Close?".into(), vec![], i64::MAX, false, ui.now());
+        ui.render_house();
+        assert!(!w.get_ask_needs_pin());
+        w.invoke_ask_answered(true);
+        assert!(w.get_ask_working());
+        done(&dir);
+    }
+
+    #[test]
+    fn the_file_removed_opens_and_an_unreadable_one_says_so() {
+        let (ui, dir, _rx) = locked("lock-file");
+        let w = &ui.screen;
+        std::fs::write(dir.join(FILE), "{").unwrap();
+        open(&ui, "settings");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        assert!(w.get_pin_closed());
+        assert!(w.get_pin_closed_text().contains(FILE));
+        type_pin(&ui, "2580");
+        assert!(!ui.page_allowed("settings"));
+        // Reset from a terminal while the pad waits.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        ui.tick_room_lock(Instant::now(), false);
+        assert!(!ui.room_locked());
+        w.invoke_pin_key("cancel".into());
+        open(&ui, "settings");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("settings".into(), "".into())
+        );
+        done(&dir);
+    }
+
+    /// The device's own page after a restart: neither asked for nor opened.
+    #[test]
+    fn what_the_device_opens_by_itself_stays_shut() {
+        let (ui, dir, _rx) = locked("lock-start");
+        assert_eq!(ui.first_page(), None);
+        let s = ui.settings.as_ref().unwrap();
+        s.save_ha_resume(true);
+        let (setup, _cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.ha_linked.set(true);
+        ui.resume_ha();
+        assert_eq!(ui.screen.get_page(), "home");
+        assert_eq!(ui.screen.get_dialog(), "");
+        done(&dir);
+    }
+
+    #[test]
+    fn turned_on_and_off_from_its_page() {
+        let (ui, dir, _rx) = headless_ui_rx("lock-page");
+        ui.end_loading();
+        let w = &ui.screen;
+        open(&ui, PAGE);
+        // Until the brain says the room, and without a brain, it cannot be turned on.
+        assert!(!w.get_room_lock_can_turn_on());
+        ui.room_lock_reply("room_lock.here", None);
+        assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
+        w.invoke_room_lock_action("on".into());
+        assert_eq!(w.get_room_lock_view(), "off");
+        ui.room_lock_reply(
+            "room_lock.here",
+            Some(&json!({"ok": false, "error": "no area"})),
+        );
+        assert!(!w.get_room_lock_can_turn_on());
+        assert!(w.get_room_lock_trouble().contains("room"));
+        ui.room_lock_reply(
+            "room_lock.here",
+            Some(&json!({"ok": false, "error": "unknown command room_lock.here"})),
+        );
+        assert!(!w.get_room_lock_can_turn_on());
+        let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        assert_eq!(w.get_room_lock_name(), "Kids room");
+        assert!(w.get_room_lock_can_turn_on());
+
+        // The PIN twice; two that differ start again, and leaving forgets the first.
+        w.invoke_room_lock_action("on".into());
+        assert_eq!(w.get_room_lock_view(), "new");
+        type_pin(&ui, "2580");
+        assert_eq!(w.get_room_lock_view(), "again");
+        type_pin(&ui, "2581");
+        assert_eq!(w.get_room_lock_view(), "new");
+        assert!(w.get_pin_message_bad());
+        assert!(!ui.room_locked());
+        type_pin(&ui, "2580");
+        open(&ui, "settings");
+        open(&ui, PAGE);
+        assert_eq!(w.get_room_lock_view(), "off");
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        w.invoke_room_lock_action("on".into());
+        type_pin(&ui, "2580");
+        type_pin(&ui, "2580");
+        assert!(ui.room_locked() && dir.join(FILE).exists());
+        assert_eq!(w.get_room_lock_view(), "on");
+        assert_eq!(w.get_room_lock_summary(), "Kids room");
+        assert_eq!(w.get_page(), PAGE, "whoever turned it on is still there");
+        // Not in force by voice until the brain says so.
+        assert_ne!(w.get_room_lock_trouble(), "");
+        // The first answer is to what it was told at the start (off).
+        let ok = json!({"ok": true});
+        ui.room_lock_reply("room_lock.set", Some(&ok));
+        assert_ne!(w.get_room_lock_trouble(), "");
+        ui.room_lock_reply("room_lock.set", Some(&ok));
+        assert_eq!(w.get_room_lock_trouble(), "");
+
+        // Another PIN, then off, from the same page.
+        w.invoke_room_lock_action("change".into());
+        type_pin(&ui, "1470");
+        type_pin(&ui, "1470");
+        open(&ui, "home");
+        // Off the page its buttons do nothing.
+        w.invoke_room_lock_action("off".into());
+        assert!(ui.room_locked());
+        open(&ui, PAGE);
+        type_pin(&ui, "2580");
+        assert_eq!(w.get_page(), "home");
+        type_pin(&ui, "1470");
+        assert_eq!(w.get_page(), PAGE);
+        w.invoke_room_lock_action("off".into());
+        assert!(!ui.room_locked() && !dir.join(FILE).exists());
+        assert_eq!(w.get_room_lock_view(), "off");
+        open(&ui, "home");
+        open(&ui, "settings");
+        assert_eq!(w.get_page(), "settings");
+        done(&dir);
+    }
+
+    /// The setup's check: no turning on before it has answered, with something missing, or when
+    /// nobody can tell; what is missing is said, with "Repair".
+    #[test]
+    fn it_turns_on_only_with_the_voice_sealed() {
+        let (ui, dir, _rx) = headless_ui_rx("lock-seal");
+        ui.end_loading();
+        let w = &ui.screen;
+        open(&ui, PAGE);
+        let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
+        ui.room_lock_reply("room_lock.here", Some(&here));
+        assert!(w.get_room_lock_can_turn_on());
+        let asked = || {
+            let (to, from) = channel();
+            let mut r = ui.room_lock.borrow_mut();
+            r.seal = None;
+            r.seal_from = Some(from);
+            drop(r);
+            ui.tick_room_lock(Instant::now(), false);
+            ui.refresh_room_lock();
+            to
+        };
+        let refused = || {
+            assert!(!w.get_room_lock_can_turn_on());
+            w.invoke_room_lock_action("on".into());
+            assert_eq!(w.get_room_lock_view(), "off");
+        };
+        let to = asked();
+        refused();
+        assert_ne!(w.get_room_lock_trouble(), "");
+        assert!(!w.get_room_lock_trouble_bad() && !w.get_room_lock_can_repair());
+        to.send(Seal::of(vec![Gap("ha_agent_no_tools")])).unwrap();
+        ui.tick_room_lock(Instant::now(), false);
+        refused();
+        assert!(w.get_room_lock_trouble_bad() && w.get_room_lock_can_repair());
+        // The setup's thread gone without a word: not sealed.
+        drop(asked());
+        ui.tick_room_lock(Instant::now(), false);
+        refused();
+        assert!(w.get_room_lock_can_repair());
+        // Repaired (today's hook: always).
+        w.invoke_room_lock_action("repair".into());
+        assert_eq!(w.get_room_lock_trouble(), "");
+        assert!(w.get_room_lock_can_turn_on());
+        done(&dir);
+    }
+
+    /// The brain hears of the room at every connection, once, and never of a file nobody can read.
+    #[test]
+    fn what_the_brain_is_told() {
+        let mut l = LockUi::new(None);
+        assert_eq!(l.wanted_room(), Some(None));
+        l.lock
+            .enable("kids_room", "Kids room", "2580", &mut system_random)
+            .unwrap();
+        assert_eq!(l.wanted_room(), Some(Some("kids_room".into())));
+        let dir = std::env::temp_dir().join(format!("hc-lock-told-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), "?").unwrap();
+        assert_eq!(LockUi::new(Some(&dir)).wanted_room(), None);
+        done(&dir);
+    }
+
+    /// A finger on the keys, as drawn: 2, 5, 8, 0 on the pad over the settings.
+    #[test]
+    fn the_pad_by_touch() {
+        use slint::ComponentHandle;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, _rx) = locked("lock-touch");
+        let w = &ui.screen;
+        open(&ui, "settings");
+        let (width, height) = (1280.0, 800.0);
+        w.window().dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(width, height),
+        });
+        // A tile of More as a finger opens it: the layout's own page change, with its handlers.
+        w.invoke_pin_key("cancel".into());
+        open(&ui, "altro");
+        let button = PointerEventButton::Left;
+        let tap = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            for _ in 0..3 {
+                slint::platform::update_timers_and_animations();
+            }
+        };
+        tap(1036.0, 556.0);
+        assert_eq!(
+            (w.get_page(), w.get_desk_page(), w.get_dialog()),
+            ("altro".into(), "altro".into(), "pin".into())
+        );
+        let mut found = Vec::new();
+        // The middle column of keys: where each is, its dots tell.
+        let mut y = 200.0;
+        while y < height - 20.0 && found.len() < 4 {
+            let before = w.get_pin_dots();
+            tap(828.0, y);
+            if w.get_pin_dots() != before || w.get_page() == "settings" {
+                found.push(y);
+                // Past this key (84 high): one touch each.
+                y += 90.0;
+            } else {
+                y += 10.0;
+            }
+        }
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert_eq!(w.get_page(), "settings");
+        done(&dir);
+    }
+}

@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The PIN pad of "Only its own room" (home-companion's room_lock.rs), one for its places: a
+// question about something outside the room, a page or Home Assistant's view behind the PIN, a
+// browser asking to be let in, the page that turns the mode on. The digits never come here: a
+// key says its name to Rust (`key`: "0".."9", "delete", "cancel") and Rust says how many are in.
+
+import { Theme, Grid, Fit } from "tokens.slint";
+import { Icons } from "icons.slint";
+import { Feedback, Icon, PillButton } from "components.slint";
+
+component PinKey inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    // A word (Cancel), not a digit: smaller, no fill.
+    in property <bool> word: false;
+    callback clicked();
+    border-radius: 24px;
+    background: touch.pressed ? Theme.accent.with-alpha(0.22)
+        : root.word || root.icon.width > 0 ? transparent : Theme.surface-2;
+    border-width: root.word || root.icon.width > 0 ? 0px : max(1px, 1phx);
+    border-color: Theme.line;
+    if root.label != "": Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(root.word ? 26px : 38px);
+        font-weight: root.word ? 500 : 400;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.icon.width > 0: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 36px;
+        height: 36px;
+        source: root.icon;
+        color: Theme.text-2;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// The four dots, the line under them (a hint, or what went wrong) and the keys. `closed`: no key
+// takes anything (a wait after too many wrong PINs, `closed-big` its time left; a file nobody can
+// read): why, in their place, and Cancel.
+export component PinEntry inherits Rectangle {
+    in property <int> dots: 0;
+    in property <string> message;
+    in property <bool> message-bad: false;
+    in property <bool> closed: false;
+    in property <string> closed-big;
+    in property <string> closed-text;
+    in property <string> cancel;
+    in property <length> key-height: 84px;
+    callback key(string);
+    property <length> gap: 10px;
+    property <length> key-width: (root.width - 2 * root.gap) / 3;
+    property <length> keys-y: 24px + 12px + 30px + 14px;
+    height: root.keys-y + 4 * root.key-height + 3 * root.gap;
+    if !root.closed: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0;
+        width: 4 * 24px + 3 * 24px;
+        height: 24px;
+        for i in 4: Rectangle {
+            x: i * 48px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: i < root.dots ? Theme.accent : transparent;
+            border-width: 2px;
+            border-color: i < root.dots ? Theme.accent : Theme.text-3;
+        }
+    }
+    if !root.closed: Text {
+        y: 24px + 12px;
+        width: parent.width;
+        height: 30px;
+        text: root.message;
+        font-size: Fit.text(22px);
+        color: root.message-bad ? Theme.danger : Theme.text-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.closed: Rectangle {
+        y: root.keys-y;
+        width: parent.width;
+        height: parent.height - self.y;
+        for k[i] in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "cancel", "0", "delete"]: PinKey {
+            x: mod(i, 3) * (root.key-width + root.gap);
+            y: floor(i / 3) * (root.key-height + root.gap);
+            width: root.key-width;
+            height: root.key-height;
+            label: k == "delete" ? "" : k == "cancel" ? root.cancel : k;
+            word: k == "cancel";
+            icon: k == "delete" ? Icons.backspace-36 : @image-url("");
+            clicked => {
+                root.key(k);
+            }
+        }
+    }
+    if root.closed: VerticalLayout {
+        width: parent.width;
+        height: parent.height - 64px - 16px;
+        alignment: center;
+        spacing: 16px;
+        if root.closed-big != "": Text {
+            text: root.closed-big;
+            font-family: "Inter Tnum";
+            font-size: Fit.text(96px);
+            font-weight: 300;
+            color: Theme.accent;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.closed-text;
+            font-size: Fit.text(26px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if root.closed: PillButton {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height;
+        width: 280px;
+        label: root.cancel;
+        clicked => {
+            root.key("cancel");
+        }
+    }
+}
+
+// The pad as a pop-up, the Dialog's look: what it is for (a question's words; `who` and `code`: a
+// browser's), the pad, the time left. The whole fits the 800 px of the screen with a title of
+// two lines and a code.
+export component PinDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> code;
+    in property <float> left: -1;
+    in property <int> dots;
+    in property <string> message;
+    in property <bool> message-bad;
+    in property <bool> closed;
+    in property <string> closed-big;
+    in property <string> closed-text;
+    in property <string> cancel;
+    in property <length> centre-x: Grid.col-cx;
+    callback key(string);
+    background: Theme.scrim;
+    TouchArea { }
+    box := Rectangle {
+        property <length> text-y: title-text.y + title-text.preferred-height + 6px;
+        property <length> code-y: self.text-y + (root.text != "" ? text-text.preferred-height : 0px) + (root.code != "" ? 8px : 0px);
+        x: root.centre-x - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 672px;
+        height: entry.y + entry.height + (root.left >= 0 ? 18px + 4px + 20px : 24px);
+        border-radius: 32px;
+        background: Theme.surface.with-alpha(0.97);
+        border-width: 2px;
+        border-color: Theme.accent.with-alpha(0.5);
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000a0;
+        TouchArea { }
+        title-text := Text {
+            x: 40px;
+            y: 26px;
+            width: parent.width - 80px;
+            text: root.title;
+            font-size: Fit.text(32px);
+            color: Theme.text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        text-text := Text {
+            x: 40px;
+            y: box.text-y;
+            width: parent.width - 80px;
+            text: root.text;
+            font-size: Fit.text(22px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            visible: root.text != "";
+        }
+        if root.code != "": Text {
+            x: 40px;
+            y: box.code-y;
+            width: parent.width - 80px;
+            text: root.code;
+            font-size: Fit.text(40px);
+            font-weight: 500;
+            letter-spacing: 12px;
+            color: Theme.accent;
+            horizontal-alignment: center;
+        }
+        entry := PinEntry {
+            x: 56px;
+            y: box.code-y + (root.code != "" ? 58px : 0px) + 16px;
+            width: parent.width - 112px;
+            key-height: root.code != "" ? 76px : 84px;
+            dots: root.dots;
+            message: root.message;
+            message-bad: root.message-bad;
+            closed: root.closed;
+            closed-big: root.closed-big;
+            closed-text: root.closed-text;
+            cancel: root.cancel;
+            key(k) => {
+                root.key(k);
+            }
+        }
+        if root.left >= 0: Rectangle {
+            x: 56px;
+            y: parent.height - 24px;
+            width: parent.width - 112px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.line;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.left;
+                height: parent.height;
+                border-radius: 2px;
+                background: Theme.accent.with-alpha(0.8);
+            }
+        }
+    }
+}

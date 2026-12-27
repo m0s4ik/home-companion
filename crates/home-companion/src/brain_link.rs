@@ -39,12 +39,14 @@ pub enum BrainMsg {
     /// A house command went through (`changed`): a "done" card, with "Undo" when `undo`.
     Changed(Changed),
     /// House commands wait for a yes (`confirm`): a Yes/No card until `expires_at` (unix s);
-    /// `names` = the full name of each device.
+    /// `names` = the full name of each device. `needs_pin`: outside the room the device is held
+    /// to ([`crate::room_lock`]): only the PIN typed on the screen is a yes.
     Confirm {
         id: i64,
         text: String,
         names: Vec<String>,
         expires_at: i64,
+        needs_pin: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -118,6 +120,8 @@ pub enum Via {
     VoiceReflex,
     /// "Sì" / "no" in Home Assistant's transcript (the brain names it itself, see `turn`).
     VoiceHa,
+    /// The PIN typed on the screen, checked by the body (only ever a yes).
+    Pin,
     /// The stop word (always a no).
     Stop,
     /// Nobody answered in time (the brain names it itself).
@@ -130,6 +134,7 @@ impl Via {
             Via::Screen => "screen",
             Via::VoiceReflex => "voice_reflex",
             Via::VoiceHa => "voice_ha",
+            Via::Pin => "pin",
             Via::Stop => "stop",
             Via::Timeout => "timeout",
         }
@@ -139,6 +144,31 @@ impl Via {
 /// A Yes or No on the brain's question `id` (send it in order, [`Ordered`]).
 pub fn confirm_answer(id: i64, yes: bool, via: Via) -> Value {
     json!({"cmd": "confirm.answer", "id": id, "yes": yes, "via": via.as_str()})
+}
+
+/// The room the device is held to (None: the mode is off). The brain keeps it across its own
+/// restarts; the body says it again at every new connection ([`crate::room_lock`]).
+pub fn room_lock_set(area_id: Option<&str>) -> Value {
+    json!({"cmd": "room_lock.set", "area_id": area_id})
+}
+
+/// Which room is the device in now, for Home Assistant.
+pub fn room_lock_here() -> Value {
+    json!({"cmd": "room_lock.here"})
+}
+
+/// The answer to [`room_lock_here`]: (area_id, its name). None: the device has no area.
+pub fn room_of(answer: &Value) -> Option<(String, String)> {
+    if answer.get("ok") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let area = answer.get("area_id")?.as_str().filter(|a| !a.is_empty())?;
+    let room = answer
+        .get("room")
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+        .unwrap_or(area);
+    Some((area.into(), room.into()))
 }
 
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
@@ -230,6 +260,8 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             text: str_of(&v, "text")?,
             names: strs_of(&v, "names"),
             expires_at: int_of(&v, "expires_at").unwrap_or(0),
+            // Anything it needs that is not known here (a newer brain) is more than a tap.
+            needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -700,6 +732,7 @@ mod tests {
                     text: "Close Living room blind?".into(),
                     names: vec!["Living room blind".into()],
                     expires_at: 1_794_150_000,
+                    needs_pin: false,
                 },
                 BrainMsg::ConfirmPending {
                     id: 42,
@@ -754,6 +787,13 @@ mod tests {
                         created: 1_794_153_600,
                     },
                 ]),
+                BrainMsg::Confirm {
+                    id: 45,
+                    text: "To turn off Living room light, the PIN is needed.".into(),
+                    names: vec!["Living room light".into()],
+                    expires_at: 1_794_150_060,
+                    needs_pin: true,
+                },
             ]
         );
         assert_eq!(
@@ -765,6 +805,26 @@ mod tests {
             None
         );
         assert_eq!(parse_event(json!({"event": "new_in_v9"})), None);
+    }
+
+    #[test]
+    fn the_room_of_the_device() {
+        assert_eq!(
+            room_of(&json!({"ok": true, "area_id": "kids_room", "room": "Kids room"})),
+            Some(("kids_room".into(), "Kids room".into()))
+        );
+        assert_eq!(
+            room_of(&json!({"ok": true, "area_id": "kids_room"})),
+            Some(("kids_room".into(), "kids_room".into()))
+        );
+        for none in [
+            json!({"ok": false, "error": "no area"}),
+            json!({"ok": true, "area_id": null}),
+            json!({"ok": true, "area_id": ""}),
+            json!(null),
+        ] {
+            assert_eq!(room_of(&none), None, "{none}");
+        }
     }
 
     #[test]
@@ -787,7 +847,11 @@ mod tests {
         assert_eq!(req[16]["cmd"], "intercom.result");
         assert_eq!(req[17]["cmd"], "intercom.signal");
         assert_eq!(turn(9, "Tomorrow at nine", None, true), req[18]);
-        assert_eq!(req.len(), 19);
+        assert_eq!(room_lock_set(Some("kids_room")), req[19]);
+        assert_eq!(room_lock_set(None), req[20]);
+        assert_eq!(room_lock_here(), req[21]);
+        assert_eq!(confirm_answer(45, true, Via::Pin), req[22]);
+        assert_eq!(req.len(), 23);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

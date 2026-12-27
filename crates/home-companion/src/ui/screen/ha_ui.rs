@@ -199,6 +199,11 @@ impl<S: Screen> Ui<S> {
         if self.opts.demo.is_some() {
             return;
         }
+        // The repair starts before its page opens: the PIN comes before both.
+        if !self.page_allowed("ha") {
+            self.ask_pin(super::room_lock_ui::Wanted::FixHa(view));
+            return;
+        }
         if !self.ha_linked.get() || self.ha_setup.borrow().is_none() {
             self.screen.set_page("setup");
             return;
@@ -401,6 +406,10 @@ impl<S: Screen> Ui<S> {
             return;
         };
         s.save_ha_resume(false);
+        if self.room_locked() {
+            // Nobody touched anything: no page behind the PIN, and no pad for it.
+            return;
+        }
         if self.ha_linked.get() && self.ha_setup.borrow().is_some() && !self.ha_configured() {
             // Home Assistant does not come to a satellite it does not have yet: the start-up
             // animation would only hide the page.
@@ -700,6 +709,7 @@ impl<S: Screen> Ui<S> {
         } else if view && self.screen.get_page() == "ha" && crate::ui::webview::present() {
             // All fine: the view the user had asked for.
             log::info!(event = "ha_setup"; "all fine: opening the Home Assistant view");
+            self.pass_view();
             self.screen.set_page("home");
             crate::ui::webview::request_open();
         } else if view && self.screen.get_page() == "ha" {
