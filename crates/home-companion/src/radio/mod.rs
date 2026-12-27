@@ -1066,7 +1066,7 @@ mod tests {
     /// what the file holds (m12 of the review).
     #[test]
     fn what_is_told_is_what_is_saved() {
-        let (r, _audio, dir, got) = radio_on("saved", "exit 7");
+        let (r, audio, dir, got) = radio_on("saved", "exit 7");
         for n in 0..MAX_FAVOURITES as u32 {
             r.command(Command::AddFavourite(st(n)));
         }
@@ -1078,13 +1078,23 @@ mod tests {
             matches!(&g[1], Event::Favourites(l) if l.len() == MAX_FAVOURITES && !l.contains(&st(99))),
             "{g:?}"
         );
-        // The settings' directory cannot be written any more: the old list is told.
+        r.shutdown();
+        // The same settings where they can be read but not written: the old list is told. The
+        // file's name is so long that the temporary file's is over the 255 bytes of a name,
+        // which stops root too (a directory without permissions does not).
+        let long = dir.join(format!("{}.toml", "s".repeat(245)));
+        std::fs::copy(dir.join("settings.toml"), &long).unwrap();
         lock(&got).clear();
-        use std::os::unix::fs::PermissionsExt;
-        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
-        mode(0o555).unwrap();
+        let g = got.clone();
+        let r = Radio::with_parts(
+            &RadioCfg::default(),
+            audio.player(),
+            Some(crate::settings::Settings::in_file(long)),
+            player::Opts::default(),
+            Curl::default(),
+            move |e| lock(&g).push(e),
+        );
         r.command(Command::RemoveFavourite(st(0).key().to_string()));
-        mode(0o755).unwrap();
         let g = lock(&got).clone();
         assert!(
             matches!(&g[..], [Event::Refused(Refusal::NotSaved), Event::Favourites(l)]
