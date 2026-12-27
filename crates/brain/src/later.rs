@@ -1074,12 +1074,64 @@ mod tests {
             light.data = evil.clone();
             assert!(to_automation(&light).is_err(), "{evil}");
         }
-        for s in ["volume_up", "media_play_pause", "volume_set"] {
-            let mut tv = ok.clone();
-            tv.entity_ids = vec!["media_player.tv".into()];
-            tv.service = s.into();
-            tv.data = json!({});
-            assert!(to_automation(&tv).is_err(), "{s}");
+    }
+
+    #[test]
+    fn nothing_that_depends_on_the_state_then() {
+        for (e, s) in [
+            ("light.desk", "toggle"),
+            ("switch.plug", "toggle"),
+            ("fan.study", "toggle"),
+            ("input_boolean.guests", "toggle"),
+            ("media_player.tv", "volume_up"),
+            ("media_player.tv", "volume_down"),
+            ("media_player.tv", "media_play_pause"),
+            ("media_player.tv", "media_next_track"),
+            ("media_player.tv", "media_previous_track"),
+        ] {
+            let mut c = blind(timing("2027-01-02T08:00:00+01:00", Repeat::Once));
+            c.entity_ids = vec![e.into()];
+            c.data = json!({});
+            c.service = "turn_off".into();
+            let mut a = to_automation(&c).unwrap();
+            // Asked, and written by hand into an automation of ours.
+            c.service = s.into();
+            let why = to_automation(&c).unwrap_err();
+            assert!(why.contains("depends on the state"), "{e} {s}: {why}");
+            a["actions"][0]["action"] = json!(format!("{}.{s}", domain_of(e).unwrap()));
+            match from_automation(&a) {
+                Err(Unreadable::Edited { why: w, .. }) => assert_eq!(w, why),
+                other => panic!("{e} {s}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn times_no_automation_can_have() {
+        let once = |at, offset| Timing::Once { at, offset };
+        let every = |days, from, second| Timing::Every { days, from, second };
+        let at = ts("2027-01-02T08:00:00+01:00");
+        for good in [once(at, 0), every(Days::One(6), 20_000, 86_399)] {
+            assert_eq!(check(&blind(good)), Ok(()), "{good:?}");
+        }
+        for bad in [
+            once(at, 61),
+            once(at, DAY),
+            once(at, -DAY),
+            once(0, 0),
+            once(-at, 0),
+            once(i64::MAX, 0),
+            every(Days::One(7), 20_000, 0),
+            every(Days::One(9), 20_000, 0),
+            every(Days::All, 20_000, 86_400),
+            every(Days::All, 0, 0),
+            every(Days::All, i64::MAX, 0),
+        ] {
+            assert_eq!(
+                to_automation(&blind(bad)),
+                Err("when: not a time".into()),
+                "{bad:?}"
+            );
         }
     }
 
