@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     /// The MCP tool server: where Home Assistant's MCP client connects (`http://<device>:10701/mcp`).
     pub listen: String,
-    /// Addresses allowed to connect (Home Assistant's); empty = anyone (tests only).
+    /// Addresses or names allowed to connect; empty = Home Assistant's own (allow.rs). A list
+    /// that resolves to no address lets in nobody but the addresses the body learned.
     pub allow: Vec<String>,
     /// The character: its name and `persona.<lang>.md` (optional).
     pub character_dir: String,
