@@ -360,6 +360,22 @@ fn it_waits_a_minute() {
     r.nothing_but(&[]);
 }
 
+/// The device's time is corrected backwards while the question is on the screen: it closes, it
+/// does not wait an hour for a PIN typed for something else.
+#[test]
+fn a_clock_set_back_closes_it() {
+    let mut r = R::locked("clock-back");
+    let q = r.needs_pin(off("light.living"));
+    r.advance(-3_600_000);
+    let ev = r.nothing_but(&["confirm", "confirm_done"]);
+    assert_eq!(
+        ev[1],
+        json!({"event": "confirm_done", "id": q, "yes": null, "via": "timeout", "failed": []})
+    );
+    assert_eq!(r.answer(q, true, "pin")["state"], "expired");
+    r.nothing_but(&[]);
+}
+
 // ---- what counts as the room ---------------------------------------------------------------
 
 #[test]

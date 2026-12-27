@@ -25,6 +25,9 @@ pub const PIN_MS: i64 = 60_000;
 /// How long a spoken yes waits before the command runs, so a "no" can still win (ms): two
 /// seconds, a person needs about 1.4 s to see it and touch No (measured on the device).
 pub const CONFIRM_DELAY_MS: i64 = 2_000;
+/// How far back the clock may go under a question (ms): further, it was set to another time
+/// (the device started with a wrong one) and the wait no longer means anything.
+pub const CLOCK_STEP_MS: i64 = 5_000;
 
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
@@ -264,9 +267,18 @@ impl Question {
             )
     }
 
-    /// Unanswered for too long: closed.
+    /// Unanswered for too long: closed. So is one whose clock was set back ([`CLOCK_STEP_MS`]),
+    /// open or waiting out a spoken yes: it would last until the clock is there again.
     pub fn expired(&self, now_ms: i64) -> bool {
-        self.state == State::Open && now_ms - self.asked_ms > self.needs.wait_ms()
+        match self.state {
+            State::Open => {
+                !(-CLOCK_STEP_MS..=self.needs.wait_ms()).contains(&(now_ms - self.asked_ms))
+            }
+            State::Confirming { until_ms, .. } => {
+                now_ms < until_ms - CONFIRM_DELAY_MS - CLOCK_STEP_MS
+            }
+            _ => false,
+        }
     }
 
     /// A spoken yes whose second has passed: it becomes final.
@@ -359,6 +371,31 @@ mod tests {
         assert!(!a.expired(61_000));
         assert!(a.expired(61_001));
         assert_eq!(a.deadline(), Some(61_001));
+    }
+
+    /// The device starts with a wrong time and gets the right one while a question is open.
+    #[test]
+    fn a_clock_set_back_keeps_no_question_alive() {
+        const HOUR: i64 = 3_600_000;
+        let ask = |needs| Question {
+            asked_ms: 2 * HOUR,
+            needs,
+            ..q()
+        };
+        for needs in [Needs::Yes, Needs::Pin] {
+            let a = ask(needs);
+            assert!(a.expired(HOUR), "{needs:?}");
+            // A small correction, or a time read just before the question was asked, is not that.
+            assert!(!a.expired(2 * HOUR - 1), "{needs:?}");
+            assert!(!a.expired(2 * HOUR - CLOCK_STEP_MS), "{needs:?}");
+            assert!(a.expired(2 * HOUR - CLOCK_STEP_MS - 1), "{needs:?}");
+        }
+        // Nor a spoken yes, which would move the blind an hour later.
+        let mut b = ask(Needs::Yes);
+        b.answer(true, Via::VoiceReflex, 2 * HOUR);
+        assert!(!b.expired(2 * HOUR));
+        assert!(!b.expired(2 * HOUR + HOUR), "late: it is due, not expired");
+        assert!(b.expired(HOUR));
     }
 
     #[test]
