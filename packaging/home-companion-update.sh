@@ -93,7 +93,8 @@ BASE=https://github.com/$REPO/releases/download/$TAG
 
 # ---------------------------------------------------------------- download and check
 step downloading
-rm -rf "$WORK"
+# the version kept at the update before goes first: the bundle wants its room
+rm -rf "$WORK" "$KEEP"
 mkdir -m 700 "$WORK" || fail "cannot create $WORK"
 # Its size first, then the download in the background, the bytes written to the status every second.
 TOTAL=$(curl -fsSLI --max-time 30 "$BASE/$NAME.tar.gz" | tr -d '\r' |
@@ -116,21 +117,28 @@ awk -v h="$SHA" -v n="$NAME.tar.gz" 'tolower($1) == h && ($2 == n || $2 == "*" n
     "$WORK/SHA256SUMS" ||
     fail "$NAME.tar.gz is not in SHA256SUMS with the confirmed SHA-256"
 tar -C "$WORK" -xzf "$WORK/$NAME.tar.gz" || fail "the bundle does not unpack"
+rm -f "$WORK/$NAME.tar.gz" # some 130 MB, wanted for the packages on the Echo Show 5
 [ -x "$WORK/$NAME/install.sh" ] || fail "no install.sh in the bundle"
 
 # ---------------------------------------------------------------- keep what runs now
-rm -rf "$KEEP"
 # shellcheck disable=SC2015
 mkdir -p "${KEEP%/*}" && chmod 700 "${KEEP%/*}" && mkdir -p "$KEEP/units" || fail "cannot create $KEEP"
-cp -a "$OPT" "$KEEP/opt" || fail "cannot keep $OPT"
+# Hard links: only what install.sh replaces takes room twice (it writes every file anew and renames it over the
+# old one, never into it). A copy where links cannot be made.
+if ! cp -al "$OPT" "$KEEP/opt" 2>/dev/null; then
+    rm -rf "$KEEP/opt"
+    cp -a "$OPT" "$KEEP/opt" || fail "cannot keep $OPT"
+fi
 for f in "$UNITS"/home-companion*; do
     [ -e "$f" ] && cp -a "$f" "$KEEP/units/"
 done
 [ -f /etc/nftables.d/home-companion.nft ] && cp -a /etc/nftables.d/home-companion.nft "$KEEP/"
 
+# Moved, not copied: a full disk may be why it is needed. False: the programs could not be put back, and the
+# new ones stay with their own units.
 restore() {
-    rm -rf "$OPT.new"
-    cp -a "$KEEP/opt" "$OPT.new" && rm -rf "$OPT" && mv "$OPT.new" "$OPT"
+    rm -rf "$WORK" "$OPT.new"
+    { mv "$KEEP/opt" "$OPT.new" && rm -rf "$OPT" && mv "$OPT.new" "$OPT"; } || return 1
     # units the new version added and the old one does not know: stopped and gone (a socket
     # unit would otherwise keep listening for a program that is no longer there)
     for f in "$UNITS"/home-companion*; do
@@ -147,16 +155,22 @@ restore() {
     [ -f "$KEEP/home-companion.nft" ] && cp -a "$KEEP/home-companion.nft" /etc/nftables.d/
     systemctl daemon-reload
     systemctl restart home-companion-brain.service home-companion.service
+    return 0
+}
+# back WHY: the version before again, and what the screen says of it
+back() {
+    if restore; then
+        echo "home-companion-update: $1, the version before is back"
+        status rolled-back "$1${2:-}"
+        exit 1
+    fi
+    fail "$1, and the version before could not be put back"
 }
 
 # ---------------------------------------------------------------- install
 step installing
 if ! "$WORK/$NAME/install.sh" --yes > "$STATE/install.log" 2>&1; then
-    restore
-    echo "home-companion-update: install.sh failed, the version before is back"
-    status rolled-back "install.sh failed (see $STATE/install.log)"
-    rm -rf "$WORK"
-    exit 1
+    back "install.sh failed" " (see $STATE/install.log)"
 fi
 chown home-companion:home-companion "$STATE/install.log" 2>/dev/null
 
@@ -177,11 +191,7 @@ while [ "$LEFT" -gt 0 ]; do
 done
 LEFT=0
 if [ "$stable" = no ]; then
-    restore
-    echo "home-companion-update: the new version did not stay up, the version before is back"
-    status rolled-back "the new version did not stay up"
-    rm -rf "$WORK"
-    exit 1
+    back "the new version did not stay up"
 fi
 STEP="done"
 status "done" ""

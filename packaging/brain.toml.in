@@ -47,3 +47,7 @@ calendars = []
 [lists]
 # "todo.<entity>": the shopping list by voice (the same key in home-companion.toml)
 shopping = ""
+
+# More names for the rooms of the intercom, besides their names and aliases in Home Assistant
+[intercom.names]
+# "Living room" = ["lounge", "downstairs"]

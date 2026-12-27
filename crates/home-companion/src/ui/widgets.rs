@@ -72,24 +72,34 @@ pub enum Kind {
     /// With no favourite and nothing on, one line that invites to choose a station; while one
     /// plays (or connects) the turn holds on it ([`Band::pin`]).
     Radio,
-    /// The background sounds (crate::sounds): the first six of the user's order as pads (a tap
+    /// The background sounds (crate::sounds): six of them as pads (a tap
     /// turns one on or off), how many are on and the sleep timer, All off.
     Sounds,
+    /// The intercom (crate::intercom): the other rooms, each to call or to leave a message to,
+    /// all of them at once, and the last message received.
+    Intercom,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    /// The default order: the less a page needs before it has something to say, the earlier it
+    /// comes. Today first (what is coming up, the weather), then what works on a device just
+    /// installed (the radio, the sounds, the intercom), the lists filled by voice, what Home Assistant tells
+    /// by itself, and last what stays empty until someone chooses its content; who is home (off
+    /// by default) and the board's own widgets close it. Only pages without a place in
+    /// settings.toml take it: a saved order is never touched (`Settings::widget_order`).
+    pub const ALL: [Kind; 14] = [
         Kind::Next,
-        Kind::Quotes,
         Kind::Weather,
-        Kind::Cities,
-        Kind::Shopping,
-        Kind::Notes,
-        Kind::Sensors,
-        Kind::Check,
-        Kind::Playing,
         Kind::Radio,
         Kind::Sounds,
+        Kind::Intercom,
+        Kind::Shopping,
+        Kind::Notes,
+        Kind::Check,
+        Kind::Playing,
+        Kind::Sensors,
+        Kind::Quotes,
+        Kind::Cities,
         Kind::Home,
         Kind::Custom,
     ];
@@ -113,6 +123,7 @@ impl Kind {
             Kind::Custom => "custom",
             Kind::Radio => "radio",
             Kind::Sounds => "sounds",
+            Kind::Intercom => "intercom",
         }
     }
 
@@ -125,14 +136,16 @@ impl Kind {
         self != Kind::Home
     }
 
-    /// A tap on the page opens a page of its own (what to check, now playing and who is home
-    /// have none: the widget's window already goes through every row).
-    /// The custom widget's tiles take their own taps.
-    pub fn tappable(self) -> bool {
-        !matches!(
-            self,
-            Kind::Check | Kind::Playing | Kind::Home | Kind::Custom
-        )
+    /// A tap on the page opens a page of its own (now playing and who is home have none: the
+    /// widget's window already goes through every row).
+    /// The custom widget's tiles take their own taps; so do the intercom's buttons, and its full
+    /// size is all there is to see: only its one line opens the page.
+    pub fn tappable(self, slots: usize) -> bool {
+        match self {
+            Kind::Playing | Kind::Home | Kind::Custom => false,
+            Kind::Intercom => slots <= 1,
+            _ => true,
+        }
     }
 
     /// Its content is a list the user chooses: it can be on the home more than once, each page
@@ -160,13 +173,14 @@ impl Kind {
                 | Kind::Cities
                 | Kind::Home
                 | Kind::Radio
+                | Kind::Intercom
         )
     }
 
     /// What it shows is alive (what plays, its buttons): the page on screen takes new data at
     /// once instead of waiting for its next turn.
     pub fn live(self) -> bool {
-        matches!(self, Kind::Radio | Kind::Sounds)
+        matches!(self, Kind::Radio | Kind::Sounds | Kind::Intercom)
     }
 }
 
@@ -443,9 +457,12 @@ pub struct Words<'a> {
     pub data_from: &'a str,
     /// "{a}-{b} of {n}": the rows shown of more.
     pub window: &'a str,
-    /// "open", "{n} open · {b} batteries" (to check).
+    /// To check: "open" and "battery {p} %" after a name; what the numbers count ("Doors and
+    /// windows open", "Low batteries"), on the one-line card and over the page's groups.
     pub open: &'a str,
-    pub check_line: &'a str,
+    pub battery: &'a str,
+    pub openings: &'a str,
+    pub batteries: &'a str,
     /// "home", "away" (who is home; a zone is said by its name).
     pub at_home: &'a str,
     pub away: &'a str,
@@ -582,6 +599,8 @@ pub struct Sources<'a> {
     pub radio: Option<&'a super::radio_view::RadioSource>,
     /// The background sounds (None: off, or no status yet).
     pub sounds: Option<&'a super::sounds_view::SoundsSource>,
+    /// The intercom (None: the other rooms are not known yet).
+    pub intercom: Option<&'a super::intercom_view::IntercomSource>,
     /// What each page of the kinds that repeat shows (`quotes`, `cities` and `sensors` hold
     /// every page's items); a page without its picks shows every item of its kind.
     pub picks: &'a [Picks],
@@ -678,6 +697,23 @@ fn kind_page(
         Kind::Custom => custom_page(s, 1),
         Kind::Radio => s.radio.and_then(|r| radio_page(r, w)),
         Kind::Sounds => s.sounds.map(sounds_page),
+        Kind::Intercom => s.intercom.map(intercom_page),
+    }
+}
+
+/// The intercom: the rooms (`rows`), the last message (`live`), one line.
+fn intercom_page(s: &super::intercom_view::IntercomSource) -> WidgetView {
+    WidgetView {
+        kind: Kind::Intercom,
+        n: 1,
+        title: s.title.clone(),
+        aside: String::new(),
+        rows: s.rooms.clone(),
+        columns: false,
+        line: Some(s.line.clone()),
+        window: s.window.clone(),
+        hero: None,
+        live: s.last.clone(),
     }
 }
 
@@ -1330,19 +1366,46 @@ fn notes_page(notes: &[String], w: &Words) -> Option<WidgetView> {
     })
 }
 
-/// Openings first, then batteries from the emptiest; in one row how many of each.
+/// Openings first, then batteries from the emptiest.
+fn check_sorted(items: &[CheckRow]) -> Vec<&CheckRow> {
+    let mut sorted: Vec<&CheckRow> = items.iter().collect();
+    sorted.sort_by_key(|c| (c.battery.is_some(), c.battery.unwrap_or(0)));
+    sorted
+}
+
+/// The To check page: (name, "open") of the openings, (name, "12 %") of the batteries.
+#[allow(clippy::type_complexity)]
+pub fn check_lists(
+    items: &[CheckRow],
+    open: &str,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let (batteries, openings): (Vec<_>, Vec<_>) = check_sorted(items)
+        .into_iter()
+        .partition(|c| c.battery.is_some());
+    (
+        openings
+            .iter()
+            .map(|c| (c.name.clone(), open.to_string()))
+            .collect(),
+        batteries
+            .iter()
+            .map(|c| (c.name.clone(), format!("{} %", c.battery.unwrap_or(0))))
+            .collect(),
+    )
+}
+
+/// What to check, a row each; in one row how many of each kind there are (only the kinds with
+/// some, each number with what it counts), or the thing itself when it is only one.
 fn check_page(items: &[CheckRow], w: &Words) -> Option<WidgetView> {
     if items.is_empty() {
         return None;
     }
-    let mut sorted: Vec<&CheckRow> = items.iter().collect();
-    sorted.sort_by_key(|c| (c.battery.is_some(), c.battery.unwrap_or(0)));
-    let rows: Vec<WidgetRow> = sorted
+    let rows: Vec<WidgetRow> = check_sorted(items)
         .iter()
         .map(|c| WidgetRow {
             text: c.name.clone(),
             right: match c.battery {
-                Some(p) => format!("{p} %"),
+                Some(p) => w.battery.replace("{p}", &p.to_string()),
                 None => w.open.to_string(),
             },
             ..Default::default()
@@ -1350,18 +1413,25 @@ fn check_page(items: &[CheckRow], w: &Words) -> Option<WidgetView> {
         .collect();
     let open = items.iter().filter(|c| c.battery.is_none()).count();
     let batteries = items.len() - open;
+    let line = if let [only] = &rows[..] {
+        only.clone()
+    } else {
+        let counts: Vec<String> = [(w.openings, open), (w.batteries, batteries)]
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(what, n)| format!("{what}: {n}"))
+            .collect();
+        WidgetRow {
+            text: counts.join(" · "),
+            ..Default::default()
+        }
+    };
     Some(WidgetView {
         kind: Kind::Check,
         n: 1,
         title: w.check.to_string(),
         aside: String::new(),
-        line: Some(WidgetRow {
-            text: w
-                .check_line
-                .replace("{n}", &open.to_string())
-                .replace("{b}", &batteries.to_string()),
-            ..Default::default()
-        }),
+        line: Some(line),
         rows,
         columns: false,
         window: w.window.to_string(),
@@ -1486,6 +1556,17 @@ pub fn rows_for(slots: usize) -> usize {
     }
 }
 
+/// The same for a page: the sounds' pads are a row of their own, all of them in every full
+/// size; the intercom's rooms go two a row, fewer under the last message.
+fn rows_of(v: &WidgetView, slots: usize) -> usize {
+    match v.kind {
+        Kind::Sounds => super::sounds_view::PADS,
+        Kind::Intercom if v.live.is_some() => super::intercom_view::ROOMS_WITH_MESSAGE,
+        Kind::Intercom => super::intercom_view::ROOMS,
+        _ => rows_for(slots),
+    }
+}
+
 /// A page cut to `slots` free slots; None with none free. One slot: one row, no header (the
 /// screen draws it as a card). A windowed page with more rows than fit shows the `turn`-th
 /// window of them (0, 1, 2… round), and says which in its header.
@@ -1502,12 +1583,7 @@ pub fn fit(view: &WidgetView, slots: usize, turn: u32) -> Option<WidgetView> {
         v.rows = vec![v.line.clone().or_else(|| v.rows.first().cloned())?];
         return Some(v);
     }
-    // The sounds' pads are a row of their own: all of them in every full size.
-    let per = if v.kind == Kind::Sounds {
-        super::sounds_view::PADS
-    } else {
-        rows_for(slots)
-    };
+    let per = rows_of(&v, slots);
     let n = v.rows.len();
     if n > per && !v.window.is_empty() {
         let windows = n.div_ceil(per);
@@ -1535,7 +1611,7 @@ pub fn windows(view: &WidgetView, slots: usize) -> usize {
     if view.columns || view.window.is_empty() || slots < 2 {
         return 1;
     }
-    view.rows.len().div_ceil(rows_for(slots)).max(1)
+    view.rows.len().div_ceil(rows_of(view, slots)).max(1)
 }
 
 /// What the screen shows of the widget: the page cut to the slots, where it is in the turn.
@@ -1844,12 +1920,14 @@ mod tests {
             data_from: "data from {t}",
             window: "{a}-{b} of {n}",
             open: "open",
-            check_line: "{n} open · {b} batteries",
+            battery: "battery {p} %",
+            openings: "Doors and windows open",
+            batteries: "Low batteries",
             at_home: "home",
             away: "away",
             radio: "Radio",
             radio_invite: "Choose a station",
-            radio_invite_text: "From here or from the browser",
+            radio_invite_text: "Tap here",
             decimal: '.',
             group: ',',
         }
@@ -2573,15 +2651,15 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                Kind::Cities,
                 Kind::Notes,
                 Kind::Check,
                 Kind::Playing,
+                Kind::Cities,
                 Kind::Home
             ]
         );
-        assert_eq!(fit(&p[1], 1, 0).unwrap().rows[0].right, "+1");
-        let c: Vec<(&str, &str)> = p[2]
+        assert_eq!(fit(&p[0], 1, 0).unwrap().rows[0].right, "+1");
+        let c: Vec<(&str, &str)> = p[1]
             .rows
             .iter()
             .map(|r| (r.text.as_str(), r.right.as_str()))
@@ -2590,20 +2668,37 @@ mod tests {
             c,
             [
                 ("Kitchen window", "open"),
-                ("Remote", "5 %"),
-                ("Hall sensor", "12 %")
+                ("Remote", "battery 5 %"),
+                ("Hall sensor", "battery 12 %")
             ]
         );
         assert_eq!(
-            fit(&p[2], 1, 0).unwrap().rows[0].text,
-            "1 open · 2 batteries"
+            fit(&p[1], 1, 0).unwrap().rows[0].text,
+            "Doors and windows open: 1 · Low batteries: 2"
         );
-        assert_eq!(p[3].aside, "Living room speaker");
-        assert_eq!(fit(&p[3], 1, 0).unwrap().rows[0].text, "Song · Band");
+        // Only the kinds with something; one thing alone says itself.
+        let flat = [check[0].clone(), check[2].clone()];
+        let line = check_page(&flat, &words()).unwrap().line.unwrap();
+        assert_eq!(line.text, "Low batteries: 2");
+        let line = check_page(&check[1..2], &words()).unwrap().line.unwrap();
+        assert_eq!((&*line.text, &*line.right), ("Kitchen window", "open"));
+        // The page a tap opens.
+        assert!(Kind::Check.tappable(3));
+        let (openings, batteries) = check_lists(&check, "open");
+        assert_eq!(openings, [("Kitchen window".into(), "open".into())]);
+        assert_eq!(
+            batteries,
+            [
+                ("Remote".to_string(), "5 %".to_string()),
+                ("Hall sensor".into(), "12 %".into())
+            ]
+        );
+        assert_eq!(p[2].aside, "Living room speaker");
+        assert_eq!(fit(&p[2], 1, 0).unwrap().rows[0].text, "Song · Band");
         assert_eq!(p[4].rows[1].right, "Work");
         assert_eq!(fit(&p[4], 1, 0).unwrap().rows[0].text, "Ada");
-        assert_eq!(p[0].rows[0].note, "rainy");
-        assert_eq!(p[0].aside, "");
+        assert_eq!(p[3].rows[0].note, "rainy");
+        assert_eq!(p[3].aside, "");
         // Nothing playing (no title): no page.
         let silent = Playing::default();
         let s = Sources {
@@ -2612,7 +2707,9 @@ mod tests {
         };
         assert!(pages(&s, &Kind::ALL, &words(), NOW, &local).is_empty());
         assert!(!Kind::Home.default_on() && Kind::Quotes.default_on());
-        assert!(!Kind::Playing.tappable() && Kind::Notes.tappable());
+        assert!(!Kind::Playing.tappable(1) && Kind::Notes.tappable(3));
+        // The intercom: its line opens the page, its full size is the page.
+        assert!(Kind::Intercom.tappable(1) && !Kind::Intercom.tappable(3));
     }
 
     #[test]
@@ -2691,7 +2788,12 @@ mod tests {
             timer_minutes: (!on.is_empty()).then_some(30),
         };
         let page = |st: &Status| {
-            let src = crate::ui::sounds_view::source(st, &t).unwrap();
+            let src = crate::ui::sounds_view::source(
+                st,
+                &crate::ui::sounds_view::PadOrder::fresh(st),
+                &t,
+            )
+            .unwrap();
             let s = Sources {
                 sounds: Some(&src),
                 ..Default::default()
@@ -2717,7 +2819,7 @@ mod tests {
         let off = page(&status(&[]));
         assert!(off.live.is_none());
         assert_eq!(fit(&off, 1, 0).unwrap().rows[0].right, "Off");
-        assert!(Kind::Sounds.tappable() && Kind::Sounds.live() && Kind::Sounds.default_on());
+        assert!(Kind::Sounds.tappable(3) && Kind::Sounds.live() && Kind::Sounds.default_on());
         assert_eq!(Kind::from_key("sounds"), Some(Kind::Sounds));
     }
 
@@ -2734,11 +2836,11 @@ mod tests {
         let empty = page(&radio_source(false, 0));
         assert_eq!(empty.len(), 1);
         let invite = &empty[0];
-        assert!(invite.live.is_none() && invite.kind.tappable());
+        assert!(invite.live.is_none() && invite.kind.tappable(3));
         assert_eq!(invite.title, "Radio");
         assert_eq!(invite.rows.len(), 1);
         assert_eq!(invite.rows[0].text, "Choose a station");
-        assert_eq!(invite.rows[0].right, "From here or from the browser");
+        assert_eq!(invite.rows[0].right, "Tap here");
         assert_eq!(invite.rows[0].note, RADIO_INVITE);
         assert!(invite.rows[0].key.is_empty());
         assert!(invites(invite));
@@ -2766,7 +2868,7 @@ mod tests {
         assert_eq!(panel, [(Kind::Radio.into(), None, false)]);
         // Silent: the favourites in windows of four, a tap on a row plays it.
         let off = page(&radio_source(false, 6)).remove(0);
-        assert!(off.live.is_none() && off.kind.tappable());
+        assert!(off.live.is_none() && off.kind.tappable(3));
         let full = fit(&off, 3, 0).unwrap();
         assert_eq!(full.rows.len(), 4);
         assert_eq!(full.aside, "1-4 of 6");

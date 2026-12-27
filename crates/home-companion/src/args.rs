@@ -8,7 +8,7 @@ use std::path::PathBuf;
 pub const USAGE: &str =
     "usage: home-companion [--config FILE] [--simulator] [--renderer auto|gpu|software|window|headless]
            [--state home|listening|thinking|speaking|error|offline|ringing|volume] [--screenshot FILE.png]
-           [--exit-after SECONDS] [--print-config] [--version] [--reset-console]
+           [--size WxH] [--exit-after SECONDS] [--print-config] [--version] [--reset-console]
        home-companion audio-probe [--config FILE]
        home-companion mic-levels [--seconds N] [--config FILE]
        home-companion wake-test FILE.wav... [--config FILE]
@@ -24,6 +24,7 @@ pub const USAGE: &str =
   --state S       show state S with fixed sample data (golden screenshots, docs); volume =
                   the home with the volume bar
   --screenshot F  save the screen as PNG at exit (with --exit-after)
+  --size WxH      the screen of --renderer headless, in pixels (1280x800)
   --exit-after N  quit after N seconds
   web-login       print the login line for `home-companion-web --token-stdin` (pipe it, never log it)
   web-url         print the page for `home-companion-web --url` ([home_assistant] url + [web] path);
@@ -76,6 +77,8 @@ pub struct Args {
     pub config: Option<PathBuf>,
     pub simulator: bool,
     pub renderer: Option<String>,
+    /// The screen of `--renderer headless`, in pixels (None = 1280x800).
+    pub size: Option<(u32, u32)>,
     pub state: Option<String>,
     pub screenshot: Option<PathBuf>,
     pub exit_after: Option<f64>,
@@ -89,6 +92,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         config: None,
         simulator: false,
         renderer: None,
+        size: None,
         state: None,
         screenshot: None,
         exit_after: None,
@@ -122,6 +126,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     ));
                 }
                 a.renderer = Some(r);
+            }
+            "--size" => {
+                let v = value()?;
+                let size = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|(w, h)| (320..=4096).contains(w) && (240..=4096).contains(h));
+                a.size = Some(size.ok_or_else(|| format!("--size {v}: WIDTHxHEIGHT"))?);
             }
             "--state" => {
                 let s = value()?;

@@ -63,6 +63,10 @@ pub enum Command {
     MusicPrevious,
     /// The character's last spoken answer again ("ripeti", "cosa hai detto?").
     Repeat,
+    /// The intercom: answer the call that rings or the last message ("rispondi").
+    IntercomReply,
+    /// The intercom: close the call ("chiudi la chiamata").
+    IntercomHangUp,
     /// The backlight off until a touch, a key or a wake word.
     ScreenOff,
     /// A photo: the camera page with its countdown ("fammi una foto").
@@ -365,6 +369,8 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "music_next" => plain(&b, Command::MusicNext)?,
         "music_previous" => plain(&b, Command::MusicPrevious)?,
         "repeat" => plain(&b, Command::Repeat)?,
+        "intercom_reply" => plain(&b, Command::IntercomReply)?,
+        "intercom_hang_up" => plain(&b, Command::IntercomHangUp)?,
         "screen_off" => plain(&b, Command::ScreenOff)?,
         "take_photo" => plain(&b, Command::TakePhoto)?,
         "dnd_morning" => plain(&b, Command::DoNotDisturbMorning)?,

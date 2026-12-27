@@ -24,7 +24,18 @@ pub(crate) struct SlidingWindow {
     near_floor: u32,
     peak: u32,
     near: Option<f32>,
+    /// Faintly heard: one probability from 0.5 up starts an episode, its highest value is handed
+    /// out once nothing reached 0.5 for 0.7 of the cool-off (0.7 s) and no detection came. This
+    /// is the word said under the device's own music or from far: the window's sum hardly moves
+    /// (the model answers near 0 or near 1), single probabilities do.
+    faint_peak: u8,
+    faint_quiet: usize,
+    faint_settle: usize,
+    faint: Option<f32>,
 }
+
+/// The probability (0..=255) from which a word counts as faintly heard.
+const FAINT_FLOOR: u8 = 128;
 
 impl SlidingWindow {
     /// `cooloff` is the number of probabilities (model invocations) ignored after a detection
@@ -42,7 +53,16 @@ impl SlidingWindow {
             near_floor: cutoff_u8 * size as u32 * 7 / 10,
             peak: 0,
             near: None,
+            faint_peak: 0,
+            faint_quiet: 0,
+            faint_settle: (cooloff * 7 / 10).max(1),
+            faint: None,
         }
+    }
+
+    /// The highest probability (0..1) of the last word faintly heard, once.
+    pub fn take_faint(&mut self) -> Option<f32> {
+        self.faint.take()
     }
 
     /// A new cutoff from the next probability on (Settings → the wake word's sensitivity): the
@@ -80,7 +100,18 @@ impl SlidingWindow {
             self.probs.fill(0);
             self.ignore = self.cooloff;
             self.peak = 0;
+            self.faint_peak = 0;
             return true;
+        }
+        if p >= FAINT_FLOOR {
+            self.faint_peak = self.faint_peak.max(p);
+            self.faint_quiet = 0;
+        } else if self.faint_peak > 0 {
+            self.faint_quiet += 1;
+            if self.faint_quiet >= self.faint_settle {
+                self.faint = Some(self.faint_peak as f32 / 255.0);
+                self.faint_peak = 0;
+            }
         }
         if sum >= self.near_floor {
             self.peak = self.peak.max(sum);
@@ -98,6 +129,9 @@ impl SlidingWindow {
         self.ignore = self.cooloff;
         self.peak = 0;
         self.near = None;
+        self.faint_peak = 0;
+        self.faint_quiet = 0;
+        self.faint = None;
     }
 }
 
@@ -144,6 +178,36 @@ impl Rules {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_word_faintly_heard_is_reported_once_it_settles() {
+        // Cool-off 10 invocations: an episode settles after 7 quiet ones.
+        let mut w = SlidingWindow::new(0.96, 5, 10);
+        for _ in 0..10 {
+            w.push(0);
+        }
+        // Two probabilities over 0.5 in a window of five: far from the cutoff, no near miss.
+        for p in [10, 140, 200, 30] {
+            assert!(!w.push(p));
+        }
+        for _ in 0..5 {
+            w.push(0);
+        }
+        assert_eq!(w.take_faint(), None, "not settled yet");
+        w.push(0);
+        let f = w.take_faint().expect("faintly heard");
+        assert!((f - 200.0 / 255.0).abs() < 1e-6);
+        assert_eq!(w.take_faint(), None);
+        assert_eq!(w.take_near(), None);
+        // A detection is not faint: its own probabilities are forgotten.
+        for _ in 0..5 {
+            w.push(255);
+        }
+        for _ in 0..30 {
+            w.push(0);
+        }
+        assert_eq!(w.take_faint(), None);
+    }
 
     #[test]
     fn a_near_miss_is_reported_once_with_its_peak() {

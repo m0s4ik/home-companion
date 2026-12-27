@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 #
-# UxPlay 1.73.7 with our patch (uxplay-1.73.7-home-companion.patch: option -hc, see crates/home-companion/src/airplay.rs) for
-# arm64 Debian 13. Output: <out>/uxplay, stripped, to install as /opt/home-companion/airplay/uxplay.
+# UxPlay 1.73.7 with our patch (uxplay-1.73.7-home-companion.patch: option -hc, and `-vs 0` without the video's
+# plugins; see crates/home-companion/src/airplay.rs) for arm64 Debian 13. One binary for both devices. Output: <out>/uxplay, stripped, to install as /opt/home-companion/airplay/uxplay.
 #
 #   tools/airplay/build-uxplay.sh [out]          # out defaults to ./out/uxplay
 #
@@ -23,10 +23,11 @@
 # What is left out: X11 (-DNO_X11_DEPS=ON; home-companion draws the mirrored frames itself) and D-Bus (only used by
 # UxPlay's -scrsv screensaver inhibitor). The binary needs at run time: libgstreamer1.0-0,
 # libgstreamer-plugins-base1.0-0, libplist-2.0-4, libavahi-compat-libdnssd1, libssl3t64 (and the GStreamer
-# plugins listed in packaging/README.md).
+# plugins listed in packaging/README.md: fewer for the music alone).
 set -eu
 
 VERSION=v1.73.7
+COMMIT=df67c212a433cf6dda3676dd40c097900d24e645 # what that tag is: one moved to other sources stops the build
 HERE=$(cd "$(dirname "$0")" && pwd)
 PATCH=$HERE/uxplay-1.73.7-home-companion.patch
 OUT=$(mkdir -p "${1:-out/uxplay}" && cd "${1:-out/uxplay}" && pwd)
@@ -35,6 +36,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 git -c advice.detachedHead=false clone -q --depth 1 -b "$VERSION" https://github.com/FDH2/UxPlay.git "$WORK/src"
 cd "$WORK/src"
+[ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "UxPlay $VERSION is $(git rev-parse HEAD), not $COMMIT" >&2; exit 1; }
 git apply "$PATCH"
 # D-Bus is optional upstream but picked up whenever its headers exist: never needed here.
 sed -i 's/^\(\s*\)pkg_check_modules(DBUS dbus-1>=1.4.12)/\1set(DBUS_FOUND OFF)/' CMakeLists.txt

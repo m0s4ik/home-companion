@@ -47,6 +47,19 @@ pub(in crate::ui::screen) struct RadioUi {
 }
 
 impl RadioUi {
+    /// The Stations page's list, made when it is first needed (the device's country is read
+    /// then; the `demo`'s screenshots never depend on the machine they are taken on).
+    fn list(&mut self, demo: bool) -> &mut StationList {
+        self.list.get_or_insert_with(|| {
+            let country = if demo {
+                Some("IT".to_string())
+            } else {
+                radio_view::device_country()
+            };
+            StationList::new(radio_view::cats(country.as_deref()))
+        })
+    }
+
     /// The radio is on (paused too): the music's ways open the Radio page.
     pub fn on(&self) -> bool {
         self.status.is_some()
@@ -205,6 +218,16 @@ impl<S: Screen> Ui<S> {
                     index.and_then(|i| r.list.as_mut().and_then(|l| l.choose(i, now)))
                 }
                 "retry" => r.list.as_mut().and_then(StationList::retry),
+                // The place for one more station, just before the Stations page opens: on a list
+                // to choose from, not on the favourites already there.
+                "add" => {
+                    let list = r.list(self.opts.demo.is_some());
+                    if list.chosen == 0 {
+                        list.choose(1, Instant::now())
+                    } else {
+                        None
+                    }
+                }
                 _ => None,
             }
         };
@@ -239,15 +262,7 @@ impl<S: Screen> Ui<S> {
             let demo = self.opts.demo.is_some();
             let first = r.list.is_none();
             let none = r.favourites.is_empty();
-            let list = r.list.get_or_insert_with(|| {
-                // The demo's screenshots never depend on the machine they are taken on.
-                let country = if demo {
-                    Some("IT".to_string())
-                } else {
-                    radio_view::device_country()
-                };
-                StationList::new(radio_view::cats(country.as_deref()))
-            });
+            let list = r.list(demo);
             let now = Instant::now();
             if first {
                 if none { list.choose(1, now) } else { None }

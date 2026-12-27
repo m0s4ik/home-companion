@@ -23,9 +23,12 @@ use super::anim::{self, Clip, Mode, Playhead, Sequencer, Show, Timing};
 use super::backlight::{Awake, Backlight, Fade, Levels, WakeSource};
 use super::cards::{self, Alive, CardWords};
 use super::house::{self, Dnd, HouseCards};
+use super::lamp::{Hand, LampArt};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
+use super::restart::{Countdown, RESTART_IN, RestartView, Why};
+use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
@@ -43,6 +46,8 @@ use crate::settings::{
 use crate::settings_model::{self as model, Change};
 
 mod board_ui;
+mod ha_ui;
+mod intercom_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
@@ -110,9 +115,39 @@ impl Look {
     }
 }
 
-/// The state of that name (`working`, `muted`), as in character.toml.
+/// The state of that name (`working`, `nod`), as in character.toml.
 fn state_named(name: &str) -> Option<State> {
     State::ALL.into_iter().find(|s| s.name() == name)
+}
+
+/// The pose a clip is aligned on, when its name alone says it.
+fn clip_state(name: &str) -> Option<State> {
+    match name {
+        // The night clips are aligned on idle too (they start or end there).
+        "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5" | "fall_asleep"
+        | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold" | "settings_out" => {
+            Some(State::Idle)
+        }
+        // The pull at the lamp's cord and the laptop start from idle.
+        anim::CORD
+        | "ha_in"
+        | "ha_hold"
+        | "ha_type_in"
+        | "ha_type"
+        | "ha_type_out"
+        | "ha_out"
+        | "link_in"
+        | "link_hold"
+        | "link_out"
+        | "satisfied_in"
+        | "satisfied_hold"
+        | "satisfied_out"
+        | "nod" => Some(State::Idle),
+        // A downloaded pose is drawn as the idle pose is (render_card_pose).
+        anim::CARD_POSE => Some(State::Idle),
+        "offline" => Some(State::Offline),
+        _ => None,
+    }
 }
 
 /// What a card's `pose: <name>` shows: the downloaded pose of that name first, else the
@@ -367,7 +402,7 @@ fn ha_picks(
 ) -> Vec<(String, String, String)> {
     crate::ha::setup::CHOICES
         .iter()
-        .filter(|k| c.of(k).len() >= 2)
+        .filter(|k| c.of(k).len() >= if **k == "room" { 1 } else { 2 })
         .map(|k| {
             let now = c.current_name(k);
             (
@@ -449,6 +484,27 @@ pub fn set_mouth<S: Screen>(app: &S, c: &Character) {
     );
 }
 
+/// The lamp of the microphone switched off (none: the character has none), out: its layers, and its
+/// place over the idle pose, in heights of the character, from its middle and its top.
+fn load_lamp<S: Screen>(app: &S, c: &Character) -> Option<LampArt> {
+    let art = LampArt::new(c.lamp.as_ref()?, |p| {
+        load_prop(p, c.background)
+            .to_rgba8()
+            .filter(|p| p.width() > 0)
+    })?;
+    let (_, crop) = c.pose(State::Idle);
+    let h = crop.height() as f32;
+    let [x0, y0, x1, y1] = art.rect();
+    let middle = (crop.x0 + crop.x1) as f32 / 2.0;
+    app.set_lamp_rect(
+        (x0 - middle) / h,
+        (y0 - crop.y0 as f32) / h,
+        (x1 - x0) / h,
+        (y1 - y0) / h,
+    );
+    Some(art)
+}
+
 /// Local time as (day of week 0 = Sunday, day, month 0-11, hour, minute).
 pub fn local_now() -> (usize, i32, usize, i32, i32) {
     // SAFETY: time(NULL) and localtime_r only write into the struct we pass.
@@ -496,19 +552,31 @@ const BOW: Duration = Duration::from_secs(3);
 /// What decides the home's pose besides idle.
 #[derive(Debug, Clone, Copy, Default)]
 struct HomeMoment {
-    mic_off: bool,
     linking: bool,
     working: bool,
     satisfied: bool,
     nod: bool,
 }
 
-/// The home's pose for the moment, the most lasting first: the microphone off, the link pages,
-/// a job under way, one gone well, a reflex's nod; else idle.
+/// The home's pose for the moment, the most lasting first: the link pages, a job under way, one
+/// gone well, a reflex's nod; else idle.
+/// The pages that set Home Assistant up: the first start's (language, where it is) and the QR
+/// link.
+fn config_page(page: &str) -> bool {
+    matches!(page, "welcome" | "find-ha" | "setup")
+}
+
+/// Why the link page has no code to show: an https address the body cannot use, or the network.
+fn cannot_link(hass_url: &str) -> &'static str {
+    if hass_url.trim().starts_with("https://") {
+        "setup_https"
+    } else {
+        "setup_cannot"
+    }
+}
+
 fn home_state_of(m: HomeMoment) -> State {
-    if m.mic_off {
-        State::Muted
-    } else if m.linking {
+    if m.linking {
         State::Link
     } else if m.working {
         State::Working
@@ -568,6 +636,8 @@ pub struct Demo {
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set".
     pub ha: u8,
+    /// Home Assistant answers but does not find the satellite.
+    pub lost: bool,
     /// `--state cards-setup`: the "Complete" card of the setup in Home Assistant on top.
     pub setup_card: bool,
     /// `--state reminder-due`: a reminder due now, full screen.
@@ -585,6 +655,11 @@ pub struct Demo {
     /// `--state ha-home` / `weather` / `ha-lists` / `reminders-events`: v0.2's Home Assistant
     /// screens on sample data.
     pub v02: &'static str,
+    /// `--state intercom-…`: the intercom's window.
+    pub intercom: Option<crate::intercom::Shown>,
+    /// `--state widget-intercom…`: how many other rooms there are, and the last message (heard
+    /// or not yet).
+    pub intercom_home: Option<(usize, Option<bool>)>,
     /// v0.2 `--state house-done*` / `house-ask*`: the brain's "done" card (1) or question (2).
     pub house: u8,
     /// `--state dnd`: do not disturb on.
@@ -633,15 +708,24 @@ pub struct Demo {
     /// `--state widget-radio*`, `radio`, `stations`, `more-widgets`: the sample favourites (2),
     /// the first of them on air (1); none (0, `widget-radio-empty*`).
     pub radio: u8,
+    /// How many favourites the radio's sample has (`--state widget-radio-1`, `radio-3`…); None:
+    /// all of them.
+    pub radio_count: Option<usize>,
+    /// The sample favourites with names as long as the real ones get (`…-long`).
+    pub radio_long: bool,
     /// `--state more-nine`: More scrolled to its end.
     pub more_end: bool,
+    /// Settings scrolled to its last row.
+    pub settings_end: bool,
+    /// `--state settings-end-no-suspend`: as on a device that cannot be suspended.
+    pub no_suspend: bool,
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
     pub sounds: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 134] = [
+pub const DEMO_STATES: [&str; 207] = [
     "home",
     "cards",
     "cards-setup",
@@ -651,6 +735,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "speaking",
     "error",
     "offline",
+    "home-lost",
     "audio-down",
     "ringing",
     "reminder-due",
@@ -659,6 +744,8 @@ pub const DEMO_STATES: [&str; 134] = [
     "chat",
     "timers",
     "settings",
+    "settings-end",
+    "settings-end-no-suspend",
     "language",
     "screen",
     "music",
@@ -667,7 +754,10 @@ pub const DEMO_STATES: [&str; 134] = [
     "usage",
     "usage-precise",
     "ha-working",
+    "ha-restart",
     "ha-done",
+    "ha-fix",
+    "ha-left",
     "ha-pick",
     "memories",
     "shopping",
@@ -687,6 +777,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "first-language",
     "first-ha-searching",
     "first-ha-found",
+    "first-ha-saving",
     "first-ha-none",
     "house-done",
     "house-done-card",
@@ -701,8 +792,38 @@ pub const DEMO_STATES: [&str; 134] = [
     "mic-switch-off",
     "mic-switch-on",
     "mic-off",
+    "intercom-incoming",
+    "intercom-call",
+    "intercom-message",
+    "intercom-message-unheard",
+    "intercom-record",
     "control-mic-switch",
     "mic-off-dnd",
+    "mic-off-settings",
+    "mic-off-more",
+    "mic-off-night",
+    "mic-off-offline",
+    "mic-off-speaking",
+    "mic-off-compact",
+    "mic-off-mirror",
+    "cord-lit-20",
+    "cord-lit-24",
+    "cord-lit-27",
+    "cord-lit-30",
+    "cord-lit-32",
+    "cord-lit-33",
+    "cord-lit-35",
+    "cord-lit-38",
+    "cord-lit-42",
+    "cord-out-20",
+    "cord-out-24",
+    "cord-out-27",
+    "cord-out-30",
+    "cord-out-32",
+    "cord-out-33",
+    "cord-out-35",
+    "cord-out-38",
+    "cord-out-42",
     "cards-quiet",
     "music-video",
     "music-big",
@@ -735,6 +856,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "city",
     "widget-notes",
     "notes",
+    "to-check",
     "widget-sensors",
     "widget-check",
     "widget-playing",
@@ -746,8 +868,43 @@ pub const DEMO_STATES: [&str; 134] = [
     "widget-radio-line",
     "widget-radio-empty",
     "widget-radio-empty-line",
+    "widget-radio-0",
+    "widget-radio-1",
+    "widget-radio-2",
+    "widget-radio-long",
+    "widget-radio-idle-1",
+    "widget-radio-idle-2",
+    "widget-radio-idle-3",
+    "widget-radio-idle-long",
+    "widget-radio-idle-long-2",
+    "widget-radio-idle-long-3",
+    "radio-empty",
+    "radio-0",
+    "radio-1",
+    "radio-2",
+    "radio-3",
+    "radio-4",
+    "radio-5",
+    "radio-long",
+    "radio-long-2",
+    "radio-long-3",
     "radio",
     "stations",
+    "widget-intercom",
+    "widget-intercom-one",
+    "widget-intercom-two",
+    "widget-intercom-four",
+    "widget-intercom-many",
+    "widget-intercom-six",
+    "widget-intercom-alone",
+    "widget-intercom-line",
+    "widget-intercom-line-one",
+    "widget-intercom-line-many",
+    "widget-intercom-line-alone",
+    "intercom",
+    "intercom-two",
+    "intercom-many",
+    "intercom-alone",
     "widget-sounds",
     "sounds",
     "more-widgets",
@@ -757,7 +914,6 @@ pub const DEMO_STATES: [&str; 134] = [
     "settings-anim-out",
     "ha-anim-hold",
     "ha-anim-type",
-    "muted-anim-in",
     "settings-panel",
     "panel-ask",
     "panel-blocked",
@@ -768,6 +924,7 @@ pub const DEMO_STATES: [&str; 134] = [
     "board",
     "board-confirm",
     "board-empty",
+    "board-intro",
     "board-talk",
     "board-swipe",
     "board-opening",
@@ -777,6 +934,22 @@ pub const DEMO_STATES: [&str; 134] = [
     "card-pose",
     "settings-conversation",
 ];
+
+/// `widget-radio-2`, `radio-long`, `radio-long-2`…: where the radio is shown, how many favourites it has (None:
+/// all), whether their names are long.
+fn radio_sample(s: &str) -> Option<(&str, Option<usize>, bool)> {
+    let (s, count) = match s.rsplit_once('-') {
+        Some((at, n)) if n.parse::<usize>().is_ok() => (at, n.parse().ok()),
+        _ => (s, None),
+    };
+    let (at, long) = match s.strip_suffix("-long") {
+        Some(at) => (at, true),
+        None => (s, false),
+    };
+    // The plain states ("radio", "widget-radio-idle") are not of this family.
+    (matches!(at, "widget-radio" | "widget-radio-idle" | "radio") && (long || count.is_some()))
+        .then_some((at, count, long))
+}
 
 impl Demo {
     /// `--state S`: a phase, a page, a dialog or a system state on fixed sample data.
@@ -790,6 +963,14 @@ impl Demo {
             page,
             ..home.clone()
         };
+        // Any of them with Home Assistant away: `offline-widget-radio`, `offline-timers` (not
+        // golden ones: the scene of the pose beside every page).
+        if let Some(rest) = s.strip_prefix("offline-") {
+            return Some(Demo {
+                phase: Phase::Offline,
+                ..Demo::parse(rest)?
+            });
+        }
         let d = match s {
             "volume" => Demo {
                 volume: Some(40),
@@ -953,10 +1134,80 @@ impl Demo {
                 mic_hud: Some(true),
                 ..home.clone()
             },
+            "intercom-incoming" => Demo {
+                intercom: Some(crate::intercom::Shown::Incoming),
+                ..home.clone()
+            },
+            "intercom-call" => Demo {
+                intercom: Some(crate::intercom::Shown::Mine { listening: true }),
+                ..home.clone()
+            },
+            "intercom-message" => Demo {
+                intercom: Some(crate::intercom::Shown::Message {
+                    heard: true,
+                    again: true,
+                }),
+                ..home.clone()
+            },
+            "intercom-message-unheard" => Demo {
+                intercom: Some(crate::intercom::Shown::Message {
+                    heard: false,
+                    again: true,
+                }),
+                ..home.clone()
+            },
+            "intercom-record" => Demo {
+                intercom: Some(crate::intercom::Shown::Record { listening: true }),
+                ..home.clone()
+            },
             "mic-off" => Demo {
                 mic_switch_off: true,
                 ..home.clone()
             },
+            // The microphone's lamp away from the home.
+            "mic-off-settings" => Demo {
+                mic_switch_off: true,
+                ..page("settings")
+            },
+            "mic-off-more" => Demo {
+                mic_switch_off: true,
+                ..page("altro")
+            },
+            "mic-off-night" => Demo {
+                mic_switch_off: true,
+                night: true,
+                ..home.clone()
+            },
+            "mic-off-offline" => Demo {
+                mic_switch_off: true,
+                phase: Phase::Offline,
+                ..home.clone()
+            },
+            "mic-off-speaking" => Demo {
+                mic_switch_off: true,
+                phase: Phase::Speaking,
+                ..home.clone()
+            },
+            "mic-off-compact" => Demo {
+                mic_switch_off: true,
+                compact: true,
+                ..home.clone()
+            },
+            "mic-off-mirror" => Demo {
+                mic_switch_off: true,
+                mirror: Some((368, 800)),
+                ..page("mirror")
+            },
+            // The pull at its cord, that frame of it: the lamp being lit (the microphone goes off)
+            // or put out.
+            _ if s.starts_with("cord-") && DEMO_STATES.contains(&s) => {
+                let (to, frame) = s["cord-".len()..].split_once('-')?;
+                Demo {
+                    mic_switch_off: to == "lit",
+                    frame: Some((anim::CORD, frame.parse().ok()?)),
+                    ..home.clone()
+                }
+            }
             "mic-off-dnd" => Demo {
                 mic_switch_off: true,
                 dnd: true,
@@ -1068,7 +1319,9 @@ impl Demo {
             }
             "update" => page("update"),
             "poses" => page("poses"),
-            // The radio's row second, as a user may have put it, with its favourites.
+            // No station at all: none on, no last one, no favourite.
+            "radio-empty" => page("radio"),
+            // The default order, the radio with its favourites.
             "widgets" => Demo {
                 radio: 2,
                 ..page("widgets")
@@ -1079,6 +1332,22 @@ impl Demo {
                 widget_cards: if s == "widget-radio-line" { 2 } else { 0 },
                 ..home.clone()
             },
+            // The radio with few favourites, or with long names: the widget on air
+            // (`widget-radio-1`), silent (`widget-radio-idle-1`), the Radio page (`radio-1`).
+            s if radio_sample(s).is_some() => {
+                let (at, count, long) = radio_sample(s)?;
+                Demo {
+                    widget: Some(WidgetKind::Radio),
+                    radio: if at == "widget-radio-idle" { 2 } else { 1 },
+                    radio_count: count,
+                    radio_long: long,
+                    ..if at == "radio" {
+                        page("radio")
+                    } else {
+                        home.clone()
+                    }
+                }
+            }
             // No favourite yet: the widget's invitation, full and on one line.
             "widget-radio-empty" | "widget-radio-empty-line" => Demo {
                 widget: Some(WidgetKind::Radio),
@@ -1088,6 +1357,82 @@ impl Demo {
             "radio" | "stations" => Demo {
                 radio: 1,
                 ..page(if s == "radio" { "radio" } else { "stations" })
+            },
+            "widget-intercom" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((1, Some(true))),
+                ..home.clone()
+            },
+            "widget-intercom-one" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((1, None)),
+                ..home.clone()
+            },
+            "widget-intercom-two" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((2, None)),
+                ..home.clone()
+            },
+            "widget-intercom-four" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((4, Some(true))),
+                ..home.clone()
+            },
+            "widget-intercom-many" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((7, Some(false))),
+                ..home.clone()
+            },
+            "widget-intercom-six" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((6, None)),
+                ..home.clone()
+            },
+            "widget-intercom-alone" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 0,
+                intercom_home: Some((0, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((1, Some(false))),
+                ..home.clone()
+            },
+            "widget-intercom-line-one" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((1, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line-many" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((5, None)),
+                ..home.clone()
+            },
+            "widget-intercom-line-alone" => Demo {
+                widget: Some(WidgetKind::Intercom),
+                widget_cards: 2,
+                intercom_home: Some((0, None)),
+                ..home.clone()
+            },
+            // The page a tap on that line opens.
+            "intercom" | "intercom-two" | "intercom-many" | "intercom-alone" => Demo {
+                intercom_home: Some(match s {
+                    "intercom" => (1, Some(true)),
+                    "intercom-two" => (2, None),
+                    "intercom-many" => (7, Some(false)),
+                    _ => (0, None),
+                }),
+                ..page("intercom")
             },
             "widget-sounds" => Demo {
                 widget: Some(WidgetKind::Sounds),
@@ -1103,6 +1448,15 @@ impl Demo {
                 ..page("altro")
             },
             // Nine tiles (what plays with everything else): More scrolls, Settings last.
+            "settings-end" => Demo {
+                settings_end: true,
+                ..page("settings")
+            },
+            "settings-end-no-suspend" => Demo {
+                settings_end: true,
+                no_suspend: true,
+                ..page("settings")
+            },
             "more-nine" => Demo {
                 radio: 1,
                 more_end: true,
@@ -1122,7 +1476,7 @@ impl Demo {
                 frame: Some(("settings_out", 24)),
                 ..home.clone()
             },
-            // The laptop on the Home Assistant page (held, typing) and the earmuffs going on.
+            // The laptop on the Home Assistant page (held, typing).
             "ha-anim-hold" => Demo {
                 frame: Some(("ha_hold", 20)),
                 ..page("ha")
@@ -1131,17 +1485,19 @@ impl Demo {
                 frame: Some(("ha_type", 20)),
                 ..page("ha")
             },
-            "muted-anim-in" => Demo {
-                frame: Some(("muted_in", 50)),
-                ..home.clone()
-            },
-            "board" | "board-confirm" | "board-empty" | "board-swipe" | "board-away" => Demo {
+            "board" | "board-confirm" | "board-empty" | "board-intro" | "board-swipe"
+            | "board-away" => Demo {
                 board: match s {
                     "board" => 1,
                     "board-confirm" => 2,
                     "board-swipe" => 6,
                     "board-away" => 8,
                     _ => 3,
+                },
+                dialog: if s == "board-intro" {
+                    "board-intro"
+                } else {
+                    ""
                 },
                 ..page("board")
             },
@@ -1173,6 +1529,10 @@ impl Demo {
             "notes" => Demo {
                 widget: Some(WidgetKind::Notes),
                 ..page("notes")
+            },
+            "to-check" => Demo {
+                widget: Some(WidgetKind::Check),
+                ..page("to-check")
             },
             "trends-sensors" => Demo {
                 widget: Some(WidgetKind::Sensors),
@@ -1206,13 +1566,25 @@ impl Demo {
                 dialog: "update",
                 ..page("update")
             },
-            "first-language" => page("welcome"),
+            // (No Home Assistant yet: the offline scene is on the stage.)
+            "first-language" => Demo {
+                phase: Phase::Offline,
+                ..page("welcome")
+            },
             "first-ha-searching" => Demo {
                 find: "searching",
                 ..page("find-ha")
             },
             "first-ha-found" => Demo {
                 find: "found",
+                ..page("find-ha")
+            },
+            "first-ha-https" => Demo {
+                find: "https",
+                ..page("find-ha")
+            },
+            "first-ha-saving" => Demo {
+                find: "saving",
                 ..page("find-ha")
             },
             "first-ha-none" => Demo {
@@ -1223,9 +1595,29 @@ impl Demo {
                 ha: 1,
                 ..page("ha")
             },
+            // The room chosen: about to start again with the new name.
+            "ha-restart" => Demo {
+                ha: 5,
+                ..page("ha")
+            },
             "ha-done" => Demo {
                 ha: 2,
                 ..page("ha")
+            },
+            // Two rows to fix, at an old address; what a repair could not fix.
+            "ha-fix" => Demo {
+                ha: 3,
+                ..page("ha")
+            },
+            "ha-left" => Demo {
+                ha: 4,
+                ..page("ha")
+            },
+            // The body reaches Home Assistant, which does not find the satellite.
+            "home-lost" => Demo {
+                phase: Phase::Offline,
+                lost: true,
+                ..home.clone()
             },
             "ha-pick" => Demo {
                 pick: "ai",
@@ -1262,6 +1654,10 @@ impl Demo {
     }
 }
 
+/// How often the installer's status is read, for how an install ends…
+const UPDATE_WATCH: Duration = Duration::from_secs(3);
+/// … and while it installs: its restart is announced seconds before.
+const UPDATE_WATCH_INSTALLING: Duration = Duration::from_millis(500);
 /// How long the volume HUD stays after the last key.
 pub const VOLUME_BAR: Duration = Duration::from_secs(2);
 /// How long the card of the microphone's switch stays.
@@ -1347,6 +1743,8 @@ pub struct UiOptions {
     /// Show the setup page at start when not linked (the device, not the simulator); the
     /// first-start pages too.
     pub setup_at_start: bool,
+    /// Settings → Suspend is offered (suspend.rs, `available`; always in the simulator).
+    pub can_suspend: bool,
     /// What the first start still has to ask (the language, Home Assistant's address).
     pub first_start: crate::settings::FirstStart,
     /// The QR-code link of the setup page (None: no Home Assistant address, or `--state`). Its
@@ -1441,9 +1839,8 @@ const HA_CLIPS: [&str; 6] = [
     "ha_type_out",
     "ha_out",
 ];
-/// The earmuffs going on and off: the same, while the microphone is off (the `muted` loop is
-/// decoded at start like the other loops).
-const EARMUFF_CLIPS: [&str; 2] = ["muted_in", "muted_out"];
+/// The pull at the cord of the microphone's lamp: the same, from the switch to its end.
+const CORD_CLIPS: [&str; 1] = [anim::CORD];
 /// The plug of the link pages: the same, with those pages.
 const LINK_CLIPS: [&str; 3] = ["link_in", "link_hold", "link_out"];
 /// A job gone well: the same, while it lasts (it comes after a bow: the time to decode it).
@@ -1453,7 +1850,7 @@ const SATISFIED_CLIPS: [&str; 3] = ["satisfied_in", "satisfied_hold", "satisfied
 const LAZY_CLIPS: [&[&str]; 5] = [
     &SETTINGS_CLIPS,
     &HA_CLIPS,
-    &EARMUFF_CLIPS,
+    &CORD_CLIPS,
     &LINK_CLIPS,
     &SATISFIED_CLIPS,
 ];
@@ -1527,12 +1924,14 @@ struct Desk {
     shopping: Option<Vec<ShopList>>,
     /// Calendar events from the brain (`BrainMsg::Upcoming`), soonest first.
     events: Vec<Upcoming>,
-    /// Cards sent by Home Assistant (`home_companion_card`).
+    /// Cards sent by Home Assistant (`home_companion_card`), and the missed alarms'
+    /// ([`MISSED_ALARM`]).
     ha_cards: cards::HaCards,
     /// home-companion-brain's reminders still to come (due, seconds since the epoch; text), soonest first.
     upcoming: Vec<(i64, String)>,
     /// The core's tiles of the control center (UiCommand::Control).
     control_airplay: Option<Option<String>>,
+    airplay_audio_only: bool,
     mic_on: bool,
     /// The device's switch is on mute.
     mic_switch_off: bool,
@@ -1596,6 +1995,15 @@ pub struct Ui<S: Screen> {
     settings: Option<Settings>,
     /// Linked to Home Assistant (a token of either kind); starts as `opts.ha_linked`.
     ha_linked: Cell<bool>,
+    /// What is drawn in the poses without frames (stage.rs).
+    figures: RefCell<HashMap<State, Option<Rc<stage::Figure>>>>,
+    presence: RefCell<crate::ha::presence::Presence>,
+    /// The core's phase; `view` is the one shown (not `Offline` when only Home Assistant's side
+    /// of the satellite is missing: ha_ui.rs).
+    phase: Cell<Phase>,
+    /// The hub's connection to Home Assistant: up since.
+    hub_up: Cell<Option<Instant>>,
+    link_state: Cell<ha_ui::Link>,
     /// The camera (camera.rs): there is one, a photo is being taken (its result comes here),
     /// and the timer that hides the preview.
     camera: bool,
@@ -1645,7 +2053,7 @@ pub struct Ui<S: Screen> {
     card_kinds: RefCell<Vec<&'static str>>,
     /// The setup of Home Assistant (crate::ha::setup) and what its page shows.
     ha_setup: RefCell<Option<crate::ha::setup::Setup>>,
-    ha_page: RefCell<HaPage>,
+    ha_page: RefCell<ha_ui::HaPage>,
     /// The AI's use: the core's estimate, the integration's precise numbers (when it counts
     /// them) and when those were last asked for (crate::ha::usage).
     usage_estimate: RefCell<Option<crate::usage::View>>,
@@ -1704,8 +2112,8 @@ pub struct Ui<S: Screen> {
     language_pending: Cell<bool>,
     /// The first start's search for Home Assistant on the network, while it runs.
     find: RefCell<Option<Receiver<crate::ha::discover::Outcome>>>,
-    /// Home Assistant picked: the restart after "saving" has been on screen a moment.
-    restart_timer: Timer,
+    /// The body is about to start again for something the user chose: its notice.
+    restart: RefCell<Option<Countdown>>,
     /// v0.2: the "done" and Yes/No cards of the brain's house commands.
     house: RefCell<HouseCards>,
     /// The Yes/No question open, as last told to the core (UiEvent::Question).
@@ -1724,12 +2132,14 @@ pub struct Ui<S: Screen> {
     /// Settings applied but not written yet, and the timer that writes them (settings_model).
     settings_pending: RefCell<Vec<Change>>,
     settings_timer: Timer,
+    /// The character's lamp, and what was drawn of it last (its light and its glow in 255ths, the
+    /// frame of the pull).
+    lamp: Option<LampArt>,
+    lamp_drawn: Cell<(u8, u8, Option<u32>)>,
     /// The home's pose (a card's, or the moment's besides idle: `link`, `working`, `satisfied`,
-    /// `nod`, `muted`): the one drawn last, a reflex's nod waiting for the home, and until when
+    /// `nod`): the one drawn last, a reflex's nod waiting for the home, and until when
     /// the nod and the satisfied pose last (the satisfied one from when).
     home_pose: RefCell<Look>,
-    /// The microphone is off, as the core said last (UiCommand::Control): not before it says so.
-    mic_off: Cell<bool>,
     nod_pending: Cell<bool>,
     nod_until: Cell<Option<Instant>>,
     satisfied: Cell<Option<(Instant, Instant)>>,
@@ -1754,6 +2164,12 @@ pub struct Ui<S: Screen> {
     radio: RefCell<radio_ui::RadioUi>,
     /// The background sounds (sounds_ui.rs): what is on, the sleep timer chosen.
     sounds: RefCell<sounds_ui::SoundsUi>,
+    /// The intercom's widget (intercom_ui.rs): the other rooms, the last message.
+    intercom: RefCell<crate::intercom::Home>,
+    /// The intercom's window is a call's or a recording's (crate::intercom::Shown::live).
+    intercom_live: Cell<bool>,
+    /// The intercom's window is on the screen, whatever it tells.
+    intercom_window: Cell<bool>,
     this: RefCell<Weak<Self>>,
 }
 
@@ -1881,30 +2297,6 @@ impl<S: Screen> model::Host for Ui<S> {
         // A change from the panel shows on the open page; the screen's own as well.
         self.refresh_settings();
     }
-}
-
-/// Settings → Home Assistant, as the setup thread last told it.
-#[derive(Default)]
-struct HaPage {
-    rows: Vec<crate::ha::setup::Row>,
-    status: String,
-    busy: bool,
-    /// The page opened right after the QR link: "All set" opens Home Assistant's view.
-    after_link: bool,
-    /// "All set" is on screen, waiting for its OK (then, after the link, the view opens).
-    done: bool,
-    /// The last run asked by the user (to say "All set" only after one).
-    asked: bool,
-    /// Something needs the user (checked by itself): a line on Settings.
-    attention: bool,
-    /// What may be chosen (the AI, speech-to-text, voice) and the choice open on screen.
-    choices: crate::ha::setup::Choices,
-    picking: String,
-    /// What the setup is doing right now, for the pop-up while it works ("Passo a ChatGPT…",
-    /// then each row as it is done).
-    step: String,
-    /// `--state ha`: set up already (no state file).
-    demo_configured: bool,
 }
 
 /// The nightly tidy-up's line on the "Ricordi" page.
@@ -2262,7 +2654,9 @@ fn widget_words(l: &Locale) -> widgets::Words<'_> {
         data_from: l.text("widget_data_from"),
         window: l.text("widget_window"),
         open: l.text("widget_open"),
-        check_line: l.text("widget_check_line"),
+        battery: l.text("widget_battery"),
+        openings: l.text("check_page_openings"),
+        batteries: l.text("check_page_batteries"),
         at_home: l.text("widget_at_home"),
         away: l.text("widget_away"),
         radio: l.text("widget_radio"),
@@ -2349,15 +2743,16 @@ impl<S: Screen> Ui<S> {
     ) -> Result<Rc<Self>, String> {
         let locale = set_language(&screen, &character, &opts.locales, &opts.language)?;
         set_mouth(&screen, &character);
+        let lamp = load_lamp(&screen, &character);
         screen.set_notifications_hidden(false);
         let now = Instant::now();
         let demo = opts.demo.is_some();
         let animated = opts.screen.animations && !demo;
-        // The loading animation first, then what the home needs, then the states.
+        // The loading animation first, then what the home needs, then the states (loaded below).
         let mut wanted: Vec<Animation> = Vec::new();
         if animated {
             // The night's sheet (~19 MB decoded) only around the night: Ui::night_sheets; the
-            // settings', the laptop's and the earmuffs' only while needed: Ui::lazy_sheets.
+            // settings', the laptop's and the cord's only while needed: Ui::lazy_sheets.
             for name in character::ANIMATIONS
                 .iter()
                 .filter(|n| !NIGHT_CLIPS.contains(n) && !lazy_clip(n))
@@ -2371,8 +2766,7 @@ impl<S: Screen> Ui<S> {
         let motion = Motion {
             seq: Sequencer::new(now),
             clips: HashMap::new(),
-            incoming: (!wanted.is_empty())
-                .then(|| anim::load_in_background(wanted, character.background)),
+            incoming: None,
             lazy: Default::default(),
             pose_incoming: None,
             playhead: None,
@@ -2495,6 +2889,11 @@ impl<S: Screen> Ui<S> {
             history: RefCell::new(history),
             settings,
             ha_linked: Cell::new(opts_linked),
+            figures: Default::default(),
+            presence: Default::default(),
+            phase: Cell::new(Phase::Offline),
+            hub_up: Cell::new(None),
+            link_state: Cell::new(ha_ui::Link::Fine),
             camera: has_camera,
             photo_rx: RefCell::new(None),
             photo_timer: Timer::default(),
@@ -2524,7 +2923,7 @@ impl<S: Screen> Ui<S> {
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
             ha_setup: RefCell::new(None),
-            ha_page: RefCell::new(HaPage::default()),
+            ha_page: RefCell::new(ha_ui::HaPage::default()),
             usage_estimate: RefCell::new(None),
             usage_precise: RefCell::new(None),
             usage_asked: Cell::new(None),
@@ -2559,7 +2958,7 @@ impl<S: Screen> Ui<S> {
             ),
             language_pending: Cell::new(opts_first.language),
             find: RefCell::new(None),
-            restart_timer: Timer::default(),
+            restart: RefCell::new(None),
             house: RefCell::new(HouseCards::default()),
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
@@ -2573,8 +2972,9 @@ impl<S: Screen> Ui<S> {
             }),
             settings_pending: RefCell::new(Vec::new()),
             settings_timer: Timer::default(),
+            lamp,
+            lamp_drawn: Cell::new((0, 0, None)),
             home_pose: RefCell::new(Look::Own(State::Idle)),
-            mic_off: Cell::new(false),
             nod_pending: Cell::new(false),
             nod_until: Cell::new(None),
             satisfied: Cell::new(None),
@@ -2592,6 +2992,9 @@ impl<S: Screen> Ui<S> {
             level_timer: Timer::default(),
             radio: RefCell::new(Default::default()),
             sounds: RefCell::new(Default::default()),
+            intercom: RefCell::new(Default::default()),
+            intercom_live: Cell::new(false),
+            intercom_window: Cell::new(false),
             this: RefCell::new(Weak::new()),
         });
         *ui.this.borrow_mut() = Rc::downgrade(&ui);
@@ -2601,7 +3004,7 @@ impl<S: Screen> Ui<S> {
         if ui.updater.is_some() && ui.opts.state_dir.is_some() {
             let w = Rc::downgrade(&ui);
             ui.update_watch
-                .start(TimerMode::Repeated, Duration::from_secs(3), move || {
+                .start(TimerMode::Repeated, UPDATE_WATCH, move || {
                     if let Some(ui) = w.upgrade() {
                         ui.update_result_check();
                     }
@@ -2613,6 +3016,12 @@ impl<S: Screen> Ui<S> {
                 }
             });
         }
+        let w = Rc::downgrade(&ui);
+        Timer::single_shot(Duration::from_secs(2), move || {
+            if let Some(ui) = w.upgrade() {
+                ui.resume_ha();
+            }
+        });
         // Back after an update's restart: its page again, to see the end (Andrea, 2026-11-15).
         if let Some(dir) = ui.opts.state_dir.clone().filter(|_| ui.updater.is_some()) {
             let w = Rc::downgrade(&ui);
@@ -2628,6 +3037,15 @@ impl<S: Screen> Ui<S> {
                 }
             });
         }
+        // Back after the start that gave the device its name: not the words of any start.
+        if ui.settings.as_ref().is_some_and(Settings::ha_resume) {
+            let line = word(&ui.locale.borrow(), "restart_resume", &ui.character.name);
+            ui.screen.set_phrase_starting(&line);
+        }
+        if !wanted.is_empty() {
+            let incoming = ui.load_sheets(wanted);
+            ui.motion.borrow_mut().incoming = Some(incoming);
+        }
         ui.set_welcome();
         ui.wire();
         ui.wire_panel();
@@ -2637,6 +3055,9 @@ impl<S: Screen> Ui<S> {
         ui.refresh_remote();
         ui.start_wifi();
         ui.screen.set_error_pose(ui.pose(State::Error));
+        ui.screen.set_suspend_shown(ui.opts.can_suspend);
+        ui.screen
+            .set_setup_search(ui.opts.first_start.pick || ui.opts.demo.is_some());
         ui.screen.set_dnd_prop(load_prop(
             &ui.character.dir.join("poses/dnd.png"),
             ui.character.background,
@@ -2657,10 +3078,8 @@ impl<S: Screen> Ui<S> {
                 ui.show(Phase::Offline);
                 ui.tick_clock();
                 if let Some(page) = ui.first_page() {
-                    if matches!(page, "welcome" | "find-ha") {
-                        // Nothing to wait for: the start-up animation would hide the page.
-                        ui.end_loading();
-                    }
+                    // Nothing to wait for: the start-up animation would hide the page.
+                    ui.end_loading();
                     log::info!(event = "first_start", page = page; "first start: page {page}");
                     ui.screen.set_page(page);
                     ui.on_page(page);
@@ -2736,6 +3155,12 @@ impl<S: Screen> Ui<S> {
         self.screen.on_sounds_action(move |a, k| {
             if let Some(ui) = ui.upgrade() {
                 ui.sounds_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.intercom_action(&a, &k);
             }
         });
         let ui = Rc::downgrade(self);
@@ -2955,6 +3380,20 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_intercom_answered(move |yes| {
+            if let Some(ui) = ui.upgrade() {
+                ui.intercom_answered(yes);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_closed(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.send(UiEvent::Intercom(crate::intercom::Cmd::Button(
+                    crate::intercom::Button::Close,
+                )));
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_done_ok(move || {
             if let Some(ui) = ui.upgrade() {
                 if ui.house.borrow_mut().close_popup() {
@@ -3154,83 +3593,7 @@ impl<S: Screen> Ui<S> {
                 ui.refresh_desk();
             }
         });
-        // Settings → Home Assistant: the setup thread does the work, the page shows its rows.
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_check(move || {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_send(crate::ha::setup::SetupCmd::Repair, true);
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_repair(move |id| {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_send(crate::ha::setup::SetupCmd::RepairRow(id), true);
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_pick(move |kind| {
-            if let Some(ui) = ui.upgrade() {
-                ui.ha_page.borrow_mut().picking = kind;
-                ui.render_ha();
-                ui.screen.set_page("ha-pick");
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_picked(move |id| {
-            if let Some(ui) = ui.upgrade() {
-                let kind = std::mem::take(&mut ui.ha_page.borrow_mut().picking);
-                let same = ui.ha_page.borrow().choices.current_of(&kind) == id;
-                if !kind.is_empty() && !same {
-                    log::info!(event = "ha_setup"; "{kind} chosen on the screen: {id}");
-                    {
-                        let mut p = ui.ha_page.borrow_mut();
-                        let name = p
-                            .choices
-                            .of(&kind)
-                            .iter()
-                            .find(|o| o.id == id)
-                            .map(|o| o.name.clone())
-                            .unwrap_or_default();
-                        p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
-                            .replace("{what}", &name);
-                    }
-                    ui.ha_send(crate::ha::setup::SetupCmd::Choose(kind, id), true);
-                }
-            }
-        });
-        let ui = Rc::downgrade(self);
-        let ui2 = Rc::downgrade(self);
-        self.screen.on_ha_dismiss(move || {
-            if let Some(ui) = ui2.upgrade() {
-                ui.ha_page.borrow_mut().status.clear();
-                ui.render_ha();
-            }
-        });
-        self.screen.on_ha_ok(move || {
-            if let Some(ui) = ui.upgrade() {
-                let after_link = {
-                    let mut p = ui.ha_page.borrow_mut();
-                    p.done = false;
-                    p.status.clear();
-                    std::mem::take(&mut p.after_link)
-                };
-                ui.render_ha();
-                // Right after the QR link: back to the home, where a card says it is done and
-                // opens Home Assistant's view.
-                if after_link {
-                    ui.desk.borrow_mut().setup_ready = true;
-                    ui.screen.set_page("home");
-                    ui.refresh_home();
-                }
-            }
-        });
-        let ui = Rc::downgrade(self);
-        self.screen.on_ha_unlink(move || {
-            if let Some(ui) = ui.upgrade() {
-                log::info!(event = "ha_setup"; "unlink asked on the screen");
-                ui.ha_send(crate::ha::setup::SetupCmd::Unlink, true);
-            }
-        });
+        self.bind_ha();
         let ui = Rc::downgrade(self);
         self.screen.on_save_chat_toggled(move |keep| {
             if let Some(ui) = ui.upgrade() {
@@ -3332,10 +3695,60 @@ impl<S: Screen> Ui<S> {
         });
     }
 
+    fn stage(&self) -> stage::Stage {
+        stage::Stage {
+            width: self.screen.get_character_cx() * 2.0,
+            top: self.screen.get_character_top(),
+            height: self.screen.get_character_height(),
+        }
+    }
+
+    /// Where the character's pose of a state stands, its own frames with it, and the wide stage
+    /// if it takes it.
+    fn place_of(&self, state: State) -> (character::Crop, stage::Place, Option<stage::Wide>) {
+        let (_, crop) = self.character.pose(state);
+        // Its frames are the same scene. Idle, and what starts from it, stand where the crop
+        // puts them.
+        let figure = if state == State::Idle || !self.character.has_pose(state) {
+            None
+        } else {
+            let mut figures = self.figures.borrow_mut();
+            let f = figures.entry(state).or_insert_with(|| {
+                stage::figure(&self.pose(state), crop, self.character.background).map(Rc::new)
+            });
+            f.clone()
+        };
+        let s = self.stage();
+        // The desk makes room for a scene that stays (Home Assistant away); it does not move to
+        // and fro for one that lasts a moment (a conversation, a ringing timer).
+        if stage::rests(state)
+            && let Some(f) = &figure
+            && let Some(w) = stage::place_wide(s, crop, f, self.screen.get_scene_room())
+        {
+            return (crop, w.place, Some(w));
+        }
+        (crop, stage::place(s, crop, figure.map(|f| f.bounds)), None)
+    }
+
+    fn put_pose(&self, app: &S, state: State, image: Image) {
+        let s = self.stage();
+        let (crop, p, wide) = self.place_of(state);
+        app.set_wide_stage(wide.is_some());
+        if let Some(w) = wide {
+            app.set_scene_page(w.page_scale, w.left, w.floor);
+        }
+        app.set_pose_place(
+            p.scale * crop.height() as f32 / s.height,
+            p.left + crop.width() as f32 * p.scale / 2.0 - s.width / 2.0,
+            p.top - s.top,
+        );
+        app.set_pose(image);
+    }
+
     fn set_pose(&self, app: &S, state: State) {
         if state == State::Idle && self.desk.borrow().night_shown {
             let night = self.night_pose();
-            app.set_pose(night);
+            self.put_pose(app, State::Idle, night);
             return;
         }
         // The home's pose (a card's, or the moment's), and a card's while an announcement is
@@ -3348,21 +3761,21 @@ impl<S: Screen> Ui<S> {
             None
         };
         match look {
-            // A pose with its own clips in and out (the earmuffs, the plug, satisfied) is drawn
+            // A pose with its own clips in and out (the plug, satisfied) is drawn
             // by them (they start from idle, their loop holds it): under them, and before
             // them, the idle pose.
-            Some(Look::Own(s)) if self.moves(s).is_some() => app.set_pose(self.pose(State::Idle)),
-            Some(l) => app.set_pose(self.look_image(&l)),
-            None => app.set_pose(self.pose(state)),
+            Some(Look::Own(s)) if self.moves(s).is_none() => self.put_pose(app, s, self.pose(s)),
+            Some(Look::Own(_)) => self.put_pose(app, State::Idle, self.pose(State::Idle)),
+            Some(l) => self.put_pose(app, State::Idle, self.look_image(&l)),
+            None => self.put_pose(app, state, self.pose(state)),
         }
     }
 
-    /// The mode of a pose that comes and goes with its own clips: muted (the earmuffs, then the
-    /// `muted` loop), link (the plug) and satisfied, when animations are on and the character
-    /// has all three clips of it. None: the still pose (with its loop, if any) as before.
+    /// The mode of a pose that comes and goes with its own clips: link (the plug) and satisfied,
+    /// when animations are on and the character has all three clips of it. None: the still pose
+    /// (with its loop, if any) as before.
     fn moves(&self, s: State) -> Option<Mode> {
         let (mode, clips) = match s {
-            State::Muted => (Mode::Muted, ["muted_in", "muted", "muted_out"]),
             State::Link => (Mode::Link, LINK_CLIPS),
             State::Satisfied => (Mode::Satisfied, SATISFIED_CLIPS),
             _ => return None,
@@ -3374,6 +3787,56 @@ impl<S: Screen> Ui<S> {
     /// The character moves (not `--state`, animations on).
     fn animated(&self) -> bool {
         self.opts.screen.animations && self.opts.demo.is_none()
+    }
+
+    /// The character's lamp lit while the microphone is off: on the home, seen, he pulls its cord;
+    /// anywhere else (a page, a conversation, the night, Home Assistant's view) it changes at once
+    /// (in the few frames its light takes).
+    fn light_lamp(&self, on: bool) {
+        let seen = self.animated()
+            && self.view.get() == Phase::Home
+            && self.screen.get_page() == "home"
+            && !super::webview::visible()
+            && !self.mirror_shown();
+        let pull = self
+            .character
+            .lamp
+            .as_ref()
+            .filter(|_| seen && self.character.animation(anim::CORD).is_some())
+            .map(|l| l.pull);
+        self.motion
+            .borrow_mut()
+            .seq
+            .set_lamp(on, pull, Instant::now());
+        self.step();
+    }
+
+    /// The lamp as bright as it is at `now`, its cord where the frame on screen has the hand.
+    fn draw_lamp(&self, now: Instant) {
+        let Some(art) = &self.lamp else { return };
+        let m = self.motion.borrow();
+        let (light, glow) = m.seq.lamp_light(now);
+        let of_255 = |v: f32| (v * 255.0).round() as u8;
+        let play = m
+            .playhead
+            .as_ref()
+            .filter(|p| light > 0.0 && m.shown != Show::Pose && p.clip.anim.name == anim::CORD);
+        let drawn = (of_255(light), of_255(glow), play.map(|p| p.index));
+        if self.lamp_drawn.replace(drawn) == drawn {
+            return;
+        }
+        if light <= 0.0 {
+            self.screen.set_lamp(Image::default());
+            return;
+        }
+        let hand = play.map(|p| Hand {
+            index: p.index,
+            pixels: &p.pixels,
+            width: p.clip.width() as usize,
+            rect: p.clip.anim.rect,
+        });
+        self.screen
+            .set_lamp(Image::from_rgba8(art.draw(light, glow, hand.as_ref())));
     }
 
     /// The nod is a clip played once on the home (else the still pose for [`NOD_FOR`]).
@@ -3419,8 +3882,7 @@ impl<S: Screen> Ui<S> {
         let now = Instant::now();
         let page = self.screen.get_page();
         let s = home_state_of(HomeMoment {
-            mic_off: self.mic_off.get(),
-            linking: matches!(page.as_str(), "setup" | "find-ha"),
+            linking: page.as_str() == "setup",
             working: self.update_going() || self.ha_page.borrow().busy,
             satisfied: self
                 .satisfied
@@ -3443,7 +3905,7 @@ impl<S: Screen> Ui<S> {
     }
 
     /// How the home moves with its pose: `wake` and `idle` over idle, a pose with its own loop
-    /// as in a conversation (the muted pose, the deck chair of `offline`), the others still (an
+    /// as in a conversation (the deck chair of `offline`), the others still (an
     /// idle clip would draw idle over them). The night's and the settings' clips are not
     /// decoded by day: their poses stay still here.
     fn home_mode(&self, s: State) -> Mode {
@@ -3537,8 +3999,23 @@ impl<S: Screen> Ui<S> {
 
     /// Shows a phase: screen state, pose, idle phrase, animation, backlight.
     pub fn show(&self, p: Phase) {
-        let prev = self.view.replace(p);
         let now = Instant::now();
+        self.phase.set(p);
+        let link = self.link_now(now);
+        self.link_state.set(link);
+        // Home Assistant is up, only its connection to the satellite is missing: a card says
+        // so on the home as it is, not the scene of a Home Assistant that is away.
+        // The same on the pages that set Home Assistant up (the first start, the QR link): it is
+        // not away, it was never there; the character has the page's own pose (`home_state`).
+        let p = if p == Phase::Offline
+            && (matches!(link, ha_ui::Link::Settling | ha_ui::Link::Lost)
+                || config_page(&self.screen.get_page()))
+        {
+            Phase::Home
+        } else {
+            p
+        };
+        let prev = self.view.replace(p);
         {
             let mut m = self.motion.borrow_mut();
             if m.loading_until.is_some() && p != Phase::Offline {
@@ -3601,9 +4078,8 @@ impl<S: Screen> Ui<S> {
             return;
         };
         let t = Instant::now();
-        match character::Sheet::load(&a.file, a.size) {
-            Ok(mut sheet) => {
-                sheet.flatten(self.character.background, PLATE_TOLERANCE);
+        match anim::load_sheet(&a, self.reduced_size(&a), self.character.background) {
+            Ok(sheet) => {
                 log::info!(
                     "animation sheet {}: {} frames, {:.1} MB of changes, decoded in {} ms",
                     a.file.display(),
@@ -3646,6 +4122,11 @@ impl<S: Screen> Ui<S> {
                     Look::Own(State::Idle) if matches!(page.as_str(), "altro" | "widgets") => {
                         Mode::More
                     }
+                    // The first start's pages: at work on the laptop, as while the Home
+                    // Assistant page checks.
+                    Look::Own(State::Idle) if matches!(page.as_str(), "welcome" | "find-ha") => {
+                        Mode::HaBusy
+                    }
                     Look::Own(State::Idle) if page.as_str() == "ha" => {
                         if self.ha_page.borrow().busy {
                             Mode::HaBusy
@@ -3684,7 +4165,7 @@ impl<S: Screen> Ui<S> {
     }
 
     /// Decodes the sheets of [`LAZY_CLIPS`] when the sequencer needs them (a settings page,
-    /// the Home Assistant page, the microphone off), frees them once their last clip has played.
+    /// the Home Assistant page, the lamp's cord), frees them once their last clip has played.
     fn lazy_sheets(&self) {
         if self.opts.demo.is_some() || !self.opts.screen.animations {
             return;
@@ -3701,8 +4182,7 @@ impl<S: Screen> Ui<S> {
                 if !anims.is_empty() {
                     log::info!(event = "lazy_sheets", clip = clips[0], on = true; "animations {}…: decoding", clips[0]);
                     m.lazy[i].on = true;
-                    m.lazy[i].incoming =
-                        Some(anim::load_in_background(anims, self.character.background));
+                    m.lazy[i].incoming = Some(self.load_sheets(anims));
                 }
             } else if !want && m.lazy[i].on {
                 m.lazy[i] = Lazy::default();
@@ -3817,7 +4297,7 @@ impl<S: Screen> Ui<S> {
             m.awake.wake(now);
         }
         if self.update_night(now) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
             return;
         }
         self.step();
@@ -3843,8 +4323,12 @@ impl<S: Screen> Ui<S> {
         self.poll_find();
         self.poll_brain();
         self.poll_ha();
+        if self.tick_restart(Instant::now()) {
+            crate::signals::request_restart();
+        }
         self.poll_house();
         self.poll_poses();
+        self.sounds_pads_settle();
         let mut added = false;
         {
             let mut m = self.motion.borrow_mut();
@@ -3923,7 +4407,7 @@ impl<S: Screen> Ui<S> {
                 Self::drop_loading_clip(&mut m);
             }
             self.wake(WakeSource::Start);
-            self.show(self.view.get());
+            self.show(self.phase.get());
         } else if added {
             self.step();
         }
@@ -3971,15 +4455,17 @@ impl<S: Screen> Ui<S> {
             self.backlight_to(level);
         }
         self.present(show);
+        self.draw_lamp(now);
         if moving && !self.frame_timer.running() {
             let ui = self.this.borrow().clone();
+            // The lamp's light changes with no clip too (animations off).
             let fps = self
                 .motion
                 .borrow()
                 .clips
                 .values()
                 .map(|c| c.anim.fps)
-                .fold(1.0f32, f32::max);
+                .fold(anim::LIGHT_FPS, f32::max);
             self.frame_timer.start(
                 TimerMode::Repeated,
                 Duration::from_secs_f32(1.0 / fps),
@@ -4175,36 +4661,47 @@ impl<S: Screen> Ui<S> {
         self.motion.borrow().backlight.current()
     }
 
+    /// The sheets of `anims` decoded in the background, for the size they have on the panel.
+    fn load_sheets(&self, anims: Vec<Animation>) -> std::sync::mpsc::Receiver<Clip> {
+        let anims = anims
+            .into_iter()
+            .map(|a| {
+                let shown = self.reduced_size(&a);
+                (a, shown)
+            })
+            .collect();
+        anim::load_in_background(anims, self.character.background)
+    }
+
+    /// The panel pixels of an animation's frames, where the layout is scaled (None: as they are).
+    /// Those of a scene fitted to the stage are reduced with it (stage.rs); the others need no pose
+    /// read to know.
+    fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
+        if super::fit::scale() == 1.0 {
+            return None;
+        }
+        let state = clip_state(&a.name)
+            .or_else(|| state_named(&a.name))
+            .unwrap_or(State::Idle);
+        let (_, crop) = self.character.pose(state);
+        let s = self.stage();
+        let mut rect = stage::place(s, crop, None).rect(crop, a.rect);
+        if rect.0 < 0.0 || rect.0 + rect.2 > s.width {
+            let (crop, place, _) = self.place_of(state);
+            rect = place.rect(crop, a.rect);
+        }
+        Some((super::fit::pixels(rect.2), super::fit::pixels(rect.3)))
+    }
+
     /// The animation's rect (pose pixels) on screen, scaled and placed like its pose.
     fn frame_rect(&self, a: &Animation) -> (f32, f32, f32, f32) {
-        let state = match a.name.as_str() {
-            // The night clips are aligned on idle too (they start or end there).
-            "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5"
-            | "fall_asleep" | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold"
-            | "settings_out" => State::Idle,
-            // The earmuffs and the laptop start from idle (same crop as the muted pose).
-            "muted_in" | "muted_out" | "ha_in" | "ha_hold" | "ha_type_in" | "ha_type"
-            | "ha_type_out" | "ha_out" | "link_in" | "link_hold" | "link_out" | "satisfied_in"
-            | "satisfied_hold" | "satisfied_out" | "nod" => State::Idle,
-            // A downloaded pose is drawn as the idle pose is (render_card_pose).
-            anim::CARD_POSE => State::Idle,
-            "muted" => State::Muted,
-            "offline" => State::Offline,
+        let state = clip_state(&a.name).unwrap_or_else(|| match a.name.as_str() {
             // A card's pose on the home with its state's clip (`thinking`): that state's crop.
             name if self.view.get() == Phase::Home => state_named(name).unwrap_or(State::Idle),
             _ => view(self.view.get()).1,
-        };
-        let (_, crop) = self.character.pose(state);
-        let scale = self.screen.get_character_height() / crop.height() as f32;
-        let left = self.screen.get_character_cx() - crop.width() as f32 * scale / 2.0;
-        let top = self.screen.get_character_top();
-        let [x0, y0, x1, y1] = a.rect;
-        (
-            left + (x0 - crop.x0 as f32) * scale,
-            top + (y0 - crop.y0 as f32) * scale,
-            (x1 - x0) * scale,
-            (y1 - y0) * scale,
-        )
+        });
+        let (crop, p, _) = self.place_of(state);
+        p.rect(crop, a.rect)
     }
 
     /// v0.2's Home Assistant screens on sample data (`Demo::v02`): the home with a card from
@@ -4393,8 +4890,13 @@ impl<S: Screen> Ui<S> {
         }
         let mut r = self.radio.borrow_mut();
         r.favourites = samples::radio_favourites(l);
+        let mut st = samples::radio_status(l);
+        if d.radio_long {
+            samples::lengthen(&mut r.favourites);
+            st.station = r.favourites[0].clone();
+        }
+        r.favourites.truncate(d.radio_count.unwrap_or(usize::MAX));
         if d.radio == 1 {
-            let st = samples::radio_status(l);
             r.last = Some(st.station.clone());
             self.desk.borrow_mut().music = Some(MusicView {
                 title: st.title.clone(),
@@ -4405,11 +4907,6 @@ impl<S: Screen> Ui<S> {
             r.status = Some(st);
         }
         drop(r);
-        if d.page == "widgets" {
-            let mut o = self.widget_order.borrow_mut();
-            o.retain(|p| p.kind != WidgetKind::Radio);
-            o.insert(1, WidgetKind::Radio.into());
-        }
         self.screen.set_music(self.desk.borrow().music.as_ref());
         self.refresh_radio();
     }
@@ -4441,6 +4938,14 @@ impl<S: Screen> Ui<S> {
     fn show_demo(&self, d: Demo) {
         self.audio_down.set(d.audio_down);
         let l = self.locale.borrow().clone();
+        if let Some(shown) = d.intercom {
+            let v = crate::intercom::View {
+                shown,
+                name: l.sample("intercom_room").into(),
+            };
+            let w = super::IntercomWindow::of(&v, &l);
+            self.screen.set_intercom(Some(&w));
+        }
         let w = |k: &str| l.text(k).to_string();
         self.screen.set_clock(if d.night {
             "23:48"
@@ -4609,6 +5114,7 @@ impl<S: Screen> Ui<S> {
                 } else {
                     String::new()
                 }),
+                airplay_audio_only: false,
                 mic_on: !d.mic_switch_off,
                 mic_switch_off: d.mic_switch_off,
                 night_now: false,
@@ -4633,11 +5139,22 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        if let Some((rooms, last)) = d.intercom_home {
+            *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
+        }
         if d.sounds {
-            self.sounds.borrow_mut().status = samples::sounds_status(true);
+            {
+                let mut s = self.sounds.borrow_mut();
+                s.status = samples::sounds_status(true);
+                s.order = super::sounds_view::PadOrder::fresh(&s.status);
+            }
             self.refresh_sounds();
         }
         self.screen.set_more_at_end(d.more_end);
+        self.screen.set_settings_at_end(d.settings_end);
+        if d.no_suspend {
+            self.screen.set_suspend_shown(false);
+        }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {
@@ -4822,7 +5339,7 @@ impl<S: Screen> Ui<S> {
         if matches!(d.page, "poses" | "settings") {
             self.render_poses_demo();
         }
-        if (d.page == "ha" && d.ha <= 2) || d.page == "ha-pick" {
+        if d.page == "ha" || d.page == "ha-pick" {
             use crate::ha::setup::{Level, Row};
             let row = |id: &str, level, what: &str, args: &[(&str, &str)], repair| Row {
                 id: id.into(),
@@ -4903,6 +5420,7 @@ impl<S: Screen> Ui<S> {
                     stt: "stt.openai_stt".into(),
                     tts: "tts.openai_tts".into(),
                     voice: "cedar".into(),
+                    ..Default::default()
                 },
                 ..Default::default()
             };
@@ -4916,7 +5434,21 @@ impl<S: Screen> Ui<S> {
             if d.ha == 2 {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
-                p.status = word(&l, "ha_ready", &self.character.name);
+            }
+            if d.ha == 5 {
+                self.show_restart(&Why::Room("Alfred Kitchen".into()));
+                self.screen.set_restart_left(3, 0.5);
+            }
+            if matches!(d.ha, 3 | 4) {
+                let old = [("address", "http://192.0.2.10:10701/mcp")];
+                let what = if d.ha == 3 { "elsewhere" } else { "refused" };
+                p.rows[2] = row("mcp", Level::Bad, what, &old, false);
+                p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
+                p.tried = d.ha == 4;
+                if d.ha == 3 {
+                    let old = [("address", "192.0.2.10")];
+                    p.rows[1] = row("wyoming", Level::Bad, "elsewhere", &old, false);
+                }
             }
             drop(p);
             self.render_ha();
@@ -4932,6 +5464,17 @@ impl<S: Screen> Ui<S> {
             ];
             match d.find {
                 "found" => self.screen.set_find("found", &rows, ""),
+                "https" => {
+                    let mut rows = rows;
+                    rows[1].1 = "https://192.0.2.20:8123".to_string();
+                    let why = word(&l, "setup_https", &self.character.name);
+                    self.screen.set_find("found", &rows, &why);
+                }
+                "saving" => {
+                    self.screen.set_find("saving", &[], "");
+                    self.show_restart(&Why::HomeAssistant);
+                    self.screen.set_restart_left(3, 0.5);
+                }
                 "none" => self.screen.set_find(
                     "none",
                     &[],
@@ -4950,6 +5493,8 @@ impl<S: Screen> Ui<S> {
             }
             "city" => self.refresh_city(),
             "notes" | "reminders" => self.refresh_notes(),
+            "to-check" => self.refresh_to_check(),
+            "intercom" => self.refresh_intercom_page(),
             "radio" => self.refresh_radio(),
             "stations" => self.demo_stations(&l),
             "sounds" => self.refresh_sounds(),
@@ -5023,6 +5568,16 @@ impl<S: Screen> Ui<S> {
         if d.mic_switch_off {
             self.screen.set_mic_off(true, &w("mic_off_line"));
         }
+        // In the frames of the cord before the pull the lamp is still as it was; from it, its light
+        // is at that frame's step.
+        let pull = self.character.lamp.as_ref().map_or(0, |l| l.pull);
+        let step = match d.frame {
+            Some((anim::CORD, i)) => Some(i.checked_sub(pull)),
+            _ => None,
+        };
+        let before = step == Some(None);
+        self.motion.borrow_mut().seq.hold_lamp(step.flatten());
+        self.light_lamp(d.mic_switch_off != before);
         if let Some(on) = d.mic_hud {
             self.screen
                 .set_mic_hud(true, on, &w(if on { "mic_hud_on" } else { "mic_hud_off" }));
@@ -5241,6 +5796,24 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
             }
+            UiCommand::AlarmMissed(time) => {
+                let card = {
+                    let l = self.locale.borrow();
+                    crate::ha::events::HaCard {
+                        // The same alarm missed again takes the place of its card.
+                        id: Some(format!("{MISSED_ALARM}{time}")),
+                        title: Some(l.text("alarm_missed_title").replace("{time}", &time)),
+                        text: l.text("alarm_missed_text").to_string(),
+                        icon: Some("mdi:alarm".into()),
+                        ..Default::default()
+                    }
+                };
+                self.desk
+                    .borrow_mut()
+                    .ha_cards
+                    .apply(crate::ha::events::CardEvent::Show(card), Instant::now());
+                self.refresh_home();
+            }
             UiCommand::Messages(rows) => {
                 self.desk.borrow_mut().ringing = rows;
                 self.refresh_ringing();
@@ -5344,23 +5917,30 @@ impl<S: Screen> Ui<S> {
             // The background sounds' status and refusals (crate::sounds, its contract at the
             // top): the widget and the Sounds page (sounds_ui.rs).
             UiCommand::Sounds(e) => self.on_sounds_event(e),
+            UiCommand::Intercom(v) => self.show_intercom(v.as_ref()),
+            UiCommand::IntercomHome(h) => {
+                *self.intercom.borrow_mut() = h;
+                self.refresh_widget();
+                self.refresh_intercom_page();
+            }
             UiCommand::Mirror(m) => self.set_mirror(m),
             UiCommand::Control {
                 airplay,
+                airplay_audio_only,
                 mic_on,
                 mic_switch_off,
             } => {
                 {
                     let mut d = self.desk.borrow_mut();
                     d.control_airplay = airplay;
+                    d.airplay_audio_only = airplay_audio_only;
                     d.mic_on = mic_on;
                     d.mic_switch_off = mic_switch_off;
                 }
                 let line = self.locale.borrow().text("mic_off_line").to_string();
                 self.screen.set_mic_off(!mic_on, &line);
                 self.refresh_control();
-                self.mic_off.set(!mic_on);
-                self.refresh_home_pose();
+                self.light_lamp(!mic_on);
             }
             UiCommand::MicSwitch(on) => self.show_mic_switch(on),
             UiCommand::ReflexDone => self.nod(),
@@ -5482,7 +6062,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         if self.update_night(now) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
         } else if !self.frame_timer.running() {
             self.step();
         }
@@ -5519,11 +6099,16 @@ impl<S: Screen> Ui<S> {
             && page != super::mirror::PAGE
             && page != "board"
             && !(page == "update" && self.update_going())
+            && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))
             && self.screen.get_dialog().is_empty()
             && touched.is_none_or(|t| now.duration_since(t) >= PAGE_IDLE)
         {
+            if page == "ha-pick" {
+                self.room_left();
+            }
             self.screen.set_page("home");
         }
+        self.tick_link(now);
         self.tick_widget(now, new_minute);
         if self.view.get() == Phase::Ringing {
             self.refresh_ringing();
@@ -5604,7 +6189,7 @@ impl<S: Screen> Ui<S> {
                 .collect();
             if !anims.is_empty() {
                 log::info!(event = "night_sheets", on = true; "night animations: decoding");
-                m.incoming = Some(anim::load_in_background(anims, self.character.background));
+                m.incoming = Some(self.load_sheets(anims));
             }
         } else if !want && have {
             for n in NIGHT_CLIPS {
@@ -5908,6 +6493,27 @@ impl<S: Screen> Ui<S> {
             })
     }
 
+    /// The installer is about to restart the body: the notice, on whatever page (the Updates
+    /// page may have been left minutes ago). Looked for more often while it installs.
+    fn update_restart_check(&self, s: &crate::update::Status, now: i64) {
+        let installing = s.phase == "installing" && now - s.at < 600;
+        let every = if installing {
+            UPDATE_WATCH_INSTALLING
+        } else {
+            UPDATE_WATCH
+        };
+        if self.update_watch.interval() != every {
+            self.update_watch.set_interval(every);
+        }
+        let up = self.restart.borrow().as_ref().map(|n| n.why.ours());
+        if let (None, Some(left)) = (up, crate::update::restart_in(s, now)) {
+            self.restart_soon(Why::Update(s.version.clone()), left);
+        } else if up == Some(false) && !installing {
+            // It failed instead: how, in its own dialog.
+            self.restart_off();
+        }
+    }
+
     /// How the last install ended, if it is recent and not acknowledged yet: a dialog with OK.
     fn update_result_check(&self) {
         let Some(dir) = self.opts.state_dir.as_deref() else {
@@ -5916,6 +6522,7 @@ impl<S: Screen> Ui<S> {
         let Some(s) = crate::update::status(dir) else {
             return;
         };
+        self.update_restart_check(&s, now_unix() as i64);
         if !matches!(s.phase.as_str(), "done" | "failed" | "rolled-back")
             || now_unix() as i64 - s.at > 86_400
         {
@@ -6261,6 +6868,7 @@ impl<S: Screen> Ui<S> {
                 wifi: self.wifi_name.borrow().clone(),
                 bluetooth: None,
                 airplay: d.control_airplay.clone().map(|s| s.unwrap_or_default()),
+                airplay_audio_only: d.airplay_audio_only,
                 mic_on: d.mic_on,
                 mic_switch_off: d.mic_switch_off,
                 night_now: d.night_now,
@@ -6374,29 +6982,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A page was opened: its data, fresh.
     /// The setup page opened: listen for Home Assistant's answer and show the QR code.
-    /// The Home Assistant button while Home Assistant is not linked (no token of either kind):
-    /// the link page with its QR code instead of a view that cannot log in. True = handled.
-    pub fn link_instead_of_home_assistant(&self) -> bool {
-        if self.opts.demo.is_some() {
-            return false;
-        }
-        if !self.ha_linked.get() {
-            log::info!("Home Assistant button while not linked: the link page");
-            self.screen.set_page("setup");
-            return true;
-        }
-        // No view on this device (an image without WPE WebKit, `[web] enabled = false`): the
-        // body's own Home Assistant page instead of a button that does nothing.
-        if !super::webview::present() {
-            log::info!("Home Assistant button without the view: the Home Assistant page");
-            self.screen.set_page("ha");
-            return true;
-        }
-        false
-    }
-
     fn start_link(&self) {
         if self.link.borrow().is_some() || self.opts.demo.is_some() {
             return;
@@ -6419,6 +7005,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_setup_link(None, &no_url, false);
             return;
         };
+        let cannot = cannot_link(&setup.hass_url);
         match crate::ha::link::Link::start(setup) {
             Ok(link) => {
                 let qr = qr_image(&link.authorize_url);
@@ -6434,7 +7021,7 @@ impl<S: Screen> Ui<S> {
                 log::warn!(event = "ha_link"; "Home Assistant link: {e}");
                 let l = self.locale.borrow();
                 self.screen
-                    .set_setup_link(None, &word(&l, "setup_cannot", &name), false);
+                    .set_setup_link(None, &word(&l, cannot, &name), false);
             }
         }
     }
@@ -6470,7 +7057,7 @@ impl<S: Screen> Ui<S> {
             Self::drop_loading_clip(&mut m);
         }
         self.wake(WakeSource::Start);
-        self.show(self.view.get());
+        self.show(self.phase.get());
     }
 
     /// The welcome page's languages: every locale file, each named in itself, and "Welcome"
@@ -6527,23 +7114,61 @@ impl<S: Screen> Ui<S> {
             log::info!("demo: nothing saved");
             return;
         };
-        let l = self.locale.borrow().clone();
         if let Err(e) = s.save_ha_url(url) {
             log::warn!("{}: {e}", s.path.display());
-            let line = l.text("find_failed").replace("{error}", &e.to_string());
+            let line = self
+                .locale
+                .borrow()
+                .text("find_failed")
+                .replace("{error}", &e.to_string());
             self.screen.set_find("none", &[], &line);
             return;
         }
         s.clear_setup_later();
-        self.screen.set_find(
-            "saving",
-            &[],
-            &word(&l, "find_saving", &self.character.name),
-        );
-        self.restart_timer
-            .start(TimerMode::SingleShot, Duration::from_millis(1500), || {
-                crate::signals::request_restart();
-            });
+        self.screen.set_find("saving", &[], "");
+        self.restart_soon(Why::HomeAssistant, RESTART_IN);
+    }
+
+    /// The body starts again `left` from now: the notice says so, over everything, until then.
+    fn restart_soon(&self, why: Why, left: Duration) {
+        log::info!(event = "restart_notice", left_ms = left.as_millis() as u64; "restarting soon: {why:?}");
+        self.wake(WakeSource::Setup);
+        self.show_restart(&why);
+        let now = Instant::now();
+        *self.restart.borrow_mut() = Some(Countdown::new(why, now, left));
+        self.tick_restart(now);
+    }
+
+    fn show_restart(&self, why: &Why) {
+        let l = self.locale.borrow();
+        let w = |k: &str| word(&l, k, &self.character.name);
+        let (key, what) = why.words();
+        self.screen.set_restart(Some(&RestartView {
+            title: w("restart_title"),
+            text: w(key).replace("{what}", what),
+            note: w("restart_note"),
+        }));
+    }
+
+    /// The countdown on the screen; true once it is over and the restart is the body's own.
+    fn tick_restart(&self, now: Instant) -> bool {
+        let r = self.restart.borrow();
+        let Some(n) = r.as_ref() else { return false };
+        let (seconds, left) = n.left(now);
+        self.screen.set_restart_left(seconds, left);
+        if n.why.ours() {
+            return n.over(now);
+        }
+        if n.late(now) {
+            drop(r);
+            self.restart_off();
+        }
+        false
+    }
+
+    fn restart_off(&self) {
+        *self.restart.borrow_mut() = None;
+        self.screen.set_restart(None);
     }
 
     /// The link's news (from [`Ui::poll`]).
@@ -6616,6 +7241,13 @@ impl<S: Screen> Ui<S> {
     fn on_page(self: &Rc<Self>, page: &str) {
         // Before anything is drawn: the remote screen's capture learns what may be sent.
         self.sync_remote();
+        // No scene of a Home Assistant that is away on the pages that set it up, and back to it
+        // when they are left without one.
+        if self.phase.get() == Phase::Offline
+            && (self.view.get() == Phase::Offline) == config_page(page)
+        {
+            self.show(Phase::Offline);
+        }
         // The link pages have their pose ("plug it in").
         self.refresh_home_pose();
         if self
@@ -6656,6 +7288,7 @@ impl<S: Screen> Ui<S> {
             // Its page as it is now (it waited while it was not seen), and the way home.
             self.render_board(false);
             self.board_home_show();
+            self.board_intro();
         } else if page == "home" {
             self.board_seen_again();
         }
@@ -6699,11 +7332,13 @@ impl<S: Screen> Ui<S> {
             "memories" => self.refresh_memories(),
             "what" => self.refresh_what(),
             "ha" => {
-                self.ha_send(crate::ha::setup::SetupCmd::Check, false);
+                self.ha_page_opened();
                 self.tick_usage(true);
             }
             "usage" => self.tick_usage(true),
             "trends" => self.refresh_trends(),
+            "to-check" => self.refresh_to_check(),
+            "intercom" => self.intercom_page_opened(),
             "city" => self.refresh_city(),
             _ => {}
         }
@@ -6712,7 +7347,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         if page == "home" && self.update_night(Instant::now()) {
-            self.show(self.view.get());
+            self.show(self.phase.get());
         }
     }
 
@@ -6721,6 +7356,7 @@ impl<S: Screen> Ui<S> {
         self.refresh_home();
         self.refresh_radio();
         self.refresh_sounds();
+        self.refresh_intercom_page();
         self.refresh_timers();
         self.refresh_chat();
         self.refresh_settings();
@@ -6837,8 +7473,7 @@ impl<S: Screen> Ui<S> {
         match pose_animation(&text, &dir) {
             Ok(a) => {
                 log::info!("pose {name:?}: animation {}", a.file.display());
-                m.pose_incoming =
-                    Some(anim::load_in_background(vec![a], self.character.background));
+                m.pose_incoming = Some(self.load_sheets(vec![a]));
             }
             Err(e) => log::warn!("{}: {e} (the pose stays still)", path.display()),
         }
@@ -7121,22 +7756,26 @@ impl<S: Screen> Ui<S> {
                 (w("next_alarm").replace("{when}", &when), days)
             });
         // The setup in Home Assistant needs the user (found by the check by itself): "Complete"
-        // when an AI appeared since, otherwise something to fix. Not while offline.
+        // when an AI appeared since, otherwise something to fix. Not while Home Assistant is away
+        // or cannot find the satellite: that card leads to the same page.
+        let link = self.link_state.get();
         let setup = {
             let p = self.ha_page.borrow();
-            (p.attention && self.ha_linked.get() && !offline).then(|| {
-                let complete = p.rows.iter().any(|r| r.key == "ha_agent_missing");
-                let k = if complete {
-                    "setup_card_complete"
-                } else {
-                    "setup_card_fix"
-                };
-                let name = &self.character.name;
-                (
-                    word(&l, &format!("{k}_title"), name),
-                    word(&l, &format!("{k}_text"), name),
-                )
-            })
+            (p.attention && self.ha_linked.get() && link != ha_ui::Link::Lost && !offline).then(
+                || {
+                    let complete = p.rows.iter().any(|r| r.key == "ha_agent_missing");
+                    let k = if complete {
+                        "setup_card_complete"
+                    } else {
+                        "setup_card_fix"
+                    };
+                    let name = &self.character.name;
+                    (
+                        word(&l, &format!("{k}_title"), name),
+                        word(&l, &format!("{k}_text"), name),
+                    )
+                },
+            )
         };
         // The way back to a mirrored screen, while the user is elsewhere.
         let mirror = d
@@ -7159,7 +7798,12 @@ impl<S: Screen> Ui<S> {
             status: if self.audio_down.get() {
                 Some((w("audio_down_title"), w("audio_down_text")))
             } else {
-                offline.then(|| (w("offline_title"), w("offline_text")))
+                None
+            },
+            link: if offline {
+                Some((w("offline_title"), w("offline_text")))
+            } else {
+                (link == ha_ui::Link::Lost).then(|| self.lost_words(&l))
             },
             setup,
             panel: self.panel_card(),
@@ -7180,7 +7824,7 @@ impl<S: Screen> Ui<S> {
                     } else {
                         format!("{} · {}", m.artist, m.source)
                     },
-                    true,
+                    !d.music_paused,
                 )
             }),
             answer: d
@@ -7240,6 +7884,7 @@ impl<S: Screen> Ui<S> {
         let custom = self.custom_pages();
         let radio = self.radio_source();
         let sounds = self.sounds_source();
+        let intercom = self.intercom_source();
         let data = self.widget_data.borrow();
         let sources = widgets::Sources {
             next: &next,
@@ -7257,6 +7902,7 @@ impl<S: Screen> Ui<S> {
             picks: &picks,
             radio: self.opts.radio.then_some(&radio),
             sounds: sounds.as_ref(),
+            intercom: intercom.as_ref(),
         };
         let mut pages = widgets::pages(&sources, &on, &words, now, &local_hm);
         // The markets in the order chosen, every one of them: one whose price has not come yet
@@ -7336,9 +7982,8 @@ impl<S: Screen> Ui<S> {
         let kind = page.kind;
         let count = match kind {
             WidgetKind::Quotes | WidgetKind::Cities | WidgetKind::Sensors => {
-                Some(self.widget_chosen(page))
+                self.widget_chosen(page)
             }
-            WidgetKind::Check | WidgetKind::Playing | WidgetKind::Home | WidgetKind::Custom => None,
             WidgetKind::Notes => return l.text("widgets_hint_notes").to_string(),
             WidgetKind::Radio => {
                 return super::radio_view::favourites_hint(&self.radio.borrow().favourites, &|k| {
@@ -7347,15 +7992,13 @@ impl<S: Screen> Ui<S> {
             }
             _ => return String::new(),
         };
-        let browser = l.text("widgets_hint_browser");
-        match count {
-            Some(n) if n > 0 => format!(
-                "{} · {browser}",
-                l.text(&format!("widgets_hint_{}", kind.key()))
-                    .replace("{n}", &n.to_string())
-            ),
-            _ => browser.to_string(),
-        }
+        // Where they are chosen, how many or none yet.
+        format!(
+            "{} · {}",
+            l.text(&format!("widgets_hint_{}", kind.key()))
+                .replace("{n}", &count.to_string()),
+            l.text("widgets_hint_browser")
+        )
     }
 
     /// How many items of a page are chosen from the browser (markets, cities, sensors).
@@ -7607,7 +8250,7 @@ impl<S: Screen> Ui<S> {
                 // The brain's texts ("6 memories", the reminders' tile) are written when its
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
-                self.show(self.view.get());
+                self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {
                     self.language_pending.set(false);
@@ -7758,6 +8401,14 @@ impl<S: Screen> Ui<S> {
         );
         drop(l);
         self.refresh_widget();
+    }
+
+    /// The page of what to check: which doors and windows are open, which batteries are low.
+    fn refresh_to_check(&self) {
+        let l = self.locale.borrow();
+        let (openings, batteries) =
+            widgets::check_lists(&self.widget_data.borrow().check, l.text("widget_open"));
+        self.screen.set_to_check(&openings, &batteries);
     }
 
     /// The markets' or the sensors' page, as the data is now.
@@ -8049,7 +8700,7 @@ impl<S: Screen> Ui<S> {
         let (on, start, end) = self.desk.borrow().night;
         let ha = if !self.ha_linked.get() {
             l.text("ha_not_linked")
-        } else if self.view.get() == Phase::Offline {
+        } else if self.link_state.get() == ha_ui::Link::Away {
             l.text("ha_not_answering")
         } else {
             l.text("ha_connected")
@@ -8077,6 +8728,8 @@ impl<S: Screen> Ui<S> {
                     .text("update_available_short")
                     .replace("{v}", env!("CARGO_PKG_VERSION"))
                     .replace("{new}", &r.version),
+                // The demos' own, always the same: the golden screenshots outlive a release.
+                None if self.opts.demo.is_some() => "home-companion 1.2.3".into(),
                 None => format!("home-companion {}", env!("CARGO_PKG_VERSION")),
             },
             screen_status: screen,
@@ -8085,220 +8738,6 @@ impl<S: Screen> Ui<S> {
             night_start: start,
             night_end: end,
         });
-    }
-
-    // ---- Settings → Home Assistant ----------------------------------------------------------
-
-    pub fn set_ha_setup(&self, s: crate::ha::setup::Setup) {
-        *self.ha_setup.borrow_mut() = Some(s);
-        self.refresh_settings();
-    }
-
-    fn ha_configured(&self) -> bool {
-        self.opts.state_dir.as_ref().is_some_and(|d| {
-            crate::ha::setup::State::load(&d.join(crate::ha::setup::STATE_FILE)).configured
-        })
-    }
-
-    /// A run of the setup thread; `asked` = by the user ("Set up", "Check and repair", "Repair").
-    fn ha_send(&self, cmd: crate::ha::setup::SetupCmd, asked: bool) {
-        // One run at a time: taps while one runs are ignored (the button is off too).
-        if asked && self.ha_page.borrow().busy {
-            return;
-        }
-        if let Some(s) = self.ha_setup.borrow().as_ref() {
-            if asked {
-                // Busy at once, before the thread says so: a second tap finds it busy.
-                self.ha_page.borrow_mut().busy = true;
-                let mut p = self.ha_page.borrow_mut();
-                p.asked = true;
-                p.done = false;
-                p.status.clear();
-            }
-            let _ = s.tx.send(cmd);
-        }
-        self.render_ha();
-    }
-
-    fn render_ha(&self) {
-        use crate::ha::setup::Level;
-        let l = self.locale.borrow();
-        let name = &self.character.name;
-        let p = self.ha_page.borrow();
-        let rows = if p.rows.is_empty() {
-            crate::ha::setup::ROWS
-                .iter()
-                .map(|id| crate::ha::setup::Row {
-                    id: id.to_string(),
-                    level: Level::Unknown,
-                    key: format!("ha_{id}_unknown"),
-                    args: Vec::new(),
-                    repair: false,
-                })
-                .collect()
-        } else {
-            p.rows.clone()
-        };
-        let lines = rows
-            .iter()
-            .filter(|r| r.id != "link" || r.level != Level::Ok)
-            .map(|r| super::HaLine {
-                id: r.id.clone(),
-                label: word(&l, &format!("ha_row_{}", r.id), name),
-                detail: r.detail(|k| word(&l, k, name)),
-                level: match r.level {
-                    Level::Ok => 0,
-                    Level::Warn => 1,
-                    Level::Bad => 2,
-                    Level::Skipped => 3,
-                    Level::Unknown => 4,
-                },
-                repair: r.repair,
-            })
-            .collect();
-        // The line is only a failure now (the pop-up says what it is doing).
-        let status = if p.busy {
-            String::new()
-        } else {
-            p.status.clone()
-        };
-        let picks = ha_picks(&p.choices, |k| word(&l, k, name));
-        if !p.picking.is_empty() {
-            let rows: Vec<(String, String, bool)> = p
-                .choices
-                .of(&p.picking)
-                .iter()
-                .map(|o| {
-                    let on = o.id == p.choices.current_of(&p.picking);
-                    (o.id.clone(), o.name.clone(), on)
-                })
-                .collect();
-            self.screen.set_ha_pick(
-                &word(&l, &format!("ha_choice_{}", p.picking), name),
-                &word(&l, &format!("ha_choice_{}_hint", p.picking), name),
-                &rows,
-            );
-        }
-        self.screen.set_ha_page(&super::HaPageView {
-            rows: lines,
-            status,
-            busy: p.busy,
-            configured: p.demo_configured || self.ha_configured(),
-            done: p.done && !p.busy,
-            picks,
-            step: p.step.clone(),
-            // The pop-up only for what the user asked (a check when the page opens is silent).
-            popup: p.busy && p.asked,
-        });
-    }
-
-    fn poll_ha(&self) {
-        use crate::ha::setup::{Level, SetupEvent};
-        let mut got = Vec::new();
-        if let Some(s) = self.ha_setup.borrow().as_ref() {
-            got.extend(s.rx.try_iter());
-        }
-        self.tick_usage(false);
-        // The precise use is quiet: no wake, no page to redraw.
-        got.retain(|ev| {
-            let SetupEvent::Usage(p) = ev else {
-                return true;
-            };
-            *self.usage_precise.borrow_mut() = p.clone();
-            self.render_usage();
-            false
-        });
-        if got.is_empty() {
-            return;
-        }
-        // A step of the setup moved the page on: bright again.
-        self.wake(WakeSource::Setup);
-        let mut settings = false;
-        for ev in got {
-            let mut p = self.ha_page.borrow_mut();
-            match ev {
-                SetupEvent::Busy(b) => {
-                    let was = p.busy;
-                    p.busy = b;
-                    if !b {
-                        p.step.clear();
-                    }
-                    if was && !b && p.asked {
-                        p.asked = false;
-                        let fine = !p.rows.iter().any(|r| r.level == Level::Bad);
-                        if p.status.is_empty() && fine {
-                            // No line over the rows (it moved them): the character bows and
-                            // says it.
-                            p.done = true;
-                            drop(p);
-                            // On the page the hands leave the keys (the laptop's clips); left
-                            // already: the bow, then the satisfied pose on the home.
-                            if self.screen.get_page() != "ha" {
-                                let now = Instant::now();
-                                self.motion.borrow_mut().seq.done(now);
-                                // After the bow (anim's `done`, 3 s).
-                                self.satisfied
-                                    .set(Some((now + BOW, now + BOW + SATISFIED_FOR)));
-                            }
-                            let said =
-                                word(&self.locale.borrow(), "ha_ready_say", &self.character.name);
-                            self.send(UiEvent::Say(said));
-                        }
-                    }
-                }
-                SetupEvent::Rows(rows) => {
-                    // While it works: the row that just changed says what it did.
-                    if p.busy {
-                        if let Some(r) = rows.iter().find(|r| !p.rows.contains(r)) {
-                            let l = self.locale.borrow();
-                            let name = &self.character.name;
-                            p.step = format!(
-                                "{} · {}",
-                                word(&l, &format!("ha_row_{}", r.id), name),
-                                r.detail(|k| word(&l, k, name))
-                            );
-                        }
-                    }
-                    p.rows = rows;
-                }
-                SetupEvent::Choices(c) => p.choices = c,
-                SetupEvent::Failed(why) => {
-                    let (key, err) = why.split_once('\u{1f}').unwrap_or((why.as_str(), ""));
-                    p.status = word(&self.locale.borrow(), key, &self.character.name)
-                        .replace("{error}", err);
-                }
-                SetupEvent::Attention(a) => {
-                    p.attention = a;
-                    settings = true;
-                }
-                // Taken above.
-                SetupEvent::Usage(_) => {}
-                SetupEvent::Unlinked => {
-                    *p = HaPage::default();
-                    drop(p);
-                    *self.usage_precise.borrow_mut() = None;
-                    self.render_usage();
-                    log::info!(event = "ha_setup"; "unlinked: what the body made is removed, the link too");
-                    self.ha_linked.set(false);
-                    settings = true;
-                    // Back to Altro: the Home Assistant tile says "not linked" and opens the QR code.
-                    if self.screen.get_page() == "ha" {
-                        self.screen.set_page("altro");
-                    }
-                }
-            }
-        }
-        self.render_ha();
-        // A job started or ended on the page: the laptop's keys.
-        if self.screen.get_page() == "ha" {
-            self.page_motion();
-        }
-        if settings {
-            self.refresh_settings();
-            self.refresh_tiles();
-            // The home's "to fix" card follows the attention at once.
-            self.refresh_home();
-        }
     }
 
     // ---- the shopping list --------------------------------------------------------------------
@@ -8390,7 +8829,27 @@ impl<S: Screen> Ui<S> {
         data.people = d.people.clone();
         drop(data);
         drop(curves);
+        if self.screen.get_page() == "to-check" {
+            self.refresh_to_check();
+        }
         self.refresh_widget();
+    }
+
+    /// The intercom's window; it wakes the screen, whatever it was doing.
+    fn show_intercom(&self, v: Option<&crate::intercom::View>) {
+        self.intercom_live.set(v.is_some_and(|v| v.shown.live()));
+        self.intercom_window.set(v.is_some());
+        let Some(v) = v else {
+            self.screen.set_intercom(None);
+            self.sync_remote();
+            return;
+        };
+        let w = super::IntercomWindow::of(v, &self.locale.borrow());
+        self.screen.set_intercom(Some(&w));
+        self.sync_remote();
+        self.motion.borrow_mut().awake.end_sleep();
+        self.wake(WakeSource::Conversation);
+        self.screen.set_control_open(false);
     }
 
     /// What Home Assistant's thread says.
@@ -8424,6 +8883,14 @@ impl<S: Screen> Ui<S> {
             HubMsg::Link { up, last_seen } => {
                 super::webview::set_ha_link(up, last_seen);
                 self.board_link(up);
+                self.hub_link(up);
+                if up {
+                    self.rooms_changed();
+                }
+            }
+            HubMsg::RoomsChanged => self.rooms_changed(),
+            HubMsg::Intercom(s) => {
+                self.send(UiEvent::Intercom(crate::intercom::Cmd::Signal(s)));
             }
             HubMsg::Screen(true) => self.wake(WakeSource::HomeAssistant),
             HubMsg::Screen(false) => self.screen_off_by("Home Assistant"),
@@ -8477,8 +8944,11 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
         // Told to Home Assistant (an automation may tick a task off, say): only a real OK, and
-        // only for a card that has an id; a channel send, nothing waits for it.
-        if let Some(id) = taken.and_then(|card| card.id)
+        // only for a card that has an id; a channel send, nothing waits for it. The body's own
+        // (a missed alarm) is none of its business.
+        if let Some(id) = taken
+            .and_then(|card| card.id)
+            .filter(|id| !id.starts_with(MISSED_ALARM))
             && let Some(tx) = self.hub_tx.borrow().as_ref()
         {
             let _ = tx.send(HubCmd::Fire {
@@ -9157,11 +9627,16 @@ impl<S: Screen> Ui<S> {
         self.render_house();
     }
 
-    /// A touch at (x, y) is for a card of the house over Home Assistant's view (the Yes/No
-    /// question takes every touch; the done strip its own).
+    /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
+    /// question, its done pop-up, the intercom's window and the notice of a restart take every touch (a tap around one
+    /// that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
-        if h.ask.is_some() {
+        if self.restart.borrow().is_some()
+            || h.ask.is_some()
+            || h.popup()
+            || self.intercom_window.get()
+        {
             return true;
         }
         // The card: 672 x 88 centred at the top, at the bottom during a conversation (its bar
@@ -9171,7 +9646,8 @@ impl<S: Screen> Ui<S> {
         } else {
             24.0
         };
-        h.done.is_some() && (304.0..976.0).contains(&x) && (y0..y0 + 88.0).contains(&y)
+        let x0 = (super::fit::layout_width() - 672.0) / 2.0;
+        h.done.is_some() && (x0..x0 + 672.0).contains(&x) && (y0..y0 + 88.0).contains(&y)
     }
 
     /// "Spegni lo schermo": the backlight off until a touch, a key or the wake word (the
@@ -9294,6 +9770,9 @@ impl<S: Screen> Ui<S> {
 pub(crate) const BAR_ANSWER: usize = 70;
 /// Who answers (one brain for now: Home Assistant's Assist pipeline).
 const BRAIN: &str = "Home Assistant";
+/// How the id of a missed alarm's card starts (its time follows): the body's own card among
+/// Home Assistant's.
+const MISSED_ALARM: &str = "home-companion-missed-alarm-";
 /// "Now" in demo mode: 2026-11-03 14:25 UTC (tools/shoot-golden.sh runs with TZ=UTC).
 const DEMO_NOW: f64 = 1_793_715_900.0;
 /// The evening demos' "now": DEMO_NOW + 4 h 45 min = 19:10, after the sample's sunset.
@@ -9373,7 +9852,12 @@ pub fn find_view(
         Outcome::Found(f) if !f.is_empty() => (
             "found",
             f.iter().map(|f| (f.name.clone(), f.url.clone())).collect(),
-            String::new(),
+            // Shown, but not to be picked (`set_find`): why.
+            if f.iter().any(|f| f.url.starts_with("https://")) {
+                word("setup_https")
+            } else {
+                String::new()
+            },
         ),
         Outcome::Found(_) => ("none", Vec::new(), word("find_none_text")),
         Outcome::NotInstalled => ("none", Vec::new(), word("find_missing")),
@@ -9530,14 +10014,6 @@ mod tests {
             }),
             State::Link
         );
-        assert_eq!(
-            home_state_of(HomeMoment {
-                mic_off: true,
-                linking: true,
-                ..m
-            }),
-            State::Muted
-        );
     }
 
     #[test]
@@ -9564,21 +10040,23 @@ mod tests {
         // A state without a pose of its own, or no such name: the card shows alone.
         assert_eq!(card_look_of("timer_finished", false, alfred), None);
         assert_eq!(card_look_of("laundry", false, alfred), None);
+        // Nor is the microphone off a pose any more: it is the lamp.
+        assert_eq!(card_look_of("muted", false, alfred), None);
     }
 
     #[test]
     fn a_card_s_pose_in_place_of_the_moment_s() {
         let card = Some(Look::Own(State::Thinking));
         // On the home a card's pose over any moment's pose.
-        for moment in [State::Idle, State::Muted, State::Working, State::Nod] {
+        for moment in [State::Idle, State::Satisfied, State::Working, State::Nod] {
             assert_eq!(
                 home_look_of(card.clone(), false, moment),
                 card.clone().unwrap()
             );
         }
         assert_eq!(
-            home_look_of(None, false, State::Muted),
-            Look::Own(State::Muted)
+            home_look_of(None, false, State::Satisfied),
+            Look::Own(State::Satisfied)
         );
         // The settings and More pages keep theirs: the moment's (idle, link, working).
         assert_eq!(
@@ -9638,8 +10116,7 @@ mod tests {
             current: Choice {
                 ai: "b".into(),
                 stt: "stt.one".into(),
-                tts: String::new(),
-                voice: String::new(),
+                ..Default::default()
             },
             ..Default::default()
         };
@@ -9667,6 +10144,303 @@ mod tests {
             }
             assert_ne!(l.text("ha_choice_voice_default"), "ha_choice_voice_default");
         }
+    }
+
+    /// A device without Home Assistant's view: its button opens the board; not linked, the link page.
+    #[test]
+    fn without_the_view_the_home_assistant_button_opens_the_board() {
+        let (ui, dir, rx) = headless_ui_rx("ha-board");
+        let w = &ui.screen;
+        ui.end_loading();
+        assert!(!super::super::webview::present());
+        ui.ha_linked.set(true);
+        w.set_page("home".into());
+        // Home Assistant answers and nothing is to fix (its own page comes first otherwise).
+        ui.link_state.set(ha_ui::Link::Fine);
+        w.invoke_home_assistant_clicked();
+        assert_eq!(w.get_page(), "board");
+        w.set_page("home".into());
+        ui.ha_linked.set(false);
+        w.invoke_home_assistant_clicked();
+        assert_ne!(w.get_page(), "board");
+        drop(rx);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The first setup: the room is asked once by itself after the link, again if nobody answered,
+    /// and the name it gives keeps the page busy until the body starts again.
+    #[test]
+    fn the_room_is_asked_before_the_first_setup() {
+        use crate::ha::setup::{Choices, Pick, Setup, SetupCmd, SetupEvent};
+        let (ui, dir, rx) = headless_ui_rx("ha-room");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        ui.ha_page.borrow_mut().after_link = true;
+        w.set_page("ha".into());
+        events
+            .send(SetupEvent::Choices(Choices {
+                room: vec![Pick {
+                    id: "kitchen".into(),
+                    name: "Kitchen".into(),
+                }],
+                ..Default::default()
+            }))
+            .unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha-pick");
+        // Nobody there: home by itself, and "Set up" asks again, once.
+        ui.room_left();
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_check();
+        assert_eq!(w.get_page(), "ha-pick");
+        assert_eq!(asked(), []);
+
+        // Left without a choice, "Set up" again: the plain name is wanted.
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_check();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        assert!(ui.settings.as_ref().unwrap().room_left_out());
+        ui.settings.as_ref().unwrap().save_room_left_out(false);
+        // Started some other way: the setup sends back to the room, without a word.
+        events.send(SetupEvent::Busy(true)).unwrap();
+        events.send(SetupEvent::AskRoom).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha-pick");
+        assert!(!w.get_ha_busy());
+
+        w.invoke_ha_picked("kitchen".into());
+        assert_eq!(asked(), [SetupCmd::Choose("room".into(), "kitchen".into())]);
+        w.set_page("ha".into());
+        events.send(SetupEvent::Busy(true)).unwrap();
+        events
+            .send(SetupEvent::Renamed("Alfred Kitchen".into()))
+            .unwrap();
+        ui.poll_ha();
+        let _ = rx.try_iter().count();
+        w.invoke_ha_check();
+        ui.poll_ha();
+        assert_eq!(asked(), [], "nothing more with the old name");
+        // The notice, over the page: why, and a countdown; not the setup's own pop-up under it.
+        assert!(w.get_ha_busy() && !w.get_ha_popup());
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Now called \"Alfred Kitchen\". Restarting to take the new name…"
+        );
+        assert_eq!(w.get_restart_seconds(), 5);
+        let now = Instant::now();
+        assert!(!ui.tick_restart(now + Duration::from_secs(3)));
+        assert_eq!(w.get_restart_seconds(), 2);
+        assert!(
+            ui.tick_restart(now + RESTART_IN),
+            "the body restarts itself"
+        );
+        assert!(ui.settings.as_ref().is_some_and(|s| s.ha_resume()));
+        assert!(
+            !rx.try_iter()
+                .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Say(_))))
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update: the installer says when it restarts the body, and the same notice counts down;
+    /// it goes if the install fails instead, or if the restart never comes.
+    #[test]
+    fn the_notice_of_an_updates_restart() {
+        let (ui, dir) = headless_ui("update-restart");
+        let w = &ui.screen;
+        let st = |phase: &str, left| crate::update::Status {
+            phase: phase.into(),
+            version: "1.2.3".into(),
+            left,
+            at: 1000,
+            ..Default::default()
+        };
+        ui.update_restart_check(&st("installing", 0), 1001);
+        assert!(!w.get_restart_shown());
+        ui.update_restart_check(&st("installing", 5), 1001);
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Version 1.2.3 is installed. Restarting to use it…"
+        );
+        assert_eq!(w.get_restart_seconds(), 4);
+        assert!(ui.house_overlay(1.0, 1.0), "over Home Assistant's view too");
+        let now = Instant::now();
+        assert!(!ui.tick_restart(now + RESTART_IN), "not the body's restart");
+        assert!(w.get_restart_shown());
+        ui.update_restart_check(&st("rolled-back", 0), 1008);
+        assert!(!w.get_restart_shown());
+        ui.update_restart_check(&st("installing", 5), 1001);
+        assert!(!ui.tick_restart(now + Duration::from_secs(60)));
+        assert!(!w.get_restart_shown(), "it never came");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Back after the restart for the name: the start-up says so, then Home Assistant's page at
+    /// once (nothing connects to a satellite not set up yet), the room not asked again.
+    #[test]
+    fn the_setup_goes_on_after_the_restart() {
+        use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, |d| {
+            Settings::in_dir(d).save_ha_resume(true)
+        });
+        let w = &ui.screen;
+        assert!(w.get_starting());
+        assert_eq!(
+            w.get_phrase_starting(),
+            "Restarted: going on from where we were…"
+        );
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.resume_ha();
+        assert!(!w.get_starting());
+        assert_eq!(w.get_page(), "ha");
+        assert!(!ui.settings.as_ref().unwrap().ha_resume(), "once");
+        events
+            .send(SetupEvent::Choices(Choices {
+                room: vec![Pick {
+                    id: "kitchen".into(),
+                    name: "Kitchen".into(),
+                }],
+                current: Choice {
+                    room: "kitchen".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }))
+            .unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_page(), "ha", "the room is known");
+        let _ = cmds.try_iter().count();
+        w.invoke_ha_check();
+        assert!(cmds.try_iter().any(|c| c == SetupCmd::Repair));
+        assert_eq!(w.get_page(), "ha");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Home Assistant up but not connected to the satellite: not "not answering", its own card;
+    /// the card and the Home Assistant button repair at once, and the page never ends mute.
+    #[test]
+    fn home_assistant_that_cannot_find_the_satellite() {
+        use crate::ha::presence::{GRACE, Presence};
+        use crate::ha::setup::{Level, Row, Setup, SetupCmd, SetupEvent};
+        use slint::Model;
+        let row = |level, key: &str| Row {
+            id: key.split('_').nth(1).unwrap().into(),
+            level,
+            key: key.into(),
+            args: vec![("address".into(), "192.0.2.99:10700".into())],
+            repair: false,
+        };
+        let (ui, dir, rx) = headless_ui_rx("ha-lost");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.widget_on.borrow_mut().clear();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        ui.set_presence(Presence::away_for(GRACE));
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let card = || {
+            let c = w.get_cards().row_data(0);
+            c.map(|c| c.title.to_string()).unwrap_or_default()
+        };
+
+        // Away: the scene and today's card.
+        ui.show(Phase::Offline);
+        assert_eq!(card(), "Home Assistant is not answering");
+        assert!(w.get_offline() && ui.view.get() == Phase::Offline);
+        // It is back, its integrations are starting: nothing to say yet.
+        ui.hub_link(true);
+        assert_eq!((card().as_str(), ui.view.get()), ("", Phase::Home));
+        assert!(!w.get_offline());
+        // It does not find the satellite.
+        ui.hub_up
+            .set(Instant::now().checked_sub(Duration::from_secs(60)));
+        ui.tick_link(Instant::now());
+        assert_eq!(card(), "Home Assistant cannot find Alfred");
+        assert_eq!(ui.view.get(), Phase::Home, "not the scene of an absence");
+
+        // The card: the page, repairing already, once.
+        w.invoke_ha_fix();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        ui.on_page("ha");
+        assert_eq!(asked(), []);
+        assert_eq!(w.get_page(), "ha");
+        assert!(w.get_ha_busy() && w.get_ha_popup());
+
+        // It could not: the page says so with the row's why, and stays.
+        let bad = row(Level::Bad, "ha_wyoming_refused");
+        events
+            .send(SetupEvent::Rows(vec![
+                bad.clone(),
+                row(Level::Ok, "ha_mcp_ok"),
+            ]))
+            .unwrap();
+        events.send(SetupEvent::Attention(true)).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        let _ = rx.try_iter().count();
+        ui.poll_ha();
+        assert_eq!(w.get_ha_summary_title(), "One thing needs fixing");
+        assert!(w.get_ha_summary_text().starts_with("I tried"));
+        let why = w.get_ha_urgent().row_data(0).unwrap();
+        assert!(why.detail.contains("192.0.2.99"), "{}", why.detail);
+        assert_eq!(w.get_ha_rows().row_count(), 1);
+        assert!(w.get_ha_to_repair() && !w.get_ha_done());
+        assert!(
+            rx.try_iter()
+                .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Say(_))))
+        );
+        assert!(ui.ha_page_waits(None, Instant::now()), "not home by itself");
+
+        // Repaired: all set, the button is an OK that goes back.
+        crate::ha::setup::State {
+            configured: true,
+            ..Default::default()
+        }
+        .save(&dir.join(crate::ha::setup::STATE_FILE))
+        .unwrap();
+        w.invoke_ha_check();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        events
+            .send(SetupEvent::Rows(vec![row(Level::Ok, "ha_wyoming_moved")]))
+            .unwrap();
+        events.send(SetupEvent::Attention(false)).unwrap();
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(w.get_ha_summary_title(), "All set");
+        assert!(w.get_ha_done() && !w.get_ha_to_repair());
+        assert_eq!(w.get_ha_urgent().row_count(), 0);
+        assert!(!ui.ha_page_waits(None, Instant::now()));
+        ui.presence.borrow().set(true);
+        ui.show(Phase::Home);
+        assert_eq!(card(), "");
+
+        // The Home Assistant button with something broken: the same, and then the view.
+        ui.ha_page.borrow_mut().attention = true;
+        assert!(ui.link_instead_of_home_assistant());
+        assert!(ui.ha_page.borrow().wanted);
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        // Asked while a check by itself runs: after it.
+        ui.ha_page.borrow_mut().asked = false;
+        w.invoke_ha_fix();
+        assert_eq!(asked(), []);
+        events.send(SetupEvent::Busy(false)).unwrap();
+        ui.poll_ha();
+        assert_eq!(asked(), [SetupCmd::Repair]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The first-start pages' controls on a headless window: each one does what it says.
@@ -9697,9 +10471,11 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: true,
+            can_suspend: false,
             first_start: crate::settings::FirstStart {
                 language: true,
                 home_assistant: true,
+                pick: true,
             },
             link: None,
             update: None,
@@ -9709,6 +10485,8 @@ mod tests {
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
+        // A device that cannot be suspended: no Suspend in Settings.
+        assert!(!w.get_suspend_shown());
         // The welcome page first, with every locale.
         assert_eq!(w.get_page(), "welcome");
         assert!(w.get_welcome_rows().row_count() >= 2);
@@ -9734,15 +10512,21 @@ mod tests {
         let s = Settings::in_dir(&dir);
         assert_eq!(s.ha_url().as_deref(), Some("http://192.0.2.10:8123"));
         assert_eq!(w.get_find_state(), "saving");
-        assert!(ui.restart_timer.running());
-        ui.restart_timer.stop();
+        assert!(w.get_restart_shown());
+        assert_eq!(
+            w.get_restart_text(),
+            "Mi riavvio per collegarmi a questo Home Assistant…"
+        );
+        assert_eq!(w.get_restart_seconds(), 5);
+        ui.restart_off();
+        assert!(!w.get_restart_shown());
         // "Later": not again at start; a pick afterwards brings the link page back.
         w.invoke_setup_later();
         assert!(s.setup_later());
         w.invoke_find_pick("http://192.0.2.11:8123".into());
         assert!(!s.setup_later());
         assert_eq!(s.ha_url().as_deref(), Some("http://192.0.2.11:8123"));
-        ui.restart_timer.stop();
+        ui.restart_off();
         // Settings → how readily he answers to his name: normal at first, one step at a time,
         // never past the ends; each step told to the core (which saves it and applies it).
         assert_eq!(w.get_wake_step(), 0);
@@ -9798,6 +10582,119 @@ mod tests {
             })
             .collect();
         assert_eq!(sent, [4, 1, 10]);
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The intercom's buttons pressed from the remote screen: none that opens the room's
+    /// microphone, from its widget or from a message's window; what only listens or closes, yes.
+    #[test]
+    fn the_remote_screen_never_opens_the_intercoms_microphone() {
+        use crate::intercom::{Button, Cmd, Press, Shown, View};
+        let (ui, dir, rx) = headless_ui_rx("remote-intercom");
+        let w = &ui.screen;
+        let sent = || -> Vec<Cmd> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(c)) => Some(c),
+                    _ => None,
+                })
+                .collect()
+        };
+        let press = || {
+            for (action, room) in [
+                ("call", "Kitchen"),
+                ("message", "Kitchen"),
+                ("all", ""),
+                ("reply", ""),
+                ("listen", ""),
+            ] {
+                w.invoke_intercom_action(action.into(), room.into());
+            }
+            ui.apply(UiCommand::Intercom(Some(View {
+                shown: Shown::Message {
+                    heard: true,
+                    again: true,
+                },
+                name: "Kitchen".into(),
+            })));
+            w.invoke_intercom_answered(true);
+            w.invoke_intercom_answered(false);
+            w.invoke_intercom_closed();
+        };
+        ui.press_starts(true);
+        press();
+        // The widget's Listen, the window's Repeat (it only plays) and its cross.
+        let listen = Cmd::Press(Press::Listen);
+        let (again, close) = (Cmd::Button(Button::No), Cmd::Button(Button::Close));
+        assert_eq!(sent(), [listen, again, close]);
+        // The finger of someone in the room: all of them.
+        ui.press_starts(false);
+        press();
+        assert_eq!(sent().len(), 8);
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The link page goes back to the search: the Home Assistant picked was the wrong one, moved,
+    /// or cannot be used. Not when its address is the configuration's, nor once linked.
+    #[test]
+    fn the_link_page_searches_again() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir) = headless_ui("setup-search");
+        let w = &ui.screen;
+        let tap = || {
+            // The band's middle button.
+            let position = slint::LogicalPosition::new(830.0, 708.0);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        w.set_page("setup".into());
+        assert_eq!(w.get_page(), "setup", "an address is there");
+        w.set_setup_search(false);
+        tap();
+        assert_eq!(w.get_page(), "setup", "the configuration's address");
+        w.set_setup_search(true);
+        w.set_setup_link(None, "", true);
+        tap();
+        assert_eq!(w.get_page(), "setup", "linked");
+        w.set_setup_link(None, "", false);
+        tap();
+        assert_eq!(w.get_page(), "find-ha");
+        assert_eq!(w.get_find_state(), "searching");
+        // An https address (saved before, or the configuration's) is not blamed on the network.
+        assert_eq!(cannot_link("https://ha.example"), "setup_https");
+        assert_eq!(cannot_link("http://ha.example:8123"), "setup_cannot");
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The home's music card shows the play glyph while the music is paused, as the music page.
+    #[test]
+    fn the_homes_music_card_follows_the_pause() {
+        use slint::Model;
+        let (ui, dir) = headless_ui("music-card-pause");
+        for playing in [true, false, true] {
+            ui.apply(UiCommand::Music(Some(crate::airplay::NowPlaying {
+                title: "Azzurro".into(),
+                source: "iPhone".into(),
+                playing,
+                ..Default::default()
+            })));
+            let card = ui
+                .screen
+                .get_cards()
+                .iter()
+                .find(|c| c.kind == "music")
+                .expect("the music's card");
+            assert_eq!(card.paused, !playing);
+            assert_eq!(ui.screen.get_music_paused(), !playing);
+        }
         drop(ui);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -10020,6 +10917,33 @@ mod tests {
     /// sent at once and waiting for its state, a failure shown, a shutter asking first, a
     /// level sent at most every 300 ms and when the finger lifts, and one question at a time
     /// with the brain's.
+    /// The empty board explains itself the first time only.
+    #[test]
+    fn the_empty_boards_first_time() {
+        let (ui, dir) = headless_ui("board-intro");
+        let w = &ui.screen;
+        w.set_page("board".into());
+        ui.on_page("board");
+        assert_eq!(w.get_dialog(), "board-intro");
+        w.set_dialog("".into());
+        ui.on_page("home");
+        ui.on_page("board");
+        assert_eq!(w.get_dialog(), "", "once");
+        assert!(Settings::in_dir(&dir).board_intro_seen());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_board_with_tiles_needs_no_introduction() {
+        let (ui, dir) = headless_ui("board-intro-tiles");
+        let (b, ..) = board_ui::demo_board(false);
+        assert!(ui.replace_board(b).is_empty());
+        ui.on_page("board");
+        assert_eq!(ui.screen.get_dialog(), "");
+        assert!(!Settings::in_dir(&dir).board_intro_seen());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_boards_taps_levels_and_question() {
         use board_ui::Place;
@@ -10238,6 +11162,206 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The done card's pop-up and its strip over Home Assistant's view take their touches: the
+    /// pop-up all of them (its Undo, its ✕, a tap around it), whichever window it comes from;
+    /// the strip where it is drawn, on a wider layout too.
+    #[test]
+    fn the_done_cards_touches_over_home_assistants_view() {
+        let (ui, dir) = headless_ui("house-overlay");
+        assert!(!ui.house_overlay(640.0, 400.0));
+        let now = Instant::now();
+        ui.house
+            .borrow_mut()
+            .changed(1, "Kitchen light: off".into(), true, now);
+        assert!(ui.house.borrow().popup());
+        for (x, y) in [(640.0, 480.0), (640.0, 60.0), (20.0, 780.0)] {
+            assert!(ui.house_overlay(x, y), "the pop-up at {x}, {y}");
+        }
+        // Its window closed: the strip at the top, its own touches only.
+        assert!(ui.house.borrow_mut().close_popup());
+        assert!(ui.house_overlay(310.0, 60.0) && ui.house_overlay(970.0, 60.0));
+        for (x, y) in [(640.0, 480.0), (300.0, 60.0), (980.0, 60.0), (640.0, 120.0)] {
+            assert!(!ui.house_overlay(x, y), "beside the strip at {x}, {y}");
+        }
+        // The same question's window once it is done (a shutter after its yes).
+        ui.house
+            .borrow_mut()
+            .confirm(2, "Close?".into(), Vec::new(), 100, 0.0);
+        ui.house.borrow_mut().pending(2, 0);
+        ui.house
+            .borrow_mut()
+            .changed(2, "Blind: closed".into(), true, now);
+        ui.house
+            .borrow_mut()
+            .confirm_done(2, Some(true), "voice", Vec::new(), now);
+        assert!(ui.house.borrow().ask.is_none() && ui.house.borrow().popup_from_ask());
+        assert!(
+            ui.house_overlay(640.0, 480.0),
+            "the question's window, done"
+        );
+        // A panel wider than 16:10 (1600 logical pixels): the strip is centred there.
+        ui.house.borrow_mut().close_popup();
+        super::super::fit::set_layout_width(1600.0);
+        let hits = [320.0, 470.0, 1130.0, 1140.0].map(|x| ui.house_overlay(x, 60.0));
+        super::super::fit::set_layout_width(super::super::fit::LAYOUT_W);
+        assert_eq!(hits, [false, true, true, false]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The intercom's window over Home Assistant's view takes every touch, as its dialog does
+    /// anywhere else: its buttons, and a tap around a card that only tells, which closes it.
+    #[test]
+    fn the_intercoms_touches_over_home_assistants_view() {
+        use crate::intercom::{Shown, View};
+        let (ui, dir) = headless_ui("intercom-overlay");
+        for shown in [
+            Shown::Incoming,
+            Shown::Theirs,
+            Shown::Message {
+                heard: false,
+                again: true,
+            },
+            Shown::MissedCall,
+        ] {
+            ui.show_intercom(Some(&View {
+                shown,
+                name: "Kitchen".into(),
+            }));
+            for (x, y) in [(640.0, 480.0), (450.0, 520.0), (20.0, 780.0)] {
+                assert!(ui.house_overlay(x, y), "{shown:?} at {x}, {y}");
+            }
+            ui.show_intercom(None);
+            assert!(!ui.house_overlay(640.0, 480.0), "{shown:?} closed");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A finger on a level's bar keeps it while the board is drawn again under it (its own
+    /// calls, a state from Home Assistant): the last value goes, and its lift is no tap on the
+    /// icon (which would switch the light off).
+    #[test]
+    fn a_level_keeps_the_finger_while_its_board_changes() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::{LogicalPosition, Model as _};
+        let (ui, dir) = headless_ui("board-drag");
+        let w = &ui.screen;
+        let (hub, cmds) = std::sync::mpsc::channel();
+        *ui.hub_tx.borrow_mut() = Some(hub);
+        ui.show_demo_board(1);
+        w.set_page("board".into());
+        ui.render_board(true);
+        std::thread::sleep(Duration::from_millis(450));
+        slint::platform::update_timers_and_animations();
+        let _ = cmds.try_iter().count();
+        let button = PointerEventButton::Left;
+        let at = |x: f32| LogicalPosition::new(x, 200.0);
+        let moved = |x: f32| {
+            w.window()
+                .dispatch_event(WindowEvent::PointerMoved { position: at(x) })
+        };
+        moved(300.0);
+        w.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at(300.0),
+            button,
+        });
+        for (i, x) in [350.0, 450.0, 550.0, 650.0, 700.0].into_iter().enumerate() {
+            moved(x);
+            // Home Assistant tells the light's new level meanwhile.
+            let mut states = ui.tile_board.borrow().states.clone();
+            states
+                .by_id
+                .get_mut("light.living_room")
+                .unwrap()
+                .brightness = Some(60.0 + i as f64);
+            ui.board_states(states);
+        }
+        w.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at(700.0),
+            button,
+        });
+        let calls: Vec<(String, i64)> = cmds
+            .try_iter()
+            .filter_map(|c| match c {
+                HubCmd::Call {
+                    domain,
+                    service,
+                    entity_id,
+                    data,
+                    ..
+                } => {
+                    assert_eq!(entity_id, "light.living_room");
+                    Some((
+                        format!("{domain}.{service}"),
+                        data["brightness_pct"].as_i64().unwrap_or(-1),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            calls.len() >= 2 && calls.iter().all(|(s, _)| s == "light.turn_on"),
+            "{calls:?}"
+        );
+        let (first, last) = (calls[0].1, calls[calls.len() - 1].1);
+        assert!((38..=41).contains(&first), "{calls:?}");
+        assert!((83..=86).contains(&last), "where it was let go: {calls:?}");
+        // The widget's tiles: the same rows while they are the same tiles, a new model for others.
+        let (b, states, curves) = board_ui::demo_board(false);
+        let words = super::super::board::BoardWords::from_locale(&ui.locale.borrow());
+        let icons = super::super::board::icons::Icons::default();
+        let mut draws = super::super::board::draw::draws(
+            &super::super::board::view(
+                &b.widgets[0],
+                &states,
+                &curves,
+                &Default::default(),
+                &words,
+                Instant::now(),
+            ),
+            super::super::board::draw::widget(),
+            &icons,
+            false,
+        );
+        let set = |d: &[super::super::board::draw::TileDraw]| {
+            super::super::Screen::set_widget_tiles(w, d);
+            w.get_widget_tiles()
+        };
+        let before = set(&draws);
+        draws[0].state = "pending";
+        assert!(set(&draws) == before, "the same tiles: their rows");
+        assert_eq!(before.row_data(0).unwrap().state, "pending");
+        draws[0].name = "Another".into();
+        assert!(set(&draws) != before, "another tile: a new model");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The deck chair's scene has the desk column make room for it, on any page; a conversation
+    /// and the pages that set Home Assistant up have the usual one.
+    #[test]
+    fn the_desk_makes_room_for_the_scene_of_an_absence() {
+        use slint::ComponentHandle;
+        let (ui, dir) = headless_ui("wide-stage");
+        let w = &ui.screen;
+        let wide = || w.global::<super::super::sw::Grid>().get_wide_stage();
+        ui.end_loading();
+        ui.show(Phase::Home);
+        assert!(!wide());
+        ui.show(Phase::Offline);
+        assert!(wide());
+        ui.show(Phase::Listening);
+        assert!(!wide());
+        ui.show(Phase::Offline);
+        w.set_page("timers".into());
+        ui.on_page("timers");
+        assert!(wide());
+        w.set_page("welcome".into());
+        ui.on_page("welcome");
+        assert!(!wide());
+        ui.show(Phase::Home);
+        assert!(!wide());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
         let (ui, dir, _rx) = headless_ui_rx(name);
         (ui, dir)
@@ -10265,6 +11389,22 @@ mod tests {
         PathBuf,
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        headless_ui_of(name, alfred, false, radio, before)
+    }
+
+    /// The same with any character, its animations on or off.
+    fn headless_ui_of(
+        name: &str,
+        character: Character,
+        animations: bool,
+        radio: bool,
+        before: impl FnOnce(&Path),
+    ) -> (
+        Rc<Ui<super::super::sw::CompanionWindow>>,
+        PathBuf,
+        std::sync::mpsc::Receiver<CoreEvent>,
+    ) {
         let dir =
             std::env::temp_dir().join(format!("home-companion-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -10276,8 +11416,7 @@ mod tests {
             0,
         )
         .unwrap();
-        let character =
-            Rc::new(character::load(&character::repo_characters().join("alfred")).unwrap());
+        let character = Rc::new(character);
         let (tx, rx) = std::sync::mpsc::channel();
         let opts = UiOptions {
             locales: locale::repo_locales(),
@@ -10285,16 +11424,18 @@ mod tests {
             sample_weather: false,
             demo: None,
             screen: ScreenOptions {
-                animations: false,
+                animations,
                 ..Default::default()
             },
             state_dir: Some(dir.clone()),
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,
@@ -10307,6 +11448,162 @@ mod tests {
             dir,
             rx,
         )
+    }
+
+    fn mic(on: bool) -> UiCommand {
+        UiCommand::Control {
+            airplay: None,
+            airplay_audio_only: false,
+            mic_on: on,
+            mic_switch_off: false,
+        }
+    }
+
+    /// The lamp's light arrived, whether it is drawn.
+    fn lamp_drawn(ui: &Ui<super::super::sw::CompanionWindow>) -> bool {
+        while ui.motion.borrow().seq.lamp_changing(Instant::now()) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ui.step();
+        ui.screen.get_lamp().size().width > 0
+    }
+
+    /// The microphone's lamp is lit on every page and in every state, always at the place the
+    /// character gives it, and goes out with it.
+    #[test]
+    fn the_lamp_is_lit_wherever_the_character_is() {
+        let (ui, dir, _rx) = headless_ui_rx("lamp");
+        let w = &ui.screen;
+        ui.end_loading();
+        // x 250..428, y 14..198 of the pose, drawn 740 px tall from y 30, its crop on x 212.
+        let k = 740.0 / 1024.0;
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} {b}");
+        near(212.0 + w.get_lamp_x() * 740.0, 212.0 + (250.0 - 512.0) * k);
+        near(w.get_lamp_y() * 740.0, 14.0 * k);
+        near(w.get_lamp_w() * 740.0, 178.2 * k);
+        // Longer than the lamp's own box by the room for its cord, in the same proportions.
+        near(w.get_lamp_h() * 740.0, 183.6 * k * 232.0 / 184.0);
+        ui.show(Phase::Home);
+        assert!(!lamp_drawn(&ui));
+        // Not at once: half lit first, then as it stays.
+        ui.apply(mic(false));
+        assert!(ui.motion.borrow().seq.lamp_light(Instant::now()).0 < 1.0);
+        assert_eq!(
+            (w.get_lamp().size().width, w.get_lamp().size().height),
+            (178, 232)
+        );
+        assert!(lamp_drawn(&ui));
+        assert_eq!(ui.lamp_drawn.get(), (255, 255, None));
+        ui.apply(mic(true));
+        assert!(w.get_lamp().size().width > 0);
+        assert!(!lamp_drawn(&ui));
+        for page in ["home", "settings", "altro", "ha", "timers", "home"] {
+            w.set_page(page.into());
+            ui.on_page(page);
+            for lit in [true, false] {
+                ui.apply(mic(!lit));
+                let lamp = ui.motion.borrow().seq.lamp();
+                assert_eq!((lamp, w.get_mic_off()), (lit, lit), "{page}");
+            }
+        }
+        ui.apply(mic(false));
+        for p in [
+            Phase::Listening,
+            Phase::Thinking,
+            Phase::Speaking,
+            Phase::Error,
+            Phase::Ringing,
+            Phase::Offline,
+            Phase::Home,
+        ] {
+            ui.show(p);
+            assert!(lamp_drawn(&ui), "{p:?}");
+        }
+        // The home's pose is the usual one under it.
+        assert_eq!(ui.home_look(), Look::Own(State::Idle));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Drawn too: over the stage, and over the character of Home Assistant's view when it cannot
+    /// open (the same place), only while it is lit.
+    #[test]
+    fn the_lamp_is_drawn_over_the_view_s_notice_too() {
+        use super::super::sw::CasaBridge;
+        let (ui, dir, _rx) = headless_ui_rx("lamp-drawn");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        // The globe, beside the crossed-out microphone: nearly white, or the flat background.
+        let globe = || {
+            slint::platform::update_timers_and_animations();
+            let snap = w.window().take_snapshot().unwrap();
+            snap.as_slice()[(117 * snap.width() + 80) as usize].r
+        };
+        for view in [false, true] {
+            let casa = slint::ComponentHandle::global::<CasaBridge>(w);
+            casa.set_visible(view);
+            casa.set_status("error".into());
+            for lit in [false, true] {
+                ui.apply(mic(!lit));
+                assert_eq!(lamp_drawn(&ui), lit);
+                let g = globe();
+                assert!(if lit { g > 200 } else { g < 20 }, "{view} {lit}: {g}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_character_without_a_lamp() {
+        let mut c = character::load(&character::repo_characters().join("alfred")).unwrap();
+        c.lamp = None;
+        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, |_| {});
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        ui.apply(mic(false));
+        // Only the words; no picture to draw, no pull.
+        assert!(w.get_mic_off() && w.get_lamp().size().width == 0);
+        assert!(!ui.motion.borrow().seq.uses(&CORD_CLIPS));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With the animations on: on the home the lamp waits for the pull at its cord, whose sheet is
+    /// decoded for it; on a page it changes at once.
+    #[test]
+    fn the_cord_is_pulled_on_the_home_only() {
+        let c = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let pull = c.lamp.as_ref().unwrap().pull;
+        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, |_| {});
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.show(Phase::Home);
+        w.set_page("settings".into());
+        ui.on_page("settings");
+        ui.apply(mic(false));
+        assert!(ui.motion.borrow().seq.lamp() && !ui.motion.borrow().seq.uses(&CORD_CLIPS));
+        ui.apply(mic(true));
+        assert!(!lamp_drawn(&ui));
+
+        w.set_page("home".into());
+        ui.on_page("home");
+        ui.apply(mic(false));
+        // The words at once, the lamp at the pull.
+        assert!(w.get_mic_off() && w.get_lamp().size().width == 0);
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut last = None;
+        while w.get_lamp().size().width == 0 {
+            assert!(Instant::now() < end, "no pull: {last:?}");
+            std::thread::sleep(Duration::from_millis(5));
+            ui.poll();
+            ui.step();
+            last = Some(ui.motion.borrow().shown);
+        }
+        assert!(
+            matches!(last, Some(Show::Frame { clip: anim::CORD, index }) if index >= pull),
+            "{last:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The radio's controls on a real (headless) screen reach the core: the widget's disc and
@@ -10467,6 +11764,7 @@ mod tests {
     ) {
         use crate::radio::Event;
         let (ui, dir, rx) = headless_ui_rx(name);
+        ui.show(Phase::Home);
         let l = ui.locale.borrow().clone();
         ui.on_radio_event(Event::Favourites(samples::radio_favourites(&l)));
         ui.on_radio_event(Event::Status(Some(samples::radio_status(&l))));
@@ -10563,6 +11861,323 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Every button of the intercom's page, touched on a real (headless) screen, asks the core.
+    #[test]
+    fn intercom_buttons_reach_the_core() {
+        use crate::intercom::{Cmd, Press};
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = headless_ui_rx("intercom-taps");
+        let w = &ui.screen;
+        let tap = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(Cmd::Press(p))) => Some(p),
+                    _ => None,
+                })
+                .collect::<Vec<Press>>()
+        };
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Intercom.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        assert_eq!(w.get_widget_count(), 1, "the rooms are not known yet");
+        let home = |rooms, last| {
+            let h = samples::intercom_home(&ui.locale.borrow(), rooms, last);
+            ui.apply(UiCommand::IntercomHome(h));
+        };
+        home(2, None);
+        assert_eq!(w.get_widget_count(), 2);
+        let shown = ui.widget.borrow_mut().swipe(1, Instant::now()).unwrap();
+        ui.show_widget(&shown);
+        assert_eq!(w.get_widget_kind(), "intercom");
+        let (a, b) = ("Kitchen".to_string(), "Living room".to_string());
+        // The header, then the two tiles' keys at the bottom of the panel (y 312..584).
+        assert_eq!(tap(1060.0, 348.0), [Press::All]);
+        assert_eq!(tap(538.0, 530.0), [Press::Message(a.clone())]);
+        assert_eq!(tap(723.0, 530.0), [Press::Call(a.clone())]);
+        assert_eq!(tap(932.0, 530.0), [Press::Message(b.clone())]);
+        assert_eq!(tap(1117.0, 530.0), [Press::Call(b)]);
+        // A room's name, the title: nothing.
+        assert_eq!(tap(500.0, 420.0), []);
+        assert_eq!(tap(500.0, 340.0), []);
+        // One room under the last message.
+        home(1, Some(false));
+        assert_eq!(tap(934.0, 416.0), [Press::Listen]);
+        assert_eq!(tap(1126.0, 416.0), [Press::Reply]);
+        assert_eq!(tap(940.0, 512.0), [Press::Message(a.clone())]);
+        assert_eq!(tap(1120.0, 512.0), [Press::Call(a)]);
+        // Nobody else: nothing to touch.
+        home(0, None);
+        assert_eq!(tap(1060.0, 348.0), []);
+        assert_eq!(w.get_page(), "home");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The widget's one line, touched away from its key, opens the Intercom page: every room,
+    /// the same buttons; back and a minute alone go home. The full size opens nothing.
+    #[test]
+    fn the_intercoms_line_opens_its_page() {
+        use crate::intercom::{Cmd, Press};
+        let (ui, dir, rx) = headless_ui_rx("intercom-page");
+        let w = &ui.screen;
+        let asked = || {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(c)) => Some(c),
+                    _ => None,
+                })
+                .collect::<Vec<Cmd>>()
+        };
+        let home = |rooms, last| {
+            let h = samples::intercom_home(&ui.locale.borrow(), rooms, last);
+            ui.apply(UiCommand::IntercomHome(h));
+        };
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Intercom.into()];
+        home(2, None);
+        assert_eq!(
+            (w.get_widget_slots(), w.get_widget_kind()),
+            (3, "intercom".into())
+        );
+        assert!(!w.get_widget_tappable());
+        tap_on(w, 500.0, 420.0);
+        assert_eq!((w.get_page(), asked()), ("home".into(), vec![]));
+        // A timer's card: one line is left, at y 412.
+        ui.desk.borrow_mut().timers = vec![TimerView {
+            id: "a".into(),
+            name: "Eggs".into(),
+            left: "07:42".into(),
+            fraction: 0.5,
+            paused: false,
+            due_unix: 0.0,
+        }];
+        ui.refresh_home();
+        assert_eq!(w.get_widget_slots(), 1);
+        // Its key still acts by itself.
+        tap_on(w, 1090.0, 456.0);
+        assert_eq!(
+            (w.get_page(), asked()),
+            ("home".into(), vec![Cmd::Press(Press::All)])
+        );
+        let open = || {
+            tap_on(w, 600.0, 456.0);
+            assert_eq!(w.get_page(), "intercom");
+            assert_eq!(asked(), [Cmd::AskRooms { now: true }], "as they are now");
+        };
+        open();
+        assert_eq!(
+            ui.widget_opened.get(),
+            Some(WidgetPage::from(WidgetKind::Intercom))
+        );
+        assert_eq!(w.get_intercom_page_title(), "Intercom");
+        let rooms = || slint::Model::row_count(&w.get_intercom_rooms());
+        assert_eq!((rooms(), w.get_intercom_last_shown()), (2, false));
+        let press = |x: f32, y: f32| {
+            tap_on(w, x, y);
+            asked()
+        };
+        let (a, b) = ("Kitchen".to_string(), "Living room".to_string());
+        assert_eq!(press(600.0, 148.0), [Cmd::Press(Press::All)]);
+        assert_eq!(press(538.0, 346.0), [Cmd::Press(Press::Message(a.clone()))]);
+        assert_eq!(press(1117.0, 346.0), [Cmd::Press(Press::Call(b))]);
+        assert_eq!(press(500.0, 230.0), [], "a room's name");
+        assert_eq!(w.get_page(), "intercom", "it stays, as the other pages do");
+        // It follows what happens: a message comes, a room goes.
+        home(1, Some(false));
+        assert_eq!((rooms(), w.get_intercom_last_shown()), (1, true));
+        assert_eq!(press(934.0, 216.0), [Cmd::Press(Press::Listen)]);
+        assert_eq!(press(1126.0, 216.0), [Cmd::Press(Press::Reply)]);
+        // More rooms than the widget holds: all of them.
+        home(7, Some(true));
+        assert_eq!(rooms(), 7);
+        tap_on(w, 440.0, 64.0);
+        assert_eq!(w.get_page(), "home");
+        // The line of the last message opens it too, away from Listen and Reply.
+        open();
+        ui.desk.borrow_mut().touched =
+            Instant::now().checked_sub(PAGE_IDLE + Duration::from_secs(1));
+        ui.tick_clock();
+        assert_eq!(w.get_page(), "home", "left alone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Home Assistant says that its satellites changed, or is back (they may have changed
+    /// meanwhile): the rooms are asked again, and this device's own satellite looked for.
+    #[test]
+    fn a_change_in_home_assistant_asks_the_rooms_again() {
+        use crate::ha::setup::{Setup, SetupCmd};
+        let (ui, dir, rx) = headless_ui_rx("intercom-rooms");
+        let (setup, cmds, _events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let link = |up| HubMsg::Link { up, last_seen: 0 };
+        for (msg, asked) in [
+            (HubMsg::RoomsChanged, true),
+            (link(false), false),
+            (link(true), true),
+        ] {
+            let what = format!("{msg:?}");
+            ui.apply_hub(msg);
+            let rooms = rx.try_iter().any(|e| {
+                matches!(
+                    e,
+                    CoreEvent::Ui(UiEvent::Intercom(crate::intercom::Cmd::AskRooms {
+                        now: false
+                    }))
+                )
+            });
+            let own = cmds.try_iter().any(|c| c == SetupCmd::Satellite);
+            assert_eq!((rooms, own), (asked, asked), "{what}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A message's window, touched on a real (headless) screen: Repeat only where its voice is
+    /// kept, and with it the window still closes, by its cross and by a tap around it.
+    #[test]
+    fn a_messages_window_repeats_and_closes() {
+        use crate::intercom::{Button, Cmd, Shown, View};
+        use slint::LogicalPosition;
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let (ui, dir, rx) = headless_ui_rx("intercom-message-taps");
+        let w = &ui.screen;
+        let tap = |x: f32, y: f32| {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            w.window()
+                .dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.window()
+                .dispatch_event(WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Intercom(Cmd::Button(b))) => Some(b),
+                    _ => None,
+                })
+                .collect::<Vec<Button>>()
+        };
+        ui.show(Phase::Home);
+        let window = |heard, again| {
+            ui.apply(UiCommand::Intercom(Some(View {
+                shown: Shown::Message { heard, again },
+                name: "Kitchen".into(),
+            })))
+        };
+        let (left, right) = ((646.0, 489.0), (938.0, 489.0));
+        let (cross, around) = ((1118.0, 279.0), (830.0, 120.0));
+        for heard in [true, false] {
+            window(heard, true);
+            assert_eq!(w.get_intercom_no(), "Repeat");
+            assert_eq!(w.get_intercom_text().contains("Repeat"), !heard);
+            assert_eq!(tap(left.0, left.1), [Button::No]);
+            assert_eq!(tap(right.0, right.1), [Button::Yes]);
+            assert_eq!(tap(cross.0, cross.1), [Button::Close]);
+            assert_eq!(tap(around.0, around.1), [Button::Close]);
+            // No voice to play: Reply alone, on the whole width.
+            window(heard, false);
+            assert_eq!(w.get_intercom_no(), "");
+            assert!(!w.get_intercom_text().contains("Repeat"));
+            assert_eq!(tap(left.0, left.1), [Button::Yes]);
+            assert_eq!(tap(cross.0, cross.1), [Button::Close]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pad stays under the finger that lights it; the ones on go first when the pads come back
+    /// on screen (another page, the turn, the screen asleep, a conversation).
+    #[test]
+    fn the_sounds_pads_move_only_out_of_sight() {
+        use crate::sounds::Event;
+        use slint::Model;
+        let (ui, dir, _rx) = headless_ui_rx("sounds-pads");
+        let w = &ui.screen;
+        let status = |on: &[&str]| {
+            let mut s = samples::sounds_status(false);
+            for x in &mut s.sounds {
+                x.on = on.contains(&x.key.as_str());
+            }
+            s.on = on.len();
+            ui.on_sounds_event(Event::Status(s));
+            ui.poll();
+        };
+        // The first three pads on screen, and how many of the six are lit.
+        let pads = || {
+            let rows: Vec<_> = w.get_widget_rows().iter().collect();
+            let first: Vec<String> = rows[..3].iter().map(|r| r.key.to_string()).collect();
+            (
+                first.join(" "),
+                rows.iter().filter(|r| r.trend == 1).count(),
+            )
+        };
+        let is = |first: &str, lit: usize| assert_eq!(pads(), (first.to_string(), lit));
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
+        ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
+        ui.refresh_home();
+        let turn = |dir: i32| {
+            let shown = ui.widget.borrow_mut().swipe(dir, Instant::now()).unwrap();
+            ui.show_widget(&shown);
+            ui.poll();
+        };
+        status(&[]);
+        turn(1);
+        is("rain fireplace storm", 0);
+        // The third pad on: still the third, also at a new minute.
+        status(&["storm"]);
+        is("rain fireplace storm", 1);
+        ui.refresh_widget();
+        is("rain fireplace storm", 1);
+        // The browser's preview has the same order.
+        let views = crate::panel::protocol::PanelHost::widget_views(&*ui, "en");
+        let v = views.iter().find(|x| x.0.kind == WidgetKind::Sounds);
+        let rows = &v.unwrap().1.as_ref().unwrap().rows;
+        assert_eq!((rows[2].key.as_str(), rows[2].trend), ("storm", 1));
+        // The control centre over the home is not leaving it.
+        w.set_control_open(true);
+        ui.poll();
+        w.set_control_open(false);
+        ui.poll();
+        is("rain fireplace storm", 1);
+        // Another page and back: first. Then off: it stays there.
+        w.set_page("altro".into());
+        ui.poll();
+        w.set_page("home".into());
+        ui.poll();
+        is("storm rain fireplace", 1);
+        status(&[]);
+        is("storm rain fireplace", 0);
+        // The turn goes on and comes back.
+        turn(1);
+        turn(-1);
+        is("rain fireplace storm", 0);
+        // The screen asleep, then awake.
+        status(&["fireplace"]);
+        is("rain fireplace storm", 1);
+        ui.motion.borrow_mut().awake.sleep(Instant::now());
+        ui.poll();
+        ui.motion.borrow_mut().awake.end_sleep();
+        ui.poll();
+        is("fireplace rain storm", 1);
+        // Turned off and another one on during a conversation (by voice).
+        ui.show(Phase::Listening);
+        ui.poll();
+        status(&["storm"]);
+        ui.show(Phase::Home);
+        ui.poll();
+        is("storm rain fireplace", 1);
+        // One without a pad, with the pads on screen: it comes.
+        status(&["storm", "pink-noise"]);
+        is("storm pink-noise rain", 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn sounds_controls_reach_the_core() {
         use crate::sounds::{Command, Event, Refusal};
@@ -10589,7 +12204,7 @@ mod tests {
                 .collect()
         };
         // Home Assistant there (no status card): the widget has the three slots.
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         *ui.widget_on.borrow_mut() = vec![WidgetKind::Next.into(), WidgetKind::Sounds.into()];
         ui.desk.borrow_mut().upcoming = vec![(now_unix() as i64 + 3600, "Dentist".into())];
         ui.refresh_home();
@@ -10734,7 +12349,7 @@ mod tests {
         ui.on_radio_event(crate::radio::Event::Favourites(samples::radio_favourites(
             &l,
         )));
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         // The Radio row first: on the screen without scrolling.
         ui.widget_order
             .borrow_mut()
@@ -10774,13 +12389,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Few favourites: the tiles of the widget and of the Radio page fill the room down to the
+    /// bottom (a tap low on a lone one plays it), and an odd one has beside it the place for one
+    /// more, which opens the Stations page; back goes where it came from. On air too, in the
+    /// widget's chips.
+    #[test]
+    fn few_favourites_fill_the_room_and_offer_one_more() {
+        use crate::radio::{Command, Event};
+        let (ui, dir, rx) = headless_ui_rx("radio-few");
+        let w = &ui.screen;
+        let l = ui.locale.borrow().clone();
+        let favs = samples::radio_favourites(&l);
+        let sent = || -> Vec<Command> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Radio(c)) => Some(c),
+                    _ => None,
+                })
+                .collect()
+        };
+        let opens_stations = |x: f32, y: f32, back: &str| {
+            tap_on(w, x, y);
+            assert_eq!(w.get_page(), "stations", "{x} {y}");
+            ui.on_page("stations");
+            // On a list to choose from, not on the favourites already there.
+            assert_eq!(w.get_stations_chosen(), 1);
+            tap_on(w, 440.0, 64.0);
+            assert_eq!(w.get_page(), back);
+            ui.on_page(back);
+        };
+        // Home Assistant there, also after a page: no status card, the widget has the three slots.
+        ui.show(Phase::Home);
+        *ui.widget_on.borrow_mut() = vec![WidgetKind::Radio.into()];
+        ui.on_radio_event(Event::Favourites(favs[..1].to_vec()));
+        ui.refresh_home();
+        w.set_page("home".into());
+        // Silent, one: its tile down to the widget's bottom, the place for one more beside it.
+        let _ = sent();
+        tap_on(w, 640.0, 570.0);
+        assert_eq!(sent(), [Command::PlayStation(favs[0].clone())]);
+        opens_stations(1020.0, 480.0, "home");
+        // Asked for once, by the tap; the page's opening does not ask again.
+        assert!(matches!(&sent()[..], [Command::Search { .. }]));
+        // Three: the fourth place.
+        ui.on_radio_event(Event::Favourites(favs[..3].to_vec()));
+        opens_stations(1020.0, 540.0, "home");
+        // On air with one: its chip and the place for one more share the row.
+        ui.on_radio_event(Event::Favourites(favs[..1].to_vec()));
+        ui.on_radio_event(Event::Status(Some(samples::radio_status(&l))));
+        assert!(w.get_widget_live_shown());
+        opens_stations(920.0, 534.0, "home");
+        // The Radio page: one, then none (the place takes the whole row).
+        w.set_page("radio".into());
+        ui.on_page("radio");
+        let _ = sent();
+        tap_on(w, 640.0, 610.0);
+        assert_eq!(sent(), [Command::PlayStation(favs[0].clone())]);
+        opens_stations(1020.0, 610.0, "radio");
+        ui.on_radio_event(Event::Favourites(Vec::new()));
+        opens_stations(640.0, 480.0, "radio");
+        // A genre left chosen stays: it is a list to choose from too.
+        w.invoke_radio_action("chip".into(), "2".into());
+        w.invoke_radio_action("add".into(), "".into());
+        assert_eq!(w.get_stations_chosen(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// No favourite yet: the widget's Radio page invites, and a tap on it opens the Stations
     /// page; back goes home.
     #[test]
     fn the_empty_radio_widget_opens_the_stations() {
         let (ui, dir, _rx) = headless_ui_rx("radio-invite");
         let w = &ui.screen;
-        ui.view.set(Phase::Home);
+        ui.show(Phase::Home);
         *ui.widget_on.borrow_mut() = vec![WidgetKind::Radio.into()];
         ui.refresh_home();
         assert_eq!(ui.widget.borrow().kind(), Some(WidgetKind::Radio));
@@ -10805,10 +12486,7 @@ mod tests {
             .map(|i| slint::Model::row_data(&pages, i).unwrap())
             .find(|p| p.key == "radio")
             .unwrap();
-        assert_eq!(
-            radio.hint,
-            "Choose a station · From here or from the browser"
-        );
+        assert_eq!(radio.hint, "Choose a station · Tap here");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -10864,7 +12542,7 @@ mod tests {
         ui.refresh_home();
         assert!(!w.get_widget_shown());
         // (Home Assistant is not linked: its status card is first.)
-        assert_eq!(*ui.card_kinds.borrow(), ["status", "upcoming", "shopping"]);
+        assert_eq!(*ui.card_kinds.borrow(), ["link", "upcoming", "shopping"]);
         // All pages on: those two cards become the widget's pages, in the two slots left
         // (the radio's invitation left out: a third page).
         *ui.widget_on.borrow_mut() = WidgetPage::all()
@@ -10872,7 +12550,7 @@ mod tests {
             .filter(|p| p.kind != WidgetKind::Radio)
             .collect();
         ui.refresh_home();
-        assert_eq!(*ui.card_kinds.borrow(), ["status"]);
+        assert_eq!(*ui.card_kinds.borrow(), ["link"]);
         assert!(w.get_widget_shown());
         assert_eq!(w.get_widget_kind(), "next");
         // Two slots free: the one-line size (never a shorter full widget, widgets::size).
@@ -11252,6 +12930,47 @@ mod tests {
         ui.house.borrow_mut().clear_question();
         ui.render_house();
         assert!(ui.remote_accepts(epoch));
+        // The intercom ringing, listening or in a call: the room's microphone, only for who is
+        // there.
+        use crate::intercom::{Shown, View};
+        let window = |shown| {
+            ui.apply(UiCommand::Intercom(Some(View {
+                shown,
+                name: "Kitchen".into(),
+            })))
+        };
+        for shown in [
+            Shown::Incoming,
+            Shown::Calling { rings: true },
+            Shown::Record { listening: true },
+            Shown::Mine { listening: false },
+            Shown::Theirs,
+        ] {
+            window(shown);
+            assert_eq!(call("screen.frame", json!({}))["hidden"], "confirm");
+            assert_eq!(
+                call(
+                    "screen.input",
+                    json!({"events": [{"k": "d", "x": 0.5, "y": 0.5}]})
+                )["error"],
+                "screen_hidden"
+            );
+            assert!(!ui.remote_accepts(epoch));
+        }
+        // One that only tells (a message stays ten minutes) does not hide the screen.
+        for shown in [
+            Shown::Message {
+                heard: false,
+                again: true,
+            },
+            Shown::MissedCall,
+            Shown::Sent,
+        ] {
+            window(shown);
+            assert!(ui.remote_accepts(epoch), "{shown:?}");
+        }
+        ui.apply(UiCommand::Intercom(None));
+        assert!(ui.remote_accepts(epoch));
         // The memories and the conversations: read only on the device.
         for page in ["memories", "chat"] {
             w.set_page(page.into());
@@ -11338,6 +13057,7 @@ mod tests {
     #[test]
     fn panel_asks_only_when_it_may() {
         let (ui, dir) = headless_ui("panel-quiet");
+        assert!(ui.screen.get_suspend_shown());
         crate::settings_model::commit(&*ui, Change::Panel(true));
         let ask = |peer: &str| ui.panel_call(&json!({"op": "pair.request", "peer": peer}));
         ui.desk.borrow_mut().night_now = true;
@@ -11387,6 +13107,7 @@ mod tests {
                 .dispatch_event(WindowEvent::PointerReleased { position, button });
             slint::platform::update_timers_and_animations();
         };
+        // Under the card "Home Assistant is not answering", with the cards' own gap: one line.
         let show = |kind: WidgetKind| {
             *ui.widget_on.borrow_mut() = vec![kind.into()];
             ui.refresh_home();
@@ -11408,7 +13129,7 @@ mod tests {
         let demo: Vec<_> = demo_quotes().iter().map(choice).collect();
         *ui.widget_quotes.borrow_mut() = Lists::one(demo.clone());
         show(WidgetKind::Quotes);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "trends");
         assert_eq!(w.get_trends_kind(), "quotes");
         ui.on_page("trends");
@@ -11429,7 +13150,7 @@ mod tests {
         }
         assert_eq!(ui.widget.borrow().page(), Some(second));
         assert_eq!(w.get_widget_title(), "Markets 2");
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "trends");
         ui.on_page("trends");
         assert_eq!(slint::Model::row_count(&w.get_trend_rows()), 2);
@@ -11442,13 +13163,22 @@ mod tests {
         *ui.widget_cities.borrow_mut() = Lists::one(choices);
         *ui.city_weather.borrow_mut() = weather;
         show(WidgetKind::Cities);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "city");
         ui.on_page("city");
         assert_eq!(w.get_city_title(), "Berlin");
         // The second chip: Tokyo.
         tap(796.0, 144.0);
         assert_eq!(w.get_city_title(), "Tokyo");
+        // What to check: the windows and the batteries, each in its group.
+        ui.widget_data.borrow_mut().check = demo_ha(&ui.locale.borrow().clone()).0.check;
+        show(WidgetKind::Check);
+        tap(800.0, 456.0);
+        assert_eq!(w.get_page(), "to-check");
+        ui.on_page("to-check");
+        assert_eq!(slint::Model::row_count(&w.get_check_openings()), 1);
+        let low = slint::Model::row_data(&w.get_check_batteries(), 0).unwrap();
+        assert!(low.right.ends_with('%'), "{}", low.right);
         // The board: its page from the widget, a note removed waits for Undo.
         *ui.board.borrow_mut() = vec![
             brain_link::Note {
@@ -11464,7 +13194,7 @@ mod tests {
         ];
         ui.refresh_notes();
         show(WidgetKind::Notes);
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "notes");
         assert_eq!(slint::Model::row_count(&w.get_note_rows()), 2);
         ui.remove_later(Undo::Note(4));
@@ -11481,7 +13211,7 @@ mod tests {
         });
         show(WidgetKind::Playing);
         assert!(!w.get_widget_tappable());
-        tap(800.0, 500.0);
+        tap(800.0, 456.0);
         assert_eq!(w.get_page(), "home");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -11570,7 +13300,7 @@ mod tests {
         let key = |i: usize| w.get_widget_pages().row_data(i).unwrap().key.to_string();
         assert_eq!(w.get_widget_pages().row_count(), WidgetKind::ALL.len());
         assert_eq!(
-            (key(0), key(2), key(9), key(10), key(11)),
+            (key(0), key(1), key(2), key(3), key(12)),
             (
                 "next".into(),
                 "weather".into(),
@@ -11579,28 +13309,29 @@ mod tests {
                 "home".into()
             )
         );
-        assert!(on(0) && on(2) && on(9) && on(10) && !on(11));
-        assert_eq!(w.get_widget_summary(), "12 on");
+        assert!((0..4).all(on) && !on(12));
+        assert_eq!(w.get_widget_summary(), "13 on");
         // The pages chosen from the browser say so under their switch.
+        assert_eq!(key(10), "quotes");
         assert_eq!(
-            w.get_widget_pages().row_data(1).unwrap().hint,
-            "Chosen from the browser"
+            w.get_widget_pages().row_data(10).unwrap().hint,
+            "0 chosen · in Settings > Access from the browser"
         );
         // The first switch: Next off, a card again.
         tap(1172.0, 258.0);
         assert!(!on(0));
         assert!(!ui.widget_on.borrow().contains(&WidgetKind::Next.into()));
-        assert_eq!(w.get_widget_summary(), "11 on");
-        // The markets (a taller row) and the weather.
+        assert_eq!(w.get_widget_summary(), "12 on");
+        // The weather and the radio (a taller row).
         tap(1172.0, 334.0);
-        tap(1172.0, 438.0);
+        tap(1172.0, 424.0);
         assert!(!on(1) && !on(2));
         assert_eq!(
             ui.widget_on.borrow()[..2],
-            [WidgetKind::Cities, WidgetKind::Shopping]
+            [WidgetKind::Sounds, WidgetKind::Intercom]
         );
-        tap(1172.0, 438.0);
-        assert!(on(2));
+        tap(1172.0, 334.0);
+        assert!(on(1));
         assert_eq!(ui.widget_on.borrow()[0], WidgetKind::Weather);
         // "Change every": + to 30 s, 1 min, by hand (and no further), − back.
         assert_eq!(w.get_widget_every(), 20);
@@ -11654,9 +13385,11 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,
@@ -11678,6 +13411,38 @@ mod tests {
         let kinds = ui.card_kinds.borrow().clone();
         assert_eq!(kinds.iter().filter(|k| **k == "status").count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An alarm nobody stopped leaves its card until the OK, which Home Assistant is not told.
+    #[test]
+    fn a_missed_alarm_leaves_a_card() {
+        let (ui, dir) = headless_ui("missed-alarm");
+        let (hub, fired) = std::sync::mpsc::channel();
+        ui.set_hub(hub, Vec::new());
+        let missed = |t: &str| ui.apply(UiCommand::AlarmMissed(t.into()));
+        let cards = || ui.desk.borrow().ha_cards.views("");
+        missed("07:00");
+        missed("07:10");
+        // The day after: the same card, not one more.
+        missed("07:00");
+        assert_eq!(
+            cards(),
+            ["07:00", "07:10"].map(|t| (
+                format!("The {t} alarm"),
+                "It rang, but nobody stopped it.".to_string(),
+                "hc-alarm"
+            ))
+        );
+        let i = ui
+            .card_kinds
+            .borrow()
+            .iter()
+            .position(|k| *k == "hc-alarm")
+            .expect("the card on the home");
+        assert!(ui.ha_card_ok(i));
+        assert_eq!(cards().len(), 1);
+        assert!(!fired.try_iter().any(|c| matches!(c, HubCmd::Fire { .. })));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The OK on one of Home Assistant's cards fires `home_companion_card_ok` with the card's id:
@@ -11711,9 +13476,11 @@ mod tests {
             ha_linked: false,
             ha_host: None,
             setup_at_start: false,
+            can_suspend: true,
             first_start: crate::settings::FirstStart {
                 language: false,
                 home_assistant: false,
+                pick: true,
             },
             link: None,
             update: None,
@@ -11845,12 +13612,26 @@ mod tests {
         let found = Outcome::Found(vec![Found {
             name: "Home".into(),
             url: "http://192.0.2.10:8123".into(),
+            https: None,
+            guessed: true,
         }]);
         let (st, rows, line) = find_view(&found, &w);
         assert_eq!((st, line.as_str()), ("found", ""));
         assert_eq!(
             rows,
             vec![("Home".to_string(), "http://192.0.2.10:8123".to_string())]
+        );
+        // One that speaks https only is shown with the reason it cannot be picked.
+        let https = Outcome::Found(vec![Found {
+            name: "Home".into(),
+            url: "https://ha.example:8123".into(),
+            https: Some("https://ha.example:8123".into()),
+            guessed: true,
+        }]);
+        let (st, rows, line) = find_view(&https, &w);
+        assert_eq!(
+            (st, rows.len(), line.as_str()),
+            ("found", 1, "setup_https {error}")
         );
         assert_eq!(
             find_view(&Outcome::Found(vec![]), &w).2,

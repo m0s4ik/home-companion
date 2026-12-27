@@ -15,7 +15,8 @@ The words quoted below are the English locale's (`locales/en.toml`); every langu
 
 1. **Quiet desk**: the character keeps his stage on the left (x 0-512) and nothing is ever drawn over him; everything
    else lives on his desk, one column on the right, in three fixed bands (top, middle, action band). The stage and the
-   bands never move, so a button, a card or a title is always where the eye expects it.
+   bands never move, so a button, a card or a title is always where the eye expects it (one exception: beside a scene
+   wider than the stage that stays, the deck chair of Offline, the column starts 48 px further right).
 2. The home is calm (a big light clock, one line "date · sky temperature", one gold round "Talk"); it scales because
    **living things arrive as cards** (at most three) and **everything else is one tap away in "More"**, a desk page,
    not a full-screen launcher.
@@ -31,9 +32,16 @@ The words quoted below are the English locale's (`locales/en.toml`); every langu
 
 The panel is 1280 x 800 (landscape).
 
+Another panel shows the same layout scaled (`ui/fit.rs`, software renderer): 800 logical pixels high, at least 1280
+wide. A panel wider than 16:10 gives the extra width to the desk column and the board: 960 x 480 (the first Echo Show
+5) is 1600 x 800 at 0.6. So nothing in the desk column may assume 808 px: place from `Grid.col-*` or the parent's
+width, and give 1 px lines a height of `max(1px, 1phx)` (at 0.6 a plain `1px` comes and goes). To see a page at a size: `--renderer headless --size 960x480`.
+
 - **Stage** x 0-424 (a third of the screen, `Grid.stage-width`): the character's own, nothing is drawn over it. A
   tap wakes the screen; a double tap on the mouth opens the settings.
 - **Desk column** x 424-1232: 808 px, centre 828 (`Grid.col-x`, `col-width`, `col-cx`); 48 px from the right edge.
+  Beside a wide scene (`Grid.wide-stage`, set by Rust with the pose) x 472-1232: 760 px, centre 852, the same right
+  edge; every page follows, so nothing may count on 808.
 - **Bands** (y): page header 32-96 (back chevron + title, the time small at the right); home time band 48-290 (clock
   at 48, date line at 240); **middle band 312-600** (home: three 88 px cards, 12 px apart; pages: 112-608, their
   content **scrolls inside the band**, the header and the action band never move); **action band 640-776**: three
@@ -97,6 +105,15 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
+The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
+listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
+A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
+its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
+around it close it.
+While it rings, listens or is in a call the remote screen is hidden; a window that only tells stays there, but its
+Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
+microphone); Repeat and the widget's Listen, which only play, work from there too.
+
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken
 yes is taken back for one second: meanwhile the gold Yes button pulses (`confirm-blink`, about three pulses between
@@ -108,12 +125,14 @@ its ring and the gold fill) and No stays a target that wins.
   `text`; the glyph and the temperature disappear together without data from Home Assistant). Nothing alive: the
   character's idle phrase (Say "Okay Alfred") in `text-3`. **Cards**, at most three, most urgent first
   (`crates/home-companion/src/ui/cards.rs`): (1) the body's status ("Home Assistant is not answering · I retry by
-  myself · timers and alarms work"), then the setup in Home Assistant when it needs the user, (2) due reminders that
+  myself · timers and alarms work", or "Home Assistant cannot find Alfred · tap to fix"; a tap opens the Home
+  Assistant page and repairs at once), then the setup in Home Assistant when it needs the user, (2) due reminders that
   need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, (3) timers, soonest first, at most
   two (more become one "+N timers" card that opens the timers page), (4) the next alarm within a day, (5) the next
   reminder, (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes (opens Conversations).
   A tap on a card opens what it belongs to.
-- **Widget** (`crates/home-companion/src/ui/widgets.rs`, `WidgetPanel`): one panel under the cards that turns
+- **Widget** (`crates/home-companion/src/ui/widgets.rs`, `WidgetPanel`): one panel under the cards (their own gap: cards and
+  widget are one column from the date down, what is left stays free above the action band) that turns
   through what is around the house, up to eight pages in the user's order: **Coming up** (reminders and calendar
   events of today and tomorrow: the time in gold on the left, "tomorrow" with the time on the right), **Markets**
   (stocks, indices, currencies, coins chosen from the browser: name, the day's curve, value, change), **Weather**
@@ -135,7 +154,7 @@ its ring and the gold fill) and No stays a target that wins.
   still 3) = the three slots' height (288 px) whatever the page shows, its content from the top: a header (icon 28,
   the name in 20 Medium `text-3`, at the right a count, the rows shown or the time of old data) and up to 4 rows of
   52 px, the dots inside; **one line** with 1 or 2 free = one row as tall as a card without header (a page's own
-  summary: the first quote without its curve, "1 open · 2 batteries", the first note and "+2"); 0 = no widget. Never a
+  summary: the first quote without its curve, "Doors and windows open: 1 · Low batteries: 2" (one thing alone by its name), the first note and "+2"); 0 = no widget. Never a
   height in between, so the pages of the turn never change size. Rows that do not fit are cut, never
   shrunk; text never under 20 px, rows in 28. **More rows than fit** (Markets, Sensors, Notes, To check, Cities, At
   home): the page shows a window that moves on each time the page comes back ("5-8 of 8" in the header), or every
@@ -153,26 +172,47 @@ its ring and the gold fill) and No stays a target that wins.
   night, the screen off, the control centre, a dialog) and the page stays a whole interval when the home is back.
   The page on screen is a photograph: new data shows when it comes back, or at the minute (no thread ever writes a
   property: the feeds and Home Assistant's data wait in the screen until then). A swipe across turns it, a tap opens
-  its own page (Reminders, Weather, Shopping, the trends, the city, Notes); To check, Now playing and At home
+  its own page (Reminders, Weather, Shopping, the trends, the city, Notes, To check); Now playing and At home
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
   **Radio** (`Kind::Radio`, `ui/radio_view.rs`; always in the turn when on: with no favourite and nothing on it
-  invites, the radio's tile, "Choose a station" and "From here or from the browser" in `text-3`, a chevron, full
+  invites, the radio's tile, "Choose a station" and "Tap here" in `text-3`, a chevron, full
   or on one line, and a tap opens the Stations page, back to the home): the
   turn **holds on it while it plays or connects** (`Band::pin`; a swipe still turns away, and after the minute's
   hold it comes back), and what plays is drawn as it changes (the one page that is not a photograph). Its controls
   take their taps in the widget (a drag across still turns it); a tap elsewhere opens the Radio page. **Full, on
   air**: the header (radio icon, "Radio", at the right "On air" after a gold dot, or "Paused", "Connecting…", "Not
   reachable" in `danger`), the station's tile 104 px, its name 34, the StreamTitle 24 `text-2` (or what goes on),
-  previous · the gold disc 72 · next, and the first four favourites as chips (52 px, the one on air gold; a tap
-  plays it). **Full, silent**: the favourites as rows of 52 (play glyph, name, genre on the right; a tap plays it),
-  windowed as the other lists ("1-4 of 6"). **One line**: the station's tile 56, its name and title, the disc 56
+  previous · the gold disc 72 · next, and the first three favourites as chips (52 px, the one on air gold; a tap
+  plays it) left of the volume keys; with fewer, wider chips and a last one, outlined, with a plus ("Add a station",
+  the plus alone where the words do not fit). **Full, silent**: the favourites as tiles (`StationCell`), two a row,
+  windowed as the other lists ("1-4 of 6"); a tap plays one. The rows share the whole room under the header, so few
+  favourites get taller tiles and nothing stays empty below: from 170 px high everything is stacked (the initials
+  larger, a play glyph in the corner, the name at the bottom). An odd tile has beside it the outlined place for one
+  more station ("Add a station": the Stations page, on a list to choose from: the country's, or the genre it was
+  left on). **One line**: the station's tile 56, its name and title, the disc 56
   (pause, or play the first favourite) and next. There is no two-slot shape: `widgets::size` gives only full or one
   line. While the radio is what plays and its page is on, it is the widget, not the music's card.
+  **Sounds** (`ui/sounds_view.rs`): six pads, which **never move while they are seen**: a tap lights or puts out a pad
+  where it is. The sounds on go first, then the others, both in the user's order, only once the pads are off the
+  screen (another page of the turn or of the screen, a conversation, the night, the screen off; not the control centre
+  or a dialog over the home), so they are in place when they come back. While seen, they are chosen again only for a
+  new order from the browser or a sound turned on that has no pad.
+  **Intercom** (`ui/intercom_view.rs`, `IntercomPage`): in the header "Tell everyone" as an outlined key; the last
+  message on a row of its own (whose, when, "not heard yet" in gold; Listen, gold until it is heard, and Reply); the
+  rooms on `surface-2` tiles, two a row (the only one takes the whole width), each with Message (the microphone) and
+  Call (the phone, gold). Where a tile is tall enough (126 px) the keys stand under the name with their words, else
+  beside it as icons; six rooms (four under a message), then windows ("1-4 of 7"). Nobody else in the house: a
+  sentence says so. **One line**: the last message with its two keys, else the only room with its own, else "Tell
+  everyone"; a tap elsewhere on it opens the Intercom page. On the full size, which has it all, a tap elsewhere does
+  nothing. A drag across, also from a key, turns the page.
   More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
-  with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · Chosen from the
-  browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
+  with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · in Settings > Access
+  from the browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
   chevron left of it) opens the Stations page; back goes to More. The
+  default order (`Kind::ALL`) goes by how little a page needs to have something to say: Coming up, Weather, Radio,
+  Sounds, Intercom, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
+  for pages without a saved place, a saved order never changes. The
   order (a page new to settings.toml and on by default, as the radio after 0.4.0, comes right after the last page
   on, not at the end), the markets, the cities, Home Assistant's entities are chosen only from the browser panel (no keyboard
   here); saved as `[widgets]` in settings.toml (`order`, `on`, `seen`, `quotes`, `cities`, `currency`, `sensors`,
@@ -205,9 +245,23 @@ its ring and the gold fill) and No stays a target that wins.
   condition's line; the cities as chips above; "Weather data by Open-Meteo.com (CC BY 4.0)" under the forecast),
   **Notes** (a row per note with its date, ✕ asks "Delete?" and Undo stays 5 s; "To write one: by voice or from the
   browser"; the chips "Reminders · Notes" join it to the Reminders page, which has the same chips: More has no room
-  for a ninth tile).
-- **Offline** (Home Assistant not connected): the offline pose, the status card, HA dimmed to 35 %; Talk still works
-  for the local reflexes.
+  for a ninth tile), **To check** (`page == "to-check"`: "Doors and windows open" and "Low batteries", a group each with
+  a row per thing, the batteries from the emptiest with their percent; read only),
+  **Intercom** (`page == "intercom"`, from the widget's one line only): the widget's full size, the same `IntercomPage`,
+  with every room and no windows (it scrolls past six); "Tell everyone" takes the row the title has on the widget.
+- **Offline** (Home Assistant does not answer the body either): the offline pose, the card; Talk still works for the
+  local reflexes. The HA button is never dimmed: a tap opens the Home Assistant page, which checks and repairs at
+  once, and Home Assistant's view opens if all is fine. On a device without that view (no WebKit, or a body built
+  without the GPU) the button opens the board instead, Home Assistant's tiles. When only Home Assistant's own connection to the satellite is
+  missing (it answers, but looks for the character at an old address, or muted him) the home stays as it is with
+  the card "Home Assistant cannot find Alfred" (`ui/screen/ha_ui.rs`).
+- **The stage** (`ui/stage.rs`): every pose is drawn as tall as the character. A scene wider than the stage that stays
+  on screen (the deck chair) keeps that size: it starts 8 px from the left edge and the desk column makes room for it
+  (§2); its outline ends 8 px before the column down to the end of the middle band, while under it, where only the
+  actions stand, it may go on to 16 px before the first one (else it is drawn smaller until it does). The other
+  pages use the column down to the bottom: beside them the scene is as much smaller (87 %) as to stay clear of it all the
+  way. On the compact home it stands 16 px lower, as the bands end. One that lasts a moment (open arms, in a
+  conversation) does not move the desk: it is drawn smaller, whole, 8 px from the stage's edges and on the same floor.
 - **Audio down** (`--state audio-down`, the audio did not start also after the reboot for it, `audio_down.rs`):
   home with a status card «The sound is not answering» in place of the offline one, for a minute before the next try.
 - **Conversation**: the wave (72 bars, the state colour), the phrase 48, the heard sentence while thinking and small
@@ -217,7 +271,8 @@ its ring and the gold fill) and No stays a target that wins.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
   stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
-  The character uses `timer_finished`, falling back to `speaking`.
+  The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
+  card with an OK on the home.
 - **More**: tiles in the order of use: Timers and alarms, Reminders (when the brain answers), Music (while something
   plays; the radio's page while the radio is what plays), Shopping (when a list is configured), Memories (when the
   brain answers; "2 to confirm" when something waits), Conversations, Home Assistant, **Widgets** ("5 on the home ·
@@ -236,7 +291,7 @@ its ring and the gold fill) and No stays a target that wins.
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
   only (Wyoming cannot tell Home Assistant). Alarms are the body's (`crates/home-companion/src/alarms.rs`,
-  `<state_dir>/alarms.json`) and ring like a timer.
+  `<state_dir>/alarms.json`) and ring on the same screen as a timer, for up to five minutes.
 - **Settings** (grouped rows, scrolling): the character's group (Language → its page, Keep
   conversations, "Answers to his name" with − and +: Less often · Normal · More often, a step around the wake word's
   cutoff — the configuration's `wake_word.cutoff`, else the model's — of +0.02 or −0.04, applied at once and kept in
@@ -245,13 +300,17 @@ its ring and the gold fill) and No stays a target that wins.
   without the wake word for `[conversation] follow_up_seconds`, and
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
-  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; About, with the version; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer wakes him by
-  itself." Cancel · **Suspend**). Reached from More, or a double tap on the mouth.
+  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; **Suspend {name}** →
+  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
+  itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
 - **Home Assistant** (the tile in More, the setup card, the control centre): linked, one row per check of the setup
   in Home Assistant (link, listening and voice, the brain's tools, the AI, the character's agent, speech and voice,
-  who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line;
-  band: "Set up" or "Check and repair", and Unlink. Not linked: the QR page below.
+  who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line.
+  Over them, where it stands: what the setup will do (before the first one), checking, "All set", "Something is not as
+  I set it up", "2 things need fixing", or what a repair could not fix and what to do; the rows it speaks of come
+  right under it. Under the rows, what may be chosen, each on its own page with a check on the one in use: the room (Home
+  Assistant's areas; asked once by itself before the first setup, when the body starts again with the room in its name),
+  the AI, speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
@@ -259,14 +318,16 @@ its ring and the gold fill) and No stays a target that wins.
 - **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
   ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
   failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
-  up to six favourites in two columns of 84 px tiles (the one on air `accent-deep` with a gold line and the
-  `equalizer` glyph; a tap plays it); the Music page's bar at the bottom ("Radio · <station>", previous ·
+  up to six favourites in two columns of tiles (the one on air `accent-deep` with a gold line and the
+  `equalizer` glyph; a tap plays it) that share the 276 px down to the bar (84 px each with three rows, 132 with
+  two, the whole with one: `StationCell`, the name on two lines from 110 px), "Add a station" beside an odd one or
+  alone in the row without any; the Music page's bar at the bottom ("Radio · <station>", previous ·
   play/pause · next), with a **stop** key (`stop`, 36) before previous while the radio is on: play/pause only
   pauses, stop turns the radio off. In that bar the device volume (the control centre's `LevelBar`, 72 px, the same
   volume as the Vol± keys) stands in for "Radio · <station>", which the page already shows above. A radio paused or failed for five minutes turns itself off; a stream that is a
   file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
   the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
-  station yet · Choose some in All stations".
+  station yet · Choose some in All stations", and "Add a station" below.
 - **Stations** (`page == "stations"`, from the Radio page and from More → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
@@ -296,20 +357,29 @@ its ring and the gold fill) and No stays a target that wins.
   "Later"): a QR code (dark modules on ivory, whole pixels per module) with Home Assistant's authorisation page for
   this body ([design.md](design.md) section 8, `crates/home-companion/src/ha/link.rs`), three steps (scan, confirm
   in Home Assistant, done), a status line under them (gold when linked, or what went wrong in `danger`), the Wi-Fi
-  and Home Assistant lines; band: the language and "Later" ("Close" once linked). Linked, the steps turn gold and the
+  and Home Assistant lines; band: the language, "Search again" (back to the search below, when the address was picked
+  there and not configured; not once linked) and "Later" ("Close" once linked). Linked, the steps turn gold and the
   code dims; after the first setup the home shows a "Setup complete" card.
 - **First start** (the device; the installer asks nothing): **Welcome** (`page == "welcome"`, when neither the
   configuration nor the settings have a language): the character on his stage, each locale's `first_welcome` side by
-  side ("Welcome · Benvenuto"), one 112 px button per locale file named in itself ("English", "Italiano"); a tap
+  side ("Welcome · Benvenuto"), one 88 px button (a card, the cards' gap) per locale file named in itself ("English", "Italiano"); a tap
   applies it at once as Settings → Language does (the reflexes' model and the brain included) and goes on. Then
   **Where is Home Assistant?** (`page == "find-ha"`, when the configuration has no `[home_assistant] url` and none
   was picked): `avahi-browse -rpt _home-assistant._tcp` (`crates/home-companion/src/ha/discover.rs`) while a sliding
-  line runs, then one row per instance (its name 28, its address 24 in `text-2`), or why nothing was found (not on
+  line runs, then one row per instance (its name 28, its address 24 in `text-2`; one that answers https only is dimmed, cannot be picked, and a line under the rows says
+  why), or why nothing was found (not on
   the same network or zeroconf off; avahi-utils missing; the address by hand: the installer's `--ha-url` or the
   configuration). Band: the language · gold **Search again** · **Later**. A tap on a row saves it (`ha_url` in
   `settings.toml`; the configuration's address wins when set) and the body starts again (exit 5 for systemd's
   `Restart=`, or it executes itself) to wire Home Assistant; the QR page follows. Without an address, the Home
   Assistant tile and the HA button land here too. The name is the character's, never asked.
+- **Restarting** (`ui/restart.rs`, `RestartNotice`, `--state ha-restart`): before every restart that comes from a
+  choice on the screen, the same pop-up over everything, Home Assistant's view included: a turning icon, "Restarting
+  in a moment", why ("Now called "Alfred Kitchen". Restarting to take the new name…", the Home Assistant picked, the
+  version installed), five seconds counted down (64 Tnum, gold, with the pop-up's line), and that the screen goes dark
+  and comes back to go on from here. Nothing to touch. The first two restarts are the body's own (at 0); an update's is
+  the installer's, which writes `left=5` in its status and waits that long. Back from the room's, the start-up says
+  "Restarted: going on from where we were…" and gives way to the Home Assistant page at once.
 - **Start-up**: the loading animation on the stage, the character's name, "Starting…", a gold segment sliding on a
   hairline; no clock (the time may not be set yet).
 - **Night** (Settings → Screen, 23-07 by default): only the clock, `night` grey, where it is by day, and one line under
@@ -325,9 +395,15 @@ its ring and the gold fill) and No stays a target that wins.
   covers the action band or the stage.
 - **Control centre**: pulled down from the top edge of the desk (never over the stage). One tile per thing that can be
   on or off, each with one short status line (`crates/home-companion/src/ui/control.rs`): Wi-Fi (it only tells:
-  switching it off here would cut Home Assistant), Bluetooth (greyed while the device has no adapter), AirPlay,
-  Microphone (off: no wake word, Talk still works), Night, Home Assistant; under them the volume and brightness bars
+  switching it off here would cut Home Assistant), Bluetooth (greyed while the device has no adapter), AirPlay
+  ("Music only" while it waits, where there is no screen mirroring), Microphone (off: no wake word, Talk still works), Night, Home Assistant; under them the volume and brightness bars
   (brightness "Auto" while it follows the light sensor).
+- **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
+  character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in
+  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
+  changes by itself (`Sequencer::set_lamp`, `ui/anim.rs`). Either way its light comes in 6 frames and goes in 5, the
+  glow later and sooner; out, nothing of it is drawn. `ui/lamp.rs` puts its layers together (lamp, glow, cord) into one
+  small picture, only when the light or the hand on the cord changes.
 - **Memories** (home-companion-brain; its tile in More, shown only when the brain answers: the only way in, since the
   page is used, not set): the status line (memories, model, last nightly tidy-up), TO CONFIRM (what Alfred heard once,
   such as a name: Right makes it known, Wrong drops it for good), WHAT I KNOW (what reaches the assistant in every
@@ -353,9 +429,11 @@ browser panel. Named "Board" ("Plancia" in Italian).
   Wi-Fi and the time (28 Tnum, `text-2`) right-aligned at x 1255. A grid of **6 x 4 cells of 195 x 157 px, 12
   apart, at x 25, y 96** (1230 x 664, to y 760); the pages' dots at y 776 (6 px, 16 apart). Up to six pages of 24
   tiles; a page without tiles is not shown; pages laid out for the earlier 4 x 4 grid stay as they are. With nothing
-  on the board yet: three rows of dashed places with a plus (`#24262d`, the plus `#33353d`) and, in the fourth,
-  "Add tiles from the browser: Settings > Access from the browser." in `text-3`, on one line (keep it short in every
-  language).
+  on the board yet: one row of dashed places with a plus (`#24262d`, the plus `#33353d`); under
+  it (26 in `text-2`, 980 wide) what the board is, why it is put together from a phone or a computer, and the steps:
+  turn on Access from the browser, scan the code or type the address, "Board" → "Page" on the page. With the access on
+  already the steps start from its address. The gold button opens Access from the browser (the QR code stays there: it
+  lets a device in, and the board can be seen from the remote screen).
 - **A conversation over it** ("Okay Alfred" with the board open): the face gets a 3 px ring in the state's colour
   (`state-color`), and the words come in the bar of Home Assistant's view (§8), here at x 96, y 8 beside the face
   and over the page's name, without a face of its own. An answer too long for the bar (over 70 characters,
@@ -385,7 +463,8 @@ browser panel. Named "Board" ("Plancia" in Italian).
 - **States**: off (`surface`, the icon `text-2`); **on** (`accent-deep`, a border of `accent` at 35 %, the icon and
   the state in gold; a level shows it with its bar); **waiting** after a tap until Home Assistant's new state (at
   most 4 s: the icon dims to 55 % once, in 180 ms, and stays so); **unavailable** (the icon `#4a4740`, the name
-  `text-3`, no touch); **failed** (a `danger` border and "Didn't work" for 3 s, with the error sound); **stale**
+  `text-3`, no touch; an "unknown" state is so only for a sensor: a scene or a button never used yet, a cover or a
+  switch that tells no state are off, without a state in words, and work); **failed** (a `danger` border and "Didn't work" for 3 s, with the error sound); **stale**
   while the hub has lost Home Assistant (`HubMsg::Link`): the last state known, the whole tile at 45 %, a button's
   or a level's state "Not answering", no touch. Nothing moves
   at rest; a tile is redrawn only when its data changes, and only while it is seen (the page on screen, or the

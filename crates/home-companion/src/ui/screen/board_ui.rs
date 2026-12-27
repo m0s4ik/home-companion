@@ -385,6 +385,22 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The first time the empty board opens it says what it is and where it is set up; from then
+    /// on its "i" does.
+    pub(super) fn board_intro(&self) {
+        let Some(s) = self.settings.as_ref() else {
+            return;
+        };
+        if self.opts.demo.is_some()
+            || !self.tile_board.borrow().pages().is_empty()
+            || s.board_intro_seen()
+        {
+            return;
+        }
+        s.save_board_intro_seen();
+        self.screen.set_dialog("board-intro");
+    }
+
     /// The board's page as it is.
     fn render_board_page(&self) {
         let t = self.tile_board.borrow();
@@ -392,14 +408,8 @@ impl<S: Screen> Ui<S> {
         let w = BoardWords::from_locale(&l);
         let pages = t.pages();
         let Some(&i) = pages.get(t.page) else {
-            self.screen.set_board(
-                l.text("board_title"),
-                &[],
-                0,
-                0,
-                true,
-                l.text("board_empty"),
-            );
+            self.screen
+                .set_board(l.text("board_title"), &[], 0, 0, true, &board_hint(&l));
             self.screen.set_board_sides(&[], &[]);
             return;
         };
@@ -407,12 +417,12 @@ impl<S: Screen> Ui<S> {
         let curves = self.ha_curves.borrow();
         let now = Instant::now();
         let v = views(&t, c, &curves, &w, now);
-        let tiles = draw::draws(&v, draw::PAGE, &t.icons, false);
+        let tiles = draw::draws(&v, draw::page(), &t.icons, false);
         // The neighbours, drawn beside it while a finger drags it across.
         let side = |n: Option<usize>| match n.and_then(|n| pages.get(n)) {
             Some(&j) => draw::draws(
                 &views(&t, &t.board.pages[j], &curves, &w, now),
-                draw::PAGE,
+                draw::page(),
                 &t.icons,
                 false,
             ),
@@ -440,7 +450,7 @@ impl<S: Screen> Ui<S> {
         let w = BoardWords::from_locale(&l);
         let curves = self.ha_curves.borrow();
         let v = views(&t, &t.board.widgets[i], &curves, &w, Instant::now());
-        let cells = if line { draw::LINE } else { draw::WIDGET };
+        let cells = if line { draw::LINE } else { draw::widget() };
         self.screen
             .set_widget_tiles(&draw::draws(&v, cells, &t.icons, line));
     }
@@ -823,6 +833,11 @@ impl<S: Screen> Ui<S> {
     }
 }
 
+/// What the empty board says, on two lines.
+fn board_hint(l: &locale::Locale) -> String {
+    format!("{}\n{}", l.text("board_empty"), l.text("board_empty_how"))
+}
+
 /// The demos' board (`--state board*`, `widget-custom*`): generic names, sample states.
 pub(super) fn demo_board(
     empty: bool,
@@ -1175,6 +1190,31 @@ pub(super) fn demo_board(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The empty board says what goes there and where it is chosen, by that page's own name, in
+    /// two short lines; its "i" opens the page.
+    #[test]
+    fn the_empty_board_is_brief() {
+        for code in ["en", "it", "de", "nl"] {
+            let l = locale::load(&locale::repo_locales(), code).unwrap();
+            let text = board_hint(&l);
+            assert_eq!(text.lines().count(), 2, "{code}: {text}");
+            assert!(
+                text.lines().all(|x| x.chars().count() < 100),
+                "{code}: {text}"
+            );
+            assert!(text.contains(l.text("panel_access")), "{code}: {text}");
+            // Where something is chosen from the browser without a button, the way there is told.
+            let short = format!("{} > {}", l.text("settings"), l.text("panel_access"));
+            let path = format!("{} > {short}", l.text("more"));
+            for key in ["widgets_hint", "notes_hint", "panel_off", "panel_blocked"] {
+                assert!(l.text(key).contains(&path), "{code}: {key}");
+            }
+            for key in ["widgets_hint_browser", "widgets_hint_notes"] {
+                assert!(l.text(key).contains(&short), "{code}: {key}");
+            }
+        }
+    }
 
     #[test]
     fn the_demo_board_is_valid_as_it_is() {

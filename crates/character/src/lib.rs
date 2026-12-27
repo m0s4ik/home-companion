@@ -26,7 +26,6 @@ pub enum State {
     Speaking,
     Error,
     Offline,
-    Muted,
     TimerFinished,
     /// Night mode (the body's schedule): asleep. Without its own pose the body dims idle.
     Sleeping,
@@ -41,14 +40,13 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [State; 13] = [
+    pub const ALL: [State; 12] = [
         State::Idle,
         State::Listening,
         State::Thinking,
         State::Speaking,
         State::Error,
         State::Offline,
-        State::Muted,
         State::TimerFinished,
         State::Sleeping,
         State::Link,
@@ -65,7 +63,6 @@ impl State {
             State::Speaking => "speaking",
             State::Error => "error",
             State::Offline => "offline",
-            State::Muted => "muted",
             State::TimerFinished => "timer_finished",
             State::Sleeping => "sleeping",
             State::Link => "link",
@@ -79,7 +76,6 @@ impl State {
     pub fn fallback(self) -> Option<State> {
         match self {
             State::Offline
-            | State::Muted
             | State::Sleeping
             | State::Link
             | State::Working
@@ -168,10 +164,41 @@ pub struct Character {
     /// In the order of `languages`: the first one is the default.
     phrases: Vec<(String, Phrases)>,
     animations: BTreeMap<String, Animation>,
+    /// The sign of the microphone switched off, if the character has one.
+    pub lamp: Option<Lamp>,
+}
+
+/// A lamp lit while the microphone is off (characters/README.md, "The microphone's lamp"): drawn
+/// over the character, whatever it does, always at the same place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lamp {
+    pub file: PathBuf,
+    /// x0, y0, x1, y1 in the pose pictures, over the idle pose.
+    pub rect: [f32; 4],
+    /// The frame of the `cord` animation (counted from its first) at which it goes on or off.
+    pub pull: u32,
+    /// Its glow, a picture of the same size and place: it comes after the lamp and goes before it.
+    pub glow: Option<PathBuf>,
+    pub cord: Option<LampCord>,
+}
+
+/// The cord of the lamp: a picture of the same size and place as the lamp's, which follows the
+/// hand in the `cord` animation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LampCord {
+    pub file: PathBuf,
+    /// The y, in the pose pictures, from which it is the knob: over it the cord stretches.
+    pub knob: f32,
+    /// The frame of the `cord` animation in which the hand closes on the knob.
+    pub first: u32,
+    /// From there, a frame each while the hand holds it: how far it has moved the knob, x and y.
+    pub pull: Vec<[f32; 2]>,
+    /// How far the knob swings once let go.
+    pub swing: f32,
 }
 
 /// The animations a character may have (characters/README.md, "Animations").
-pub const ANIMATIONS: [&str; 38] = [
+pub const ANIMATIONS: [&str; 36] = [
     "loading",
     "wake",
     "idle",
@@ -197,12 +224,10 @@ pub const ANIMATIONS: [&str; 38] = [
     "more_in",
     "more_hold",
     "more_out",
-    // In a loop while Home Assistant cannot be reached, and while the microphone switch is off.
+    // In a loop while Home Assistant cannot be reached.
     "offline",
-    "muted",
-    // The microphone switched off: the earmuffs go on (then the `muted` loop), and come off.
-    "muted_in",
-    "muted_out",
+    // The microphone switched off or on: he pulls the cord of the lamp (`[lamp]`), once.
+    "cord",
     // The Home Assistant page: the laptop comes out, is held, typed on while a job runs
     // (`ha_type_in`, `ha_type`, `ha_type_out`) and goes away.
     "ha_in",
@@ -337,6 +362,31 @@ struct Raw {
     animations: BTreeMap<String, RawAnimation>,
     #[serde(default)]
     voice: RawVoice,
+    lamp: Option<RawLamp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLamp {
+    file: String,
+    rect: [f32; 4],
+    #[serde(default)]
+    pull: u32,
+    glow: Option<String>,
+    cord: Option<RawLampCord>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLampCord {
+    file: String,
+    knob: f32,
+    #[serde(default)]
+    first: u32,
+    #[serde(default)]
+    pull: Vec<[f32; 2]>,
+    #[serde(default)]
+    swing: f32,
 }
 
 #[derive(Deserialize, Default)]
@@ -618,6 +668,78 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
         );
     }
 
+    let lamp = raw.lamp.as_ref().map(|l| {
+        let mut size = None;
+        let mut picture = |key: &str, file: &str| {
+            let path = dir.join(file);
+            if file.contains("..") || !file.starts_with("poses/") {
+                errors.push(format!("{key} = {file:?}: must be in poses/"));
+                return path;
+            }
+            match png_size(&path) {
+                Ok(s) if *size.get_or_insert(s) != s => {
+                    errors.push(format!("{key}: {file}: not the size of lamp.file"));
+                }
+                Ok(_) => {}
+                Err(e) => errors.push(format!("lamp: {file}: {e}")),
+            }
+            path
+        };
+        let file = picture("lamp.file", &l.file);
+        let glow = l.glow.as_ref().map(|f| picture("lamp.glow", f));
+        let cord_file = l.cord.as_ref().map(|c| picture("lamp.cord.file", &c.file));
+        let [x0, y0, x1, y1] = l.rect;
+        let (pw, ph) = (pose_size.0 as f32, pose_size.1 as f32);
+        if !(x0 < x1 && y0 < y1 && x0 >= 0.0 && y0 >= 0.0 && x1 <= pw && y1 <= ph) {
+            errors.push(format!(
+                "lamp.rect = {:?} is empty or outside the {pw}x{ph} poses",
+                l.rect
+            ));
+        }
+        if let Some(c) = animations.get("cord")
+            && l.pull >= c.end.saturating_sub(c.first)
+        {
+            errors.push(format!(
+                "lamp.pull = {}: animations.cord has {} frames",
+                l.pull,
+                c.end.saturating_sub(c.first)
+            ));
+        }
+        if let Some(c) = &l.cord {
+            if !(c.knob > y0 && c.knob < y1) {
+                errors.push(format!("lamp.cord.knob = {}: outside lamp.rect", c.knob));
+            }
+            // At most as far down as the lamp is tall, never up over half the way to its top.
+            let (wide, tall) = (x1 - x0, y1 - y0);
+            let near =
+                |p: &[f32; 2]| p[0].abs() <= wide && ((y0 - c.knob) / 2.0..=tall).contains(&p[1]);
+            if !c.pull.iter().all(near) || !(-wide..=wide).contains(&c.swing) {
+                errors.push("lamp.cord: `pull` or `swing` farther than the lamp is big".into());
+            }
+            if let Some(a) = animations.get("cord")
+                && c.first as usize + c.pull.len() > a.end.saturating_sub(a.first) as usize
+            {
+                errors.push("lamp.cord.pull goes on after animations.cord's last frame".into());
+            }
+        }
+        Lamp {
+            file,
+            rect: l.rect,
+            pull: l.pull,
+            glow,
+            cord: l.cord.as_ref().zip(cord_file).map(|(c, file)| LampCord {
+                file,
+                knob: c.knob,
+                first: c.first,
+                pull: c.pull.clone(),
+                swing: c.swing,
+            }),
+        }
+    });
+    if lamp.is_none() && animations.contains_key("cord") {
+        errors.push("animations.cord: there is no [lamp] to pull the cord of".into());
+    }
+
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -642,6 +764,7 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
             .map(|l| (l.clone(), raw.phrases[l].clone()))
             .collect(),
         animations,
+        lamp,
     })
 }
 
@@ -979,10 +1102,8 @@ mod tests {
             assert_eq!(s.fallback(), Some(State::Idle), "{s}");
             assert_eq!(State::from_name(s.name()), Some(s));
         }
-        assert!(ANIMATIONS.contains(&"offline") && ANIMATIONS.contains(&"muted"));
+        assert!(ANIMATIONS.contains(&"offline") && ANIMATIONS.contains(&"cord"));
         for name in [
-            "muted_in",
-            "muted_out",
             "ha_in",
             "ha_hold",
             "ha_type_in",
@@ -1054,7 +1175,7 @@ mod tests {
         ); // fallback
         assert!(c.pose(State::Sleeping).0.ends_with("poses/sleeping.png"));
         assert!(c.has_pose(State::Sleeping));
-        assert_eq!(c.color(State::Muted), c.color(State::Idle));
+        assert_eq!(c.color(State::Offline), c.color(State::Idle));
         // Animations: the loading sheet holds idle and wake-up; the ringing timer moves like speaking.
         assert_eq!(
             c.animation("idle").unwrap().file,
@@ -1075,11 +1196,18 @@ mod tests {
             [(0, 32), (32, 144), (144, 176)]
         );
         assert_eq!(tools[1].pause, 12.0);
-        // The earmuffs: one sheet, on and (the same backwards) off; the `muted` loop between.
-        let ear = ["muted_in", "muted_out"].map(|n| c.animation(n).unwrap());
-        assert_eq!(ear[0].file, ear[1].file);
-        assert_eq!(ear.map(|a| (a.first, a.end)), [(0, 73), (73, 146)]);
-        // The laptop: one sheet, the holding and the typing in a loop (no pause).
+        // The microphone's lamp, left of the head, and the pull at its cord.
+        let lamp = c.lamp.as_ref().unwrap();
+        assert!(lamp.file.ends_with("poses/lamp.png"));
+        assert!(lamp.rect[0] >= c.crop.x0 as f32 && lamp.rect[2] <= c.mouth.x0 as f32);
+        assert_eq!((c.animation("cord").unwrap().frames(), lamp.pull), (64, 32));
+        // Its cord follows the fist from the grip to the opening, the farthest at the pull.
+        let cord = lamp.cord.as_ref().unwrap();
+        assert_eq!((cord.first, cord.pull.len()), (24, 16));
+        let down = |i: u32| cord.pull[(i - cord.first) as usize][1];
+        assert!(down(24) == 0.0 && down(39) == 0.0);
+        assert!((24..40).all(|i| down(i) <= down(lamp.pull)));
+        // The laptop: one sheet; he rests between two rounds of the holding and of the typing.
         let ha = [
             "ha_in",
             "ha_hold",
@@ -1089,7 +1217,8 @@ mod tests {
             "ha_out",
         ]
         .map(|n| c.animation(n).unwrap());
-        assert!(ha.iter().all(|a| a.file == ha[0].file && a.pause == 0.0));
+        assert!(ha.iter().all(|a| a.file == ha[0].file));
+        assert_eq!(ha.map(|a| a.pause), [0.0, 12.0, 0.0, 8.0, 0.0, 0.0]);
         assert_eq!(
             ha.map(|a| (a.first, a.end)),
             [
@@ -1117,7 +1246,6 @@ mod tests {
         );
         assert!(c.state_animation(State::Idle).is_none());
         assert_eq!(c.state_animation(State::Offline).unwrap().name, "offline");
-        assert_eq!(c.state_animation(State::Muted).unwrap().name, "muted");
     }
 
     /// The sheet format: frame 0 complete, then only the changed pixels.
@@ -1209,6 +1337,50 @@ mod tests {
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
+    /// Without its lamp Alfred is a character all the same; the pull at its cord is not.
+    #[test]
+    fn the_lamp_is_optional() {
+        let alfred = repo_characters().join("alfred");
+        let dir = std::env::temp_dir()
+            .join(format!("character-lamp-{}", std::process::id()))
+            .join("alfred");
+        std::fs::create_dir_all(&dir).unwrap();
+        for d in ["poses", "animations"] {
+            std::os::unix::fs::symlink(alfred.join(d), dir.join(d)).unwrap();
+        }
+        let toml = std::fs::read_to_string(alfred.join("character.toml")).unwrap();
+        let cut = |t: &str, table: &str| {
+            let from = t.find(table).unwrap();
+            let len = t[from + 1..].find("\n[").map_or(t.len() - from, |n| n + 1);
+            format!("{}{}", &t[..from], &t[from + len..])
+        };
+        let write = |t: &str| std::fs::write(dir.join("character.toml"), t).unwrap();
+        let no_lamp = cut(&cut(&toml, "[lamp.cord]"), "[lamp]");
+        write(&no_lamp);
+        assert!(load(&dir).unwrap_err()[0].contains("there is no [lamp]"));
+        write(&cut(&no_lamp, "[animations.cord]"));
+        assert_eq!(load(&dir).unwrap().lamp, None);
+        write(&toml.replace("pull = 32", "pull = 64"));
+        assert!(load(&dir).unwrap_err()[0].contains("lamp.pull = 64"));
+        // Nor need it have a glow or a cord that moves; what it has must fit.
+        write(&cut(&toml, "[lamp.cord]").replace("glow = \"poses/lamp-glow.png\"\n", ""));
+        let plain = load(&dir).unwrap().lamp.unwrap();
+        assert_eq!((plain.glow, plain.cord), (None, None));
+        for (from, to, want) in [
+            ("first = 24", "first = 49", "last frame"),
+            ("knob = 162.0", "knob = 10.0", "lamp.cord.knob"),
+            ("swing = 4.3", "swing = 900", "farther"),
+            ("65.2", "650", "farther"),
+            ("poses/lamp-glow", "poses/idle", "not the size"),
+            ("poses/lamp-cord", "lamp-cord", "must be in poses/"),
+        ] {
+            write(&toml.replace(from, to));
+            let e = load(&dir).unwrap_err().join("\n");
+            assert!(e.contains(want), "{to}: {e}");
+        }
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn problems_are_listed() {
         let dir = std::env::temp_dir()
@@ -1240,6 +1412,9 @@ size = [1, 1]
 frames = [2, 1]
 fps = 0
 rect = [0, 0, 1, 1]
+[lamp]
+file = "lamp.png"
+rect = [5, 5, 5, 9]
 "##,
         )
         .unwrap();
@@ -1258,6 +1433,8 @@ rect = [0, 0, 1, 1]
             "animations.idle.fps",
             "animations.idle.frames",
             "must be in animations/",
+            "must be in poses/",
+            "lamp.rect",
         ] {
             assert!(errors.contains(want), "missing {want:?} in:\n{errors}");
         }

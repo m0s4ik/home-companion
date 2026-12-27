@@ -18,12 +18,16 @@
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
-//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`) |
+//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`, `intercom`) |
 //! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]`, its background sounds for `["sounds"]` |
 //! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
 //! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
-//! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…]}` | `{"ok":true}`: the body's Home Assistant link; `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
-//! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`) |
+//! | `{"cmd":"intercom.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `intercom` event `id` (intercom.rs) |
+//! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget. An error while this device's own satellite is not known (or not in Home Assistant any more); the `intercom` event with `action` `rooms` says when to ask again |
+//! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
+//! | `{"cmd":"intercom.send","kind":K,"call":C,"to":[…],"bytes":N}`, then N bytes (16 kHz mono 16-bit samples) | `{"ok":true}` once those satellites have played them: the user's recorded voice (at most 65 s), after the signal `kind` (`message`, `talk`) |
+//! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
+//! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
 //! | `{"cmd":"heard","text":…}` / `{"cmd":"said","text":…}` | `{"ok":true}`: **deprecated**: `heard` = a `turn` with an id of the brain's own that answers nothing, `said` = the `turn.end` of the open turn |
 //! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
@@ -45,7 +49,7 @@ use crate::agent::Brain;
 use crate::question::Via;
 
 /// Events a subscription gets only when it names them in `only`.
-pub const ON_REQUEST: &[&str] = &["radio", "sounds"];
+pub const ON_REQUEST: &[&str] = &["radio", "sounds", "intercom"];
 
 /// One subscription: everything but [`ON_REQUEST`] (None), or only the events named.
 struct Subscriber {
@@ -176,6 +180,9 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                 if let Some(l) = req.get("language").and_then(Value::as_str) {
                     brain.set_language(l);
                 }
+                if let Some(n) = req.get("name").and_then(Value::as_str) {
+                    brain.set_device_name(n);
+                }
                 let entities = |k: &str| {
                     req.get(k).and_then(Value::as_array).map(|a| {
                         a.iter()
@@ -197,10 +204,12 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
         },
         "turn" => match req.get("id").and_then(Value::as_u64) {
             Some(turn) => {
-                brain.turn(
+                let answers = req.get("answers").and_then(Value::as_i64);
+                brain.turn_on(
                     turn,
                     req.get("text").and_then(Value::as_str).unwrap_or(""),
-                    req.get("answers").and_then(Value::as_i64),
+                    answers,
+                    answers.is_some() || req.get("follows").and_then(Value::as_bool) == Some(true),
                 );
                 json!({"ok": true})
             }
@@ -259,10 +268,46 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             let taken = brain.sounds_result(id, req.get("result").cloned().unwrap_or(Value::Null));
             json!({"ok": true, "taken": taken})
         }
+        "intercom.result" => {
+            let r = req.get("result").cloned().unwrap_or(Value::Null);
+            json!({"ok": true, "taken": brain.intercom_result(id, r)})
+        }
+        "intercom.rooms" => brain
+            .intercom_rooms()
+            .map_or_else(err, |r| json!({"ok": true, "rooms": r})),
+        "intercom.signal" => brain
+            .intercom_signal(req)
+            .map_or_else(err, |_| json!({"ok": true})),
         "subscribe" => return (json!({"ok": true}), true),
         other => err(format!("unknown command {other:?}")),
     };
     (r, false)
+}
+
+/// The samples after an `intercom.send` line, played on the satellites it names.
+fn take_voice(
+    brain: &Brain,
+    req: &Value,
+    r: &mut BufReader<std::io::Take<UnixStream>>,
+) -> std::io::Result<Value> {
+    let err = |e: String| Ok(json!({"ok": false, "error": e}));
+    let n = req.get("bytes").and_then(Value::as_u64).unwrap_or(0) as usize;
+    if n == 0 || n % 2 != 0 || n > crate::intercom::MAX_CLIP {
+        return err(format!(
+            "bytes: 16-bit samples, at most {}",
+            crate::intercom::MAX_CLIP
+        ));
+    }
+    r.get_mut().set_limit(n as u64);
+    let mut pcm = vec![0u8; n];
+    r.read_exact(&mut pcm)?;
+    match brain.intercom_send(req, &pcm) {
+        Ok(()) => Ok(json!({"ok": true})),
+        Err(e) => {
+            log::warn!(event = "brain_intercom"; "voice not sent: {e}");
+            err(e)
+        }
+    }
 }
 
 fn serve(brain: &Brain, hub: &Hub, stream: UnixStream) -> std::io::Result<()> {
@@ -287,6 +332,12 @@ fn serve(brain: &Brain, hub: &Hub, stream: UnixStream) -> std::io::Result<()> {
                 continue;
             }
         };
+        if req.get("cmd").and_then(Value::as_str) == Some("intercom.send") {
+            let a = take_voice(brain, &req, &mut r)?;
+            writeln!(w, "{a}")?;
+            // One voice a connection: its reading limit was made for it.
+            return Ok(());
+        }
         let (a, subscribe) = answer(brain, &req);
         writeln!(w, "{a}")?;
         if subscribe {
@@ -357,7 +408,7 @@ mod tests {
             assert!(!error.starts_with("unknown command"), "{line}: {a}");
             if matches!(
                 req["cmd"].as_str(),
-                Some("ha.token" | "radio.result" | "sounds.result")
+                Some("ha.token" | "radio.result" | "sounds.result" | "intercom.result")
             ) {
                 assert_eq!(a["ok"], true, "{a}");
             }

@@ -16,10 +16,11 @@ seconds. By day the brightness follows the room's light. When Home Assistant doe
 retries by itself; timers and alarms go on working.
 
 Alfred takes a pose for the moment (linking, working, satisfied, a nod). On the settings pages he takes out his
-toolbox, on More he looks at the tiles, with the microphone off he wears earmuffs, and on the Home Assistant page he
-types on a laptop while it checks: each comes and goes without a cut. While he waits on the home he does not stand
-like a statue: every twenty seconds or so he looks at his pocket watch, smooths his moustache, brushes a sleeve or
-straightens his waistcoat, in turn.
+toolbox, on More he looks at the tiles, and on the Home Assistant page he types on a laptop while it checks: each comes
+and goes without a cut. With the microphone off a lamp is lit beside his head, on every page, a crossed-out microphone
+on its globe: on the home he pulls its cord to light it, and again to put it out. While he waits on the home he does
+not stand like a statue: every twenty seconds or so he looks at his pocket watch, smooths his moustache, brushes a
+sleeve or straightens his waistcoat, in turn.
 
 <p align="center">
 <img src="images/night.png" width="400" alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00"> <!-- state: night -->
@@ -84,10 +85,12 @@ let in could then watch and control the screen with nobody there agreeing); neve
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
 always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the
 memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
-devices in, AirPlay mirroring and every confirmation but a new timer or alarm are never sent nor touched (every page
-is classified as shown or hidden, and a page added later is hidden until it is). **Home** from the browser waits
-while someone is touching the device and never leaves Access from the browser. Switch it on only on a home network
-you trust. Frames are made only while someone watches.
+devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
+sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
+intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so
+they are for someone in it; *Listen* and *Repeat*, which only play the last message, work. **Home** from the browser
+waits while someone is touching the device and never leaves Access from the browser. Switch it on only on a home
+network you trust. Frames are made only while someone watches.
 
 ## 🗣️ Talk to it
 
@@ -116,13 +119,57 @@ memories, reminders, lists, timers and alarms, do not disturb, the radio, the ba
 
 More → **What to say** lists examples of each kind on the screen.
 
+## 🏠 From room to room: the intercom
+
+With more than one voice satellite in the house, Alfred speaks to the other rooms. A room is called by the name of its
+**area** in Home Assistant (or one of the area's aliases); more nicknames go in `brain.toml` (`[intercom.names]`).
+
+- **Tell the house**: "tell everyone dinner is ready" is said, in Alfred's voice, on every other satellite; the one
+  you are speaking to stays quiet.
+- **Tell a room, in your own voice**: "tell the kitchen I'll be down in five minutes" plays **your recording** there,
+  after two soft notes, and the screen there says where it comes from. **Repeat** plays it again for who was far away
+  or missed a word (touched while it plays, it stops). **Reply** (the button, or "reply" by voice) opens the
+  microphone for the answer, which goes back the same way. "Send a message to the kitchen" opens the microphone first,
+  for what you have to say.
+- **Call a room**: "call the kitchen" rings there, on the screen and aloud; **Answer** (touched, or "answer") opens
+  the call. One room speaks at a time: speak after the sound, and when you stop your words are played there and it is
+  their turn. **Over** passes the turn at once, **Hang up** or "hang up" closes the call; two silent turns in a row
+  close it too.
+
+A message is never refused because the other device is busy. While someone talks to Alfred there, a call is on, a timer
+rings or another message plays, it **waits its turn** and plays by itself as soon as the voice is free, in the order the
+messages came; the sender sees that it is queued, and then that it was heard. Music, the radio and the background sounds
+do not hold it back: they go down, and come back after it. A message waits five minutes at most.
+
+You always know how it went: sent and heard, queued, nobody answers, busy (a call only), do not disturb. With do not
+disturb on a message is not played: its card stays on the screen for ten minutes, with *Repeat* to hear it, and the
+sender is told. You can still call a room with do not disturb on,
+and in a call you hear the other room. The microphone of the other room never opens until someone there answers.
+
+The **Intercom widget**, among the home's widgets, has it all under a finger: the other rooms, each with *Message*
+(the microphone opens for it) and *Call*, *Tell everyone*, and the last message received with *Listen* and *Reply*.
+Where timers and other cards leave it a single line, a tap on the line opens the same as a page, which closes with its
+arrow or by itself after a minute. A message that was not played when it came waits there, still to be heard. The last
+message is kept in memory only, for twelve hours at most. The rooms appear by themselves, and go when their device is
+removed from Home Assistant; with no other device in the house the widget says so. It is turned off, like the others,
+in More → Widgets.
+
+Everything goes through Home Assistant, so the two devices may be on different networks. Any voice satellite can
+hear announcements and messages; replies and calls need home-companion at both ends.
+
+<p align="center">
+<img src="images/intercom-incoming.png" width="400" alt="Call from Kitchen: Decline and Answer"> <!-- state: intercom-incoming -->
+<img src="images/widget-intercom-two.png" width="400" alt="The Intercom widget: Kitchen and Living room, each with Message and Call, and Tell everyone"> <!-- state: widget-intercom-two -->
+</p>
+
 ## ⏱️ Timers, alarms and reminders, on the device
 
 Timers and alarms live **on the device**: "set a pasta timer for 10 minutes", "wake me up at 7", "what timers do I
 have", "how long is left for the pasta", "cancel the timer" are reflexes, understood locally and done at once, and
 they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, each with its name, pause and
-resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
-Assistant sees them as the satellite's timers.
+resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. An
+alarm rings for up to five minutes, and leaves a card if nobody stopped it. Home Assistant sees them as the
+satellite's timers.
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
@@ -138,7 +185,8 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 finds the device by its words and checks it first. Lights and switches act at once, with a card and **Undo** that puts
 back what changed (a whole room at once). Covers and valves **ask first**, out loud and on the screen: answer yes
 or no by voice or with a tap; after a spoken yes you have two seconds to take it back, and the same window then
-says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice.
+says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice:
+a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls it a shutter.
 
 <p align="center">
 <img src="images/house-ask.png" width="400" alt="Living room blind: close it? No and Yes, and the time left to answer"> <!-- state: house-ask -->
@@ -155,11 +203,11 @@ and takes it, and **Photos** shows the ones kept on the device (the last 20; eac
 a photo" opens the camera and starts the countdown once he has answered. With the lens cover closed it says so.
 
 **Do not disturb**, from its tile or by voice ("do not disturb for an hour", "good night"), silences the cards'
-sounds and the announcements; timers and alarms still ring. A bell asleep on a cushion at Alfred's feet shows it
-is on.
+sounds and the announcements; timers and alarms still ring, and in a call between rooms the other one is heard. A
+bell asleep on a cushion at Alfred's feet shows it is on.
 
 The **microphone switch** on top of the ThinkSmart View cuts the microphones in hardware; the screen shows it with
-a red "Microphone off" over the clock, and the control centre's tile says who switched it off.
+a red "Microphone off" over the clock and Alfred's lamp, and the control centre's tile says who switched it off.
 
 <p align="center">
 <img src="images/control.png" width="400" alt="The control centre: tiles for Wi-Fi, Bluetooth, AirPlay, Microphone, Night, Do not disturb and HA, the volume and brightness bars, the song that is playing"> <!-- state: control-music -->
@@ -222,8 +270,8 @@ the device itself (no browser), 6 × 4 cells under Alfred's portrait. A tile is 
 and valves ask first (Ask for confirmation, on by default, can be switched off per tile); locks, alarms, garage doors
 and gates are never offered. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
 it go meanwhile), and turns red if the command fails; while Home Assistant is not reachable the tiles are dimmed,
-say so and do nothing. Several pages follow the finger across; back home with Alfred's portrait, the home button (Home Assistant's
-view's, at the same place) or a swipe to the right. The same tiles also make a **custom widget** that takes its turn
+say so and do nothing. Several pages follow the finger across; back home with the arrow beside Alfred's portrait,
+the home button (Home Assistant's view's, at the same place) or a swipe to the right. Empty, it says how to set it up. The same tiles also make a **custom widget** that takes its turn
 on the home.
 
 A button can call another service than its kind's: **Advanced** in the panel's editor takes a service and its data
@@ -253,7 +301,7 @@ Pick the device in the AirPlay menu of an iPhone, an iPad or a Mac. **Music** sh
 can be paused and skipped from the screen or by voice, and the phone's volume slider is the device's volume; the
 music goes quiet while Alfred listens, and a gramophone plays at his feet. **Screen mirroring** uses the hardware
 video decoder: upright, Alfred and the controls stay at the sides; sideways, the picture fills the screen and the
-controls come with a tap.
+controls come with a tap. On the Echo Show 5 there is the music only.
 
 <p align="center">
 <img src="images/airplay.png" width="400" alt="A phone mirrored over AirPlay: the home button and Alfred on the left, the phone in the middle, the time, the controls and the volume on the right"> <!-- state: mirror-portrait -->
@@ -302,12 +350,13 @@ Twelve sounds to keep in the background, in the manner of [Blanket](https://gith
 rain, a storm, wind, waves, a stream, birds, a summer night, a fireplace, a coffee shop, a train, white and pink
 noise. Up to four play together, each at its own level, and they work without the internet: the recordings are in
 the bundle, the two noises are generated. A **Sounds widget** among the home's widgets has six of them as large
-keys (the ones playing first), *All off* and the sleep timer; it stays on the sounds while one plays. The **Sounds
-page** has all twelve with a level each and a timer of 30, 60 or 90 minutes that fades them out. They play along
-with the radio and AirPlay, go quiet while Alfred listens and speaks, go on at night with the screen dark, and
-after a restart there is silence. The browser panel sets their order (the first six are the widget's) and the
-level each one starts at, and shows the recordings' credits. Not wanted at all: `enabled = false` in the `[sounds]`
-section of `/etc/home-companion/home-companion.toml`.
+keys, *All off* and the sleep timer; it stays on the sounds while one plays. A key you tap stays where it is; the
+ones playing go first the next time the widget comes on screen. The **Sounds page** has all twelve with a level each
+and a timer of 30, 60 or 90 minutes that fades them out. They play along with the radio and AirPlay, go quiet while
+Alfred listens and speaks, go on at night with the screen dark, and after a restart there is silence. The browser
+panel sets their order (the first six are the widget's) and the level each one starts at, and shows the recordings'
+credits. Not wanted at all: `enabled = false` in the `[sounds]` section of
+`/etc/home-companion/home-companion.toml`.
 
 By voice, on the device: "play the rain", "add the fireplace", "stop the rain", "turn the sounds off", "turn the
 sounds off in half an hour" (in Italian "metti la pioggia", "aggiungi il camino", "togli la pioggia", "spegni i
@@ -333,7 +382,9 @@ over MCP, Alfred's agent under your AI and his voice pipeline. Nothing to type, 
 
 More → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
 text-to-speech and the voice among those your Home Assistant has; **Check and repair** looks at every step of the
-setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant.
+setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant. A device
+installed again finds its old entries there: [what it does with them, and when to remove one by
+hand](../packaging/INSTALL.md).
 
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the

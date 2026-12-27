@@ -58,6 +58,10 @@ silence = ["silence", "be quiet", "that's all", "thanks", "thank you", "enough"]
 yes = ["yes", "yes please", "sure", "confirm", "go ahead", "do it"]
 no = ["no", "no thanks", "no thank you", "cancel", "never mind", "nothing"]
 repeat = ["repeat", "repeat that", "can you repeat that", "say that again", "what did you say", "come again"]
+# The intercom: the call that rings, or the last message; the call that is on.
+# In a call the microphone is already open, and people say the name all the same.
+intercom_reply = ["answer", "answer the call", "answer it", "reply", "alfred answer"]
+intercom_hang_up = ["hang up", "end the call", "close the call", "alfred hang up", "alfred end the call"]
 screen_off = ["turn off the screen", "turn the screen off", "switch off the screen", "screen off"]
 take_photo = ["take a photo", "take a picture", "take a photo of me", "take a picture of me", "take my picture", "take my photo"]
 dnd_on = [

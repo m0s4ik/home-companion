@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The instant an alarm rings across the change of the clocks: a test of its own process, since
+//! the time zone is the process's.
+
+use home_companion::alarms::{Alarms, EVERY_DAY, Now};
+
+#[test]
+fn an_alarm_rings_at_its_local_time_across_the_change_of_the_clocks() {
+    // SAFETY: the only test of this process, before anything reads the time zone.
+    unsafe { std::env::set_var("TZ", "Europe/Rome") };
+    let mut a = Alarms::in_memory();
+    a.add(7, 0, EVERY_DAY);
+    // 2026-03-28 23:00 CET: the clocks go forward in the night, 07:00 CEST is 7 hours away.
+    let spring = 1_774_735_200;
+    assert_eq!(Now::at(spring).hour, 23);
+    assert_eq!(a.next_ring(spring), Some(spring + 7 * 3600));
+    // 2026-10-24 23:00 CEST: they go back, 07:00 CET is 9 hours away.
+    let autumn = 1_792_875_600;
+    assert_eq!(Now::at(autumn).hour, 23);
+    assert_eq!(a.next_ring(autumn), Some(autumn + 9 * 3600));
+    // Its own minute has rung already: tomorrow's.
+    let ring = spring + 7 * 3600;
+    assert_eq!(a.next_ring(ring + 5), Some(ring + 86400));
+
+    // 02:30 does not exist on the night of March: `due` never sees it, so the next one.
+    let mut night = Alarms::in_memory();
+    night.add(2, 30, EVERY_DAY);
+    let next = night.next_ring(spring).unwrap();
+    assert_eq!(next, spring + (24 + 2) * 3600 + 1800);
+    assert_eq!((Now::at(next).hour, Now::at(next).minute), (2, 30));
+
+    // Its days only: Sunday's alarm on a Sunday evening is a week away.
+    let mut sunday = Alarms::in_memory();
+    sunday.add(7, 0, 1 << 6);
+    assert_eq!(sunday.next_ring(ring + 5), Some(ring + 7 * 86400));
+}

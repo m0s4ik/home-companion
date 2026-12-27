@@ -103,9 +103,14 @@ pub struct Conversation {
     /// Home Assistant's speech-to-text started (`sent` is no longer kept), or the run was
     /// already tried again: no second try.
     pub no_retry: bool,
+    /// The body's own recognizer found no words in what was sent to Home Assistant (the
+    /// reflexes let it go as "no words yet").
+    pub no_words: bool,
     /// The run is tried again then (`stt-provider-missing`); meanwhile the microphone's audio
     /// is kept, not sent.
     pub retry_at: Option<Instant>,
+    /// An announcement that is a message of the intercom, not the other room's turn in a call.
+    pub message: bool,
 }
 
 /// The fields of the `conversation` line, kept for tests.
@@ -159,7 +164,9 @@ impl Conversation {
             stream: None,
             sent: Vec::new(),
             no_retry: false,
+            no_words: false,
             retry_at: None,
+            message: false,
         }
     }
 

@@ -19,8 +19,9 @@ ExecStartPre=-+/bin/sh -c 'for g in /sys/devices/system/cpu/cpufreq/policy*/scal
 # (no polkit, no sudo; as root, before the body starts)
 ExecStartPre=-+/bin/sh -c 'for f in /sys/power/state /sys/class/rtc/rtc0/wakealarm; do chgrp home-companion "$f" && chmod g+w "$f"; done'
 # Automatic brightness (crates/home-companion/src/ui/light.rs): group home-companion may use the I2C bus of the light sensor (the
-# VCNL4200's light part is read directly, so its proximity IR LED stays off)
-ExecStartPre=-+/bin/sh -c 'd=$(grep -l "^vcnl4000$" /sys/bus/iio/devices/iio:device*/name | head -n 1) && b=$(basename "$(dirname "$(dirname "$(readlink -f "$(dirname "$d")")")")") && chgrp home-companion "/dev/$b" && chmod g+rw "/dev/$b"'
+# VCNL4200's light part is read directly, so its proximity IR LED stays off). Only where that sensor is: without it
+# the path would come out as /dev itself
+ExecStartPre=-+/bin/sh -c 'd=$(grep -l "^vcnl4000$" /sys/bus/iio/devices/iio:device*/name 2>/dev/null | head -n 1); [ -n "$d" ] || exit 0; b=$(basename "$(dirname "$(dirname "$(readlink -f "$(dirname "$d")")")")") && chgrp home-companion "/dev/$b" && chmod g+rw "/dev/$b"'
 ExecStart=/opt/home-companion/home-companion --config /etc/home-companion/home-companion.toml
 # give the console back to text mode if home-companion died while drawing
 ExecStopPost=-/opt/home-companion/home-companion --reset-console

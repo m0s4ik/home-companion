@@ -23,6 +23,7 @@ use home_companion::settings::Settings;
 use home_companion::timers::{Timers, now_unix};
 use home_companion::ui::Screen;
 use home_companion::ui::backlight::Levels;
+use home_companion::ui::platform_fb::{SCREEN_H, SCREEN_W};
 use home_companion::ui::renderer::{self, Kind, Prepared, UiContext};
 use home_companion::ui::screen::{Demo, ScreenOptions, UiOptions};
 use home_companion::{exit, logger, signals, subcommands, wake_thread};
@@ -234,6 +235,8 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         ha_linked: cfg.ha_linked(),
         ha_host: cfg.ha_host(),
         setup_at_start: matches!(kind, Kind::Gpu | Kind::Software),
+        can_suspend: !matches!(kind, Kind::Gpu | Kind::Software)
+            || home_companion::suspend::available(),
         update: (a.state.is_none() && matches!(kind, Kind::Gpu | Kind::Software))
             .then(|| cfg.update.clone()),
         first_start: first,
@@ -288,7 +291,9 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
             }
         },
         Kind::Software | Kind::Headless => {
-            match renderer::prepare_fb(kind, Path::new(&cfg.ui.framebuffer), rotation) {
+            let size = a.size.unwrap_or((SCREEN_W, SCREEN_H));
+            let fb = Path::new(&cfg.ui.framebuffer);
+            match renderer::prepare_fb_sized(kind, fb, rotation, size) {
                 Ok(p) => go(
                     a, &cfg, p, character, opts, model, info, bind, allowed, settings,
                 ),
@@ -335,7 +340,8 @@ fn go<S: Screen>(
         match dev {
             Some(d) => {
                 let (tx, rx) = mpsc::channel();
-                match home_companion::ui::touch::spawn(&d, prepared.rotation, tx, || {}) {
+                let size = prepared.logical_size();
+                match home_companion::ui::touch::spawn(&d, prepared.rotation, size, tx, || {}) {
                     Ok(_) => Some(rx),
                     Err(e) => {
                         log::warn!("touch: {e}");
@@ -450,6 +456,7 @@ fn go<S: Screen>(
                     weather: None,
                     hub: None,
                     ha_setup: None,
+                    presence: Default::default(),
                     fps: cfg.ui.fps,
                     exit_after: Some(home_companion::audio_down::SHOWN_FOR.as_secs_f64()),
                     screenshot: None,
@@ -557,6 +564,8 @@ fn go<S: Screen>(
     // Wyoming. Home Assistant's own addresses, learned by the setup after the QR link, may
     // connect too (no `satellite.allowed` to write by hand).
     let learned: home_companion::ha::setup::Learned = Default::default();
+    // Whether it is connected: told by the core, read by the setup's check and the screen.
+    let presence = home_companion::ha::presence::Presence::default();
     home_companion::ha::setup::set_learned(
         &Some(learned.clone()),
         &home_companion::ha::setup::State::load(
@@ -614,6 +623,7 @@ fn go<S: Screen>(
         }),
         bell_repeats: cfg.timers.bell_repeats,
         bell_gap: Duration::from_secs_f32(cfg.timers.bell_gap_seconds.max(0.0)),
+        alarm_ring: Duration::from_secs(cfg.timers.alarm_ring_seconds),
         fps: cfg.ui.fps,
         screenshot_dir: cfg.ui.screenshot_dir.clone().into(),
         sounds_dir: Some(std::path::Path::new(&cfg.character.dir).join("sounds")),
@@ -734,6 +744,7 @@ fn go<S: Screen>(
         .flatten()
         .map(|v| Box::new(v) as Box<dyn home_companion::voice::VoiceLink>);
     let deps = Deps {
+        presence: presence.clone(),
         sender,
         player,
         recorder,
@@ -757,6 +768,19 @@ fn go<S: Screen>(
         brain: Some(Box::new(home_companion::brain_link::Ordered::start(
             home_companion::brain_link::socket_path(),
         ))),
+        // The other rooms, through the brain and Home Assistant.
+        intercom: (a.state.is_none() && opts.demo.is_none()).then(|| {
+            let tx = std::sync::Mutex::new(core_tx.clone());
+            Box::new(home_companion::intercom::BrainWay::start(
+                home_companion::brain_link::socket_path(),
+                cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
+                move |c| {
+                    if let Ok(tx) = tx.lock() {
+                        let _ = tx.send(CoreEvent::Ui(UiEvent::Intercom(c)));
+                    }
+                },
+            )) as Box<dyn home_companion::intercom::Link>
+        }),
     };
     let core = Core::new(core_cfg, deps);
     let core_thread = match std::thread::Builder::new()
@@ -800,6 +824,7 @@ fn go<S: Screen>(
             cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
             Settings::in_dir(&cfg.state_dir()),
             cfg.character.language.clone(),
+            cfg.satellite.name.clone(),
         );
         // What the agent always knows, as a state in Home Assistant (ha/memory.rs).
         home_companion::ha::memory::spawn(
@@ -807,6 +832,7 @@ fn go<S: Screen>(
             std::sync::Arc::new(cfg.ha_auth()),
             cfg.home_assistant.url.clone(),
             cfg.satellite.name.clone(),
+            cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
         );
     }
 
@@ -825,7 +851,11 @@ fn go<S: Screen>(
             let hc = home_companion::ha::hub::HubConfig {
                 url: cfg.home_assistant.url.clone(),
                 auth: std::sync::Arc::new(cfg.ha_auth()),
-                device: character.name.clone(),
+                // With its room in the name the device is told apart from the others.
+                device: match Settings::in_dir(&cfg.state_dir()).room() {
+                    Some(r) if !r.called.is_empty() => cfg.satellite.name.clone(),
+                    _ => character.name.clone(),
+                },
                 lists: hub_lists.clone(),
             };
             match home_companion::ha::hub::spawn(hc, signals::stop_requested) {
@@ -846,6 +876,7 @@ fn go<S: Screen>(
                 .map_err(|e| log::warn!("Home Assistant setup: {e}"))
                 .ok()?;
             sc.learned = Some(learned.clone());
+            sc.presence = presence.clone();
             home_companion::ha::setup::spawn(sc, signals::stop_requested)
                 .map_err(|e| log::warn!("Home Assistant setup thread: {e}"))
                 .ok()
@@ -876,6 +907,7 @@ fn go<S: Screen>(
         weather,
         hub,
         ha_setup,
+        presence,
         fps: cfg.ui.fps,
         exit_after: a.exit_after,
         screenshot: a.screenshot.clone(),

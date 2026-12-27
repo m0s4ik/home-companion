@@ -138,6 +138,55 @@ impl Settings {
         Ok(())
     }
 
+    /// The room this device is in (`[room]`), chosen on the screen among Home Assistant's areas.
+    pub fn room(&self) -> Option<Room> {
+        let t = self.table()?.get("room")?.as_table()?.clone();
+        let get = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        Some(Room {
+            id: get("id"),
+            name: get("name"),
+            called: get("called"),
+        })
+        .filter(|r| !r.id.is_empty())
+    }
+
+    pub fn save_room(&self, r: &Room) -> std::io::Result<()> {
+        let mut t = toml::Table::new();
+        for (k, v) in [("id", &r.id), ("name", &r.name), ("called", &r.called)] {
+            t.insert(k.into(), v.as_str().into());
+        }
+        self.save("room", t.into())
+    }
+
+    /// "Set up" pressed with the room's question left without a choice: the plain name is wanted.
+    pub fn save_room_left_out(&self, on: bool) {
+        if self.room_left_out() != on {
+            self.save_logged("room_left_out", on.into());
+        }
+    }
+
+    pub fn room_left_out(&self) -> bool {
+        self.flag("room_left_out").unwrap_or(false)
+    }
+
+    /// Back on Home Assistant's page after the next start (its first setup goes on there).
+    pub fn save_ha_resume(&self, on: bool) {
+        self.save_logged("ha_resume", on.into());
+    }
+
+    pub fn ha_resume(&self) -> bool {
+        self.flag("ha_resume").unwrap_or(false)
+    }
+
+    /// The empty board explained itself once.
+    pub fn save_board_intro_seen(&self) {
+        self.save_logged("board_intro_seen", true.into());
+    }
+
+    pub fn board_intro_seen(&self) -> bool {
+        self.flag("board_intro_seen").unwrap_or(false)
+    }
+
     fn table(&self) -> Option<toml::Table> {
         let text = std::fs::read_to_string(&self.path).ok()?;
         toml::from_str(&text)
@@ -926,6 +975,7 @@ impl Settings {
             stt: get("stt"),
             tts: get("tts"),
             voice: get("voice"),
+            ..Default::default()
         }
     }
 
@@ -1069,6 +1119,28 @@ impl Settings {
     }
 }
 
+/// The room a device is in: an area of Home Assistant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Room {
+    /// The area's id.
+    pub id: String,
+    /// Its name when it was chosen.
+    pub name: String,
+    /// The room in the device's name ("Alfred Kitchen"): the one chosen before Home Assistant was
+    /// set up for it. Afterwards the name stays, whatever the room: Home Assistant's agent,
+    /// pipeline and memory are called so. "" = not in the name.
+    pub called: String,
+}
+
+/// A device's name with its room, once: "Alfred" in the kitchen is "Alfred Kitchen".
+pub fn named_with_room(name: &str, room: &str) -> String {
+    if room.is_empty() || name.to_lowercase().ends_with(&room.to_lowercase()) {
+        name.to_string()
+    } else {
+        format!("{name} {room}")
+    }
+}
+
 /// What the first start still has to ask, after [`apply`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FirstStart {
@@ -1076,6 +1148,9 @@ pub struct FirstStart {
     pub language: bool,
     /// No Home Assistant address in either: the page that finds it on the network.
     pub home_assistant: bool,
+    /// The address is the screen's to pick (none in the configuration), so the setup page lets
+    /// the user pick another.
+    pub pick: bool,
 }
 
 /// The language and Home Assistant's address in use: the language chosen on screen wins over
@@ -1099,7 +1174,7 @@ pub fn resolve(
     (language, url)
 }
 
-/// Puts the settings' language and Home Assistant address into `cfg` (see [`resolve`]); a
+/// Puts the settings' language, Home Assistant address and room into `cfg` (see [`resolve`]); a
 /// language never chosen becomes [`locale::DEFAULT`] until the welcome page.
 pub fn apply(cfg: &mut crate::config::Config, s: &Settings) -> FirstStart {
     let (language, url) = resolve(
@@ -1111,15 +1186,61 @@ pub fn apply(cfg: &mut crate::config::Config, s: &Settings) -> FirstStart {
     let first = FirstStart {
         language: language.is_none(),
         home_assistant: url.is_empty(),
+        pick: cfg.home_assistant.url.is_empty(),
     };
     cfg.character.language = language.unwrap_or_else(|| locale::DEFAULT.to_string());
     cfg.home_assistant.url = url;
+    if let Some(r) = s.room() {
+        cfg.satellite.name = named_with_room(&cfg.satellite.name, &r.called);
+        if cfg.satellite.area.is_empty() {
+            cfg.satellite.area = r.name;
+        }
+    }
     first
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_goes_into_the_name_and_the_area() {
+        let dir = std::env::temp_dir().join(format!("hc-room-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = Settings::in_dir(&dir);
+        assert_eq!(s.room(), None);
+        let mut room = Room {
+            id: "kitchen".into(),
+            name: "Kitchen".into(),
+            called: "Kitchen".into(),
+        };
+        s.save_room(&room).unwrap();
+        assert_eq!(s.room(), Some(room.clone()));
+        let mut cfg = crate::config::Config::default();
+        cfg.satellite.name = "Alfred".into();
+        apply(&mut cfg, &s);
+        assert_eq!(
+            (cfg.satellite.name.as_str(), cfg.satellite.area.as_str()),
+            ("Alfred Kitchen", "Kitchen")
+        );
+        // Moved after the setup: the area follows, the name stays.
+        room.id = "study".into();
+        room.name = "Study".into();
+        s.save_room(&room).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.satellite.name = "Alfred".into();
+        apply(&mut cfg, &s);
+        assert_eq!(
+            (cfg.satellite.name.as_str(), cfg.satellite.area.as_str()),
+            ("Alfred Kitchen", "Study")
+        );
+        assert_eq!(
+            named_with_room("Alfred kitchen", "Kitchen"),
+            "Alfred kitchen"
+        );
+        assert_eq!(named_with_room("Alfred", ""), "Alfred");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn wake_sensitivity_steps_around_the_base() {
@@ -1326,7 +1447,7 @@ bitrate = "fast"
         s.save_widget_order(&[Kind::Shopping.into(), Kind::Next.into()]);
         assert_eq!(
             &s.widget_order()[..3],
-            [Kind::Shopping, Kind::Next, Kind::Quotes]
+            [Kind::Shopping, Kind::Next, Kind::Radio]
         );
         s.save_widgets(&[Kind::Next.into(), Kind::Shopping.into()], 0);
         assert_eq!(
@@ -1359,14 +1480,15 @@ bitrate = "fast"
             [
                 Kind::Shopping,
                 Kind::Next,
-                Kind::Quotes,
-                Kind::Cities,
-                Kind::Notes,
-                Kind::Sensors,
-                Kind::Check,
-                Kind::Playing,
                 Kind::Radio,
                 Kind::Sounds,
+                Kind::Intercom,
+                Kind::Notes,
+                Kind::Check,
+                Kind::Playing,
+                Kind::Sensors,
+                Kind::Quotes,
+                Kind::Cities,
                 Kind::Custom
             ]
         );
@@ -1402,22 +1524,30 @@ bitrate = "fast"
         std::fs::write(&s.path, before).unwrap();
         let radio: Page = Kind::Radio.into();
         let sounds: Page = Kind::Sounds.into();
+        let intercom: Page = Kind::Intercom.into();
         let order = s.widget_order();
         assert_eq!(
-            order[..6],
+            order[..7],
             [
                 Kind::Next.into(),
                 Kind::Weather.into(),
                 Kind::Quotes.into(),
                 radio,
                 sounds,
+                intercom,
                 Kind::Notes.into()
             ]
         );
         assert_eq!(order.len(), Kind::ALL.len());
         assert_eq!(
             s.widgets().0,
-            [Kind::Weather.into(), Kind::Quotes.into(), radio, sounds]
+            [
+                Kind::Weather.into(),
+                Kind::Quotes.into(),
+                radio,
+                sounds,
+                intercom
+            ]
         );
         // Saved (a switch, the panel): order and seen written, the place sticks; turned off,
         // it stays where it is.
@@ -1427,22 +1557,90 @@ bitrate = "fast"
         s.save_widgets(&on[..2], every);
         assert_eq!(s.widget_order(), order);
         assert_eq!(s.widgets().0, on[..2]);
-        // Every page off, the radio and the sounds not seen: the pages on, first.
+        // Every page off, the radio, the sounds and the intercom not seen: the pages on, first.
         std::fs::write(
             &s.path,
             before.replace("on = [\"weather\", \"quotes\"]", "on = []"),
         )
         .unwrap();
-        assert_eq!(s.widget_order()[..2], [radio, sounds]);
-        assert_eq!(s.widgets().0, [radio, sounds]);
+        assert_eq!(s.widget_order()[..3], [radio, sounds, intercom]);
+        assert_eq!(s.widgets().0, [radio, sounds, intercom]);
         // The first version's file with every page off stays untouched.
         std::fs::write(&s.path, "[widgets]\non = []\norder = [\"next\"]\n").unwrap();
         assert_eq!(s.widget_order(), Page::all());
         assert!(s.widgets().0.is_empty());
-        // Without the section: Radio next to what plays.
-        let all = Page::all();
-        let at = |k: Kind| all.iter().position(|p| *p == k).unwrap();
-        assert_eq!(at(Kind::Radio), at(Kind::Playing) + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The default order ([`Kind::ALL`]) is for who has none saved: a file written by a version
+    /// with another default (0.5.0: every page listed; 0.4.0: without the radio and the sounds)
+    /// keeps the order it had there, also once saved again.
+    #[test]
+    fn a_saved_order_outlives_a_new_default() {
+        use crate::ui::widgets::Page;
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-oldorder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Settings::in_dir(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = "next quotes weather cities shopping notes sensors check playing radio sounds home custom";
+        let old_04 = "next quotes weather cities shopping notes sensors check playing home custom";
+        let mine = "custom sounds quotes next home radio quotes-2 check weather notes playing shopping cities sensors";
+        let list = |keys: &str| -> Vec<String> { keys.split(' ').map(String::from).collect() };
+        let keys = |p: &[Page]| -> Vec<String> { p.iter().map(|p| p.key()).collect() };
+        // Pages in the file, those on, the order that version showed, with the pages that came
+        // later (the intercom) after the last one on: nothing else moves.
+        for (order, on, shown) in [
+            // 0.5.0: its default saved by a switch or the interval, all on; some off; the user's.
+            (
+                old,
+                old.replace(" home", ""),
+                "next quotes weather cities shopping notes sensors check playing radio sounds home custom intercom",
+            ),
+            (
+                old,
+                "weather radio".into(),
+                "next quotes weather cities shopping notes sensors check playing radio intercom sounds home custom",
+            ),
+            (
+                mine,
+                "quotes next radio quotes-2".into(),
+                "custom sounds quotes next home radio quotes-2 intercom check weather notes playing shopping cities sensors",
+            ),
+            // 0.4.0: the radio and the sounds after the last page on, as 0.5.0 places them.
+            (
+                old_04,
+                "next quotes weather".into(),
+                "next quotes weather radio sounds intercom cities shopping notes sensors check playing home custom",
+            ),
+        ] {
+            let array = |keys: &str| format!("{:?}", list(keys));
+            std::fs::write(
+                &s.path,
+                format!(
+                    "[widgets]\nevery = 20\non = {}\norder = {}\nseen = {}\n",
+                    array(&on),
+                    array(order),
+                    array(if order == old_04 { old_04 } else { old }),
+                ),
+            )
+            .unwrap();
+            assert_ne!(list(shown), keys(&Page::all()));
+            assert_eq!(keys(&s.widget_order()), list(shown), "{order}");
+            let (pages, every) = s.widgets();
+            let turn: Vec<String> = list(shown)
+                .into_iter()
+                .filter(|k| {
+                    list(&on).contains(k)
+                        || k == "intercom"
+                        || (order == old_04 && (k == "radio" || k == "sounds"))
+                })
+                .collect();
+            assert_eq!(keys(&pages), turn, "{order}");
+            s.save_widgets(&pages, every);
+            assert_eq!(keys(&s.widget_order()), list(shown), "saved again: {order}");
+            assert_eq!(keys(&s.widgets().0), turn, "saved again: {order}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1459,7 +1657,7 @@ bitrate = "fast"
             &s.path,
             "[widgets]\nevery = 20\non = [\"quotes\", \"weather\"]\n\
              order = [\"next\", \"quotes\", \"weather\"]\n\
-             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\"]\n\
+             seen = [\"next\", \"quotes\", \"weather\", \"cities\", \"shopping\", \"notes\", \"sensors\", \"check\", \"playing\", \"home\", \"custom\", \"radio\", \"sounds\", \"intercom\"]\n\
              sensors = [\"sensor.a\"]\n\
              [[widgets.quotes]]\nid = \"bitcoin\"\nname = \"Bitcoin\"\nsource = \"coingecko\"\n",
         )
@@ -1649,6 +1847,7 @@ bitrate = "fast"
             stt: "stt.example".into(),
             tts: String::new(),
             voice: "cedar".into(),
+            ..Default::default()
         };
         s.save_assistant(&c);
         assert_eq!(s.assistant(), c);
@@ -1702,7 +1901,8 @@ bitrate = "fast"
             apply(&mut cfg, &s),
             FirstStart {
                 language: true,
-                home_assistant: false
+                home_assistant: false,
+                pick: true
             }
         );
         assert_eq!(cfg.character.language, locale::DEFAULT);
@@ -1714,7 +1914,8 @@ bitrate = "fast"
             apply(&mut cfg, &s),
             FirstStart {
                 language: false,
-                home_assistant: false
+                home_assistant: false,
+                pick: false
             }
         );
         assert_eq!(cfg.character.language, "it");

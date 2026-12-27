@@ -7,6 +7,8 @@
 //! the browser panel can draw its preview from the same values.
 
 use super::icons::Icons;
+use crate::ui::fit::layout_width;
+
 use super::{TileKind, TileState, TileView};
 
 /// A canvas's cell and the gap between cells, in pixels.
@@ -35,6 +37,22 @@ pub const LINE: Cells = Cells {
     height: 88.0,
     gap: 12.0,
 };
+
+/// The page's cells on this screen (as `board-cell` in companion.slint).
+pub fn page() -> Cells {
+    Cells {
+        width: ((layout_width() - 110.0) / 6.0).floor(),
+        ..PAGE
+    }
+}
+
+/// The custom widget's on this screen: four across the desk column (WidgetPanel's `cell-width`).
+pub fn widget() -> Cells {
+    Cells {
+        width: ((layout_width() - 472.0 - 36.0) / 4.0).floor(),
+        ..WIDGET
+    }
+}
 
 impl Cells {
     /// A tile's size in pixels.
@@ -172,6 +190,7 @@ mod tests {
 
     #[test]
     fn sizes_of_the_canvases() {
+        assert_eq!((page(), widget()), (PAGE, WIDGET));
         assert_eq!(PAGE.size(6, 4), (1230.0, 664.0));
         assert_eq!(WIDGET.size(4, 2), (808.0, 272.0));
         assert_eq!(PAGE.size(2, 2), (402.0, 326.0));

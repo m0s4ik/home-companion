@@ -7,13 +7,17 @@
 //! last one; 0 = always shown. The button can be dragged anywhere and snaps to the nearest
 //! edge on release, like a phone's floating assistive button (Andrea, 2026-11-04); a touch on
 //! it that does not move goes home. Pure logic, the caller passes the clock; positions are
-//! the view's logical pixels (1280x800, independent of the panel's rotation).
+//! the view's logical pixels (1280x800, wider on a wider panel; independent of the panel's rotation).
 
 use std::time::{Duration, Instant};
 
-/// The view's size (logical pixels).
-pub const VIEW_W: f32 = 1280.0;
+/// The view's height (logical pixels); its width is [`view_w`].
 pub const VIEW_H: f32 = 800.0;
+
+/// The view's width: the layout's on this screen (ui/fit.rs).
+pub fn view_w() -> f32 {
+    crate::ui::fit::layout_width()
+}
 /// The button's diameter: Parla's (Grid.primary-size), gold like it (Andrea, 2026-11-06).
 pub const SIZE: f32 = 96.0;
 /// Its distance from the edge it rests on.
@@ -120,7 +124,9 @@ pub struct Place {
     pub offset: f32,
 }
 
-const MAX_X: f32 = VIEW_W - MARGIN - SIZE;
+fn max_x() -> f32 {
+    view_w() - MARGIN - SIZE
+}
 const MAX_Y: f32 = VIEW_H - BOTTOM_MARGIN - SIZE;
 
 impl Default for Place {
@@ -141,7 +147,7 @@ impl Place {
         } else {
             match self.edge {
                 Edge::Left | Edge::Right => self.offset.clamp(MARGIN, MAX_Y),
-                Edge::Top | Edge::Bottom => self.offset.clamp(MARGIN, MAX_X),
+                Edge::Top | Edge::Bottom => self.offset.clamp(MARGIN, max_x()),
             }
         };
         Place { offset, ..self }
@@ -152,7 +158,7 @@ impl Place {
         let p = self.clamped();
         match p.edge {
             Edge::Left => (MARGIN, p.offset),
-            Edge::Right => (MAX_X, p.offset),
+            Edge::Right => (max_x(), p.offset),
             Edge::Top => (p.offset, MARGIN),
             Edge::Bottom => (p.offset, MAX_Y),
         }
@@ -163,7 +169,7 @@ impl Place {
         let (cx, cy) = (x + SIZE / 2.0, y + SIZE / 2.0);
         let d = [
             (cx, Edge::Left),
-            (VIEW_W - cx, Edge::Right),
+            (view_w() - cx, Edge::Right),
             (cy, Edge::Top),
             (VIEW_H - cy, Edge::Bottom),
         ];
@@ -222,7 +228,7 @@ impl Drag {
         let bx = self.from.0 + x - self.finger.0;
         let by = self.from.1 + y - self.finger.1;
         (
-            bx.clamp(0.0, VIEW_W - SIZE),
+            bx.clamp(0.0, view_w() - SIZE),
             by.clamp(0.0, VIEW_H - STRIP - SIZE),
         )
     }
@@ -255,7 +261,7 @@ mod tests {
     #[test]
     fn default_place_is_bottom_right_clear_of_the_strip() {
         let (x, y) = Place::default().xy();
-        assert_eq!(x, VIEW_W - MARGIN - SIZE);
+        assert_eq!(x, view_w() - MARGIN - SIZE);
         assert!(y + SIZE <= VIEW_H - STRIP);
         assert!(Place::default().hit(x + SIZE / 2.0, y + SIZE / 2.0));
         assert!(!Place::default().hit(x - 20.0, y + SIZE / 2.0));
@@ -289,7 +295,7 @@ mod tests {
         let mut d = Drag::start(p, (x, y));
         assert_eq!(
             d.motion(5000.0, 5000.0),
-            Some((VIEW_W - SIZE, VIEW_H - STRIP - SIZE))
+            Some((view_w() - SIZE, VIEW_H - STRIP - SIZE))
         );
         assert_eq!(d.motion(-500.0, -500.0), Some((0.0, 0.0)));
     }
@@ -313,15 +319,15 @@ mod tests {
         assert_eq!(p.xy(), (600.0, VIEW_H - STRIP - 4.0 - SIZE));
         // Near the right, in a corner: kept inside.
         assert_eq!(
-            Place::snap(VIEW_W - SIZE, 0.0).xy(),
-            (VIEW_W - MARGIN - SIZE, MARGIN)
+            Place::snap(view_w() - SIZE, 0.0).xy(),
+            (view_w() - MARGIN - SIZE, MARGIN)
         );
         // A saved place out of range comes back inside.
         let far = Place {
             edge: Edge::Top,
             offset: 9000.0,
         };
-        assert_eq!(far.xy(), (VIEW_W - MARGIN - SIZE, MARGIN));
+        assert_eq!(far.xy(), (view_w() - MARGIN - SIZE, MARGIN));
         let nan = Place {
             edge: Edge::Left,
             offset: f32::NAN,
@@ -378,5 +384,15 @@ mod tests {
         let later = t0 + Duration::from_secs(10);
         c.poke(later);
         assert!(!c.armed(later));
+    }
+
+    /// On a wider panel the right edge is the panel's.
+    #[test]
+    fn wider_view() {
+        crate::ui::fit::set_layout_width(1600.0);
+        assert_eq!(Place::default().xy().0, 1488.0);
+        assert_eq!(Place::snap(1490.0, 300.0).edge, Edge::Right);
+        assert_eq!(Place::snap(1100.0, 10.0).edge, Edge::Top);
+        crate::ui::fit::set_layout_width(crate::ui::fit::LAYOUT_W);
     }
 }

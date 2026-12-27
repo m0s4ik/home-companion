@@ -28,6 +28,8 @@ pub struct ControlState {
     pub bluetooth: Option<bool>,
     /// None: AirPlay off; Some(""): on and waiting; Some(sender): playing from it.
     pub airplay: Option<String>,
+    /// It takes music only, no screen mirroring: said while it waits.
+    pub airplay_audio_only: bool,
     pub mic_on: bool,
     /// The switch on the device is on mute: the tile only tells (the switch turns it back on).
     pub mic_switch_off: bool,
@@ -87,7 +89,17 @@ pub fn tiles(s: &ControlState, w: &dyn Fn(&str) -> String) -> Vec<ControlTileVie
         },
         match &s.airplay {
             None => tile("airplay", "cc_airplay", w("cc_off"), false, true),
-            Some(src) if src.is_empty() => tile("airplay", "cc_airplay", w("cc_ready"), true, true),
+            Some(src) if src.is_empty() => tile(
+                "airplay",
+                "cc_airplay",
+                w(if s.airplay_audio_only {
+                    "cc_music_only"
+                } else {
+                    "cc_ready"
+                }),
+                true,
+                true,
+            ),
             Some(src) => tile("airplay", "cc_airplay", src.clone(), true, true),
         },
         if s.mic_switch_off {
@@ -249,5 +261,23 @@ mod tests {
         assert_eq!(tiles(&s, &w)[2].status, "Pronto");
         s.airplay = None;
         assert!(!tiles(&s, &w)[2].on);
+    }
+
+    #[test]
+    fn airplay_without_mirroring_says_music_only() {
+        let mut s = ControlState {
+            airplay: Some(String::new()),
+            airplay_audio_only: true,
+            ..Default::default()
+        };
+        let t = &tiles(&s, &w)[2];
+        assert_eq!(
+            (t.status.as_str(), t.on, t.tappable),
+            ("cc_music_only", true, true)
+        );
+        s.airplay = Some("iPhone".into());
+        assert_eq!(tiles(&s, &w)[2].status, "iPhone");
+        s.airplay = None;
+        assert_eq!(tiles(&s, &w)[2].status, "Spento");
     }
 }

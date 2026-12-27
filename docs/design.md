@@ -80,7 +80,10 @@ the screen, the body adds the Wyoming integration for itself, the MCP integratio
 "Alfred" agent under the AI integration it finds, the "Alfred" pipeline (speech-to-text and voice copied from the
 preferred pipeline, local intents off so the gates cannot be bypassed) on its satellite, and the end-of-speech
 sensitivity. Nothing that exists is changed; unlinking removes what it added. Settings → Home Assistant shows one
-row per check and repairs what drifted.
+row per check and repairs what drifted. An MCP entry does not tell its address: one left by an earlier installation
+under another name is recognised because, reloaded, it reads this device's tools (`setup/address.rs`), and, where Home
+Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
+names the ones it may be and asks the user to remove the old one.
 
 ### home-companion-brain
 
@@ -122,6 +125,55 @@ among them, before the wake word is needed again: the count starts over only wit
 television cannot keep it going. No window opens over a ringing timer, a reminder on the screen, playing music or
 with the microphone off.
 
+### The intercom
+
+Messages in the user's own voice and calls between the rooms (`crates/brain/src/intercom.rs`,
+`crates/home-companion/src/intercom.rs`, `core/intercom.rs`).
+
+- **Everything goes through Home Assistant**, which both devices already reach: they may be on networks that do not
+  see each other, and no port is opened between them. The **signals** (who sends, ringing, accepted, over) are
+  `home_companion_intercom` events on its bus, fired by the brain and followed by the body's connection
+  (`ha/hub.rs`). The **voice** is an `assist_satellite.announce` with a `media_id`: a WAV the sender's brain serves on
+  the port of its tools (10701, open to Home Assistant only) under a random 128-bit name, kept two minutes at most and
+  in memory only. The service returns once the other satellite has played it: that is how the sender knows.
+- **The rooms** are the areas of Home Assistant's `assist_satellite` entities, read when needed. The widget's list is
+  read again when Home Assistant's registries say that a satellite came, went or moved (`intercom.rs`, `moves_rooms`),
+  when Home Assistant is back, once more a minute after either (the other devices may come back later), when the page
+  opens and every ten minutes (a device switched off changes no registry). It waits until the brain knows which
+  satellite is this device's own: before, it would be one of the other rooms. Renamed in Home Assistant, the setup
+  finds its new name by the Wyoming entry (`ha/setup.rs`, `follow_satellite`). A room nobody has, two that fit, or
+  this device's own: the agent gets the reason and the names, and asks.
+- **Who does what**: Home Assistant's agent understands the sentence and calls the tool `intercom` (message, record,
+  call, reply, hang_up); the brain finds the room and hands it to the body, which has the microphone, the speaker and
+  the last utterance. "Answer" and "hang up" are reflexes too. `announce` is for the whole house; asked for a room the
+  user named, it answers that the intercom is the way, because models reach for it all the same.
+- **One speaks at a time.** Full duplex would need the echo of the speaker cancelled from the microphone, on each
+  device; and an announcement is a whole file, so a stream would need another transport. A turn ends about a second
+  after the words do and is heard there a moment later.
+- **A message waits, it is not refused** (`core/intercom.rs`, `queue_sync`): with the voice of the device in use (a
+  conversation, a call, a recording, a bell, another message) it is kept as it comes, acknowledged to Home Assistant
+  with `played` so that nothing waits there, and played when the voice is free, by the device itself; `queued` and
+  `played` tell the sender. Six at most, five minutes at most, in memory only: a device that starts again loses them, and
+  the sender is told "not played there" after eight minutes. Do not disturb turns the ones that wait into missed ones.
+  Home Assistant cancels the run it is in to announce something, without a word to the satellite: a question not
+  understood yet goes to it again from its start, one understood already ends there (`run_cancelled`: its command may
+  have been carried out, not twice). And it refuses an announcement while it plays another one: the sender's brain asks
+  again for three minutes, only the satellites that refused.
+- **A message is told by its chime** (`begins_with_chime`): Home Assistant sends its answer and a message in the same
+  way, the answer's audio even before its words, so an order of events cannot tell them apart. Every message begins with
+  the same two notes, and the body looks for them in the first 60 to 260 ms of the audio before it does anything with it
+  (an answer goes on after 60 ms, less than the player waits for anyway). When several messages wait for their voice, its
+  length, which is in the signal, says whose it is.
+- **The last message is kept** (its voice too, as it came, twelve hours at most, in memory only): Listen on the widget
+  and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
+  not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is
+  not told again.
+- **The state machine is pure** (`Intercom`: requests, signals, buttons, recordings and the time in; signals,
+  recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
+  switched off in the middle of a call leaves nobody waiting.
+- **Privacy**: the microphone of the room that is called opens only when someone there accepts, always with the sound
+  and the screen of listening; a request from another device can only make it ring.
+
 ## 4. Characters
 
 ```
@@ -129,7 +181,7 @@ characters/alfred/
   character.toml      name, languages, wake word as shown, colours, which pose for which state,
                       phrases per language, animations
   persona.<lang>.md   the personality given to the "Alfred" agent in Home Assistant
-  poses/*.png         one picture per state (idle, listening, thinking, speaking, error, offline, muted, sleeping…)
+  poses/*.png         one picture per state (idle, listening, thinking, speaking, error, offline, sleeping…), the microphone's lamp (its layers: lamp, glow, cord)
   animations/*.png    sheets of frames for loading, wake-up, idle, the states and the night (section 7)
   sounds/*.wav        the body's cues (wake, done, bell, timer set…)
   grammar/<lang>.toml the reflex phrases for Vosk
@@ -175,9 +227,12 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   by its own clock, whether or not `timer-finished` arrives; when it does, it is matched by id and not rung twice.
   Pausing or cancelling one of Home Assistant's timers on the screen is local only (Wyoming cannot tell Home
   Assistant).
-- **Alarms** (hour, minute, days) belong to the body only and ring like a timer.
-- Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart.
-- Stopped by the stop words, by touching the screen, or by Home Assistant.
+- **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
+- Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart; an alarm that was ringing goes on
+  for the time it had left, or leaves its card if there was none.
+- Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
+  `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
+  leaves a card on the home ("The 07:00 alarm · It rang, but nobody stopped it") until its OK.
 
 ## 6. Language and native parts
 
@@ -216,9 +271,11 @@ models, training the stop words).
   Home Assistant view put the screen to sleep: backlight 0 until the next touch, key, movement, wake word or ringing
   timer; the body keeps running and listening.
 - **Suspend** (Settings → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
-  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer is pending, an RTC alarm wakes it
-  shortly before it rings. The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
-  (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs.
+  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer is pending or an alarm is on, an RTC
+  alarm wakes it shortly before the first of them rings. The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
+  (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs. Where the
+  body may not write `/sys/power/state` (the Echo Show 5, whose microphones do not come back from a suspend) the row is
+  not in Settings.
 - **Volume keys and bar**: Vol+/Vol− step the volume by 5 %, repeated in software while held (the kernel does not
   repeat these keys); a press counts on release or after 300 ms held, since it may be half of Vol+ with Vol−
   (`ui/keycombo.rs`). A HUD at the top right (next to the keys) for 2 s and a short cue at the new level unless the
@@ -243,7 +300,10 @@ models, training the stop words).
 
 - **Finding Home Assistant**: at the first start the body looks for `_home-assistant._tcp` over mDNS (avahi) and lists
   what it finds (`crates/home-companion/src/ha/discover.rs`); the installer's `--ha-url` or the configuration's
-  `[home_assistant] url` win.
+  `[home_assistant] url` win. Only an http address can be picked, the body does not speak TLS: a Home Assistant that
+  announces an https one is reached at its address and port, if it answers http there (with a certificate of its own
+  it does not: it is listed as https, not to be picked, with the reason). The one picked is kept in the settings, and the QR
+  page's "Search again" picks another (a wrong pick, a Home Assistant that moved); linked, "Unlink" comes first.
 - **Linking with a QR code** (`crates/home-companion/src/ha/{auth,link}.rs`): the body shows a QR code; the phone opens
   Home Assistant's own authorisation page (`/auth/authorize`, the standard flow its app and integrations use), where
   the user is usually logged in already, and confirms. Home Assistant redirects the phone to a small page served by
@@ -292,7 +352,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop
-  on the device; private pages and confirmations are never sent nor answered from it.
+  on the device; private pages, confirmations and an intercom call or recording are never sent nor answered
+  from it, and no button of the intercom that opens the room's microphone works from there.
 
 ## 9. AirPlay
 
@@ -305,6 +366,8 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 - **Screen mirroring** (`ui/mirror_video.rs`): UxPlay decodes the video with the hardware decoder and hands each frame
   over GStreamer's `unixfdsink` as a dma-buf; the body imports it into Slint's GL context, converts the colours on the
   GPU and gives the frame back at once. The layout is in ui.md.
+- **On the Echo Show 5** the music only (`[airplay] video = false`): there is no hardware decoder and no GPU, and
+  UxPlay runs without its video half, which spares the device GStreamer's largest packages.
 - Optional: the installer's `--no-airplay` leaves it out.
 
 ## 10. Running on the device
@@ -328,7 +391,10 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 
 ## 11. Privacy
 
-- Audio leaves the device **only after the wake word**, only to Home Assistant, and is never saved on the device.
+- Audio leaves the device **only after the wake word** (or a touch, or an accepted call), only to Home Assistant, and
+  is never saved on the device. The intercom's recordings pass through Home Assistant to the other room and are gone
+  after two minutes; the device that receives a message keeps the last one in memory, for twelve hours at most, for
+  its widget.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,

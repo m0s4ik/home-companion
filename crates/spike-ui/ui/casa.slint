@@ -13,9 +13,9 @@
 // show up only for a few seconds after a touch (`controls-shown`), so a full-screen dashboard
 // has nothing on top at rest.
 
-import { Theme, Grid } from "design/tokens.slint";
+import { Theme, Grid, Fit } from "design/tokens.slint";
 import { Icons } from "design/icons.slint";
-import { Icon, BareButton, PrimaryButton, PillButton, Dialog } from "design/components.slint";
+import { Icon, Disc, BareButton, PrimaryButton, PillButton, Dialog, CharacterLamp } from "design/components.slint";
 
 export struct CasaMenuRow {
     label: string,
@@ -68,7 +68,7 @@ export global CasaBridge {
     in property <bool> controls-shown: false;
     // The home button: where it is (top left, set by Rust, which also hits-tests it), whether a
     // finger is on it, and whether it is being dragged (it follows the finger, no animation).
-    in property <length> home-x: 1280px - 16px - 96px;
+    in property <length> home-x: Grid.screen-width - 16px - 96px;
     in property <length> home-y: 800px - 24px - 96px;
     in property <bool> home-pressed: false;
     in property <bool> home-dragging: false;
@@ -159,17 +159,22 @@ export component CasaScreen inherits Rectangle {
                 property <image> p: root.notice ? root.error-pose : root.stage-pose;
                 x: root.stage-cx - self.width / 2;
                 y: root.stage-top;
-                height: root.stage-height;
-                width: self.p.height > 0 ? self.height * self.p.width / self.p.height : 0px;
-                source: self.p;
+                height: Fit.snap(root.stage-height);
+                width: self.p.height > 0 ? Fit.snap(self.height * self.p.width / self.p.height) : 0px;
+                source: Fit.shown(self.p, self.width, self.height, 0px, true);
                 image-fit: fill;
+            }
+            CharacterLamp {
+                cx: root.stage-cx;
+                top: root.stage-top;
+                tall: root.stage-height;
             }
             if root.first-load: Text {
                 x: Grid.col-x;
                 y: 300px;
                 width: Grid.col-width;
                 text: CasaBridge.label-loading;
-                font-size: 34px;
+                font-size: Fit.text(34px);
                 color: Theme.text;
                 horizontal-alignment: center;
             }
@@ -202,7 +207,7 @@ export component CasaScreen inherits Rectangle {
                 y: 240px;
                 width: Grid.col-width - 48px;
                 text: CasaBridge.status == "offline" ? CasaBridge.label-offline : CasaBridge.message;
-                font-size: 34px;
+                font-size: Fit.text(34px);
                 color: Theme.text;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -213,7 +218,7 @@ export component CasaScreen inherits Rectangle {
                 width: Grid.col-width - 96px;
                 height: 160px;
                 text: CasaBridge.label-offline-text;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: Theme.text-2;
                 horizontal-alignment: center;
                 wrap: word-wrap;
@@ -246,11 +251,11 @@ export component CasaScreen inherits Rectangle {
             height: 48px;
             border-radius: 24px;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             note-text := Text {
                 text: CasaBridge.note;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-2;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -279,15 +284,13 @@ export component CasaScreen inherits Rectangle {
                 : "M " + (54 + 52 * sin(self.a)) + " " + (54 - 52 * cos(self.a))
                     + " A 52 52 0 0 1 " + (54 + 52 * sin(self.a + 110deg)) + " " + (54 - 52 * cos(self.a + 110deg));
         }
-        Rectangle {
+        Disc {
             x: CasaBridge.home-x;
             y: CasaBridge.home-y;
             width: Grid.primary-size;
             height: Grid.primary-size;
-            border-radius: self.width / 2;
-            background: CasaBridge.home-pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-            border-color: CasaBridge.sync == "offline" ? transparent : Theme.accent.with-alpha(0.9);
-            border-width: 2px;
+            fill: CasaBridge.home-pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+            ring: CasaBridge.sync == "offline" ? transparent : Theme.accent.with-alpha(0.9);
             opacity: 0;
             visible: self.opacity > 0;
             animate x, y {
@@ -338,7 +341,7 @@ export component CasaScreen inherits Rectangle {
                     }
                     Text {
                         text: CasaBridge.sync-time;
-                        font-size: 19px;
+                        font-size: Fit.text(19px);
                         font-weight: 700;
                         color: Theme.warn;
                         vertical-alignment: center;
@@ -372,7 +375,7 @@ export component CasaScreen inherits Rectangle {
                 : (parent.height - self.height) / 2;
             border-radius: 3px;
             background: Theme.text.with-alpha(0.72);
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.bg.with-alpha(0.5);
             opacity: 0;
             visible: self.opacity > 0;
@@ -403,12 +406,12 @@ export component CasaScreen inherits Rectangle {
                 : (parent.height - self.height) / 2;
             border-radius: self.height / 2;
             background: CasaBridge.pull-armed ? Theme.accent : Theme.text.with-alpha(0.72);
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.bg.with-alpha(0.5);
             release-measure := Text {
                 visible: false;
                 text: CasaBridge.label-release;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 font-weight: 500;
             }
             if CasaBridge.pull-armed: HorizontalLayout {
@@ -425,16 +428,16 @@ export component CasaScreen inherits Rectangle {
                         clip: true;
                         background: Theme.bg;
                         Image {
-                            width: parent.width;
-                            height: parent.height;
-                            source: CasaBridge.face;
+                            width: Fit.fill(parent.width);
+                            height: Fit.fill(parent.height);
+                            source: Fit.shown(CasaBridge.face, self.width, self.height, 24px, true);
                             image-fit: cover;
                         }
                     }
                 }
                 Text {
                     text: CasaBridge.label-release;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     font-weight: 500;
                     color: Theme.on-accent;
                     vertical-alignment: center;
@@ -459,7 +462,7 @@ export component CasaScreen inherits Rectangle {
                 border-radius: 28px;
                 background: Theme.surface;
                 border-color: Theme.line;
-                border-width: 1px;
+                border-width: max(1px, 1phx);
                 clip: true;
                 TouchArea { }
                 if CasaBridge.menu-label != "": Text {
@@ -468,7 +471,7 @@ export component CasaScreen inherits Rectangle {
                     width: parent.width - 64px;
                     height: 56px;
                     text: CasaBridge.menu-label;
-                    font-size: 28px;
+                    font-size: Fit.text(28px);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -490,7 +493,7 @@ export component CasaScreen inherits Rectangle {
                             width: parent.width - 120px;
                             height: parent.height;
                             text: item.group ? item.label.to-uppercase() : item.label;
-                            font-size: item.group ? 20px : 28px;
+                            font-size: Fit.text(item.group ? 20px : 28px);
                             font-weight: item.group ? 500 : 400;
                             letter-spacing: item.group ? 1.5px : 0;
                             color: item.group || !item.enabled ? Theme.text-3 : Theme.text;

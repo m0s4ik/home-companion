@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion 0.5</title>
-<meta name="description" content="home-companion turns a Lenovo ThinkSmart View into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.5: internet radio and background sounds.">
-<meta property="og:title" content="Alfred · home-companion 0.5">
-<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.5: internet radio and background sounds.">
+<title>Alfred · home-companion 0.6</title>
+<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.6: the intercom between rooms.">
+<meta property="og:title" content="Alfred · home-companion 0.6">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.6: the intercom between rooms.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/device-home.png">
 <meta name="theme-color" content="#03050d">
@@ -138,10 +138,11 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .slip p { color: var(--ink-2); font-size: 16.5px; line-height: 1.5; min-height: 3em; }
 .slip p q { color: var(--ink); font-style: italic; quotes: "\201C" "\201D"; }
 
-/* ── the music room (0.5) ─────────────────────────────── */
+/* ── new in 0.6, and the music room ─────────────────────────────── */
 .night { margin-top: clamp(64px, 9vw, 120px); background: var(--night); color: var(--night-text); padding-block: clamp(64px, 8vw, 110px); position: relative; }
 .night::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: repeating-linear-gradient(90deg, var(--brass) 0 18px, transparent 18px 26px); opacity: .5; }
 .night section { padding-top: 0; }
+.night section.music { padding-top: clamp(64px, 9vw, 120px); }
 .night .num { color: #d4ab63; }
 .night .head h2 { color: var(--night-text); }
 .night .head p { color: var(--night-text-2); }
@@ -219,8 +220,13 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .copy-btn { min-height: 40px; padding: 0 18px; border: 1px solid #6b6151; background: transparent; color: #efe7d6; border-radius: 3px; font: 600 14px/1 var(--sans); cursor: pointer; letter-spacing: .02em; }
 .copy-btn:hover { background: var(--ink); color: var(--paper); }
 .cmd pre { margin: 0; padding: 20px; overflow-x: auto; font: 400 14px/1.75 var(--mono); }
+.cmd pre.wrap-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd pre .keep { white-space: nowrap; }
 .cmd pre .p { color: #d4ab63; user-select: none; }
 .after { margin-top: 16px; color: var(--ink-3); font-size: 16px; }
+.after code { white-space: nowrap; }
+.by-hand { margin-top: 48px; font: 400 23px/1.2 var(--serif); }
+.by-hand ~ .cmd { margin-top: 20px; }
 
 /* ── closing ─────────────────────────────── */
 .close { margin-top: clamp(64px, 9vw, 120px); border-top: 1px solid var(--rule); padding-block: clamp(48px, 6vw, 80px); }
@@ -305,7 +311,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
     <nav aria-label="Sections">
       <a href="#ring">Ring for him</a>
-      <a href="#new">New in 0.5</a>
+      <a href="#new">New in 0.6</a>
       <a href="#how">How it works</a>
       <a class="keep" href="#install">Install</a>
     </nav>
@@ -317,13 +323,13 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="wrap hero-grid">
       <div>
         <h1>An old smart display, with a <i>butler</i> in&nbsp;it.</h1>
-        <p class="lede">home-companion turns a Lenovo ThinkSmart View into a desk companion for Home Assistant. Alfred hears his name on the device, keeps your timers and alarms himself, shows your dashboard, and leaves the thinking to the AI you already set up in Home Assistant.</p>
+        <p class="lede">home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a desk companion for Home Assistant. Alfred hears his name on the device, keeps your timers and alarms himself, shows your dashboard, and leaves the thinking to the AI you already set up in Home Assistant.</p>
         <div class="cta">
           <a class="btn primary" href="https://github.com/m0s4ik/home-companion/releases/latest">Get the latest release
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
           <a class="btn" href="https://github.com/m0s4ik/home-companion">Read the source</a>
         </div>
-        <p class="hero-note">Release 0.5 adds the radio and background sounds. Free software, GPL-3.0-or-later. Runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>.</p>
+        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and a preview on the Echo Show 5. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
       </div>
       <figure>
         <img src="images/device-home.png" width="943" height="525" alt="A ThinkSmart View on a desk showing Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather, a laundry reminder, an egg timer, AirPlay music, and the HA, Talk and More buttons">
@@ -357,8 +363,8 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
           <li><button class="bell" type="button" aria-pressed="false" data-img="timers" data-alt="Timers and alarms: two timers, one paused, and two alarms with their days" data-cap="<q>Set a pasta timer for 10 minutes.</q> A reflex: understood on the device and done at once. Timers and alarms ring even with Home Assistant down."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A pasta timer</span><span class="kind">On the device</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="house-ask" data-alt="Living room blind: close it? No and Yes, and the time left to answer" data-cap="<q>Close the living room blind.</q> Covers and valves ask first, out loud and on the screen. After a spoken yes you have two seconds to take it back."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The blind</span><span class="kind">Asks first</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="reminder-due" data-alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes" data-cap="<q>Remind me to call mum at five.</q> Kept on the device; when it is due it fills the screen with a chime until you tap OK, say “stop”, or put it off ten minutes."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A reminder</span><span class="kind">Insists, politely</span></span></button></li>
-          <li><button class="bell" type="button" aria-pressed="false" data-img="widget-radio" data-alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys" data-cap="<q>Okay Alfred, radio.</q> Plays the station heard last, or the first favourite. The widget stays on the radio while it plays, with its controls inside."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Radio”</span><span class="kind new">Music room</span></span></button></li>
-          <li><button class="bell" type="button" aria-pressed="false" data-img="sounds" data-alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the 30, 60 and 90 minute timer" data-cap="<q>Play the rain.</q> Then “add the fireplace”. Up to four sounds together, each at its own level, without the internet."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The rain</span><span class="kind new">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="widget-radio" data-alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys" data-cap="<q>Okay Alfred, radio.</q> Plays the station heard last, or the first favourite. The widget stays on the radio while it plays, with its controls inside."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Radio”</span><span class="kind">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="sounds" data-alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the 30, 60 and 90 minute timer" data-cap="<q>Play the rain.</q> Then “add the fireplace”. Up to four sounds together, each at its own level, without the internet."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The rain</span><span class="kind">Music room</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="night" data-alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00" data-cap="<q>Good night.</q> Do not disturb goes on. At night he sleeps in his nightcap; the clock stays, dimmed, with the next alarm."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">Good night</span><span class="kind">Do not disturb</span></span></button></li>
         </ul>
         <p class="panel-foot">Say them, or tap. Tap Talk if you would rather not say his name.</p>
@@ -380,8 +386,36 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <section class="wrap" aria-labelledby="new-h">
       <div class="head">
         <div>
-          <h2 id="new-h">New in 0.5: the music room.</h2>
-          <p>Two new things to keep the house company: internet radio stations from a free directory, and twelve sounds for the background. Both have a widget on the home and a page of their own, and both answer to the voice.</p>
+          <h2 id="new-h">New in 0.6: from room to room.</h2>
+          <p>The devices in the house talk to each other, in your own voice. And Alfred now serves on a second device.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>The <i>intercom</i></h3>
+          <p>A message plays in the other room <b>as you said it</b>, and can be answered or heard again. A call rings there, then you speak a turn each. The other room's microphone never opens until someone there answers.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/widget-intercom-two.png" width="1280" height="800" alt="The Intercom widget: Kitchen and Living room, each with Message and Call, and Tell everyone"><figcaption><b>The widget.</b> The other rooms, under a finger.</figcaption></figure>
+          </div>
+          <p class="saying">“Tell the kitchen dinner is ready.”<span>Also “call the kitchen” and “tell everyone”, which speaks on every satellite in the house.</span></p>
+          <p class="small-print">It goes through Home Assistant. Replies and calls need home-companion at both ends.</p>
+        </article>
+        <article class="room">
+          <h3>The <i>Echo Show 5</i></h3>
+          <p>A preview on Amazon's first-generation Echo Show 5, on its own Debian, with a layout for its smaller screen. Voice, screen, touch and buttons work; AirPlay is for music only.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/devices.jpg" width="1800" height="733" alt="An Echo Show 5 and a ThinkSmart View side by side, each with Alfred's home screen"><figcaption><b>Side by side.</b> Echo Show 5 and ThinkSmart View.</figcaption></figure>
+          </div>
+          <p class="saying">One file, one command, two devices.<span>The <a href="#install">installer</a> recognises the device, and stops on any other before it changes anything.</span></p>
+          <p class="small-print">No camera, Bluetooth or Home Assistant view there. The bootloader has to be unlocked by the owner first, which erases the device and can leave it unusable if it goes wrong.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap music" aria-labelledby="music-h">
+      <div class="head">
+        <div>
+          <h2 id="music-h">The music room.</h2>
+          <p>Two things to keep the house company: internet radio stations from a free directory, and twelve sounds for the background. Both have a widget on the home and a page of their own, and both answer to the voice.</p>
         </div>
       </div>
       <div class="duo">
@@ -426,7 +460,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
         </div>
       </div>
       <div class="entry">
-        <div><h3>Your Home Assistant, one tap away</h3><p>Your dashboard full screen, kept loaded so it opens at once. Or the <b>board</b>: pages of tiles drawn by the device itself, no browser, set up from a phone. “Okay Alfred” still works over both.</p></div>
+        <div><h3>Your Home Assistant, one tap away</h3><p>Your dashboard full screen, kept loaded so it opens at once. Or the <b>board</b>: pages of tiles drawn by the device itself, no browser, set up from a phone. “Okay Alfred” still works over both. On the Echo Show 5 there is the board only.</p></div>
         <div class="pair">
           <figure><img loading="lazy" src="images/home-assistant-3d.png" width="1280" height="800" alt="A 3D floor plan of a house in Home Assistant on the device, with the gold home button"><figcaption>A test Home Assistant, demo devices.</figcaption></figure>
           <figure><img loading="lazy" src="images/board.png" width="1280" height="800" alt="The board: lights, a fan, a shutter, a scene, a temperature with its day's curve, the power drawn and a light's slider, under Alfred's portrait"><figcaption>The board, sample devices.</figcaption></figure>
@@ -437,7 +471,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
         <figure class="single"><img loading="lazy" src="images/widget-quotes.png" width="1280" height="800" alt="The home with the Markets widget: four rows with a name, a small curve of the day, the price and the change in green or red"><figcaption>The Markets widget.</figcaption></figure>
       </div>
       <div class="entry">
-        <div><h3>AirPlay, music and mirroring</h3><p>Pick the device from an iPhone, an iPad or a Mac. Music shows its cover and goes quiet while Alfred listens, with a gramophone at his feet. Screen mirroring uses the hardware video decoder.</p></div>
+        <div><h3>AirPlay, music and mirroring</h3><p>Pick the device from an iPhone, an iPad or a Mac. Music shows its cover and goes quiet while Alfred listens, with a gramophone at his feet. Screen mirroring uses the hardware video decoder, and is on the ThinkSmart View only.</p></div>
         <div class="pair">
           <figure><img loading="lazy" src="images/music.png" width="1280" height="800" alt="AirPlay music: the cover, the title and the artist, the bar with previous, pause and next, the gramophone at Alfred's feet"><figcaption>Music.</figcaption></figure>
           <figure><img loading="lazy" src="images/airplay.png" width="1280" height="800" alt="A phone mirrored over AirPlay: the home button and Alfred on the left, the phone in the middle, the time, the controls and the volume on the right"><figcaption>A phone, mirrored.</figcaption></figure>
@@ -470,7 +504,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
       </div>
       <div class="floor">
         <span class="sc">On the desk</span>
-        <div><h3>home-companion, on the ThinkSmart View</h3>
+        <div><h3>home-companion, on the ThinkSmart View or the Echo Show 5</h3>
           <ul><li>Wake word and stop words</li><li>Reflexes: time, timers, alarms, volume, music</li><li>Memories, reminders, the safety gates</li><li>The screen, the audio, AirPlay, radio, sounds</li></ul></div>
       </div>
     </div>
@@ -485,7 +519,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="accounts">
       <div>
         <p class="lead">Written in Rust for a phone-class Snapdragon with 2 GB of memory.</p>
-        <p>Measured on the ThinkSmart View. The dashboard is the biggest line because it is kept loaded, so it opens at once.</p>
+        <p>Measured on the ThinkSmart View. The dashboard is the biggest line because it is kept loaded, so it opens at once; the Echo Show 5, with 1 GB, does without it.</p>
       </div>
       <div>
         <div class="bar" role="img" aria-label="Memory on a 2 GB device: system about 190 MB, body about 120 MB, reflexes about 140 MB, preloaded dashboard about 450 MB, the rest free">
@@ -506,18 +540,30 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="head">
       <div>
         <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
+        <p>With a ThinkSmart View, one command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 11&nbsp;GB of free disk and Python 3.10 or newer.</p>
       </div>
     </div>
     <ol class="steps">
-      <li><h3>Put Debian on the display</h3><p>A Lenovo ThinkSmart View running <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device. The Wi-Fi and your ssh key are set in its image.</p></li>
-      <li><h3>Run the installer</h3><p>On the device, the three lines below. It asks nothing: it checks the system, installs the programs and the speech models, and starts.</p></li>
-      <li><h3>Scan the QR code</h3><p>The screen asks the language, finds Home Assistant and shows a code. Open it with a phone logged in there.</p></li>
+      <li><h3>Run one command</h3><p>On the computer, the line below. It says how to connect the display, asks, copies everything on it to the computer, and then writes <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, a very light Debian 13 for this device.</p></li>
+      <li><h3>Give it the Wi-Fi</h3><p>The display restarts and shows a QR code. Scan it with a phone, type the six digits on the screen, choose the network and a login; Alfred is already ticked, and is downloaded and installed.</p></li>
+      <li><h3>Link Home Assistant</h3><p>The screen asks the language, finds Home Assistant and shows a second QR code. Open it with a phone logged in there.</p></li>
     </ol>
     <div class="cmd">
-      <div class="cmd-bar"><span>On the device, over ssh · v0.5.0</span><button class="copy-btn" id="copy" type="button">Copy</button></div>
-      <pre id="cmd">curl -LO https://github.com/m0s4ik/home-companion/releases/download/v0.5.0/home-companion-0.5.0-arm64.tar.gz
-tar xzf home-companion-0.5.0-arm64.tar.gz
-cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
+      <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh <span class="keep">| sh -s --</span> <span class="keep">--app home-companion</span></pre>
+    </div>
+    <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. The program that talks to the display, <a href="https://github.com/bkerler/edl">edl</a>, is installed if you agree; that takes git, and Homebrew on macOS. To look before you install, add <code>--dry-run</code> (nothing is written to the display) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
+    <h3 class="by-hand">On an Echo Show 5</h3>
+    <p class="after">First its owner unlocks it, by hand, with <a href="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-1st-gen-2019-checkers.4762900/">its authors' guide</a>: that erases the device, can leave it unusable if it goes wrong, and does not work with every version of Fire OS. Then this line puts <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a> on it, and the second and third steps are the same as above. <a href="https://github.com/m0s4ik/echo-show-debian/blob/main/docs/install.md">Every step, explained</a>.</p>
+    <div class="cmd">
+      <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/echo-show-debian/main/tools/install.sh <span class="keep">| sh</span></pre>
+    </div>
+    <h3 class="by-hand">Already on its Debian? One line</h3>
+    <p class="after">On a ThinkSmart View with thinksmart-view-debian or an Echo Show 5 with echo-show-debian, the same line. It downloads the latest release, checks it, sees which of the two it is on, installs the programs and the speech models, and starts.</p>
+    <div class="cmd">
+      <div class="cmd-bar"><span>On the device, over ssh</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh <span class="keep">| sh</span></pre>
     </div>
     <p class="after">Later versions install from the screen: Settings → Info says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
   </section>
@@ -539,8 +585,8 @@ cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
 
 <footer>
   <div class="wrap">
-    <span><a href="https://github.com/m0s4ik/home-companion">home-companion</a> · <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a> · <a href="https://github.com/m0s4ik/home-companion/releases">Releases</a> · <a href="https://buymeacoffee.com/m0s4ik">Buy me a coffee</a></span>
-    <span>Unofficial: not affiliated with Home Assistant, Nabu Casa, the Open Home Foundation or Lenovo. ThinkSmart is a trademark of its owner.</span>
+    <span><a href="https://github.com/m0s4ik/home-companion">home-companion</a> · <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a> · <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a> · <a href="https://github.com/m0s4ik/home-companion/releases">Releases</a> · <a href="https://buymeacoffee.com/m0s4ik">Buy me a coffee</a></span>
+    <span>Unofficial: not affiliated with Home Assistant, Nabu Casa, the Open Home Foundation, Lenovo or Amazon. ThinkSmart, Echo and Echo Show are trademarks of their owners.</span>
   </div>
 </footer>
 
@@ -563,11 +609,13 @@ cd home-companion-0.5.0-arm64 &amp;&amp; ./install.sh</pre>
       pre.src = next;
     });
   });
-  var copy = document.getElementById('copy'), cmd = document.getElementById('cmd');
-  copy.addEventListener('click', function () {
-    var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1600); };
-    var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected: press Ctrl+C'; };
-    try { navigator.clipboard.writeText(cmd.textContent).then(done, select); } catch (e) { select(); }
+  Array.prototype.slice.call(document.querySelectorAll('.copy-btn')).forEach(function (copy) {
+    var cmd = copy.parentNode.parentNode.querySelector('pre');
+    copy.addEventListener('click', function () {
+      var done = function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1600); };
+      var select = function () { var r = document.createRange(); r.selectNodeContents(cmd); var s = getSelection(); s.removeAllRanges(); s.addRange(r); copy.textContent = 'Selected: press Ctrl+C'; };
+      try { navigator.clipboard.writeText(cmd.textContent).then(done, select); } catch (e) { select(); }
+    });
   });
 })();
 </script>

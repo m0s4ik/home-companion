@@ -17,6 +17,7 @@ pub mod events;
 pub mod hub;
 pub mod link;
 pub mod memory;
+pub mod presence;
 pub mod setup;
 pub mod todo;
 pub mod tts;

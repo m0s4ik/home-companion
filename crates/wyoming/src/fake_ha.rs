@@ -121,6 +121,11 @@ pub enum Step {
     Announce {
         path: PathBuf,
     },
+    /// The same with the audio sent as fast as it plays, as a text-to-speech that streams
+    /// does: the announcement is still coming while other things happen.
+    AnnounceLive {
+        path: PathBuf,
+    },
     /// Expect the satellite to end its microphone stream (Stop button, timeout).
     ExpectAudioStop {
         timeout_ms: u64,
@@ -552,7 +557,7 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
         ),
         Step::SendWav { path } => {
             let l = need_live(live, state, "send-wav")?;
-            send_audio(l, state, path, true).map(|_| ())
+            send_audio(l, state, path, true, false).map(|_| ())
         }
         Step::ExpectPlayed { timeout_ms } => {
             let l = need_live(live, state, "expect-played")?;
@@ -599,9 +604,10 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
             state,
             &Message::TimerFinished { id: id.clone() },
         ),
-        Step::Announce { path } => {
+        Step::Announce { path } | Step::AnnounceLive { path } => {
             let l = need_live(live, state, "announce")?;
-            let length = send_audio(l, state, path, false)?;
+            let paced = matches!(step, Step::AnnounceLive { .. });
+            let length = send_audio(l, state, path, false, paced)?;
             let timeout = length + Duration::from_secs(2);
             wait_for(l, state, timeout, "announce: expect played", |_, m| {
                 Ok(matches!(m, Message::Played).then_some(()))
@@ -630,7 +636,13 @@ fn ms_between(a: Instant, b: Instant) -> f64 {
 
 /// Sends a WAV as Home Assistant does (`_stream_tts` when `tts`, else `async_announce`).
 /// Returns the audio length.
-fn send_audio(l: &Live, state: &Shared, path: &Path, tts: bool) -> Result<Duration, StepError> {
+fn send_audio(
+    l: &Live,
+    state: &Shared,
+    path: &Path,
+    tts: bool,
+    live: bool,
+) -> Result<Duration, StepError> {
     let (format, pcm) =
         read_wav(path).map_err(|e| failed(state, format!("{}: {e}", path.display())))?;
     send(
@@ -653,6 +665,9 @@ fn send_audio(l: &Live, state: &Shared, path: &Path, tts: bool) -> Result<Durati
             },
         )?;
         ts += format.millis(chunk.len());
+        if live {
+            std::thread::sleep(Duration::from_millis(format.millis(chunk.len()) as u64));
+        }
     }
     // Hold the state lock while writing audio-stop, so a `played` the reader sees afterwards is
     // always counted against it.
@@ -1061,7 +1076,8 @@ pub fn load_scenario(path: &Path) -> Result<Scenario, String> {
     let mut s: Scenario = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let base = path.parent().unwrap_or(Path::new("."));
     for step in &mut s.steps {
-        if let Step::SendWav { path } | Step::Announce { path } = step {
+        if let Step::SendWav { path } | Step::Announce { path } | Step::AnnounceLive { path } = step
+        {
             if path.is_relative() {
                 *path = base.join(&*path);
             }

@@ -28,6 +28,8 @@ use reflex::proto::Request as ReflexRequest;
 use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
+mod intercom;
+
 /// What the screen sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiEvent {
@@ -117,12 +119,16 @@ pub enum UiEvent {
     Radio(crate::radio::Command),
     /// The background sounds (crate::sounds, its contract at the top).
     Sounds(crate::sounds::Command),
+    /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
+    Intercom(crate::intercom::Cmd),
 }
 
 pub enum CoreEvent {
     Server(ServerEvent),
     /// A detection and the audio before it (wake_thread::CHECK_SAMPLES), for the wake check.
     WakeWord(wakeword::Detection, Vec<i16>),
+    /// The wake word faintly heard: the highest probability of the stretch (near_wake).
+    WakeNear(f32),
     /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.
     StopWord(wakeword::Detection),
     /// Only while streaming to Home Assistant.
@@ -209,6 +215,8 @@ pub enum UiCommand {
     Timers(Vec<TimerView>),
     /// The alarms, by time of day.
     Alarms(Vec<Alarm>),
+    /// This alarm ("07:00") rang to its end and nobody stopped it.
+    AlarmMissed(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.
@@ -252,6 +260,10 @@ pub enum UiCommand {
     Radio(crate::radio::Event),
     /// The background sounds' events as they come (crate::sounds::Event).
     Sounds(crate::sounds::Event),
+    /// The intercom's window (None: closed).
+    Intercom(Option<crate::intercom::View>),
+    /// What the intercom's widget shows: the other rooms, the last message.
+    IntercomHome(crate::intercom::Home),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
@@ -262,6 +274,8 @@ pub enum UiCommand {
     /// Some(None) = on and waiting, Some(Some(sender)) = playing) and the microphone.
     Control {
         airplay: Option<Option<String>>,
+        /// AirPlay takes music only, no screen mirroring (the Echo Show 5).
+        airplay_audio_only: bool,
         mic_on: bool,
         /// The device's switch is on mute (the tile cannot turn the microphone back on).
         mic_switch_off: bool,
@@ -392,6 +406,8 @@ pub struct CoreConfig {
     pub wake_check: Option<WakeCheckCfg>,
     pub bell_repeats: u32,
     pub bell_gap: Duration,
+    /// How long an alarm nobody stops rings.
+    pub alarm_ring: Duration,
     pub listen_timeout: Duration,
     pub think_timeout: Duration,
     pub error_show: Duration,
@@ -424,6 +440,7 @@ impl Default for CoreConfig {
             wake_check: None,
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
+            alarm_ring: Duration::from_secs(300),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
             error_show: Duration::from_secs(3),
@@ -449,6 +466,8 @@ pub struct Summary {
     pub detections_sent: u32,
     /// The cues played, by name ("success", "wake"…), in order.
     pub cues: Vec<&'static str>,
+    /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
+    pub suspends: Vec<Option<u64>>,
 }
 
 /// Everything the core drives. `audio` and `server` are owned so the core can stop them at
@@ -468,6 +487,9 @@ pub struct Deps {
     pub volume: Option<Volume>,
     /// Updated by the wake word thread (for the stats line).
     pub wake_stats: Arc<Mutex<Option<wakeword::Stats>>>,
+    /// Whether Home Assistant is connected to the satellite, told as it changes (the screen's
+    /// card and the setup's check read it).
+    pub presence: crate::ha::presence::Presence,
     /// Checked on every wake-up (the signal handler sets it).
     pub stop_flag: Option<&'static AtomicBool>,
     /// Local reflexes (None: every utterance streams to Home Assistant at once).
@@ -483,6 +505,8 @@ pub struct Deps {
     /// home-companion-brain, in order: the turns of the conversations and the answers to its
     /// questions (None: no brain, nothing is sent).
     pub brain: Option<Box<dyn crate::brain_link::BrainPort>>,
+    /// The way to the other rooms (None: no intercom).
+    pub intercom: Option<Box<dyn crate::intercom::Link>>,
 }
 
 /// A reflex's answer waiting for its voice; the sound plays instead at `deadline`.
@@ -569,12 +593,20 @@ struct Run {
     /// The question the conversation answered when the run opened (its `turn`'s `answers` if
     /// the transcript comes after the conversation is gone).
     answering: Option<i64>,
+    /// The microphone had opened by itself (its `turn`'s `follows`).
+    follows: bool,
     /// `played` sent already (a stopped answer): not again at its `audio-stop`.
     played: bool,
     /// Its last message from Home Assistant (or its start).
     last_heard: Instant,
     /// The brain asked a question in it (then): the model is told to say nothing after it.
     asked_at: Option<Instant>,
+    /// What was said came back (`transcript`): the audio that comes may be the answer, whose
+    /// words may still follow it.
+    understood: bool,
+    /// Its answer's words came (`synthesize`): their voice comes too, whatever Home Assistant
+    /// does meanwhile.
+    answered: bool,
 }
 
 impl Run {
@@ -606,10 +638,14 @@ const PREVIOUS_RUN_CAP: Duration = Duration::from_secs(3);
 
 /// Home Assistant's error code for speech-to-text that found no words in the audio.
 const NO_TEXT_RECOGNIZED: &str = "stt-no-text-recognized";
+/// Home Assistant's speech-to-text gave no result: a real failure, or (OpenAI's) an empty text.
+const STT_STREAM_FAILED: &str = "stt-stream-failed";
 /// Home Assistant's code for a pipeline whose speech-to-text entity is not there (yet).
 const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
 /// How long after an `stt-provider-missing` the run is tried again (an integration reload).
 const PROVIDER_RETRY_AFTER: Duration = Duration::from_secs(3);
+/// Home Assistant is done with an announcement this long after its `played`.
+const ANNOUNCED_AFTER: Duration = Duration::from_millis(300);
 /// At most this much audio (samples, 30 s) is kept for that retry.
 const RETRY_KEEP_MAX: usize = 16_000 * 30;
 /// After its question, a run quiet this long is over (Home Assistant ends it in about 2 s, the
@@ -653,8 +689,8 @@ pub struct Core {
     wave: VecDeque<f32>,
     wave_t0: Instant,
     last_rows: Vec<TimerView>,
-    /// Local timers that are alarms ringing (the screen says "Sveglia").
-    alarm_ids: Vec<String>,
+    /// An alarm rings: its bell starts again until then.
+    alarm_until: Option<Instant>,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -724,6 +760,8 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// Music down for a moment after a wake word almost heard under it.
+    near_wake: crate::near_wake::NearWake,
     next_check_id: u64,
     conv_started_wall: Option<u64>,
     /// When the character's own phrase began to play, and how long it lasts.
@@ -735,6 +773,34 @@ pub struct Core {
     ring_speech: Option<audio::Stream>,
     /// The bell starts then (after the ringing's words).
     bell_at: Option<Instant>,
+    intercom: crate::intercom::Intercom,
+    /// The window last sent to the screen.
+    intercom_shown: Option<crate::intercom::View>,
+    /// The microphone recording for the intercom.
+    rec: Option<intercom::Rec>,
+    /// The other rooms (None: not known yet), and the last message with its voice.
+    rooms: Option<Vec<crate::intercom::Peer>>,
+    kept: Option<intercom::Kept>,
+    /// The messages that wait for the voice of the device, oldest first.
+    queue: std::collections::VecDeque<intercom::Waiting>,
+    /// A message that had waited plays: whose.
+    plays: Option<crate::intercom::Peer>,
+    message_id: u64,
+    /// The announcement that comes, until it is known not to be a message.
+    voice: Option<intercom::Voice>,
+    /// The audio that has just begun, and whether the last one began as a message does.
+    opening: Option<intercom::Opening>,
+    chime: bool,
+    intercom_home: crate::intercom::Home,
+    /// What the microphone heard in the current conversation, for a message in the user's own
+    /// voice; gone when it ends.
+    said: Vec<i16>,
+    /// A person's voice from another room is playing: any word may be in it, so the stop word
+    /// does not listen.
+    voice_here: bool,
+    /// An announcement during a call with do not disturb on, not known to be the other room's
+    /// voice yet: it is kept, not played, until its signal comes or until then.
+    held: Option<Instant>,
 }
 
 /// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
@@ -893,7 +959,7 @@ impl Core {
             wave: VecDeque::with_capacity(BARS),
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
-            alarm_ids: Vec::new(),
+            alarm_until: None,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -930,6 +996,7 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            near_wake: Default::default(),
             next_check_id: 1,
             conv_started_wall: None,
             speaking_since: None,
@@ -937,6 +1004,21 @@ impl Core {
             ring_wait: None,
             ring_speech: None,
             bell_at: None,
+            intercom: Default::default(),
+            intercom_shown: None,
+            rooms: None,
+            kept: None,
+            voice: None,
+            opening: None,
+            chime: false,
+            intercom_home: Default::default(),
+            queue: Default::default(),
+            plays: None,
+            message_id: 0,
+            rec: None,
+            said: Vec::new(),
+            voice_here: false,
+            held: None,
         }
     }
 
@@ -960,6 +1042,10 @@ impl Core {
         self.mic_idle();
         self.send_control();
         self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+        for time in self.d.timers.take_missed() {
+            log::warn!(event = "alarm_missed", restart = true; "alarm {time} rang to its end while the program was not running");
+            self.ui(UiCommand::AlarmMissed(time));
+        }
         if let Some(v) = &self.d.volume {
             self.ui(UiCommand::VolumeNow(v.percent()));
         }
@@ -978,6 +1064,12 @@ impl Core {
                 until = until.min(w.deadline);
             }
             if let Some(d) = self.check_deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.near_wake.deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
             match rx.recv_timeout(
@@ -1000,12 +1092,19 @@ impl Core {
             if self.check_deadline().is_some_and(|d| now >= d) {
                 self.on_wake_checked(None, 0.0, "no answer in time");
             }
+            if self.near_wake.expire(now) {
+                self.duck_music(self.phase);
+            }
+            if self.held_deadline().is_some_and(|d| now >= d) {
+                self.intercom_sync();
+            }
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
                 self.ring_wait = None;
                 self.bell_at = Some(now);
             }
-            if self.bell_at.is_some_and(|t| now >= t) {
+            // Only in the ringing phase the bell plays: after an error shown over it, too.
+            if self.phase == Phase::Ringing && self.bell_at.is_some_and(|t| now >= t) {
                 self.bell_at = None;
                 self.start_bell();
             }
@@ -1029,6 +1128,7 @@ impl Core {
         match ev {
             CoreEvent::Server(e) => self.on_server(e),
             CoreEvent::WakeWord(d, audio) => self.on_wake(d, audio),
+            CoreEvent::WakeNear(mean) => self.on_wake_near(mean),
             CoreEvent::StopWord(d) => self.on_stop_word(d),
             CoreEvent::MicFrame(f) => self.on_mic(f),
             CoreEvent::Audio(e) => self.on_audio(e),
@@ -1042,6 +1142,7 @@ impl Core {
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
         }
+        self.intercom_sync();
     }
 
     // ---- helpers ------------------------------------------------------------------------
@@ -1068,14 +1169,10 @@ impl Core {
         }
     }
 
-    fn set_phase(&mut self, p: Phase) {
-        if p == Phase::Error {
-            self.error_until = Some(Instant::now() + self.cfg.error_show);
-        }
-        let stop = self.stop_wanted(p);
-        self.d.mic.set_stop_listening(stop);
-        // Music goes down under the character's voice, a ringing timer and the user's.
-        let duck = p.in_conversation() || p == Phase::Ringing;
+    /// Music goes down under the character's voice, a ringing timer and the user's, and for a
+    /// moment after a wake word almost heard under it (near_wake).
+    fn duck_music(&self, p: Phase) {
+        let duck = ducks(p) || self.near_wake.active();
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }
@@ -1085,6 +1182,36 @@ impl Core {
         if let Some(s) = &self.d.sounds {
             s.duck(duck);
         }
+    }
+
+    /// Something of the device's own comes out of the speaker and can cover a voice.
+    fn music_sounds(&self) -> bool {
+        self.d.music.as_ref().is_some_and(|m| m.playing())
+            || self.d.radio.as_ref().is_some_and(|r| r.sounding())
+            || self.d.sounds.as_ref().is_some_and(|s| s.sounding())
+    }
+
+    /// The wake word almost heard: under music, the music goes down so the next try is heard.
+    fn on_wake_near(&mut self, mean: f32) {
+        let idle = matches!(self.phase, Phase::Home | Phase::Offline | Phase::Error)
+            && self.checking.is_none();
+        let sounds = self.music_sounds();
+        if self.near_wake.near(Instant::now(), sounds, idle) {
+            log::info!(
+                event = "wake_near_duck", mean = mean as f64, next_s = self.near_wake.every().as_secs_f64();
+                "wake word almost heard under music ({mean:.2}): music down for {} s", crate::near_wake::DUCK.as_secs()
+            );
+            self.duck_music(self.phase);
+        }
+    }
+
+    fn set_phase(&mut self, p: Phase) {
+        if p == Phase::Error {
+            self.error_until = Some(Instant::now() + self.cfg.error_show);
+        }
+        let stop = self.stop_wanted(p);
+        self.d.mic.set_stop_listening(stop);
+        self.duck_music(p);
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
             self.phase = p;
@@ -1168,8 +1295,23 @@ impl Core {
     /// Ends the current conversation with its `conversation` line.
     fn close(&mut self, outcome: &str) {
         if let Some(mut c) = self.conv.take() {
+            self.said = Vec::new();
+            let held = self.held.take().is_some();
+            if held && c.audio_stop_at.is_some() {
+                self.send(&Message::Played);
+                c.played_at = Some(Instant::now());
+            }
             if c.trigger == Trigger::Announcement {
+                self.voice_here = false;
                 self.ui(UiCommand::Announcing(false));
+                // A message, or one held to its end, was not the other room's: the signal of the
+                // voice that is still to come must not be taken for its own.
+                if c.message {
+                    self.intercom.not_theirs();
+                } else if !held {
+                    let acts = self.intercom.announcement_over(Instant::now());
+                    self.intercom_do(acts);
+                }
             }
             let outcome = match (c.policy, outcome) {
                 (AnswerPolicy::Swallow(Swallow::HouseQuiet), "stopped") => "house_quiet",
@@ -1284,7 +1426,7 @@ impl Core {
     }
 
     /// The `turn` of conversation `conv` for the brain: once, with a transcript.
-    fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>) {
+    fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>, follows: bool) {
         if text.trim().is_empty() {
             return;
         }
@@ -1293,7 +1435,7 @@ impl Core {
             return;
         }
         t.sent = true;
-        self.brain_send(crate::brain_link::turn(conv, text, answering));
+        self.brain_send(crate::brain_link::turn(conv, text, answering, follows));
     }
 
     /// The `turn` of conversation `conv` ends (once): Home Assistant's words, or "".
@@ -1398,6 +1540,7 @@ impl Core {
         }
         self.local_until = None;
         self.sidecar = None;
+        self.said = Vec::new();
         self.next_id += 1;
         let mut c = Conversation::new(id, trigger);
         c.detection_at = Some(Instant::now());
@@ -1472,9 +1615,12 @@ impl Core {
                 conv: c.id,
                 opened: Instant::now(),
                 answering: c.answering,
+                follows: c.trigger == Trigger::FollowUp,
                 played: false,
                 last_heard: Instant::now(),
                 asked_at: None,
+                understood: false,
+                answered: false,
             });
         }
         self.summary.detections_sent += 1;
@@ -1563,7 +1709,9 @@ impl Core {
     /// The stop word listens only while there is something to stop: an answer, a bell, a due
     /// reminder on the screen, the second in which a spoken yes can still be taken back.
     fn stop_wanted(&self, p: Phase) -> bool {
-        matches!(p, Phase::Thinking | Phase::Speaking | Phase::Ringing)
+        matches!(p, Phase::Thinking | Phase::Ringing)
+            || (p == Phase::Speaking && !self.voice_here)
+            || (self.intercom.in_call() && matches!(p, Phase::Home | Phase::Offline))
             || (self.noticing && matches!(p, Phase::Home | Phase::Offline))
             || self.confirming_now().is_some()
     }
@@ -1615,6 +1763,7 @@ impl Core {
             // itself cannot be cancelled).
             Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(),
             _ if self.confirming_now().is_some() => self.on_stop(),
+            Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(),
             Phase::Home | Phase::Offline if self.noticing => self.ui(UiCommand::NoticeStop),
             _ => {}
         }
@@ -1707,6 +1856,7 @@ impl Core {
     }
 
     fn on_wake(&mut self, d: wakeword::Detection, audio: Vec<i16>) {
+        self.near_wake.woke();
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
         let answers = matches!(
             self.phase,
@@ -1753,7 +1903,16 @@ impl Core {
             .map_or("", |w| w.phrase.as_str());
         let waited_ms = c.asked.elapsed().as_secs_f64() * 1000.0;
         let (text, known) = heard.unwrap_or(("", false));
-        let keep = heard.is_none() || !known || reflex::wake_check::heard_name(phrase, text);
+        // Under the device's own music the check hears nothing at all where the detector did:
+        // no words is then "could not check", not "somebody said something else".
+        let covered = known && text.is_empty() && self.music_sounds();
+        let why = if covered {
+            "nothing heard under music"
+        } else {
+            why
+        };
+        let keep =
+            heard.is_none() || !known || covered || reflex::wake_check::heard_name(phrase, text);
         log::info!(
             event = "wake_check", kept = keep, heard = text, known = known, why = why,
             probability = c.det.probability as f64, helper_ms = ms, waited_ms = waited_ms;
@@ -1851,6 +2010,9 @@ impl Core {
     }
 
     fn on_mic(&mut self, f: CaptureFrame) {
+        if self.intercom_mic(&f) {
+            return;
+        }
         if let Some(c) = &mut self.checking {
             if c.frames.len() < CHECK_FRAMES {
                 c.frames.push(f);
@@ -1859,6 +2021,9 @@ impl Core {
         }
         if self.phase != Phase::Listening {
             return;
+        }
+        if self.d.intercom.is_some() && self.said.len() < RETRY_KEEP_MAX * 2 {
+            self.said.extend_from_slice(&f.samples);
         }
         if self.gate.is_some() {
             self.on_mic_gated(&f);
@@ -1957,6 +2122,9 @@ impl Core {
     }
 
     fn on_reflex(&mut self, e: ReflexEvent) {
+        if self.intercom_reflex(&e) {
+            return;
+        }
         let ours = |g: &Gate, id: u64| g.id == id && g.want.is_none() && g.st.is_some();
         match e {
             ReflexEvent::Ready { .. } => {}
@@ -2165,6 +2333,13 @@ impl Core {
                 | Reflex::SoundsTimer { .. },
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
+            // Nobody to answer, no call to close: the words are for Home Assistant.
+            (Reflex::IntercomReply, _) if !self.intercom.can_reply(Instant::now()) => {
+                self.release(true, "nobody to answer")
+            }
+            (Reflex::IntercomHangUp, _) if !self.intercom.in_call() => {
+                self.release(true, "no call")
+            }
             _ => self.act(cmd, heard),
         }
     }
@@ -2264,6 +2439,7 @@ impl Core {
                 c.sent.extend_from_slice(&g.buf);
             }
             c.frames_sent += frames;
+            c.no_words = why == "no words yet";
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).
             c.first_frame = None;
@@ -2504,6 +2680,16 @@ impl Core {
             | Reflex::SoundOff { .. }
             | Reflex::SoundsOff
             | Reflex::SoundsTimer { .. } => self.sounds_reflex(&cmd),
+            Reflex::IntercomReply | Reflex::IntercomHangUp => {
+                let now = Instant::now();
+                let (_, acts) = if cmd == Reflex::IntercomReply {
+                    self.intercom.reply(now)
+                } else {
+                    self.intercom.hang_up(now)
+                };
+                self.intercom_do(acts);
+                String::new()
+            }
             Reflex::Repeat => match self.tape.last(Instant::now()) {
                 Some(a) => {
                     let s = self.d.player.open_stream(a.format);
@@ -2577,6 +2763,8 @@ impl Core {
                 Some("done")
             }
             Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
+            // The intercom has its own.
+            Reflex::IntercomReply | Reflex::IntercomHangUp => None,
             Reflex::SoundOn { .. }
             | Reflex::SoundOff { .. }
             | Reflex::SoundsOff
@@ -2861,18 +3049,24 @@ impl Core {
 
     // ---- Home Assistant -----------------------------------------------------------------
 
+    /// Home Assistant's side of the satellite changed: told before the screen redraws.
+    fn set_ha(&mut self, ha: HaLink) {
+        self.ha = ha;
+        self.d.presence.set(self.ha_ready());
+    }
+
     fn on_server(&mut self, e: ServerEvent) {
         match e {
             ServerEvent::Connected(peer) => {
-                self.ha = HaLink::Connected {
+                self.set_ha(HaLink::Connected {
                     paused: false,
                     ready: false,
-                };
+                });
                 log::info!(event = "connected", peer = peer.to_string().as_str(); "connected from {peer}");
             }
             ServerEvent::Disconnected(peer, reason) => {
                 let was_ready = matches!(self.ha, HaLink::Connected { ready: true, .. });
-                self.ha = HaLink::Disconnected;
+                self.set_ha(HaLink::Disconnected);
                 let reason = match reason {
                     Disconnect::Io(s) => format!("io: {s}"),
                     r => format!("{r:?}").to_lowercase(),
@@ -2883,6 +3077,8 @@ impl Core {
                     log::debug!("{peer} disconnected ({reason}) before run-satellite (a probe)");
                 }
                 self.stray_audio = false;
+                self.opening = None;
+                self.intercom_drop();
                 if let Some(r) = self.run.clone() {
                     self.end_turn(r.conv, "");
                     self.run = None;
@@ -2919,15 +3115,30 @@ impl Core {
                 | Message::VoiceStopped { .. }
                 | Message::Error { .. }
         );
+        if pipeline && self.open_audio(&m) {
+            return;
+        }
+        self.dispatch(m, pipeline);
+    }
+
+    /// A message, once what it belongs to can be told (`pipeline`: of a run, or an announcement).
+    fn dispatch(&mut self, m: Message, pipeline: bool) {
         if pipeline {
             if let Some(r) = &mut self.run {
                 r.last_heard = Instant::now();
+                r.answered |= matches!(m, Message::Synthesize(_));
+                r.understood |= matches!(m, Message::Transcript(_) | Message::Synthesize(_));
             }
             let audio = matches!(
                 m,
                 Message::AudioStart { .. } | Message::AudioChunk { .. } | Message::AudioStop { .. }
             );
             let conv = self.conv.as_ref().map(|c| (c.id, c.trigger));
+            // A message for the queue, also in the middle of a run.
+            let start = matches!(m, Message::AudioStart { .. });
+            if audio && (self.stray_audio || (start && self.message_waits_here())) {
+                return self.on_stray_audio(m);
+            }
             match (&self.run, conv) {
                 // The current conversation's run.
                 (Some(r), Some((id, _))) if r.conv == id => {}
@@ -2938,7 +3149,9 @@ impl Core {
                 (None, Some((_, t))) if t != Trigger::Announcement && audio => {
                     return self.on_stray_audio(m);
                 }
-                (None, None) if self.stray_audio && audio => return self.on_stray_audio(m),
+                (None, None) if (self.stray_audio || self.rec.is_some()) && audio => {
+                    return self.on_stray_audio(m);
+                }
                 (None, _) if audio => {}
                 // Its words after its audio (Home Assistant may send them in either order).
                 (None, Some((id, _))) if self.last_run_conv == Some(id) => {}
@@ -2954,10 +3167,10 @@ impl Core {
             }
             Message::RunSatellite => {
                 if let HaLink::Connected { .. } = self.ha {
-                    self.ha = HaLink::Connected {
+                    self.set_ha(HaLink::Connected {
                         paused: false,
                         ready: true,
-                    };
+                    });
                 }
                 log::info!(event = "run_satellite"; "run-satellite");
                 if matches!(self.phase, Phase::Offline | Phase::Home) {
@@ -2966,12 +3179,13 @@ impl Core {
             }
             Message::PauseSatellite => {
                 if let HaLink::Connected { ready, .. } = self.ha {
-                    self.ha = HaLink::Connected {
+                    self.set_ha(HaLink::Connected {
                         paused: true,
                         ready,
-                    };
+                    });
                 }
                 log::info!(event = "pause_satellite"; "pause-satellite");
+                self.intercom_drop();
                 if self.conv.is_some() {
                     self.stop_recorder();
                     self.close("paused");
@@ -3097,7 +3311,8 @@ impl Core {
         c.heard = text.clone();
         log::info!(event = "transcript", text = text.as_str(); "heard: {text}");
         let (id, answering, swallowed) = (c.id, c.answering, c.policy.swallows());
-        self.start_turn(id, &text, answering);
+        let follows = c.trigger == Trigger::FollowUp;
+        self.start_turn(id, &text, answering, follows);
         if swallowed {
             return;
         }
@@ -3123,7 +3338,7 @@ impl Core {
         match m {
             Message::Transcript(t) => {
                 log::info!(event = "previous_run", conversation = r.conv, text = t.text.as_str(); "transcript of conversation {}'s run: {}", r.conv, t.text);
-                self.start_turn(r.conv, &t.text, r.answering);
+                self.start_turn(r.conv, &t.text, r.answering, r.follows);
             }
             Message::Synthesize(s) => {
                 log::info!(event = "previous_run", conversation = r.conv, answer = s.text.as_str(); "answer of conversation {}'s run: swallowed", r.conv);
@@ -3149,22 +3364,104 @@ impl Core {
     }
 
     /// Audio from Home Assistant with no run open while a conversation of ours is on (an
-    /// announcement over it): swallowed, acknowledged with `played` at its end.
+    /// announcement over it): swallowed, acknowledged with `played` at its end. A message of
+    /// the intercom is kept for its widget.
     fn on_stray_audio(&mut self, m: Message) {
         match m {
-            Message::AudioStart { .. } => {
+            Message::AudioStart { format, .. } => {
                 log::info!(event = "announcement", muted = true; "announcement during a conversation: swallowed");
                 self.stray_audio = true;
+                self.voice_swallowed(StreamFormat {
+                    rate: format.rate,
+                    width: format.width,
+                    channels: format.channels,
+                });
+            }
+            Message::AudioChunk { audio, .. } if self.stray_audio => {
+                if let Some(v) = &mut self.voice {
+                    v.push(&audio);
+                }
             }
             Message::AudioStop { .. } if self.stray_audio => {
                 self.stray_audio = false;
+                let message = self.voice.as_ref().is_some_and(|v| v.message);
+                // A run opened while it came is not the one Home Assistant left for it.
+                let left = |at: Instant| self.run.as_ref().is_some_and(|r| r.opened < at);
+                let cancelled = self.voice.as_ref().is_some_and(|v| left(v.at));
+                self.voice_done();
                 self.send(&Message::Played);
+                if cancelled {
+                    self.run_cancelled();
+                }
+                if !message {
+                    let acts = self.intercom.announcement_over(Instant::now());
+                    self.intercom_do(acts);
+                }
             }
             _ => {}
         }
     }
 
+    /// Home Assistant cancels the run it is in to announce something, and says nothing about it.
+    /// What was being said here goes to it again, from its start, unless it was understood
+    /// already (its command may have been carried out: not twice): then the conversation ends
+    /// here, as no answer comes any more.
+    fn run_cancelled(&mut self) {
+        let Some(r) = self.run.clone() else { return };
+        // An answer that has its words is on its way all the same.
+        let coming = |c: &Conversation| c.audio_start_at.is_some();
+        if r.answered
+            || self
+                .conv
+                .as_ref()
+                .is_some_and(|c| c.id == r.conv && coming(c))
+        {
+            return;
+        }
+        let id = r.conv;
+        let Some(c) = self.conv.as_mut().filter(|c| c.id == id) else {
+            self.run_over("an announcement");
+            return;
+        };
+        if c.policy.swallows() || c.transcript_at.is_some() {
+            log::info!(event = "pipeline_left", conversation = id; "Home Assistant left conversation {id} for an announcement: over");
+            // Someone waits for these words: the sound says that they do not come.
+            let awaited = c.policy == AnswerPolicy::Play && self.phase == Phase::Thinking;
+            let stopped = c.policy.swallows();
+            self.close(if stopped { "stopped" } else { "announcement" });
+            self.run_over("an announcement");
+            if awaited {
+                self.cue("cancelled");
+            }
+            if self.phase.in_conversation() {
+                self.go_idle();
+            }
+            return;
+        }
+        if !matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            return;
+        }
+        log::info!(event = "pipeline_again", conversation = id; "Home Assistant left conversation {id} for an announcement: its run again");
+        c.no_retry = true;
+        c.sent = self.said.clone();
+        let at = Instant::now() + ANNOUNCED_AFTER;
+        c.retry_at = Some(at);
+        if self.phase == Phase::Thinking {
+            self.think_deadline = Some(at + self.cfg.think_timeout);
+        }
+        self.run_over("an announcement");
+    }
+
     fn on_audio_start(&mut self, format: AudioFormat) {
+        if self.held.is_some()
+            && self
+                .conv
+                .as_ref()
+                .is_some_and(|c| c.audio_stop_at.is_some())
+        {
+            // Another announcement: the one held was not what it waited for.
+            self.close("stopped");
+        }
         let sf = StreamFormat {
             rate: format.rate,
             width: format.width,
@@ -3203,7 +3500,14 @@ impl Core {
                 let mut c = Conversation::new(id, Trigger::Announcement);
                 c.audio_start_at = Some(Instant::now());
                 c.answer_format = Some(format);
-                if self.dnd(now_unix()) {
+                self.voice_comes(sf);
+                c.message = self.voice.as_ref().is_some_and(|v| v.message);
+                // The other room of a call is heard all the same: someone here is in it.
+                if self.dnd(now_unix()) && !self.intercom.turn_comes() {
+                    self.intercom.voice_starts(Instant::now());
+                    if self.intercom.may_be_theirs() && !c.message {
+                        self.hold_voice();
+                    }
                     // Swallowed like a stopped answer: `played` at its audio-stop.
                     c.policy = AnswerPolicy::Swallow(Swallow::Stopped);
                     log::info!(event = "announcement", id = id, muted = true; "announcement {id}: muted (do not disturb)");
@@ -3214,14 +3518,20 @@ impl Core {
                 self.tape.start(sf);
                 log::info!(event = "announcement", id = id; "announcement {id}");
                 self.conv = Some(c);
-                self.ui(UiCommand::Announcing(true));
-                self.ui(UiCommand::Heard(String::new()));
-                self.ui(UiCommand::Answer(String::new()));
-                if self.phase != Phase::Ringing {
-                    self.wave.clear();
-                    self.set_phase(Phase::Speaking);
-                }
+                self.announcement_plays();
             }
+        }
+    }
+
+    /// The announcement in `conv` is heard from now on.
+    fn announcement_plays(&mut self) {
+        self.voice_here = self.intercom.voice_starts(Instant::now());
+        self.ui(UiCommand::Announcing(true));
+        self.ui(UiCommand::Heard(String::new()));
+        self.ui(UiCommand::Answer(String::new()));
+        if self.phase != Phase::Ringing {
+            self.wave.clear();
+            self.set_phase(Phase::Speaking);
         }
     }
 
@@ -3235,6 +3545,11 @@ impl Core {
             return;
         };
         c.answer_bytes += pcm.len() as u64;
+        if c.trigger == Trigger::Announcement
+            && let Some(v) = &mut self.voice
+        {
+            v.push(pcm);
+        }
         let Some(s) = &c.stream else { return };
         self.tape.push(pcm);
         if let Err(e) = s.push(pcm) {
@@ -3247,12 +3562,23 @@ impl Core {
     }
 
     fn on_audio_stop(&mut self) {
+        if self
+            .conv
+            .as_ref()
+            .is_some_and(|c| c.trigger == Trigger::Announcement)
+        {
+            self.voice_done();
+        }
         let Some(c) = &mut self.conv else {
             log::debug!("audio-stop with no answer");
             return;
         };
         let now = Instant::now();
         c.audio_stop_at = Some(now);
+        if self.held.is_some() {
+            // All here, and still not known whose it is: `played` once it is.
+            return;
+        }
         if c.policy.swallows() || c.stream.is_none() {
             self.tape.cancel();
         } else {
@@ -3317,6 +3643,24 @@ impl Core {
                 self.wave.clear();
                 self.go_idle();
             }
+            Some(c)
+                if c.no_words
+                    && (code == NO_TEXT_RECOGNIZED || code == STT_STREAM_FAILED)
+                    && self.phase.in_conversation() =>
+            {
+                // The wake word and then nothing: the body heard no words either. Some
+                // speech-to-text engines answer an empty text with a failure (OpenAI's:
+                // `stt-stream-failed`). Nobody asked anything, so nothing failed.
+                log::info!(event = "no_speech", code = code.as_str(); "no words after the wake word: back to it, no error shown");
+                self.mic_idle();
+                self.d.mic.request_reset();
+                self.stop_recorder();
+                self.close("no speech");
+                self.listen_deadline = None;
+                self.think_deadline = None;
+                self.wave.clear();
+                self.go_idle();
+            }
             Some(_) if self.phase.in_conversation() || self.phase == Phase::Ringing => {
                 let outcome = format!("error:{code}");
                 self.fail(&outcome);
@@ -3360,13 +3704,15 @@ impl Core {
                     let music = self.now_playing.as_ref().is_some_and(|n| n.playing)
                         || self.d.radio.as_ref().is_some_and(|r| r.sounding())
                         || self.d.sounds.as_ref().is_some_and(|s| s.sounding());
+                    // Nor when the intercom is about to use the microphone, or a call is on.
+                    let intercom = self.intercom.wants_mic() || self.intercom.in_call();
                     let windows = (self.conversation_mode
                         && !mic_off
                         && !music
                         && self.follow_ups < self.follow_up_max)
                         .then_some(self.cfg.follow_up_window);
                     let after = self.conv.as_ref().map_or(AfterAnswer::Nothing, |c| {
-                        if c.policy.swallows() || c.trigger == Trigger::Announcement {
+                        if intercom || c.policy.swallows() || c.trigger == Trigger::Announcement {
                             AfterAnswer::Nothing
                         } else {
                             after_answer(&c.answer, windows)
@@ -3433,7 +3779,14 @@ impl Core {
                     }
                 } else if self.bell == Some(id) {
                     self.bell = None;
-                    self.clear_ringing();
+                    let now = Instant::now();
+                    if self.alarm_until.is_some_and(|t| now < t) {
+                        // An alarm is there to wake somebody: the bell again.
+                        self.bell_at = Some(now + self.cfg.bell_gap);
+                    } else {
+                        self.tell_missed_alarms();
+                        self.clear_ringing();
+                    }
                 } else if self.ring_speech.as_ref().is_some_and(|s| s.id() == id) {
                     self.ring_speech = None;
                 } else if self.replay.as_ref().is_some_and(|s| s.id() == id) {
@@ -3470,8 +3823,7 @@ impl Core {
         if !rung.is_empty() {
             for a in &rung {
                 log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
-                let id = self.d.timers.start_local(Some(a.time()), 0, now_unix());
-                self.alarm_ids.push(id);
+                self.d.timers.start_alarm(a.time(), now_unix());
             }
             self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
         }
@@ -3490,6 +3842,13 @@ impl Core {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
             self.summary.rung.push(id.clone());
+            let (now, ring) = (now_unix(), self.cfg.alarm_ring);
+            if let Some(until) = self.d.timers.alarm_rings(&id, now + ring.as_secs_f64()) {
+                // Begun before a restart: only what is left (and never more, whatever the clock).
+                let left = (until - now).clamp(0.0, ring.as_secs_f64());
+                let end = Instant::now() + Duration::from_secs_f64(left);
+                self.alarm_until = self.alarm_until.max(Some(end));
+            }
             if !self.ringing.contains(&id) {
                 self.ringing.push(id);
             }
@@ -3508,7 +3867,8 @@ impl Core {
                     self.speaking_text = text;
                     self.ring_wait = Some((id, Instant::now() + RING_VOICE_WAIT));
                 }
-                _ => self.start_bell(),
+                // Not at once: the bell plays only in the ringing phase, set below.
+                _ => self.bell_at = Some(Instant::now()),
             }
         }
         self.show_ringing();
@@ -3537,7 +3897,7 @@ impl Core {
             .iter()
             .filter_map(|id| {
                 let t = self.d.timers.get(id)?;
-                Some(if self.alarm_ids.contains(id) {
+                Some(if self.d.timers.is_alarm(id) {
                     // "7:30", not "07:30" (said "zero sette").
                     let l = t.label();
                     let time = l
@@ -3566,7 +3926,7 @@ impl Core {
                         .timers
                         .get(id)
                         .map_or_else(|| "Timer".into(), |t| t.label()),
-                    if self.alarm_ids.contains(id) {
+                    if self.d.timers.is_alarm(id) {
                         "alarm"
                     } else {
                         "timer"
@@ -3576,6 +3936,16 @@ impl Core {
             })
             .collect();
         self.ui(UiCommand::Messages(cards));
+    }
+
+    /// Nobody stopped the alarms that rang to their end: a card says so.
+    fn tell_missed_alarms(&self) {
+        for id in self.ringing.iter().filter(|id| self.d.timers.is_alarm(id)) {
+            if let Some(t) = self.d.timers.get(id) {
+                log::warn!(event = "alarm_missed", id = id.as_str(); "alarm {} rang to its end, nobody stopped it", t.label());
+                self.ui(UiCommand::AlarmMissed(t.label()));
+            }
+        }
     }
 
     fn stop_bell(&mut self) {
@@ -3592,11 +3962,11 @@ impl Core {
         }
         self.ring_wait = None;
         self.bell_at = None;
+        self.alarm_until = None;
         if let Some(s) = self.ring_speech.take() {
             s.abort();
         }
         for id in std::mem::take(&mut self.ringing) {
-            self.alarm_ids.retain(|a| *a != id);
             self.d.timers.remove(&id);
             log::info!(event = "timer_removed", id = id.as_str(); "timer {id} done");
         }
@@ -3645,6 +4015,7 @@ impl Core {
                 }
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
+            UiEvent::Intercom(c) => self.on_intercom(c),
             UiEvent::Question(id, text) => self.on_question(id, text),
             UiEvent::QuestionAnswer { id, yes } => self.on_question_answer(id, yes),
             UiEvent::QuestionPending(id, until_ms) => self.on_question_pending(id, until_ms),
@@ -3861,15 +4232,16 @@ impl Core {
             return;
         }
         let now = now_unix();
-        let next = self.d.timers.next_due();
+        let next = crate::suspend::next_ring(&self.d.timers, &self.d.alarms, now);
         let alarm = crate::suspend::alarm_in(now, next);
         let dry = crate::suspend::dry_run();
         log::info!(
             event = "suspend", rtc_alarm_s = alarm.map_or(-1, |a| a as i64), dry_run = dry;
             "suspend: going to sleep{}{}",
-            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer")),
+            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer or alarm")),
             if dry { " (dry run)" } else { "" }
         );
+        self.summary.suspends.push(alarm);
         self.ui(UiCommand::Suspending);
         // Let the screen go dark first.
         std::thread::sleep(Duration::from_millis(400));
@@ -4130,6 +4502,9 @@ impl Core {
     /// is a No; never otherwise (a question open on the screen stays).
     fn on_stop(&mut self) {
         log::info!(event = "stop", phase = self.phase.name(); "Stop pressed in {}", self.phase.name());
+        if self.intercom_stop() {
+            return;
+        }
         if let Some(a) = self.asking_voice.take() {
             // "No" or "stop" over the question being said: a No.
             log::info!(event = "question_answer", id = a.id, yes = false, via = "stop"; "question {}: no (stop over the question)", a.id);
@@ -4284,6 +4659,7 @@ impl Core {
         });
         self.ui(UiCommand::Control {
             airplay,
+            airplay_audio_only: self.d.music.as_ref().is_some_and(|m| m.audio_only()),
             mic_on: !self.mic_muted && !self.mic_switch_off,
             mic_switch_off: self.mic_switch_off,
         });
@@ -4542,6 +4918,7 @@ impl Core {
     fn tick(&mut self) {
         let now = Instant::now();
         self.ring_due();
+        self.intercom_tick(now);
         self.refresh_rows(false);
         let unix = now_unix();
         if self.dnd_until.is_some() && !self.dnd(unix) {
@@ -4707,6 +5084,7 @@ impl Core {
         if now.duration_since(self.last_stats) >= self.cfg.stats_every {
             self.stats_line();
         }
+        self.intercom_sync();
     }
 
     fn wave_tick(&mut self) {
@@ -5030,6 +5408,11 @@ pub(crate) fn dnd_default_until(now: i64, local: i64) -> u64 {
     }
 }
 
+/// The music, the radio and the background sounds go down in this phase, and come back after it.
+fn ducks(p: Phase) -> bool {
+    p.in_conversation() || p == Phase::Ringing
+}
+
 /// The soft tick of a timer's last seconds: only on the quiet home (not over a conversation,
 /// the bell or anything else playing), never with do not disturb or at night.
 fn final_tick_allowed(phase: Phase, speaker_busy: bool, dnd: bool, night: bool) -> bool {
@@ -5094,6 +5477,14 @@ pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::T
 
 #[cfg(test)]
 mod tests {
+
+    /// An announcement or a message plays in the Speaking phase, over the music.
+    #[test]
+    fn the_music_goes_down_under_a_voice() {
+        use super::{Phase, ducks};
+        assert!(ducks(Phase::Speaking) && ducks(Phase::Listening) && ducks(Phase::Ringing));
+        assert!(!ducks(Phase::Home) && !ducks(Phase::Offline));
+    }
 
     #[test]
     fn the_sounds_reflexes_plan() {

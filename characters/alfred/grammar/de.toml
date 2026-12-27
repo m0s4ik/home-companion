@@ -223,6 +223,10 @@ repeat = [
     "noch einmal",
     "nochmal",
 ]
+# The intercom: the call that rings, or the last message; the call that is on.
+# In a call the microphone is already open, and people say the name all the same.
+intercom_reply = ["antworten", "anruf annehmen", "alfred antworten"]
+intercom_hang_up = ["auflegen", "anruf beenden", "beende den anruf", "alfred auflegen", "alfred anruf beenden"]
 screen_off = [
     "schalte den bildschirm aus",
     "bildschirm aus",

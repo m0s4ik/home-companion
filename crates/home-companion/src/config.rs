@@ -263,6 +263,8 @@ pub struct ScreenCfg {
 pub struct TimersCfg {
     pub bell_repeats: u32,
     pub bell_gap_seconds: f32,
+    /// An alarm nobody stops rings this long (a timer, `bell_repeats` times), then leaves a card.
+    pub alarm_ring_seconds: u64,
     /// A timer found due by more than this at start is dropped silently.
     pub overdue_limit_seconds: u64,
 }
@@ -439,6 +441,7 @@ impl Default for TimersCfg {
         TimersCfg {
             bell_repeats: 6,
             bell_gap_seconds: 1.0,
+            alarm_ring_seconds: 300,
             overdue_limit_seconds: 600,
         }
     }
@@ -889,6 +892,7 @@ impl Config {
             language: self.character.language.clone(),
             brain: crate::brain_link::brain_info,
             learned: None,
+            presence: Default::default(),
             settings: crate::settings::Settings::in_dir(&self.state_dir()),
         })
     }
@@ -1088,6 +1092,7 @@ mod tests {
         assert_eq!(back.satellite.bind, "0.0.0.0:10700");
         assert!(back.satellite.allowed.is_empty());
         assert_eq!(back.timers.bell_repeats, 6);
+        assert_eq!(back.timers.alarm_ring_seconds, 300);
         assert_eq!(back.conversation.follow_up_seconds, 6.0);
         assert_eq!(back.screen.idle_brightness, 600);
         assert_eq!(back.screen.active_brightness, 4095);

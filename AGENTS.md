@@ -51,6 +51,30 @@ cargo run -p home-companion -- --renderer headless --state home --exit-after 3 -
 Device build (arm64, from an amd64 Debian with the arm64 multiarch libraries): `cargo build --release --target aarch64-unknown-linux-gnu -p home-companion
 --no-default-features --features fbdev,gpu`. `git checkout Cargo.lock` afterwards if a local patch changed it.
 
+## Releasing
+
+GitHub builds and tries every release, up to a **draft**; publishing is the maintainer's, by hand. Never publish one,
+and never move or delete a tag of a published one.
+
+1. Commit the version: `version` in `Cargo.toml` and in `crates/home-companion/Cargo.toml`, the same (`Cargo.lock` follows).
+2. Start [release.yml](.github/workflows/release.yml), in one of two ways: push the tag `v<version>`, or by hand
+   `gh workflow run release.yml --ref <branch> -f version=0.6.0`, which takes the branch's head (the tag is then made by
+   GitHub when the draft is published). It refuses a version that is not the one in Cargo.toml
+   at that commit, one already published, and a tag that is on another commit.
+3. It runs the whole CI on that commit, builds the bundle in a Debian 13 arm64 container
+   ([tools/release/container.sh](tools/release/container.sh)), tries it
+   ([check-bundle.sh](tools/release/check-bundle.sh), [packaging/tests/install.sh](packaging/tests/install.sh)) and
+   leaves a draft with `home-companion-<version>-arm64.tar.gz` and `SHA256SUMS`, a pre-release when the version has
+   `-rc`. Run again before publishing, it replaces the draft's files and keeps its notes.
+4. The maintainer writes the notes over the draft's skeleton and tries the bundle on a device.
+5. A release (not a release candidate) is in `main` before it is published: the README's install command takes
+   `get.sh` from there. The draft can be built first, from the version's branch; then merge that branch with a merge
+   commit, not squashed or rebased, so that the draft's commit is in `main` as it is and nothing is built again. Until
+   it is, the workflow warns and the skeleton of the notes says so.
+6. The maintainer publishes.
+
+What the bundle takes from outside, with fixed sums: [packaging/README.md](packaging/README.md#the-release-bundle).
+
 ## Rules
 
 - Code, comments, commit messages and docs in **English**; every new source file starts with

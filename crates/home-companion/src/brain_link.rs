@@ -142,9 +142,15 @@ pub fn confirm_answer(id: i64, yes: bool, via: Via) -> Value {
 }
 
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
-/// question open on the screen when the user spoke (None: it answers nothing).
-pub fn turn(id: u64, text: &str, answers: Option<i64>) -> Value {
-    json!({"cmd": "turn", "id": id, "text": text, "answers": answers})
+/// question open on the screen when the user spoke (None: it answers nothing). `follows`: the
+/// microphone opened by itself after an answer (his question, conversation mode), so the user
+/// goes on from the turn before; an `answers` says it already.
+pub fn turn(id: u64, text: &str, answers: Option<i64>, follows: bool) -> Value {
+    let mut v = json!({"cmd": "turn", "id": id, "text": text, "answers": answers});
+    if follows && answers.is_none() {
+        v["follows"] = true.into();
+    }
+    v
 }
 
 /// Home Assistant's answer to the conversation `id`: the turn is over.
@@ -407,6 +413,7 @@ pub fn feed_ha_token(
     setup_state: PathBuf,
     settings: crate::settings::Settings,
     language: String,
+    name: String,
 ) {
     let _ = std::thread::Builder::new()
         .name("brain-token".into())
@@ -438,6 +445,7 @@ pub fn feed_ha_token(
                             &lang,
                             &settings.lists(),
                             &settings.calendars(),
+                            &name,
                         )
                     })
                     .is_some_and(|a| a.get("ok") == Some(&Value::Bool(true))),
@@ -462,8 +470,8 @@ pub fn feed_ha_token(
 }
 
 /// The `ha.token` request: the token with Home Assistant's address, the satellite, the allowed
-/// addresses, the language and the lists and calendars the user chose on the screen (empty =
-/// all of them).
+/// addresses, the language, the lists and calendars the user chose on the screen (empty =
+/// all of them) and the device's name (Home Assistant calls its tools so).
 #[allow(clippy::too_many_arguments)]
 pub fn ha_token_request(
     token: &str,
@@ -474,10 +482,11 @@ pub fn ha_token_request(
     language: &str,
     lists: &[String],
     calendars: &[String],
+    name: &str,
 ) -> Value {
     json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
            "satellite_entity": satellite, "allow": allow, "language": language,
-           "lists": lists, "calendars": calendars})
+           "lists": lists, "calendars": calendars, "name": name})
 }
 
 /// What the brain says about its tools (Settings → Home Assistant): None = it does not answer.
@@ -490,6 +499,11 @@ pub fn brain_info() -> Option<crate::ha::setup::BrainInfo> {
             .unwrap_or(0),
         tools_hash: st
             .get("tools_hash")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        name: st
+            .get("mcp_name")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
@@ -635,6 +649,7 @@ mod tests {
             "it",
             &["todo.shopping".to_string(), "todo.bring_home".to_string()],
             &[],
+            "Alfred Kitchen",
         );
         // The same shape as the brain's contract (crates/brain/contract).
         let line = include_str!("../../brain/contract/requests.jsonl")
@@ -657,14 +672,16 @@ mod tests {
             .collect()
     }
 
+    const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
     fn contract_events_parse() {
-        // The radio's and the sounds' events go to their own subscriptions (radio/asks.rs and
-        // sounds/asks.rs test them).
+        // The radio's, the sounds' and the intercom's events go to their own subscriptions
+        // (radio/asks.rs, sounds/asks.rs and intercom.rs test them).
         let got: Vec<BrainMsg> = contract(include_str!("../../brain/contract/events.jsonl"))
             .into_iter()
-            .filter(|v| v["event"] != "radio" && v["event"] != "sounds")
+            .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
             .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
             .collect();
         assert_eq!(
@@ -755,8 +772,8 @@ mod tests {
         let req = contract(include_str!("../../brain/contract/requests.jsonl"));
         assert_eq!(confirm_answer(42, true, Via::Screen), req[0]);
         assert_eq!(undo(41), req[1]);
-        assert_eq!(turn(7, "Close the living room blind.", None), req[3]);
-        assert_eq!(turn(8, "sì", Some(42)), req[4]);
+        assert_eq!(turn(7, "Close the living room blind.", None, false), req[3]);
+        assert_eq!(turn(8, "sì", Some(42), true), req[4]);
         assert_eq!(turn_end(7, "Done."), req[5]);
         assert_eq!(confirm_answer(42, false, Via::Stop), req[6]);
         assert_eq!(confirm_answer(42, true, Via::VoiceReflex), req[7]);
@@ -764,10 +781,13 @@ mod tests {
         assert_eq!(note_add("The plumber comes on Tuesday"), req[9]);
         assert_eq!(note_edit(1, "The plumber comes on Wednesday"), req[10]);
         assert_eq!(note_delete(1), req[11]);
-        // Then the radio's and the sounds' answers (radio/asks.rs, sounds/asks.rs test them).
+        // Then the radio's, the sounds' and the intercom's (tested where they are made).
         assert!(req[12..14].iter().all(|r| r["cmd"] == "radio.result"));
-        assert!(req[14..].iter().all(|r| r["cmd"] == "sounds.result"));
-        assert_eq!(req.len(), 16);
+        assert!(req[14..16].iter().all(|r| r["cmd"] == "sounds.result"));
+        assert_eq!(req[16]["cmd"], "intercom.result");
+        assert_eq!(req[17]["cmd"], "intercom.signal");
+        assert_eq!(turn(9, "Tomorrow at nine", None, true), req[18]);
+        assert_eq!(req.len(), 19);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

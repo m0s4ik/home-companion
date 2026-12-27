@@ -1,6 +1,11 @@
 # From your automations
 
 What Home Assistant's automations and scripts can do with the device, and what the device tells them.
+
+**More than one at home**: choose each device's **Room** on its Home Assistant page before "Set up" (the rooms are Home
+Assistant's areas). The room is then in the device's name, "Alfred Kitchen": that is its `device` in the events below, and
+the name of its satellite, agent and pipeline (a second one in the same room is "Alfred Kitchen 2"). A device already set up keeps its name when its room changes; only its area
+in Home Assistant follows.
 The features themselves are in [features.md](features.md).
 
 An automation or a script can put a card on the home screen with Home Assistant's built-in `event` action, nothing
@@ -47,7 +52,7 @@ With `pose`, the character takes that pose on the home for as long as the card s
 looping one (the deck chair of `offline`), also while an announcement is said over it; not at night, and the
 conversation's poses stay as they are. The settings and More pages keep their own animation. The name is either a pose
 you downloaded (below), looked for first, or one of the character's own by its state name (`working`, `satisfied`,
-`link`, `nod`, `muted`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
+`link`, `nod`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
 and `_`; any other name, and the card shows alone.
 
 **Settings → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
@@ -141,7 +146,7 @@ automation can make room for the voice (lower a speaker, dim a light, pause a TV
 ```yaml
 event_type: home_companion_conversation
 event_data:
-  device: Alfred          # the character's name
+  device: Alfred          # the character's name; with a room, "Alfred Kitchen" (see the top of this page)
   state: started          # started | ended
   trigger: wake           # wake | talk (a touch) | follow_up (Alfred asked a question, or conversation mode)
   handled_by: reflex      # only on "ended": reflex | home_assistant | none
@@ -179,3 +184,30 @@ automation:
         target: {entity_id: media_player.kitchen}
         data: {volume_level: "{{ before }}"}
 ```
+
+## The intercom's signals
+
+Two companions tell each other about their messages and calls with the event `home_companion_intercom` on Home
+Assistant's bus ("From room to room" in [features](features.md)). It is theirs, but an automation may listen to it, for
+example to turn the music down when a room is called:
+
+```yaml
+event_type: home_companion_intercom
+event_data:
+  kind: ring                        # see below
+  from: assist_satellite.kitchen    # the satellite that says it
+  from_name: Kitchen                # its room
+  to: [assist_satellite.office]     # who it is for: the others ignore it
+  call: 19b1c2d3e4f-12              # the call's own id ("" for messages)
+  why: ""                           # with busy and missed: dnd | busy | late
+  length_ms: 4200                   # with message and talk: how long the voice is
+```
+
+`message` comes just before a recorded message is played. When it cannot be played at once `queued` tells its sender so,
+and `played` when it was heard there; `missed` says that it was not (`why`: do not disturb, `late` when it waited too
+long, `busy` when too many wait). A call goes `ring`, `ringing` (the other device shows it), then
+`accept`, `decline` or `busy`; in it `talk` comes before each recording, `pass` is a turn in which nobody spoke,
+`hangup` ends it. The recordings themselves are never in the event.
+
+To say something in a room from an automation use Home Assistant's own `assist_satellite.announce`: Alfred is a
+satellite like the others.

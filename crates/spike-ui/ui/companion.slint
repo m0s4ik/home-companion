@@ -18,21 +18,21 @@ import "../fixtures/fonts/Inter-Regular-subset.ttf";
 import "../fixtures/fonts/Inter-Medium-subset.ttf";
 import "../fixtures/fonts/Inter-Light-tnum-subset.ttf";
 import "../fixtures/fonts/Inter-Regular-tnum-subset.ttf";
-import { Theme, Grid } from "design/tokens.slint";
+import { Theme, Grid, Fit } from "design/tokens.slint";
 import { Icons } from "design/icons.slint";
 import { ScrollFade, MusicBar, CornerClock,
-    Icon, BareButton, PrimaryButton, PillButton, InfoCard, TimerCard, NowPlayingCard, PageHeader,
+    Icon, Spinner, Disc, BareButton, PrimaryButton, PillButton, InfoCard, TimerCard, NowPlayingCard, PageHeader,
     Tile, SectionTitle, Row, Group, TimerLine, AlarmLine, ChatUser, ChatCharacter, ChatSeparator,
-    Step, Stepper, Chip, Dialog, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
-    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile,
-    SoundGlyph, SoundsNotice
+    Step, Stepper, Chip, Dialog, RestartNotice, Separator, VolumeHud, GlyphButton, ControlTile, LevelBar, Feedback,
+    DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
+    SoundGlyph, SoundsNotice, Lamp, CharacterLamp, IntercomPage
 } from "design/components.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
 export { ForecastRow, ChoiceRow } from "ha-pages.slint";
 export { CasaBridge, CasaMenuRow } from "casa.slint";
 export { Feedback, Status } from "design/components.slint";
-export { Grid } from "design/tokens.slint";
+export { Grid, Fit } from "design/tokens.slint";
 
 // A card of the home's middle band, in priority order (Rust picks at most three):
 // "status" (the body's own problem), "setup" (Home Assistant needs the user), "message", "reminder" (due, OK), "timer", "more" (more
@@ -180,10 +180,12 @@ export struct WelcomeRow {
     name: string,
 }
 
-// A Home Assistant found on the network (first start): the name it announces, its address.
+// A Home Assistant found on the network (first start): the name it announces, its address;
+// usable = false: an https one, shown but not to be picked (find-line says why).
 export struct FindRow {
     name: string,
     url: string,
+    usable: bool,
 }
 
 // Settings → Poses: one pose of the catalogue (src/poses.rs); `on` = installed, `busy` = being
@@ -267,9 +269,13 @@ export struct Words {
     widgets_every: string,
     widgets_by_hand: string,
     widgets_hint: string,
+    board_intro_title: string,
+    board_intro_text: string,
+    board_intro_open: string,
     radio: string,
     radio_favourites: string,
     radio_all_stations: string,
+    radio_add: string,
     radio_stations: string,
     radio_none: string,
     radio_none_text: string,
@@ -283,6 +289,11 @@ export struct Words {
     sounds: string,
     sounds_all: string,
     sounds_all_off: string,
+    intercom_tell_all: string,
+    intercom_ring: string,
+    intercom_leave: string,
+    intercom_listen: string,
+    intercom_reply: string,
     panel_access: string,
     panel_access_on: string,
     panel_access_off: string,
@@ -352,6 +363,10 @@ export struct Words {
     lists_calendars: string,
     lists_empty: string,
     lists_hint: string,
+    widget_check: string,
+    check_page_openings: string,
+    check_page_batteries: string,
+    check_page_empty: string,
     ha_intro: string,
     ha_configure: string,
     ha_check: string,
@@ -429,7 +444,7 @@ component HaCheck inherits Rectangle {
         y: 12px;
         width: parent.width - self.x - (root.check.repair ? 176px : 24px);
         text: root.check.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: root.check.level >= 3 ? Theme.text-2 : Theme.text;
         wrap: word-wrap;
     }
@@ -438,7 +453,7 @@ component HaCheck inherits Rectangle {
         y: 12px + label.preferred-height + 4px;
         width: label.width;
         text: root.check.detail;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: Theme.text-3;
         wrap: word-wrap;
     }
@@ -452,6 +467,41 @@ component HaCheck inherits Rectangle {
                 root.repair();
             }
         }
+    }
+}
+
+// Where Home Assistant's page stands: a line and what to do about it, over its rows.
+component HaSummary inherits Rectangle {
+    in property <int> level;
+    in property <string> title;
+    in property <string> text;
+    height: line.preferred-height + (root.text != "" ? why.preferred-height + 6px : 0px) + 24px;
+    Icon {
+        x: 16px;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        source: root.level == 0 ? Icons.check-circle-32 : Icons.alert-circle-32;
+        color: root.level == 0 ? Theme.ok : root.level == 1 ? Theme.warn
+            : root.level == 2 ? Theme.danger : Theme.text-3;
+    }
+    line := Text {
+        x: 60px;
+        y: 8px;
+        width: parent.width - self.x - 24px;
+        text: root.title;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    why := Text {
+        x: 60px;
+        y: line.y + line.preferred-height + 6px;
+        width: line.width;
+        text: root.text;
+        font-size: Fit.text(22px);
+        color: Theme.text-2;
+        wrap: word-wrap;
     }
 }
 
@@ -473,7 +523,7 @@ component DeletableRow inherits Rectangle {
         y: 14px;
         width: parent.width - 24px - 152px;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text;
         wrap: word-wrap;
     }
@@ -481,7 +531,7 @@ component DeletableRow inherits Rectangle {
         x: 24px;
         y: 14px + title.preferred-height + 4px;
         text: root.detail;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: root.dim ? Theme.text-3.with-alpha(0.5) : Theme.text-3;
     }
     if !root.asking: GlyphButton {
@@ -520,7 +570,7 @@ component ConfirmRow inherits Rectangle {
         y: 14px;
         width: right-button.x - 24px - 16px;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text;
         wrap: word-wrap;
     }
@@ -528,7 +578,7 @@ component ConfirmRow inherits Rectangle {
         x: 24px;
         y: 14px + title.preferred-height + 4px;
         text: root.detail;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: Theme.text-3;
     }
     wrong-button := PillButton {
@@ -562,15 +612,13 @@ component ShopItem inherits Rectangle {
     height: max(76px, label.preferred-height + 28px);
     border-radius: 16px;
     background: touch.pressed ? Theme.surface-2 : Theme.surface;
-    Rectangle {
+    Disc {
         x: 24px;
         y: (parent.height - 32px) / 2;
         width: 32px;
         height: 32px;
-        border-radius: 16px;
-        border-width: 2px;
-        border-color: root.ticked ? Theme.accent : Theme.text-2;
-        background: root.ticked ? Theme.accent : transparent;
+        ring: root.ticked ? Theme.accent : Theme.text-2;
+        fill: root.ticked ? Theme.accent : transparent;
         if root.ticked: Icon {
             x: 4px;
             y: 4px;
@@ -585,7 +633,7 @@ component ShopItem inherits Rectangle {
         y: (parent.height - self.preferred-height) / 2;
         width: parent.width - 104px - (root.ticked ? hint.preferred-width + 16px : 0px);
         text: root.text;
-        font-size: 26px;
+        font-size: Fit.text(26px);
         color: root.ticked ? Theme.text-3 : Theme.text;
         wrap: word-wrap;
     }
@@ -594,7 +642,7 @@ component ShopItem inherits Rectangle {
         y: (parent.height - self.preferred-height) / 2;
         visible: root.ticked;
         text: root.undo-hint;
-        font-size: 18px;
+        font-size: Fit.text(18px);
         color: Theme.text-3;
     }
     touch := TouchArea {
@@ -625,7 +673,7 @@ component SetupRow inherits HorizontalLayout {
     Text {
         horizontal-stretch: 1;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: root.color;
         wrap: root.wrap;
         min-height: 36px;
@@ -635,15 +683,13 @@ component SetupRow inherits HorizontalLayout {
 
 // The way home over the mirrored screen: Home Assistant's view's home button (gold ring, deep
 // fill, white house), a size smaller (72 px against 96).
-component MirrorHomeButton inherits Rectangle {
+component MirrorHomeButton inherits Disc {
     callback clicked;
     in property <bool> enabled-touch: true;
     width: 72px;
     height: 72px;
-    border-radius: self.width / 2;
-    background: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-    border-color: Theme.accent.with-alpha(0.9);
-    border-width: 2px;
+    fill: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    ring: Theme.accent.with-alpha(0.9);
     Icon {
         x: 19px;
         y: 19px;
@@ -665,6 +711,7 @@ component MirrorHomeButton inherits Rectangle {
 // when there is no picture, the countdown's number over it, the shot's flash, a line on it.
 component PhotoFrame inherits Rectangle {
     in property <image> picture;
+    in property <bool> live;
     in property <bool> shown;
     in property <string> notice;
     in property <string> count;
@@ -676,9 +723,10 @@ component PhotoFrame inherits Rectangle {
     clip: true;
     background: Theme.surface;
     if root.shown: Image {
-        width: parent.width;
-        height: parent.height;
-        source: root.picture;
+        width: Fit.fill(parent.width);
+        height: Fit.fill(parent.height);
+        // Not the live picture, many times a second.
+        source: root.live ? root.picture : Fit.shown(root.picture, self.width, self.height, 20px, false);
         image-fit: cover;
     }
     if root.notice != "": Text {
@@ -686,7 +734,7 @@ component PhotoFrame inherits Rectangle {
         width: parent.width - 64px;
         height: parent.height;
         text: root.notice;
-        font-size: 26px;
+        font-size: Fit.text(26px);
         color: Theme.text-2;
         wrap: word-wrap;
         horizontal-alignment: center;
@@ -696,7 +744,7 @@ component PhotoFrame inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.count;
-        font-size: 220px;
+        font-size: Fit.text(220px);
         font-weight: 700;
         color: Theme.text;
         stroke: Theme.bg.with-alpha(0.6);
@@ -718,7 +766,7 @@ component PhotoFrame inherits Rectangle {
             x: 20px;
             height: parent.height;
             text: root.caption;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: Theme.text;
             vertical-alignment: center;
         }
@@ -726,8 +774,11 @@ component PhotoFrame inherits Rectangle {
 }
 
 export component CompanionWindow inherits Window {
-    width: 1280px;
-    height: 800px;
+    // 1280 on the reference panel, more on a wider one (Grid.screen-width).
+    in-out property <length> screen-width <=> Grid.screen-width;
+    in-out property <length> screen-height <=> Grid.screen-height;
+    width: Grid.screen-width;
+    height: Grid.screen-height;
     title: root.character-name;
     default-font-family: "Inter";
     background: root.character-background;
@@ -746,11 +797,22 @@ export component CompanionWindow inherits Window {
     // `poses/music.png`; Alfred's is a brass gramophone on the floor), notes rising from it
     // while the sound plays. A prop, not a pose: every pose and animation stays as it is.
     in property <image> music-prop;
+    // The microphone off: a lamp lit over the character (the character's `[lamp]`; Alfred's is a
+    // brass wall lamp with the crossed-out microphone on its globe), whatever it does and wherever
+    // it is drawn, always at the same place (Rust: its box, in heights of the character).
+    in-out property <image> lamp <=> Lamp.picture;
+    in-out property <float> lamp-x <=> Lamp.left;
+    in-out property <float> lamp-y <=> Lamp.top;
+    in-out property <float> lamp-w <=> Lamp.across;
+    in-out property <float> lamp-h <=> Lamp.down;
     // An animation frame of the character, drawn instead of the pose while it is set (Rust
     // places it where the animation's rect falls on the pose; only this box redraws).
     in property <image> frame;
     in property <length> frame-x;
     in property <length> frame-y;
+    in property <float> pose-scale: 1;
+    in property <length> pose-dx: 0;
+    in property <length> pose-dy: 0;
     in property <length> frame-width;
     in property <length> frame-height;
     in property <string> character-name: "Alfred";
@@ -784,7 +846,7 @@ export component CompanionWindow inherits Window {
         save-conversations: "Keep conversations", volume: "Volume", screen: "Screen",
         info: "About", suspend: "Suspend", suspend-row: "Suspend Alfred",
         suspend-hint: "wakes with Vol+ / Vol–", suspend-question: "Suspend Alfred?",
-        suspend-text: "He won't listen or play until you press Vol+ or Vol–. A running timer wakes him by itself.",
+        suspend-text: "He won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by itself.",
         night-mode: "Night mode", night-from: "From", night-to: "To",
         night-hint: "At night only the clock shows, dim. A touch shows the home.",
         setup-title: "Let's link Home Assistant", setup-subtitle: "It takes a minute, from your phone.",
@@ -993,6 +1055,9 @@ export component CompanionWindow inherits Window {
     in-out property <string> stations-back: "radio";
     // More opens scrolled to its end (the demo's more-nine only).
     in property <bool> more-at-end;
+    in property <bool> settings-at-end;
+    // "Suspend" in Settings: hidden by the body on a device it may not put to sleep.
+    in property <bool> suspend-shown: true;
     in property <[string]> stations-chips;
     in property <int> stations-chosen: 0;
     // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
@@ -1017,6 +1082,15 @@ export component CompanionWindow inherits Window {
     in-out property <string> sounds-back: "home";
     // ("toggle", key), ("timer", minutes), ("all-off", "").
     callback sounds-action(string, string);
+    // The intercom's page of the widget: ("call", room), ("message", room), ("all", ""),
+    // ("listen", ""), ("reply", "") (ui/intercom_view.rs).
+    callback intercom-action(string, string);
+    // The Intercom page (a tap on the widget's one line): the same as the widget's full size,
+    // with every room.
+    in property <[WidgetRow]> intercom-rooms: [];
+    in property <WidgetRow> intercom-last;
+    in property <bool> intercom-last-shown: false;
+    in property <string> intercom-page-title: "";
     // A sound's level bar: (key, 0-100).
     callback sounds-level(string, int);
     // What the cloud services cost, roughly: the Home Assistant page's row ("Consumo IA",
@@ -1079,6 +1153,9 @@ export component CompanionWindow inherits Window {
     in property <[MemoryRow]> confirm-rows: [];
     in property <[JobRow]> job-rows: [];
     // The board's notes (the brain), oldest first; a note removed waits 5 s for Undo.
+    // The To check page: what is open, which batteries are low (text, right).
+    in property <[WidgetRow]> check-openings: [];
+    in property <[WidgetRow]> check-batteries: [];
     in property <[JobRow]> note-rows: [];
     in property <string> notes-title: "";
     in property <string> notes-hint: "";
@@ -1101,7 +1178,13 @@ export component CompanionWindow inherits Window {
     callback choice-toggled(string);
     // Settings → Home Assistant: the checks, a status line, working, set up once.
     in property <[HaRow]> ha-rows: [];
+    in property <[HaRow]> ha-urgent: [];
     in property <string> ha-line: "";
+    // Where it stands, over the rows, and whether the button repairs or is an OK.
+    in property <int> ha-summary-level: 4;
+    in property <string> ha-summary-title: "";
+    in property <string> ha-summary-text: "";
+    in property <bool> ha-to-repair: false;
     in property <bool> ha-busy: false;
     // What the setup does right now (the pop-up while busy).
     in property <string> ha-step: "";
@@ -1144,6 +1227,15 @@ export component CompanionWindow inherits Window {
     // A line under the steps: linked (gold) or what went wrong (danger); "" = none.
     in property <string> setup-status: "";
     in property <bool> setup-linked: false;
+    // The body is about to start again: why, the seconds left and their part (1..0).
+    in property <bool> restart-shown: false;
+    in property <string> restart-title: "";
+    in property <string> restart-text: "";
+    in property <string> restart-note: "";
+    in property <int> restart-seconds: 0;
+    in property <float> restart-left: 0;
+    // Home Assistant's address was picked on the screen, not configured: "Search again" is there.
+    in property <bool> setup-search: false;
     // ---- v0.2: what the brain's house commands show (crates/home-companion/src/ui/house.rs).
     // A command went through: its line ("Kitchen light: off") and Undo, for 8 s.
     in property <bool> done-shown: false;
@@ -1172,6 +1264,20 @@ export component CompanionWindow inherits Window {
     // A tile's question (the body's own, ui/screen/board_ui.rs): the tile's icon as MDI path
     // data in the question's window ("" = the brain's question, with its question mark).
     in property <string> ask-icon-path: "";
+
+    // The intercom's window (home-companion's intercom.rs): who, what is going on, up to two
+    // buttons ("" = none), its icon as MDI path data, a cross, a line that runs while waiting.
+    in property <bool> intercom-shown: false;
+    in property <string> intercom-title: "";
+    in property <string> intercom-text: "";
+    in property <string> intercom-icon-path: "";
+    in property <string> intercom-no: "";
+    in property <string> intercom-yes: "";
+    in property <bool> intercom-small-no: false;
+    in property <bool> intercom-closable: false;
+    in property <bool> intercom-busy: false;
+    callback intercom-answered(bool);
+    callback intercom-closed();
 
     // ---- The board (ui/board.rs): a page of tiles opened by a swipe in from the right edge of
     // the home; its page's name, tiles, place among the pages; nothing on it yet (`board-empty`:
@@ -1208,7 +1314,7 @@ export component CompanionWindow inherits Window {
     // The way home, as over Home Assistant's view: the same round button at the same place
     // (top left; Rust keeps it, shared with the view), shown for a few seconds after a touch.
     // A drag moves it; where it was let go (top left) Rust snaps to the nearest edge.
-    in property <length> board-home-x: 1280px - 16px - 96px;
+    in property <length> board-home-x: Grid.screen-width - 16px - 96px;
     in property <length> board-home-y: 800px - 24px - 96px;
     in property <bool> board-home-shown: false;
     callback board-home-moved(length, length);
@@ -1238,6 +1344,8 @@ export component CompanionWindow inherits Window {
         duration: root.board-finger ? 0ms : 400ms;
         easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
     }
+    // Six cells and five gaps of 12 between margins of 25 (195 at 1280).
+    property <length> board-cell: floor((root.width - 110px) / 6 / 1px) * 1px;
     property <float> board-cover: clamp(1 - root.board-x / root.width, 0, 1);
     // The pages' offset: the finger's, then animated to the next page or back to 0.
     property <length> board-shift: root.board-slide;
@@ -1429,6 +1537,7 @@ export component CompanionWindow inherits Window {
     // Settings → Home Assistant: "Set up" / "Check and repair", a row's "Repair", "Unlink".
     callback ha-check();
     callback ha-repair(string);
+    callback ha-fix();
     callback ha-unlink();
     callback ha-ok();
     // The failure's pop-up closed.
@@ -1494,6 +1603,9 @@ export component CompanionWindow inherits Window {
         root.state-changed(root.state);
     }
     changed page => {
+        if (root.page != "board" && root.dialog == "board-intro") {
+            root.dialog = "";
+        }
         if (root.page != "mirror") {
             root.page-under = root.page;
         }
@@ -1518,6 +1630,19 @@ export component CompanionWindow inherits Window {
     property <length> dialog-cx: CasaBridge.visible || root.mirror-t > 0.001 || root.board-cover > 0.5 ? root.width / 2 : Grid.col-cx;
     out property <length> character-top: 30px;
     out property <length> character-height: 740px;
+    // Where a scene wider than the stage may reach (Rust: stage::Room): beside the wide stage's
+    // column down to the end of the middle band, under it as far as the first action. On the
+    // compact home, whose bands end 16 px lower, the whole scene stands 16 px lower.
+    out property <length> scene-beside: Grid.wide-col-x - 8px;
+    out property <length> scene-split: 312px + 288px + 8px;
+    out property <length> scene-below: (Grid.wide-col-x + Grid.screen-width - 48px) / 2 - Grid.slot-dx - Grid.slot-width / 2 - 16px;
+    property <length> scene-drop: Grid.wide-stage && Grid.compact ? 16px : 0px;
+    // The other pages use the column down to the bottom (lists, the music's bar): there the
+    // scene is as much smaller as to stay beside it (Rust), on its left and its floor.
+    in property <float> scene-page-scale: 1;
+    in property <length> scene-left;
+    in property <length> scene-floor;
+    property <float> scene-k: Grid.wide-stage && root.desk-page != "home" ? root.scene-page-scale : 1;
     // The action band's slots (x of each 160 px wide slot).
     property <length> slot-left: Grid.col-cx - Grid.slot-dx - Grid.slot-width / 2;
     property <length> slot-mid: Grid.col-cx - Grid.slot-width / 2;
@@ -1565,22 +1690,32 @@ export component CompanionWindow inherits Window {
 
     // ---- The stage: the character, 740 px tall, centred in x 0..512. Nothing else is drawn here.
     Image {
-        x: root.character-cx - self.width / 2;
-        y: root.character-top;
-        height: root.character-height;
-        width: root.pose.height > 0 ? self.height * root.pose.width / root.pose.height : 0px;
-        source: root.pose;
+        // A scene wider than the stage has more room, or is drawn smaller (Rust: ui/stage.rs).
+        x: root.scene-left + (root.character-cx + root.pose-dx - root.scene-left) * root.scene-k - self.width / 2;
+        y: root.scene-floor + (root.character-top + root.pose-dy - root.scene-floor) * root.scene-k + root.scene-drop;
+        height: Fit.snap(root.character-height * root.pose-scale * root.scene-k);
+        width: root.pose.height > 0 ? Fit.snap(self.height * root.pose.width / root.pose.height) : 0px;
+        source: Fit.shown(root.pose, self.width, self.height, 0px, true);
         image-fit: fill;
         visible: root.frame.width == 0;
     }
     Image {
-        x: root.frame-x;
-        y: root.frame-y;
-        width: root.frame-width;
-        height: root.frame-height;
-        source: root.frame;
+        x: root.scene-left + (root.frame-x - root.scene-left) * root.scene-k;
+        y: root.scene-floor + (root.frame-y - root.scene-floor) * root.scene-k + root.scene-drop;
+        width: Fit.snap(root.frame-width * root.scene-k);
+        height: Fit.snap(root.frame-height * root.scene-k);
+        // Already this size, but on the wide stage's pages (Rust: anim.rs).
+        source: Fit.shown(root.frame, self.width, self.height, 0px, false);
         image-fit: fill;
         visible: root.frame.width > 0;
+    }
+    // Over the pose and its frames, at the night's light by night. A wide scene moves, the lamp
+    // does not.
+    CharacterLamp {
+        cx: root.character-cx;
+        top: root.character-top;
+        tall: root.character-height;
+        opacity: root.night-home ? 0.55 : 1.0;
     }
     // On the floor at the character's right foot, at the night's light by night; it fades in
     // and out with do not disturb.
@@ -1590,13 +1725,15 @@ export component CompanionWindow inherits Window {
         // a page): the prop is the state's sign, not a decoration of the home.
         property <bool> shown: root.dnd && root.dnd-prop.width > 0 && !root.starting
             && !root.control-open;
-        width: 130px;
-        height: root.dnd-prop.width > 0 ? self.width * root.dnd-prop.height / root.dnd-prop.width : 0px;
-        // Inside the stage (it ends at Grid.stage-width), next to the right shoe.
-        x: min(root.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
+        width: Fit.snap(130px);
+        height: root.dnd-prop.width > 0 ? Fit.snap(self.width * root.dnd-prop.height / root.dnd-prop.width) : 0px;
+        // Inside the stage (it ends at Grid.stage-width), next to the right shoe; in a wide scene,
+        // whose feet are further right, on this side of them (the gramophone ends at 138).
+        x: Grid.wide-stage ? 160px * root.scene-k
+            : min(root.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
         // The night's figure stands a little higher (its feet at ~715 px, the day's at ~735).
-        y: root.character-top + root.character-height - (root.night-home ? 38px : 18px) - self.height;
-        source: root.dnd-prop;
+        y: root.character-top + root.character-height - (root.night-home ? 38px : 18px) - self.height + root.scene-drop;
+        source: Fit.shown(root.dnd-prop, self.width, self.height, 0px, true);
         image-fit: fill;
         visible: self.opacity > 0.01;
         opacity: self.shown ? (root.night-home ? 0.55 : 1.0) : 0.0;
@@ -1608,11 +1745,11 @@ export component CompanionWindow inherits Window {
         property <bool> shown: root.music-playing && !root.night-home && root.music-prop.width > 0
             && !root.starting && !root.control-open;
         // About knee high next to the character, on the floor by its left shoe.
-        height: 170px;
-        width: root.music-prop.height > 0 ? self.height * root.music-prop.width / root.music-prop.height : 0px;
+        height: Fit.snap(170px);
+        width: root.music-prop.height > 0 ? Fit.snap(self.height * root.music-prop.width / root.music-prop.height) : 0px;
         x: max(8px, root.character-cx - 74px - self.width);
-        y: root.character-top + root.character-height - 18px - self.height;
-        source: root.music-prop;
+        y: root.character-top + root.character-height - 18px - self.height + root.scene-drop;
+        source: Fit.shown(root.music-prop, self.width, self.height, 0px, true);
         image-fit: fill;
         visible: self.opacity > 0.01;
         opacity: self.shown ? 1.0 : 0.0;
@@ -1644,7 +1781,7 @@ export component CompanionWindow inherits Window {
         opacity: self.on ? (self.t < 0.2 ? self.t / 0.2 : 1 - (self.t - 0.2) / 0.8) * 0.8 : 0;
     }
     TouchArea {
-        width: Grid.stage-width;
+        width: Grid.col-x;
         height: root.height;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
@@ -1671,7 +1808,7 @@ export component CompanionWindow inherits Window {
             y: 300px;
             width: Grid.col-width;
             text: root.character-name;
-            font-size: 96px;
+            font-size: Fit.text(96px);
             font-weight: 300;
             color: Theme.text;
             horizontal-alignment: center;
@@ -1681,7 +1818,7 @@ export component CompanionWindow inherits Window {
             y: 432px;
             width: Grid.col-width;
             text: root.phrase-starting;
-            font-size: 28px;
+            font-size: Fit.text(28px);
             color: Theme.text-2;
             horizontal-alignment: center;
         }
@@ -1713,7 +1850,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.clock;
             font-family: "Inter Tnum";
-            font-size: 160px;
+            font-size: Fit.text(160px);
             font-weight: 300;
             letter-spacing: -2px;
             color: Theme.night;
@@ -1738,7 +1875,7 @@ export component CompanionWindow inherits Window {
             Text {
                 text: root.night-line;
                 font-family: "Inter Tnum";
-                font-size: 34px;
+                font-size: Fit.text(34px);
                 color: Theme.night;
                 vertical-alignment: center;
             }
@@ -1754,7 +1891,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.clock;
             font-family: "Inter Tnum";
-            font-size: 160px;
+            font-size: Fit.text(160px);
             font-weight: 300;
             letter-spacing: -2px;
             color: Theme.text;
@@ -1769,7 +1906,7 @@ export component CompanionWindow inherits Window {
             spacing: 14px;
             Text {
                 text: root.date;
-                font-size: 34px;
+                font-size: Fit.text(34px);
                 color: Theme.text-2;
                 vertical-alignment: center;
                 overflow: elide;
@@ -1811,7 +1948,7 @@ export component CompanionWindow inherits Window {
             }
             if root.weather-shown: Text {
                 text: root.temperature;
-                font-size: 34px;
+                font-size: Fit.text(34px);
                 color: Theme.text;
                 vertical-alignment: center;
             }
@@ -1867,7 +2004,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             height: Grid.cards-height;
             text: root.phrase-idle;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -1911,7 +2048,7 @@ export component CompanionWindow inherits Window {
                 }
                 if c.kind != "timer" && c.kind != "music": InfoCard {
                     icon: c.kind == "done" || c.kind == "done-undo" ? Icons.check-circle-32
-                        : c.kind == "status" ? Icons.cloud-off-32
+                        : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
                         : c.kind == "setup" ? Icons.view-dashboard-32
                         : c.kind == "message" ? Icons.bell-32
                         : c.kind == "reminder" ? Icons.calendar-clock-32
@@ -1932,7 +2069,7 @@ export component CompanionWindow inherits Window {
                         : c.kind == "hc-rain" ? Icons.weather-rainy-32
                         : c.kind == "hc-sun" ? Icons.weather-sunny-32
                         : Icons.forum-32;
-                    icon-color: c.kind == "status" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
+                    icon-color: c.kind == "status" || c.kind == "link" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
                         : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
                     title: c.title;
                     text: c.text;
@@ -1956,9 +2093,8 @@ export component CompanionWindow inherits Window {
                     tapped => {
                         if (c.kind == "more") {
                             root.page = "timers";
-                        } else if (c.kind == "setup") {
-                            root.page-back = "home";
-                            root.page = "ha";
+                        } else if (c.kind == "setup" || c.kind == "link") {
+                            root.ha-fix();
                         } else if (c.kind == "answer") {
                             root.page = "chat";
                         } else if (c.kind == "shopping") {
@@ -1985,12 +2121,9 @@ export component CompanionWindow inherits Window {
         // The widget, in the slots the cards leave free.
         if root.widget-shown && !root.notifications-hidden && root.widget-slots > 0: WidgetPanel {
             x: Grid.col-x;
-            // Midway between what is above it (the date line, or the last card) and the action
-            // band, never over a card.
-            property <length> above: root.cards.length == 0 ? Grid.date-bottom
-                : Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap) - Grid.card-gap;
-            y: max(Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap),
-                self.above + (Grid.band-y - self.above - self.height) / 2);
+            // One column: right under the last card, with the cards' own gap (without cards, in the
+            // first one's place under the date). What is left stays free above the action band.
+            y: Grid.cards-y + root.cards.length * (Grid.card-height + Grid.card-gap);
             // Two sizes only, the same for every page (widgets::size): one line as a card, or
             // the whole of its slots (three), its content from the top; the dots inside.
             height: root.widget-slots <= 1 ? Grid.card-height
@@ -2009,6 +2142,7 @@ export component CompanionWindow inherits Window {
             tiles: root.widget-tiles;
             live: root.widget-live;
             live-shown: root.widget-live-shown;
+            radio-add: root.t.radio-add;
             radio-action(a, k) => {
                 root.widget-tapped();
                 // The widget's volume keys: a step of the device volume, like the Vol± keys.
@@ -2016,6 +2150,10 @@ export component CompanionWindow inherits Window {
                     root.control-volume(min(100, root.volume + 5));
                 } else if a == "volume-down" {
                     root.control-volume(max(0, root.volume - 5));
+                } else if a == "add" {
+                    root.radio-action("add", "");
+                    root.stations-back = "home";
+                    root.page = "stations";
                 } else {
                     root.radio-action(a, k);
                 }
@@ -2025,6 +2163,15 @@ export component CompanionWindow inherits Window {
             sounds-action(a, k) => {
                 root.widget-tapped();
                 root.sounds-action(a, k);
+            }
+            intercom-tell-all: root.t.intercom-tell-all;
+            intercom-ring: root.t.intercom-ring;
+            intercom-leave: root.t.intercom-leave;
+            intercom-listen: root.t.intercom-listen;
+            intercom-reply: root.t.intercom-reply;
+            intercom-action(a, k) => {
+                root.widget-tapped();
+                root.intercom-action(a, k);
             }
             tile-tapped(id) => {
                 root.board-tapped("widget", id);
@@ -2051,6 +2198,8 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "notes") {
                     root.page-back = "home";
                     root.page = "notes";
+                } else if (root.widget-kind == "check") {
+                    root.page = "to-check";
                 } else if (root.widget-kind == "radio" && !root.widget-live-shown
                     && root.widget-rows.length == 1 && root.widget-rows[0].note == "invite") {
                     // No favourite yet: where to choose one.
@@ -2062,6 +2211,8 @@ export component CompanionWindow inherits Window {
                 } else if (root.widget-kind == "sounds") {
                     root.sounds-back = "home";
                     root.page = "sounds";
+                } else if (root.widget-kind == "intercom") {
+                    root.page = "intercom";
                 }
             }
             swiped(d) => {
@@ -2080,7 +2231,7 @@ export component CompanionWindow inherits Window {
             y: Grid.band-y;
             icon: Icons.view-dashboard-48;
             label: root.t.ha-short;
-            enabled: !root.offline;
+            // Never dead: with Home Assistant away it opens its page, checking.
             clicked => {
                 root.home-assistant-clicked();
             }
@@ -2108,7 +2259,7 @@ export component CompanionWindow inherits Window {
         // tiles. The strip (40 px, under the control center's pull at the top) is right of the
         // desk column, where nothing else takes a touch; the board follows the finger in from it.
         if root.board-handle: Rectangle {
-            x: 1262px;
+            x: root.width - 18px;
             y: 376px;
             width: 4px;
             height: 48px;
@@ -2158,7 +2309,7 @@ export component CompanionWindow inherits Window {
         for v[i] in root.wave: Rectangle {
             x: Grid.col-cx - 300px + i * (600px / root.wave.length) + (600px / root.wave.length - self.width) / 2;
             y: 240px - self.height / 2;
-            width: 4px;
+            width: Fit.snap(4px);
             height: 6px + v * 168px;
             border-radius: 2px;
             background: root.state-color.with-alpha(0.35 + 0.65 * min(1, v * 1.6));
@@ -2169,7 +2320,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.state == "listening" ? root.phrase-listening
                 : root.state == "thinking" ? root.phrase-thinking : root.phrase-error;
-            font-size: 48px;
+            font-size: Fit.text(48px);
             color: Theme.text;
             horizontal-alignment: center;
         }
@@ -2179,7 +2330,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width - 48px;
             height: 80px;
             text: "«" + root.heard + "»";
-            font-size: 28px;
+            font-size: Fit.text(28px);
             color: Theme.text-2;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -2190,7 +2341,7 @@ export component CompanionWindow inherits Window {
             y: 448px;
             width: Grid.col-width - 48px;
             text: root.t.error-hint;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -2200,7 +2351,7 @@ export component CompanionWindow inherits Window {
             y: 348px;
             width: Grid.col-width;
             text: "«" + root.heard + "»";
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: Theme.text-3;
             horizontal-alignment: center;
             overflow: elide;
@@ -2211,7 +2362,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             height: 212px;
             text: root.answer;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -2278,7 +2429,7 @@ export component CompanionWindow inherits Window {
             }
             Text {
                 text: root.ringing-alarm ? root.t.alarm : root.t.timer-finished;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 color: Theme.accent;
                 vertical-alignment: center;
             }
@@ -2288,7 +2439,7 @@ export component CompanionWindow inherits Window {
             y: 176px;
             width: Grid.col-width;
             text: root.ringing-name;
-            font-size: 96px;
+            font-size: Fit.text(96px);
             font-weight: 300;
             color: Theme.text;
             horizontal-alignment: center;
@@ -2300,7 +2451,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.ringing-since;
             font-family: "Inter Tnum";
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text-2;
             horizontal-alignment: center;
         }
@@ -2309,21 +2460,19 @@ export component CompanionWindow inherits Window {
             y: 548px;
             width: Grid.col-width;
             text: root.t.touch-to-stop;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             horizontal-alignment: center;
         }
         // The gold disc breathes while it rings: one ring, alpha only.
-        breath := Rectangle {
+        breath := Disc {
             property <bool> strong: false;
             x: root.slot-mid + 20px;
             y: Grid.band-y - 12px;
             width: 120px;
             height: 120px;
-            border-radius: 60px;
-            border-width: 2px;
-            border-color: Theme.accent.with-alpha(self.strong ? 0.45 : 0.15);
-            animate border-color { duration: 800ms; easing: ease-in-out; }
+            ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.15);
+            animate ring { duration: 800ms; easing: ease-in-out; }
         }
         Timer {
             interval: 800ms;
@@ -2375,7 +2524,7 @@ export component CompanionWindow inherits Window {
             }
             Text {
                 text: root.notice-title;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 color: Theme.accent;
                 vertical-alignment: center;
             }
@@ -2386,7 +2535,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             height: 264px;
             text: root.notice-text;
-            font-size: root.notice-text.character-count > 12 ? 48px : 96px;
+            font-size: Fit.text(root.notice-text.character-count > 12 ? 48px : 96px);
             font-weight: root.notice-text.character-count > 12 ? 400 : 300;
             color: Theme.text;
             horizontal-alignment: center;
@@ -2400,21 +2549,19 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.notice-when;
             font-family: "Inter Tnum";
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text-2;
             horizontal-alignment: center;
         }
         // The gold disc breathes, like a ringing timer but slower: it waits, it does not ring.
-        notice-breath := Rectangle {
+        notice-breath := Disc {
             property <bool> strong: false;
             x: root.slot-mid + 20px;
             y: Grid.band-y - 12px;
             width: 120px;
             height: 120px;
-            border-radius: 60px;
-            border-width: 2px;
-            border-color: Theme.accent.with-alpha(self.strong ? 0.45 : 0.12);
-            animate border-color { duration: 1400ms; easing: ease-in-out; }
+            ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.12);
+            animate ring { duration: 1400ms; easing: ease-in-out; }
         }
         Timer {
             interval: 1400ms;
@@ -2668,6 +2815,7 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x + (Grid.col-width - self.width) / 2;
             y: Grid.page-y;
             picture: root.camera-frame;
+            live: root.camera-state == "live";
             shown: root.camera-state == "live" || root.camera-state == "taking" || root.camera-state == "photo";
             notice: root.camera-state == "covered" ? root.t.camera-covered
                 : root.camera-state == "failed" ? root.camera-caption
@@ -2743,7 +2891,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y;
             width: Grid.col-width;
             text: root.t.photos-empty;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             wrap: word-wrap;
         }
@@ -2754,17 +2902,17 @@ export component CompanionWindow inherits Window {
             height: Grid.band-y - Grid.page-y - 16px;
             viewport-height: ceil(root.photo-thumbs.length / 3) * (192px + 16px);
             for th[i] in root.photo-thumbs: Rectangle {
-                x: mod(i, 3) * (256px + 20px);
+                x: mod(i, 3) * (self.width + 20px);
                 y: floor(i / 3) * (192px + 16px);
-                width: 256px;
+                width: (Grid.col-width - 40px) / 3;
                 height: 192px;
                 border-radius: 12px;
                 clip: true;
                 background: Theme.surface;
                 Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: th;
+                    width: Fit.fill(parent.width);
+                    height: Fit.fill(parent.height);
+                    source: Fit.shown(th, self.width, self.height, 12px, false);
                     image-fit: cover;
                 }
                 TouchArea {
@@ -2801,7 +2949,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y;
             width: Grid.col-width;
             text: root.t.what-intro;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             overflow: elide;
         }
@@ -2836,12 +2984,12 @@ export component CompanionWindow inherits Window {
                         spacing: 4px;
                         Text {
                             text: g.title;
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: Theme.text;
                         }
                         Text {
                             text: g.examples;
-                            font-size: 24px;
+                            font-size: Fit.text(24px);
                             color: Theme.text-2;
                             wrap: word-wrap;
                         }
@@ -2884,7 +3032,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             height: Grid.page-height;
             text: root.t.chat-empty;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -2986,7 +3134,7 @@ export component CompanionWindow inherits Window {
                 if root.timer-rows.length == 0: Text {
                     height: 56px;
                     text: root.t.timers-empty;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                 }
@@ -3018,7 +3166,7 @@ export component CompanionWindow inherits Window {
                 if root.alarm-rows.length == 0: Text {
                     height: 56px;
                     text: root.t.alarms-empty;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                 }
@@ -3088,6 +3236,7 @@ export component CompanionWindow inherits Window {
             // No action band here: the rows go down to the bottom of the screen.
             height: root.height - Grid.page-y - 16px;
             content-height: max(self.height, settings-col.preferred-height);
+            viewport-y: root.settings-at-end ? self.height - self.content-height : 0px;
             settings-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
@@ -3132,7 +3281,7 @@ export component CompanionWindow inherits Window {
                         x: parent.width - 16px - self.width;
                         y: 152px + 6px;
                         value-width: 200px;
-                        font-size: 28px;
+                        font-size: Fit.text(28px);
                         value: root.wake-step < 0 ? root.t.wake-less : root.wake-step > 0 ? root.t.wake-more : root.t.wake-normal;
                         step(d) => {
                             root.wake-step-changed(max(-1, min(1, root.wake-step + d)));
@@ -3164,7 +3313,7 @@ export component CompanionWindow inherits Window {
                         y: 304px + 6px;
                         visible: root.conversation-mode;
                         value-width: 200px;
-                        font-size: 28px;
+                        font-size: Fit.text(28px);
                         value: "\{root.conversation-max}";
                         step(d) => {
                             root.conversation-max-changed(root.conversation-max + d);
@@ -3189,7 +3338,7 @@ export component CompanionWindow inherits Window {
                     text: root.t.section-device;
                 }
                 Group {
-                    height: 5 * 76px;
+                    height: (root.suspend-shown ? 5 : 4) * 76px;
                     Row {
                         y: 0;
                         width: parent.width;
@@ -3219,24 +3368,24 @@ export component CompanionWindow inherits Window {
                             root.page = "panel";
                         }
                     }
-                    Row {
+                    if root.suspend-shown: Row {
                         y: 228px;
-                        width: parent.width;
-                        icon: Icons.information-28;
-                        label: root.t.info;
-                        value: root.version;
-                        clicked => {
-                            root.page = "update";
-                        }
-                    }
-                    Row {
-                        y: 304px;
                         width: parent.width;
                         icon: Icons.power-sleep-28;
                         label: root.t.suspend-row;
                         value: root.t.suspend-hint;
                         clicked => {
                             root.dialog = "suspend";
+                        }
+                    }
+                    Row {
+                        y: root.suspend-shown ? 304px : 228px;
+                        width: parent.width;
+                        icon: Icons.information-28;
+                        label: root.t.info;
+                        value: root.version;
+                        clicked => {
+                            root.page = "update";
                         }
                     }
                 }
@@ -3264,14 +3413,27 @@ export component CompanionWindow inherits Window {
             ha-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
-                // Only the introduction, before the first setup: what the setup is doing is in
-                // the pop-up, "all set" is said by the character, a failure is a pop-up (nothing
-                // here changes size, the rows stay put).
-                if !root.ha-configured: Text {
-                    text: root.t.ha-intro;
-                    font-size: 22px;
+                // Where it stands: the introduction before the first setup, checking, all set,
+                // or how many things need fixing (their rows right under it, each with its why).
+                // What the setup is doing is in the pop-up.
+                if root.ha-summary-title == "" && root.ha-summary-text != "": Text {
+                    text: root.ha-summary-text;
+                    font-size: Fit.text(22px);
                     color: Theme.text-2;
                     wrap: word-wrap;
+                }
+                if root.ha-summary-title != "": HaSummary {
+                    level: root.ha-summary-level;
+                    title: root.ha-summary-title;
+                    text: root.ha-summary-text;
+                }
+                for r in root.ha-urgent: HaCheck {
+                    check: r;
+                    repair-label: root.t.ha-repair;
+                    enabled: !root.ha-busy;
+                    repair => {
+                        root.ha-repair(r.id);
+                    }
                 }
                 if root.ha-picks.length > 0: Group {
                     height: root.ha-picks.length * 76px;
@@ -3347,11 +3509,13 @@ export component CompanionWindow inherits Window {
             y: Grid.band-y;
             spinning: root.ha-busy;
             enabled: !root.ha-busy;
-            icon: root.ha-busy || (root.ha-configured && !root.ha-done) ? Icons.refresh-44 : Icons.check-44;
-            label: root.ha-busy ? root.t.ha-working-short : root.ha-done ? root.t.ok
-                : root.ha-configured ? root.t.ha-check : root.t.ha-configure;
+            property <bool> ok: root.ha-done || (root.ha-configured && !root.ha-to-repair);
+            icon: root.ha-busy || (root.ha-to-repair && !self.ok) ? Icons.refresh-44 : Icons.check-44;
+            label: root.ha-busy ? root.t.ha-working-short : self.ok ? root.t.ok
+                : root.ha-to-repair ? root.t.ha-check : root.t.ha-configure;
             clicked => {
-                if root.ha-done {
+                if self.ok {
+                    root.page = root.page-back;
                     root.ha-ok();
                 } else if !root.ha-busy {
                     root.ha-check();
@@ -3382,7 +3546,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y + 36px;
             text: root.usage-today;
             font-family: "Inter Tnum";
-            font-size: 96px;
+            font-size: Fit.text(96px);
             font-weight: 300;
             color: Theme.text;
         }
@@ -3391,7 +3555,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y + 156px;
             text: root.usage-month;
             font-family: "Inter Tnum";
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
         }
         if root.usage-detail != "": Text {
@@ -3400,7 +3564,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width - 16px;
             text: root.usage-detail;
             font-family: "Inter Tnum";
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: Theme.text-3;
             overflow: elide;
         }
@@ -3422,7 +3586,7 @@ export component CompanionWindow inherits Window {
             }
             if root.usage-max != "": Rectangle {
                 y: chart.top;
-                height: 1px;
+                height: max(1px, 1phx);
                 background: Theme.line.with-alpha(0.6);
             }
             if root.usage-max != "": Text {
@@ -3430,7 +3594,7 @@ export component CompanionWindow inherits Window {
                 y: chart.top - 26px;
                 text: root.usage-max;
                 font-family: "Inter Tnum";
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-3;
             }
             Rectangle {
@@ -3457,7 +3621,7 @@ export component CompanionWindow inherits Window {
                     y: chart.plot-h + 10px;
                     text: b.label;
                     font-family: "Inter Tnum";
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: parent.today ? Theme.accent : Theme.text-3;
                 }
             }
@@ -3468,7 +3632,7 @@ export component CompanionWindow inherits Window {
             y: chart.y + chart.height + 8px;
             width: Grid.col-width - 16px;
             text: root.usage-note;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: root.usage-precise ? Theme.text-3 : Theme.text-2;
             wrap: word-wrap;
         }
@@ -3543,14 +3707,14 @@ export component CompanionWindow inherits Window {
                 if root.note-rows.length == 0: Text {
                     height: 72px;
                     text: root.notes-empty;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     wrap: word-wrap;
                 }
                 Text {
                     text: root.notes-hint;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -3562,6 +3726,141 @@ export component CompanionWindow inherits Window {
             width: notes-flick.width;
             more: notes-flick.content-height > notes-flick.height + 1px
                 && notes-flick.content-y > notes-flick.height - notes-flick.content-height + 1px;
+        }
+        PrimaryButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.microphone-44;
+            label: root.t.talk;
+            clicked => {
+                root.talk-clicked();
+            }
+        }
+    }
+
+    // ---- What to check in the house (from the widget): the doors and windows that are open, the
+    // batteries that are low, a group each. Read only, as Home Assistant says it now.
+    if root.desk && root.desk-page == "to-check": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.t.widget-check;
+            clock: root.clock;
+            back => {
+                root.page = "home";
+            }
+        }
+        check-flick := Flickable {
+            x: Grid.col-x;
+            y: Grid.page-y;
+            width: Grid.col-width;
+            height: Grid.page-height;
+            content-height: max(self.height, check-col.preferred-height + 16px);
+            check-col := VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+                if root.check-openings.length > 0: SectionTitle {
+                    text: root.t.check-page-openings.to-uppercase();
+                }
+                if root.check-openings.length > 0: Group {
+                    height: root.check-openings.length * 76px;
+                    for r[i] in root.check-openings: Row {
+                        y: i * 76px;
+                        width: parent.width;
+                        first: i == 0;
+                        kind: "";
+                        icon: Icons.door-open-28;
+                        label: r.text;
+                        value: r.right;
+                    }
+                }
+                if root.check-batteries.length > 0: SectionTitle {
+                    text: root.t.check-page-batteries.to-uppercase();
+                }
+                if root.check-batteries.length > 0: Group {
+                    height: root.check-batteries.length * 76px;
+                    for r[i] in root.check-batteries: Row {
+                        y: i * 76px;
+                        width: parent.width;
+                        first: i == 0;
+                        kind: "";
+                        icon: Icons.battery-alert-28;
+                        label: r.text;
+                        value: r.right;
+                    }
+                }
+                if root.check-openings.length + root.check-batteries.length == 0: Text {
+                    height: 72px;
+                    text: root.t.check-page-empty;
+                    font-size: Fit.text(24px);
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        ScrollFade {
+            x: check-flick.x;
+            y: check-flick.y + check-flick.height - self.height;
+            width: check-flick.width;
+            more: check-flick.content-height > check-flick.height + 1px
+                && check-flick.content-y > check-flick.height - check-flick.content-height + 1px;
+        }
+        PrimaryButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.microphone-44;
+            label: root.t.talk;
+            clicked => {
+                root.talk-clicked();
+            }
+        }
+    }
+
+    // ---- The intercom (from the widget's one line): the widget's full size, every room on it.
+    if root.desk && root.desk-page == "intercom": Rectangle {
+        PageHeader {
+            x: Grid.col-x;
+            y: Grid.header-y;
+            title: root.intercom-page-title;
+            clock: root.clock;
+            back => {
+                root.page = "home";
+            }
+        }
+        intercom-flick := Flickable {
+            x: Grid.col-x;
+            y: Grid.page-y;
+            width: Grid.col-width;
+            height: Grid.page-height;
+            content-height: max(self.height, intercom-panel.height);
+            intercom-panel := IntercomPage {
+                y: 0;
+                width: intercom-flick.width;
+                height: self.roomy-height;
+                border-radius: Grid.card-radius;
+                background: Theme.surface;
+                border-width: max(1px, 1phx);
+                border-color: Theme.line;
+                rows: root.intercom-rooms;
+                last: root.intercom-last;
+                last-shown: root.intercom-last-shown;
+                tell-all: root.t.intercom-tell-all;
+                ring: root.t.intercom-ring;
+                leave: root.t.intercom-leave;
+                listen: root.t.intercom-listen;
+                reply: root.t.intercom-reply;
+                action(a, k) => {
+                    root.intercom-action(a, k);
+                }
+            }
+        }
+        ScrollFade {
+            x: intercom-flick.x;
+            y: intercom-flick.y + intercom-flick.height - self.height;
+            width: intercom-flick.width;
+            more: intercom-flick.content-height > intercom-flick.height + 1px
+                && intercom-flick.content-y > intercom-flick.height - intercom-flick.content-height + 1px;
         }
         PrimaryButton {
             x: root.slot-mid;
@@ -3600,7 +3899,7 @@ export component CompanionWindow inherits Window {
                     height: 208px;
                     border-radius: Grid.card-radius;
                     background: Theme.surface;
-                    border-width: 1px;
+                    border-width: max(1px, 1phx);
                     border-color: Theme.line;
                     property <color> change-color: root.trends-kind != "quotes" || r.trend == 0 ? Theme.text-2
                         : r.trend > 0 ? Theme.ok : Theme.danger;
@@ -3610,7 +3909,7 @@ export component CompanionWindow inherits Window {
                         width: parent.width - 48px - 280px;
                         height: 48px;
                         text: r.name;
-                        font-size: 28px;
+                        font-size: Fit.text(28px);
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
@@ -3622,7 +3921,7 @@ export component CompanionWindow inherits Window {
                         height: 56px;
                         text: r.value;
                         font-family: "Inter Tnum";
-                        font-size: 40px;
+                        font-size: Fit.text(40px);
                         color: Theme.text;
                         horizontal-alignment: right;
                         vertical-alignment: center;
@@ -3633,7 +3932,7 @@ export component CompanionWindow inherits Window {
                         width: parent.width - 48px - 280px;
                         height: 28px;
                         text: r.detail;
-                        font-size: 20px;
+                        font-size: Fit.text(20px);
                         color: Theme.text-3;
                         vertical-alignment: center;
                         overflow: elide;
@@ -3645,7 +3944,7 @@ export component CompanionWindow inherits Window {
                         height: 32px;
                         text: r.change;
                         font-family: "Inter Tnum";
-                        font-size: 26px;
+                        font-size: Fit.text(26px);
                         color: change-color;
                         horizontal-alignment: right;
                         vertical-alignment: center;
@@ -3653,11 +3952,11 @@ export component CompanionWindow inherits Window {
                     if r.curve != "": Path {
                         x: 24px;
                         y: 100px;
-                        width: 520px;
+                        width: Grid.col-width - 288px;
                         height: 96px;
                         viewbox-x: 0;
                         viewbox-y: 0;
-                        viewbox-width: 520;
+                        viewbox-width: self.width / 1px;
                         viewbox-height: 96;
                         commands: r.curve;
                         stroke: Theme.text-2;
@@ -3670,7 +3969,7 @@ export component CompanionWindow inherits Window {
                         height: 28px;
                         text: r.high;
                         font-family: "Inter Tnum";
-                        font-size: 20px;
+                        font-size: Fit.text(20px);
                         color: Theme.text-3;
                         horizontal-alignment: right;
                     }
@@ -3681,14 +3980,14 @@ export component CompanionWindow inherits Window {
                         height: 28px;
                         text: r.low;
                         font-family: "Inter Tnum";
-                        font-size: 20px;
+                        font-size: Fit.text(20px);
                         color: Theme.text-3;
                         horizontal-alignment: right;
                     }
                 }
                 if root.trends-footer != "": Text {
                     text: root.trends-footer;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -3840,7 +4139,7 @@ export component CompanionWindow inherits Window {
                 spacing: 8px;
                 Text {
                     text: root.memories-status;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -3864,7 +4163,7 @@ export component CompanionWindow inherits Window {
                 }
                 if root.memory-rows.length > 0 && root.memories-sent != "": Text {
                     text: root.memories-sent;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -3879,14 +4178,14 @@ export component CompanionWindow inherits Window {
                 }
                 if root.memory-rows.length > 0 && root.memories-more != "": Text {
                     text: root.memories-more;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
                 if root.brain-present && root.memory-rows.length == 0 && root.confirm-rows.length == 0: Text {
                     height: 120px;
                     text: root.t.memories-empty;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     wrap: word-wrap;
@@ -3980,7 +4279,7 @@ export component CompanionWindow inherits Window {
                 if root.job-rows.length == 0 && root.event-rows.length == 0: Text {
                     height: 120px;
                     text: root.t.reminders-empty;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     wrap: word-wrap;
@@ -4015,7 +4314,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             height: Grid.page-height;
             text: root.t.shopping-empty;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -4112,13 +4411,13 @@ export component CompanionWindow inherits Window {
                 spacing: 12px;
                 Text {
                     text: root.t.poses-intro;
-                    font-size: 22px;
+                    font-size: Fit.text(22px);
                     color: Theme.text-2;
                     wrap: word-wrap;
                 }
                 if root.poses-state != "": Text {
                     text: root.poses-state;
-                    font-size: 22px;
+                    font-size: Fit.text(22px);
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -4168,7 +4467,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y;
             width: Grid.col-width;
             text: root.update-state;
-            font-size: 26px;
+            font-size: Fit.text(26px);
             color: root.update-attention ? Theme.accent : Theme.text;
             wrap: word-wrap;
         }
@@ -4178,7 +4477,7 @@ export component CompanionWindow inherits Window {
             y: update-state-text.y + update-state-text.preferred-height + 6px;
             width: Grid.col-width;
             text: root.update-facts;
-            font-size: 18px;
+            font-size: Fit.text(18px);
             color: Theme.text-3;
             overflow: elide;
         }
@@ -4225,23 +4524,20 @@ export component CompanionWindow inherits Window {
                     source: Icons.check-circle-32;
                     color: Theme.accent;
                 }
-                if st.state == "now": Icon {
+                if st.state == "now": Spinner {
                     x: 26px;
                     y: 24px;
                     width: 28px;
                     height: 28px;
-                    source: Icons.sync-28;
-                    color: Theme.text;
-                    transform-rotation: -mod(animation-tick() / 1ms, 1400) / 1400 * 360deg;
+                    ink: Theme.text;
+                    running: !root.still;
                 }
-                if st.state == "todo": Rectangle {
+                if st.state == "todo": Disc {
                     x: 32px;
                     y: 30px;
                     width: 16px;
                     height: 16px;
-                    border-radius: 8px;
-                    border-width: 2px;
-                    border-color: Theme.text-3;
+                    ring: Theme.text-3;
                 }
                 if st.state == "failed": Icon {
                     x: 24px;
@@ -4257,7 +4553,7 @@ export component CompanionWindow inherits Window {
                     width: parent.width - 104px;
                     height: st.detail != "" ? 30px : parent.height;
                     text: st.label;
-                    font-size: 22px;
+                    font-size: Fit.text(22px);
                     color: st.state == "todo" ? Theme.text-3 : st.state == "failed" ? Theme.danger : Theme.text;
                     vertical-alignment: center;
                 }
@@ -4266,7 +4562,7 @@ export component CompanionWindow inherits Window {
                     y: 42px;
                     width: parent.width - 104px - (st.state == "now" && i == 0 && root.update-progress >= 0 ? 280px : 0px);
                     text: st.detail;
-                    font-size: 17px;
+                    font-size: Fit.text(17px);
                     color: Theme.text-2;
                     overflow: elide;
                 }
@@ -4305,7 +4601,7 @@ export component CompanionWindow inherits Window {
                 notes-text := Text {
                     width: parent.width;
                     text: root.update-notes;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-2;
                     wrap: word-wrap;
                 }
@@ -4316,7 +4612,7 @@ export component CompanionWindow inherits Window {
             y: Grid.band-y - 36px;
             width: Grid.col-width;
             text: "SHA-256  " + root.update-sha;
-            font-size: 15px;
+            font-size: Fit.text(15px);
             color: Theme.text-3;
             overflow: elide;
         }
@@ -4381,7 +4677,7 @@ export component CompanionWindow inherits Window {
                 x: parent.width - 16px - self.width;
                 y: 94px;
                 value-width: 120px;
-                font-size: 40px;
+                font-size: Fit.text(40px);
                 value: (root.night-start < 10 ? "0" : "") + root.night-start + ":00";
                 step(d) => {
                     root.night-changed(true, mod(root.night-start + d + 24, 24), root.night-end);
@@ -4397,7 +4693,7 @@ export component CompanionWindow inherits Window {
                 x: parent.width - 16px - self.width;
                 y: 182px;
                 value-width: 120px;
-                font-size: 40px;
+                font-size: Fit.text(40px);
                 value: (root.night-end < 10 ? "0" : "") + root.night-end + ":00";
                 step(d) => {
                     root.night-changed(true, root.night-start, mod(root.night-end + d + 24, 24));
@@ -4409,7 +4705,7 @@ export component CompanionWindow inherits Window {
             y: Grid.page-y + 16px + (root.night-on ? 3 * 76px + 2 * 12px : 76px) + 16px;
             width: Grid.col-width - 16px;
             text: root.t.night-hint;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             wrap: word-wrap;
         }
@@ -4453,7 +4749,7 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x;
             y: Grid.page-y;
             width: Grid.col-width;
-            height: Grid.page-height;
+            height: root.height - Grid.page-y - 16px;
             content-height: max(self.height, widgets-col.preferred-height + 32px);
             widgets-col := VerticalLayout {
                 alignment: start;
@@ -4472,7 +4768,7 @@ export component CompanionWindow inherits Window {
                         x: parent.width - 16px - self.width;
                         y: 6px;
                         value-width: 160px;
-                        font-size: 34px;
+                        font-size: Fit.text(34px);
                         value: root.widget-every == 0 ? root.t.widgets-by-hand
                             : root.widget-every < 60 ? root.widget-every + " s" : root.widget-every / 60 + " min";
                         step(d) => {
@@ -4493,6 +4789,7 @@ export component CompanionWindow inherits Window {
                                 icon: p.key == "weather" ? Icons.weather-partly-cloudy-28
                                     : p.key == "radio" ? Icons.radio-28
                                     : p.key == "sounds" ? Icons.waveform-28
+                                    : p.key == "intercom" ? Icons.phone-28
                                     : p.key == "shopping" ? Icons.cart-28
                                     : p.key == "quotes" ? Icons.chart-line-28
                                     : p.key == "cities" ? Icons.earth-28
@@ -4523,7 +4820,7 @@ export component CompanionWindow inherits Window {
                                 width: parent.width - 72px - 28px;
                                 height: 32px;
                                 text: p.hint;
-                                font-size: 20px;
+                                font-size: Fit.text(20px);
                                 color: Theme.text-3;
                                 vertical-alignment: top;
                                 overflow: elide;
@@ -4534,7 +4831,7 @@ export component CompanionWindow inherits Window {
                 Text {
                     x: 8px;
                     text: root.t.widgets-hint;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -4623,13 +4920,13 @@ export component CompanionWindow inherits Window {
                 }
                 if root.panel-on: Text {
                     text: root.t.panel-screen-hint;
-                    font-size: 22px;
+                    font-size: Fit.text(22px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
                 if !root.panel-on: Text {
                     text: root.t.panel-access-hint;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -4646,9 +4943,9 @@ export component CompanionWindow inherits Window {
                         Image {
                             x: 16px;
                             y: 16px;
-                            width: 264px;
-                            height: 264px;
-                            source: root.panel-qr;
+                            width: Fit.snap(264px);
+                            height: Fit.snap(264px);
+                            source: Fit.shown(root.panel-qr, self.width, self.height, 0px, true);
                             image-rendering: pixelated;
                         }
                     }
@@ -4657,7 +4954,7 @@ export component CompanionWindow inherits Window {
                         y: 32px;
                         width: parent.width - 328px;
                         text: root.panel-address;
-                        font-size: 32px;
+                        font-size: Fit.text(32px);
                         font-weight: 500;
                         color: Theme.accent;
                         wrap: char-wrap;
@@ -4667,7 +4964,7 @@ export component CompanionWindow inherits Window {
                         y: 32px + 48px + 16px;
                         width: parent.width - 328px;
                         text: root.t.panel-address-hint;
-                        font-size: 24px;
+                        font-size: Fit.text(24px);
                         color: Theme.text-2;
                         wrap: word-wrap;
                     }
@@ -4680,7 +4977,7 @@ export component CompanionWindow inherits Window {
                 }
                 if root.panel-devices.length == 0: Text {
                     text: root.t.panel-no-devices;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     wrap: word-wrap;
                 }
@@ -4699,7 +4996,7 @@ export component CompanionWindow inherits Window {
                             y: 12px;
                             width: parent.width - 28px - 220px;
                             text: d.line;
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: Theme.text;
                             overflow: elide;
                         }
@@ -4708,7 +5005,7 @@ export component CompanionWindow inherits Window {
                             y: 50px;
                             width: parent.width - 28px - 220px;
                             text: d.detail;
-                            font-size: 22px;
+                            font-size: Fit.text(22px);
                             color: Theme.text-3;
                             overflow: elide;
                         }
@@ -4770,7 +5067,7 @@ export component CompanionWindow inherits Window {
                 y: 128px;
                 width: Grid.col-width - 48px - 176px - 28px;
                 text: root.radio-now.name;
-                font-size: 48px;
+                font-size: Fit.text(48px);
                 color: Theme.text;
                 overflow: elide;
             }
@@ -4779,7 +5076,7 @@ export component CompanionWindow inherits Window {
                 y: 190px;
                 width: Grid.col-width - 48px - 176px - 28px;
                 text: root.radio-subtitle;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 color: root.radio-state == "failed" ? Theme.danger : Theme.text-2;
                 overflow: elide;
             }
@@ -4788,7 +5085,7 @@ export component CompanionWindow inherits Window {
                 y: root.radio-subtitle != "" ? 236px : 196px;
                 width: Grid.col-width - 48px - 176px - 28px;
                 text: root.radio-detail;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-3;
                 overflow: elide;
             }
@@ -4798,7 +5095,7 @@ export component CompanionWindow inherits Window {
             y: 140px;
             width: Grid.col-width - 48px;
             text: root.t.radio-none;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
         }
         if root.radio-empty: Text {
@@ -4806,7 +5103,7 @@ export component CompanionWindow inherits Window {
             y: 196px;
             width: Grid.col-width - 48px;
             text: root.t.radio-none-text;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             wrap: word-wrap;
         }
@@ -4816,7 +5113,7 @@ export component CompanionWindow inherits Window {
             y: 314px;
             height: 40px;
             text: root.radio-favourites.length > 0 ? root.t.radio-favourites : "";
-            font-size: 22px;
+            font-size: Fit.text(22px);
             color: Theme.text-3;
             vertical-alignment: center;
         }
@@ -4831,7 +5128,7 @@ export component CompanionWindow inherits Window {
                 x: 12px;
                 height: parent.height;
                 text: root.t.radio-all-stations;
-                font-size: 22px;
+                font-size: Fit.text(22px);
                 color: Theme.text-2;
                 vertical-alignment: center;
             }
@@ -4851,53 +5148,63 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        for f[i] in root.radio-favourites: fav := Rectangle {
-            property <length> w: (Grid.col-width - 48px - 12px) / 2;
-            x: Grid.col-x + 24px + mod(i, 2) * (self.w + 12px);
-            y: 356px + floor(i / 2) * 96px;
-            width: self.w;
-            height: 84px;
-            border-radius: 20px;
-            background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
-            border-width: 1px;
-            border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
-            StationTile {
-                x: 16px;
-                y: 16px;
-                size: 52px;
+        // The favourites, two a row, share the room down to the bar however few they are; an odd
+        // one has the place for one more beside it, none leaves the whole row to it.
+        favs := Rectangle {
+            property <int> n: root.radio-favourites.length;
+            property <int> lines: max(1, ceil(self.n / 2));
+            property <length> th: (self.height - (self.lines - 1) * 12px) / self.lines;
+            property <length> tw: (self.width - 12px) / 2;
+            x: Grid.col-x + 24px;
+            y: 356px;
+            width: Grid.col-width - 48px;
+            height: 276px;
+            for f[i] in root.radio-favourites: StationCell {
+                x: mod(i, 2) * (favs.tw + 12px);
+                y: floor(i / 2) * (favs.th + 12px);
+                width: favs.tw;
+                height: favs.th;
+                border-radius: 20px;
+                background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
+                border-width: max(1px, 1phx);
+                border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
+                pad: 16px;
+                badge: favs.lines > 2 ? 52px : 76px;
+                name-weight: 500;
+                name-size: favs.lines > 2 ? 24px : 28px;
                 initials: f.initials;
+                name: f.name;
+                detail: f.detail;
+                playing: f.playing;
+                fav-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        root.radio-action("play", f.key);
+                    }
+                }
             }
-            Text {
-                x: 84px;
-                y: 12px;
-                width: parent.width - 84px - (f.playing ? 64px : 16px);
-                text: f.name;
-                font-size: 24px;
-                font-weight: 500;
-                color: Theme.text;
-                overflow: elide;
-            }
-            Text {
-                x: 84px;
-                y: 44px;
-                width: parent.width - 84px - (f.playing ? 64px : 16px);
-                text: f.detail;
-                font-size: 20px;
-                color: f.playing ? Theme.accent : Theme.text-3;
-                overflow: elide;
-            }
-            if f.playing: Icon {
-                x: parent.width - 20px - 28px;
-                y: 28px;
-                width: 28px;
-                height: 28px;
-                source: Icons.equalizer-28;
-                color: Theme.accent;
-            }
-            fav-touch := TouchArea {
-                clicked => {
-                    Feedback.tap();
-                    root.radio-action("play", f.key);
+            if favs.n == 0 || mod(favs.n, 2) == 1: StationCell {
+                x: favs.n == 0 ? 0px : favs.tw + 12px;
+                y: (favs.lines - 1) * (favs.th + 12px);
+                width: favs.n == 0 ? favs.width : favs.tw;
+                height: favs.th;
+                border-radius: 20px;
+                background: more-touch.pressed ? Theme.surface-2 : transparent;
+                border-width: max(1px, 1phx);
+                border-color: Theme.line;
+                pad: 16px;
+                badge: favs.lines > 2 ? 52px : 76px;
+                name-weight: 500;
+                name-size: favs.lines > 2 ? 24px : 28px;
+                add: true;
+                name: root.t.radio-add;
+                more-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        root.radio-action("add", "");
+                        root.stations-back = "radio";
+                        root.page = "stations";
+                    }
                 }
             }
         }
@@ -4959,13 +5266,13 @@ export component CompanionWindow inherits Window {
                     border-radius: 26px;
                     background: i == root.stations-chosen ? Theme.accent-deep
                         : chip-touch.pressed ? Theme.line : Theme.surface-2;
-                    border-width: i == root.stations-chosen ? 1px : 0px;
+                    border-width: i == root.stations-chosen ? max(1px, 1phx) : 0px;
                     border-color: Theme.accent.with-alpha(0.35);
                     chip-text := Text {
                         x: 24px;
                         height: parent.height;
                         text: c;
-                        font-size: 22px;
+                        font-size: Fit.text(22px);
                         color: i == root.stations-chosen ? Theme.accent : Theme.text-2;
                         vertical-alignment: center;
                     }
@@ -4989,7 +5296,7 @@ export component CompanionWindow inherits Window {
             y: 220px;
             width: Grid.col-width - 48px;
             text: parent.said;
-            font-size: 28px;
+            font-size: Fit.text(28px);
             color: Theme.text-2;
             wrap: word-wrap;
         }
@@ -4998,7 +5305,7 @@ export component CompanionWindow inherits Window {
             y: 268px;
             width: Grid.col-width - 48px;
             text: root.t.radio-offline-text;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-3;
             wrap: word-wrap;
         }
@@ -5040,7 +5347,7 @@ export component CompanionWindow inherits Window {
                     y: 14px;
                     width: parent.width - 72px - 80px;
                     text: r.name;
-                    font-size: 28px;
+                    font-size: Fit.text(28px);
                     color: r.playing ? Theme.accent : Theme.text;
                     overflow: elide;
                 }
@@ -5049,7 +5356,7 @@ export component CompanionWindow inherits Window {
                     y: 52px;
                     width: parent.width - 72px - 80px;
                     text: r.detail;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     overflow: elide;
                 }
@@ -5077,7 +5384,7 @@ export component CompanionWindow inherits Window {
                 }
                 Separator {
                     x: 0;
-                    y: parent.height - 1px;
+                    y: parent.height - self.height;
                     width: parent.width;
                 }
             }
@@ -5095,13 +5402,13 @@ export component CompanionWindow inherits Window {
             height: 64px;
             border-radius: 32px;
             background: Theme.surface-2;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             notice-text := Text {
                 x: 28px;
                 height: parent.height;
                 text: root.radio-notice;
-                font-size: 22px;
+                font-size: Fit.text(22px);
                 color: Theme.text;
                 vertical-alignment: center;
             }
@@ -5134,7 +5441,7 @@ export component CompanionWindow inherits Window {
                 border-radius: 20px;
                 background: t.on ? (sound-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
                     : sound-touch.pressed ? Theme.surface-2 : Theme.surface;
-                border-width: 1px;
+                border-width: max(1px, 1phx);
                 border-color: t.on ? Theme.accent : Theme.line;
                 SoundGlyph {
                     x: 18px;
@@ -5165,11 +5472,11 @@ export component CompanionWindow inherits Window {
         Rectangle {
             x: Grid.col-cx - self.width / 2;
             y: Grid.band-y + (Grid.slot-height - self.height) / 2;
-            width: 760px;
+            width: Grid.col-width - 48px;
             height: 88px;
             border-radius: 44px;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             property <bool> on: root.sounds-on-count > 0;
             // The width the timer's choices and the stop key take at the right.
@@ -5187,7 +5494,7 @@ export component CompanionWindow inherits Window {
                 width: parent.width - 64px - parent.keys - 16px;
                 height: parent.height;
                 text: root.sounds-bar;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: Theme.text-2;
                 vertical-alignment: center;
                 overflow: elide;
@@ -5204,14 +5511,14 @@ export component CompanionWindow inherits Window {
                     border-radius: 24px;
                     background: root.sounds-timer == m ? Theme.accent-deep
                         : timer-touch.pressed ? Theme.line : Theme.surface-2;
-                    border-width: root.sounds-timer == m ? 1px : 0px;
+                    border-width: root.sounds-timer == m ? max(1px, 1phx) : 0px;
                     border-color: Theme.accent.with-alpha(0.35);
                     Text {
                         width: parent.width;
                         height: parent.height;
                         text: m;
                         font-family: "Inter Tnum";
-                        font-size: 22px;
+                        font-size: Fit.text(22px);
                         color: root.sounds-timer == m ? Theme.accent : Theme.text-2;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -5228,19 +5535,17 @@ export component CompanionWindow inherits Window {
                     width: 56px;
                     height: parent.height;
                     text: root.t.minutes;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                 }
-                sounds-stop-key := Rectangle {
+                sounds-stop-key := Disc {
                     x: parent.width - 64px;
                     y: 12px;
                     width: 64px;
                     height: 64px;
-                    border-radius: 32px;
-                    background: sounds-stop-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-                    border-width: 2px;
-                    border-color: Theme.accent.with-alpha(0.9);
+                    fill: sounds-stop-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+                    ring: Theme.accent.with-alpha(0.9);
                     Icon {
                         x: 14px;
                         y: 14px;
@@ -5294,9 +5599,9 @@ export component CompanionWindow inherits Window {
             background: Theme.surface;
             clip: true;
             Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.music-cover;
+                width: Fit.fill(parent.width);
+                height: Fit.fill(parent.height);
+                source: Fit.shown(root.music-cover, self.width, self.height, 20px, true);
                 image-fit: ImageFit.contain;
             }
             // No cover art for this track: a note, never the previous track's picture.
@@ -5318,7 +5623,7 @@ export component CompanionWindow inherits Window {
                 : (music-cover-frame.y + music-cover-frame.height + music-bar.y) / 2 - 38px;
             width: Grid.col-width;
             text: root.music-title;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
             horizontal-alignment: center;
             overflow: elide;
@@ -5330,7 +5635,7 @@ export component CompanionWindow inherits Window {
             width: Grid.col-width;
             text: root.music-album != "" && root.music-artist != "" ? root.music-artist + " · " + root.music-album
                 : root.music-artist;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
@@ -5389,51 +5694,67 @@ export component CompanionWindow inherits Window {
     // character on his stage, "Welcome" in each language, one big button per language named in
     // itself; a tap applies it at once (as Settings → Language) and goes on.
     if root.desk && root.desk-page == "welcome": Rectangle {
+        // Title, a grey line under it and the content from 140 px: the same on the three pages of
+        // the first start (this one, Home Assistant, the QR link).
         Text {
             x: Grid.col-x;
-            y: 48px;
+            y: 36px;
+            width: Grid.col-width - 168px;
+            text: root.character-name;
+            font-size: Fit.text(34px);
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            x: Grid.col-x;
+            y: 84px;
             width: Grid.col-width;
             text: root.welcome-title;
-            font-size: 48px;
-            color: Theme.text;
-            wrap: word-wrap;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            overflow: elide;
         }
         Flickable {
             x: Grid.col-x;
-            y: 200px;
+            y: 140px;
             width: Grid.col-width;
             height: 776px - self.y;
-            content-height: max(self.height, welcome-col.preferred-height);
-            welcome-col := VerticalLayout {
-                alignment: start;
-                spacing: 16px;
-                for l in root.welcome-rows: Rectangle {
-                    height: 112px;
-                    border-radius: Grid.card-radius;
-                    background: welcome-touch.pressed ? Theme.surface-2 : Theme.surface;
-                    border-width: 1px;
-                    border-color: Theme.line;
+            content-height: max(self.height, welcome-group.height);
+            welcome-group := Group {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: root.welcome-rows.length * 88px;
+                for l[i] in root.welcome-rows: Rectangle {
+                    y: i * 88px;
+                    width: parent.width;
+                    height: 88px;
+                    background: welcome-touch.pressed ? Theme.surface-2 : transparent;
+                    if i > 0: Separator {
+                        y: 0;
+                        width: parent.width - 72px;
+                    }
                     Icon {
-                        x: 34px;
-                        y: 42px;
+                        x: 24px;
+                        y: 30px;
                         width: 28px;
                         height: 28px;
                         source: Icons.translate-28;
                         color: Theme.accent;
                     }
                     Text {
-                        x: 88px;
-                        width: parent.width - 88px - 72px;
+                        x: 72px;
+                        width: parent.width - 72px - 64px;
                         height: parent.height;
                         text: l.name;
-                        font-size: 34px;
+                        font-size: Fit.text(28px);
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
                     }
                     Icon {
-                        x: parent.width - 60px;
-                        y: 42px;
+                        x: parent.width - 52px;
+                        y: 30px;
                         width: 28px;
                         height: 28px;
                         source: Icons.chevron-right-28;
@@ -5460,7 +5781,7 @@ export component CompanionWindow inherits Window {
             y: 36px;
             width: Grid.col-width;
             text: root.t.find-title;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
         }
         Text {
@@ -5470,7 +5791,7 @@ export component CompanionWindow inherits Window {
             text: root.find-state == "searching" ? root.t.find-searching
                 : root.find-state == "found" ? root.t.find-found
                 : root.find-state == "none" ? root.t.find-none : "";
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             overflow: elide;
         }
@@ -5494,7 +5815,8 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x;
             y: 140px;
             width: Grid.col-width;
-            height: 600px - self.y;
+            // Room for the line under the rows, when there is one.
+            height: root.find-line != "" ? min(found-group.height, 312px) : 600px - self.y;
             content-height: max(self.height, found-group.height);
             found-group := Group {
                 x: 0;
@@ -5516,15 +5838,15 @@ export component CompanionWindow inherits Window {
                         width: 28px;
                         height: 28px;
                         source: Icons.view-dashboard-28;
-                        color: Theme.accent;
+                        color: f.usable ? Theme.accent : Theme.text-3;
                     }
                     Text {
                         x: 72px;
                         y: 16px;
                         width: parent.width - 72px - 64px;
                         text: f.name;
-                        font-size: 28px;
-                        color: Theme.text;
+                        font-size: Fit.text(28px);
+                        color: f.usable ? Theme.text : Theme.text-2;
                         overflow: elide;
                     }
                     Text {
@@ -5532,11 +5854,11 @@ export component CompanionWindow inherits Window {
                         y: 56px;
                         width: parent.width - 72px - 64px;
                         text: f.url;
-                        font-size: 24px;
+                        font-size: Fit.text(24px);
                         color: Theme.text-2;
                         overflow: elide;
                     }
-                    Icon {
+                    if f.usable: Icon {
                         x: parent.width - 52px;
                         y: 38px;
                         width: 28px;
@@ -5545,6 +5867,7 @@ export component CompanionWindow inherits Window {
                         color: Theme.text-3;
                     }
                     found-touch := TouchArea {
+                        enabled: f.usable;
                         clicked => {
                             Feedback.tap();
                             root.find-pick(f.url);
@@ -5553,11 +5876,11 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        if root.find-line != "": VerticalLayout {
+        if root.find-line != "" && root.find-state != "saving": VerticalLayout {
             x: Grid.col-x;
-            y: 140px;
+            y: 140px + (root.find-state == "found" ? min(root.find-rows.length * 104px, 312px) + 24px : 0px);
             width: Grid.col-width;
-            height: Grid.band-y - 160px;
+            height: Grid.band-y - 20px - self.y;
             alignment: start;
             SetupRow {
                 icon: root.find-state == "saving" ? Icons.check-28 : Icons.information-28;
@@ -5609,14 +5932,14 @@ export component CompanionWindow inherits Window {
             x: Grid.col-x;
             y: 36px;
             text: root.t.setup-title;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
         }
         Text {
             x: Grid.col-x;
             y: 84px;
             text: root.t.setup-subtitle;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
         }
         // The code: dark modules on ivory (phones read light-on-dark codes poorly).
@@ -5630,9 +5953,9 @@ export component CompanionWindow inherits Window {
             Image {
                 x: 16px;
                 y: 16px;
-                width: 264px;
-                height: 264px;
-                source: root.setup-qr;
+                width: Fit.snap(264px);
+                height: Fit.snap(264px);
+                source: Fit.shown(root.setup-qr, self.width, self.height, 0px, true);
                 image-rendering: pixelated;
                 opacity: root.setup-linked ? 0.25 : 1.0;
             }
@@ -5667,7 +5990,7 @@ export component CompanionWindow inherits Window {
         VerticalLayout {
             x: Grid.col-x;
             y: 476px;
-            width: 1232px - Grid.col-x;
+            width: Grid.col-width;
             height: Grid.band-y - 476px;
             spacing: 8px;
             alignment: start;
@@ -5698,6 +6021,15 @@ export component CompanionWindow inherits Window {
                 root.page = "language";
             }
         }
+        if root.setup-search && !root.setup-linked: BareButton {
+            x: root.slot-mid;
+            y: Grid.band-y;
+            icon: Icons.refresh-48;
+            label: root.t.find-again;
+            clicked => {
+                root.page = "find-ha";
+            }
+        }
         BareButton {
             x: root.slot-right;
             y: Grid.band-y;
@@ -5721,13 +6053,13 @@ export component CompanionWindow inherits Window {
         height: 64px;
         border-radius: 32px;
         background: Theme.surface-2;
-        border-width: 1px;
+        border-width: max(1px, 1phx);
         border-color: Theme.line;
         undo-label := Text {
             x: 28px;
             height: parent.height;
             text: root.undo-text;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text;
             vertical-alignment: center;
         }
@@ -5764,7 +6096,7 @@ export component CompanionWindow inherits Window {
         // 24 px: a state to see from across the room.
         if root.dnd: Text {
             text: root.dnd-line;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: root.night-home ? Theme.night : Theme.text-2;
             vertical-alignment: center;
             overflow: elide;
@@ -5784,7 +6116,7 @@ export component CompanionWindow inherits Window {
         }
         if root.mic-off: Text {
             text: root.mic-off-line;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: root.night-home ? Theme.night : Theme.danger;
             vertical-alignment: center;
             overflow: elide;
@@ -5818,7 +6150,7 @@ export component CompanionWindow inherits Window {
             y: 0;
             width: 672px - 96px;
             text: root.panel-ask-line;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
@@ -5828,7 +6160,7 @@ export component CompanionWindow inherits Window {
             y: 32px + 16px;
             width: 672px - 96px;
             text: root.panel-ask-code;
-            font-size: 48px;
+            font-size: Fit.text(48px);
             font-weight: 500;
             letter-spacing: 12px;
             color: Theme.accent;
@@ -5853,7 +6185,7 @@ export component CompanionWindow inherits Window {
             y: 0;
             width: 672px - 96px;
             text: root.remote-ask-line;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
@@ -6037,7 +6369,7 @@ export component CompanionWindow inherits Window {
             height: 64px;
             text: ":";
             font-family: "Inter Tnum";
-            font-size: 48px;
+            font-size: Fit.text(48px);
             color: Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -6116,9 +6448,26 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        // The header: the face (a tap: home), the page's name, the Wi-Fi and the time.
+        // The header: the way back and the face (a tap: home), the page's name, the Wi-Fi and the
+        // time.
+        Rectangle {
+            x: 8px;
+            y: 16px;
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: board-back.pressed ? Theme.surface-2 : transparent;
+        }
+        Icon {
+            x: 16px;
+            y: 28px;
+            width: 40px;
+            height: 40px;
+            source: Icons.chevron-left-40;
+            color: Theme.text;
+        }
         board-face := Rectangle {
-            x: 24px;
+            x: 68px;
             y: 20px;
             width: 56px;
             height: 56px;
@@ -6126,45 +6475,43 @@ export component CompanionWindow inherits Window {
             background: Theme.surface-2;
             clip: true;
             Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.portrait;
+                width: Fit.fill(parent.width);
+                height: Fit.fill(parent.height);
+                source: Fit.shown(root.portrait, self.width, self.height, 28px, true);
                 image-fit: cover;
             }
             // A thin edge: a badge, not a head cut out of the dark.
-            Rectangle {
-                border-radius: parent.border-radius;
-                border-width: 1.5px;
-                border-color: Theme.accent.with-alpha(0.45);
+            Disc {
+                ring-width: max(1.5px, 1phx);
+                ring: Theme.accent.with-alpha(0.45);
             }
         }
-        if root.conversation: Rectangle {
+        if root.conversation: Disc {
             x: board-face.x - 5px;
             y: board-face.y - 5px;
             width: board-face.width + 10px;
             height: board-face.height + 10px;
-            border-radius: self.width / 2;
-            border-width: 3px;
-            border-color: root.state-color;
+            ring-width: 3px;
+            ring: root.state-color;
         }
-        Text {
-            x: 100px;
+        board-name := Text {
+            x: 144px;
             y: 20px;
-            width: 900px;
+            width: 856px;
             height: 56px;
             text: root.board-title;
             // Under the conversation's bar while Alfred talks.
             visible: !root.conversation;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             font-weight: 300;
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
         }
-        TouchArea {
-            x: 8px;
+        board-back := TouchArea {
+            x: 0;
             y: 8px;
-            width: 88px;
+            width: board-name.x + (root.conversation ? 0px : min(board-name.width, board-name.preferred-width));
             height: 80px;
             clicked => {
                 Feedback.back();
@@ -6180,13 +6527,13 @@ export component CompanionWindow inherits Window {
             color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
         }
         board-clock := Text {
-            x: 1255px - self.width;
+            x: root.width - 25px - self.width;
             y: 20px;
             width: self.preferred-width;
             height: 56px;
             text: root.clock;
             font-family: "Inter Tnum";
-            font-size: 28px;
+            font-size: Fit.text(28px);
             color: Theme.text-2;
             vertical-alignment: center;
         }
@@ -6202,8 +6549,8 @@ export component CompanionWindow inherits Window {
                 y: 0;
                 tiles: root.board-tiles;
                 columns: 6;
-                cell-width: 195px;
-                // Nothing on it yet: three rows of places, the fourth says where tiles come from.
+                cell-width: root.board-cell;
+                // Nothing on it yet: three rows of places, under them two lines and an "i".
                 rows: root.board-empty ? 3 : 4;
                 empty-cells: root.board-empty;
                 tapped(id) => {
@@ -6219,17 +6566,35 @@ export component CompanionWindow inherits Window {
                     root.board-drop(dx);
                 }
             }
-            if root.board-empty && root.board-hint != "": Text {
-                x: 25px;
-                y: 3 * (157px + 12px);
-                width: 1230px;
-                height: 157px;
-                text: root.board-hint;
-                font-size: 24px;
-                color: Theme.text-3;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                wrap: word-wrap;
+            // Nothing here yet and how to begin; the "i" says it again as the first time.
+            if root.board-empty && root.board-hint != "": Rectangle {
+                x: (root.width - self.width) / 2;
+                y: 3 * (157px + 12px) + 16px;
+                width: empty-row.preferred-width;
+                height: 108px;
+                empty-row := HorizontalLayout {
+                    spacing: 24px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            width: 56px;
+                            height: 56px;
+                            source: Icons.information-28;
+                            color: empty-touch.pressed ? Theme.text : Theme.accent;
+                        }
+                    }
+                    Text {
+                        text: root.board-hint;
+                        font-size: Fit.text(26px);
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
+                }
+                empty-touch := TouchArea {
+                    clicked => {
+                        root.dialog = "board-intro";
+                    }
+                }
             }
             BoardGrid {
                 x: 25px - root.width;
@@ -6237,7 +6602,7 @@ export component CompanionWindow inherits Window {
                 visible: root.board-shift > 0.5px && root.board-index > 0;
                 tiles: root.board-prev-tiles;
                 columns: 6;
-                cell-width: 195px;
+                cell-width: root.board-cell;
             }
             BoardGrid {
                 x: 25px + root.width;
@@ -6245,7 +6610,7 @@ export component CompanionWindow inherits Window {
                 visible: root.board-shift < -0.5px && root.board-index < root.board-count - 1;
                 tiles: root.board-next-tiles;
                 columns: 6;
-                cell-width: 195px;
+                cell-width: root.board-cell;
             }
         }
         if root.board-count > 1: Rectangle {
@@ -6263,7 +6628,7 @@ export component CompanionWindow inherits Window {
         }
         // The home button over the tiles (Home Assistant's: gold ring, deep fill, a white
         // house). Hidden it takes no touch: the tile under it does.
-        board-home := Rectangle {
+        board-home := Disc {
             property <bool> dragging: false;
             property <length> drag-x: 0;
             property <length> drag-y: 0;
@@ -6275,10 +6640,8 @@ export component CompanionWindow inherits Window {
             y: self.dragging ? self.drag-y : root.board-home-y;
             width: Grid.primary-size;
             height: Grid.primary-size;
-            border-radius: self.width / 2;
-            background: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-            border-color: Theme.accent.with-alpha(0.9);
-            border-width: 2px;
+            fill: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+            ring: Theme.accent.with-alpha(0.9);
             opacity: root.board-home-shown || home-touch.pressed ? 1 : 0;
             visible: self.opacity > 0;
             animate opacity { duration: 200ms; }
@@ -6333,6 +6696,25 @@ export component CompanionWindow inherits Window {
         }
     }
 
+    // ---- The empty board says what it is, the first time and from its "i": over the board, not
+    // with the desk's dialogs, which it covers.
+    if root.dialog == "board-intro" && root.page == "board" && root.board-empty: Dialog {
+        icon: Icons.view-dashboard-48;
+        title: root.t.board-intro-title;
+        text: root.t.board-intro-text;
+        box-width: 880px;
+        centre-x: root.width / 2;
+        cancel: root.t.close;
+        cancel-small: true;
+        confirm: root.t.board-intro-open;
+        answered(yes) => {
+            root.dialog = "";
+            if (yes) {
+                root.page = "panel";
+            }
+        }
+    }
+
     // ---- Screen mirroring: the sender's screen centred on the character's background, as large
     // as it fits (no plate around his pose). With wide bands at the sides (a portrait sender) the character keeps a stage in the left one
     // (his state, small, while the wake word is answered) and the controls stay in the right
@@ -6379,7 +6761,7 @@ export component CompanionWindow inherits Window {
                     y: parent.height / 2 - 72px;
                     width: parent.width - 48px;
                     text: root.mirror-source;
-                    font-size: 28px;
+                    font-size: Fit.text(28px);
                     color: Theme.text;
                     horizontal-alignment: center;
                     overflow: elide;
@@ -6389,7 +6771,7 @@ export component CompanionWindow inherits Window {
                     y: parent.height / 2 - 28px;
                     width: parent.width - 48px;
                     text: root.t.mirror-waiting;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-2;
                     horizontal-alignment: center;
                     wrap: word-wrap;
@@ -6431,10 +6813,16 @@ export component CompanionWindow inherits Window {
             Image {
                 x: (parent.width - self.width) / 2;
                 y: parent.pose-y;
-                height: parent.pose-h;
-                width: root.pose.height > 0 ? self.height * root.pose.width / root.pose.height : 0px;
-                source: root.pose;
+                height: Fit.snap(parent.pose-h);
+                width: root.pose.height > 0 ? Fit.snap(self.height * root.pose.width / root.pose.height) : 0px;
+                // Not kept: many sizes on the way from one height to the other.
+                source: Fit.shown(root.pose, self.width, self.height, 0px, false);
                 image-fit: fill;
+            }
+            CharacterLamp {
+                cx: parent.width / 2;
+                top: parent.pose-y;
+                tall: parent.pose-h;
             }
             // Nothing going on: the invitation, quiet.
             if !root.conversation: Text {
@@ -6442,7 +6830,7 @@ export component CompanionWindow inherits Window {
                 y: parent.pose-y + parent.pose-h + 32px;
                 width: parent.width - 48px;
                 text: root.phrase-idle;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: Theme.text-3;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -6468,7 +6856,7 @@ export component CompanionWindow inherits Window {
                         : root.state == "listening" ? root.phrase-listening
                         : root.state == "thinking" ? (root.answer != "" ? root.answer : root.heard != "" ? "«" + root.heard + "»" : root.phrase-thinking)
                         : root.state == "error" ? root.phrase-error : root.answer;
-                    font-size: root.state == "speaking" || (root.state == "thinking" && (root.heard != "" || root.answer != "")) ? 24px : 28px;
+                    font-size: Fit.text(root.state == "speaking" || (root.state == "thinking" && (root.heard != "" || root.answer != "")) ? 24px : 28px);
                     color: Theme.text;
                     horizontal-alignment: center;
                     wrap: word-wrap;
@@ -6509,7 +6897,7 @@ export component CompanionWindow inherits Window {
                 width: parent.width;
                 text: root.clock;
                 font-family: "Inter Tnum";
-                font-size: 96px;
+                font-size: Fit.text(96px);
                 font-weight: 300;
                 letter-spacing: -1px;
                 color: Theme.text;
@@ -6522,7 +6910,7 @@ export component CompanionWindow inherits Window {
                 width: parent.width - 48px;
                 height: 40px;
                 text: root.date;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 color: Theme.text-2;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -6549,7 +6937,7 @@ export component CompanionWindow inherits Window {
                 }
                 Text {
                     text: root.mirror-source;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-2;
                     vertical-alignment: center;
                     overflow: elide;
@@ -6620,7 +7008,7 @@ export component CompanionWindow inherits Window {
                 x: parent.width - 24px - self.width;
                 y: (parent.height - self.height) / 2;
                 text: root.clock;
-                font-size: 40px;
+                font-size: Fit.text(40px);
                 font-weight: 300;
                 color: Theme.text;
             }
@@ -6703,7 +7091,7 @@ export component CompanionWindow inherits Window {
         // Over the board: next to the face in its header (ringed in the state's colour), over
         // the page's name; without a face of its own.
         property <bool> on-board: root.board-cover > 0.999 && !CasaBridge.visible && root.mirror-t < 0.001;
-        x: self.on-board ? 96px : (root.width - self.width) / 2;
+        x: self.on-board ? 140px : (root.width - self.width) / 2;
         y: root.conversation ? (self.on-board ? 8px : 16px) : -self.height - 8px;
         animate y {
             duration: 180ms;
@@ -6725,9 +7113,9 @@ export component CompanionWindow inherits Window {
             background: Theme.bg;
             clip: true;
             Image {
-                width: parent.width;
-                height: parent.height;
-                source: CasaBridge.visible ? CasaBridge.face : root.face;
+                width: Fit.fill(parent.width);
+                height: Fit.fill(parent.height);
+                source: Fit.shown(CasaBridge.visible ? CasaBridge.face : root.face, self.width, self.height, 28px, true);
                 image-fit: cover;
             }
         }
@@ -6740,7 +7128,7 @@ export component CompanionWindow inherits Window {
                 : root.state == "listening" ? root.phrase-listening
                 : root.state == "thinking" ? (root.answer != "" ? root.answer : root.heard != "" ? "«" + root.heard + "»" : root.phrase-thinking)
                 : root.state == "error" ? root.phrase-error : root.answer;
-            font-size: 28px;
+            font-size: Fit.text(28px);
             color: Theme.text;
             wrap: word-wrap;
             overflow: elide;
@@ -6761,15 +7149,13 @@ export component CompanionWindow inherits Window {
             y: (parent.height - self.height) / 2;
             width: 64px;
             height: 64px;
-            Rectangle {
+            Disc {
                 x: 4px;
                 y: 4px;
                 width: 56px;
                 height: 56px;
-                border-radius: 28px;
-                background: bar-stop.pressed ? Theme.surface-2 : Theme.bg.mix(root.state-color, 0.82);
-                border-width: 2px;
-                border-color: root.state-color.with-alpha(0.9);
+                fill: bar-stop.pressed ? Theme.surface-2 : Theme.bg.mix(root.state-color, 0.82);
+                ring: root.state-color.with-alpha(0.9);
                 Rectangle {
                     x: 19px;
                     y: 19px;
@@ -6832,10 +7218,9 @@ export component CompanionWindow inherits Window {
     // ---- Home Assistant's setup at work (after a choice, Configure, Check and repair): the
     // pop-up with a turning icon over the page, nothing to touch until it is done.
     // ---- Home Assistant's setup ended badly: its reason, until OK.
-    // Its end: "All set" (done) with the gold check, or what went wrong in red.
     if !root.ha-busy && root.ha-line != "" && root.desk && (root.desk-page == "ha" || root.desk-page == "ha-pick"): Dialog {
-        icon: root.ha-done ? Icons.check-circle-48 : Icons.alert-circle-64;
-        icon-color: root.ha-done ? Theme.accent : Theme.danger;
+        icon: Icons.alert-circle-64;
+        icon-color: Theme.danger;
         title: root.ha-line;
         confirm: root.t.ok;
         answered(yes) => {
@@ -6847,8 +7232,34 @@ export component CompanionWindow inherits Window {
         icon: Icons.refresh-44;
         spinning: true;
         busy-bar: true;
+        still: root.still;
         title: root.t.ha-working;
         text: root.ha-step != "" ? root.ha-step : root.t.ha-working-wait;
+    }
+
+    // ---- The intercom: a call that rings or is on, a message on its way or received. Under the
+    // house's question, over the rest (Home Assistant's view included); no veil: the character
+    // listening and speaking stays in sight, and a tap outside closes only what only tells.
+    if root.intercom-shown && !root.starting: Dialog {
+        scrim: false;
+        closable: root.intercom-closable;
+        icon-path: root.intercom-icon-path;
+        title: root.intercom-title;
+        text: root.intercom-text;
+        cancel: root.intercom-no;
+        cancel-small: root.intercom-small-no;
+        confirm: root.intercom-yes;
+        busy-bar: root.intercom-busy;
+        still: root.still;
+        centre-x: root.dialog-cx;
+        answered(yes) => {
+            root.intercom-answered(yes);
+        }
+        closed => {
+            if (root.intercom-closable) {
+                root.intercom-closed();
+            }
+        }
     }
 
     // ---- A house command waits for a yes (covers, valves): the question, No and Yes, the time
@@ -6876,6 +7287,7 @@ export component CompanionWindow inherits Window {
         confirm-icon: self.asking ? @image-url("") : Icons.undo-36;
         spinning: root.ask-working && !root.ask-done;
         busy-bar: root.ask-working && !root.ask-done;
+        still: root.still;
         left: root.ask-done ? root.done-left : self.asking ? root.ask-left : -1;
         centre-x: root.dialog-cx;
         answered(yes) => {
@@ -6916,9 +7328,11 @@ export component CompanionWindow inherits Window {
         }
     }
     control := Rectangle {
-        x: Grid.col-x - 24px;
+        // Clear of the figure of a wide scene, 8 px from the column (the sand under it may pass).
+        property <length> pad: Grid.wide-stage ? 8px : 24px;
+        x: Grid.col-x - self.pad;
         y: root.control-open ? 0 : -root.height;
-        width: Grid.col-width + 48px;
+        width: Grid.col-width + 24px + self.pad;
         height: root.height;
         background: Theme.bg;
         clip: true;
@@ -6939,7 +7353,7 @@ export component CompanionWindow inherits Window {
             compact: true;
             // Three to a row across the column.
             width: (Grid.col-width - 2 * 24px) / 3;
-            x: 24px + mod(i, 3) * (self.width + 24px);
+            x: control.pad + mod(i, 3) * (self.width + 24px);
             y: 24px + floor(i / 3) * (self.height + 12px);
             icon: t.key == "wifi" ? (Status.wifi-level >= 0 ? Status.wifi-icon(t.on ? Status.wifi-level : 0, true)
                     : t.on ? Icons.wifi-32 : Icons.wifi-off-32)
@@ -6960,7 +7374,7 @@ export component CompanionWindow inherits Window {
             }
         }
         LevelBar {
-            x: 24px;
+            x: control.pad;
             y: 364px;
             width: Grid.col-width;
             icon: root.volume == 0 ? Icons.volume-off-28
@@ -6973,7 +7387,7 @@ export component CompanionWindow inherits Window {
             }
         }
         LevelBar {
-            x: 24px;
+            x: control.pad;
             y: 448px;
             width: Grid.col-width - 136px - 16px;
             icon: Icons.brightness-6-28;
@@ -6985,7 +7399,7 @@ export component CompanionWindow inherits Window {
             }
         }
         Chip {
-            x: 24px + Grid.col-width - 136px;
+            x: control.pad + Grid.col-width - 136px;
             y: 452px;
             width: 136px;
             label: root.brightness-label;
@@ -6995,13 +7409,13 @@ export component CompanionWindow inherits Window {
             }
         }
         if root.music-playing: Rectangle {
-            x: 24px;
+            x: control.pad;
             y: 532px;
             width: Grid.col-width;
             height: 104px;
             border-radius: Grid.tile-radius;
             background: Theme.surface;
-            border-width: 1px;
+            border-width: max(1px, 1phx);
             border-color: Theme.line;
             Rectangle {
                 x: 16px;
@@ -7012,9 +7426,9 @@ export component CompanionWindow inherits Window {
                 clip: true;
                 background: Theme.surface-2;
                 Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: root.music-cover;
+                    width: Fit.fill(parent.width);
+                    height: Fit.fill(parent.height);
+                    source: Fit.shown(root.music-cover, self.width, self.height, 12px, true);
                     image-fit: ImageFit.cover;
                 }
                 // No cover art for this track: a note, never the previous track's picture.
@@ -7033,7 +7447,7 @@ export component CompanionWindow inherits Window {
                 y: 18px;
                 width: parent.width - 108px - 96px;
                 text: root.music-title;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 color: Theme.text;
                 overflow: elide;
             }
@@ -7042,7 +7456,7 @@ export component CompanionWindow inherits Window {
                 y: 56px;
                 width: parent.width - 108px - 96px;
                 text: root.music-artist + " · " + root.music-source;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: Theme.text-2;
                 overflow: elide;
             }
@@ -7109,7 +7523,7 @@ export component CompanionWindow inherits Window {
             }
             Text {
                 text: root.remote-sign;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 font-weight: 500;
                 color: Theme.text;
                 vertical-alignment: center;
@@ -7126,6 +7540,18 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
+    }
+
+    // ---- The body is about to start again (ui/restart.rs): over everything, on every page and
+    // over Home Assistant's view.
+    if root.restart-shown: RestartNotice {
+        centre-x: root.dialog-cx;
+        still: root.still;
+        title: root.restart-title;
+        text: root.restart-text;
+        note: root.restart-note;
+        seconds: root.restart-seconds;
+        left: root.restart-left;
     }
 
     // ---- The microphone's switch moved: a big card in the middle, over everything.

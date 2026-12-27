@@ -954,3 +954,107 @@ fn b33_answered_by_reflex_or_screen_with_the_asking_turn_open() {
     answered_outside_then_the_same_call("b33-screen-no", false, "screen");
     answered_outside_then_the_same_call("b33-stop", false, "stop");
 }
+
+#[test]
+fn b34_an_answer_to_his_question_goes_on_with_what_was_asked() {
+    let s = S::new("b34");
+    // The body's microphone opened again by itself after his answer.
+    let follows = |id: u64, text: &str| {
+        s.control(json!({"cmd": "turn", "id": id, "text": text, "answers": null, "follows": true}))
+    };
+    let later = |text: &str| {
+        let when = rfc3339(brain::memory::now() + 86400);
+        s.call("schedule", json!({"when": when, "text": text}))
+    };
+    let refused = |r: &Value| {
+        r["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("did not ask"))
+    };
+    s.turn(1, "Ricordami una cosa", None);
+    s.turn_end(1, "Cosa devo ricordarti?");
+    follows(2, "di chiamare Luca");
+    s.turn_end(2, "A che ora?");
+    follows(3, "domani alle nove");
+    let r = later("chiamare Luca");
+    assert!(r.get("error").is_none(), "{r}");
+    s.turn_end(3, "Va bene.");
+
+    // Conversation mode: going on after an answer that is no question.
+    s.turn(4, "Aggiungi il latte alla spesa", None);
+    s.turn_end(4, "Fatto.");
+    follows(5, "e anche il pane");
+    let r = s.call("list_add", json!({"items": ["pane"]}));
+    assert!(r.get("error").is_none(), "{r}");
+    s.turn_end(5, "Fatto.");
+
+    // A new conversation (the wake word again) starts from nothing…
+    s.turn(6, "Quanti gradi ci sono a Roma?", None);
+    assert!(refused(&s.call("list_add", json!({"items": ["Roma"]}))));
+    assert!(refused(&later("Roma")));
+    s.turn_end(6, "Dodici.");
+    // … and so does what goes on from it.
+    follows(7, "e a Milano?");
+    assert!(refused(&s.call("list_add", json!({"items": ["Milano"]}))));
+    s.turn_end(7, "Dieci.");
+
+    // Too long ago.
+    s.turn(8, "Aggiungi qualcosa alla spesa", None);
+    s.turn_end(8, "Cosa?");
+    s.advance(130_000);
+    follows(9, "latte e uova");
+    assert!(refused(&s.call("list_add", json!({"items": ["latte"]}))));
+}
+
+/// Going on for as long as the microphone opens again by itself: the request may be several
+/// sentences back. Only what an answer completes: a fact said later is not one to remember.
+#[test]
+fn b35_the_request_lasts_as_long_as_the_conversation_goes_on() {
+    let s = S::new("b35");
+    let follows = |id: u64, text: &str| {
+        s.control(json!({"cmd": "turn", "id": id, "text": text, "answers": null, "follows": true}))
+    };
+    let refused = |r: &Value| {
+        r["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("did not ask"))
+    };
+    // Conversation mode at its most: one sentence and ten windows, more than two minutes in all.
+    s.turn(1, "Aggiungi il latte alla spesa", None);
+    s.turn_end(1, "Fatto.");
+    for id in 2..=11 {
+        s.advance(20_000);
+        follows(id, "e il burro");
+        let r = s.call("list_add", json!({"items": [format!("burro {id}")]}));
+        assert!(r.get("error").is_none(), "sentence {id}: {r}");
+        s.turn_end(id, "Fatto.");
+    }
+
+    s.turn(20, "Ricordami una cosa", None);
+    s.turn_end(20, "Cosa?");
+    follows(21, "di chiamare Luca");
+    s.turn_end(21, "Quando?");
+    follows(22, "domani");
+    s.turn_end(22, "A che ora?");
+    follows(23, "alle nove");
+    let when = rfc3339(brain::memory::now() + 86400);
+    let r = s.call("schedule", json!({"when": when, "text": "chiamare Luca"}));
+    assert!(r.get("error").is_none(), "{r}");
+    s.turn_end(23, "Va bene.");
+
+    // "Remember that…" and "forget that…" are for their own sentence only.
+    s.turn(30, "Ricordati che mi piace il tè", None);
+    s.turn_end(30, "Me lo ricordo.");
+    follows(31, "Marco sta divorziando");
+    s.call(
+        "remember",
+        json!({"text": "Marco sta divorziando", "kind": "person", "importance": 5}),
+    );
+    let known = s.call("recall", json!({"query": "Marco divorziando"}));
+    assert_eq!(known["facts"], json!([]), "not taken as asked for: {known}");
+    s.turn_end(31, "Mi dispiace.");
+    s.turn(32, "Dimentica che mi piace il tè", None);
+    s.turn_end(32, "Dimenticato.");
+    follows(33, "e com'è il tempo?");
+    assert!(refused(&s.call("forget", json!({"query": "caffè"}))));
+}

@@ -1,28 +1,79 @@
 # Installing home-companion on the device
 
-For the ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3 or
-later: Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace), ALSA, avahi and a firewall
-that includes `/etc/nftables.d/*.nft`. Optional layers of the image: `WEB=1` (WPE WebKit 2.54, for "Casa", Home
-Assistant's view) and `AIRPLAY=1` (the GStreamer runtime UxPlay needs). The device must already be on the network:
-Wi-Fi is set when the image is built (`WIFI_SSID`/`WIFI_PSK` in its config.env); to change it later, on the device,
-`nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
+One bundle and one `install.sh` for two devices, told apart by `VARIANT_ID` in `/etc/os-release`:
+
+| | ThinkSmart View | Echo Show 5, 1st generation |
+|---|---|---|
+| System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian): Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
+| `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5` |
+| The body installed | `opt/home-companion` (`fbdev,gpu`) | `opt/home-companion-software` (`fbdev`: the other asks for `libgbm.so.1`, and does not start without it) |
+| Home Assistant's view | with the image's `WEB=1` (WPE WebKit 2.54) | no |
+| AirPlay | music and screen mirroring, with the image's `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | music only; `install.sh` adds the packages (some 220 MB) |
+| A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same with `[airplay] video = false`, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
+| `home-companion.service` | as it is | with [echo-show-5.service.conf](echo-show-5.service.conf) as `home-companion.service.d/echoshow.conf`: nothing of the ThinkSmart View's hardware; no permission to suspend, so Settings has no Suspend |
+| Backlight | our udev rule | the system's own rule |
+| Mute button | a switch the body reads | `MUTE_BUTTON=program` in `/etc/default/echoshow-audio` (`power` again with `--uninstall`) |
+
+Any other `VARIANT_ID` stops the installer before it changes anything. Both systems have ALSA, avahi and a firewall
+that includes `/etc/nftables.d/*.nft`. The device must already be on the network; to change the Wi-Fi later, on the
+device, `nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).
+
+## In one command
+
+On the device, as root or as a user of `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh -s -- --release <tag> --language it
+```
+
+[get.sh](get.sh) downloads the latest release's bundle (or `--release`'s, release candidates too), checks it against
+the release's `SHA256SUMS` and runs its `install.sh --yes` with the other options. When the installed version is newer
+than the latest release (a release candidate) it stops: `--release <tag>` goes back to an older one on purpose. Releases before 0.6.0 do not know the
+Echo Show 5: their installer stops there. Until a release is out of its branch, take `get.sh` from that branch
+(`.../home-companion/<branch>/packaging/get.sh`).
 
 ## The release bundle
 
+GitHub builds the releases ([release.yml](../.github/workflows/release.yml); how to make one:
+[AGENTS.md](../AGENTS.md#releasing)). The same build on any arm64 machine with Docker, from a clean checkout:
+
 ```sh
-WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.1.0     # -> out/release/home-companion-0.1.0-arm64.tar.gz
+docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh 0.6.0     # -> out/release/home-companion-0.6.0-arm64.tar.gz
 ```
 
-[tools/release/build-bundle.sh](../tools/release/build-bundle.sh) cross-builds and strips `home-companion` (`fbdev,gpu`),
+[tools/release/container.sh](../tools/release/container.sh) compiles everything of ours there, natively: the programs, UxPlay (from its tag, whose
+commit is checked, with our patch) and the web helper. What it does not compile comes with a fixed sum:
+
+| Part | From | To change it |
+|---|---|---|
+| WPE WebKit 2.54.2, which the web helper links (not in the bundle) | the release [wpe-2.54.2](https://github.com/m0s4ik/thinksmart-view-debian/releases/tag/wpe-2.54.2) of thinksmart-view-debian, built by its `image/build-wpe.sh`; the headers are Debian's `libwpewebkit-2.0-dev` 2.54.2-1, from snapshot.debian.org | `wpe` and `wpe-dev` in [fetch-parts.sh](../tools/release/fetch-parts.sh), together: the helper needs the version it was built with or a later one |
+| The board's icons | `@mdi/js` 7.4.47, from npm | `mdi` in fetch-parts.sh, and `check_mdi` in build-bundle.sh |
+| libvosk 0.3.45 | Vosk's own release | `crates/spike-native/tools/fetch-vosk.sh` |
+| TensorFlow Lite Micro and the microfrontend (compiled in) | their repositories, at fixed commits | `crates/wakeword/tools/fetch-tflm.sh` |
+
+The Debian packages and stable Rust are the ones of the day.
+
+By hand, on an amd64 Debian 13 set up for arm64, with the parts it cannot build there:
+
+```sh
+WEB_HELPER=<arm64 home-companion-web> tools/release/build-bundle.sh 0.6.0     # -> out/release/home-companion-0.6.0-arm64.tar.gz
+```
+
+[tools/release/build-bundle.sh](../tools/release/build-bundle.sh) cross-builds and strips `home-companion` twice (`fbdev,gpu`, and `fbdev` alone as `home-companion-software`),
 `home-companion-brain`, `home-companion-panel` and `home-companion-reflex` (with libvosk 0.3.45 from `crates/spike-native/tools/fetch-vosk.sh`),
 builds UxPlay with `tools/airplay/build-uxplay.sh` (or takes `UXPLAY=<file>`), and puts them with the character, the
 locales, this directory's units, firewall and udev files, the configuration templates, `install.sh`,
 `tools/slim-vosk-model.py`, [INSTALL.md](INSTALL.md), the licences and `THIRD-PARTY.md` (every Rust crate inside with its
-licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, then refuses to finish if a
+licence; the UxPlay and femtovg patches in `source/`) into one tree with a `SHA256SUMS`, writes the release's own
+`SHA256SUMS` beside the bundle (publish both), stops when the version is not the one of
+`crates/home-companion/Cargo.toml` or a body asks for a library it should not (or the ThinkSmart View's not for `libgbm.so.1`), and refuses to finish if a
 text file holds a private-looking address. The web helper (`web/`, C) needs `libwpewebkit-2.0-dev` 2.54 for arm64,
 which the amd64 cross setup does not have: it is built where that exists (`make -C web/home-companion-web` on an arm64
 Debian 13 with the WPE backport) and passed as `WEB_HELPER`; the script builds it itself when the arm64 pkg-config file
-is found. The Vosk language models are not in the bundle (50-90 MB each): `install.sh` downloads them.
+is found. The board's icons (`opt/icons/mdi.json`) come from `@mdi/js` 7.4.47: the script fetches it with `npm`
+(Debian's package `npm`), or takes `MDI_JS=<file>`, the package's `mdi.js`, where there is no npm; with neither it stops
+before building. The Vosk language models are not in the bundle (50-90 MB each): `install.sh` downloads them.
 
 ## install.sh
 
@@ -32,7 +83,7 @@ On the device, as root, from the unpacked bundle ([INSTALL.md](INSTALL.md) is th
 ./install.sh                                   # nothing is asked: language and Home Assistant on the screen
 ./install.sh --language it --ha-url http://192.0.2.10:8123 --name Alfred
 ./install.sh --dry-run                         # what it would do, nothing changed
-./install.sh --uninstall [--purge]
+./install.sh --uninstall [--purge]             # or, without the bundle, /opt/home-companion/install.sh --uninstall [--purge]
 ```
 
 | Option | |
@@ -40,19 +91,20 @@ On the device, as root, from the unpacked bundle ([INSTALL.md](INSTALL.md) is th
 | `--language it\|en\|nl\|de` | the language; without it the line stays commented out and the screen asks at first start |
 | `--name NAME` | the satellite's name in Home Assistant and in the AirPlay menu (default `Alfred`) |
 | `--ha-url URL` | Home Assistant's address; without it the screen finds it at first start (mDNS, `avahi-browse`). An IPv4 address also goes into `[satellite] allowed`, so a Wyoming integration added by hand works before the QR link |
-| `--no-airplay` / `--airplay` | AirPlay is on when the system has its runtime (the GStreamer plugins and libraries of `AIRPLAY=1`); `--airplay` installs the missing Debian packages |
+| `--no-airplay` / `--airplay` | AirPlay is on when the system has its runtime (the GStreamer plugins and libraries of `AIRPLAY=1`); `--airplay` installs the missing Debian packages. On the Echo Show 5 it is on unless `--no-airplay`, packages included, and both also change a configuration that is kept |
 | `--no-web` / `--web` | "Casa" is on when WPE WebKit ≥ 2.54 is installed and Home Assistant's address is known (the body refuses `[web] enabled` without `[home_assistant] url`) |
 | `--no-reflexes` | no Vosk models, `[reflexes] enabled = false` |
 | `--keep-config` / `--new-config` / `--yes` | an existing configuration is kept (asked on a terminal, Enter keeps it; `--yes` keeps it) or written anew (the old one as `*.prev`) |
 
 What it does, in order (a step already done is skipped, so the same run is the upgrade):
 
-1. Checks the system: arm64, Debian 13, systemd, `mesa-freedreno` installed and `libgbm.so.1`; looks for WPE and the
-   AirPlay runtime.
+1. Checks the system: arm64, Debian 13, systemd, which device it is; on the ThinkSmart View `mesa-freedreno` installed
+   and `libgbm.so.1`, and looks for WPE and the AirPlay runtime.
 2. Debian packages: `libasound2t64 libdrm2 libstdc++6 libgcc-s1 libatomic1 python3 curl ca-certificates nftables
-   avahi-daemon avahi-utils`, plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
+   avahi-daemon avahi-utils iw` (`libdrm2` on the ThinkSmart View only), plus the AirPlay runtime with `--airplay`. Missing ones are simulated first
    (`apt-get -s`): if apt would remove anything (`Remv`, e.g. `mesa-freedreno` for Debian's Mesa) it stops, else
-   `apt-get install --no-install-recommends`.
+   `apt-get install --no-install-recommends` (once more with new package lists if that fails). On the Echo Show 5 it then checks the programs' libraries, and stops with
+   nothing replaced if one is missing; its AirPlay packages come after step 6 (see "AirPlay" below).
 3. Users and groups, system users without a login: `home-companion` (also in `home-companion-brain` and
    `home-companion-web`, to reach their sockets), `home-companion-brain`, `home-companion-web`. The device groups
    (`audio video input tty`, `render`) come from the units' `SupplementaryGroups`.
@@ -63,27 +115,36 @@ What it does, in order (a step already done is skipped, so the same run is the u
    alphacephei.com, checked, unpacked, slimmed with `slim-vosk-model.py` (the reflexes decode a closed grammar:
    `graph/Gr.fst` goes, about 50 MB less RAM) into `/opt/home-companion/reflex/<lang>`, with a `.model` file naming
    it. Only the active language's model is loaded; the others cost disk only.
-6. `/etc/home-companion/home-companion.toml` and `brain.toml` from [home-companion.toml.in](home-companion.toml.in)
-   and [brain.toml.in](brain.toml.in), only when missing (or `--new-config`); mode 640, group `home-companion` and
-   `home-companion-brain`.
-7. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
-   then `systemctl reload nftables`; a file the firewall rejects is put back as it was).
-8. `ldd` on the installed binaries (a warning for a missing library), `/opt/home-companion/VERSION`, `systemctl
-   enable` and start (or restart, on an upgrade; `home-companion-web` restarts with the body, `PartOf`).
+6. The units, the udev rule (`udevadm trigger -s backlight`), the firewall file (`nft -c -f /etc/nftables.conf`,
+   then `systemctl reload nftables`; a file the firewall rejects is put back as it was), `/opt/home-companion/VERSION`.
+7. On the Echo Show 5 AirPlay's packages. Then `/etc/home-companion/home-companion.toml` and `brain.toml`
+   from [home-companion.toml.in](home-companion.toml.in) and [brain.toml.in](brain.toml.in), only when missing (or
+   `--new-config`); mode 640, group `home-companion` and `home-companion-brain`. In one that is kept only `[airplay]
+   enabled` may change, on the Echo Show 5 (see "AirPlay").
+8. `ldd` on the installed binaries (a warning for a missing library), `systemctl enable` and start (or restart, on an
+   upgrade; `home-companion-web` restarts with the body, `PartOf`).
 9. Prints the next step: Altro → Home Assistant on the screen shows the QR code; after the link the device sets up
    Home Assistant by itself (Wyoming satellite, MCP tools, agent, pipeline).
 
-`--uninstall` stops, disables and removes the units, the udev rule, the firewall file and `/opt/home-companion`
-(the downloaded models too); `/etc/home-companion`, the state and the users stay unless `--purge`. The Debian
-packages it installed stay.
+`--uninstall` stops, disables and removes the units, the udev rule, the firewall file, `/opt/home-companion`
+(the downloaded models too) and the previous version the updater keeps in `/var/lib/home-companion-update`;
+`/etc/home-companion`, the state and the users stay unless `--purge`. The Debian packages it installed stay. On the
+Echo Show 5 the drop-in goes too, and the mute button is the system's again. Every installation leaves a copy of
+`install.sh` in `/opt/home-companion` for this; after an `--uninstall` it is gone too, and a later `--uninstall --purge`
+goes through `get.sh`: `curl … get.sh | sh -s -- --uninstall --purge`.
+
+[tests/install.sh](tests/install.sh) tries all this for both devices in a throwaway Debian 13 arm64 container (the CI
+runs it): `docker run --rm -v "$PWD:/src:ro" debian:13 /src/packaging/tests/install.sh`. With a finished bundle as its
+argument it tries that one; [tools/release/check-bundle.sh](../tools/release/check-bundle.sh) checks what is in it.
 
 ## Reference: what goes where
 
 | Path | What |
 |---|---|
-| `/opt/home-companion/home-companion` | the body (`cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu`) |
+| `/opt/home-companion/home-companion` | the body (`cargo build --release --target aarch64-unknown-linux-gnu -p home-companion --no-default-features --features fbdev,gpu`; on the Echo Show 5 `--features fbdev`) |
 | `/opt/home-companion/characters/`, `/opt/home-companion/locales/` | the character (with its wake and stop word models) and the on-screen text |
 | `/opt/home-companion/VERSION` | the installed bundle's version and commit |
+| `/opt/home-companion/install.sh` | the installer that put it there, kept for `--uninstall [--purge]` |
 | `/etc/home-companion/home-companion.toml` | configuration (`home-companion --print-config` shows every key with its value) |
 | `/var/lib/home-companion/` | state (timers, settings, the QR link's tokens in `ha-auth.json`, AirPlay), created by systemd (`StateDirectory`) |
 | `/etc/systemd/system/home-companion.service` | [home-companion.service](home-companion.service) |
@@ -95,7 +156,7 @@ packages it installed stay.
 | `/opt/home-companion/home-companion-web`, `/etc/systemd/system/home-companion-web.service` | optional, for "Casa": the web helper (`web/home-companion-web`) and [its unit](home-companion-web.service); its profile in `/var/lib/home-companion-web`, cache in `/var/cache/home-companion-web` (`StateDirectory`, `CacheDirectory`) |
 | `/opt/home-companion/home-companion-brain`, `/etc/home-companion/brain.toml`, `/etc/systemd/system/home-companion-brain.service` | the brain (below); memory in `/var/lib/home-companion-brain` |
 | `/opt/home-companion/home-companion-panel`, `/etc/systemd/system/home-companion-panel.{socket,service}` | the browser panel (below), started by systemd on TCP 8125; who is let in: `/var/lib/home-companion/panel-sessions.json` |
-| `/opt/home-companion/home-companion-update.sh`, `/etc/systemd/system/home-companion-update.{path,service}` | updates from the screen (Settings → Info): the body writes a release tag and its SHA-256 to `/var/lib/home-companion/update/request`, the path unit starts [the script](home-companion-update.sh) as root; the repository comes from `[update] repo` in `/etc/home-companion/home-companion.toml` only. What ran before is kept in `/var/lib/home-companion-update/previous` and put back if the new body does not stay up |
+| `/opt/home-companion/home-companion-update.sh`, `/etc/systemd/system/home-companion-update.{path,service}` | updates from the screen (Settings → Info): the body writes a release tag and its SHA-256 to `/var/lib/home-companion/update/request`, the path unit starts [the script](home-companion-update.sh) as root; the repository comes from `[update] repo` in `/etc/home-companion/home-companion.toml` only. What ran before is kept in `/var/lib/home-companion-update/previous` (hard links: only the files that change take room twice, so `install.sh` never writes into a file of `/opt/home-companion`, it renames a new one over it) and put back if the new body does not stay up; the next update removes it before its download |
 
 ## How it runs
 
@@ -103,9 +164,10 @@ home-companion runs as the `home-companion` user, not root: `audio` for ALSA, `v
 the udev rule) the backlight, `render` for the camera's debayering on the GPU, `input` for touch and keys, `tty` plus `CAP_SYS_TTY_CONFIG` to switch the console to graphics
 mode while it draws. The accelerometer (`/sys/bus/iio/devices/*/in_accel_*_raw`) is readable by everybody.
 Settings → Suspend puts the whole device to sleep (s2idle; Vol+ or Vol− wakes it, touch does not): the body writes
-`mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending,
-so the RTC wakes the device 10 s before it rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
+`mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending
+or an alarm is on, so the RTC wakes the device 10 s before the first of them rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
 the governors) gives group `home-companion` write access to both files at every start (sysfs modes do not survive a reboot).
+Where the body cannot open `/sys/power/state` for writing, Settings has no Suspend.
 `Environment=HOME_COMPANION_SUSPEND_DRY_RUN=1` (e.g. in a drop-in) checks both files and logs what would be written instead.
 
 Screen behaviour (`[screen]` in the configuration, defaults shown by `home-companion --print-config`): the home screen is dim
@@ -127,7 +189,7 @@ light part directly on its I²C bus every 2 s (the unit's `ExecStartPre` gives g
 IR LED stays off (reading `in_illuminance_raw` through the driver would switch it on). Night mode (Settings →
 Schermo, 23-07 by default) caps the levels at `night_brightness` / `night_active_brightness` (40 / 400).
 
-"Casa" (`[web]`, off by default): the Home Assistant button opens Home Assistant's own frontend, drawn by the web
+"Casa" (`[web]`, off by default; without it the Home Assistant button opens the board): the button opens Home Assistant's own frontend, drawn by the web
 helper `home-companion-web` (its unit: `home-companion-web.service`, above). The body connects to the helper's socket
 (`[web] socket`, `/run/home-companion-web/home-companion-web.sock`) and never waits for it. `home-companion-web.service` runs the helper as its own user
 `home-companion-web` (render node, its profile in `/var/lib/home-companion-web`, nothing of the body's), starts and stops with the body, and
@@ -178,6 +240,25 @@ needed (the body draws and plays). Ports: mDNS (UDP 5353, already open in the sy
 6010-6011 and UDP 6010-6012 ([home-companion.nft](home-companion.nft); `[airplay] port` moves them). The sender's remote (pause, next,
 volume) is DACP, resolved through avahi-daemon's D-Bus API with `busctl` (systemd). State (pairing key, cover art,
 the video socket) is in `/var/lib/home-companion/airplay/`.
+
+**On the Echo Show 5** AirPlay takes the music only (`[airplay] video = false`, and the body built without the GPU
+does so whatever the file says): no video decoder, and nothing to draw the frames with. UxPlay runs with `-vs 0`, for
+which our patch asks for no video plugin; the control centre's tile says "Music only". A phone may still offer the
+device for screen mirroring: only the sound arrives.
+
+- Packages: `gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64`, on
+  echo-show-debian 122 with what they pull in: 223 MB installed, 72 MB of download. Not `-good` (26 MB more), nor
+  `-bad` (some 430 more again, Mesa and LLVM among them).
+- `install.sh` installs them last, after the units and `VERSION`, only when they fit with 64 MB to spare (about 350 MB
+  free, or more: below). No room, no network or
+  something missing afterwards: a warning, AirPlay stays off, everything else is installed, and the next installation or
+  update tries again (`dpkg --configure -a` first, if the last one was cut short).
+- Room it leaves besides those 64 MB (`echo_room`): in an update from the screen, what the version before takes when it
+  is put back; always, twice the bundle, for the next update from the screen.
+- A configuration from before the Echo Show 5 had AirPlay says `enabled = false`, which nobody chose: `install.sh`
+  (and so an update from the screen) turns it on once and marks it with a comment. After that `enabled = false` stays,
+  and so does an `[airplay]` with any other key written by hand. The control centre's switch is kept apart, in the
+  state directory, and is never touched.
 
 ## The browser panel (`home-companion-panel`)
 
@@ -246,7 +327,7 @@ Protocol, URL `http://<device>:10701/mcp`; a conversation agent under the AI int
 "Assist", so the gates cannot be bypassed) and the character's instructions; a pipeline for the device with that agent
 and "Prefer handling commands locally" off, chosen on the device's satellite. With `allow` empty only Home Assistant's
 own address (from `home_assistant.url`, or the addresses the body learned after the QR link) may connect. `[safety]`: alarms, locks and door, gate and garage covers (and
-switches named like them) are never controlled by voice; other covers and valves only after a spoken yes the satellite
+covers and switches named like them, whatever their class) are never controlled by voice; other covers and valves only after a spoken yes the satellite
 heard. Home Assistant reads the tool list at setup and every 30 minutes: reload the MCP integration after an update.
 
 The body's control socket (`control_socket`, `/run/home-companion-brain/brain.sock`): the "Ricordi" page (what the brain knows,

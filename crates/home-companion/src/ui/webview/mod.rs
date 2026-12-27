@@ -267,7 +267,8 @@ pub fn set_ha_link(up: bool, last_seen: i64) {
     HA_DOWN.store(!up, Ordering::Relaxed);
 }
 
-/// This body has "Casa" (`[web] enabled`, not a demo).
+/// This body has "Casa" (`[web] enabled`, built with the GPU, not a demo). A view that is only out
+/// of order (its helper down, the GPU not there today) is still present: it says so itself.
 pub fn present() -> bool {
     PRESENT.load(Ordering::Relaxed)
 }
@@ -668,7 +669,7 @@ thread_local! {
 impl<S: Screen> Casa<S> {
     /// Sets up "Casa" on the UI thread (after the window exists) and starts the connection.
     pub fn new(ui: Rc<Ui<S>>, opts: WebOptions) -> Rc<Self> {
-        PRESENT.store(true, Ordering::Relaxed);
+        PRESENT.store(cfg!(feature = "gpu"), Ordering::Relaxed);
         if !opts.gpu {
             log::warn!("web view: not the GPU renderer: \"Casa\" shows a card instead of the page");
         }
@@ -1087,7 +1088,7 @@ impl<S: Screen> Casa<S> {
     /// How far the page goes to be out of the screen: across, for the side edges.
     fn slide_length(&self) -> f32 {
         match self.inner.borrow().place.edge {
-            controls::Edge::Left | controls::Edge::Right => controls::VIEW_W,
+            controls::Edge::Left | controls::Edge::Right => controls::view_w(),
             controls::Edge::Top | controls::Edge::Bottom => controls::VIEW_H,
         }
     }

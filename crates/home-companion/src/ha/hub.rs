@@ -83,6 +83,10 @@ pub enum HubMsg {
     Card(CardEvent),
     /// Home Assistant asks the screen to wake (true) or sleep (false).
     Screen(bool),
+    /// A signal of the intercom (crate::intercom), maybe for another device.
+    Intercom(crate::intercom::Signal),
+    /// The house's voice satellites, or their rooms, may have changed.
+    RoomsChanged,
     /// The lists and calendars that exist (the choosing page).
     Entities(Entities),
     /// The lists shown now, in order, with their names (a list left out disappears).
@@ -169,6 +173,21 @@ pub fn card_subscriptions(first: u64) -> [String; 2] {
 /// The `subscribe_events` message for the screen event.
 pub fn screen_subscription(id: u64) -> String {
     json!({"id": id, "type": "subscribe_events", "event_type": events::SCREEN_EVENT}).to_string()
+}
+
+/// The `subscribe_events` message for the intercom's signals.
+pub fn intercom_subscription(id: u64) -> String {
+    json!({"id": id, "type": "subscribe_events", "event_type": crate::intercom::EVENT}).to_string()
+}
+
+/// The `subscribe_events` messages for what changes the intercom's rooms, ids from `first`.
+pub fn rooms_subscriptions(first: u64) -> [String; 3] {
+    let mut id = first;
+    crate::intercom::REGISTRY_EVENTS.map(|t| {
+        let m = json!({"id": id, "type": "subscribe_events", "event_type": t}).to_string();
+        id += 1;
+        m
+    })
 }
 
 /// The `fire_event` message: `data` with this device's name as `device`.
@@ -519,14 +538,21 @@ fn session(
     let first_card_id = take_id();
     let _second_card_id = take_id();
     let screen_id = take_id();
+    let intercom_id = take_id();
+    let first_rooms_id = take_id();
+    let _ = (take_id(), take_id());
     let initial = [json!({"id": entities_id, "type": "render_template",
                           "template": ENTITIES_TEMPLATE, "report_errors": true})
     .to_string()];
-    let screen_sub = [screen_subscription(screen_id)];
+    let screen_sub = [
+        screen_subscription(screen_id),
+        intercom_subscription(intercom_id),
+    ];
     for m in initial
         .iter()
         .chain(&card_subscriptions(first_card_id))
         .chain(&screen_sub)
+        .chain(&rooms_subscriptions(first_rooms_id))
     {
         ws.send_text(m).map_err(lost)?;
     }
@@ -854,6 +880,16 @@ fn session(
                 } else if is_event && let Some(on) = events::parse_screen(&v, &cfg.device) {
                     log::info!(event = "ha_screen", on; "screen from Home Assistant: {}", if on { "on" } else { "off" });
                     if tx.send(HubMsg::Screen(on)).is_err() {
+                        ws.close();
+                        return Ok(());
+                    }
+                } else if is_event && let Some(s) = crate::intercom::parse_signal(&v) {
+                    if tx.send(HubMsg::Intercom(s)).is_err() {
+                        ws.close();
+                        return Ok(());
+                    }
+                } else if is_event && crate::intercom::moves_rooms(&v) {
+                    if tx.send(HubMsg::RoomsChanged).is_err() {
                         ws.close();
                         return Ok(());
                     }
@@ -1401,6 +1437,13 @@ mod tests {
         assert_eq!(c2["event_type"], "home_companion_card_dismiss");
         let c3 = read_frame(&mut s, &mut buf);
         assert_eq!(c3["event_type"], "home_companion_screen");
+        let c4 = read_frame(&mut s, &mut buf);
+        assert_eq!(c4["event_type"], "home_companion_intercom");
+        let registries = crate::intercom::REGISTRY_EVENTS.map(|t| {
+            let c = read_frame(&mut s, &mut buf);
+            assert_eq!(c["event_type"], t);
+            c["id"].clone()
+        });
         // Home Assistant tells what exists: every todo list is subscribed (nothing chosen).
         send(
             &mut s,
@@ -1475,6 +1518,16 @@ mod tests {
             );
             assert_eq!(next(&rx), HubMsg::Screen(want));
         }
+        // A satellite removed; a light's change says nothing.
+        for id in ["light.x", "assist_satellite.old"] {
+            send(
+                &mut s,
+                &json!({"id": registries[0], "type": "event", "event": {
+                    "event_type": "entity_registry_updated",
+                    "data": {"action": "remove", "entity_id": id}}}),
+            );
+        }
+        assert_eq!(next(&rx), HubMsg::RoomsChanged);
         // An event for Home Assistant's bus, with this device's name; a refusal is not fatal.
         tx.send(HubCmd::Fire {
             event_type: "home_companion_conversation".into(),

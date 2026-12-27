@@ -38,6 +38,8 @@ pub struct Samples {
     pub radio: crate::ui::radio_view::RadioSource,
     /// The background sounds with two on and the sleep timer.
     pub sounds: crate::ui::sounds_view::SoundsSource,
+    /// Two other rooms, and a message heard.
+    pub intercom: crate::ui::intercom_view::IntercomSource,
 }
 
 impl Samples {
@@ -58,6 +60,7 @@ impl Samples {
             picks: &[],
             radio: Some(&self.radio),
             sounds: Some(&self.sounds),
+            intercom: Some(&self.intercom),
         }
     }
 }
@@ -234,8 +237,37 @@ pub fn samples(l: &Locale) -> Samples {
         radio: crate::ui::radio_view::source(Some(&radio_status(l)), &radio_favourites(l), &|k| {
             l.text(k).to_string()
         }),
-        sounds: crate::ui::sounds_view::source(&sounds_status(true), &|k| l.text(k).to_string())
-            .unwrap_or_default(),
+        sounds: {
+            let s = sounds_status(true);
+            let order = crate::ui::sounds_view::PadOrder::fresh(&s);
+            crate::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
+                .unwrap_or_default()
+        },
+        intercom: crate::ui::intercom_view::source(
+            &intercom_home(l, 2, Some(true)),
+            &|t| local_hm(t).0,
+            &|k| l.text(k).to_string(),
+        )
+        .unwrap_or_default(),
+    }
+}
+
+/// The intercom's widget with that many other rooms, and a message an hour ago (heard or not).
+pub fn intercom_home(l: &Locale, rooms: usize, last: Option<bool>) -> crate::intercom::Home {
+    let names: Vec<String> = l
+        .sample("intercom_names")
+        .split('|')
+        .map(String::from)
+        .collect();
+    crate::intercom::Home {
+        last: last.map(|heard| crate::intercom::LastMessage {
+            // The longest name, where there are many.
+            from: names[if rooms > 4 { 4 } else { 0 }].clone(),
+            at: super::DEMO_NOW as i64 - 3_600,
+            heard,
+            voice: true,
+        }),
+        rooms: Some(names.into_iter().take(rooms).collect()),
     }
 }
 
@@ -293,6 +325,13 @@ pub fn radio_favourites(l: &Locale) -> Vec<Station> {
         .enumerate()
         .map(|(i, (name, (tags, codec, rate)))| station(i as u32 + 1, name, tags, codec, rate))
         .collect()
+}
+
+/// The stations' names made as long as Radio Browser's real ones get.
+pub fn lengthen(stations: &mut [Station]) {
+    for s in stations {
+        s.name = format!("{} Internationalradio Around the Clock 320k", s.name);
+    }
 }
 
 /// The first favourite on air with a title.

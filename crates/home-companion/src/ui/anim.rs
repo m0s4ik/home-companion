@@ -27,9 +27,10 @@
 //! - **the More page**: the same with `more_in` (he turns to its tiles), `more_hold` now and then
 //!   and `more_out`. Going from one of these pages to the other puts the first page's things
 //!   away (its `_out`) before the second's `_in`.
-//! - **the microphone off**: the same with `muted_in` (the earmuffs and the tape), the `muted`
-//!   loop and `muted_out`. `muted_out` is `muted_in` backwards: switched on again while the
-//!   earmuffs go on, they come off from that same picture (and the other way round).
+//! - **the microphone switched off or on**: its lamp ([`Sequencer::set_lamp`]) is lit while it is
+//!   off, over whatever plays. On the home `cord` plays once, after the clip under way (he pulls
+//!   the lamp's cord), and the lamp changes at the pull; anywhere else it changes at once. Either
+//!   way its light comes and goes in a few frames ([`Sequencer::lamp_light`]).
 //! - **the Home Assistant page**: `ha_in` (the laptop), `ha_hold` in a loop; while a job runs,
 //!   `ha_type_in`, `ha_type` in a loop, then `ha_type_out` (`ha_type_in` backwards) when it ends;
 //!   leaving the page, the keys first, then `ha_out`.
@@ -154,8 +155,6 @@ pub enum Mode {
     Settings,
     /// The More page: `more_in`, then `more_hold` now and then.
     More,
-    /// The microphone off: `muted_in` (the earmuffs), then the `muted` loop.
-    Muted,
     /// The Home Assistant page: `ha_in` (the laptop), then `ha_hold` in a loop.
     Ha,
     /// The Home Assistant link pages: `link_in` (the plug), then `link_hold` in a loop.
@@ -216,14 +215,6 @@ const MORE: Act = Act {
     leave: Leave::Finish,
     linger: false,
 };
-const MUTED: Act = Act {
-    into: "muted_in",
-    hold: "muted",
-    out: "muted_out",
-    mirrored: true,
-    leave: Leave::Cut,
-    linger: false,
-};
 const HA: Act = Act {
     into: "ha_in",
     hold: "ha_hold",
@@ -260,10 +251,9 @@ const SATISFIED: Act = Act {
 };
 
 /// What the character can hold, outermost first: the modes' things.
-const STACKS: [&[Act]; 7] = [
+const STACKS: [&[Act]; 6] = [
     &[SETTINGS],
     &[MORE],
-    &[MUTED],
     &[HA],
     &[HA, TYPING],
     &[LINK],
@@ -276,11 +266,10 @@ impl Mode {
         match self {
             Mode::Settings => STACKS[0],
             Mode::More => STACKS[1],
-            Mode::Muted => STACKS[2],
-            Mode::Ha => STACKS[3],
-            Mode::HaBusy => STACKS[4],
-            Mode::Link => STACKS[5],
-            Mode::Satisfied => STACKS[6],
+            Mode::Ha => STACKS[2],
+            Mode::HaBusy => STACKS[3],
+            Mode::Link => STACKS[4],
+            Mode::Satisfied => STACKS[5],
             _ => &[],
         }
     }
@@ -363,6 +352,61 @@ enum Under {
     Ended(&'static str),
 }
 
+/// The clip of the pull at the cord of the microphone's lamp.
+pub const CORD: &str = "cord";
+
+/// How long a pull waits for the clip under way to end, and for its sheet; then the lamp changes
+/// without it.
+const CORD_WAIT: Duration = Duration::from_secs(10);
+
+/// A home clip that started this little ago has not left the idle pose yet: the pull takes its
+/// place (the switch on the device wakes the screen, and `wake` lasts 5 s).
+const BARELY: Duration = Duration::from_millis(250);
+
+/// The light of the microphone's lamp (with its cord) and that of its glow, from the frame in which
+/// it changes, at [`LIGHT_FPS`]: the glow comes after the lamp and goes before it.
+const LIGHT_ON: [(f32, f32); 6] = [
+    (0.35, 0.05),
+    (0.65, 0.30),
+    (0.83, 0.58),
+    (0.93, 0.80),
+    (0.98, 0.93),
+    (1.0, 1.0),
+];
+const LIGHT_OFF: [(f32, f32); 5] = [
+    (0.70, 0.45),
+    (0.42, 0.15),
+    (0.22, 0.03),
+    (0.09, 0.0),
+    (0.0, 0.0),
+];
+pub const LIGHT_FPS: f32 = 16.0;
+
+/// Where the lamp's light is on its way.
+#[derive(Debug, Default, Clone, Copy)]
+enum Light {
+    /// As it stays, lit or out.
+    #[default]
+    Whole,
+    /// Changing since then.
+    Since(Instant),
+    /// Still at that step (the demos).
+    Step(u32),
+}
+
+/// The lamp lit while the microphone is off.
+#[derive(Debug, Default)]
+struct Lamp {
+    lit: bool,
+    light: Light,
+    /// As the microphone wants it: the lamp follows at the pull, or at once without one.
+    want: bool,
+    /// The frame of [`CORD`] at which it changes.
+    pull: u32,
+    /// The pull still to play, and until when it may start.
+    asked: Option<Instant>,
+}
+
 #[derive(Debug)]
 pub struct Sequencer {
     clips: HashMap<&'static str, Timing>,
@@ -379,6 +423,7 @@ pub struct Sequencer {
     protect: Option<(&'static str, Instant)>,
     /// The idle gesture played last ([`IDLES`]): the next one is another, in turn.
     last_idle: Option<&'static str>,
+    lamp: Lamp,
 }
 
 /// The idle gestures, played in turn on the home while the screen is awake: `idle` and the
@@ -398,7 +443,115 @@ impl Sequencer {
             fade_in: None,
             protect: None,
             last_idle: None,
+            lamp: Lamp::default(),
         }
+    }
+
+    /// The microphone went off (`on`: its lamp is to be lit) or on again. With `pull` (the frame
+    /// of [`CORD`] at which the lamp changes) and on the home, he pulls the cord; else the lamp
+    /// changes at the next picture. A change of mind before the pull: the lamp stays as it is, one
+    /// after it: he pulls again.
+    pub fn set_lamp(&mut self, on: bool, pull: Option<u32>, now: Instant) {
+        if on == self.lamp.want {
+            return;
+        }
+        self.lamp.want = on;
+        self.lamp.asked = None;
+        let Some(pull) = pull else { return };
+        self.lamp.pull = pull;
+        if on == self.lamp.lit || self.mode != Mode::Home || self.pulling(now) {
+            return;
+        }
+        self.lamp.asked = Some(now + CORD_WAIT);
+        if let Home::Clip { clip, start } = self.home
+            && (clip == "wake" || IDLES.contains(&clip))
+            && now.saturating_duration_since(start) < BARELY
+        {
+            self.home = Home::Still;
+        }
+    }
+
+    /// Whether the lamp is lit (or on its way to it), as of the last [`Sequencer::show`].
+    pub fn lamp(&self) -> bool {
+        self.lamp.lit
+    }
+
+    /// The light of the lamp and of its glow at `now`, 0 (out) to 1.
+    pub fn lamp_light(&self, now: Instant) -> (f32, f32) {
+        let steps = self.light_steps();
+        steps[self.lamp_step(now).min(steps.len() - 1)]
+    }
+
+    fn light_steps(&self) -> &'static [(f32, f32)] {
+        if self.lamp.lit { &LIGHT_ON } else { &LIGHT_OFF }
+    }
+
+    /// The step of the light at `now` (past the last one: it has arrived).
+    fn lamp_step(&self, now: Instant) -> usize {
+        match self.lamp.light {
+            Light::Whole => usize::MAX,
+            Light::Since(t) => {
+                (now.saturating_duration_since(t).as_secs_f64() * LIGHT_FPS as f64) as usize
+            }
+            Light::Step(n) => n as usize,
+        }
+    }
+
+    /// The lamp's light is coming or going: the frame timer must run.
+    pub fn lamp_changing(&self, now: Instant) -> bool {
+        matches!(self.lamp.light, Light::Since(_))
+            && self.lamp_step(now) < self.light_steps().len() - 1
+    }
+
+    /// The lamp's light held at `step` of its change (None: arrived), for the demos.
+    pub fn hold_lamp(&mut self, step: Option<u32>) {
+        self.lamp.light = Light::Step(step.unwrap_or(u32::MAX));
+    }
+
+    /// The start of [`CORD`] if it is under way, and its timing.
+    fn cord(&self) -> Option<(Instant, Timing)> {
+        let start = match (self.mode, self.home, self.night, self.tools) {
+            (Mode::Home, Home::Clip { clip: CORD, start }, _, _) => start,
+            (Mode::Night, _, Night::Finish { clip: CORD, start }, _) => start,
+            (m, _, _, Tools::Clip { clip: CORD, start }) if m.staged() => start,
+            _ => return None,
+        };
+        Some((start, *self.clips.get(CORD)?))
+    }
+
+    /// [`CORD`] is under way, its pull still to come.
+    fn pulling(&self, now: Instant) -> bool {
+        self.cord()
+            .is_some_and(|(start, t)| t.at(now.saturating_duration_since(start)) < self.lamp.pull)
+    }
+
+    /// The lamp as the microphone wants it, unless a pull is still to come.
+    fn light(&mut self, now: Instant) {
+        if self.mode != Mode::Home || self.lamp.asked.is_some_and(|t| now >= t) {
+            self.lamp.asked = None;
+        }
+        if self.lamp.asked.is_some() || self.pulling(now) || self.lamp.lit == self.lamp.want {
+            return;
+        }
+        // From the light it has, if it was still on its way the other way: never a jump back.
+        let had = self.lamp_light(now).0;
+        self.lamp.lit = self.lamp.want;
+        if matches!(self.lamp.light, Light::Step(_)) {
+            return;
+        }
+        let skipped = if self.lamp.lit {
+            LIGHT_ON.iter().position(|l| l.0 > had)
+        } else {
+            LIGHT_OFF.iter().position(|l| l.0 < had)
+        };
+        // Its steps are the clip's frames from the pull on, also when this tick came late.
+        let from = self
+            .cord()
+            .map(|(start, t)| start + Duration::from_secs_f64(self.lamp.pull as f64 / t.fps as f64))
+            .filter(|t| *t <= now)
+            .unwrap_or(now);
+        let before = Duration::from_secs_f64(skipped.unwrap_or(0) as f64 / LIGHT_FPS as f64);
+        self.lamp.light = Light::Since(from.checked_sub(before).unwrap_or(from));
     }
 
     /// The idle gesture to play now: the one after the last played among those the character
@@ -467,7 +620,7 @@ impl Sequencer {
 
     /// A new mode starts its loop from the first frame; the same mode goes on. Home to night
     /// finishes the home clip under way and falls asleep; night to home wakes up from sleep.
-    /// Into and out of the modes with things (settings, More, muted, Home Assistant): the clip
+    /// Into and out of the modes with things (settings, More, Home Assistant): the clip
     /// under way is finished (or turned back, [`Sequencer::turn`]), then what is held but not
     /// wanted is put away, then what is wanted comes out.
     pub fn set_mode(&mut self, mode: Mode, now: Instant) {
@@ -690,6 +843,7 @@ impl Sequencer {
         };
         let held = current.map_or(&[][..], held_after);
         current.is_some_and(|c| clips.contains(&c))
+            || (self.lamp.asked.is_some() && clips.contains(&CORD))
             || self
                 .mode
                 .stack()
@@ -723,6 +877,7 @@ impl Sequencer {
     /// The picture at `now` (advances the home sequence).
     pub fn show(&mut self, now: Instant, awake: bool) -> Show {
         let show = self.picture(now, awake);
+        self.light(now);
         let current = match (self.mode, self.home, self.tools) {
             (Mode::Home, Home::Clip { clip, start }, _) => Some((clip, start)),
             (m, _, Tools::Clip { clip, start }) if m.staged() => Some((clip, start)),
@@ -752,7 +907,6 @@ impl Sequencer {
             Mode::Night => self.night(now),
             Mode::Settings
             | Mode::More
-            | Mode::Muted
             | Mode::Ha
             | Mode::HaBusy
             | Mode::Link
@@ -780,7 +934,6 @@ impl Sequencer {
             Mode::Night => !matches!(self.night, Night::Still { .. }),
             Mode::Settings
             | Mode::More
-            | Mode::Muted
             | Mode::Ha
             | Mode::HaBusy
             | Mode::Link
@@ -794,8 +947,12 @@ impl Sequencer {
     }
 
     /// [`Self::moving`] at `now`: false also while a loop rests in its pause (its last frame
-    /// stays, nothing to redraw) with more than [`REST_WAKE`] of it left.
+    /// stays, nothing to redraw) with more than [`REST_WAKE`] of it left; true while the lamp's
+    /// light changes, whatever he does.
     pub fn moving_now(&self, now: Instant, awake: bool) -> bool {
+        if self.lamp_changing(now) {
+            return true;
+        }
         let name = match self.mode {
             Mode::Loading => "loading",
             Mode::Loop(name) => name,
@@ -910,9 +1067,35 @@ impl Sequencer {
         }
     }
 
+    fn last_frame(&self, clip: &'static str) -> Show {
+        match self.clips.get(clip) {
+            Some(t) => Show::Frame {
+                clip,
+                index: t.frames - 1,
+            },
+            None => Show::Pose,
+        }
+    }
+
     fn home(&mut self, now: Instant, awake: bool) -> Show {
         let first = ["wake", "idle"].into_iter().find(|n| self.has(n));
         loop {
+            // The lamp's cord, between two clips: once its sheet is there; until then nothing else
+            // starts.
+            if self.lamp.asked.is_some_and(|t| now < t) && !matches!(self.home, Home::Clip { .. }) {
+                if self.has(CORD) {
+                    self.lamp.asked = None;
+                    self.home = Home::Clip {
+                        clip: CORD,
+                        start: now,
+                    };
+                } else {
+                    return match self.home {
+                        Home::Pause { clip, .. } => self.last_frame(clip),
+                        _ => Show::Pose,
+                    };
+                }
+            }
             match self.home {
                 Home::Still => {
                     if !awake {
@@ -953,6 +1136,10 @@ impl Sequencer {
                         };
                         continue;
                     }
+                    if self.lamp.asked.is_some() {
+                        self.home = Home::Pause { clip, until: end };
+                        continue;
+                    }
                     // A clip asked for once while this one played: now.
                     if let Some((next, _)) = self.once.filter(|(c, t)| end < *t && self.has(c)) {
                         self.once = None;
@@ -977,13 +1164,7 @@ impl Sequencer {
                         return Show::Pose;
                     }
                     if now < until {
-                        return match self.clips.get(clip) {
-                            Some(t) => Show::Frame {
-                                clip,
-                                index: t.frames - 1,
-                            },
-                            None => Show::Pose,
-                        };
+                        return self.last_frame(clip);
                     }
                     self.home = Home::Clip {
                         clip: self.next_idle().or(first).unwrap_or(clip),
@@ -1057,26 +1238,43 @@ impl Playhead {
     }
 }
 
+/// An animation's sheet, its plate flattened to `bg`, its frames reduced to `shown` if given.
+pub fn load_sheet(
+    a: &Animation,
+    shown: Option<(u32, u32)>,
+    bg: character::Rgb,
+) -> Result<Sheet, String> {
+    let mut sheet = Sheet::load(&a.file, a.size)?;
+    sheet.flatten(bg, super::screen::PLATE_TOLERANCE);
+    Ok(match shown.filter(|s| *s != a.size) {
+        Some((w, h)) => super::picture::reduce_sheet(&sheet, w, h),
+        None => sheet,
+    })
+}
+
 /// Decodes the sheets of `anims` in a thread, in the given order (the loading animation first),
 /// each sheet once even when animations share it. Sends each animation as soon as its sheet is
 /// ready (their plates flattened to `bg`, like the poses); a sheet that fails is logged and its animations are left out (the still pose shows).
-pub fn load_in_background(anims: Vec<Animation>, bg: character::Rgb) -> Receiver<Clip> {
+/// Each with the size of its frames on the panel, if they are to be reduced to it (ui/picture.rs).
+pub fn load_in_background(
+    anims: Vec<(Animation, Option<(u32, u32)>)>,
+    bg: character::Rgb,
+) -> Receiver<Clip> {
     let (tx, rx) = channel();
     let _ = std::thread::Builder::new()
         .name("animations".into())
         .spawn(move || {
-            // Sheet file and frame size -> the decoded sheet (None: it failed).
-            type Key = (PathBuf, (u32, u32));
+            // Sheet file, frame size and size on the panel -> the decoded sheet (None: it failed).
+            type Key = (PathBuf, (u32, u32), Option<(u32, u32)>);
             let mut done: HashMap<Key, Option<Arc<Sheet>>> = HashMap::new();
-            for a in anims {
-                let key = (a.file.clone(), a.size);
+            for (a, shown) in anims {
+                let key = (a.file.clone(), a.size, shown);
                 let sheet = done
                     .entry(key)
                     .or_insert_with(|| {
                         let t = Instant::now();
-                        match Sheet::load(&a.file, a.size) {
-                            Ok(mut s) => {
-                                s.flatten(bg, super::screen::PLATE_TOLERANCE);
+                        match load_sheet(&a, shown, bg) {
+                            Ok(s) => {
                                 log::info!(
                                     "animation sheet {}: {} frames {}x{}, {:.1} MB of changes, decoded in {} ms",
                                     a.file.display(),
@@ -1708,127 +1906,252 @@ mod tests {
         assert_eq!(s.show(t0 + ms(1520), true), frame("more_out", 0));
     }
 
-    /// `seq` with the earmuffs: muted_in and muted_out 8 frames (0.5 s), the muted loop 4
-    /// frames (0.25 s) with no pause.
-    fn muted_seq(t0: Instant) -> Sequencer {
+    /// `seq` with the pull at the lamp's cord: 8 frames (0.5 s), the lamp changes at [`PULL`].
+    fn cord_seq(t0: Instant) -> Sequencer {
         let mut s = seq(t0);
-        for (name, frames) in [("muted_in", 8), ("muted", 4), ("muted_out", 8)] {
-            s.add(
-                name,
-                Timing {
-                    frames,
-                    fps: 16.0,
-                    pause: 0.0,
-                },
-            );
-        }
+        s.add(CORD, CORD_T);
         s
     }
 
-    const MUTED_CLIPS: [&str; 2] = ["muted_in", "muted_out"];
+    const PULL: u32 = 4;
+    const CORD_T: Timing = Timing {
+        frames: 8,
+        fps: 16.0,
+        pause: 0.0,
+    };
 
     #[test]
-    fn muted_puts_the_earmuffs_on_loops_and_takes_them_off() {
+    fn the_lamp_changes_at_the_pull_both_ways() {
         let t0 = Instant::now();
-        let mut s = muted_seq(t0);
-        s.set_mode(Mode::Muted, t0);
-        assert!(s.uses(&MUTED_CLIPS));
-        assert_eq!(s.show(t0, true), frame("muted_in", 0));
-        assert_eq!(s.show(t0 + ms(440), true), frame("muted_in", 7));
-        // Then the loop, round after round with no stop on the last frame.
-        assert_eq!(s.show(t0 + ms(500), true), frame("muted", 0));
-        assert_eq!(s.show(t0 + ms(690), true), frame("muted", 3));
-        assert_eq!(s.show(t0 + ms(750), true), frame("muted", 0));
-        assert!(s.moving(true));
-        // The screen asleep: still on the loop's last frame, nothing moves.
-        assert_eq!(s.show(t0 + ms(1000), false), frame("muted", 3));
-        assert!(!s.moving(false));
-        assert_eq!(s.show(t0 + ms(2000), true), frame("muted", 0));
-        // The microphone on again halfway through a round: the earmuffs come off at once (the
-        // loop hardly moves), then idle.
-        assert_eq!(s.show(t0 + ms(2080), true), frame("muted", 1));
-        s.set_mode(Mode::Home, t0 + ms(2100));
-        assert!(s.uses(&MUTED_CLIPS));
-        assert_eq!(s.show(t0 + ms(2100), true), frame("muted_out", 0));
-        assert_eq!(s.show(t0 + ms(2550), true), frame("muted_out", 7));
-        // The idle pause on its last frame (the idle pose), then idle; the sheet may go.
-        assert_eq!(s.show(t0 + ms(3000), true), frame("muted_out", 7));
-        assert_eq!(s.show(t0 + ms(3600), true), frame("idle", 0));
-        assert!(!s.uses(&MUTED_CLIPS));
+        let mut s = cord_seq(t0);
+        // The screen asleep, the home on its still pose: the pull all the same.
+        assert_eq!(s.show(t0, false), Show::Pose);
+        s.set_lamp(true, Some(PULL), t0);
+        assert!(s.uses(&[CORD]));
+        assert_eq!(s.show(t0, false), frame(CORD, 0));
+        assert!(s.moving(false) && !s.lamp());
+        assert_eq!(s.show(t0 + ms(240), false), frame(CORD, 3));
+        assert!(!s.lamp());
+        assert_eq!(s.show(t0 + ms(251), false), frame(CORD, 4));
+        assert!(s.lamp());
+        assert_eq!(s.show(t0 + ms(600), false), Show::Pose);
+        assert!(s.lamp() && !s.moving(false) && !s.uses(&[CORD]));
+        // On again: the same clip, the lamp out at the same frame.
+        s.set_lamp(false, Some(PULL), t0 + ms(1000));
+        assert_eq!(s.show(t0 + ms(1000), true), frame(CORD, 0));
+        assert_eq!(s.show(t0 + ms(1240), true), frame(CORD, 3));
+        assert!(s.lamp());
+        assert_eq!(s.show(t0 + ms(1251), true), frame(CORD, 4));
+        assert!(!s.lamp());
+        // Then the home goes on: idle's pause, idle.
+        assert_eq!(s.show(t0 + ms(1600), true), frame(CORD, 7));
+        assert_eq!(s.show(t0 + ms(2500), true), frame("idle", 0));
     }
 
     #[test]
-    fn muted_turns_back_from_the_same_picture() {
+    fn the_pull_waits_for_the_clip_under_way_and_for_its_sheet() {
         let t0 = Instant::now();
-        let mut s = muted_seq(t0);
-        s.set_mode(Mode::Muted, t0);
-        assert_eq!(s.show(t0 + ms(190), true), frame("muted_in", 3));
-        // Switched on again halfway: muted_out from the same picture (frame 7 - 3).
-        s.set_mode(Mode::Home, t0 + ms(200));
-        assert_eq!(s.show(t0 + ms(200), true), frame("muted_out", 4));
-        assert_eq!(s.show(t0 + ms(300), true), frame("muted_out", 6));
-        // Off again while they come off: on again from there.
-        s.set_mode(Mode::Muted, t0 + ms(320));
-        assert_eq!(s.show(t0 + ms(320), true), frame("muted_in", 1));
-        assert_eq!(s.show(t0 + ms(700), true), frame("muted_in", 7));
-        assert_eq!(s.show(t0 + ms(760), true), frame("muted", 0));
-    }
-
-    #[test]
-    fn muted_waits_for_the_home_clip_and_for_its_sheet() {
-        let t0 = Instant::now();
-        let mut s = muted_seq(t0);
+        let mut s = cord_seq(t0);
         assert_eq!(s.show(t0, true), frame("wake", 0));
-        // Switched off during wake: wake to its end (0.5 s), then the earmuffs.
-        s.set_mode(Mode::Muted, t0 + ms(100));
         assert_eq!(s.show(t0 + ms(300), true), frame("wake", 4));
-        assert_eq!(s.show(t0 + ms(500), true), frame("muted_in", 0));
-        // Without the earmuffs' sheet yet: the pose (the idle one, the screen's choice) until
-        // it comes, then muted_in from its first frame.
+        s.set_lamp(true, Some(PULL), t0 + ms(300));
+        // A nod asked for meanwhile does not take its place, it follows.
+        s.add("nod", CORD_T);
+        s.once("nod", t0 + ms(310));
+        assert_eq!(s.show(t0 + ms(490), true), frame("wake", 7));
+        assert!(!s.lamp());
+        assert_eq!(s.show(t0 + ms(500), true), frame(CORD, 0));
+        assert_eq!(s.show(t0 + ms(800), true), frame(CORD, 4));
+        assert!(s.lamp());
+        assert_eq!(s.show(t0 + ms(1000), true), frame("nod", 0));
+
+        // `wake` has only just begun (the switch woke the screen): the pull in its place, as soon
+        // as the sheet is there.
         let mut s = seq(t0);
-        s.set_mode(Mode::Muted, t0);
-        assert_eq!(s.show(t0, true), Show::Pose);
-        assert!(!s.moving(true));
-        assert!(s.uses(&MUTED_CLIPS));
-        s.add(
-            "muted_in",
-            Timing {
-                frames: 8,
-                fps: 16.0,
-                pause: 0.0,
-            },
-        );
-        assert_eq!(s.show(t0 + ms(800), true), frame("muted_in", 0));
+        assert_eq!(s.show(t0 + ms(100), true), frame("wake", 0));
+        s.set_lamp(true, Some(PULL), t0 + ms(200));
+        assert_eq!(s.show(t0 + ms(600), true), Show::Pose);
+        assert!(s.uses(&[CORD]) && !s.lamp());
+        s.add(CORD, CORD_T);
+        assert_eq!(s.show(t0 + ms(700), true), frame(CORD, 0));
+
+        // A sheet that never comes: the lamp without the pull, the home as before.
+        let mut s = seq(t0);
+        s.set_lamp(true, Some(PULL), t0);
+        assert_eq!(s.show(t0 + ms(9_900), true), Show::Pose);
+        assert!(!s.lamp());
+        assert_eq!(s.show(t0 + ms(10_000), true), frame("wake", 0));
+        assert!(s.lamp() && !s.uses(&[CORD]));
     }
 
     #[test]
-    fn leaving_settings_with_the_microphone_off_puts_the_tools_away_then_the_earmuffs_on() {
+    fn a_change_of_mind_around_the_pull() {
         let t0 = Instant::now();
-        let mut s = muted_seq(t0);
-        for (name, pause) in [
-            ("settings_in", 0.0),
-            ("settings_hold", 1.0),
-            ("settings_out", 0.0),
-        ] {
-            s.add(
-                name,
-                Timing {
-                    frames: 4,
-                    fps: 16.0,
-                    pause,
-                },
-            );
+        // Before the pull: he pulls, and the lamp stays out.
+        let mut s = cord_seq(t0);
+        s.set_lamp(true, Some(PULL), t0);
+        assert_eq!(s.show(t0, true), frame(CORD, 0));
+        s.set_lamp(false, Some(PULL), t0 + ms(100));
+        for at in [100, 260, 490] {
+            s.show(t0 + ms(at), true);
+            assert!(!s.lamp(), "{at}");
         }
-        s.set_mode(Mode::Settings, t0);
-        assert_eq!(s.show(t0 + ms(300), true), frame("settings_in", 3));
-        s.set_mode(Mode::Muted, t0 + ms(400));
-        assert_eq!(s.show(t0 + ms(400), true), frame("settings_out", 0));
-        assert_eq!(s.show(t0 + ms(650), true), frame("muted_in", 0));
-        // And from the muted loop to the settings: the earmuffs off at once, then the tools.
-        assert_eq!(s.show(t0 + ms(1200), true), frame("muted", 0));
-        s.set_mode(Mode::Settings, t0 + ms(1210));
-        assert_eq!(s.show(t0 + ms(1210), true), frame("muted_out", 0));
-        assert_eq!(s.show(t0 + ms(1720), true), frame("settings_in", 0));
+        assert_eq!(s.show(t0 + ms(600), true), frame(CORD, 7));
+        // Off, on and off again before the pull: lit at the pull.
+        let mut s = cord_seq(t0);
+        for (at, on) in [(0, true), (50, false), (100, true)] {
+            s.set_lamp(on, Some(PULL), t0 + ms(at));
+            s.show(t0 + ms(at), true);
+            assert!(!s.lamp());
+        }
+        assert_eq!(s.show(t0 + ms(260), true), frame(CORD, 4));
+        assert!(s.lamp());
+        // After it: the arm goes down, then he pulls again.
+        s.set_lamp(false, Some(PULL), t0 + ms(300));
+        assert_eq!(s.show(t0 + ms(490), true), frame(CORD, 7));
+        assert!(s.lamp());
+        assert_eq!(s.show(t0 + ms(500), true), frame(CORD, 0));
+        assert_eq!(s.show(t0 + ms(740), true), frame(CORD, 3));
+        assert!(s.lamp());
+        assert_eq!(s.show(t0 + ms(760), true), frame(CORD, 4));
+        assert!(!s.lamp());
+        // Asked for and taken back before it starts: nothing plays.
+        let mut s = cord_seq(t0);
+        s.show(t0, true);
+        s.set_lamp(true, Some(PULL), t0 + ms(300));
+        s.set_lamp(false, Some(PULL), t0 + ms(400));
+        assert_eq!(s.show(t0 + ms(600), true), frame("wake", 7));
+        assert!(!s.lamp());
+    }
+
+    #[test]
+    fn off_the_home_the_lamp_changes_at_once() {
+        let t0 = Instant::now();
+        for mode in [
+            Mode::Still,
+            Mode::Loading,
+            Mode::Loop("listening"),
+            Mode::Loop("offline"),
+            Mode::Night,
+            Mode::Settings,
+            Mode::More,
+            Mode::Ha,
+            Mode::HaBusy,
+            Mode::Link,
+            Mode::Satisfied,
+            Mode::Frame("idle", 1),
+        ] {
+            let mut s = cord_seq(t0);
+            s.set_mode(mode, t0);
+            for on in [true, false] {
+                s.set_lamp(on, Some(PULL), t0);
+                let shown = s.show(t0, true);
+                assert_eq!(s.lamp(), on, "{mode:?}");
+                assert!(!matches!(shown, Show::Frame { clip: CORD, .. }), "{mode:?}");
+            }
+        }
+        // Nor on the home without the pull (another page, no such clip, no animations).
+        let mut s = cord_seq(t0);
+        s.set_lamp(true, None, t0);
+        assert_eq!(s.show(t0, true), frame("wake", 0));
+        assert!(s.lamp());
+    }
+
+    /// The lamp's light at each of its frames after `t`, until it has arrived.
+    fn lights(s: &mut Sequencer, t: Instant, awake: bool) -> Vec<(f32, f32)> {
+        let mut seen = Vec::new();
+        for k in 0..20 {
+            let now = t + Duration::from_micros(62_500 * k + 5_000);
+            s.show(now, awake);
+            seen.push(s.lamp_light(now));
+            if !s.lamp_changing(now) {
+                break;
+            }
+            assert!(s.moving_now(now, awake));
+        }
+        seen
+    }
+
+    #[test]
+    fn the_light_comes_and_goes_in_a_few_frames() {
+        let t0 = Instant::now();
+        // With no pull too, whatever he does, the screen asleep or not.
+        for mode in [Mode::Still, Mode::Loop("offline"), Mode::Night, Mode::Ha] {
+            let mut s = cord_seq(t0);
+            s.set_mode(mode, t0);
+            s.show(t0, false);
+            assert_eq!(s.lamp_light(t0), (0.0, 0.0));
+            s.set_lamp(true, None, t0);
+            assert_eq!(lights(&mut s, t0, false), LIGHT_ON, "{mode:?}");
+            s.set_lamp(false, None, t0 + ms(1000));
+            assert_eq!(lights(&mut s, t0 + ms(1000), false), LIGHT_OFF, "{mode:?}");
+            assert_eq!(s.moving_now(t0 + ms(2000), false), s.moving(false));
+        }
+        // With the pull: its steps are the clip's frames, also when the tick at the pull is late.
+        let mut s = cord_seq(t0);
+        s.set_lamp(true, Some(PULL), t0);
+        s.show(t0, true);
+        s.show(t0 + ms(240), true);
+        assert_eq!(s.lamp_light(t0 + ms(240)), (0.0, 0.0));
+        assert_eq!(s.show(t0 + ms(320), true), frame(CORD, PULL + 1));
+        assert_eq!(s.lamp_light(t0 + ms(320)), LIGHT_ON[1]);
+        assert_eq!(s.lamp_light(t0 + ms(380)), LIGHT_ON[2]);
+    }
+
+    #[test]
+    fn the_light_turns_back_from_where_it_is() {
+        let t0 = Instant::now();
+        let mut s = cord_seq(t0);
+        s.set_mode(Mode::Still, t0);
+        s.set_lamp(true, None, t0);
+        s.show(t0, false);
+        assert_eq!(s.lamp_light(t0), LIGHT_ON[0]);
+        // Hardly begun (0.35): out from under it, not from 0.70.
+        s.set_lamp(false, None, t0 + ms(10));
+        assert_eq!(lights(&mut s, t0 + ms(10), false), LIGHT_OFF[2..]);
+        // And lit again from 0.70: from 0.83.
+        s.set_lamp(true, None, t0 + ms(1000));
+        s.show(t0 + ms(1000), false);
+        s.set_lamp(false, None, t0 + ms(2000));
+        s.show(t0 + ms(2000), false);
+        s.set_lamp(true, None, t0 + ms(2010));
+        assert_eq!(lights(&mut s, t0 + ms(2010), false), LIGHT_ON[2..]);
+        // A demo's is still.
+        s.hold_lamp(Some(1));
+        s.set_lamp(false, None, t0 + ms(4000));
+        s.show(t0 + ms(4000), false);
+        assert_eq!(s.lamp_light(t0 + ms(9000)), LIGHT_OFF[1]);
+        assert!(!s.lamp_changing(t0 + ms(4000)));
+    }
+
+    #[test]
+    fn a_pull_left_halfway() {
+        let t0 = Instant::now();
+        // A conversation cuts it: the lamp at once.
+        let mut s = cord_seq(t0);
+        s.set_lamp(true, Some(PULL), t0);
+        assert_eq!(s.show(t0 + ms(100), true), frame(CORD, 0));
+        s.set_mode(Mode::Loop("listening"), t0 + ms(150));
+        s.show(t0 + ms(150), true);
+        assert!(s.lamp());
+        // The night and a page let it end: the lamp at the pull.
+        for mode in [Mode::Night, Mode::Settings] {
+            let mut s = cord_seq(t0);
+            s.set_lamp(true, Some(PULL), t0);
+            assert_eq!(s.show(t0, true), frame(CORD, 0));
+            s.set_mode(mode, t0 + ms(100));
+            assert_eq!(s.show(t0 + ms(200), true), frame(CORD, 3));
+            assert!(!s.lamp(), "{mode:?}");
+            assert_eq!(s.show(t0 + ms(260), true), frame(CORD, 4));
+            assert!(s.lamp(), "{mode:?}");
+        }
+        // Still waiting for the clip under way when the page opens: at once.
+        let mut s = cord_seq(t0);
+        s.show(t0, true);
+        s.set_lamp(true, Some(PULL), t0 + ms(300));
+        s.set_mode(Mode::Settings, t0 + ms(350));
+        s.show(t0 + ms(350), true);
+        assert!(s.lamp());
     }
 
     /// `seq` with the laptop: ha_in and ha_out 8 frames (0.5 s), ha_hold 4 (0.25 s, a loop),

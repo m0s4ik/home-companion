@@ -317,10 +317,15 @@ pub struct Output {
 impl Output {
     /// `rotation` in degrees clockwise (0, 90, 180, 270).
     pub fn new(fb: Option<Framebuffer>, rotation: u32) -> Output {
+        Self::sized(fb, rotation, (SCREEN_W, SCREEN_H))
+    }
+
+    /// As `new`; `size` is the landscape screen's without a framebuffer.
+    pub fn sized(fb: Option<Framebuffer>, rotation: u32, size: (u32, u32)) -> Output {
         let (width, height) = match &fb {
             Some(f) => (f.xres, f.yres),
-            None if rotation % 180 == 90 => (SCREEN_H, SCREEN_W),
-            None => (SCREEN_W, SCREEN_H),
+            None if rotation % 180 == 90 => (size.1, size.0),
+            None => size,
         };
         Output {
             fb,

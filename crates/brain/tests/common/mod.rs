@@ -50,6 +50,9 @@ pub struct Fake {
     pub groups: Vec<(&'static str, Vec<&'static str>)>,
     /// Entities whose `call_service` fails (`success: false`).
     pub failing: Arc<Mutex<Vec<String>>>,
+    /// Satellites that play something else: each refuses one announcement for every time it is
+    /// here (`SatelliteBusyError`: no words, its code only).
+    pub announcing: Arc<Mutex<Vec<String>>>,
     /// Home Assistant is down: every connection is dropped at once.
     pub down: Arc<AtomicBool>,
 }
@@ -142,6 +145,14 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
         && f.failing.lock().unwrap().iter().any(|x| x == id)
     {
         return Err(format!("{id} is unavailable"));
+    }
+    if cmd["service"] == "announce" {
+        let mut busy = f.announcing.lock().unwrap();
+        let there = cmd["target"]["entity_id"][0].as_str().unwrap_or("");
+        if let Some(i) = busy.iter().position(|e| e == there) {
+            busy.remove(i);
+            return Err(String::new());
+        }
     }
     let mut t = f.todo.lock().unwrap();
     let exposed = f.exposed.lock().unwrap().clone();

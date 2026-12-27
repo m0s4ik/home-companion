@@ -10,15 +10,19 @@
 //! - **What it asks** goes to the core as `UiEvent::Sounds` commands: a pad or a tile toggles
 //!   its sound, a level bar sets its level, a timer choice starts the sleep timer (the one lit
 //!   cancels it), All off. Nothing is drawn ahead: the status that comes back lights the pads.
+//! - **The pads' order** (sounds_view::PadOrder) stands still while the pads are seen
+//!   ([`Ui::sounds_pads_seen`]). As soon as they are not, the ones on go first
+//!   ([`Ui::sounds_pads_settle`]): the pads are already in place when they come back.
 
 use std::time::Duration;
 
 use slint::Timer;
 
 use super::{Screen, Ui};
-use crate::core::UiEvent;
+use crate::core::{Phase, UiEvent};
 use crate::sounds::{Command, Event, Refusal, Status};
-use crate::ui::sounds_view::{self, SoundsSource};
+use crate::ui::sounds_view::{self, PadOrder, SoundsSource};
+use crate::ui::widgets::Kind as WidgetKind;
 
 /// How long a refusal's short line stays.
 const NOTICE_FOR: Duration = Duration::from_secs(4);
@@ -27,6 +31,10 @@ const NOTICE_FOR: Duration = Duration::from_secs(4);
 #[derive(Default)]
 pub(in crate::ui::screen) struct SoundsUi {
     pub status: Status,
+    /// The widget's pads.
+    pub order: PadOrder,
+    /// The pads were on screen at the last look ([`Ui::sounds_pads_settle`]).
+    pub seen: bool,
     /// The level sent last (a dragged bar moves many times within one integer).
     pub last_level: Option<(String, u8)>,
     pub notice_timer: Timer,
@@ -49,13 +57,48 @@ impl<S: Screen> Ui<S> {
             return None;
         }
         let l = self.locale.borrow();
-        sounds_view::source(&self.sounds.borrow().status, &|k| l.text(k).to_string())
+        let s = self.sounds.borrow();
+        sounds_view::source(&s.status, &s.order, &|k| l.text(k).to_string())
+    }
+
+    /// The widget's pads are on screen: its Sounds page is the one of the turn, whole (one line
+    /// has no pads), on a home that is seen. What only comes over the home for a moment (the
+    /// control centre, a dialog) does not count as leaving it.
+    fn sounds_pads_seen(&self) -> bool {
+        let w = self.widget.borrow();
+        w.kind() == Some(WidgetKind::Sounds)
+            && w.slots() > 1
+            && self.screen.get_page() == "home"
+            && matches!(self.view.get(), Phase::Home | Phase::Offline)
+            && !self.desk.borrow().night_shown
+            && !crate::ui::webview::visible()
+            && !self.motion.borrow().awake.is_asleep()
+            && !crate::ui::backlight::screen_off()
+    }
+
+    /// The pads just left the screen: the sounds on go first, for when they come back. At every
+    /// round of the renderer's loop ([`Ui::poll`]).
+    pub(super) fn sounds_pads_settle(&self) {
+        let seen = self.sounds_pads_seen();
+        {
+            let mut s = self.sounds.borrow_mut();
+            if !std::mem::replace(&mut s.seen, seen) || seen {
+                return;
+            }
+            let order = PadOrder::fresh(&s.status);
+            if order == s.order {
+                return;
+            }
+            s.order = order;
+        }
+        self.refresh_widget();
     }
 
     /// An event of the sounds.
     pub(super) fn on_sounds_event(&self, e: Event) {
         match e {
             Event::Status(s) => {
+                let seen = self.sounds_pads_seen();
                 let mut ss = self.sounds.borrow_mut();
                 // A level set elsewhere (the panel, the voice): the same value from the bar is
                 // a change again.
@@ -66,6 +109,11 @@ impl<S: Screen> Ui<S> {
                 if differs {
                     ss.last_level = None;
                 }
+                ss.order = if seen {
+                    ss.order.hold(&s)
+                } else {
+                    PadOrder::fresh(&s)
+                };
                 ss.status = s;
                 drop(ss);
                 self.refresh_sounds();

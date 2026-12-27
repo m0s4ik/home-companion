@@ -13,20 +13,26 @@ pub mod camera;
 pub mod capture;
 pub mod cards;
 pub mod control;
+pub mod fit;
 pub mod house;
+pub mod intercom_view;
 pub mod keycombo;
+pub mod lamp;
 pub mod light;
 pub mod lists;
 pub mod mirror;
 pub mod mirror_video;
 pub mod next;
+pub mod picture;
 pub mod platform_fb;
 pub mod radio_view;
 pub mod remote_input;
 pub mod renderer;
+pub mod restart;
 pub mod screen;
 pub mod sensors;
 pub mod sounds_view;
+mod stage;
 pub mod touch;
 pub mod weather;
 pub mod webview;
@@ -138,6 +144,96 @@ pub struct HaLine {
     pub repair: bool,
 }
 
+/// The intercom's window as the screen draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct IntercomWindow {
+    pub title: String,
+    pub text: String,
+    /// MDI path data.
+    pub icon: &'static str,
+    pub no: String,
+    pub yes: String,
+    /// `no` is an extra (Repeat), smaller than `yes`: not the way out.
+    pub small_no: bool,
+    pub closable: bool,
+    /// A line runs under the text: something is awaited.
+    pub busy: bool,
+}
+
+impl IntercomWindow {
+    pub fn of(v: &crate::intercom::View, l: &locale::Locale) -> IntercomWindow {
+        use crate::intercom::{Shown, Why};
+        // MDI: phone, phone-hangup, microphone, message-text, volume-high, check-circle.
+        const PHONE: &str = "M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z";
+        const OVER: &str = "M12,9C10.4,9 8.85,9.25 7.4,9.72V12.82C7.4,13.22 7.17,13.56 6.84,13.72C5.86,14.21 4.97,14.84 4.17,15.57C4,15.75 3.75,15.86 3.5,15.86C3.2,15.86 2.95,15.74 2.77,15.56L0.29,13.08C0.11,12.9 0,12.65 0,12.38C0,12.1 0.11,11.85 0.29,11.67C3.34,8.77 7.46,7 12,7C16.54,7 20.66,8.77 23.71,11.67C23.89,11.85 24,12.1 24,12.38C24,12.65 23.89,12.9 23.71,13.08L21.23,15.56C21.05,15.74 20.8,15.86 20.5,15.86C20.25,15.86 20,15.75 19.82,15.57C19.03,14.84 18.14,14.21 17.16,13.72C16.83,13.56 16.6,13.22 16.6,12.82V9.72C15.15,9.25 13.6,9 12,9Z";
+        const MIC: &str = "M12,2A3,3 0 0,1 15,5V11A3,3 0 0,1 12,14A3,3 0 0,1 9,11V5A3,3 0 0,1 12,2M19,11C19,14.53 16.39,17.44 13,17.93V21H11V17.93C7.61,17.44 5,14.53 5,11H7A5,5 0 0,0 12,16A5,5 0 0,0 17,11H19Z";
+        const LETTER: &str = "M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";
+        const VOICE: &str = "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z";
+        const DONE: &str = "M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z";
+        // Repeat, where the voice is kept: it closes nothing.
+        let small_no = matches!(v.shown, Shown::Message { again: true, .. });
+        // (icon, title, text, no, yes, busy); a window whose "no" does not close it has the cross.
+        let (icon, title, text, no, yes, busy) = match v.shown {
+            Shown::Sending => (VOICE, "to", "sending", "", "", true),
+            Shown::Sent => (DONE, "to", "sent", "", "", false),
+            Shown::Queued => (VOICE, "to", "queued", "", "", true),
+            Shown::Waits => (LETTER, "from", "waits", "", "reply", false),
+            Shown::Failed(w) => {
+                let t = match w {
+                    Why::NoAnswer => "no_answer",
+                    Why::Declined => "declined",
+                    Why::Busy => "busy",
+                    Why::Dnd => "dnd",
+                    Why::Late => "unplayed",
+                    Why::Unreachable => "unreachable",
+                    Why::Silence => "nothing_heard",
+                };
+                (OVER, t, "", "", "", false)
+            }
+            Shown::Message { heard, again } => {
+                let text = match (heard, again) {
+                    (true, _) => "heard",
+                    (false, true) => "unheard_again",
+                    (false, false) => "unheard",
+                };
+                let no = if again { "repeat" } else { "" };
+                (LETTER, "from", text, no, "reply", false)
+            }
+            Shown::MissedCall => (OVER, "missed", "missed_t", "", "reply", false),
+            Shown::Record { listening: true } => (MIC, "to", "record", "cancel", "send", false),
+            Shown::Record { listening: false } => (MIC, "to", "record_wait", "cancel", "", true),
+            Shown::Calling { rings: true } => (PHONE, "call", "ringing", "hang_up", "", true),
+            Shown::Calling { rings: false } => (PHONE, "call", "calling", "hang_up", "", true),
+            Shown::Incoming => (PHONE, "call_from", "wait", "decline", "answer", true),
+            Shown::Mine { listening: true } => {
+                (MIC, "call", "mine", "hang_up", "over_button", false)
+            }
+            Shown::Mine { listening: false } => (MIC, "call", "mine_wait", "hang_up", "", true),
+            Shown::Passing => (VOICE, "call", "passing", "hang_up", "", true),
+            Shown::Theirs => (VOICE, "call", "theirs", "hang_up", "", true),
+            Shown::Ended => (OVER, "call", "over", "", "", false),
+        };
+        let name = |k: &str| l.text(k).replace("{name}", &v.name);
+        let t = |k: &str| match k {
+            "" => String::new(),
+            "to" => name("intercom_message_to"),
+            "from" => name("intercom_message_from"),
+            k => name(&format!("intercom_{k}")),
+        };
+        IntercomWindow {
+            // One text for the voice and the title: no full stop here.
+            title: t(title).trim_end_matches('.').to_string(),
+            text: t(text),
+            icon,
+            small_no,
+            closable: no.is_empty() || small_no,
+            no: t(no),
+            yes: t(yes),
+            busy,
+        }
+    }
+}
+
 /// The cloud services' use on screen (usage.rs): the row's line and the page.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageView {
@@ -164,8 +260,16 @@ pub struct UsageView {
 /// What Settings → Home Assistant shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HaPageView {
+    /// What needs the user, right under the line that says so.
+    pub urgent: Vec<HaLine>,
     pub rows: Vec<HaLine>,
-    /// The line over the rows ("" = the introduction).
+    /// Where it stands, over the rows: its dot (0 ok, 1 differs, 2 to fix, 4 none), title, text.
+    pub summary_level: i32,
+    pub summary_title: String,
+    pub summary_text: String,
+    /// There is something to repair: the button repairs (else it is an OK).
+    pub to_repair: bool,
+    /// A failure to tell in a pop-up ("" = none).
     pub status: String,
     pub busy: bool,
     pub configured: bool,
@@ -202,11 +306,23 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_dialog(&self) -> String;
     fn set_dialog(&self, s: &str);
     fn set_pose(&self, i: Image);
+    /// Its size against the character's height, and how far from its place (stage::place).
+    fn set_pose_place(&self, scale: f32, dx: f32, dy: f32);
+    /// A resting scene wider than the stage is on it: the desk column makes room for it.
+    fn set_wide_stage(&self, on: bool);
+    /// On the pages that fill the column: how much smaller, from which left edge and floor.
+    fn set_scene_page(&self, scale: f32, left: f32, floor: f32);
+    /// Where such a scene may reach.
+    fn get_scene_room(&self) -> stage::Room;
     fn set_error_pose(&self, i: Image);
     fn set_dnd_prop(&self, i: Image);
     /// An announcement plays (a due reminder stays on the screen under its voice).
     fn set_announcing(&self, on: bool);
     fn set_music_prop(&self, i: Image);
+    /// The lamp lit while the microphone is off (`Image::default()`: out).
+    fn set_lamp(&self, i: Image);
+    /// Its box over the character: from its middle and its top, in heights of the character.
+    fn set_lamp_rect(&self, x: f32, y: f32, w: f32, h: f32);
     /// An animation frame drawn instead of the pose (`Image::default()` = the pose).
     fn set_frame(&self, i: Image);
     fn set_frame_rect(&self, x: f32, y: f32, w: f32, h: f32);
@@ -314,6 +430,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The board's page: its notes (id, text, date), its words (title, hint, empty, the
     /// reminders' chip).
     fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
+    /// The To check page: (name, "open"), (name, "12 %").
+    fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]);
+    /// The Intercom page: every other room, the last message.
+    fn set_intercom_page(&self, s: &intercom_view::IntercomSource);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
     /// More's Widgets tile: "5 on the home · Radio on air".
@@ -327,6 +447,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_radio_notice(&self, line: &str);
     /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
     fn set_more_at_end(&self, end: bool);
+    fn set_settings_at_end(&self, end: bool);
+    /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
+    fn set_suspend_shown(&self, shown: bool);
     /// The radio's controls, anywhere: (action, key or index), see companion.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
@@ -335,12 +458,16 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_sounds_notice(&self, line: &str);
     /// The sounds' controls: ("toggle", key), ("timer", minutes), ("all-off", "").
     fn on_sounds_action(&self, f: impl Fn(String, String) + 'static);
+    /// The intercom's buttons on the widget (intercom_view.rs: `press`).
+    fn on_intercom_action(&self, f: impl Fn(String, String) + 'static);
     /// A sound's level bar: (key, 0-100).
     fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static);
     fn set_settings_values(&self, v: &SettingsView);
     fn set_setup(&self, wifi: &str, ha: &str);
     /// The link page: its QR code (None = leave it), a status line, linked.
     fn set_setup_link(&self, qr: Option<Image>, status: &str, linked: bool);
+    /// The link page's "Search again" (the address was picked on the screen).
+    fn set_setup_search(&self, on: bool);
     fn set_music(&self, m: Option<&MusicView>);
     /// The control center: open or not, its tiles, the brightness (percent) and "Auto".
     fn set_control(
@@ -463,7 +590,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_welcome(&self, title: &str, rows: &[(String, String)]);
     /// The first start's Home Assistant page: "searching", "found", "none" or "saving"; the
     /// instances (name, URL); a line of explanation ("" none).
+    /// The first start's search; a row whose address is https is shown but cannot be picked.
     fn set_find(&self, state: &str, rows: &[(String, String)], line: &str);
+    /// The body is about to start again (restart.rs): the notice over everything, or none.
+    fn set_restart(&self, v: Option<&restart::RestartView>);
+    /// Its seconds left, and their part (1..0).
+    fn set_restart_left(&self, seconds: i32, left: f32);
     fn on_find_search(&self, f: impl Fn() + 'static);
     fn on_find_pick(&self, f: impl Fn(String) + 'static);
     /// The "Ricordi" page (home-companion-brain): present, the tile/row status, the page's first line,
@@ -483,6 +615,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Linked: the Home Assistant row of Settings opens its page, else the QR code.
     fn set_ha_linked(&self, linked: bool);
     fn on_ha_check(&self, f: impl Fn() + 'static);
+    /// A card of the home about Home Assistant: its page, repairing at once.
+    fn on_ha_fix(&self, f: impl Fn() + 'static);
+    /// Where the open page's back goes.
+    fn set_page_back(&self, page: &str);
     fn on_ha_repair(&self, f: impl Fn(String) + 'static);
     fn on_ha_unlink(&self, f: impl Fn() + 'static);
     /// A choice of the Home Assistant page: its title, a line, (id, name, in use) of each option.
@@ -518,6 +654,11 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_music_spectrum(&self, bands: &[f32], peaks: &[f32]);
     /// Trying layouts of the music page (0..3).
     fn set_music_layout(&self, layout: i32);
+    /// The layout's size in logical pixels (ui/fit.rs).
+    fn set_screen_size(&self, w: f32, h: f32);
+    /// The software renderer at another scale: texts, pictures and rings at whole panel pixels
+    /// (`Fit` of design/tokens.slint, ui/picture.rs).
+    fn set_scale(&self, scale: f32);
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
@@ -547,6 +688,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ask_answered(&self, f: impl Fn(bool) + 'static);
     /// Cancel in the question's window (after the yes).
     fn on_ask_cancel(&self, f: impl Fn() + 'static);
+    /// The intercom's window (None: closed).
+    fn set_intercom(&self, v: Option<&IntercomWindow>);
+    fn on_intercom_answered(&self, f: impl Fn(bool) + 'static);
+    fn on_intercom_closed(&self, f: impl Fn() + 'static);
     /// A tile's question: its icon's path data in the question's window ("" = the brain's).
     fn set_ask_icon(&self, path: &str);
     /// The board's page: its name, its tiles, its place among the pages, and whether the
@@ -588,6 +733,44 @@ fn board_tiles<T: From<BoardTileFields>>(tiles: &[board::draw::TileDraw]) -> Vec
         .iter()
         .map(|t| T::from(BoardTileFields(t.clone())))
         .collect()
+}
+
+/// `rows` written over `current` row by row while they are the `same` things in the same order
+/// (true). A new model would make its elements again, and a finger on one of them would lose
+/// it: a drag stops, its lift is a tap on the new one.
+fn update_rows<T: Clone + PartialEq + 'static>(
+    current: &ModelRc<T>,
+    rows: &[T],
+    same: impl Fn(&T, &T) -> bool,
+) -> bool {
+    let Some(vm) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return false;
+    };
+    let is_same = vm.row_count() == rows.len()
+        && rows
+            .iter()
+            .enumerate()
+            .all(|(i, r)| vm.row_data(i).is_some_and(|old| same(&old, r)));
+    if is_same {
+        for (i, r) in rows.iter().enumerate() {
+            if vm.row_data(i).as_ref() != Some(r) {
+                vm.set_row_data(i, r.clone());
+            }
+        }
+    }
+    is_same
+}
+
+/// Two rows of the board are the same tile: same place, kind and name (another page's tile at
+/// the same place is another one).
+macro_rules! same_tile {
+    () => {
+        |a, b| {
+            (a.id, a.x, a.y, a.w, a.h) == (b.id, b.x, b.y, b.w, b.h)
+                && a.kind == b.kind
+                && a.name == b.name
+        }
+    };
 }
 
 /// A tile for `From` into the generated struct (one per renderer module).
@@ -674,6 +857,26 @@ macro_rules! impl_screen {
             fn set_dialog(&self, s: &str) {
                 $m::CompanionWindow::set_dialog(self, s.into())
             }
+            fn set_pose_place(&self, scale: f32, dx: f32, dy: f32) {
+                $m::CompanionWindow::set_pose_scale(self, scale);
+                $m::CompanionWindow::set_pose_dx(self, dx);
+                $m::CompanionWindow::set_pose_dy(self, dy);
+            }
+            fn set_wide_stage(&self, on: bool) {
+                self.global::<$m::Grid>().set_wide_stage(on);
+            }
+            fn set_scene_page(&self, scale: f32, left: f32, floor: f32) {
+                $m::CompanionWindow::set_scene_page_scale(self, scale);
+                $m::CompanionWindow::set_scene_left(self, left);
+                $m::CompanionWindow::set_scene_floor(self, floor);
+            }
+            fn get_scene_room(&self) -> stage::Room {
+                stage::Room {
+                    beside: $m::CompanionWindow::get_scene_beside(self),
+                    split: $m::CompanionWindow::get_scene_split(self),
+                    below: $m::CompanionWindow::get_scene_below(self),
+                }
+            }
             fn set_pose(&self, i: Image) {
                 $m::CompanionWindow::set_pose(self, i)
             }
@@ -685,6 +888,15 @@ macro_rules! impl_screen {
             }
             fn set_announcing(&self, on: bool) {
                 $m::CompanionWindow::set_announcing(self, on)
+            }
+            fn set_lamp(&self, i: Image) {
+                $m::CompanionWindow::set_lamp(self, i)
+            }
+            fn set_lamp_rect(&self, x: f32, y: f32, w: f32, h: f32) {
+                $m::CompanionWindow::set_lamp_x(self, x);
+                $m::CompanionWindow::set_lamp_y(self, y);
+                $m::CompanionWindow::set_lamp_w(self, w);
+                $m::CompanionWindow::set_lamp_h(self, h);
             }
             fn set_music_prop(&self, i: Image) {
                 $m::CompanionWindow::set_music_prop(self, i)
@@ -791,9 +1003,13 @@ macro_rules! impl_screen {
                     widgets_every,
                     widgets_by_hand,
                     widgets_hint,
+                    board_intro_title,
+                    board_intro_text,
+                    board_intro_open,
                     radio,
                     radio_favourites,
                     radio_all_stations,
+                    radio_add,
                     radio_stations,
                     radio_none,
                     radio_none_text,
@@ -807,6 +1023,11 @@ macro_rules! impl_screen {
                     sounds,
                     sounds_all,
                     sounds_all_off,
+                    intercom_tell_all,
+                    intercom_ring,
+                    intercom_leave,
+                    intercom_listen,
+                    intercom_reply,
                     panel_access,
                     panel_access_on,
                     panel_access_off,
@@ -876,6 +1097,10 @@ macro_rules! impl_screen {
                     lists_calendars,
                     lists_empty,
                     lists_hint,
+                    widget_check,
+                    check_page_openings,
+                    check_page_batteries,
+                    check_page_empty,
                     ha_intro,
                     ha_configure,
                     ha_check,
@@ -967,7 +1192,9 @@ macro_rules! impl_screen {
                         value: c.value.as_str().into(),
                         change: c.change.as_str().into(),
                         trend: c.trend as i32,
-                        curve: widgets::curve_path_in(&c.curve, 520.0, 96.0).into(),
+                        // The width companion.slint gives it (520 at 1280).
+                        curve: widgets::curve_path_in(&c.curve, fit::layout_width() - 760.0, 96.0)
+                            .into(),
                         low: c.low.as_str().into(),
                         high: c.high.as_str().into(),
                     })
@@ -1199,7 +1426,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_widget_index(self, w.index as i32);
                 $m::CompanionWindow::set_widget_count(self, w.count as i32);
                 $m::CompanionWindow::set_widget_seq(self, w.seq as i32);
-                $m::CompanionWindow::set_widget_tappable(self, v.kind.tappable());
+                $m::CompanionWindow::set_widget_tappable(self, v.kind.tappable(w.slots));
                 let live = v.live.clone().unwrap_or_default();
                 $m::CompanionWindow::set_widget_live_shown(self, v.live.is_some());
                 $m::CompanionWindow::set_widget_live(
@@ -1210,6 +1437,7 @@ macro_rules! impl_screen {
                         text: live.text.into(),
                         right: live.right.into(),
                         note: live.note.into(),
+                        trend: live.trend as i32,
                         ..Default::default()
                     },
                 );
@@ -1353,6 +1581,37 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_notes_empty(self, words[2].into());
                 $m::CompanionWindow::set_reminders_chip(self, words[3].into());
             }
+            fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]) {
+                let rows = |v: &[(String, String)]| -> Vec<$m::WidgetRow> {
+                    v.iter()
+                        .map(|(name, right)| $m::WidgetRow {
+                            text: name.as_str().into(),
+                            right: right.as_str().into(),
+                            ..Default::default()
+                        })
+                        .collect()
+                };
+                $m::CompanionWindow::set_check_openings(self, model!(rows(openings)));
+                $m::CompanionWindow::set_check_batteries(self, model!(rows(batteries)));
+            }
+            fn set_intercom_page(&self, s: &intercom_view::IntercomSource) {
+                let row = |r: &widgets::WidgetRow| $m::WidgetRow {
+                    key: r.key.as_str().into(),
+                    text: r.text.as_str().into(),
+                    right: r.right.as_str().into(),
+                    note: r.note.as_str().into(),
+                    trend: r.trend as i32,
+                    ..Default::default()
+                };
+                let rooms: Vec<$m::WidgetRow> = s.rooms.iter().map(row).collect();
+                $m::CompanionWindow::set_intercom_page_title(self, s.title.as_str().into());
+                $m::CompanionWindow::set_intercom_rooms(self, model!(rooms));
+                $m::CompanionWindow::set_intercom_last_shown(self, s.last.is_some());
+                $m::CompanionWindow::set_intercom_last(
+                    self,
+                    s.last.as_ref().map(row).unwrap_or_default(),
+                );
+            }
             fn on_note_delete(&self, f: impl Fn(i64) + 'static) {
                 $m::CompanionWindow::on_note_delete(self, move |id| f(id as i64))
             }
@@ -1402,6 +1661,12 @@ macro_rules! impl_screen {
             fn set_radio_notice(&self, line: &str) {
                 $m::CompanionWindow::set_radio_notice(self, line.into());
             }
+            fn set_settings_at_end(&self, end: bool) {
+                $m::CompanionWindow::set_settings_at_end(self, end);
+            }
+            fn set_suspend_shown(&self, shown: bool) {
+                $m::CompanionWindow::set_suspend_shown(self, shown);
+            }
             fn set_more_at_end(&self, end: bool) {
                 $m::CompanionWindow::set_more_at_end(self, end);
             }
@@ -1422,25 +1687,8 @@ macro_rules! impl_screen {
                 // Row by row while the sounds are the same (a level bar being dragged keeps
                 // its finger: a new model would make its tile again).
                 let current = $m::CompanionWindow::get_sounds_tiles(self);
-                let same = current
-                    .as_any()
-                    .downcast_ref::<VecModel<$m::SoundTile>>()
-                    .filter(|vm| {
-                        vm.row_count() == tiles.len()
-                            && tiles
-                                .iter()
-                                .enumerate()
-                                .all(|(i, t)| vm.row_data(i).is_some_and(|r| r.key == t.key))
-                    });
-                match same {
-                    Some(vm) => {
-                        for (i, t) in tiles.into_iter().enumerate() {
-                            if vm.row_data(i).as_ref() != Some(&t) {
-                                vm.set_row_data(i, t);
-                            }
-                        }
-                    }
-                    None => $m::CompanionWindow::set_sounds_tiles(self, model!(tiles)),
+                if !update_rows(&current, &tiles, |a, b| a.key == b.key) {
+                    $m::CompanionWindow::set_sounds_tiles(self, model!(tiles));
                 }
                 $m::CompanionWindow::set_sounds_on_count(self, p.on as i32);
                 $m::CompanionWindow::set_sounds_bar(self, p.bar.as_str().into());
@@ -1451,6 +1699,9 @@ macro_rules! impl_screen {
             }
             fn on_sounds_action(&self, f: impl Fn(String, String) + 'static) {
                 $m::CompanionWindow::on_sounds_action(self, move |a, k| f(a.into(), k.into()))
+            }
+            fn on_intercom_action(&self, f: impl Fn(String, String) + 'static) {
+                $m::CompanionWindow::on_intercom_action(self, move |a, k| f(a.into(), k.into()))
             }
             fn on_sounds_level(&self, f: impl Fn(String, i32) + 'static) {
                 $m::CompanionWindow::on_sounds_level(self, move |k, v| f(k.into(), v))
@@ -1481,6 +1732,9 @@ macro_rules! impl_screen {
                 }
                 $m::CompanionWindow::set_setup_status(self, status.into());
                 $m::CompanionWindow::set_setup_linked(self, linked);
+            }
+            fn set_setup_search(&self, on: bool) {
+                $m::CompanionWindow::set_setup_search(self, on);
             }
             fn set_music(&self, m: Option<&MusicView>) {
                 $m::CompanionWindow::set_music_playing(self, m.is_some());
@@ -1910,11 +2164,24 @@ macro_rules! impl_screen {
                     .map(|(n, u)| $m::FindRow {
                         name: n.into(),
                         url: u.into(),
+                        usable: !u.starts_with("https://"),
                     })
                     .collect();
                 $m::CompanionWindow::set_find_state(self, state.into());
                 $m::CompanionWindow::set_find_rows(self, model!(v));
                 $m::CompanionWindow::set_find_line(self, line.into());
+            }
+            fn set_restart(&self, v: Option<&$crate::ui::restart::RestartView>) {
+                if let Some(v) = v {
+                    $m::CompanionWindow::set_restart_title(self, v.title.as_str().into());
+                    $m::CompanionWindow::set_restart_text(self, v.text.as_str().into());
+                    $m::CompanionWindow::set_restart_note(self, v.note.as_str().into());
+                }
+                $m::CompanionWindow::set_restart_shown(self, v.is_some());
+            }
+            fn set_restart_left(&self, seconds: i32, left: f32) {
+                $m::CompanionWindow::set_restart_seconds(self, seconds);
+                $m::CompanionWindow::set_restart_left(self, left);
             }
             fn on_find_search(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_find_search(self, f)
@@ -1923,19 +2190,24 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::on_find_pick(self, move |u| f(u.into()))
             }
             fn set_ha_page(&self, v: &HaPageView) {
-                let rows: Vec<$m::HaRow> = v
-                    .rows
-                    .iter()
-                    .map(|r| $m::HaRow {
-                        id: r.id.as_str().into(),
-                        label: r.label.as_str().into(),
-                        detail: r.detail.as_str().into(),
-                        level: r.level,
-                        repair: r.repair,
-                    })
-                    .collect();
-                $m::CompanionWindow::set_ha_rows(self, model!(rows));
+                let rows = |v: &[HaLine]| -> Vec<$m::HaRow> {
+                    v.iter()
+                        .map(|r| $m::HaRow {
+                            id: r.id.as_str().into(),
+                            label: r.label.as_str().into(),
+                            detail: r.detail.as_str().into(),
+                            level: r.level,
+                            repair: r.repair,
+                        })
+                        .collect()
+                };
+                $m::CompanionWindow::set_ha_urgent(self, model!(rows(&v.urgent)));
+                $m::CompanionWindow::set_ha_rows(self, model!(rows(&v.rows)));
                 $m::CompanionWindow::set_ha_line(self, v.status.as_str().into());
+                $m::CompanionWindow::set_ha_summary_level(self, v.summary_level);
+                $m::CompanionWindow::set_ha_summary_title(self, v.summary_title.as_str().into());
+                $m::CompanionWindow::set_ha_summary_text(self, v.summary_text.as_str().into());
+                $m::CompanionWindow::set_ha_to_repair(self, v.to_repair);
                 $m::CompanionWindow::set_ha_busy(self, v.busy);
                 $m::CompanionWindow::set_ha_step(self, v.step.as_str().into());
                 $m::CompanionWindow::set_ha_popup(self, v.popup);
@@ -1973,6 +2245,12 @@ macro_rules! impl_screen {
             }
             fn set_ha_linked(&self, linked: bool) {
                 $m::CompanionWindow::set_ha_linked(self, linked)
+            }
+            fn on_ha_fix(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_ha_fix(self, f)
+            }
+            fn set_page_back(&self, page: &str) {
+                $m::CompanionWindow::set_page_back(self, page.into())
             }
             fn on_ha_check(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_ha_check(self, f)
@@ -2026,6 +2304,18 @@ macro_rules! impl_screen {
             }
             fn set_music_layout(&self, layout: i32) {
                 $m::CompanionWindow::set_music_layout(self, layout);
+            }
+            fn set_screen_size(&self, w: f32, h: f32) {
+                $m::CompanionWindow::set_screen_width(self, w);
+                $m::CompanionWindow::set_screen_height(self, h);
+            }
+            fn set_scale(&self, scale: f32) {
+                let fit = self.global::<$m::Fit>();
+                let pictures = std::cell::RefCell::new(picture::Pictures::default());
+                fit.on_picture(move |image, w, h, radius, keep| {
+                    pictures.borrow_mut().get(image, w, h, radius, keep)
+                });
+                fit.set_scale(scale);
             }
             fn set_home_compact(&self, on: bool) {
                 self.global::<$m::Grid>().set_compact(on);
@@ -2115,6 +2405,25 @@ macro_rules! impl_screen {
             fn on_ask_cancel(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_ask_cancel(self, f)
             }
+            fn set_intercom(&self, v: Option<&IntercomWindow>) {
+                if let Some(v) = v {
+                    $m::CompanionWindow::set_intercom_title(self, v.title.as_str().into());
+                    $m::CompanionWindow::set_intercom_text(self, v.text.as_str().into());
+                    $m::CompanionWindow::set_intercom_icon_path(self, v.icon.into());
+                    $m::CompanionWindow::set_intercom_no(self, v.no.as_str().into());
+                    $m::CompanionWindow::set_intercom_yes(self, v.yes.as_str().into());
+                    $m::CompanionWindow::set_intercom_small_no(self, v.small_no);
+                    $m::CompanionWindow::set_intercom_closable(self, v.closable);
+                    $m::CompanionWindow::set_intercom_busy(self, v.busy);
+                }
+                $m::CompanionWindow::set_intercom_shown(self, v.is_some());
+            }
+            fn on_intercom_answered(&self, f: impl Fn(bool) + 'static) {
+                $m::CompanionWindow::on_intercom_answered(self, f)
+            }
+            fn on_intercom_closed(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_intercom_closed(self, f)
+            }
             fn set_ask_icon(&self, path: &str) {
                 $m::CompanionWindow::set_ask_icon_path(self, path.into())
             }
@@ -2129,7 +2438,11 @@ macro_rules! impl_screen {
             ) {
                 let rows: Vec<$m::BoardTileData> = board_tiles(tiles);
                 $m::CompanionWindow::set_board_title(self, title.into());
-                $m::CompanionWindow::set_board_tiles(self, model!(rows));
+                // A level sent while it drags redraws the board under the finger.
+                let current = $m::CompanionWindow::get_board_tiles(self);
+                if !update_rows(&current, &rows, same_tile!()) {
+                    $m::CompanionWindow::set_board_tiles(self, model!(rows));
+                }
                 $m::CompanionWindow::set_board_index(self, index as i32);
                 $m::CompanionWindow::set_board_count(self, count as i32);
                 $m::CompanionWindow::set_board_empty(self, empty);
@@ -2158,7 +2471,10 @@ macro_rules! impl_screen {
             }
             fn set_widget_tiles(&self, tiles: &[board::draw::TileDraw]) {
                 let rows: Vec<$m::BoardTileData> = board_tiles(tiles);
-                $m::CompanionWindow::set_widget_tiles(self, model!(rows));
+                let current = $m::CompanionWindow::get_widget_tiles(self);
+                if !update_rows(&current, &rows, same_tile!()) {
+                    $m::CompanionWindow::set_widget_tiles(self, model!(rows));
+                }
             }
             fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static) {
                 $m::CompanionWindow::on_board_tapped(self, move |w, i| f(w.into(), i))

@@ -100,6 +100,42 @@ impl FakeBrain {
     }
 }
 
+/// The way to the other rooms: signals and recordings go in the brain's record (a recording as
+/// `intercom.send` with its number of samples), and a recording is played there at once.
+pub struct FakeRooms {
+    pub brain: FakeBrain,
+    pub tx: Mutex<Sender<CoreEvent>>,
+}
+
+pub const HERE: &str = "assist_satellite.here";
+pub const THERE: &str = "assist_satellite.there";
+
+impl home_companion::intercom::Link for FakeRooms {
+    fn me(&self) -> String {
+        HERE.into()
+    }
+    fn signal(&self, req: Value) {
+        home_companion::brain_link::BrainPort::send(&self.brain, req);
+    }
+    fn ask_rooms(&self, _now: bool) {
+        let req = serde_json::json!({"cmd": "intercom.rooms"});
+        home_companion::brain_link::BrainPort::send(&self.brain, req);
+    }
+    fn send(&self, mut req: Value, pcm: Vec<i16>) {
+        let call = req["call"].as_str().unwrap_or("").to_string();
+        let id = req["id"].as_u64().unwrap_or(0);
+        req["cmd"] = "intercom.send".into();
+        req["samples"] = pcm.len().into();
+        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        let done = home_companion::intercom::Cmd::Sent { call, id, ok: true };
+        let _ = self
+            .tx
+            .lock()
+            .unwrap()
+            .send(CoreEvent::Ui(UiEvent::Intercom(done)));
+    }
+}
+
 /// One utterance as the fake helper and the fake microphone play it.
 #[derive(Clone, Debug)]
 pub struct Utt {
@@ -338,6 +374,16 @@ pub struct Setup {
     pub listen_timeout: Option<Duration>,
     /// AirPlay music plays from the start (its "now playing" sent to the core).
     pub music: bool,
+    /// The wake word is detected once, at the first home view.
+    pub wake: bool,
+    /// An alarm set once for this very minute.
+    pub alarm: bool,
+    /// An alarm set once for this minute (seconds since the epoch).
+    pub alarm_at: Option<i64>,
+    /// How long an alarm nobody stops rings (None: the core's own).
+    pub alarm_ring: Option<Duration>,
+    /// The timers kept in this file (None: in memory).
+    pub timers: Option<std::path::PathBuf>,
 }
 
 impl Setup {
@@ -351,7 +397,22 @@ impl Setup {
             follow_up: None,
             listen_timeout: None,
             music: false,
+            wake: false,
+            alarm: false,
+            alarm_at: None,
+            alarm_ring: None,
+            timers: None,
         }
+    }
+    /// An alarm set once for this very minute: it rings at the first tick.
+    pub fn alarm(mut self) -> Setup {
+        self.alarm = true;
+        self
+    }
+    /// The conversation starts from the wake word, not from a button.
+    pub fn wake(mut self) -> Setup {
+        self.wake = true;
+        self
     }
     /// The reflexes play `utts`, and the microphone speaks them.
     pub fn utts(mut self, utts: Vec<Utt>) -> Setup {
@@ -537,7 +598,22 @@ pub fn run_setup(setup: Setup) -> Run {
         )
     });
     let brain = FakeBrain::default();
+    let mut alarms = home_companion::alarms::Alarms::in_memory();
+    if setup.alarm {
+        // Not in a minute's last seconds: the core must see the same one.
+        let left = 60 - now_ms() / 1000 % 60;
+        if left <= 5 {
+            std::thread::sleep(Duration::from_secs(left));
+        }
+        let now = home_companion::alarms::Now::local();
+        alarms.add(now.hour as u8, now.minute as u8, 0);
+    }
+    if let Some(t) = setup.alarm_at {
+        let at = home_companion::alarms::Now::at(t);
+        alarms.add(at.hour as u8, at.minute as u8, 0);
+    }
     let deps = Deps {
+        presence: Default::default(),
         sender: server.sender(),
         player,
         recorder: None,
@@ -545,8 +621,14 @@ pub fn run_setup(setup: Setup) -> Run {
         mic,
         audio: Some(audio),
         server: Some(server),
-        timers: Timers::in_memory(),
-        alarms: home_companion::alarms::Alarms::in_memory(),
+        timers: match &setup.timers {
+            Some(path) => {
+                let limit = cfg.timers.overdue_limit_seconds;
+                Timers::load(path, limit, home_companion::timers::now_unix()).0
+            }
+            None => Timers::in_memory(),
+        },
+        alarms,
         settings: None,
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
@@ -557,6 +639,10 @@ pub fn run_setup(setup: Setup) -> Run {
         sounds: None,
         voice: None,
         brain: Some(Box::new(brain.clone())),
+        intercom: Some(Box::new(FakeRooms {
+            brain: brain.clone(),
+            tx: Mutex::new(core_tx.clone()),
+        })),
     };
     let mut core_cfg = CoreConfig {
         bell_repeats: 2,
@@ -568,6 +654,9 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     if let Some(window) = setup.follow_up {
         core_cfg.follow_up_window = window;
+    }
+    if let Some(t) = setup.alarm_ring {
+        core_cfg.alarm_ring = t;
     }
     if let Some(t) = setup.listen_timeout {
         core_cfg.listen_timeout = t;
@@ -593,7 +682,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let scenario = setup.scenario;
     let t0 = Instant::now();
     let ha = std::thread::spawn(move || fake_ha::run(addr, &scenario).unwrap());
-    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, &ha, &brain);
+    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, setup.wake, &ha, &brain);
     let record = ha.join().unwrap();
     // Let the last events settle (a bell ending, a phase change).
     std::thread::sleep(Duration::from_millis(300));
@@ -655,11 +744,25 @@ fn pump_mic(mic: &MicControl, tx: &Sender<CoreEvent>, stop: &AtomicBool, utts: V
     }
 }
 
+/// The wake thread's detection, with no audio before it (no wake check).
+fn wake_word() -> CoreEvent {
+    CoreEvent::WakeWord(
+        wakeword::Detection {
+            name: "okay_alfred".into(),
+            probability: 0.98,
+            at_samples: 32_000,
+            at: Duration::from_secs(2),
+        },
+        Vec::new(),
+    )
+}
+
 /// Watches the screen commands and injects the events; returns every command seen.
 fn drive(
     ui: &Receiver<UiCommand>,
     core: &Sender<CoreEvent>,
     presses: &[Press],
+    mut wake: bool,
     ha: &std::thread::JoinHandle<Record>,
     brain: &FakeBrain,
 ) -> Vec<UiCommand> {
@@ -671,6 +774,11 @@ fn drive(
         let got = ui.recv_timeout(Duration::from_millis(10)).ok();
         if let Some(c) = &got {
             seen.push(c.clone());
+        }
+        if wake && got == Some(UiCommand::View(Phase::Home)) {
+            wake = false;
+            std::thread::sleep(Duration::from_millis(100));
+            core.send(wake_word()).unwrap();
         }
         let Some(p) = presses.get(next) else {
             continue;
@@ -695,5 +803,6 @@ fn drive(
             .filter(|c| matches!(c, UiCommand::View(_)))
             .collect::<Vec<_>>()
     );
+    assert!(!wake, "no home view: the wake word was not injected");
     seen
 }
