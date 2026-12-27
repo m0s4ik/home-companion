@@ -77,6 +77,17 @@ export global Fit {
     }
 }
 
+// The clock of what turns while something is under way (Spinner).
+export global Motion {
+    // The GPU draws the whole screen at every frame: what turns follows each of them. The software
+    // renderer draws only what moved, and turns it by steps of a timer. Set by Rust (ui/renderer.rs).
+    in property <bool> every-frame: false;
+    // Nothing moves by itself (the golden screenshots), as the window's `still`.
+    in property <bool> still: false;
+    // How far into a turn of that length the clock is (0 to 1).
+    callback part(turn: duration) -> float;
+}
+
 export global Grid {
     // The two zones. The stage (x 0..424, a third of the screen: the character's 27 % and 3 %
     // on each side) belongs to the character: nothing is drawn over it.
