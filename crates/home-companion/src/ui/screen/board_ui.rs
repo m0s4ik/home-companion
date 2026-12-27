@@ -385,6 +385,22 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The first time the empty board opens it says what it is and where it is set up; from then
+    /// on its "i" does.
+    pub(super) fn board_intro(&self) {
+        let Some(s) = self.settings.as_ref() else {
+            return;
+        };
+        if self.opts.demo.is_some()
+            || !self.tile_board.borrow().pages().is_empty()
+            || s.board_intro_seen()
+        {
+            return;
+        }
+        s.save_board_intro_seen();
+        self.screen.set_dialog("board-intro");
+    }
+
     /// The board's page as it is.
     fn render_board_page(&self) {
         let t = self.tile_board.borrow();
@@ -392,14 +408,8 @@ impl<S: Screen> Ui<S> {
         let w = BoardWords::from_locale(&l);
         let pages = t.pages();
         let Some(&i) = pages.get(t.page) else {
-            self.screen.set_board(
-                l.text("board_title"),
-                &[],
-                0,
-                0,
-                true,
-                &board_help(&l, &self.panel_url()),
-            );
+            self.screen
+                .set_board(l.text("board_title"), &[], 0, 0, true, &board_hint(&l));
             self.screen.set_board_sides(&[], &[]);
             return;
         };
@@ -823,24 +833,9 @@ impl<S: Screen> Ui<S> {
     }
 }
 
-/// What the empty board says: what it is, why it is put together from a phone or a computer, and
-/// the steps to it; with the access on already (`url` not empty), from the page's address on.
-pub(super) fn board_help(l: &locale::Locale, url: &str) -> String {
-    let scan = l.text("board_empty_address").replace("{address}", url);
-    let steps = if url.is_empty() {
-        vec![l.text("board_empty_turn_on"), l.text("board_empty_scan")]
-    } else {
-        vec![scan.as_str()]
-    };
-    let mut out = l.text("board_empty").to_string();
-    for (i, s) in steps
-        .into_iter()
-        .chain([l.text("board_empty_add")])
-        .enumerate()
-    {
-        out.push_str(&format!("\n{}. {s}", i + 1));
-    }
-    out
+/// What the empty board says, on two lines.
+fn board_hint(l: &locale::Locale) -> String {
+    format!("{}\n{}", l.text("board_empty"), l.text("board_empty_how"))
 }
 
 /// The demos' board (`--state board*`, `widget-custom*`): generic names, sample states.
@@ -1196,34 +1191,26 @@ pub(super) fn demo_board(
 mod tests {
     use super::*;
 
-    /// The empty board says what it is and how to fill it, with the names the screen and the
-    /// page really use; with the access on, from the page's address on.
+    /// The empty board says what goes there and where it is chosen, by that page's own name, in
+    /// two short lines; its "i" opens the page.
     #[test]
-    fn the_empty_board_says_what_to_do() {
+    fn the_empty_board_is_brief() {
         for code in ["en", "it", "de", "nl"] {
             let l = locale::load(&locale::repo_locales(), code).unwrap();
-            let path = format!(
-                "{} > {} > {}",
-                l.text("more"),
-                l.text("settings"),
-                l.text("panel_access")
+            let text = board_hint(&l);
+            assert_eq!(text.lines().count(), 2, "{code}: {text}");
+            assert!(
+                text.lines().all(|x| x.chars().count() < 100),
+                "{code}: {text}"
             );
-            let off = board_help(&l, "");
-            let url = "http://192.0.2.24:8730/";
-            let on = board_help(&l, url);
-            assert!(off.contains(&path) && on.contains(&path), "{code}: {off}");
-            assert!(off.contains("\n3. ") && !off.contains("\n4. "), "{off}");
-            assert!(on.contains("\n2. ") && !on.contains("\n3. "), "{on}");
-            assert!(on.contains(url) && !on.contains('{'), "{on}");
-            for name in ["panel_tab_board", "panel_board_add_page"] {
-                assert!(off.contains(l.text(name)), "{code}: {name}");
-            }
-            // The same way there wherever something is chosen from the browser.
+            assert!(text.contains(l.text("panel_access")), "{code}: {text}");
+            // Where something is chosen from the browser without a button, the way there is told.
+            let short = format!("{} > {}", l.text("settings"), l.text("panel_access"));
+            let path = format!("{} > {short}", l.text("more"));
             for key in ["widgets_hint", "notes_hint", "panel_off", "panel_blocked"] {
                 assert!(l.text(key).contains(&path), "{code}: {key}");
             }
             for key in ["widgets_hint_browser", "widgets_hint_notes"] {
-                let short = format!("{} > {}", l.text("settings"), l.text("panel_access"));
                 assert!(l.text(key).contains(&short), "{code}: {key}");
             }
         }

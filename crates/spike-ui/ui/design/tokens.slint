@@ -50,6 +50,33 @@ export global Type {
     out property <length> caption: 20px;    // timestamps, section titles (Medium, tracked)
 }
 
+// A panel the software renderer draws at another scale (ui/fit.rs: the Echo Show, 0.6). It cuts the
+// size of a text to whole pixels, takes one pixel of every few of a picture, and gives a thin ring
+// whole pixels only: here everything is asked for at the size it will really have. Rust sets
+// `scale` there and nowhere else: at 1 each function gives back what it is given.
+export global Fit {
+    in property <float> scale: 1;
+    // The picture on so many panel pixels, its corners rounded; keep: it will be asked for again.
+    pure callback picture(source: image, width: int, height: int, radius: float, keep: bool) -> image;
+    // The size of a text: the nearest that is whole on the panel (a hair more, never cut to less).
+    public pure function text(size: length) -> length {
+        return root.scale == 1 ? size : (max(1, round(size / 1px * root.scale)) + 0.01) / root.scale * 1px;
+    }
+    // A length: the nearest that is whole on the panel.
+    public pure function snap(size: length) -> length {
+        return root.scale == 1 ? size : round(size / 1px * root.scale) / root.scale * 1px;
+    }
+    // The same, never less: what fills a box, which cuts the rest.
+    public pure function fill(size: length) -> length {
+        return root.scale == 1 ? size : ceil(size / 1px * root.scale - 0.01) / root.scale * 1px;
+    }
+    // A picture drawn `width` x `height` (snapped or filling, above), covering them.
+    public pure function shown(source: image, width: length, height: length, radius: length, keep: bool) -> image {
+        return root.scale == 1 ? source : root.picture(source, round(width / 1px * root.scale),
+            round(height / 1px * root.scale), radius / 1px * root.scale, keep);
+    }
+}
+
 export global Grid {
     // The two zones. The stage (x 0..424, a third of the screen: the character's 27 % and 3 %
     // on each side) belongs to the character: nothing is drawn over it.

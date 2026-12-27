@@ -178,6 +178,15 @@ impl Settings {
         self.flag("ha_resume").unwrap_or(false)
     }
 
+    /// The empty board explained itself once.
+    pub fn save_board_intro_seen(&self) {
+        self.save_logged("board_intro_seen", true.into());
+    }
+
+    pub fn board_intro_seen(&self) -> bool {
+        self.flag("board_intro_seen").unwrap_or(false)
+    }
+
     fn table(&self) -> Option<toml::Table> {
         let text = std::fs::read_to_string(&self.path).ok()?;
         toml::from_str(&text)

@@ -11,6 +11,8 @@ pub const LAYOUT_H: f32 = 800.0;
 thread_local! {
     /// The layout's width on this screen; the screen lives on one thread (as each test's does).
     static WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(LAYOUT_W) };
+    /// See [`scale`].
+    static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 /// The layout's width on this screen: 1280, or more on a panel wider than 16:10.
@@ -20,6 +22,21 @@ pub fn layout_width() -> f32 {
 
 pub fn set_layout_width(w: f32) {
     WIDTH.set(w);
+}
+
+/// The scale pictures are reduced to here (ui/picture.rs), as the software renderer draws them
+/// badly at any but their own size; 1 on the reference panel, in a window and with the GPU.
+pub fn scale() -> f32 {
+    SCALE.get()
+}
+
+pub fn set_scale(scale: f32) {
+    SCALE.set(scale);
+}
+
+/// A length of the layout in whole panel pixels (as `Fit.snap` of design/tokens.slint).
+pub fn pixels(length: f32) -> u32 {
+    (length * scale()).round().max(1.0) as u32
 }
 
 /// The layout on one panel.
@@ -80,6 +97,14 @@ mod tests {
         same(1920, 1200, 1.5, 1280.0, 800.0);
         // Narrower than 16:10: the width decides.
         same(1024, 768, 0.8, 1280.0, 960.0);
+    }
+
+    #[test]
+    fn lengths_in_whole_pixels() {
+        assert_eq!((pixels(264.0), pixels(0.2)), (264, 1));
+        set_scale(0.6);
+        assert_eq!((pixels(264.0), pixels(96.0)), (158, 58));
+        set_scale(1.0);
     }
 
     /// Every pixel of the panel is drawn: the size survives Slint's way to logical pixels and back.

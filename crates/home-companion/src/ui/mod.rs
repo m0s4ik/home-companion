@@ -23,6 +23,7 @@ pub mod lists;
 pub mod mirror;
 pub mod mirror_video;
 pub mod next;
+pub mod picture;
 pub mod platform_fb;
 pub mod radio_view;
 pub mod remote_input;
@@ -655,6 +656,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_music_layout(&self, layout: i32);
     /// The layout's size in logical pixels (ui/fit.rs).
     fn set_screen_size(&self, w: f32, h: f32);
+    /// The software renderer at another scale: texts, pictures and rings at whole panel pixels
+    /// (`Fit` of design/tokens.slint, ui/picture.rs).
+    fn set_scale(&self, scale: f32);
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
@@ -999,7 +1003,9 @@ macro_rules! impl_screen {
                     widgets_every,
                     widgets_by_hand,
                     widgets_hint,
-                    board_empty_open,
+                    board_intro_title,
+                    board_intro_text,
+                    board_intro_open,
                     radio,
                     radio_favourites,
                     radio_all_stations,
@@ -2302,6 +2308,14 @@ macro_rules! impl_screen {
             fn set_screen_size(&self, w: f32, h: f32) {
                 $m::CompanionWindow::set_screen_width(self, w);
                 $m::CompanionWindow::set_screen_height(self, h);
+            }
+            fn set_scale(&self, scale: f32) {
+                let fit = self.global::<$m::Fit>();
+                let pictures = std::cell::RefCell::new(picture::Pictures::default());
+                fit.on_picture(move |image, w, h, radius, keep| {
+                    pictures.borrow_mut().get(image, w, h, radius, keep)
+                });
+                fit.set_scale(scale);
             }
             fn set_home_compact(&self, on: bool) {
                 self.global::<$m::Grid>().set_compact(on);

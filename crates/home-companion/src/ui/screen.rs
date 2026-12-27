@@ -120,6 +120,36 @@ fn state_named(name: &str) -> Option<State> {
     State::ALL.into_iter().find(|s| s.name() == name)
 }
 
+/// The pose a clip is aligned on, when its name alone says it.
+fn clip_state(name: &str) -> Option<State> {
+    match name {
+        // The night clips are aligned on idle too (they start or end there).
+        "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5" | "fall_asleep"
+        | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold" | "settings_out" => {
+            Some(State::Idle)
+        }
+        // The pull at the lamp's cord and the laptop start from idle.
+        anim::CORD
+        | "ha_in"
+        | "ha_hold"
+        | "ha_type_in"
+        | "ha_type"
+        | "ha_type_out"
+        | "ha_out"
+        | "link_in"
+        | "link_hold"
+        | "link_out"
+        | "satisfied_in"
+        | "satisfied_hold"
+        | "satisfied_out"
+        | "nod" => Some(State::Idle),
+        // A downloaded pose is drawn as the idle pose is (render_card_pose).
+        anim::CARD_POSE => Some(State::Idle),
+        "offline" => Some(State::Offline),
+        _ => None,
+    }
+}
+
 /// What a card's `pose: <name>` shows: the downloaded pose of that name first, else the
 /// character's own pose of the state of that name (`has_pose`); None: neither, the card shows
 /// alone.
@@ -695,7 +725,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 206] = [
+pub const DEMO_STATES: [&str; 207] = [
     "home",
     "cards",
     "cards-setup",
@@ -894,6 +924,7 @@ pub const DEMO_STATES: [&str; 206] = [
     "board",
     "board-confirm",
     "board-empty",
+    "board-intro",
     "board-talk",
     "board-swipe",
     "board-opening",
@@ -1454,13 +1485,19 @@ impl Demo {
                 frame: Some(("ha_type", 20)),
                 ..page("ha")
             },
-            "board" | "board-confirm" | "board-empty" | "board-swipe" | "board-away" => Demo {
+            "board" | "board-confirm" | "board-empty" | "board-intro" | "board-swipe"
+            | "board-away" => Demo {
                 board: match s {
                     "board" => 1,
                     "board-confirm" => 2,
                     "board-swipe" => 6,
                     "board-away" => 8,
                     _ => 3,
+                },
+                dialog: if s == "board-intro" {
+                    "board-intro"
+                } else {
+                    ""
                 },
                 ..page("board")
             },
@@ -2711,7 +2748,7 @@ impl<S: Screen> Ui<S> {
         let now = Instant::now();
         let demo = opts.demo.is_some();
         let animated = opts.screen.animations && !demo;
-        // The loading animation first, then what the home needs, then the states.
+        // The loading animation first, then what the home needs, then the states (loaded below).
         let mut wanted: Vec<Animation> = Vec::new();
         if animated {
             // The night's sheet (~19 MB decoded) only around the night: Ui::night_sheets; the
@@ -2729,8 +2766,7 @@ impl<S: Screen> Ui<S> {
         let motion = Motion {
             seq: Sequencer::new(now),
             clips: HashMap::new(),
-            incoming: (!wanted.is_empty())
-                .then(|| anim::load_in_background(wanted, character.background)),
+            incoming: None,
             lazy: Default::default(),
             pose_incoming: None,
             playhead: None,
@@ -3005,6 +3041,10 @@ impl<S: Screen> Ui<S> {
         if ui.settings.as_ref().is_some_and(Settings::ha_resume) {
             let line = word(&ui.locale.borrow(), "restart_resume", &ui.character.name);
             ui.screen.set_phrase_starting(&line);
+        }
+        if !wanted.is_empty() {
+            let incoming = ui.load_sheets(wanted);
+            ui.motion.borrow_mut().incoming = Some(incoming);
         }
         ui.set_welcome();
         ui.wire();
@@ -4038,9 +4078,8 @@ impl<S: Screen> Ui<S> {
             return;
         };
         let t = Instant::now();
-        match character::Sheet::load(&a.file, a.size) {
-            Ok(mut sheet) => {
-                sheet.flatten(self.character.background, PLATE_TOLERANCE);
+        match anim::load_sheet(&a, self.reduced_size(&a), self.character.background) {
+            Ok(sheet) => {
                 log::info!(
                     "animation sheet {}: {} frames, {:.1} MB of changes, decoded in {} ms",
                     a.file.display(),
@@ -4143,8 +4182,7 @@ impl<S: Screen> Ui<S> {
                 if !anims.is_empty() {
                     log::info!(event = "lazy_sheets", clip = clips[0], on = true; "animations {}…: decoding", clips[0]);
                     m.lazy[i].on = true;
-                    m.lazy[i].incoming =
-                        Some(anim::load_in_background(anims, self.character.background));
+                    m.lazy[i].incoming = Some(self.load_sheets(anims));
                 }
             } else if !want && m.lazy[i].on {
                 m.lazy[i] = Lazy::default();
@@ -4623,35 +4661,45 @@ impl<S: Screen> Ui<S> {
         self.motion.borrow().backlight.current()
     }
 
+    /// The sheets of `anims` decoded in the background, for the size they have on the panel.
+    fn load_sheets(&self, anims: Vec<Animation>) -> std::sync::mpsc::Receiver<Clip> {
+        let anims = anims
+            .into_iter()
+            .map(|a| {
+                let shown = self.reduced_size(&a);
+                (a, shown)
+            })
+            .collect();
+        anim::load_in_background(anims, self.character.background)
+    }
+
+    /// The panel pixels of an animation's frames, where the layout is scaled (None: as they are).
+    /// Those of a scene fitted to the stage are reduced with it (stage.rs); the others need no pose
+    /// read to know.
+    fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
+        if super::fit::scale() == 1.0 {
+            return None;
+        }
+        let state = clip_state(&a.name)
+            .or_else(|| state_named(&a.name))
+            .unwrap_or(State::Idle);
+        let (_, crop) = self.character.pose(state);
+        let s = self.stage();
+        let mut rect = stage::place(s, crop, None).rect(crop, a.rect);
+        if rect.0 < 0.0 || rect.0 + rect.2 > s.width {
+            let (crop, place, _) = self.place_of(state);
+            rect = place.rect(crop, a.rect);
+        }
+        Some((super::fit::pixels(rect.2), super::fit::pixels(rect.3)))
+    }
+
     /// The animation's rect (pose pixels) on screen, scaled and placed like its pose.
     fn frame_rect(&self, a: &Animation) -> (f32, f32, f32, f32) {
-        let state = match a.name.as_str() {
-            // The night clips are aligned on idle too (they start or end there).
-            "loading" | "wake" | "idle" | "idle_2" | "idle_3" | "idle_4" | "idle_5"
-            | "fall_asleep" | "sleeping" | "wake_from_sleep" | "settings_in" | "settings_hold"
-            | "settings_out" => State::Idle,
-            // The pull at the lamp's cord and the laptop start from idle.
-            anim::CORD
-            | "ha_in"
-            | "ha_hold"
-            | "ha_type_in"
-            | "ha_type"
-            | "ha_type_out"
-            | "ha_out"
-            | "link_in"
-            | "link_hold"
-            | "link_out"
-            | "satisfied_in"
-            | "satisfied_hold"
-            | "satisfied_out"
-            | "nod" => State::Idle,
-            // A downloaded pose is drawn as the idle pose is (render_card_pose).
-            anim::CARD_POSE => State::Idle,
-            "offline" => State::Offline,
+        let state = clip_state(&a.name).unwrap_or_else(|| match a.name.as_str() {
             // A card's pose on the home with its state's clip (`thinking`): that state's crop.
             name if self.view.get() == Phase::Home => state_named(name).unwrap_or(State::Idle),
             _ => view(self.view.get()).1,
-        };
+        });
         let (crop, p, _) = self.place_of(state);
         p.rect(crop, a.rect)
     }
@@ -6141,7 +6189,7 @@ impl<S: Screen> Ui<S> {
                 .collect();
             if !anims.is_empty() {
                 log::info!(event = "night_sheets", on = true; "night animations: decoding");
-                m.incoming = Some(anim::load_in_background(anims, self.character.background));
+                m.incoming = Some(self.load_sheets(anims));
             }
         } else if !want && have {
             for n in NIGHT_CLIPS {
@@ -7240,6 +7288,7 @@ impl<S: Screen> Ui<S> {
             // Its page as it is now (it waited while it was not seen), and the way home.
             self.render_board(false);
             self.board_home_show();
+            self.board_intro();
         } else if page == "home" {
             self.board_seen_again();
         }
@@ -7424,8 +7473,7 @@ impl<S: Screen> Ui<S> {
         match pose_animation(&text, &dir) {
             Ok(a) => {
                 log::info!("pose {name:?}: animation {}", a.file.display());
-                m.pose_incoming =
-                    Some(anim::load_in_background(vec![a], self.character.background));
+                m.pose_incoming = Some(self.load_sheets(vec![a]));
             }
             Err(e) => log::warn!("{}: {e} (the pose stays still)", path.display()),
         }
@@ -7776,7 +7824,7 @@ impl<S: Screen> Ui<S> {
                     } else {
                         format!("{} · {}", m.artist, m.source)
                     },
-                    true,
+                    !d.music_paused,
                 )
             }),
             answer: d
@@ -10626,6 +10674,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The home's music card shows the play glyph while the music is paused, as the music page.
+    #[test]
+    fn the_homes_music_card_follows_the_pause() {
+        use slint::Model;
+        let (ui, dir) = headless_ui("music-card-pause");
+        for playing in [true, false, true] {
+            ui.apply(UiCommand::Music(Some(crate::airplay::NowPlaying {
+                title: "Azzurro".into(),
+                source: "iPhone".into(),
+                playing,
+                ..Default::default()
+            })));
+            let card = ui
+                .screen
+                .get_cards()
+                .iter()
+                .find(|c| c.kind == "music")
+                .expect("the music's card");
+            assert_eq!(card.paused, !playing);
+            assert_eq!(ui.screen.get_music_paused(), !playing);
+        }
+        drop(ui);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The mirror's swipe home from the home button's edge exists only while mirroring: with the
     /// edge on the right it was a 36 px strip at x >= 1244 on every page, which took every touch
     /// there (a swipe from the right edge of any page went home).
@@ -10844,6 +10917,30 @@ mod tests {
     /// sent at once and waiting for its state, a failure shown, a shutter asking first, a
     /// level sent at most every 300 ms and when the finger lifts, and one question at a time
     /// with the brain's.
+    /// The empty board explains itself the first time only, and never once it has tiles.
+    #[test]
+    fn the_empty_boards_first_time() {
+        let (ui, dir) = headless_ui("board-intro");
+        let w = &ui.screen;
+        w.set_page("board".into());
+        ui.on_page("board");
+        assert_eq!(w.get_dialog(), "board-intro");
+        w.set_dialog("".into());
+        ui.on_page("home");
+        ui.on_page("board");
+        assert_eq!(w.get_dialog(), "", "once");
+        assert!(Settings::in_dir(&dir).board_intro_seen());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (ui, dir) = headless_ui("board-intro-tiles");
+        let (b, ..) = board_ui::demo_board(false);
+        assert!(ui.replace_board(b).is_empty());
+        ui.on_page("board");
+        assert_eq!(ui.screen.get_dialog(), "");
+        assert!(!Settings::in_dir(&dir).board_intro_seen());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_boards_taps_levels_and_question() {
         use board_ui::Place;

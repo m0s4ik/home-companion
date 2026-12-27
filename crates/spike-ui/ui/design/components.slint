@@ -7,7 +7,7 @@
 // Icons are SVG images (drawn at their exact size), never vector paths.
 // Every touch target is at least 64 x 64.
 
-import { Theme, Grid, Type } from "tokens.slint";
+import { Theme, Grid, Type, Fit } from "tokens.slint";
 import { Icons } from "icons.slint";
 
 // An icon: an SVG from icons.slint drawn at exactly its size (the size is in its name), tinted.
@@ -24,6 +24,39 @@ export component Icon inherits Image {
     in property <color> color: Theme.text;
     colorize: root.color;
     image-fit: fill;
+}
+
+// A disc with a ring. Where the layout is scaled (Fit) it is a path: Slint's software renderer cuts
+// the ring to a whole pixel, and leaves it uneven around.
+export component Disc inherits Rectangle {
+    in property <color> fill;
+    in property <color> ring;
+    in property <length> ring-width: 2px;
+    border-radius: self.width / 2;
+    background: Fit.scale == 1 ? root.fill : transparent;
+    border-width: Fit.scale == 1 ? root.ring-width : 0px;
+    border-color: root.ring;
+    if Fit.scale != 1: Path {
+        // A whole number of the panel's pixels across, so its four sides are alike; around it,
+        // room for the ring's soft edge.
+        property <float> across: Fit.snap(root.width) / 1px;
+        property <float> edge: root.ring-width / 2px;
+        property <float> r: self.across / 2 - self.edge;
+        x: -2px;
+        y: -2px;
+        width: (self.across + 4) * 1px;
+        height: self.width;
+        viewbox-x: -2;
+        viewbox-y: -2;
+        viewbox-width: self.across + 4;
+        viewbox-height: self.across + 4;
+        fill: root.fill;
+        stroke: root.ring;
+        stroke-width: root.ring-width;
+        commands: "M " + self.edge + " " + self.across / 2
+            + " a " + self.r + " " + self.r + " 0 1 1 " + (2 * self.r) + " 0"
+            + " a " + self.r + " " + self.r + " 0 1 1 " + (-2 * self.r) + " 0 Z";
+    }
 }
 
 // A bare action of the action band: the icon alone, no ring, the label under it. The box is the
@@ -60,7 +93,7 @@ export component BareButton inherits Rectangle {
         y: 104px;
         width: parent.width + 40px;
         text: root.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
         color: root.enabled ? Theme.text-2 : Theme.text-2.with-alpha(0.35);
         horizontal-alignment: center;
@@ -76,6 +109,37 @@ export component BareButton inherits Rectangle {
             }
             root.clicked();
         }
+    }
+}
+
+// Something is under way: three quarters of a ring, turning. A path and not a turned icon: Slint's
+// software renderer (the Echo Show) turns no picture, there the arrows stood still. Sixteen steps a
+// second from a timer: animation-tick() would draw every frame.
+export component Spinner inherits Rectangle {
+    in property <color> ink: Theme.accent;
+    in property <bool> running: true;
+    property <int> step: 0;
+    property <angle> from: self.step * 15deg;
+    property <angle> to: self.from + 270deg;
+    Timer {
+        interval: 60ms;
+        running: root.running;
+        triggered => {
+            root.step = mod(root.step + 1, 24);
+        }
+    }
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: transparent;
+        stroke: root.ink;
+        stroke-width: max(2px, root.width / 11);
+        commands: "M " + (12 + 9 * sin(root.from)) + " " + (12 - 9 * cos(root.from)) + " A 9 9 0 1 1 "
+            + (12 + 9 * sin(root.to)) + " " + (12 - 9 * cos(root.to));
     }
 }
 
@@ -96,16 +160,14 @@ export component PrimaryButton inherits Rectangle {
     width: Grid.slot-width;
     height: Grid.slot-height;
     opacity: root.enabled ? 1.0 : 0.55;
-    Rectangle {
+    Disc {
         x: 32px;
         y: 0;
         width: Grid.primary-size;
         height: Grid.primary-size;
-        border-radius: self.width / 2;
-        background: touch.pressed ? root.fill.brighter(0.5) : root.fill;
-        border-width: 2px;
-        border-color: root.tint.with-alpha(0.9);
-        animate border-color { duration: 160ms; }
+        fill: touch.pressed ? root.fill.brighter(0.5) : root.fill;
+        ring: root.tint.with-alpha(0.9);
+        animate ring { duration: 160ms; }
         if !root.stop: Icon {
             x: 26px;
             y: 26px;
@@ -115,7 +177,14 @@ export component PrimaryButton inherits Rectangle {
             // White on the gold ring, like the home button over Home Assistant's view (Andrea,
             // 2026-11-06).
             color: Theme.text;
-            rotation-angle: root.spinning ? mod(animation-tick() / 1ms, 1200) / 1200 * 360deg : 0deg;
+            visible: !root.spinning;
+        }
+        if root.spinning && !root.stop: Spinner {
+            x: 26px;
+            y: 26px;
+            width: 44px;
+            height: 44px;
+            ink: Theme.text;
         }
         if root.stop: Rectangle {
             x: 34px;
@@ -131,7 +200,7 @@ export component PrimaryButton inherits Rectangle {
         y: 104px;
         width: parent.width + 40px;
         text: root.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
         color: Theme.text;
         horizontal-alignment: center;
@@ -161,7 +230,7 @@ export component PillButton inherits Rectangle {
     border-color: Theme.text.with-alpha(0.28);
     Text {
         text: root.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
         color: root.primary ? Theme.on-accent : Theme.text;
         horizontal-alignment: center;
@@ -182,15 +251,13 @@ export component RingButton inherits Rectangle {
     callback clicked();
     width: 64px;
     height: 64px;
-    Rectangle {
+    Disc {
         x: 4px;
         y: 4px;
         width: 56px;
         height: 56px;
-        border-radius: 28px;
-        background: touch.pressed ? Theme.surface-2 : transparent;
-        border-width: 2px;
-        border-color: Theme.text.with-alpha(0.28);
+        fill: touch.pressed ? Theme.surface-2 : transparent;
+        ring: Theme.text.with-alpha(0.28);
         Icon {
             x: 14px;
             y: 14px;
@@ -280,10 +347,9 @@ export component TimerRing inherits Rectangle {
     in property <bool> paused: false;
     width: 48px;
     height: 48px;
-    Rectangle {
-        border-radius: 24px;
-        border-width: 3px;
-        border-color: Theme.line;
+    Disc {
+        ring-width: 3px;
+        ring: Theme.line;
     }
     if root.remaining > 0.001: Path {
         viewbox-width: 48;
@@ -333,7 +399,7 @@ export component CardText inherits Rectangle {
         y: root.detail == "" ? (parent.height - self.height) / 2 : 10px;
         width: parent.width;
         text: root.title;
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text;
         overflow: elide;
     }
@@ -341,7 +407,7 @@ export component CardText inherits Rectangle {
         y: 48px;
         width: parent.width;
         text: root.detail;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         overflow: elide;
     }
@@ -364,7 +430,7 @@ export component InfoCard inherits Card {
     action-measure := Text {
         visible: false;
         text: root.action;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
     }
     property <length> action-w: max(112px, action-measure.preferred-width + 48px);
@@ -429,7 +495,7 @@ export component TimerCard inherits Card {
         height: parent.height;
         text: root.left;
         font-family: "Inter Tnum";
-        font-size: 40px;
+        font-size: Fit.text(40px);
         color: root.paused ? Theme.text-2 : Theme.text;
         vertical-alignment: center;
     }
@@ -453,9 +519,9 @@ export component NowPlayingCard inherits Card {
         background: Theme.surface-2;
         clip: true;
         Image {
-            width: parent.width;
-            height: parent.height;
-            source: root.cover;
+            width: Fit.fill(parent.width);
+            height: Fit.fill(parent.height);
+            source: Fit.shown(root.cover, self.width, self.height, 12px, true);
             image-fit: ImageFit.cover;
         }
         // No cover art for this track: a note, never the previous track's picture.
@@ -545,7 +611,7 @@ export component PageHeader inherits Rectangle {
         x: root.back-shown ? 48px : 0;
         height: 64px;
         text: root.title;
-        font-size: 34px;
+        font-size: Fit.text(34px);
         color: Theme.text;
         vertical-alignment: center;
     }
@@ -574,7 +640,7 @@ export component PageHeader inherits Rectangle {
         height: 64px;
         text: root.clock;
         font-family: "Inter Tnum";
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text-2;
         vertical-alignment: center;
     }
@@ -616,7 +682,7 @@ export component LevelBar inherits Rectangle {
         width: parent.width - self.x - 24px - 72px;
         height: parent.height;
         text: root.label;
-        font-size: 23px;
+        font-size: Fit.text(23px);
         color: root.dim ? Theme.text-2 : Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -627,7 +693,7 @@ export component LevelBar inherits Rectangle {
         height: parent.height;
         text: root.value;
         font-family: "Inter Tnum";
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: root.dim ? Theme.text-3 : Theme.text;
         horizontal-alignment: right;
         vertical-alignment: center;
@@ -710,7 +776,7 @@ export component MusicBar inherits Rectangle {
         width: parent.width - 64px - root.keys;
         height: parent.height;
         text: root.source;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
@@ -720,7 +786,7 @@ export component MusicBar inherits Rectangle {
         y: 14px;
         width: parent.width - 64px - root.keys;
         text: root.title;
-        font-size: 26px;
+        font-size: Fit.text(26px);
         color: Theme.text;
         overflow: elide;
     }
@@ -729,7 +795,7 @@ export component MusicBar inherits Rectangle {
         y: 48px;
         width: parent.width - 64px - root.keys;
         text: root.detail;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: Theme.text-2;
         overflow: elide;
     }
@@ -749,15 +815,13 @@ export component MusicBar inherits Rectangle {
             root.previous();
         }
     }
-    Rectangle {
+    Disc {
         x: parent.width - 164px;
         y: 8px;
         width: 72px;
         height: 72px;
-        border-radius: 36px;
-        background: play-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-        border-width: 2px;
-        border-color: Theme.accent.with-alpha(0.9);
+        fill: play-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+        ring: Theme.accent.with-alpha(0.9);
         Icon {
             x: 22px;
             y: 22px;
@@ -804,7 +868,7 @@ export component CornerClock inherits Rectangle {
         height: 64px;
         text: root.clock;
         font-family: "Inter Tnum";
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text-2;
         vertical-alignment: center;
     }
@@ -839,7 +903,7 @@ export component Tile inherits Rectangle {
         y: root.dense ? 20px : root.compact ? 38px : 100px;
         width: parent.width - self.x - 28px;
         text: root.label;
-        font-size: root.compact ? 24px : 28px;
+        font-size: Fit.text(root.compact ? 24px : 28px);
         color: Theme.text;
         overflow: elide;
     }
@@ -848,7 +912,7 @@ export component Tile inherits Rectangle {
         y: root.dense ? 58px : root.compact ? 76px : 142px;
         width: parent.width - self.x - 28px;
         text: root.status;
-        font-size: root.compact ? 20px : 24px;
+        font-size: Fit.text(root.compact ? 20px : 24px);
         color: Theme.text-2;
         overflow: elide;
     }
@@ -872,7 +936,7 @@ export component ScrollFade inherits Rectangle {
 
 export component SectionTitle inherits Text {
     height: 40px;
-    font-size: 20px;
+    font-size: Fit.text(20px);
     font-weight: 500;
     letter-spacing: 1.5px;
     color: Theme.text-3;
@@ -929,7 +993,7 @@ export component Row inherits Rectangle {
         width: parent.width - self.x - 140px;
         height: parent.height;
         text: root.label;
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -941,7 +1005,7 @@ export component Row inherits Rectangle {
         width: min(self.preferred-width, 320px);
         height: parent.height;
         text: root.value;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         vertical-alignment: center;
         horizontal-alignment: right;
@@ -970,15 +1034,13 @@ export component Row inherits Rectangle {
             root.clicked();
         }
     }
-    if root.kind == "busy": Icon {
+    if root.kind == "busy": Spinner {
         // In the middle of where the toggle is.
         x: parent.width - 12px - 48px - 14px;
         y: 24px;
         width: 28px;
         height: 28px;
-        source: Icons.sync-28;
-        color: Theme.accent;
-        transform-rotation: -mod(animation-tick() / 1ms, 1400) / 1400 * 360deg;
+        ink: Theme.accent;
     }
     if root.switch: Toggle {
         x: parent.width - 12px - self.width;
@@ -994,7 +1056,7 @@ export component Row inherits Rectangle {
 export component Stepper inherits Rectangle {
     in property <string> value;
     in property <length> value-width: 160px;
-    in property <length> font-size: 48px;
+    in property <length> font-size: Fit.text(48px);
     callback step(int);
     width: 64px + root.value-width + 64px;
     height: 64px;
@@ -1013,7 +1075,7 @@ export component Stepper inherits Rectangle {
         height: parent.height;
         text: root.value;
         font-family: "Inter Tnum";
-        font-size: root.font-size;
+        font-size: Fit.text(root.font-size);
         color: Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -1041,7 +1103,7 @@ export component Chip inherits Rectangle {
     border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
     Text {
         text: root.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
         color: root.chosen ? Theme.accent : Theme.text;
         horizontal-alignment: center;
@@ -1082,7 +1144,7 @@ export component TimerLine inherits Rectangle {
         y: 12px;
         width: parent.width - 84px - 360px;
         text: root.name;
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text;
         overflow: elide;
     }
@@ -1091,7 +1153,7 @@ export component TimerLine inherits Rectangle {
         y: 52px;
         width: parent.width - 84px - 360px;
         text: root.detail;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         overflow: elide;
     }
@@ -1101,7 +1163,7 @@ export component TimerLine inherits Rectangle {
         height: parent.height;
         text: root.left;
         font-family: "Inter Tnum";
-        font-size: 40px;
+        font-size: Fit.text(40px);
         color: root.paused ? Theme.text-2 : Theme.text;
         vertical-alignment: center;
     }
@@ -1151,7 +1213,7 @@ export component AlarmLine inherits Rectangle {
         height: parent.height;
         text: root.time;
         font-family: "Inter Tnum";
-        font-size: 40px;
+        font-size: Fit.text(40px);
         color: root.on ? Theme.text : Theme.text-2;
         vertical-alignment: center;
     }
@@ -1160,7 +1222,7 @@ export component AlarmLine inherits Rectangle {
         width: parent.width - self.x - 200px;
         height: parent.height;
         text: root.days;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
@@ -1194,7 +1256,7 @@ export component ChatUser inherits Rectangle {
     measure := Text {
         visible: false;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
     }
     property <length> text-width: min(root.max-text, measure.preferred-width + 1px);
     height: body.preferred-height + 28px;
@@ -1212,7 +1274,7 @@ export component ChatUser inherits Rectangle {
             y: 14px;
             width: root.text-width;
             text: root.text;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             color: Theme.text;
             wrap: word-wrap;
         }
@@ -1236,7 +1298,7 @@ export component ChatCharacter inherits Rectangle {
         y: 4px;
         width: parent.width - 96px;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text;
         wrap: word-wrap;
     }
@@ -1245,7 +1307,7 @@ export component ChatCharacter inherits Rectangle {
 // A session separator: "Oggi · 14:02 · Home Assistant".
 export component ChatSeparator inherits Text {
     height: 40px;
-    font-size: 20px;
+    font-size: Fit.text(20px);
     font-weight: 500;
     letter-spacing: 0.5px;
     color: Theme.text-3;
@@ -1261,18 +1323,16 @@ export component Step inherits Rectangle {
     in property <string> text;
     in property <bool> done: false;
     height: 104px;
-    Rectangle {
+    Disc {
         x: 0;
         y: 0;
         width: 36px;
         height: 36px;
-        border-radius: 18px;
-        border-width: 2px;
-        border-color: root.done ? Theme.accent : Theme.text-3;
-        background: root.done ? Theme.accent : transparent;
+        ring: root.done ? Theme.accent : Theme.text-3;
+        fill: root.done ? Theme.accent : transparent;
         Text {
             text: root.number;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             font-weight: 500;
             color: root.done ? Theme.on-accent : Theme.text-2;
             horizontal-alignment: center;
@@ -1284,7 +1344,7 @@ export component Step inherits Rectangle {
         y: 2px;
         width: parent.width - 52px;
         text: root.text;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text;
         wrap: word-wrap;
     }
@@ -1317,7 +1377,7 @@ export component DoneCard inherits Rectangle {
         width: parent.width - 92px - (root.undo-label != "" ? 176px : 28px);
         height: parent.height;
         text: root.line;
-        font-size: 28px;
+        font-size: Fit.text(28px);
         color: Theme.text;
         vertical-alignment: center;
         overflow: elide;
@@ -1442,7 +1502,14 @@ export component Dialog inherits Rectangle {
             height: 48px;
             source: root.icon;
             color: root.icon-color;
-            rotation-angle: root.spinning ? mod(animation-tick() / 1ms, 1200) / 1200 * 360deg : 0deg;
+            visible: !root.spinning;
+        }
+        if root.spinning: Spinner {
+            x: (parent.width - self.width) / 2;
+            y: 40px;
+            width: 48px;
+            height: 48px;
+            ink: root.icon-color;
         }
         if root.icon-path != "": Path {
             x: (parent.width - self.width) / 2;
@@ -1462,7 +1529,7 @@ export component Dialog inherits Rectangle {
             y: box.top-pad;
             width: parent.width - 80px;
             text: root.title;
-            font-size: 34px;
+            font-size: Fit.text(34px);
             color: Theme.text;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -1472,7 +1539,7 @@ export component Dialog inherits Rectangle {
             y: title-text.y + title-text.preferred-height + 8px;
             width: parent.width - 96px;
             text: root.text;
-            font-size: root.text-gold ? 26px : 24px;
+            font-size: Fit.text(root.text-gold ? 26px : 24px);
             color: root.text-gold ? Theme.accent : Theme.text-2;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -1500,7 +1567,7 @@ export component Dialog inherits Rectangle {
             border-color: Theme.text.with-alpha(0.28);
             Text {
                 text: root.cancel;
-                font-size: root.cancel-small ? 26px : 30px;
+                font-size: Fit.text(root.cancel-small ? 26px : 30px);
                 font-weight: 500;
                 color: Theme.text;
                 horizontal-alignment: center;
@@ -1539,7 +1606,7 @@ export component Dialog inherits Rectangle {
                 }
                 Text {
                     text: root.confirm;
-                    font-size: 30px;
+                    font-size: Fit.text(30px);
                     font-weight: 500;
                     color: confirm-btn.ink;
                     vertical-alignment: center;
@@ -1604,7 +1671,7 @@ export component RestartNotice inherits Dialog {
         width: root.box-width - 96px;
         text: root.seconds;
         font-family: "Inter Tnum";
-        font-size: 64px;
+        font-size: Fit.text(64px);
         font-weight: 300;
         color: Theme.accent;
         horizontal-alignment: center;
@@ -1614,7 +1681,7 @@ export component RestartNotice inherits Dialog {
         y: 88px;
         width: root.box-width - 96px;
         text: root.note;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text-2;
         horizontal-alignment: center;
         wrap: word-wrap;
@@ -1666,7 +1733,7 @@ export component VolumeHud inherits Rectangle {
         height: parent.height;
         text: root.level + "%";
         font-family: "Inter Tnum";
-        font-size: 24px;
+        font-size: Fit.text(24px);
         color: Theme.text;
         horizontal-alignment: right;
         vertical-alignment: center;
@@ -1706,7 +1773,7 @@ export component ControlTile inherits Rectangle {
         y: root.compact ? 48px : 58px;
         width: parent.width - 32px;
         text: root.label;
-        font-size: 24px;
+        font-size: Fit.text(24px);
         font-weight: 500;
         color: root.enabled ? Theme.text : Theme.text-3;
         overflow: elide;
@@ -1716,7 +1783,7 @@ export component ControlTile inherits Rectangle {
         y: root.compact ? 72px : 86px;
         width: parent.width - 32px;
         text: root.status;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: root.on ? Theme.accent : Theme.text-3;
         overflow: elide;
     }
@@ -1871,7 +1938,7 @@ export component BoardTile inherits Rectangle {
             alignment: center;
             Text {
                 text: root.tile.name;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 font-weight: 500;
                 color: root.name-color;
                 overflow: elide;
@@ -1879,7 +1946,7 @@ export component BoardTile inherits Rectangle {
             Text {
                 text: root.tile.value != "" ? root.tile.value : root.tile.status;
                 font-family: root.tile.value != "" ? "Inter Tnum" : "";
-                font-size: 18px;
+                font-size: Fit.text(18px);
                 color: root.status-color;
                 overflow: elide;
             }
@@ -1904,14 +1971,14 @@ export component BoardTile inherits Rectangle {
             height: self.preferred-height;
             Text {
                 text: root.tile.name;
-                font-size: root.small ? 22px : 24px;
+                font-size: Fit.text(root.small ? 22px : 24px);
                 font-weight: 500;
                 color: root.name-color;
                 overflow: elide;
             }
             if root.tile.status != "": Text {
                 text: root.tile.status;
-                font-size: root.small ? 18px : 20px;
+                font-size: Fit.text(root.small ? 18px : 20px);
                 color: root.status-color;
                 overflow: elide;
             }
@@ -1936,7 +2003,7 @@ export component BoardTile inherits Rectangle {
         }
         Text {
             text: root.tile.name;
-            font-size: 24px;
+            font-size: Fit.text(24px);
             font-weight: 500;
             color: root.name-color;
             horizontal-alignment: center;
@@ -1944,7 +2011,7 @@ export component BoardTile inherits Rectangle {
         }
         if root.tile.status != "": Text {
             text: root.tile.status;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: root.status-color;
             horizontal-alignment: center;
             overflow: elide;
@@ -1970,13 +2037,13 @@ export component BoardTile inherits Rectangle {
             Text {
                 text: root.tile.value;
                 font-family: "Inter Tnum";
-                font-size: root.small ? 34px : 40px;
+                font-size: Fit.text(root.small ? 34px : 40px);
                 color: root.name-color;
                 overflow: elide;
             }
             Text {
                 text: root.tile.name;
-                font-size: root.small ? 18px : 20px;
+                font-size: Fit.text(root.small ? 18px : 20px);
                 color: Theme.text-3;
                 overflow: elide;
             }
@@ -1999,7 +2066,7 @@ export component BoardTile inherits Rectangle {
             width: parent.width - self.x - root.pad-x;
             height: 28px;
             text: root.tile.name;
-            font-size: root.small ? 20px : 22px;
+            font-size: Fit.text(root.small ? 20px : 22px);
             color: root.gone ? Theme.text-3 : Theme.text-2;
             vertical-alignment: center;
             overflow: elide;
@@ -2012,7 +2079,7 @@ export component BoardTile inherits Rectangle {
             height: root.small ? 44px : 52px;
             text: root.tile.value;
             font-family: "Inter Tnum";
-            font-size: root.small ? 40px : 48px;
+            font-size: Fit.text(root.small ? 40px : 48px);
             color: root.name-color;
             vertical-alignment: bottom;
             overflow: elide;
@@ -2037,7 +2104,7 @@ export component BoardTile inherits Rectangle {
             height: 100px;
             text: root.tile.value;
             font-family: "Inter Tnum";
-            font-size: 96px;
+            font-size: Fit.text(96px);
             font-weight: 300;
             letter-spacing: -2px;
             color: root.name-color;
@@ -2064,7 +2131,7 @@ export component BoardTile inherits Rectangle {
             height: 26px;
             text: root.tile.range;
             font-family: "Inter Tnum";
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: Theme.text-3;
             overflow: elide;
         }
@@ -2082,7 +2149,7 @@ export component BoardTile inherits Rectangle {
             spacing: 12px;
             Text {
                 text: root.tile.name;
-                font-size: root.small ? 22px : 24px;
+                font-size: Fit.text(root.small ? 22px : 24px);
                 font-weight: 500;
                 color: root.name-color;
                 vertical-alignment: center;
@@ -2091,7 +2158,7 @@ export component BoardTile inherits Rectangle {
             }
             if root.tile.status != "": Text {
                 text: root.tile.status;
-                font-size: root.small ? 18px : 20px;
+                font-size: Fit.text(root.small ? 18px : 20px);
                 color: root.failed ? Theme.danger : Theme.text-3;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
@@ -2127,7 +2194,7 @@ export component BoardTile inherits Rectangle {
                 height: bar.height;
                 text: root.drag >= 0 ? root.drag + "%" : root.tile.value;
                 font-family: "Inter Tnum";
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: root.gone ? Theme.text-3 : Theme.text;
                 horizontal-alignment: right;
                 vertical-alignment: center;
@@ -2374,7 +2441,7 @@ export component StationTile inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.initials;
-        font-size: round(root.size * 0.36 / 1px) * 1px;
+        font-size: Fit.text(round(root.size * 0.36 / 1px) * 1px);
         font-weight: 500;
         color: Theme.accent;
         horizontal-alignment: center;
@@ -2440,7 +2507,7 @@ export component StationCell inherits Rectangle {
         width: root.words-width;
         height: root.detail != "" ? 40px : parent.height;
         text: root.name;
-        font-size: root.name-size;
+        font-size: Fit.text(root.name-size);
         font-weight: root.name-weight;
         color: root.name-color;
         vertical-alignment: center;
@@ -2453,7 +2520,7 @@ export component StationCell inherits Rectangle {
         width: root.words-width;
         height: 28px;
         text: root.detail;
-        font-size: 20px;
+        font-size: Fit.text(20px);
         color: root.detail-color;
         vertical-alignment: center;
         overflow: elide;
@@ -2473,7 +2540,7 @@ export component StationCell inherits Rectangle {
             width: parent.width;
             height: min(self.preferred-height, parent.lines * root.name-size * 1.25);
             text: root.name;
-            font-size: root.name-size;
+            font-size: Fit.text(root.name-size);
             font-weight: root.name-weight;
             color: root.name-color;
             wrap: parent.lines > 1 ? word-wrap : no-wrap;
@@ -2484,7 +2551,7 @@ export component StationCell inherits Rectangle {
             width: parent.width;
             height: 28px;
             text: root.detail;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: root.detail-color;
             vertical-alignment: center;
             overflow: elide;
@@ -2547,7 +2614,7 @@ component IntercomKey inherits WidgetKey {
             x: (parent.width - root.words) / 2 + 38px;
             height: parent.height;
             text: root.text;
-            font-size: 22px;
+            font-size: Fit.text(22px);
             color: root.gold ? Theme.accent : Theme.text-2;
             vertical-alignment: center;
         }
@@ -2595,7 +2662,7 @@ export component IntercomPage inherits Rectangle {
             alignment: start;
             Text {
                 text: root.title;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 font-weight: 500;
                 letter-spacing: 1px;
                 color: Theme.text-3;
@@ -2604,7 +2671,7 @@ export component IntercomPage inherits Rectangle {
             }
             if root.aside != "": Text {
                 text: root.aside;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
@@ -2635,14 +2702,14 @@ export component IntercomPage inherits Rectangle {
             spacing: 6px;
             Text {
                 text: root.rows[0].text;
-                font-size: root.last-shown ? 26px : 34px;
+                font-size: Fit.text(root.last-shown ? 26px : 34px);
                 color: Theme.text;
                 horizontal-alignment: center;
                 overflow: elide;
             }
             Text {
                 text: root.rows[0].right;
-                font-size: 22px;
+                font-size: Fit.text(22px);
                 color: Theme.text-3;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -2688,7 +2755,7 @@ export component IntercomPage inherits Rectangle {
                 width: listen-key.x - 8px - 16px;
                 height: 34px;
                 text: root.last.text;
-                font-size: 24px;
+                font-size: Fit.text(24px);
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;
@@ -2699,7 +2766,7 @@ export component IntercomPage inherits Rectangle {
                 width: listen-key.x - 8px - 16px;
                 height: 26px;
                 text: root.last.right;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: root.last.note == "new" ? Theme.accent : Theme.text-3;
                 vertical-alignment: center;
                 overflow: elide;
@@ -2729,7 +2796,7 @@ export component IntercomPage inherits Rectangle {
                     width: area.tall ? parent.width - 40px : leave-key.x - 28px;
                     height: area.tall ? parent.height - 64px - 18px : parent.height;
                     text: r.text;
-                    font-size: area.tall ? 30px : 24px;
+                    font-size: Fit.text(area.tall ? 30px : 24px);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -2788,7 +2855,7 @@ export component IntercomPage inherits Rectangle {
             width: (root.alone ? parent.width - 24px : first-key.visible ? first-key.x : second-key.x) - 92px - 12px;
             height: parent.r.right != "" ? 38px : parent.height;
             text: parent.r.text;
-            font-size: 26px;
+            font-size: Fit.text(26px);
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -2799,7 +2866,7 @@ export component IntercomPage inherits Rectangle {
             width: (root.alone ? parent.width - 24px : first-key.visible ? first-key.x : second-key.x) - 92px - 12px;
             height: 28px;
             text: parent.r.right;
-            font-size: 20px;
+            font-size: Fit.text(20px);
             color: parent.message && root.last.note == "new" ? Theme.accent : Theme.text-3;
             vertical-alignment: center;
             overflow: elide;
@@ -2849,16 +2916,14 @@ export component IntercomPage inherits Rectangle {
 }
 
 // The radio's play/pause in gold (the music page's disc), at a size.
-component RadioDisc inherits Rectangle {
+component RadioDisc inherits Disc {
     in property <bool> playing;
     in property <bool> pressed;
     in property <length> size: 72px;
     width: root.size;
     height: root.size;
-    border-radius: root.size / 2;
-    background: root.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-    border-width: 2px;
-    border-color: Theme.accent.with-alpha(0.9);
+    fill: root.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    ring: Theme.accent.with-alpha(0.9);
     Icon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -2883,7 +2948,7 @@ export component SoundsNotice inherits Rectangle {
         x: 28px;
         height: parent.height;
         text: root.text;
-        font-size: 22px;
+        font-size: Fit.text(22px);
         color: Theme.text;
         vertical-alignment: center;
     }
@@ -3025,14 +3090,14 @@ export component WidgetPanel inherits Rectangle {
                     if root.rows[0].left != "": Text {
                         text: root.rows[0].left;
                         font-family: "Inter Tnum";
-                        font-size: 28px;
+                        font-size: Fit.text(28px);
                         color: Theme.accent;
                         vertical-alignment: center;
                         horizontal-stretch: 0;
                     }
                     Text {
                         text: root.rows[0].text;
-                        font-size: 28px;
+                        font-size: Fit.text(28px);
                         color: Theme.text;
                         vertical-alignment: center;
                         overflow: elide;
@@ -3049,7 +3114,7 @@ export component WidgetPanel inherits Rectangle {
                     if root.rows[0].right != "": Text {
                         text: root.rows[0].right;
                         font-family: root.rows[0].change != "" ? "Inter Tnum" : "";
-                        font-size: root.rows[0].change != "" ? 28px : 24px;
+                        font-size: Fit.text(root.rows[0].change != "" ? 28px : 24px);
                         color: root.rows[0].change != "" ? Theme.text : Theme.text-2;
                         vertical-alignment: center;
                         horizontal-stretch: 0;
@@ -3057,7 +3122,7 @@ export component WidgetPanel inherits Rectangle {
                     if root.rows[0].change != "": Text {
                         text: root.rows[0].change;
                         font-family: "Inter Tnum";
-                        font-size: 24px;
+                        font-size: Fit.text(24px);
                         color: root.change-color(root.rows[0].trend);
                         vertical-alignment: center;
                         horizontal-stretch: 0;
@@ -3086,7 +3151,7 @@ export component WidgetPanel inherits Rectangle {
                         Text {
                             text: c.left;
                             font-family: "Inter Tnum";
-                            font-size: 20px;
+                            font-size: Fit.text(20px);
                             color: Theme.text-2;
                             vertical-alignment: center;
                         }
@@ -3099,7 +3164,7 @@ export component WidgetPanel inherits Rectangle {
                         }
                         Text {
                             text: c.text;
-                            font-size: 24px;
+                            font-size: Fit.text(24px);
                             color: Theme.text;
                             vertical-alignment: center;
                         }
@@ -3123,7 +3188,7 @@ export component WidgetPanel inherits Rectangle {
                 }
                 Text {
                     text: root.hero.label;
-                    font-size: Type.body;
+                    font-size: Fit.text(Type.body);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3171,7 +3236,7 @@ export component WidgetPanel inherits Rectangle {
                     spacing: hero-box.tight ? 6px : 12px;
                     Text {
                         text: root.hero.label;
-                        font-size: hero-box.large ? Type.title : Type.headline;
+                        font-size: Fit.text(hero-box.large ? Type.title : Type.headline);
                         color: Theme.text;
                         wrap: word-wrap;
                         overflow: elide;
@@ -3180,7 +3245,7 @@ export component WidgetPanel inherits Rectangle {
                     if root.hero.range != "": Text {
                         text: root.hero.range;
                         font-family: "Inter Tnum";
-                        font-size: hero-box.large ? Type.body : Type.reading;
+                        font-size: Fit.text(hero-box.large ? Type.body : Type.reading);
                         color: Theme.text-2;
                     }
                 }
@@ -3204,7 +3269,7 @@ export component WidgetPanel inherits Rectangle {
                         Text {
                             text: c.left;
                             font-family: "Inter Tnum";
-                            font-size: Type.caption;
+                            font-size: Fit.text(Type.caption);
                             color: Theme.text-3;
                             vertical-alignment: center;
                         }
@@ -3218,7 +3283,7 @@ export component WidgetPanel inherits Rectangle {
                         Text {
                             text: c.text;
                             font-family: "Inter Tnum";
-                            font-size: Type.reading;
+                            font-size: Fit.text(Type.reading);
                             color: Theme.text;
                             vertical-alignment: center;
                         }
@@ -3241,7 +3306,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 64px - 24px;
                     height: 44px;
                     text: root.title;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     font-weight: 500;
                     letter-spacing: 1px;
                     color: Theme.text-3;
@@ -3253,7 +3318,7 @@ export component WidgetPanel inherits Rectangle {
                     y: 16px;
                     height: 44px;
                     text: root.aside;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                 }
@@ -3272,7 +3337,7 @@ export component WidgetPanel inherits Rectangle {
                             height: parent.height;
                             text: r.left;
                             font-family: "Inter Tnum";
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: Theme.accent;
                             vertical-alignment: center;
                             overflow: elide;
@@ -3285,7 +3350,7 @@ export component WidgetPanel inherits Rectangle {
                             height: parent.height;
                             text: r.change;
                             font-family: "Inter Tnum";
-                            font-size: 24px;
+                            font-size: Fit.text(24px);
                             color: root.change-color(r.trend);
                             vertical-alignment: center;
                             horizontal-alignment: right;
@@ -3299,7 +3364,7 @@ export component WidgetPanel inherits Rectangle {
                             height: parent.height;
                             text: r.right;
                             font-family: "Inter Tnum";
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: r.change != "" ? Theme.text : Theme.text-2;
                             vertical-alignment: center;
                         }
@@ -3327,7 +3392,7 @@ export component WidgetPanel inherits Rectangle {
                                 : r.note != "" ? 16px + 32px + 16px : r.right != "" ? 24px : 0px);
                             height: parent.height;
                             text: r.text;
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: Theme.text;
                             vertical-alignment: center;
                             overflow: elide;
@@ -3350,7 +3415,7 @@ export component WidgetPanel inherits Rectangle {
                             height: 28px;
                             text: c.left;
                             font-family: "Inter Tnum";
-                            font-size: 24px;
+                            font-size: Fit.text(24px);
                             color: Theme.text-2;
                             horizontal-alignment: center;
                         }
@@ -3365,7 +3430,7 @@ export component WidgetPanel inherits Rectangle {
                             width: parent.width;
                             height: 36px;
                             text: c.text;
-                            font-size: 28px;
+                            font-size: Fit.text(28px);
                             color: Theme.text;
                             horizontal-alignment: center;
                         }
@@ -3423,7 +3488,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 64px - 240px;
                     height: 44px;
                     text: root.title;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     font-weight: 500;
                     letter-spacing: 1px;
                     color: Theme.text-3;
@@ -3435,7 +3500,7 @@ export component WidgetPanel inherits Rectangle {
                     y: 16px;
                     height: 44px;
                     text: root.aside;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: root.live-shown && root.live.note == "failed" ? Theme.danger : Theme.text-3;
                     vertical-alignment: center;
                 }
@@ -3467,7 +3532,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 240px - 16px - 148px;
                     height: 42px;
                     text: root.live.text;
-                    font-size: 34px;
+                    font-size: Fit.text(34px);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3478,7 +3543,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 240px - 16px - 148px;
                     height: 32px;
                     text: root.live.right;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: root.live.note == "failed" ? Theme.danger : Theme.text-2;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3614,7 +3679,7 @@ export component WidgetPanel inherits Rectangle {
                             width: parent.width - 32px;
                             height: parent.height;
                             text: c.text;
-                            font-size: 22px;
+                            font-size: Fit.text(22px);
                             color: c.trend > 0 ? Theme.accent : Theme.text-2;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -3656,7 +3721,7 @@ export component WidgetPanel inherits Rectangle {
                             x: (parent.width - parent.words) / 2 + 36px;
                             height: parent.height;
                             text: root.radio-add;
-                            font-size: 22px;
+                            font-size: Fit.text(22px);
                             color: Theme.text-2;
                             vertical-alignment: center;
                         }
@@ -3684,7 +3749,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 148px - 72px;
                     height: 42px;
                     text: root.rows[0].text;
-                    font-size: 34px;
+                    font-size: Fit.text(34px);
                     color: Theme.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3695,7 +3760,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 148px - 72px;
                     height: 32px;
                     text: root.rows[0].right;
-                    font-size: 24px;
+                    font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3774,7 +3839,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 100px - 68px;
                     height: 36px;
                     text: root.rows[0].text;
-                    font-size: 28px;
+                    font-size: Fit.text(28px);
                     font-weight: 500;
                     color: Theme.text;
                     vertical-alignment: center;
@@ -3786,7 +3851,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width - 100px - 68px;
                     height: 26px;
                     text: root.rows[0].right;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3815,7 +3880,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.words-end - self.x;
                     height: root.rows[0].right != "" ? 36px : parent.height;
                     text: root.rows[0].text;
-                    font-size: 28px;
+                    font-size: Fit.text(28px);
                     font-weight: 500;
                     color: Theme.text;
                     vertical-alignment: center;
@@ -3827,7 +3892,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.words-end - self.x;
                     height: 26px;
                     text: root.rows[0].right;
-                    font-size: 20px;
+                    font-size: Fit.text(20px);
                     color: root.rows[0].note == "failed" ? Theme.danger : Theme.text-3;
                     vertical-alignment: center;
                     overflow: elide;
@@ -3895,7 +3960,7 @@ export component WidgetPanel inherits Rectangle {
                 width: parent.width - 64px - 360px;
                 height: 44px;
                 text: root.title;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 font-weight: 500;
                 letter-spacing: 1px;
                 color: Theme.text-3;
@@ -3907,7 +3972,7 @@ export component WidgetPanel inherits Rectangle {
                 y: 16px;
                 height: 44px;
                 text: root.aside;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-3;
                 vertical-alignment: center;
             }
@@ -3948,7 +4013,7 @@ export component WidgetPanel inherits Rectangle {
                     width: parent.width + 12px;
                     height: 26px;
                     text: p.text;
-                    font-size: 19px;
+                    font-size: Fit.text(19px);
                     color: p.trend > 0 ? Theme.text : Theme.text-3;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -3981,7 +4046,7 @@ export component WidgetPanel inherits Rectangle {
                     height: parent.height;
                     text: root.live.right;
                     font-family: "Inter Tnum";
-                    font-size: 21px;
+                    font-size: Fit.text(21px);
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
@@ -4008,7 +4073,7 @@ export component WidgetPanel inherits Rectangle {
                         x: 12px + 28px + 8px;
                         height: parent.height;
                         text: root.sounds-all-off;
-                        font-size: 21px;
+                        font-size: Fit.text(21px);
                         color: Theme.text;
                         vertical-alignment: center;
                     }
@@ -4029,7 +4094,7 @@ export component WidgetPanel inherits Rectangle {
                     x: 0px;
                     height: parent.height;
                     text: root.sounds-all;
-                    font-size: 21px;
+                    font-size: Fit.text(21px);
                     color: Theme.text-2;
                     vertical-alignment: center;
                 }
@@ -4070,7 +4135,7 @@ export component WidgetPanel inherits Rectangle {
                 width: parent.width - 100px - 24px - 64px - 16px;
                 height: 36px;
                 text: root.rows[0].text;
-                font-size: 28px;
+                font-size: Fit.text(28px);
                 font-weight: 500;
                 color: Theme.text;
                 vertical-alignment: center;
@@ -4082,7 +4147,7 @@ export component WidgetPanel inherits Rectangle {
                 width: parent.width - 100px - 24px - 64px - 16px;
                 height: 26px;
                 text: root.rows[0].right;
-                font-size: 20px;
+                font-size: Fit.text(20px);
                 color: Theme.text-3;
                 vertical-alignment: center;
                 overflow: elide;
@@ -4092,15 +4157,13 @@ export component WidgetPanel inherits Rectangle {
                 y: 12px;
                 width: 64px;
                 height: 64px;
-                Rectangle {
+                Disc {
                     x: 4px;
                     y: 4px;
                     width: 56px;
                     height: 56px;
-                    border-radius: 28px;
-                    background: sounds-line-off.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
-                    border-width: 2px;
-                    border-color: Theme.accent.with-alpha(0.9);
+                    fill: sounds-line-off.down ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+                    ring: Theme.accent.with-alpha(0.9);
                     Icon {
                         x: 14px;
                         y: 14px;
@@ -4180,9 +4243,9 @@ export component CharacterLamp inherits Image {
     in property <length> tall;
     x: root.cx + Lamp.left * root.tall;
     y: root.top + Lamp.top * root.tall;
-    width: Lamp.across * root.tall;
-    height: Lamp.down * root.tall;
-    source: Lamp.picture;
+    width: Fit.snap(Lamp.across * root.tall);
+    height: Fit.snap(Lamp.down * root.tall);
+    source: Fit.shown(Lamp.picture, self.width, self.height, 0px, false);
     image-fit: fill;
     visible: Lamp.picture.width > 0;
 }

@@ -5,12 +5,11 @@
 
 For one of two devices, which the installer tells apart by itself; it stops on any other:
 
-- a Lenovo ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3
-  or later (Debian 13 arm64 with its `mesa-freedreno`). Build the system image with `WEB=1` for Home Assistant's view
-  on the screen and `AIRPLAY=1` for the AirPlay receiver; both are optional and found by the installer;
+- a Lenovo ThinkSmart View running [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian)
+  (Debian 13 arm64 with its `mesa-freedreno`). Its published image has what Home Assistant's view and AirPlay need; in
+  an image of your own they are `WEB=1` and `AIRPLAY=1`, optional and found by the installer;
 - an Amazon Echo Show 5, 1st generation, running [echo-show-debian](https://github.com/m0s4ik/echo-show-debian).
-  AirPlay takes music only there (no screen mirroring; not tried on a real device yet), and there is no Home Assistant
-  view.
+  AirPlay takes music only there (no screen mirroring), and there is no Home Assistant view.
 
 The device must already be on the network. To change the Wi-Fi later, on the device:
 `nmcli device wifi connect "<ssid>" password "<psk>"` (from the console, or over ssh knowing the session drops).

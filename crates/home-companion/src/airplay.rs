@@ -183,6 +183,8 @@ struct State {
     /// The sender mirrors its screen.
     mirroring: bool,
     dacp: Option<Dacp>,
+    /// `dacp` came after the last sender's `client` line: it is the next sender's.
+    dacp_new: bool,
     /// The levels of the audio on its way to the mixer, for the music page.
     spectrum: crate::spectrum::Spectrum,
 }
@@ -272,6 +274,7 @@ impl Music {
                 session: false,
                 mirroring: false,
                 dacp: None,
+                dacp_new: false,
                 spectrum: crate::spectrum::Spectrum::new(PCM.rate),
             }),
             child: Mutex::new(None),
@@ -654,6 +657,7 @@ impl Music {
     fn end_session(&self) {
         let mut st = lock(&self.0.state);
         st.dacp = None;
+        st.dacp_new = false;
         if std::mem::take(&mut st.session) {
             st.now = NowPlaying::default();
             (self.0.events)(MusicEvent::Gone);
@@ -688,11 +692,30 @@ impl Music {
             Event::Mirror(_) | Event::MirrorAspect(_) if !self.0.cfg.video => {}
             Event::Dacp { id, active_remote } => {
                 log::info!(event = "airplay_dacp"; "AirPlay: the sender has a remote");
-                lock(&self.0.state).dacp = Some(Dacp {
+                let mut st = lock(&self.0.state);
+                st.dacp = Some(Dacp {
                     id,
                     active_remote,
                     addr: None,
                 });
+                st.dacp_new = true;
+            }
+            // A new connection. Taking over from another sender there is no `end` in between:
+            // the track, the cover, the remote and the queued sound of the one before go here (a
+            // Mac's own sound comes with no title that would replace them). The remote is told
+            // with the first request, before the name.
+            ev @ Event::Client(_) => {
+                let mut st = lock(&self.0.state);
+                st.session = true;
+                if !std::mem::take(&mut st.dacp_new) {
+                    st.dacp = None;
+                }
+                if let Some(s) = st.stream.take() {
+                    s.abort();
+                }
+                if let Some(out) = apply(&mut st.now, &ev) {
+                    (self.0.events)(out);
+                }
             }
             Event::End => {
                 log::info!(event = "airplay_session", state = "end"; "AirPlay: session over");
@@ -858,6 +881,10 @@ pub fn uxplay_args(name: &str, port: u16, dir: &Path, video: bool) -> Vec<String
         // playback (its video, its lyrics); on arrival the sound would run ahead of the phone.
         "-async".into(),
         "-nohold".into(),
+        // A paused computer that dozes off stops its feedback: UxPlay's 15 s closed the session, and
+        // AirPlay had to be chosen again. Another sender still takes over at once (-nohold).
+        "-reset".into(),
+        "120".into(),
         "-key".into(),
         format!("{d}/uxplay.pem"),
         "-d".into(),
@@ -963,7 +990,10 @@ pub fn apply(now: &mut NowPlaying, ev: &Event) -> Option<MusicEvent> {
         Event::Artist(a) => now.artist = a.clone(),
         Event::Album(a) => now.album = a.clone(),
         Event::Client(name) => {
-            now.source = name.clone();
+            *now = NowPlaying {
+                source: name.clone(),
+                ..Default::default()
+            };
             return Some(MusicEvent::Now(now.clone()));
         }
         Event::MetaEnd => return Some(MusicEvent::Now(now.clone())),
@@ -1256,6 +1286,8 @@ mod tests {
             a.contains(&"-async".to_string()),
             "packets played at their own time"
         );
+        let reset = a.iter().position(|x| x == "-reset").unwrap();
+        assert_eq!(a[reset + 1], "120", "a sender that dozes off is waited for");
     }
 
     /// Music only: no decoder, no video element, no socket; everything else as with the video.
@@ -1297,6 +1329,67 @@ mod tests {
         assert!(c.enabled && c.video);
         let c: AirplayCfg = toml::from_str("enabled = true\nvideo = false").unwrap();
         assert!(c.enabled && !c.video);
+    }
+
+    /// A Mac takes over from an iPhone: UxPlay says no `end`, and the Mac's own sound has no title.
+    /// Nothing of the iPhone's stays; the remote is the Mac's, or none.
+    #[test]
+    fn another_sender_takes_over() {
+        let a = audio::Audio::start(
+            &audio::AudioConfig {
+                backend: audio::Backend::Null,
+                realtime: false,
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        for remote in [true, false] {
+            let got = Arc::new(Mutex::new(Vec::new()));
+            let g = got.clone();
+            let m = Music::build(
+                &AirplayCfg::default(),
+                "Example",
+                std::env::temp_dir(),
+                a.player(),
+                move |e| g.lock().unwrap().push(e),
+            );
+            for l in [
+                "@hc dacp 1A2B 1",
+                "@hc client iPhone",
+                "@hc cover /x/cover.jpg",
+                "@hc meta minm Azzurro",
+                "@hc meta asar Someone",
+                "@hc meta asal An album",
+                "@hc meta-end",
+            ] {
+                m.on_line(l);
+            }
+            m.on_pcm(&[0; 4096]);
+            assert_eq!(m.0.state.lock().unwrap().dacp.as_ref().unwrap().id, "1A2B");
+            if remote {
+                m.on_line("@hc dacp 3C4D 2");
+            }
+            m.on_line("@hc client Mac");
+            let now = |playing| NowPlaying {
+                source: "Mac".into(),
+                playing,
+                ..Default::default()
+            };
+            let last = || got.lock().unwrap().last().cloned();
+            assert_eq!(last(), Some(MusicEvent::Now(now(false))));
+            {
+                let st = m.0.state.lock().unwrap();
+                assert_eq!(
+                    st.dacp.as_ref().map(|d| d.id.as_str()),
+                    remote.then_some("3C4D")
+                );
+                assert!(st.stream.is_none(), "the iPhone's queued sound is gone");
+            }
+            m.on_pcm(&[0; 4096]);
+            let news = got.lock().unwrap();
+            assert!(news.contains(&MusicEvent::Now(now(true))), "{news:?}");
+        }
     }
 
     /// Music only: the mirroring page never opens, whatever UxPlay says; the music is as ever.

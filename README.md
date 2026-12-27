@@ -2,7 +2,7 @@
 
 A **lightweight voice companion for Home Assistant** that turns an old smart display into a desk assistant with
 a face: a wake word heard on the device, an animated character on the screen, local timers and alarms, AirPlay
-music and screen mirroring, and your Home Assistant dashboard one tap away. The thinking is done by **the AI you
+music, and your Home Assistant one tap away. The thinking is done by **the AI you
 already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API key on the device,
 no cloud of ours.
 
@@ -36,7 +36,7 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 - **The house, with a safety net**: lights act at once with an Undo; blinds and valves ask first; locks, alarms,
   doors and gates are never moved by voice.
 - **Home Assistant on the screen**: your dashboard full screen, kept loaded, or the **board**, pages of tiles drawn
-  by the device and set up from a phone.
+  by the device and set up from a phone (on the Echo Show 5 the board only).
 - **The home and its widgets**: cards for what matters now, and a widget for the weather, the shopping, markets,
   other cities, notes, Home Assistant's sensors.
 - **Internet radio** and **background sounds**: favourite stations from a free directory, and twelve
@@ -72,10 +72,10 @@ Every part in detail, with its pictures: **[docs/features.md](docs/features.md)*
 | **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | **Preview** | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian) |
 
 **About the Echo Show 5.** home-companion runs on a real one, on its own Debian 13: the voice, the screen, the touch and
-the buttons work. AirPlay is there for music only, without screen mirroring, and new: it has not been tried on a real
-Echo Show 5 yet. The camera, Bluetooth, the Home Assistant view, the light sensor and the suspend do not work. Its
-Debian, [echo-show-debian](https://github.com/m0s4ik/echo-show-debian), needs a bootloader unlocked by the owner first,
-which erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
+the buttons work. AirPlay plays music there, without screen mirroring. The camera, Bluetooth, the Home Assistant view,
+the light sensor and the suspend do not work. Its Debian,
+[echo-show-debian](https://github.com/m0s4ik/echo-show-debian), needs a bootloader unlocked by the owner first, which
+erases the device and can leave it unusable if it goes wrong. The other Echo Show models are untested.
 
 ## From your automations
 
@@ -108,13 +108,20 @@ intents" off. Only the answer to a follow-up question goes straight to the agent
 
 ## Install
 
-Two steps: the device's Debian, a different one for each device, then home-companion, the same command on both. On a
-ThinkSmart View one command from a computer does the two together.
+Two steps, from a Linux or macOS computer: the device's own Debian, then home-companion, which the device downloads by
+itself.
 
-### ThinkSmart View: everything in one command, from a computer
+| | Lenovo ThinkSmart View | Amazon Echo Show 5, 1st generation |
+|---|---|---|
+| Before you start | nothing: it is written as it comes from Lenovo | the **bootloader unlocked** by you, by hand |
+| What happens to the device | everything on it is replaced, after a copy to the computer | the unlock erases it; Debian then goes beside what is on it |
+| You need | its power supply, a USB-A to USB-C cable, about 11 GB free, Python 3.10 or later | a micro-USB cable that carries data, `adb` and `fastboot`, Python 3.9 or later |
 
-On Linux or macOS, with a **Lenovo ThinkSmart View** (CD-18781Y), its power supply, a USB-A to USB-C cable, about
-12 GB of free disk and Python 3.9 or newer:
+**Already running its Debian?** Go to [one command on the device](#already-on-its-debian-one-command-on-the-device).
+
+### ThinkSmart View
+
+On the computer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh | sh -s -- --app home-companion
@@ -129,21 +136,34 @@ macOS. Add `--dry-run` to go through the steps with nothing written to the devic
 The details, and what Linux needs to reach the USB device, are in the system's
 [flashing guide](https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command).
 
-The device then restarts and shows a QR code and a six-digit code: scan the first with a phone, type the second in the
-page that opens, give it the Wi-Fi and a login, and it downloads and installs home-companion by itself. Then follow
-the screen: language → Home Assistant (found on the network) → QR code.
+Then [finish from a phone](#then-on-both-from-a-phone).
 
-### On a device that already runs its Debian: one command
+### Echo Show 5
 
-You need one of the two, on the network:
+1. **Unlock it**, following
+   [the guide of the people who made the unlock](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-1st-gen-2019-checkers.4762900/).
+   ⚠️ It is not ours and no script of ours does it. It erases the device, can leave it dead for good if it is
+   interrupted, and does not work with every version of Fire OS: read all of it first.
+2. **Install [echo-show-debian](https://github.com/m0s4ik/echo-show-debian)**, on the computer:
 
-- a **Lenovo ThinkSmart View with [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.5**
-  (v0.3-rc3 or later works), built with `WEB=1` (the Home Assistant view), `AIRPLAY=1` (AirPlay) and `CAMERA=1` (the
-  camera) if you want them;
-- an **Amazon Echo Show 5, 1st generation, with [echo-show-debian](https://github.com/m0s4ik/echo-show-debian)**.
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/m0s4ik/echo-show-debian/main/tools/install.sh | sh
+   ```
 
-Their Wi-Fi and login are set from a phone at the first boot (on the ThinkSmart View from v0.6; before, in the system
-image). Then, on the device, over ssh:
+   It asks before writing and first copies the partition `boot` to the computer; `--restore` puts it back. Every step:
+   [its installation guide](https://github.com/m0s4ik/echo-show-debian/blob/main/docs/install.md).
+
+Then [finish from a phone](#then-on-both-from-a-phone).
+
+### Then, on both, from a phone
+
+The device restarts and shows a QR code and a six-digit code: scan the first with a phone, type the second in the
+page that opens, give it the Wi-Fi and a login. Alfred is already ticked: the device downloads and installs
+home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
+
+### Already on its Debian: one command, on the device
+
+The same on a ThinkSmart View with thinksmart-view-debian and on an Echo Show 5 with echo-show-debian, over ssh:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
@@ -163,7 +183,7 @@ need the script of its own branch in place of `main`), and the installer's (`--l
 
 ### Updating, and the Wi-Fi
 
-**Updating**, from 0.3.0 on: Settings → Info says when a newer release is out, and **Install** installs it (the
+**Updating**: Settings → Info says when a newer release is out, and **Install** installs it (the
 device restarts by itself, its settings stay; if the new version does not start, the one before comes back). It
 looks once a day at the releases of `[update] repo` in `/etc/home-companion/home-companion.toml`, this repository by
 default: point it at your fork to get your own builds. Release candidates are offered too with **Release candidates too** on the same page. The
@@ -177,7 +197,7 @@ Italian, English, Dutch and German, complete: the screen (`locales/`), the refle
 (`characters/alfred/grammar/`) and the speech model the installer downloads (the radio's and the sounds' reflexes are in
 English and Italian for now: in Dutch and German those requests go through Home Assistant's agent). With any other
 language set in Home Assistant, the device still works (Home Assistant answers in its language) without the local
-reflexes. The German and Dutch texts of the parts added since 0.4 (the widgets, the browser panel, the board, the radio,
+reflexes. The German and Dutch texts of the newer parts (the widgets, the browser panel, the board, the radio,
 the sounds, the intercom) are machine translations for now: corrections welcome.
 
 Adding a language: a `locales/<lang>.toml`, a `characters/alfred/grammar/<lang>.toml`, the number words in

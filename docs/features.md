@@ -270,8 +270,8 @@ the device itself (no browser), 6 × 4 cells under Alfred's portrait. A tile is 
 and valves ask first (Ask for confirmation, on by default, can be switched off per tile); locks, alarms, garage doors
 and gates are never offered. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
 it go meanwhile), and turns red if the command fails; while Home Assistant is not reachable the tiles are dimmed,
-say so and do nothing. Several pages follow the finger across; back home with Alfred's portrait, the home button (Home Assistant's
-view's, at the same place) or a swipe to the right. The same tiles also make a **custom widget** that takes its turn
+say so and do nothing. Several pages follow the finger across; back home with the arrow beside Alfred's portrait,
+the home button (Home Assistant's view's, at the same place) or a swipe to the right. Empty, it says how to set it up. The same tiles also make a **custom widget** that takes its turn
 on the home.
 
 A button can call another service than its kind's: **Advanced** in the panel's editor takes a service and its data

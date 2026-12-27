@@ -4,11 +4,11 @@ One bundle and one `install.sh` for two devices, told apart by `VARIANT_ID` in `
 
 | | ThinkSmart View | Echo Show 5, 1st generation |
 |---|---|---|
-| System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) v0.3-rc3 or later: Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
+| System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian): Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
 | `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5` |
 | The body installed | `opt/home-companion` (`fbdev,gpu`) | `opt/home-companion-software` (`fbdev`: the other asks for `libgbm.so.1`, and does not start without it) |
 | Home Assistant's view | with the image's `WEB=1` (WPE WebKit 2.54) | no |
-| AirPlay | music and screen mirroring, with the image's `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | music only; `install.sh` adds the packages (some 220 MB). Not tried on a real device yet |
+| AirPlay | music and screen mirroring, with the image's `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | music only; `install.sh` adds the packages (some 220 MB) |
 | A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same with `[airplay] video = false`, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
 | `home-companion.service` | as it is | with [echo-show-5.service.conf](echo-show-5.service.conf) as `home-companion.service.d/echoshow.conf`: nothing of the ThinkSmart View's hardware; no permission to suspend, so Settings has no Suspend |
 | Backlight | our udev rule | the system's own rule |
@@ -244,8 +244,7 @@ the video socket) is in `/var/lib/home-companion/airplay/`.
 **On the Echo Show 5** AirPlay takes the music only (`[airplay] video = false`, and the body built without the GPU
 does so whatever the file says): no video decoder, and nothing to draw the frames with. UxPlay runs with `-vs 0`, for
 which our patch asks for no video plugin; the control centre's tile says "Music only". A phone may still offer the
-device for screen mirroring: only the sound arrives. Not tried on a real Echo Show 5 yet: so far UxPlay's own audio
-pipeline and the body, in an arm64 container with these packages.
+device for screen mirroring: only the sound arrives.
 
 - Packages: `gstreamer1.0-plugins-base gstreamer1.0-libav libplist-2.0-4 libavahi-compat-libdnssd1 libssl3t64`, on
   echo-show-debian 122 with what they pull in: 223 MB installed, 72 MB of download. Not `-good` (26 MB more), nor

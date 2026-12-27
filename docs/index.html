@@ -540,7 +540,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <div class="head">
       <div>
         <h2 id="inst-h">Three steps, nothing typed on the screen.</h2>
-        <p>With a ThinkSmart View, one command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 12&nbsp;GB of free disk and Python 3.9 or newer.</p>
+        <p>With a ThinkSmart View, one command on a Linux or macOS computer puts the system and Alfred on the display. You need its power supply, a USB-A to USB-C cable, about 11&nbsp;GB of free disk and Python 3.10 or newer.</p>
       </div>
     </div>
     <ol class="steps">
@@ -553,8 +553,14 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
       <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/thinksmart-view-debian/main/image/tools/install.sh <span class="keep">| sh -s --</span> <span class="keep">--app home-companion</span></pre>
     </div>
     <p class="after">This replaces what is on the display. The copy it makes first is the only way back to Lenovo's software: keep it. The program that talks to the display, <a href="https://github.com/bkerler/edl">edl</a>, is installed if you agree; that takes git, and Homebrew on macOS. To look before you install, add <code>--dry-run</code> (nothing is written to the display) or <code>--demo</code> (no display needed). <a href="https://github.com/m0s4ik/thinksmart-view-debian/blob/main/docs/flashing.md#in-one-command">Every step, explained</a>.</p>
-    <h3 class="by-hand">Already on Debian, or an Echo Show 5? One line</h3>
-    <p class="after">On a ThinkSmart View that already runs thinksmart-view-debian, or an Echo Show 5 (1st generation) with <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>, the same line. It downloads the latest release, checks it, sees which of the two it is on, installs the programs and the speech models, and starts. An Echo Show 5 has to be unlocked by its owner first, which erases it and can leave it unusable if it goes wrong.</p>
+    <h3 class="by-hand">On an Echo Show 5</h3>
+    <p class="after">First its owner unlocks it, by hand, with <a href="https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-show-5-1st-gen-2019-checkers.4762900/">its authors' guide</a>: that erases the device, can leave it unusable if it goes wrong, and does not work with every version of Fire OS. Then this line puts <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a> on it, and the second and third steps are the same as above. <a href="https://github.com/m0s4ik/echo-show-debian/blob/main/docs/install.md">Every step, explained</a>.</p>
+    <div class="cmd">
+      <div class="cmd-bar"><span>On a computer · Linux or macOS</span><button class="copy-btn" type="button">Copy</button></div>
+      <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/echo-show-debian/main/tools/install.sh <span class="keep">| sh</span></pre>
+    </div>
+    <h3 class="by-hand">Already on its Debian? One line</h3>
+    <p class="after">On a ThinkSmart View with thinksmart-view-debian or an Echo Show 5 with echo-show-debian, the same line. It downloads the latest release, checks it, sees which of the two it is on, installs the programs and the speech models, and starts.</p>
     <div class="cmd">
       <div class="cmd-bar"><span>On the device, over ssh</span><button class="copy-btn" type="button">Copy</button></div>
       <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh <span class="keep">| sh</span></pre>

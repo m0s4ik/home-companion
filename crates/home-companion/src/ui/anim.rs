@@ -1238,26 +1238,43 @@ impl Playhead {
     }
 }
 
+/// An animation's sheet, its plate flattened to `bg`, its frames reduced to `shown` if given.
+pub fn load_sheet(
+    a: &Animation,
+    shown: Option<(u32, u32)>,
+    bg: character::Rgb,
+) -> Result<Sheet, String> {
+    let mut sheet = Sheet::load(&a.file, a.size)?;
+    sheet.flatten(bg, super::screen::PLATE_TOLERANCE);
+    Ok(match shown.filter(|s| *s != a.size) {
+        Some((w, h)) => super::picture::reduce_sheet(&sheet, w, h),
+        None => sheet,
+    })
+}
+
 /// Decodes the sheets of `anims` in a thread, in the given order (the loading animation first),
 /// each sheet once even when animations share it. Sends each animation as soon as its sheet is
 /// ready (their plates flattened to `bg`, like the poses); a sheet that fails is logged and its animations are left out (the still pose shows).
-pub fn load_in_background(anims: Vec<Animation>, bg: character::Rgb) -> Receiver<Clip> {
+/// Each with the size of its frames on the panel, if they are to be reduced to it (ui/picture.rs).
+pub fn load_in_background(
+    anims: Vec<(Animation, Option<(u32, u32)>)>,
+    bg: character::Rgb,
+) -> Receiver<Clip> {
     let (tx, rx) = channel();
     let _ = std::thread::Builder::new()
         .name("animations".into())
         .spawn(move || {
-            // Sheet file and frame size -> the decoded sheet (None: it failed).
-            type Key = (PathBuf, (u32, u32));
+            // Sheet file, frame size and size on the panel -> the decoded sheet (None: it failed).
+            type Key = (PathBuf, (u32, u32), Option<(u32, u32)>);
             let mut done: HashMap<Key, Option<Arc<Sheet>>> = HashMap::new();
-            for a in anims {
-                let key = (a.file.clone(), a.size);
+            for (a, shown) in anims {
+                let key = (a.file.clone(), a.size, shown);
                 let sheet = done
                     .entry(key)
                     .or_insert_with(|| {
                         let t = Instant::now();
-                        match Sheet::load(&a.file, a.size) {
-                            Ok(mut s) => {
-                                s.flatten(bg, super::screen::PLATE_TOLERANCE);
+                        match load_sheet(&a, shown, bg) {
+                            Ok(s) => {
                                 log::info!(
                                     "animation sheet {}: {} frames {}x{}, {:.1} MB of changes, decoded in {} ms",
                                     a.file.display(),

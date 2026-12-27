@@ -272,6 +272,10 @@ pub fn prepare_fb_sized(
         <super::sw::CompanionWindow as Screen>::create().map_err(|e| format!("window: {e}"))?;
     fit::set_layout_width(fit.width);
     screen.set_screen_size(fit.width, fit.height);
+    if fit.scale != 1.0 {
+        fit::set_scale(fit.scale);
+        screen.set_scale(fit.scale);
+    }
     Ok(Prepared {
         screen,
         kind,
