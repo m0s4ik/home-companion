@@ -1009,7 +1009,7 @@ impl<S: Screen> Ui<S> {
             if r.view_pass
                 .is_some_and(|t| now.saturating_duration_since(t) >= VIEW_OPENS)
                 && !crate::ui::webview::visible()
-                && at_home
+                && !crate::ui::webview::coming_back()
             {
                 r.view_pass = None;
             }
@@ -1113,6 +1113,7 @@ mod tests {
     use crate::ha::setup::{Setup, SetupCmd};
     use crate::room_lock::{FILE, Gap};
     use crate::ui::sw::CompanionWindow;
+    use crate::ui::webview::{Casa, WebCfg, WebOptions, visible};
     use serde_json::json;
     use std::path::{Path, PathBuf};
 
@@ -1743,6 +1744,74 @@ mod tests {
             type_pin(&ui, "258");
             open(&ui, "settings");
         }
+        done(&dir);
+    }
+
+    /// Home Assistant's view itself, without a helper (its own page says so).
+    fn view_of(ui: &Screen, dir: &Path) -> Rc<Casa<CompanionWindow>> {
+        Casa::new(
+            ui.clone(),
+            WebOptions {
+                cfg: WebCfg {
+                    governor: String::new(),
+                    ..Default::default()
+                },
+                locales: locale::repo_locales(),
+                language: "en".into(),
+                state_dir: dir.into(),
+                gpu: false,
+                page: "http://ha.example/lovelace/0".into(),
+            },
+        )
+    }
+
+    /// A timer takes the view away and gives it back, whichever of the two clocks (the view's,
+    /// the screen's) looks first; once the pages lock it closes, and does not come back.
+    #[test]
+    fn the_view_comes_back_after_a_timer_and_closes_when_locked() {
+        let (ui, dir, _rx) = locked("lock-view-back");
+        let w = &ui.screen;
+        let casa = view_of(&ui, &dir);
+        ui.view.set(Phase::Home);
+        casa.open();
+        assert!(!visible());
+        assert_eq!(w.get_dialog(), "pin");
+        type_pin(&ui, "2580");
+        casa.open();
+        assert!(visible());
+        ui.view.set(Phase::Ringing);
+        casa.housekeeping();
+        assert!(!visible());
+        let later = Instant::now() + VIEW_OPENS + Duration::from_secs(1);
+        ui.tick_room_lock(later, false);
+        ui.view.set(Phase::Home);
+        ui.tick_room_lock(later, false);
+        casa.housekeeping();
+        assert!(visible(), "back after the timer, without the PIN again");
+        assert_eq!(w.get_dialog(), "");
+
+        // Nobody there for two minutes: it closes.
+        ui.tick_room_lock(Instant::now() + UNLOCK_IDLE + Duration::from_secs(1), false);
+        casa.housekeeping();
+        assert!(!visible());
+        casa.housekeeping();
+        assert!(!visible() && !ui.view_allowed());
+
+        // Locked while the timer rings: it does not come back, nor asks.
+        casa.open();
+        type_pin(&ui, "2580");
+        casa.open();
+        ui.view.set(Phase::Ringing);
+        casa.housekeeping();
+        ui.lock_away("the screen is off");
+        ui.view.set(Phase::Home);
+        casa.housekeeping();
+        assert!(!visible());
+        assert_eq!(w.get_dialog(), "");
+        // Nor is a pass that nothing opened good for long.
+        ui.pass_view();
+        ui.tick_room_lock(later, false);
+        assert!(!ui.view_allowed());
         done(&dir);
     }
 

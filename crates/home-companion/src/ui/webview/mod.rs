@@ -253,7 +253,61 @@ fn take_view_request() -> Option<crate::brain_link::View> {
 /// Why the view closes when it is to come back by itself ([`Casa::close`]).
 const TAKEOVER: &str = "a long answer, a timer or a reminder";
 
-static VISIBLE: AtomicBool = AtomicBool::new(false);
+/// What the view tells the rest of the body, read from any thread. In tests it is of the thread
+/// that sets it: each test has a body of its own there, and they run at once.
+struct Flag {
+    #[cfg(not(test))]
+    on: AtomicBool,
+    #[cfg(test)]
+    name: &'static str,
+}
+
+#[cfg(not(test))]
+impl Flag {
+    const fn new(_name: &'static str) -> Flag {
+        Flag {
+            on: AtomicBool::new(false),
+        }
+    }
+
+    fn set(&self, on: bool) {
+        self.on.store(on, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FLAGS: RefCell<std::collections::HashSet<&'static str>> = RefCell::default();
+}
+
+#[cfg(test)]
+impl Flag {
+    const fn new(name: &'static str) -> Flag {
+        Flag { name }
+    }
+
+    fn set(&self, on: bool) {
+        FLAGS.with_borrow_mut(|f| {
+            if on {
+                f.insert(self.name);
+            } else {
+                f.remove(self.name);
+            }
+        });
+    }
+
+    fn get(&self) -> bool {
+        FLAGS.with_borrow(|f| f.contains(self.name))
+    }
+}
+
+static VISIBLE: Flag = Flag::new("visible");
+/// Hidden by a long answer, a ringing timer or a reminder: shown again once back home.
+static COMING_BACK: Flag = Flag::new("coming back");
 static HOME_REQUESTED: AtomicBool = AtomicBool::new(false);
 static LOGIN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static OPEN_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -278,7 +332,12 @@ pub fn present() -> bool {
 
 /// "Casa" is on screen (the home underneath stays still and the backlight bright).
 pub fn visible() -> bool {
-    VISIBLE.load(Ordering::Relaxed)
+    VISIBLE.get()
+}
+
+/// "Casa" is hidden and comes back by itself once the home does ([`TAKEOVER`]).
+pub fn coming_back() -> bool {
+    COMING_BACK.get()
 }
 
 /// Back home from "Casa" (from any thread: Vol+ and Vol− together, keycombo.rs). Works even
@@ -636,8 +695,6 @@ struct Inner {
     heavy_opened: std::collections::HashSet<String>,
     /// The note under the toolbar goes away then.
     note_until: Option<Instant>,
-    /// Hidden by a long answer or a ringing timer: shown again once back home.
-    reopen: bool,
     /// A view asked by the brain (request_view), applied when the view opens.
     view_wanted: Option<String>,
     /// The page is not the dashboard (a view asked by the brain): back to it when hidden.
@@ -772,7 +829,6 @@ impl<S: Screen> Casa<S> {
                 confirm_path: None,
                 heavy_opened: Default::default(),
                 note_until: None,
-                reopen: false,
                 view_wanted: None,
                 navigated: false,
             }),
@@ -980,7 +1036,8 @@ impl<S: Screen> Casa<S> {
             i.sync.shown(now, hidden_for);
             (hidden_for, was_paused)
         };
-        VISIBLE.store(true, Ordering::Relaxed);
+        VISIBLE.set(true);
+        COMING_BACK.set(false);
         log::info!(
             event = "casa_show", hidden_s = hidden_for.as_secs_f64();
             "casa: shown (hidden for {:.0} s)", hidden_for.as_secs_f64()
@@ -1053,7 +1110,7 @@ impl<S: Screen> Casa<S> {
             (i.menu.take(), i.confirm.take(), touching, pull)
         };
         self.ui.screen.casa_set_sync("", "", 0.0);
-        VISIBLE.store(false, Ordering::Relaxed);
+        VISIBLE.set(false);
         log::info!(event = "casa_hide", reason = why; "casa: hidden ({why})");
         if why != TAKEOVER {
             self.ui.view_closed();
@@ -2054,7 +2111,7 @@ impl<S: Screen> Casa<S> {
 
     // ------------------------------------------------------------------ every 100 ms
 
-    fn housekeeping(&self) {
+    pub(in crate::ui) fn housekeeping(&self) {
         if HOME_REQUESTED.swap(false, Ordering::Relaxed) {
             self.ui.home_sound();
             self.close("volume keys together");
@@ -2119,9 +2176,9 @@ impl<S: Screen> Casa<S> {
         let phase = self.ui.phase();
         if !visible {
             // Back home after a long answer or a ringing timer: the view comes back.
-            let reopen = self.inner.borrow().reopen;
+            let reopen = COMING_BACK.get();
             if reopen && matches!(phase, Phase::Home | Phase::Offline) && !self.ui.noticing() {
-                self.inner.borrow_mut().reopen = false;
+                COMING_BACK.set(false);
                 if !self.ui.view_allowed() {
                     // Locked in the meantime: it does not come back by itself, nor ask.
                     return;
@@ -2131,7 +2188,7 @@ impl<S: Screen> Casa<S> {
                 return;
             }
             if reopen && !phase.in_conversation() && phase != Phase::Ringing {
-                self.inner.borrow_mut().reopen = false;
+                COMING_BACK.set(false);
             }
         }
         if visible && !self.ui.view_allowed() {
@@ -2156,7 +2213,7 @@ impl<S: Screen> Casa<S> {
                 || (matches!(phase, Phase::Home | Phase::Offline) && self.ui.noticing());
             if takeover {
                 self.close(TAKEOVER);
-                self.inner.borrow_mut().reopen = true;
+                COMING_BACK.set(true);
             } else if phase.in_conversation() || phase == Phase::Error {
                 // Nobody touches the page while talking: not "left alone".
                 self.inner.borrow_mut().last_touch = now;
