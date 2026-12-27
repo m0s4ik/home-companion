@@ -754,6 +754,13 @@ mod tests {
                         created: 1_794_153_600,
                     },
                 ]),
+                // The room lock's question ("needs": "pin"): the body does not read `needs` yet.
+                BrainMsg::Confirm {
+                    id: 45,
+                    text: "To turn off Living room light, the PIN is needed.".into(),
+                    names: vec!["Living room light".into()],
+                    expires_at: 1_794_150_060,
+                },
             ]
         );
         assert_eq!(
@@ -787,7 +794,14 @@ mod tests {
         assert_eq!(req[16]["cmd"], "intercom.result");
         assert_eq!(req[17]["cmd"], "intercom.signal");
         assert_eq!(turn(9, "Tomorrow at nine", None, true), req[18]);
-        assert_eq!(req.len(), 19);
+        // The room lock's: the body does not send them yet.
+        assert!(req[19..21].iter().all(|r| r["cmd"] == "room_lock.set"));
+        assert_eq!(req[21], json!({"cmd": "room_lock.here"}));
+        assert_eq!(
+            req[22],
+            json!({"cmd": "confirm.answer", "id": 45, "yes": true, "via": "pin"})
+        );
+        assert_eq!(req.len(), 23);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.
