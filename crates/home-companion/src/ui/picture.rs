@@ -415,7 +415,8 @@ mod tests {
         let src = picture(40, 40, |_, _| [255; 4]);
         let out = reduce(&src, (20, 20), 10.0);
         assert_eq!(px(&out, 0, 0)[3], 0);
-        assert_eq!((px(&out, 10, 0)[3], px(&out, 0, 10)[3]), (255, 255));
+        // Where the circle touches the side its edge is 1/80 of a pixel in: 98.75 % covered.
+        assert_eq!((px(&out, 10, 0)[3], px(&out, 0, 10)[3]), (252, 252));
         assert_eq!(px(&out, 10, 10), [255; 4]);
         // The four corners alike.
         for (x, y) in [(2, 3), (1, 5), (4, 2)] {

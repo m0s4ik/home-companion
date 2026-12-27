@@ -10917,7 +10917,7 @@ mod tests {
     /// sent at once and waiting for its state, a failure shown, a shutter asking first, a
     /// level sent at most every 300 ms and when the finger lifts, and one question at a time
     /// with the brain's.
-    /// The empty board explains itself the first time only, and never once it has tiles.
+    /// The empty board explains itself the first time only.
     #[test]
     fn the_empty_boards_first_time() {
         let (ui, dir) = headless_ui("board-intro");
@@ -10931,7 +10931,10 @@ mod tests {
         assert_eq!(w.get_dialog(), "", "once");
         assert!(Settings::in_dir(&dir).board_intro_seen());
         let _ = std::fs::remove_dir_all(&dir);
+    }
 
+    #[test]
+    fn a_board_with_tiles_needs_no_introduction() {
         let (ui, dir) = headless_ui("board-intro-tiles");
         let (b, ..) = board_ui::demo_board(false);
         assert!(ui.replace_board(b).is_empty());
