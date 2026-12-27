@@ -1869,6 +1869,29 @@ mod tests {
         done(&dir);
     }
 
+    /// With the pad open under a question the remote screen sends and takes nothing.
+    #[test]
+    fn the_remote_screen_is_hidden_while_a_question_needs_the_pin() {
+        let (ui, dir, _rx) = locked("lock-remote");
+        // Someone is looking (their sign is up).
+        ui.remote.borrow_mut().sign = "Chrome".into();
+        assert_eq!(ui.remote_hidden_now(), None);
+        let until = super::super::now_unix() as i64 + 60;
+        ui.house
+            .borrow_mut()
+            .confirm(42, "Turn it off?".into(), vec![], until, true, ui.now());
+        ui.render_house();
+        assert!(ui.screen.get_ask_needs_pin());
+        assert_eq!(ui.remote_hidden_now(), Some("confirm"));
+        ui.house.borrow_mut().clear_question();
+        ui.render_house();
+        assert_eq!(ui.remote_hidden_now(), None);
+        open(&ui, "settings");
+        assert_eq!(ui.screen.get_dialog(), "pin");
+        assert_eq!(ui.remote_hidden_now(), Some("confirm"));
+        done(&dir);
+    }
+
     /// A question about the whole house names a few of its devices: the pad fits the screen.
     #[test]
     fn a_question_about_many_devices_fits() {
