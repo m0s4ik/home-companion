@@ -721,12 +721,15 @@ impl<S: Screen> Ui<S> {
 
     /// The page and its Settings row, as they are.
     pub(super) fn refresh_room_lock(&self) {
-        if self.opts.demo.is_some() {
-            self.screen.set_room_lock_page(&RoomLockView {
-                view: "off",
-                summary: self.locale.borrow().text("panel_access_off").to_string(),
-                ..Default::default()
-            });
+        if let Some(d) = &self.opts.demo {
+            // The pictures of the page are demo_room_lock's; the others have only its row.
+            if d.room_lock.is_empty() {
+                self.screen.set_room_lock_page(&RoomLockView {
+                    view: "off",
+                    summary: self.locale.borrow().text("panel_access_off").to_string(),
+                    ..Default::default()
+                });
+            }
             return;
         }
         let v = {
@@ -1081,7 +1084,7 @@ impl<S: Screen> Ui<S> {
 #[cfg(test)]
 mod tests {
     use super::super::remote_ui::{remote_dialog_allowed, remote_page, tests::slint_pages};
-    use super::super::tests::{headless_ui, headless_ui_rx};
+    use super::super::tests::{headless_demo, headless_ui, headless_ui_rx};
     use super::*;
     use crate::brain_link::Via;
     use crate::core::CoreEvent;
@@ -1626,6 +1629,43 @@ mod tests {
         open(&ui, "home");
         open(&ui, "settings");
         assert_eq!(w.get_page(), "settings");
+        done(&dir);
+    }
+
+    /// Every picture of the page (`--state room-lock*`) is its own, and the others have its row.
+    #[test]
+    fn the_pictures_of_the_page_differ() {
+        // Each on a thread of its own: a thread has one screen.
+        let shown = |state: &'static str| {
+            std::thread::spawn(move || {
+                let (ui, dir) = headless_demo(state);
+                let w = &ui.screen;
+                assert_eq!(w.get_desk_page(), PAGE, "{state}");
+                let v = (
+                    w.get_room_lock_view().to_string(),
+                    w.get_room_lock_name().to_string(),
+                    w.get_room_lock_trouble().to_string(),
+                    w.get_room_lock_can_turn_on(),
+                    w.get_room_lock_can_retry(),
+                    w.get_room_lock_can_repair(),
+                );
+                done(&dir);
+                v
+            })
+            .join()
+            .unwrap()
+        };
+        let off = shown("room-lock");
+        assert_eq!((off.0.as_str(), off.3), ("off", true));
+        assert_ne!(off.1, "");
+        let no_room = shown("room-lock-no-room");
+        assert!(no_room.4 && !no_room.3 && !no_room.2.is_empty());
+        let repair = shown("room-lock-repair");
+        assert!(repair.5 && !repair.3 && !repair.2.is_empty());
+        assert_eq!(shown("room-lock-on").0, "on");
+        assert_eq!(shown("room-lock-new").0, "again");
+        let (ui, dir) = headless_demo("settings-end");
+        assert_eq!(ui.screen.get_room_lock_summary(), "Off");
         done(&dir);
     }
 

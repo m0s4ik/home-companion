@@ -10413,7 +10413,7 @@ mod tests {
     fn the_setup_goes_on_after_the_restart() {
         use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, |d| {
+        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, None, |d| {
             Settings::in_dir(d).save_ha_resume(true)
         });
         let w = &ui.screen;
@@ -11513,15 +11513,28 @@ mod tests {
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        headless_ui_of(name, alfred, false, radio, before)
+        headless_ui_of(name, alfred, false, radio, None, before)
     }
 
-    /// The same with any character, its animations on or off.
+    /// The picture `--state` makes ([`Demo::parse`]).
+    pub(super) fn headless_demo(
+        state: &str,
+    ) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let demo = Demo::parse(state);
+        assert!(demo.is_some(), "{state}");
+        let (ui, dir, _rx) =
+            headless_ui_of(&format!("demo-{state}"), alfred, false, true, demo, |_| {});
+        (ui, dir)
+    }
+
+    /// The same with any character, its animations on or off, or a picture.
     fn headless_ui_of(
         name: &str,
         character: Character,
         animations: bool,
         radio: bool,
+        demo: Option<Demo>,
         before: impl FnOnce(&Path),
     ) -> (
         Rc<Ui<super::super::sw::CompanionWindow>>,
@@ -11545,7 +11558,7 @@ mod tests {
             locales: locale::repo_locales(),
             language: "en".into(),
             sample_weather: false,
-            demo: None,
+            demo,
             screen: ScreenOptions {
                 animations,
                 ..Default::default()
@@ -11680,7 +11693,7 @@ mod tests {
     fn a_character_without_a_lamp() {
         let mut c = character::load(&character::repo_characters().join("alfred")).unwrap();
         c.lamp = None;
-        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
@@ -11697,7 +11710,7 @@ mod tests {
     fn the_cord_is_pulled_on_the_home_only() {
         let c = character::load(&character::repo_characters().join("alfred")).unwrap();
         let pull = c.lamp.as_ref().unwrap().pull;
-        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
