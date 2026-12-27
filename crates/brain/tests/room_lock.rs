@@ -590,6 +590,9 @@ fn no_undo_of_what_left_the_room() {
     let mut r = R::locked("undo-moved");
     r.control(off("light.kids"));
     let id = r.told(&["changed"])[0]["id"].clone();
+    // The list of the devices has just been read, with the lamp still in the room.
+    let (t, _) = r.b.mcp_call("home_entities", &json!({}));
+    assert!(t.as_str().unwrap().contains("light.kids | "), "{t}");
     r.services();
     r.f.move_to("light.kids", "Living room");
     let a = r.undo(&id);
@@ -646,6 +649,26 @@ fn the_undo_scenes_are_the_rooms_own() {
     r.lock("kids_room");
     let own = scene(&r);
     assert!(own.starts_with("home_companion_undo_kids_room_"), "{own}");
+}
+
+/// The lock is turned on while a command of before is under way: its snapshot is in a slot that
+/// every companion writes, so its Undo is the inverse service, never that scene.
+#[test]
+fn the_undo_of_a_command_under_way_plays_no_common_scene() {
+    let mut r = R::open("under-way");
+    let b = r.b.clone();
+    *r.f.during.lock().unwrap() = Some((
+        "create",
+        Box::new(move || b.set_room_lock(Some("kids_room")).unwrap()),
+    ));
+    let a = r.control(off("light.kids"));
+    assert_eq!(a["done"], json!(["Kids lamp"]), "{a}");
+    assert_eq!(r.b.room_lock().as_deref(), Some("kids_room"));
+    assert_eq!(r.services(), ["scene.create ", "light.turn_off light.kids"]);
+    let id = r.told(&["changed"])[0]["id"].clone();
+    let a = r.undo(&id);
+    assert_eq!(a["ok"], true, "{a}");
+    assert_eq!(r.services(), ["light.turn_on light.kids"]);
 }
 
 // ---- turning it on and off -----------------------------------------------------------------
@@ -927,8 +950,24 @@ fn the_list_of_devices_says_pin() {
     assert!(t.contains("pin = only with the PIN typed"), "{t}");
 }
 
+/// The events that stay on the device or between the companions: none is a command of the house.
+const OWN_EVENTS: [&str; 10] = [
+    "notify",
+    "timer",
+    "timer_cancel",
+    "alarm",
+    "dnd",
+    "notes",
+    "take_photo",
+    "radio",
+    "sounds",
+    "intercom",
+];
+
 /// No tool turns the lock off or answers its question, and none reaches the house by another
 /// way: every tool there is, called with a device of another room wherever it takes something.
+/// What the body is told meanwhile is its own (timers, sounds, the intercom), and one door it has
+/// to hold itself: `show_view` opens Home Assistant's view, and the PIN for that is the body's.
 #[test]
 fn no_other_tool_moves_the_house() {
     let mut r = R::locked("tools");
@@ -955,11 +994,23 @@ fn no_other_tool_moves_the_house() {
         "remind me, add to the list, write a note, remove it",
         None,
     );
+    r.drain();
+    let (mut views, mut shown) = (0, 0);
     let tools = r.b.mcp_tools();
     assert!(tools.len() > 20);
     for t in tools {
         r.b.mcp_call(t.name, &hostile);
         r.b.poll_questions();
+        if t.name == "show_view" {
+            for view in [
+                json!({"path": "/lovelace/energy"}),
+                json!({"camera": "camera.living"}),
+            ] {
+                let (a, err) = r.b.mcp_call(t.name, &view);
+                assert!(!err, "{a}");
+                views += 1;
+            }
+        }
         for s in r.services() {
             // The lists, the voice of the other rooms, and what only reads.
             assert!(
@@ -970,7 +1021,21 @@ fn no_other_tool_moves_the_house() {
                 t.name
             );
         }
+        for e in r.drain() {
+            let told = e["event"].as_str().unwrap();
+            let fine = match told {
+                "confirm" => e["needs"] == "pin",
+                "confirm_done" => e["yes"] != true,
+                "show_view" => {
+                    shown += 1;
+                    t.name == "show_view"
+                }
+                _ => OWN_EVENTS.contains(&told),
+            };
+            assert!(fine, "{}: {e}", t.name);
+        }
     }
+    assert_eq!((views, shown), (2, 2));
     assert_eq!(r.b.room_lock().as_deref(), Some("kids_room"));
 }
 

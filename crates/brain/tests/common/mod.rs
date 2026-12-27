@@ -30,6 +30,9 @@ pub fn exposed(v: &[(&str, &str, &str)]) -> Exposed {
     ))
 }
 
+/// A service's name ("create") and what to do when it is called.
+pub type During = (&'static str, Box<dyn FnOnce() + Send>);
+
 /// What the fake Home Assistant knows and answers.
 #[derive(Default, Clone)]
 pub struct Fake {
@@ -59,6 +62,8 @@ pub struct Fake {
     pub announcing: Arc<Mutex<Vec<String>>>,
     /// Home Assistant is down: every connection is dropped at once.
     pub down: Arc<AtomicBool>,
+    /// Something that happens (once) while Home Assistant carries out this service.
+    pub during: Arc<Mutex<Option<During>>>,
 }
 
 impl Fake {
@@ -171,6 +176,14 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
         && f.refusing.lock().unwrap().contains(&t)
     {
         return Err(format!("{t} is refused"));
+    }
+    let now = f
+        .during
+        .lock()
+        .unwrap()
+        .take_if(|(service, _)| cmd["service"] == *service);
+    if let Some((_, act)) = now {
+        act();
     }
     if cmd["type"] == "call_service"
         && let Some(id) = cmd["service_data"]["entity_id"].as_str()
