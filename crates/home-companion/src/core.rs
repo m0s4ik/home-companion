@@ -654,7 +654,7 @@ const ASKED_QUIET: Duration = Duration::from_secs(6);
 /// A local answer stays on screen this long.
 const LOCAL_ANSWER: Duration = Duration::from_secs(5);
 /// `reflex_adult_needed` when no words are loaded (the reflexes off in the configuration).
-const ADULT_NEEDED: &str = "I can't answer now: I need a grown-up.";
+pub(crate) const ADULT_NEEDED: &str = "I can't answer now: I need a grown-up.";
 
 const BARS: usize = 72;
 
@@ -1316,6 +1316,7 @@ impl Core {
                 }
             }
             let outcome = match (c.policy, outcome) {
+                _ if c.voice_off => "voice_off",
                 (AnswerPolicy::Swallow(Swallow::HouseQuiet), "stopped") => "house_quiet",
                 (AnswerPolicy::Swallow(Swallow::Asked), "stopped") => "question",
                 _ => outcome,
@@ -1330,7 +1331,7 @@ impl Core {
             let by = crate::ha::events::handled_by(outcome, r.audio_seconds_sent, &r.answer);
             self.tell_home_assistant("ended", c.trigger, Some(by));
             // Home Assistant's services worked on it (speech sent or an answer back).
-            if r.audio_seconds_sent > 0.0 || !r.answer.is_empty() {
+            if r.audio_seconds_sent > 0.0 || (!r.answer.is_empty() && !c.voice_off) {
                 if let Some(u) = &mut self.usage {
                     let day = crate::usage::local_day(crate::timers::now_unix() as i64);
                     u.add(&day, r.audio_seconds_sent, r.answer_seconds, &r.answer);
@@ -1674,6 +1675,7 @@ impl Core {
         }
         if let Some(c) = &mut self.conv {
             c.answer = text.clone();
+            c.voice_off = true;
         }
         self.ui(UiCommand::Answer(text));
         self.wave.clear();

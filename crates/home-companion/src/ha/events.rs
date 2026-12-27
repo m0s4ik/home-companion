@@ -157,10 +157,13 @@ pub fn card_ok_data(id: &str) -> Value {
 }
 
 /// Who dealt with a conversation, from its outcome: "reflex" (the body itself), "home_assistant"
-/// (speech went there or an answer came back) or "none" (stopped or nothing said).
+/// (speech went there or an answer came back) or "none" (stopped, nothing said, or refused:
+/// "voice_off", only an adult asked for).
 pub fn handled_by(outcome: &str, audio_seconds_sent: f64, answer: &str) -> &'static str {
     if outcome == "reflex" {
         "reflex"
+    } else if outcome == "voice_off" {
+        "none"
     } else if audio_seconds_sent > 0.0 || !answer.is_empty() {
         "home_assistant"
     } else {
@@ -309,6 +312,9 @@ mod tests {
         assert_eq!(handled_by("stopped", 0.0, "Ok"), "home_assistant");
         assert_eq!(handled_by("no speech", 0.0, ""), "none");
         assert_eq!(handled_by("stopped", 0.0, ""), "none");
+        // "Only its room" refused it: its answer is the body's own, also after a first try.
+        assert_eq!(handled_by("voice_off", 0.0, "I need a grown-up."), "none");
+        assert_eq!(handled_by("voice_off", 1.2, "I need a grown-up."), "none");
     }
 
     #[test]

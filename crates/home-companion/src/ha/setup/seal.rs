@@ -347,6 +347,9 @@ mod tests {
                 assert_ne!(l.text(g.key()), g.key(), "{lang}: {}", g.key());
             }
             assert_ne!(l.text("reflex_adult_needed"), "reflex_adult_needed");
+            if lang == "en" {
+                assert_eq!(l.text("reflex_adult_needed"), crate::core::ADULT_NEEDED);
+            }
         }
     }
 }
