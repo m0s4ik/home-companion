@@ -103,9 +103,9 @@ impl Reducer {
             let share = &self.down[y];
             for (i, &k) in share.parts.iter().enumerate() {
                 let at = (share.from + i) * self.stride;
-                let line = src[(at + left) * 4..(at + right) * 4].as_chunks::<4>().0;
+                let line = src[(at + left) * 4..(at + right) * 4].chunks_exact(4);
                 // Colours by their alpha: what is transparent has none to give.
-                for (o, p) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                for (o, p) in row.chunks_exact_mut(4).zip(line) {
                     let a = p[3] as u32 * k;
                     o[0] += p[0] as u32 * a;
                     o[1] += p[1] as u32 * a;
@@ -117,8 +117,8 @@ impl Reducer {
                 let share = &self.across[x];
                 let from = (share.from - left) * 4;
                 let mut sum = [0u32; 4];
-                let row = row[from..from + share.parts.len() * 4].as_chunks::<4>().0;
-                for (p, &k) in row.iter().zip(&share.parts) {
+                let row = &row[from..from + share.parts.len() * 4];
+                for (p, &k) in row.chunks_exact(4).zip(&share.parts) {
                     for c in 0..4 {
                         sum[c] += (p[c] >> DOWN) * k;
                     }
