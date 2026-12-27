@@ -627,4 +627,79 @@ mod tests {
         assert!(!drain_commands(&rx, |_| got += 1));
         assert_eq!(got, 1);
     }
+
+    fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
+        let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+        let mut png = png::Decoder::new(file).read_info().unwrap();
+        let mut data = vec![0; png.output_buffer_size().unwrap()];
+        let info = png.next_frame(&mut data).unwrap();
+        (info.width, info.height, data)
+    }
+
+    /// The screenshot (SIGUSR2) of a panel mounted turned, between two frames of the software
+    /// renderer: `size` is the landscape screen's.
+    fn shot_on_a_turned_panel(size: (u32, u32), rotation: u32) {
+        let dir = std::env::temp_dir().join(format!(
+            "home-companion-turned-shot-{rotation}-{}",
+            std::process::id()
+        ));
+        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size).unwrap();
+        // Without a framebuffer nothing is turned: the buffer of a panel that is.
+        let (window, _) = p.fb.take().unwrap();
+        let mut out = Output::sized(None, rotation, size);
+        assert_eq!(out.window_size(), window.size());
+        slint::platform::update_timers_and_animations();
+
+        // What the picture must be: the same scene before anything was drawn turned.
+        save_png(&p.screen, &dir.join("upright.png")).unwrap();
+        platform_fb::draw(&window, &mut out);
+        let frame = out.back().to_vec();
+        assert!(frame.iter().any(|p| *p != platform_fb::Bgrx::BLACK));
+        save_png(&p.screen, &dir.join("shot.png")).unwrap();
+        let shot = read_png(&dir.join("shot.png"));
+        assert_eq!((shot.0, shot.1), size);
+        assert!(shot == read_png(&dir.join("upright.png")), "not upright");
+
+        // The next frame is whole and turned as before.
+        out.back().fill(platform_fb::Bgrx::BLACK);
+        window.request_redraw();
+        platform_fb::draw(&window, &mut out);
+        assert!(out.back() == frame, "the frame after the screenshot");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_screenshot_on_a_5_inch_panel_mounted_at_90_degrees() {
+        shot_on_a_turned_panel((960, 480), 90);
+    }
+
+    #[test]
+    fn a_screenshot_on_the_reference_panel_without_the_gpu() {
+        shot_on_a_turned_panel((1280, 800), 270);
+    }
+
+    #[test]
+    fn a_screenshot_that_panics_is_an_error_and_the_screen_goes_on() {
+        use slint::platform::software_renderer::RenderingRotation;
+        let size = (960, 480);
+        let mut p = prepare_fb_sized(Kind::Headless, Path::new(""), 0, size).unwrap();
+        let (window, _) = p.fb.take().unwrap();
+        let mut out = Output::sized(None, 90, size);
+        platform_fb::draw(&window, &mut out);
+        let frame = out.back().to_vec();
+        // The renderer left turned: Slint's snapshot panics.
+        window.request_redraw();
+        window.draw_if_needed(|r| r.set_rendering_rotation(RenderingRotation::Rotate90));
+        let path = std::env::temp_dir().join(format!(
+            "home-companion-failed-shot-{}.png",
+            std::process::id()
+        ));
+        let e = save_png(&p.screen, &path).unwrap_err();
+        assert!(e.contains("panicked"), "{e}");
+        assert!(!path.exists());
+        out.back().fill(platform_fb::Bgrx::BLACK);
+        window.request_redraw();
+        platform_fb::draw(&window, &mut out);
+        assert!(out.back() == frame, "the frame after the failed screenshot");
+    }
 }

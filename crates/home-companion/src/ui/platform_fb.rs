@@ -345,6 +345,12 @@ impl Output {
         }
     }
 
+    /// What was drawn last, in the panel's own orientation.
+    #[cfg(test)]
+    pub fn back(&mut self) -> &mut [Bgrx] {
+        &mut self.back
+    }
+
     pub fn rendering_rotation(&self) -> RenderingRotation {
         match self.rotation {
             90 => RenderingRotation::Rotate90,
@@ -380,20 +386,30 @@ impl Output {
     }
 }
 
+/// One frame, if something changed: the window into the back buffer, its dirty rows out. The renderer
+/// is turned only meanwhile: Slint's `take_snapshot` (the screenshot) draws with the same one into a
+/// buffer of the window's size, not turned, and with 90 or 270 left on it panics.
+pub fn draw(window: &MinimalSoftwareWindow, out: &mut Output) {
+    let rotation = out.rendering_rotation();
+    window.draw_if_needed(|renderer| {
+        // A snapshot that failed half way leaves the other type (`save_png`).
+        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+        renderer.set_rendering_rotation(rotation);
+        let stride = out.width as usize;
+        let region = renderer.render(&mut out.back, stride);
+        renderer.set_rendering_rotation(RenderingRotation::NoRotation);
+        out.present(&region);
+    });
+}
+
 /// The event loop: timers, then draw if needed, then sleep until the next timer (or one frame
 /// while an animation runs). Leaves when `quit` is set (by a Slint timer).
 pub fn run(window: &MinimalSoftwareWindow, out: &mut Output, quit: &Rc<Cell<bool>>, fps: u32) {
     let tick = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
-    let rotation = out.rendering_rotation();
     window.set_size(out.window_size());
     loop {
         slint::platform::update_timers_and_animations();
-        window.draw_if_needed(|renderer| {
-            renderer.set_rendering_rotation(rotation);
-            let stride = out.width as usize;
-            let region = renderer.render(&mut out.back, stride);
-            out.present(&region);
-        });
+        draw(window, out);
         if quit.get() {
             break;
         }
