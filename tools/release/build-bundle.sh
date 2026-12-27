@@ -151,6 +151,7 @@ cp third_party/femtovg/LICENSE-MIT "$STAGE/licenses/femtovg-LICENSE-MIT"
 cp crates/wakeword/THIRD_PARTY.md "$STAGE/licenses/wakeword-THIRD_PARTY.md"
 cp crates/panel/web/vendor/LICENSE "$STAGE/licenses/gridstack-LICENSE"
 cp third_party/femtovg/femtovg-0.27.0-rotation.patch "$STAGE/source/" 2>/dev/null || cp third_party/femtovg-0.27.0-rotation.patch "$STAGE/source/"
+cp third_party/i-slint-core-1.18.1-text-redraw.patch "$STAGE/source/"
 cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.sh "$STAGE/source/"
 {
     echo "# Third-party software in home-companion $VERSION"
@@ -167,6 +168,8 @@ cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.s
     echo "- TensorFlow Lite Micro, microfrontend, FlatBuffers (Apache-2.0) and KISS FFT (BSD-3-Clause) in
   opt/home-companion and opt/home-companion-software (the wake word): licenses/wakeword-THIRD_PARTY.md.
 - femtovg 0.27.0 (in opt/home-companion, not in opt/home-companion-software): MIT OR Apache-2.0, with source/femtovg-0.27.0-rotation.patch."
+    echo "- Slint 1.18.1 (in both bodies): GPL-3.0 (LICENSE), its i-slint-core with"
+    echo "  source/i-slint-core-1.18.1-text-redraw.patch."
     echo "- opt/sounds/ambient: ten recordings from Blanket's sounds (freesound.org, soundbible.com): CC0-1.0,"
     echo "  public domain, CC-BY-4.0 and CC-BY-3.0, each one's author, source and changes in"
     echo "  opt/sounds/ambient/CREDITS.md (mono, 48 kHz, levelled, re-encoded)."

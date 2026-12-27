@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use memmap2::{MmapMut, MmapOptions};
 use slint::PhysicalSize;
 use slint::platform::software_renderer::{
-    MinimalSoftwareWindow, PremultipliedRgbaColor, RenderingRotation, RepaintBufferType,
-    TargetPixel,
+    MinimalSoftwareWindow, PhysicalRegion, PremultipliedRgbaColor, RenderingRotation,
+    RepaintBufferType, TargetPixel,
 };
 use slint::platform::{Platform, WindowAdapter};
 
@@ -355,7 +355,7 @@ impl Output {
     }
 
     /// Copies the dirty bounding box (buffer coordinates) to the framebuffer.
-    fn present(&mut self, region: &slint::platform::software_renderer::PhysicalRegion) {
+    fn present(&mut self, region: &PhysicalRegion) {
         let Some(fb) = self.fb.as_mut() else { return };
         let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
         for (p, s) in region.iter() {
@@ -380,20 +380,28 @@ impl Output {
     }
 }
 
+/// Draws what changed, if anything did: into the back buffer, then its dirty rows to the
+/// framebuffer. Returns what was drawn.
+fn draw(window: &MinimalSoftwareWindow, out: &mut Output) -> Option<PhysicalRegion> {
+    let mut drawn = None;
+    window.draw_if_needed(|renderer| {
+        renderer.set_rendering_rotation(out.rendering_rotation());
+        let stride = out.width as usize;
+        let region = renderer.render(&mut out.back, stride);
+        out.present(&region);
+        drawn = Some(region);
+    });
+    drawn
+}
+
 /// The event loop: timers, then draw if needed, then sleep until the next timer (or one frame
 /// while an animation runs). Leaves when `quit` is set (by a Slint timer).
 pub fn run(window: &MinimalSoftwareWindow, out: &mut Output, quit: &Rc<Cell<bool>>, fps: u32) {
     let tick = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
-    let rotation = out.rendering_rotation();
     window.set_size(out.window_size());
     loop {
         slint::platform::update_timers_and_animations();
-        window.draw_if_needed(|renderer| {
-            renderer.set_rendering_rotation(rotation);
-            let stride = out.width as usize;
-            let region = renderer.render(&mut out.back, stride);
-            out.present(&region);
-        });
+        draw(window, out);
         if quit.get() {
             break;
         }
@@ -413,6 +421,192 @@ pub fn run(window: &MinimalSoftwareWindow, out: &mut Output, quit: &Rc<Cell<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::widgets::{Kind, Shown, WidgetRow, WidgetView};
+    use crate::ui::{Screen, sw};
+    use slint::ComponentHandle;
+
+    slint::slint! {
+        import "../../../spike-ui/fixtures/fonts/Inter-Regular-subset.ttf";
+        // Boxes that do not follow what the texts say, as the home's clock: nothing but the
+        // words can ask for a new drawing.
+        export component TwoTexts inherits Window {
+            in property <string> clock: "14:25";
+            in property <string> other: "0";
+            // The clock's width on one line, measured when it is read.
+            out property <length> clock-natural: clock-text.preferred-width;
+            background: black;
+            default-font-family: "Inter";
+            clock-text := Text {
+                x: 0px;
+                y: 0px;
+                width: 200px;
+                height: 60px;
+                text: root.clock;
+                font-size: 40px;
+                color: white;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            Text {
+                x: 0px;
+                y: 60px;
+                width: 200px;
+                height: 40px;
+                text: root.other;
+                font-size: 24px;
+                color: white;
+            }
+        }
+    }
+
+    /// More texts shaped than Slint keeps (ENTRY_LIMIT, 1024, in i-slint-core's
+    /// textlayout/sharedparley/cache.rs): past it the ones not just drawn are dropped.
+    const PAST_THE_CACHE: u32 = 1100;
+
+    /// The scene of [`TwoTexts`], drawn once.
+    fn two_texts() -> (Rc<MinimalSoftwareWindow>, Output, TwoTexts) {
+        let window = install().unwrap();
+        let mut out = Output::sized(None, 0, (200, 100));
+        window.set_size(out.window_size());
+        let ui = TwoTexts::new().unwrap();
+        ui.show().unwrap();
+        draw(&window, &mut out).expect("the first frame");
+        (window, out, ui)
+    }
+
+    /// The window as a renderer with nothing kept from before draws it.
+    fn from_scratch(window: &MinimalSoftwareWindow, out: &Output) -> Vec<Bgrx> {
+        let mut full = vec![Bgrx::BLACK; out.back.len()];
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            renderer.render(&mut full, out.width as usize);
+        });
+        full
+    }
+
+    fn differing(a: &[Bgrx], b: &[Bgrx]) -> usize {
+        a.iter().zip(b).filter(|(a, b)| a != b).count()
+    }
+
+    /// How many pixels of the box (x, y, width, height) are in the region (its rectangles do not
+    /// overlap).
+    fn drawn_in(region: &PhysicalRegion, (x, y, w, h): (i32, i32, i32, i32)) -> i32 {
+        let shared = |a0: i32, a1: i32, b0: i32, b1: i32| (a1.min(b1) - a0.max(b0)).max(0);
+        region
+            .iter()
+            .map(|(p, s)| {
+                shared(p.x, p.x + s.width as i32, x, x + w)
+                    * shared(p.y, p.y + s.height as i32, y, y + h)
+            })
+            .sum()
+    }
+
+    /// A clock left alone while another text changes a thousand times is drawn when its minute
+    /// changes (third_party/README.md, i-slint-core: it stayed at the old one).
+    #[test]
+    fn a_text_left_alone_for_long_is_still_drawn_when_it_changes() {
+        let (window, mut out, ui) = two_texts();
+        for n in 1..=PAST_THE_CACHE {
+            ui.set_other(n.to_string().into());
+            let region = draw(&window, &mut out).expect("the other text is drawn");
+            assert_eq!(
+                drawn_in(&region, (0, 0, 200, 60)),
+                0,
+                "the clock stands still"
+            );
+        }
+        let before = out.back.clone();
+        ui.set_clock("14:26".into());
+        let region = draw(&window, &mut out);
+        let full = from_scratch(&window, &out);
+        assert!(
+            differing(&before, &full) > 0,
+            "the new minute looks different"
+        );
+        assert_eq!(
+            region.map(|r| drawn_in(&r, (0, 0, 200, 60))),
+            Some(200 * 60),
+            "the clock's box is drawn again"
+        );
+        assert_eq!(differing(&out.back, &full), 0, "pixels of the old minute");
+    }
+
+    /// The same when only its width was asked for in between: measured on one line, the text that
+    /// was drawn on more is dropped at once.
+    #[test]
+    fn a_text_measured_since_it_was_drawn_is_still_drawn_when_it_changes() {
+        let (window, mut out, ui) = two_texts();
+        assert!(ui.get_clock_natural() > 0.0);
+        ui.set_clock("14:26".into());
+        let region = draw(&window, &mut out);
+        let full = from_scratch(&window, &out);
+        assert_eq!(
+            region.map(|r| drawn_in(&r, (0, 0, 200, 60))),
+            Some(200 * 60),
+            "the clock's box is drawn again"
+        );
+        assert_eq!(differing(&out.back, &full), 0, "pixels of the old minute");
+    }
+
+    /// The home itself, with the widget turning under the clock (300 turns are 1 h 40 min).
+    #[test]
+    fn the_home_clock_is_drawn_after_the_widget_turned_for_long() {
+        let window = install().unwrap();
+        let mut out = Output::new(None, 0);
+        window.set_size(out.window_size());
+        let home = <sw::CompanionWindow as Screen>::create().unwrap();
+        home.set_screen_size(SCREEN_W as f32, SCREEN_H as f32);
+        Screen::set_cards(&home, &[]);
+        Screen::set_clock(&home, "14:25");
+        home.show().unwrap();
+        draw(&window, &mut out).expect("the first frame");
+        Screen::set_clock(&home, "14:26");
+        let clock = draw(&window, &mut out).expect("the first minute is drawn");
+        let (at, size) = (clock.bounding_box_origin(), clock.bounding_box_size());
+        let clock = (at.x, at.y, size.width as i32, size.height as i32);
+        for n in 0..300 {
+            let row = |i: u32| WidgetRow {
+                left: format!("{:02}:{:02}", (n + i) % 24, n % 60),
+                text: format!("Event {}", n + i),
+                ..Default::default()
+            };
+            home.set_widget(&Shown {
+                view: Some(WidgetView {
+                    kind: Kind::Next,
+                    n: 1,
+                    title: format!("Coming up {n}"),
+                    aside: String::new(),
+                    rows: (0..3).map(row).collect(),
+                    columns: false,
+                    line: None,
+                    window: String::new(),
+                    hero: None,
+                    live: None,
+                }),
+                slots: 3,
+                index: 0,
+                count: 1,
+                seq: 1,
+            });
+            let turn = draw(&window, &mut out).expect("the widget is drawn");
+            assert_eq!(drawn_in(&turn, clock), 0, "the clock is left alone");
+        }
+        let before = out.back.clone();
+        Screen::set_clock(&home, "14:27");
+        let region = draw(&window, &mut out);
+        let full = from_scratch(&window, &out);
+        assert!(
+            differing(&before, &full) > 0,
+            "the new minute looks different"
+        );
+        assert_eq!(differing(&out.back, &full), 0, "pixels of the old minute");
+        assert_eq!(
+            region.map(|r| drawn_in(&r, clock)),
+            Some(clock.2 * clock.3),
+            "the clock's box is drawn again"
+        );
+    }
 
     #[test]
     fn half_red_over_white() {
