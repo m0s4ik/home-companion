@@ -30,11 +30,12 @@ use serde_json::Value;
 use super::ha_ui::PAGE_HOLD;
 use super::panel_ui::ASK_READY_AFTER;
 use super::{Screen, Ui, word};
-use crate::brain_link::{self, View};
+use crate::brain_link::{self, Via, View};
 use crate::core::{Phase, UiEvent};
 use crate::ha::setup::seal::{Gap, Seal};
 use crate::panel::sessions::{Now, system_random};
 use crate::room_lock::{Check, PIN_LEN, RoomLock};
+use crate::ui::house::POPUP_NAMES;
 use crate::ui::{PinView, RoomLockView};
 
 /// The pages stay open this long without a touch ([`Ui::unlock_idle`]).
@@ -139,6 +140,12 @@ pub(super) enum Wanted {
     TurnOff,
     /// The same page: "Change the PIN".
     ChangePin,
+    /// "Cancel" on commands for later that are not wholly about the room (their ids and names),
+    /// on their page or on the card of one just made. It opens no page.
+    CancelLater {
+        commands: Vec<(String, String)>,
+        on_page: bool,
+    },
 }
 
 /// Which pad is open: one at a time takes the keys, the one drawn on top.
@@ -310,6 +317,36 @@ impl LockUi {
 fn minutes(left: Duration) -> String {
     let s = left.as_secs() + u64::from(left.subsec_nanos() > 0);
     format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// What the pad says over a "Cancel" on commands for later: their names (at most
+/// [`POPUP_NAMES`], none so long that the keys leave the screen).
+fn cancel_why(l: &locale::Locale, commands: &[(String, String)]) -> (String, String) {
+    let shown = commands.len().min(POPUP_NAMES);
+    let most = 90 / shown.max(1);
+    let mut names: Vec<String> = commands
+        .iter()
+        .take(shown)
+        .map(|(_, n)| shorter(n, most))
+        .collect();
+    if commands.len() > shown {
+        let rest = (commands.len() - shown).to_string();
+        names.push(l.text("house_others").replace("{n}", &rest));
+    }
+    (
+        l.text("later_pin_title")
+            .replace("{name}", &names.join(", ")),
+        l.text("later_pin_text").to_string(),
+    )
+}
+
+/// `s` in at most `most` characters, "…" at its end when it is longer.
+fn shorter(s: &str, most: usize) -> String {
+    if s.chars().count() <= most {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// How to reset a file nobody can read, its path whole on a line of its own.
@@ -496,7 +533,7 @@ impl<S: Screen> Ui<S> {
     pub(super) fn ask_pin(&self, w: Wanted) {
         self.reload_room_lock();
         if !self.room_locked() {
-            self.pass(w);
+            self.pass(w, Via::Screen);
             return;
         }
         log::info!(event = "room_lock", asks = true; "room lock: {w:?} waits for the PIN");
@@ -535,8 +572,8 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The PIN was right (or the mode is off by now): what it was asked for.
-    fn pass(&self, w: Wanted) {
+    /// The PIN was right (or the mode is off by now, `via` the screen): what it was asked for.
+    fn pass(&self, w: Wanted, via: Via) {
         self.close_door();
         match w {
             Wanted::Page(p) => {
@@ -564,6 +601,12 @@ impl<S: Screen> Ui<S> {
                     self.room_lock.borrow_mut().step = Step::First;
                 }
                 self.refresh_room_lock();
+            }
+            Wanted::CancelLater { commands, on_page } => {
+                for (id, name) in &commands {
+                    let card = (!on_page).then_some(name.as_str());
+                    self.cancel_later(id, card, via);
+                }
             }
         }
     }
@@ -626,6 +669,12 @@ impl<S: Screen> Ui<S> {
                 },
                 bad: r.wrong.is_some(),
                 closed: None,
+                why: match &r.wanted {
+                    Some(Wanted::CancelLater { commands, .. }) if pad == Pad::Door => {
+                        cancel_why(&l, commands)
+                    }
+                    _ => Default::default(),
+                },
             };
             if pad == Pad::New {
                 v.bad = r.differs;
@@ -721,7 +770,7 @@ impl<S: Screen> Ui<S> {
                     Pad::Door => {
                         let w = self.room_lock.borrow_mut().wanted.take();
                         if let Some(w) = w {
-                            self.pass(w);
+                            self.pass(w, Via::Pin);
                         }
                     }
                     Pad::New => {}
@@ -730,7 +779,7 @@ impl<S: Screen> Ui<S> {
             Check::Off if pad == Pad::Door => {
                 let w = self.room_lock.borrow_mut().wanted.take();
                 if let Some(w) = w {
-                    self.pass(w);
+                    self.pass(w, Via::Screen);
                 }
             }
             Check::Off => {}
@@ -1167,6 +1216,9 @@ impl<S: Screen> Ui<S> {
             "wait" => {
                 pin.closed = Some(("4:32".into(), l.text("pin_wait").to_string()));
             }
+            "cancel" => {
+                pin.why = cancel_why(&l, &[(String::new(), l.sample("later_blind").into())]);
+            }
             "broken" => {
                 let file = "/var/lib/home-companion/room-lock.json";
                 pin.closed = Some((String::new(), broken_text(&l, file)));
@@ -1192,7 +1244,7 @@ impl<S: Screen> Ui<S> {
             }
             _ => {}
         }
-        if matches!(which, "door" | "wait" | "broken") {
+        if matches!(which, "door" | "wait" | "broken" | "cancel") {
             self.screen.set_dialog("pin");
         }
         self.screen.set_pin(&pin);
@@ -1203,14 +1255,13 @@ impl<S: Screen> Ui<S> {
 /// The house behind the brain of the tests that have the brain itself.
 #[cfg(test)]
 #[path = "../../../../brain/tests/common/mod.rs"]
-mod house;
+pub(super) mod house;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::remote_ui::{remote_dialog_allowed, remote_page, tests::slint_pages};
     use super::super::tests::{headless_demo, headless_ui, headless_ui_rx, headless_ui_with};
     use super::*;
-    use crate::brain_link::Via;
     use crate::core::CoreEvent;
     use crate::ha::setup::{Setup, SetupCmd};
     use crate::room_lock::FILE;
@@ -1221,7 +1272,7 @@ mod tests {
 
     type Screen = Rc<Ui<CompanionWindow>>;
 
-    fn turned_on(ui: &Screen) {
+    pub(in crate::ui::screen) fn turned_on(ui: &Screen) {
         ui.room_lock
             .borrow_mut()
             .lock
@@ -1241,7 +1292,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn type_pin(ui: &Screen, pin: &str) {
+    pub(in crate::ui::screen) fn type_pin(ui: &Screen, pin: &str) {
         // The pads that open by themselves take nothing for a moment.
         ui.render_pin();
         let long_ago = Instant::now()
@@ -1254,12 +1305,12 @@ mod tests {
     }
 
     /// A finger opens `page`, as the layout does it: the page changes, then Rust hears of it.
-    fn open(ui: &Screen, page: &str) {
+    pub(in crate::ui::screen) fn open(ui: &Screen, page: &str) {
         ui.screen.set_page(page.into());
         ui.on_page(page);
     }
 
-    fn sent(rx: &Receiver<CoreEvent>) -> Vec<UiEvent> {
+    pub(in crate::ui::screen) fn sent(rx: &Receiver<CoreEvent>) -> Vec<UiEvent> {
         rx.try_iter()
             .filter_map(|e| match e {
                 CoreEvent::Ui(e) => Some(e),

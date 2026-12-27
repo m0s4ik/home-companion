@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The house commands for later on the page "Scheduled" (home-companion's ui/later.rs): a row each,
+// cancelled with a second touch, and what the page says when there is no list to show.
+
+import { Theme, Fit } from "design/tokens.slint";
+import { Icons } from "design/icons.slint";
+import { Icon, PillButton, Spinner } from "design/components.slint";
+
+export struct LaterRow {
+    id: string,
+    name: string,
+    // "Tomorrow 08:00 · every day · asked in: Kitchen".
+    detail: string,
+    // What is wrong with it ("" nothing), in red when `bad`.
+    note: string,
+    bad: bool,
+    // "cancel", "sure" (touched once), "busy" (on its way to Home Assistant), "" (no button).
+    button: string,
+}
+
+export component LaterItem inherits Rectangle {
+    in property <LaterRow> command;
+    in property <string> cancel;
+    in property <string> sure;
+    // The turning sign stays where it is (the golden screenshots).
+    in property <bool> still;
+    callback touched();
+    property <length> text-width: self.width - 80px - (root.command.button != "" ? 208px : 24px);
+    height: max(96px, texts.preferred-height + 32px);
+    border-radius: 16px;
+    background: Theme.surface;
+    Icon {
+        x: 26px;
+        y: 24px;
+        width: 28px;
+        height: 28px;
+        source: Icons.home-28;
+        color: root.command.bad ? Theme.danger : Theme.accent;
+    }
+    // One line of the name, for its three lines at most: in German and Dutch what it does ("off")
+    // comes last.
+    line := Text {
+        text: "X";
+        font-size: Fit.text(24px);
+        visible: false;
+    }
+    texts := VerticalLayout {
+        x: 80px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: root.text-width;
+        height: self.preferred-height;
+        spacing: 4px;
+        Text {
+            text: root.command.name;
+            font-size: Fit.text(24px);
+            color: Theme.text;
+            wrap: word-wrap;
+            overflow: elide;
+            height: min(self.preferred-height, 3 * line.preferred-height);
+        }
+        if root.command.detail != "": Text {
+            text: root.command.detail;
+            font-size: Fit.text(20px);
+            color: Theme.text-3;
+            wrap: word-wrap;
+        }
+        if root.command.note != "": Text {
+            text: root.command.note;
+            font-size: Fit.text(20px);
+            color: root.command.bad ? Theme.danger : Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+    if root.command.button == "busy": Spinner {
+        x: parent.width - 12px - 176px / 2 - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 40px;
+        height: 40px;
+        running: !root.still;
+    }
+    if root.command.button == "cancel" || root.command.button == "sure": PillButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 176px;
+        label: root.command.button == "sure" ? root.sure : root.cancel;
+        primary: root.command.button == "sure";
+        clicked => {
+            root.touched();
+        }
+    }
+}
+
+// In the list's place: it is being read, or why it cannot be.
+export component LaterNote inherits Rectangle {
+    in property <string> text;
+    in property <bool> reading;
+    // "" = trying again changes nothing.
+    in property <string> retry;
+    in property <bool> still;
+    callback again();
+    height: max(96px, said.preferred-height + 32px);
+    border-radius: 16px;
+    background: Theme.surface;
+    if root.reading: Spinner {
+        x: 24px;
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 32px;
+        running: !root.still;
+    }
+    if !root.reading: Icon {
+        x: 24px;
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 32px;
+        source: Icons.alert-circle-32;
+        color: Theme.danger;
+    }
+    said := Text {
+        x: 80px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 80px - (root.retry != "" ? 208px : 24px);
+        text: root.text;
+        font-size: Fit.text(22px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    if root.retry != "": PillButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 176px;
+        label: root.retry;
+        clicked => {
+            root.again();
+        }
+    }
+}

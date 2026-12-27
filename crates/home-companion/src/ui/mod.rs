@@ -18,6 +18,7 @@ pub mod house;
 pub mod intercom_view;
 pub mod keycombo;
 pub mod lamp;
+pub mod later;
 pub mod light;
 pub mod lists;
 pub mod mirror;
@@ -153,6 +154,8 @@ pub struct PinView {
     pub bad: bool,
     /// It takes no digit: (the time left or "", why).
     pub closed: Option<(String, String)>,
+    /// Over a page, for something else than opening one: its title and text ("" the usual ones).
+    pub why: (String, String),
 }
 
 /// Settings → Only its own room as the screen draws it.
@@ -470,7 +473,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_undo(&self, text: &str);
     /// The board's page: its notes (id, text, date), its words (title, hint, empty, the
     /// reminders' chip).
-    fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
+    fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 3]);
     /// The To check page: (name, "open"), (name, "12 %").
     fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]);
     /// The Intercom page: every other room, the last message.
@@ -642,6 +645,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The "Ricordi" page (home-companion-brain): present, the tile/row status, the page's first line,
     /// profile, notes, facts (id, text, date), reminders (id, when, text).
     fn set_memories(&self, m: &MemoriesView);
+    /// The house commands for later on the page "Scheduled" (later.rs), and touches on them.
+    fn set_later(&self, v: &later::LaterView);
+    fn on_later_touched(&self, f: impl Fn(String) + 'static);
+    fn on_later_again(&self, f: impl Fn() + 'static);
+    /// The page scrolled to its end (demo).
+    fn set_scheduled_at_end(&self, on: bool);
     /// The shopping list: configured, open items (uid, text), the tile's line.
     /// The shopping list's rows: (uid, text, ticked and waiting a few seconds).
     fn set_shopping(&self, on: bool, items: &[(String, String, bool)], tile: &str);
@@ -672,6 +681,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ha_dismiss(&self, f: impl Fn() + 'static);
     /// v0.2: a house command went through (the "done" card: shown, its line, with Undo).
     fn set_done(&self, shown: bool, line: &str, undo: bool);
+    /// It is of a command for later: its Undo is a "Cancel".
+    fn set_done_later(&self, on: bool);
     /// The big Undo pop-up (before the card): up, its time left (1..0).
     fn set_done_popup(&self, popup: bool, left: f32);
     /// The pop-up's two lines: the thing and its state.
@@ -1129,8 +1140,11 @@ macro_rules! impl_screen {
                     memories_wrong,
                     memories_empty,
                     reminders_section,
-                    reminders,
-                    reminders_empty,
+                    scheduled,
+                    scheduled_empty,
+                    later_section,
+                    later_cancel,
+                    later_cancel_sure,
                     delete_question,
                     forget_all,
                     forget_question,
@@ -1393,6 +1407,8 @@ macro_rules! impl_screen {
                 let (big, text) = p.closed.clone().unwrap_or_default();
                 $m::CompanionWindow::set_pin_closed_big(self, big.into());
                 $m::CompanionWindow::set_pin_closed_text(self, text.into());
+                $m::CompanionWindow::set_pin_why_title(self, p.why.0.as_str().into());
+                $m::CompanionWindow::set_pin_why_text(self, p.why.1.as_str().into());
             }
             fn on_pin_key(&self, f: impl Fn(String) + 'static) {
                 $m::CompanionWindow::on_pin_key(self, move |k| f(k.into()))
@@ -1652,7 +1668,7 @@ macro_rules! impl_screen {
             fn set_undo(&self, text: &str) {
                 $m::CompanionWindow::set_undo_text(self, text.into())
             }
-            fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]) {
+            fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 3]) {
                 let v: Vec<$m::JobRow> = rows
                     .iter()
                     .map(|(id, t, w)| $m::JobRow {
@@ -1665,7 +1681,6 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_notes_title(self, words[0].into());
                 $m::CompanionWindow::set_notes_hint(self, words[1].into());
                 $m::CompanionWindow::set_notes_empty(self, words[2].into());
-                $m::CompanionWindow::set_reminders_chip(self, words[3].into());
             }
             fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]) {
                 let rows = |v: &[(String, String)]| -> Vec<$m::WidgetRow> {
@@ -2161,6 +2176,34 @@ macro_rules! impl_screen {
                     f(on, a.rem_euclid(24) as u32, b.rem_euclid(24) as u32)
                 })
             }
+            fn set_later(&self, v: &later::LaterView) {
+                let rows: Vec<$m::LaterRow> = v
+                    .rows
+                    .iter()
+                    .map(|r| $m::LaterRow {
+                        id: r.id.as_str().into(),
+                        name: r.name.as_str().into(),
+                        detail: r.detail.as_str().into(),
+                        note: r.note.as_str().into(),
+                        bad: r.bad,
+                        button: r.button.into(),
+                    })
+                    .collect();
+                $m::CompanionWindow::set_later_rows(self, model!(rows));
+                $m::CompanionWindow::set_later_note(self, v.note.as_str().into());
+                $m::CompanionWindow::set_later_reading(self, v.reading);
+                $m::CompanionWindow::set_later_retry(self, v.retry);
+                $m::CompanionWindow::set_later_none(self, v.none);
+            }
+            fn on_later_touched(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_later_touched(self, move |id| f(id.into()))
+            }
+            fn on_later_again(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_later_again(self, f)
+            }
+            fn set_scheduled_at_end(&self, on: bool) {
+                $m::CompanionWindow::set_scheduled_at_end(self, on)
+            }
             fn set_memories(&self, m: &MemoriesView) {
                 $m::CompanionWindow::set_brain_present(self, m.present);
                 $m::CompanionWindow::set_tile_memories(self, m.tile.as_str().into());
@@ -2351,6 +2394,9 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_done_line(self, line.into());
                 $m::CompanionWindow::set_done_undo(self, undo);
                 $m::CompanionWindow::set_done_shown(self, shown);
+            }
+            fn set_done_later(&self, on: bool) {
+                $m::CompanionWindow::set_done_later(self, on)
             }
             fn set_done_popup(&self, popup: bool, left: f32) {
                 $m::CompanionWindow::set_done_left(self, left);

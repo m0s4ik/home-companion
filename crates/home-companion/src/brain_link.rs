@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The body's side of home-companion-brain's control socket (crates/brain/src/control.rs): one JSON line
-//! per request and answer. Two threads, never the UI thread: one sends the requests the UI
-//! queues (a fresh connection each, 5 s at most), one keeps a `subscribe` connection open for
+//! per request and answer. Threads of its own, never the UI thread: one sends the requests the UI
+//! queues (a fresh connection each, 5 s at most), one those about the commands for later, that
+//! wait for Home Assistant ([`LATER_WAIT`]), one keeps a `subscribe` connection open for
 //! the reminder cards (`notify` events), reconnecting every 10 s while the brain is away. The UI
 //! reads what came back with [`BrainLink::try_recv`] from its own loop. What must reach the brain
 //! in order (the turns of a conversation, the answers to a question) goes through [`Ordered`].
@@ -60,6 +61,11 @@ pub enum BrainMsg {
         via: String,
         failed: Vec<String>,
     },
+    /// What happened to a house command for later (`later`).
+    Later(Later),
+    /// The answer to a request about them ([`BrainLink::send_later`]), with the request itself;
+    /// `None` = the brain did not answer.
+    LaterReply { req: Value, answer: Option<Value> },
     /// Open Home Assistant's view there (`show_view`).
     ShowView(View),
     /// The camera page with its countdown (`take_photo`).
@@ -82,6 +88,34 @@ pub struct Changed {
     /// The entity's state afterwards, when Home Assistant had it already.
     pub state: Option<String>,
     pub undo: bool,
+}
+
+/// A house command for later was made, cancelled, not carried out or not made (BrainMsg::Later).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Later {
+    /// Made: it runs at `when` (unix s); cancelling it takes the PIN when `pin`.
+    Set {
+        id: String,
+        name: String,
+        when: i64,
+        repeat: String,
+        pin: bool,
+    },
+    Cancelled {
+        id: String,
+    },
+    /// It did not run at `when`: Home Assistant refused it (`failed`) or was off.
+    DidNotRun {
+        id: String,
+        name: String,
+        when: i64,
+        failed: bool,
+    },
+    /// After a yes, it was not made; `why` as the `code`s of `later.cancel`.
+    NotSet {
+        name: String,
+        why: String,
+    },
 }
 
 /// Where to open Home Assistant's view (BrainMsg::ShowView).
@@ -206,6 +240,17 @@ pub fn undo(id: i64) -> Value {
     json!({"cmd": "control.undo", "id": id})
 }
 
+/// The house commands for later, of the whole house ([`BrainLink::send_later`]).
+pub fn later_list() -> Value {
+    json!({"cmd": "later.list"})
+}
+
+/// "Cancel" on the command for later `id`, `via` the screen or the PIN typed on it
+/// ([`BrainLink::send_later`]).
+pub fn later_cancel(id: &str, via: Via) -> Value {
+    json!({"cmd": "later.cancel", "id": id, "via": via.as_str()})
+}
+
 /// The board: write a note, change one, remove one (the answers carry the whole list, and a
 /// `notes` event follows).
 pub fn note_add(text: &str) -> Value {
@@ -286,6 +331,33 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             via: str_of(&v, "via").unwrap_or_default(),
             failed: strs_of(&v, "failed"),
         },
+        "later" => {
+            let name = str_of(&v, "name").unwrap_or_default();
+            BrainMsg::Later(match v.get("change").and_then(Value::as_str)? {
+                "set" => Later::Set {
+                    id: str_of(&v, "id")?,
+                    name,
+                    when: int_of(&v, "when")?,
+                    repeat: str_of(&v, "repeat").unwrap_or_default(),
+                    // Not said (it always is): asking for a PIN not needed is the lesser harm.
+                    pin: v.get("pin").and_then(Value::as_bool).unwrap_or(true),
+                },
+                "cancelled" => Later::Cancelled {
+                    id: str_of(&v, "id")?,
+                },
+                change @ ("missed" | "failed") => Later::DidNotRun {
+                    id: str_of(&v, "id")?,
+                    name,
+                    when: int_of(&v, "when")?,
+                    failed: change == "failed",
+                },
+                "not_set" => Later::NotSet {
+                    name,
+                    why: str_of(&v, "why").unwrap_or_default(),
+                },
+                _ => return None,
+            })
+        }
         "show_view" => match (str_of(&v, "path"), str_of(&v, "camera")) {
             (Some(p), _) if p.starts_with('/') => BrainMsg::ShowView(View::Path(p)),
             (_, Some(c)) if c.starts_with("camera.") => BrainMsg::ShowView(View::Camera(c)),
@@ -327,8 +399,14 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
 
 pub struct BrainLink {
     requests: Sender<Value>,
+    later: Sender<Value>,
     incoming: Receiver<BrainMsg>,
 }
+
+/// The requests about the commands for later wait for Home Assistant: a second as a rule, up to
+/// 30 when it does not answer (control.rs). They have a thread of their own, so that nothing else
+/// (an undo, the room lock) waits behind them.
+const LATER_WAIT: Duration = Duration::from_secs(40);
 
 /// The socket: `HOME_COMPANION_BRAIN_SOCKET` (tests, the simulator) or [`SOCKET`].
 pub fn socket_path() -> PathBuf {
@@ -374,12 +452,26 @@ impl BrainLink {
                 }
             })
             .ok();
+        let (later_tx, later_rx) = channel::<Value>();
+        let (p, t) = (path.clone(), tx.clone());
+        std::thread::Builder::new()
+            .name("brain-later".into())
+            .spawn(move || {
+                for req in later_rx {
+                    let answer = request_within(&p, &req, LATER_WAIT);
+                    if t.send(BrainMsg::LaterReply { req, answer }).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
         std::thread::Builder::new()
             .name("brain-sub".into())
             .spawn(move || subscribe_loop(&path, &tx))
             .ok();
         BrainLink {
             requests: req_tx,
+            later: later_tx,
             incoming: rx,
         }
     }
@@ -390,6 +482,12 @@ impl BrainLink {
 
     pub fn ask(&self, cmd: &str) {
         self.send(json!({"cmd": cmd}));
+    }
+
+    /// A request about the commands for later ([`later_list`], [`later_cancel`]): its answer is a
+    /// [`BrainMsg::LaterReply`].
+    pub fn send_later(&self, req: Value) {
+        let _ = self.later.send(req);
     }
 
     pub fn try_recv(&self) -> Option<BrainMsg> {
@@ -713,8 +811,9 @@ mod tests {
             .collect()
     }
 
-    // `later`: for the page of the commands for later, which the screen does not have yet.
-    const OWN: [&str; 4] = ["radio", "sounds", "intercom", "later"];
+    const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+
+    const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
 
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
@@ -804,8 +903,38 @@ mod tests {
                     expires_at: 1_794_150_060,
                     needs_pin: true,
                 },
+                BrainMsg::Later(Later::Set {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    repeat: "once".into(),
+                    pin: false,
+                }),
+                BrainMsg::Later(Later::Cancelled { id: LATER.into() }),
+                BrainMsg::Later(Later::DidNotRun {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    failed: false,
+                }),
+                BrainMsg::Later(Later::DidNotRun {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    failed: true,
+                }),
+                BrainMsg::Later(Later::NotSet {
+                    name: "Living room blind to 20%".into(),
+                    why: "not_loaded".into(),
+                }),
             ]
         );
+        for unknown in [
+            json!({"event": "later", "change": "new_in_v9", "id": LATER}),
+            json!({"event": "later", "change": "set", "name": "no id", "when": 1}),
+        ] {
+            assert_eq!(parse_event(unknown), None);
+        }
         assert_eq!(
             parse_event(json!({"event": "show_view", "path": "lovelace"})),
             None
@@ -871,8 +1000,68 @@ mod tests {
         assert_eq!(room_lock_set(None), req[20]);
         assert_eq!(room_lock_here(), req[21]);
         assert_eq!(confirm_answer(45, true, Via::Pin), req[22]);
-        // `later.list` and `later.cancel` (two): not sent yet.
+        assert_eq!(later_list(), req[23]);
+        assert_eq!(later_cancel(LATER, Via::Screen), req[24]);
+        assert_eq!(later_cancel(LATER, Via::Pin), req[25]);
         assert_eq!(req.len(), 26);
+    }
+
+    /// Home Assistant slow to answer about the commands for later holds up nothing else.
+    #[test]
+    fn a_slow_list_does_not_hold_up_the_rest() {
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-brain-later-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("brain.sock");
+        let _ = std::fs::remove_file(&path);
+        let l = UnixListener::bind(&path).unwrap();
+        let (go_tx, go) = channel::<()>();
+        std::thread::spawn(move || {
+            let mut go = Some(go);
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut line = String::new();
+                BufReader::new(c.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let v: Value = serde_json::from_str(&line).unwrap();
+                match v["cmd"].as_str().unwrap() {
+                    "subscribe" => {}
+                    "later.list" => {
+                        let go = go.take().unwrap();
+                        std::thread::spawn(move || {
+                            let _ = go.recv();
+                            let _ = writeln!(c, "{}", json!({"ok": true, "items": []}));
+                        });
+                    }
+                    _ => writeln!(c, "{}", json!({"ok": true})).unwrap(),
+                }
+            }
+        });
+        let link = BrainLink::start_at(path);
+        link.send_later(later_list());
+        link.send(undo(41));
+        let next = || {
+            for _ in 0..500 {
+                match link.try_recv() {
+                    Some(BrainMsg::Present(_)) | None => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    Some(m) => return m,
+                }
+            }
+            panic!("no answer")
+        };
+        assert!(matches!(next(), BrainMsg::Reply { cmd, .. } if cmd == "control.undo"));
+        go_tx.send(()).unwrap();
+        assert_eq!(
+            next(),
+            BrainMsg::LaterReply {
+                req: later_list(),
+                answer: Some(json!({"ok": true, "items": []})),
+            }
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

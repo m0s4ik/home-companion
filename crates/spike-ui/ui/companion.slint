@@ -29,9 +29,11 @@ import { ScrollFade, MusicBar, CornerClock,
 } from "design/components.slint";
 import { PinDialog } from "design/pin.slint";
 import { RoomLockPage } from "room-lock.slint";
+import { LaterRow, LaterItem, LaterNote } from "later.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
 export { ForecastRow, ChoiceRow } from "ha-pages.slint";
+export { LaterRow } from "later.slint";
 export { CasaBridge, CasaMenuRow } from "casa.slint";
 export { Feedback, Status } from "design/components.slint";
 export { Grid, Fit } from "design/tokens.slint";
@@ -356,8 +358,11 @@ export struct Words {
     memories_wrong: string,
     memories_empty: string,
     reminders_section: string,
-    reminders: string,
-    reminders_empty: string,
+    scheduled: string,
+    scheduled_empty: string,
+    later_section: string,
+    later_cancel: string,
+    later_cancel_sure: string,
     delete_question: string,
     forget_all: string,
     forget_question: string,
@@ -873,8 +878,9 @@ export component CompanionWindow inherits Window {
         memories-confirm: "TO CONFIRM",
         memories-right: "Right", memories-wrong: "Wrong",
         memories-empty: "Nothing yet: say \"Okay Alfred, remember that…\".",
-        reminders-section: "REMINDERS", reminders: "Reminders",
-        reminders-empty: "No reminders coming: say \"Okay Alfred, remind me…\".",
+        reminders-section: "REMINDERS", scheduled: "Scheduled",
+        scheduled-empty: "Nothing scheduled: say \"Okay Alfred, remind me…\" or \"…at 9 pm turn off the light\".",
+        later-section: "HOUSE COMMANDS", later-cancel: "Cancel", later-cancel-sure: "Sure?",
         delete-question: "Delete?", forget-all: "Forget all",
         forget-question: "Forget everything?",
         forget-text: "What Alfred knows about you, his notes and the past conversations go away for good.",
@@ -1000,6 +1006,9 @@ export component CompanionWindow inherits Window {
     in property <bool> pin-closed: false;
     in property <string> pin-closed-big: "";
     in property <string> pin-closed-text: "";
+    // What the pad over a page is for, when it is not to open one ("" = the usual words).
+    in property <string> pin-why-title: "";
+    in property <string> pin-why-text: "";
     callback pin-key(string);
     // Settings → Only its own room: the view ("off", "on", "new", "again"), the room, what is
     // in the way, the buttons there are, the Settings row's value.
@@ -1200,7 +1209,6 @@ export component CompanionWindow inherits Window {
     in property <string> notes-title: "";
     in property <string> notes-hint: "";
     in property <string> notes-empty: "";
-    in property <string> reminders-chip: "";
     callback note-delete(int);
     // The shopping list (`[lists] shopping`): on = configured; its open items.
     in property <bool> shopping-on: false;
@@ -1216,6 +1224,17 @@ export component CompanionWindow inherits Window {
     in property <[ChoiceRow]> choice-calendars: [];
     in property <[JobRow]> event-rows: [];
     callback choice-toggled(string);
+    // The house commands for later, on the same page (the brain's; Rust: ui/later.rs): the rows, or
+    // why there are none; `later-none`: there is nothing to say of them.
+    in property <[LaterRow]> later-rows: [];
+    in property <string> later-note: "";
+    in property <bool> later-reading: false;
+    in property <bool> later-retry: false;
+    in property <bool> later-none: true;
+    // The demo's picture of the page's end.
+    in property <bool> scheduled-at-end: false;
+    callback later-touched(string);
+    callback later-again();
     // Settings → Home Assistant: the checks, a status line, working, set up once.
     in property <[HaRow]> ha-rows: [];
     in property <[HaRow]> ha-urgent: [];
@@ -1281,6 +1300,9 @@ export component CompanionWindow inherits Window {
     in property <bool> done-shown: false;
     in property <string> done-line: "";
     in property <bool> done-undo: false;
+    // It is a command for later: its Undo is a "Cancel".
+    in property <bool> done-later: false;
+    property <string> done-back: root.done-later ? root.t.later-cancel : root.t.undo;
     // The big Undo pop-up first (5 s), its time left (1..0); OK closes it, the card stays.
     in property <bool> done-popup: false;
     in property <float> done-left: 1;
@@ -2090,7 +2112,7 @@ export component CompanionWindow inherits Window {
                     }
                 }
                 if c.kind != "timer" && c.kind != "music": InfoCard {
-                    icon: c.kind == "done" || c.kind == "done-undo" ? Icons.check-circle-32
+                    icon: c.kind == "done" || c.kind == "done-undo" ? (root.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
                         : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
                         : c.kind == "setup" ? Icons.view-dashboard-32
                         : c.kind == "message" ? Icons.bell-32
@@ -2116,7 +2138,7 @@ export component CompanionWindow inherits Window {
                         : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
                     title: c.title;
                     text: c.text;
-                    action: c.kind == "done-undo" ? root.t.undo
+                    action: c.kind == "done-undo" ? root.done-back
                         : c.kind == "message" || c.kind == "reminder" || c.kind.starts-with("hc-") ? root.t.ok : "";
                     closable: c.kind == "mirror" || c.kind == "ready";
                     action-clicked => {
@@ -2780,7 +2802,7 @@ export component CompanionWindow inherits Window {
                 compact: altro-page.compact;
                 dense: altro-page.dense;
                 icon: Icons.calendar-clock-48;
-                label: root.t.reminders;
+                label: root.t.scheduled;
                 status: root.tile-reminders;
                 clicked => {
                     root.page-back = "altro";
@@ -3766,7 +3788,7 @@ export component CompanionWindow inherits Window {
             alignment: start;
             Chip {
                 width: 220px;
-                label: root.reminders-chip;
+                label: root.t.scheduled;
                 clicked => {
                     root.page = "reminders";
                 }
@@ -4310,19 +4332,20 @@ export component CompanionWindow inherits Window {
         }
     }
 
-    // ---- Promemoria: home-companion-brain's reminders still to come (a reminder is not a memory, nor a timer
-    // or an alarm: its own page), soonest first; a row asks before it is deleted.
+    // ---- Scheduled: what is still to come from the brain (not a memory, nor a timer or an alarm:
+    // its own page): the house commands for later, of the whole house, then this device's
+    // reminders, soonest first, and the calendar; a row asks before it is cancelled or deleted.
     if root.desk && root.desk-page == "reminders": Rectangle {
         PageHeader {
             x: Grid.col-x;
             y: Grid.header-y;
-            title: root.t.reminders;
+            title: root.t.scheduled;
             clock: root.clock;
             back => {
                 root.page = root.page-back;
             }
         }
-        // Reminders · Notes: the board lives next to the reminders (Altro has no room).
+        // Scheduled · Notes: the board lives next to them (Altro has no room).
         HorizontalLayout {
             x: Grid.col-x;
             y: Grid.page-y;
@@ -4331,7 +4354,7 @@ export component CompanionWindow inherits Window {
             alignment: start;
             Chip {
                 width: 220px;
-                label: root.reminders-chip;
+                label: root.t.scheduled;
                 chosen: true;
             }
             Chip {
@@ -4342,15 +4365,40 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        Flickable {
+        rem-flick := Flickable {
             x: Grid.col-x;
             y: Grid.page-y + 80px;
             width: Grid.col-width;
             height: Grid.page-height - 80px;
-            content-height: max(self.height, rem-col.preferred-height);
+            content-height: max(self.height, rem-col.preferred-height + 16px);
+            viewport-y: root.scheduled-at-end ? self.height - self.content-height : 0px;
             rem-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
+                if root.later-rows.length > 0 || root.later-note != "": SectionTitle {
+                    text: root.t.later-section;
+                }
+                if root.later-note != "": LaterNote {
+                    text: root.later-note;
+                    reading: root.later-reading;
+                    retry: root.later-retry ? root.t.retry : "";
+                    still: root.still;
+                    again => {
+                        root.later-again();
+                    }
+                }
+                for c in root.later-rows: LaterItem {
+                    command: c;
+                    cancel: root.t.later-cancel;
+                    sure: root.t.later-cancel-sure;
+                    still: root.still;
+                    touched => {
+                        root.later-touched(c.id);
+                    }
+                }
+                if root.job-rows.length > 0: SectionTitle {
+                    text: root.t.reminders-section;
+                }
                 for j in root.job-rows: DeletableRow {
                     text: j.text;
                     detail: j.when;
@@ -4366,15 +4414,22 @@ export component CompanionWindow inherits Window {
                     text: e.text;
                     detail: e.when;
                 }
-                if root.job-rows.length == 0 && root.event-rows.length == 0: Text {
-                    height: 120px;
-                    text: root.t.reminders-empty;
+                if root.later-none && root.job-rows.length == 0 && root.event-rows.length == 0: Text {
+                    height: max(120px, self.preferred-height + 24px);
+                    text: root.t.scheduled-empty;
                     font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     wrap: word-wrap;
                 }
             }
+        }
+        ScrollFade {
+            x: rem-flick.x;
+            y: rem-flick.y + rem-flick.height - self.height;
+            width: rem-flick.width;
+            more: rem-flick.content-height > rem-flick.height + 1px
+                && rem-flick.content-y > rem-flick.height - rem-flick.content-height + 1px;
         }
         PrimaryButton {
             x: root.slot-mid;
@@ -6279,8 +6334,8 @@ export component CompanionWindow inherits Window {
     }
     // Something behind the PIN was touched: the pad, over the page it was touched on.
     if root.dialog == "pin": PinDialog {
-        title: root.t.room_lock;
-        text: root.t.room_lock_pin_page;
+        title: root.pin-why-title != "" ? root.pin-why-title : root.t.room_lock;
+        text: root.pin-why-title != "" ? root.pin-why-text : root.t.room_lock_pin_page;
         dots: root.pin-dots;
         message: root.pin-message;
         message-bad: root.pin-message-bad;
@@ -7309,7 +7364,8 @@ export component CompanionWindow inherits Window {
         y: self.full ? (root.conversation ? root.height - 24px - self.height : 24px)
             : root.conversation ? 24px : Grid.cards-y + 2 * (Grid.card-height + Grid.card-gap);
         line: root.done-line;
-        undo-label: root.done-undo ? root.t.undo : "";
+        icon: root.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32;
+        undo-label: root.done-undo ? root.done-back : "";
         undo => {
             root.done-undo-clicked();
         }
@@ -7322,12 +7378,12 @@ export component CompanionWindow inherits Window {
         closable: true;
         box-width: 520px;
         centre-x: root.dialog-cx;
-        icon: Icons.check-circle-48;
+        icon: root.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48;
         title: root.done-name;
         text: root.done-state;
         text-gold: true;
-        confirm: root.t.undo;
-        confirm-icon: Icons.undo-36;
+        confirm: root.done-back;
+        confirm-icon: root.done-later ? Icons.close-36 : Icons.undo-36;
         left: root.done-left;
         answered(yes) => {
             root.done-undo-clicked();
@@ -7415,7 +7471,7 @@ export component CompanionWindow inherits Window {
         // The veil stays to the end: one window, and the page under it does not read through.
         scrim: true;
         closable: root.ask-done;
-        icon: root.ask-icon-path != "" && self.asking ? @image-url("") : root.ask-done ? Icons.check-circle-48
+        icon: root.ask-icon-path != "" && self.asking ? @image-url("") : root.ask-done ? (root.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48)
             : root.ask-working ? Icons.refresh-44 : Icons.help-circle-48;
         icon-path: self.asking ? root.ask-icon-path : "";
         title: root.ask-done ? root.done-name : root.ask-working ? root.ask-working-title : root.ask-text;
@@ -7423,9 +7479,9 @@ export component CompanionWindow inherits Window {
         text-gold: root.ask-done;
         cancel: self.asking ? root.t.no : "";
         confirm: self.asking ? root.t.yes
-            : root.ask-done ? (root.done-undo ? root.t.undo : "")
+            : root.ask-done ? (root.done-undo ? root.done-back : "")
             : root.ask-cancelled ? "" : root.t.undo;
-        confirm-icon: self.asking ? @image-url("") : Icons.undo-36;
+        confirm-icon: self.asking ? @image-url("") : root.ask-done && root.done-later ? Icons.close-36 : Icons.undo-36;
         spinning: root.ask-working && !root.ask-done;
         busy-bar: root.ask-working && !root.ask-done;
         still: root.still;

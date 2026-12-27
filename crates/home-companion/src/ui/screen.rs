@@ -24,6 +24,7 @@ use super::backlight::{Awake, Backlight, Fade, Levels, WakeSource};
 use super::cards::{self, Alive, CardWords};
 use super::house::{self, Dnd, HouseCards};
 use super::lamp::{Hand, LampArt};
+use super::later::{self, Scheduled};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
@@ -48,6 +49,7 @@ use crate::settings_model::{self as model, Change};
 mod board_ui;
 mod ha_ui;
 mod intercom_ui;
+mod later_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
@@ -725,10 +727,16 @@ pub struct Demo {
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
     pub sounds: bool,
+    /// `--state scheduled-…`: the house commands for later on their page, by name
+    /// ([`later::demo`]; "end": the page scrolled to its end).
+    pub scheduled: &'static str,
+    /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
+    /// one that did not run.
+    pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 217] = [
+pub const DEMO_STATES: [&str; 228] = [
     "home",
     "cards",
     "cards-setup",
@@ -765,6 +773,13 @@ pub const DEMO_STATES: [&str; 217] = [
     "memories",
     "shopping",
     "reminders",
+    "scheduled",
+    "scheduled-all",
+    "scheduled-end",
+    "scheduled-sure",
+    "scheduled-empty",
+    "scheduled-offline",
+    "scheduled-not-admin",
     "night",
     "starting",
     "suspend",
@@ -793,6 +808,7 @@ pub const DEMO_STATES: [&str; 217] = [
     "pin-page",
     "pin-wait",
     "pin-broken",
+    "pin-scheduled",
     "panel-ask-pin",
     "room-lock",
     "room-lock-no-room",
@@ -800,6 +816,9 @@ pub const DEMO_STATES: [&str; 217] = [
     "room-lock-on",
     "room-lock-new",
     "house-done-asked",
+    "later-set",
+    "later-set-card",
+    "later-missed",
     "dnd",
     "control-dnd",
     "mic-switch-off",
@@ -1079,6 +1098,46 @@ impl Demo {
             },
             "reminders-events" => Demo {
                 v02: "events",
+                ..page("reminders")
+            },
+            "later-set" => Demo {
+                house: 1,
+                later: true,
+                cards: true,
+                ..home.clone()
+            },
+            "later-set-card" => Demo {
+                house: 1,
+                later: true,
+                cards: true,
+                house_card_only: true,
+                ..home.clone()
+            },
+            "later-missed" => Demo {
+                later: true,
+                cards: true,
+                ..home.clone()
+            },
+            // Not golden ones: "scheduled-busy", "scheduled-refused", "scheduled-reading".
+            s if s == "scheduled" || s.starts_with("scheduled-") => Demo {
+                scheduled: match s.strip_prefix("scheduled").unwrap_or_default() {
+                    "" => "few",
+                    "-all" => "all",
+                    "-end" => "end",
+                    "-sure" => "sure",
+                    "-busy" => "busy",
+                    "-refused" => "refused",
+                    "-empty" => "empty",
+                    "-reading" => "reading",
+                    "-offline" => "offline",
+                    "-not-admin" => "not-admin",
+                    _ => return None,
+                },
+                ..page("reminders")
+            },
+            "pin-scheduled" => Demo {
+                room_lock: "cancel",
+                scheduled: "few",
                 ..page("reminders")
             },
             "house-done" => Demo {
@@ -2186,6 +2245,8 @@ pub struct Ui<S: Screen> {
     /// Its Yes button blinks (a spoken yes in its confirming second), as last drawn.
     /// The countdown's length last put on screen (it is set again when it moved enough).
     ask_left: Cell<f32>,
+    /// The house commands for later (later_ui.rs), as the brain last said.
+    scheduled: RefCell<Scheduled>,
     /// Do not disturb (UiCommand::DoNotDisturb).
     dnd: Cell<Dnd>,
     /// The browser panel (panel_ui.rs): who is let in, and what the screen shows of it. Apart:
@@ -2430,7 +2491,7 @@ fn event_rows(events: &[Upcoming], l: &Locale, now: i64) -> Vec<(String, String)
         .collect()
 }
 
-fn short_date(l: &Locale, ts: i64) -> String {
+pub(super) fn short_date(l: &Locale, ts: i64) -> String {
     let t = ts as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes into `tm` only.
@@ -2767,8 +2828,12 @@ enum HouseEvent {
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
     AskOver(i64, Option<bool>, String, Vec<String>),
+    /// Something about a command for later (later_ui.rs).
+    Later(brain_link::Later),
     /// A new subscription: the question on screen is forgotten (the brain replays it).
     Resubscribed,
+    /// The brain went away: what it was carrying out will not be heard of.
+    BrainGone,
     View(brain_link::View),
     Photo,
 }
@@ -3031,6 +3096,7 @@ impl<S: Screen> Ui<S> {
             house: RefCell::new(HouseCards::default()),
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
+            scheduled: RefCell::new(Scheduled::default()),
             dnd: Cell::new(Dnd::default()),
             room_lock: RefCell::new(room_lock_ui::LockUi::new(
                 opts_state_dir.as_deref().filter(|_| !demo),
@@ -3126,6 +3192,7 @@ impl<S: Screen> Ui<S> {
         ui.wire();
         ui.wire_panel();
         ui.wire_room_lock();
+        ui.wire_later();
         ui.wire_remote();
         ui.wire_board();
         ui.load_board();
@@ -4394,6 +4461,7 @@ impl<S: Screen> Ui<S> {
         self.poll_link();
         self.poll_find();
         self.poll_brain();
+        self.poll_later();
         self.poll_ha();
         if self.tick_restart(Instant::now()) {
             crate::signals::request_restart();
@@ -5264,6 +5332,10 @@ impl<S: Screen> Ui<S> {
             let name = &self.character.name;
             // house-done-card(s): the "done" card first in the band, after its pop-up.
             let done = (d.house == 1 && d.house_card_only).then(|| {
+                if d.later {
+                    let (name, when) = later_sample(&l);
+                    return (name, when, true);
+                }
                 let first = if d.house_group {
                     // The first of the sample lights, in the screen's language.
                     let lights = l.sample("house_lights");
@@ -5276,6 +5348,19 @@ impl<S: Screen> Ui<S> {
                 };
                 (first, l.text("house_state_off").to_string(), true)
             });
+            // A command for later that did not run.
+            let missed: Vec<(String, String)> = (d.later && d.house == 0)
+                .then(|| {
+                    let now = DEMO_NOW as i64;
+                    // Yesterday at eight: the longest of the words for a day.
+                    let eight = now - now % 86_400 - 16 * 3600;
+                    (
+                        l.sample("later_blind").to_string(),
+                        later::not_run(&l, eight, false, now),
+                    )
+                })
+                .into_iter()
+                .collect();
             let alive = Alive {
                 done,
                 setup: d.setup_card.then(|| {
@@ -5284,7 +5369,7 @@ impl<S: Screen> Ui<S> {
                         word(&l, "setup_card_complete_text", name),
                     )
                 }),
-                messages: &msgs,
+                messages: if missed.is_empty() { &msgs } else { &missed },
                 timers: &timers,
                 music: Some((
                     m.title.clone(),
@@ -5387,11 +5472,15 @@ impl<S: Screen> Ui<S> {
                     date: "13 nov".into(),
                     dim: false,
                 }],
-                jobs: vec![(
-                    3,
-                    format!("{} 18:00", w("today")),
-                    l.sample("reminder_text").into(),
-                )],
+                jobs: if d.scheduled == "empty" {
+                    Vec::new()
+                } else {
+                    vec![(
+                        3,
+                        format!("{} 18:00", w("today")),
+                        l.sample("reminder_text").into(),
+                    )]
+                },
                 events: if d.v02 == "events" {
                     event_rows(&demo_events(&l), &l, DEMO_NOW as i64)
                 } else {
@@ -5410,6 +5499,12 @@ impl<S: Screen> Ui<S> {
                 &l.text("tile_shopping")
                     .replace("{n}", &items.len().to_string()),
             );
+        }
+        if !d.scheduled.is_empty() {
+            let s = later::demo(&l, d.scheduled, DEMO_NOW as i64);
+            let v = s.view(&l, &self.character.name, DEMO_NOW as i64);
+            self.screen.set_later(&v);
+            self.screen.set_scheduled_at_end(d.scheduled == "end");
         }
         if matches!(d.page, "poses" | "settings") {
             self.render_poses_demo();
@@ -5676,7 +5771,11 @@ impl<S: Screen> Ui<S> {
                 };
                 let mut cards = house::HouseCards::default();
                 let t0 = Instant::now();
-                for (i, n) in names.iter().enumerate() {
+                if d.later {
+                    let (name, when) = later_sample(&l);
+                    cards.scheduled(String::new(), format!("{name}: {when}"), false, t0);
+                }
+                for (i, n) in names.iter().enumerate().filter(|_| !d.later) {
                     let line = if d.house_from_ask {
                         house::done_line(n, Some("closed"), "close_cover", &word)
                     } else {
@@ -5688,6 +5787,7 @@ impl<S: Screen> Ui<S> {
                 let (line, name, state) =
                     card.texts(l.text("house_and_more"), l.text("house_others"));
                 self.screen.set_done(true, &line, true);
+                self.screen.set_done_later(d.later);
                 self.screen.set_done_parts(&name, &state);
                 self.screen.set_done_popup(!d.house_card_only, 0.62);
                 self.screen.set_done_from_ask(d.house_from_ask);
@@ -7414,7 +7514,11 @@ impl<S: Screen> Ui<S> {
             "chat" => self.refresh_chat(),
             "timers" => self.refresh_timers(),
             "settings" | "screen" | "widgets" | "panel" | "language" => self.refresh_settings(),
-            "altro" => self.refresh_tiles(),
+            "altro" => {
+                self.refresh_tiles();
+                self.later_for_tile();
+            }
+            later_ui::PAGE => self.scheduled_opened(),
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),
@@ -8340,6 +8444,7 @@ impl<S: Screen> Ui<S> {
                 // The brain's texts ("6 memories", the reminders' tile) are written when its
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
+                self.show_later();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {
@@ -8486,7 +8591,6 @@ impl<S: Screen> Ui<S> {
                 l.text("widget_notes"),
                 l.text("notes_hint"),
                 l.text("notes_empty"),
-                l.text("reminders"),
             ],
         );
         drop(l);
@@ -9260,6 +9364,7 @@ impl<S: Screen> Ui<S> {
         let mut house_cards: Vec<HouseEvent> = Vec::new();
         let mut lock_present: Option<bool> = None;
         let mut lock_replies: Vec<(String, Option<serde_json::Value>)> = Vec::new();
+        let mut later_replies: Vec<(serde_json::Value, Option<serde_json::Value>)> = Vec::new();
         while let Some(m) = b.try_recv() {
             let l = self.locale.borrow();
             let name = self.character.name.clone();
@@ -9267,9 +9372,11 @@ impl<S: Screen> Ui<S> {
             let mv = &mut d.memories;
             match m {
                 BrainMsg::Present(p) => {
-                    if p {
-                        house_cards.push(HouseEvent::Resubscribed);
-                    }
+                    house_cards.push(if p {
+                        HouseEvent::Resubscribed
+                    } else {
+                        HouseEvent::BrainGone
+                    });
                     lock_present = Some(p);
                     mv.present = p;
                     if !p {
@@ -9339,10 +9446,11 @@ impl<S: Screen> Ui<S> {
                                 .collect();
                             up.sort_by_key(|(at, _)| *at);
                             upcoming_seen = Some(up);
-                            mv.reminders_tile = match a["jobs"].as_array().map_or(0, Vec::len) {
-                                0 => l.text("tile_reminders_none").to_string(),
-                                n => l.text("tile_reminders").replace("{n}", &n.to_string()),
-                            };
+                            mv.reminders_tile = scheduled_tile(
+                                &l,
+                                a["jobs"].as_array().map_or(0, Vec::len)
+                                    + self.scheduled.borrow().coming(),
+                            );
                             mv.jobs = a["jobs"]
                                 .as_array()
                                 .into_iter()
@@ -9434,6 +9542,8 @@ impl<S: Screen> Ui<S> {
                         .collect();
                     house_cards.push(HouseEvent::AskOver(id, yes, via, failed));
                 }
+                BrainMsg::Later(e) => house_cards.push(HouseEvent::Later(e)),
+                BrainMsg::LaterReply { req, answer } => later_replies.push((req, answer)),
                 BrainMsg::ShowView(v) => house_cards.push(HouseEvent::View(v)),
                 BrainMsg::TakePhoto => house_cards.push(HouseEvent::Photo),
                 BrainMsg::Notes(notes) => {
@@ -9491,6 +9601,7 @@ impl<S: Screen> Ui<S> {
         }
         if let Some(p) = lock_present {
             self.room_lock_brain(p);
+            self.later_brain(p);
         }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));
@@ -9515,6 +9626,9 @@ impl<S: Screen> Ui<S> {
         }
         for e in house_cards {
             self.house_event(e);
+        }
+        for (req, answer) in later_replies {
+            self.later_reply(&req, answer.as_ref());
         }
         if let Some(up) = upcoming_seen {
             let differs = self.desk.borrow().upcoming != up;
@@ -9582,7 +9696,12 @@ impl<S: Screen> Ui<S> {
                     .borrow_mut()
                     .confirm_done(id, yes, &via, failed, now);
             }
+            HouseEvent::Later(e) => {
+                self.later_event(e);
+                return;
+            }
             HouseEvent::Resubscribed => self.house.borrow_mut().clear_question(),
+            HouseEvent::BrainGone => self.house.borrow_mut().brain_gone(),
             HouseEvent::View(v) => {
                 self.show_view(v);
                 return;
@@ -9688,6 +9807,7 @@ impl<S: Screen> Ui<S> {
                     d.texts(l.text("house_and_more"), l.text("house_others"))
                 };
                 self.screen.set_done(true, &line, d.undo);
+                self.screen.set_done_later(d.for_later());
                 self.screen.set_done_parts(&name, &state);
             }
             None => self.screen.set_done(false, "", false),
@@ -9750,10 +9870,17 @@ impl<S: Screen> Ui<S> {
     /// as an undo goes: a later snapshot (a group's, taken after its lights went off) must not
     /// be put back over the earlier ones.
     fn undo_done(&self) {
-        let ids = self.house.borrow_mut().undo();
-        for id in ids.unwrap_or_default().into_iter().rev() {
-            log::info!(event = "house_undo", id = id; "house: undo {id}");
-            self.brain_do(brain_link::undo(id));
+        let card = self.house.borrow().done.clone();
+        if let Some(card) = card.filter(|d| d.undo && d.for_later()) {
+            self.cancel_card(&card);
+            return;
+        }
+        let commands = self.house.borrow_mut().undo();
+        for c in commands.unwrap_or_default().into_iter().rev() {
+            if let house::Command::Ran(id) = c {
+                log::info!(event = "house_undo", id = id; "house: undo {id}");
+                self.brain_do(brain_link::undo(id));
+            }
         }
         self.render_house();
     }
@@ -10057,6 +10184,24 @@ fn load_cover(path: &std::path::Path) -> Option<Image> {
     let (w, h) = rgba.dimensions();
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
     Some(Image::from_rgba8(buf))
+}
+
+/// The sample command for later of the "done" card: its name, and when it runs.
+fn later_sample(l: &Locale) -> (String, String) {
+    let now = DEMO_NOW as i64;
+    let eight = now - now % 86_400 + 86_400 + 8 * 3600;
+    (
+        l.sample("later_blind").to_string(),
+        later::when_line(l, eight, "weekdays", now),
+    )
+}
+
+/// The "Scheduled" tile in More: how many reminders and commands for later are to come.
+fn scheduled_tile(l: &Locale, n: usize) -> String {
+    match n {
+        0 => l.text("tile_reminders_none").to_string(),
+        n => l.text("tile_reminders").replace("{n}", &n.to_string()),
+    }
 }
 
 /// The memories tile in Altro: what waits to be confirmed comes first (the page is where it is

@@ -1354,6 +1354,7 @@ export component Step inherits Rectangle {
 // floating card, the desk column's width, a gold hairline so it reads over a page.
 export component DoneCard inherits Rectangle {
     in property <string> line;
+    in property <image> icon: Icons.check-circle-32;
     // "" = no Undo.
     in property <string> undo-label;
     callback undo();
@@ -1369,7 +1370,7 @@ export component DoneCard inherits Rectangle {
         y: 28px;
         width: 32px;
         height: 32px;
-        source: Icons.check-circle-32;
+        source: root.icon;
         color: Theme.accent;
     }
     Text {
