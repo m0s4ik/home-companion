@@ -4,13 +4,16 @@
 //! The house tools' side of Home Assistant: its WebSocket API (the body's own minimal client,
 //! `crates/home-companion/src/ha/ws.rs`, compiled in here as well), one short connection per call.
 //! The house tools read the entities exposed to Assist and call services on them; the memory
-//! jobs think through `ai_task.generate_data`.
+//! jobs think through `ai_task.generate_data`. The commands for later are automations, which Home
+//! Assistant takes only over its REST API ([`Ha::rest`]).
 
 #[path = "../../home-companion/src/ha/ws.rs"]
 #[rustfmt::skip] // formatted with the body, not here
 #[allow(dead_code)]
 mod ws;
 
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -54,6 +57,92 @@ pub fn endpoint(url: &str) -> Result<(String, u16, String), String> {
         return Err(format!("{url}: no host"));
     }
     Ok((host.to_string(), port, format!("{base}/api/websocket")))
+}
+
+/// An answer of Home Assistant's REST API.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rest {
+    pub status: u16,
+    pub text: String,
+    /// Home Assistant's clock (its `Date` header), in seconds since the epoch.
+    pub date: Option<i64>,
+}
+
+impl Rest {
+    /// Its `message` when it has one, for an error in words.
+    pub fn message(&self) -> String {
+        serde_json::from_str::<Value>(&self.text)
+            .ok()
+            .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| format!("HTTP {}", self.status))
+    }
+}
+
+/// The longest answer taken from the REST API: the ones asked for here are a few hundred bytes.
+const REST_MAX: usize = 256 << 10;
+
+/// An HTTP/1.1 answer, whole (`Connection: close`).
+fn parse_rest(raw: &[u8]) -> Result<Rest, String> {
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("no HTTP answer")?;
+    let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .ok_or("no HTTP status")?;
+    let header = |name: &str| {
+        head.split("\r\n").skip(1).find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case(name).then(|| v.trim())
+        })
+    };
+    let body = &raw[end + 4..];
+    let whole = "the answer was cut off";
+    let body = if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+        dechunk(body).ok_or(whole)?
+    } else {
+        match header("content-length").and_then(|n| n.parse::<usize>().ok()) {
+            Some(n) => body.get(..n).ok_or(whole)?.to_vec(),
+            None => body.to_vec(),
+        }
+    };
+    Ok(Rest {
+        status,
+        text: String::from_utf8_lossy(&body).into_owned(),
+        date: header("date").and_then(http_date),
+    })
+}
+
+fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let eol = b.windows(2).position(|w| w == b"\r\n")?;
+        let size = std::str::from_utf8(&b[..eol]).ok()?;
+        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
+        b = &b[eol + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        out.extend_from_slice(b.get(..size)?);
+        b = b.get(size.checked_add(2)?..)?;
+    }
+}
+
+/// `Sun, 08 Nov 2026 15:00:00 GMT` as seconds since the epoch.
+fn http_date(s: &str) -> Option<i64> {
+    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    let mut p = s.split_whitespace().skip(1);
+    let (day, month, year, time) = (p.next()?, p.next()?, p.next()?, p.next()?);
+    let month = MONTHS
+        .find(month)
+        .filter(|i| month.len() == 3 && i % 3 == 0)?
+        / 3
+        + 1;
+    crate::clock::parse_rfc3339(&format!("{year}-{month:02}-{day:0>2}T{time}Z"))
 }
 
 impl Ha {
@@ -192,6 +281,61 @@ impl Ha {
                 _ => {}
             }
         }
+    }
+
+    /// One request to the REST API (`/api/…`), on its own connection. An error is no answer: the
+    /// request may have been carried out all the same.
+    pub fn rest(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<Rest, String> {
+        let token = self.token()?;
+        let (host, port, ws) = endpoint(&self.url())?;
+        let base = ws.trim_end_matches("/api/websocket");
+        let body = body.map(Value::to_string).unwrap_or_default();
+        let deadline = Instant::now() + timeout;
+        let ask = || -> std::io::Result<Vec<u8>> {
+            let late = || std::io::Error::from(std::io::ErrorKind::TimedOut);
+            let addr = (host.as_str(), port)
+                .to_socket_addrs()?
+                .next()
+                .ok_or_else(|| std::io::Error::other("no address"))?;
+            let mut s = TcpStream::connect_timeout(&addr, timeout.min(Duration::from_secs(5)))?;
+            s.set_write_timeout(Some(timeout))?;
+            s.write_all(
+                format!(
+                    "{method} {base}{path} HTTP/1.1\r\nHost: {host}:{port}\r\n\
+                     Authorization: Bearer {token}\r\nAccept: application/json\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )?;
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let left = deadline
+                    .checked_duration_since(Instant::now())
+                    .filter(|d| !d.is_zero())
+                    .ok_or_else(late)?;
+                s.set_read_timeout(Some(left))?;
+                match s.read(&mut chunk)? {
+                    0 => return Ok(raw),
+                    n => raw.extend_from_slice(&chunk[..n]),
+                }
+                if raw.len() > REST_MAX {
+                    return Err(std::io::Error::other("the answer is too long"));
+                }
+            }
+        };
+        ask()
+            .map_err(|e| e.to_string())
+            .and_then(|raw| parse_rest(&raw))
+            .map_err(|e| format!("Home Assistant: {e}"))
     }
 
     /// Text from Home Assistant's AI task (`ai_task.generate_data`): `entity` or, when empty,
@@ -678,6 +822,40 @@ mod tests {
             ("ha.example".into(), 8123, "/api/websocket".into())
         );
         assert!(endpoint("https://x").is_err());
+    }
+
+    #[test]
+    fn answers_of_the_rest_api() {
+        let r = parse_rest(
+            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 33\r\n\
+              date: Sun, 08 Nov 2026 15:00:00 GMT\r\n\r\n{\"message\": \"Resource not found\"}",
+        )
+        .unwrap();
+        assert_eq!((r.status, r.date), (400, Some(1_794_150_000)));
+        assert_eq!(r.message(), "Resource not found");
+        let r = parse_rest(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n+01\r\n2;x\r\n00\r\n0\r\n\r\n",
+        )
+        .unwrap();
+        assert_eq!((r.text.as_str(), r.date), ("+0100", None));
+        assert_eq!(r.message(), "HTTP 200");
+        for cut in [
+            &b""[..],
+            b"HTTP/1.1 200 OK\r\n",
+            b"nonsense\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nok",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nok",
+        ] {
+            assert!(parse_rest(cut).is_err(), "{cut:?}");
+        }
+        assert_eq!(
+            http_date("Fri, 1 Jan 2027 00:00:00 GMT"),
+            Some(1_798_761_600)
+        );
+        for wrong in ["", "Fri, 01 anF 2027 00:00:00 GMT", "Fri, 01 Jan 2027"] {
+            assert_eq!(http_date(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

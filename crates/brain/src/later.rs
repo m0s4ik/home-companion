@@ -56,6 +56,10 @@ pub const MAX_LEAD: i64 = 366 * DAY;
 /// Devices in one command.
 pub const MAX_ENTITIES: usize = 50;
 
+/// "At eight" said this long after eight, or less, is not tomorrow for sure (s): nothing is made,
+/// the user is asked.
+pub const JUST_PASSED: i64 = 600;
+
 const DAY: i64 = 86_400;
 const NAME_MAX: usize = 120;
 const TEXT_MAX: usize = 100;
@@ -272,6 +276,71 @@ pub fn zone_answer(text: &str) -> Option<i64> {
     (h < 24 && m < 60).then_some(if t.starts_with('-') { -s } else { s })
 }
 
+/// The first time of a new command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct First {
+    pub at: i64,
+    /// Today's time was already past: this is the next day that has it.
+    pub moved: bool,
+}
+
+/// `when` as the model wrote it (RFC 3339) to a moment, on this home's clock. What counts is the
+/// hour the user said:
+///
+/// - with no offset, or with today's offset on a day that has the other one (the model copies the
+///   one of its "Now", and the clocks change before that day), it is that hour of that day. Any
+///   other wrong offset is refused: which hour was meant, nobody can tell;
+/// - an hour that the clocks skip on that day is refused;
+/// - an hour already past today is the next one (tomorrow; a week later for a weekly one), unless
+///   it has just passed ([`JUST_PASSED`]). A day before today is refused.
+pub fn first_time(when: &str, repeat: Repeat, now: i64, zone: Zone) -> Result<First, String> {
+    let (wall, offset) = crate::clock::as_written(when.trim())
+        .ok_or("when: an RFC 3339 time on this home's clock, e.g. 2026-11-05T18:00:00+01:00")?;
+    let on_this_clock = |wall: i64| {
+        at_wall(wall, zone).ok_or_else(|| {
+            "when: that day the clocks go forward and skip that hour: ask the user for another one"
+                .to_string()
+        })
+    };
+    let at = match offset {
+        Some(o) if zone(wall - o) == o => wall - o,
+        Some(o) if o != zone(now) => {
+            return Err(format!(
+                "when: write the hour the user said with this home's offset at that time, {}",
+                crate::clock::offset_text(zone(wall - o))
+            ));
+        }
+        _ => on_this_clock(wall)?,
+    };
+    if at >= now + MIN_LEAD {
+        return Ok(First { at, moved: false });
+    }
+    if at > now - JUST_PASSED {
+        return Err(format!(
+            "when: that time is now, or has just passed (it is {}): to do it now use \
+             home_control, else ask the user which day",
+            time(now + zone(now))
+        ));
+    }
+    let day = |t: i64| (t + zone(t)).div_euclid(DAY);
+    if day(at) != day(now) {
+        return Err("when: that day is past".into());
+    }
+    let days = if repeat == Repeat::Weekly { 7 } else { 1 };
+    let at = on_this_clock(at + zone(at) + days * DAY)?;
+    Ok(First { at, moved: true })
+}
+
+/// The moment the local clock shows `wall` (seconds, as if it were UTC): None when the clocks
+/// skip it, the first of the two when they go back over it.
+fn at_wall(wall: i64, zone: Zone) -> Option<i64> {
+    [zone(wall - DAY), zone(wall + DAY)]
+        .into_iter()
+        .filter(|o| zone(wall - o) == *o)
+        .map(|o| wall - o)
+        .min()
+}
+
 impl Timing {
     /// The time of a new command asked at `now`: `at` is its (first) time, `theirs` the offset
     /// Home Assistant has then ([`zone_answer`]).
@@ -365,12 +434,7 @@ impl Timing {
         if day < from || !days.has(day) {
             return None;
         }
-        let wall = day * DAY + second as i64;
-        [zone(wall - DAY), zone(wall + DAY)]
-            .into_iter()
-            .filter(|o| zone(wall - o) == *o)
-            .map(|o| wall - o)
-            .min()
+        at_wall(day * DAY + second as i64, zone)
     }
 }
 
@@ -777,6 +841,21 @@ pub enum Status {
     Unknown,
 }
 
+impl Status {
+    /// The word for it in the tool's answer and on the wire (`later.list`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Waiting => "waiting",
+            Status::Running => "running",
+            Status::Done => "done",
+            Status::Missed => "missed",
+            Status::Failed => "failed",
+            Status::SwitchedOff => "switched_off",
+            Status::Unknown => "unknown",
+        }
+    }
+}
+
 pub fn status(timing: &Timing, seen: &Seen, now: i64, zone: Zone) -> Status {
     let once = matches!(timing, Timing::Once { .. });
     // The due time that is over: a second's slack, the two clocks are not the same.
@@ -863,8 +942,13 @@ fn weekday(day: i64) -> u8 {
     (day + 3).rem_euclid(7) as u8
 }
 
+/// A moment for Home Assistant's commands: `2027-01-02T07:00:00+00:00`.
+pub fn utc_text(ts: i64) -> String {
+    format!("{}T{}+00:00", date(ts.div_euclid(DAY)), time(ts))
+}
+
 /// `2027-01-02` from days since 1970-01-01.
-fn date(day: i64) -> String {
+pub(crate) fn date(day: i64) -> String {
     let z = day + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -1031,6 +1115,108 @@ mod tests {
                 {"condition": "time", "weekday": ["sat"]}])
         );
         assert_eq!(a["actions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_first_time_is_the_hour_the_user_said() {
+        // Thursday 25 March 2027, 15:00: winter time until Sunday.
+        let now = ts("2027-03-25T15:00:00+01:00");
+        let first = |when: &str, repeat| first_time(when, repeat, now, &cet);
+        let at = |when: &str, repeat| {
+            let f = first(when, repeat).unwrap();
+            (f.at, f.moved)
+        };
+        let is = |s: &str, moved| (ts(s), moved);
+        // Still to come, with the right offset or none.
+        for when in [
+            "2027-03-25T21:00:00+01:00",
+            "2027-03-25T21:00",
+            " 2027-03-25 21:00:00+0100 ",
+        ] {
+            assert_eq!(
+                at(when, Repeat::Once),
+                is("2027-03-25T21:00:00+01:00", false),
+                "{when}"
+            );
+        }
+        // Past today: the next day that has it.
+        for (repeat, next) in [
+            (Repeat::Once, "2027-03-26T08:00:00+01:00"),
+            (Repeat::Daily, "2027-03-26T08:00:00+01:00"),
+            (Repeat::Weekdays, "2027-03-26T08:00:00+01:00"),
+            // Eight o'clock in summer time.
+            (Repeat::Weekly, "2027-04-01T08:00:00+02:00"),
+        ] {
+            assert_eq!(
+                at("2027-03-25T08:00:00+01:00", repeat),
+                is(next, true),
+                "{repeat:?}"
+            );
+        }
+        // Next Monday at eight, with the offset of the model's "Now": eight, not nine.
+        for when in [
+            "2027-03-29T08:00:00+01:00",
+            "2027-03-29T08:00:00+02:00",
+            "2027-03-29T08:00:00",
+        ] {
+            assert_eq!(
+                at(when, Repeat::Once),
+                is("2027-03-29T08:00:00+02:00", false),
+                "{when}"
+            );
+        }
+        let no = |when: &str| first(when, Repeat::Once).unwrap_err();
+        // UTC is no home's hour here: which one was said?
+        assert!(no("2027-03-29T08:00:00Z").contains("+02:00"));
+        assert!(no("2027-03-25T21:00:00Z").contains("+01:00"));
+        // The hour that is not there, whichever way it is written.
+        for when in ["2027-03-28T02:30:00+01:00", "2027-03-28T02:30"] {
+            assert!(no(when).contains("skip"), "{when}");
+        }
+        // The hour that is there twice: the first, or the one asked.
+        let october = ts("2027-10-30T12:00:00+02:00");
+        for (when, is) in [
+            ("2027-10-31T02:30", "2027-10-31T02:30:00+02:00"),
+            ("2027-10-31T02:30+02:00", "2027-10-31T02:30:00+02:00"),
+            ("2027-10-31T02:30+01:00", "2027-10-31T02:30:00+01:00"),
+        ] {
+            let f = first_time(when, Repeat::Once, october, &cet).unwrap();
+            assert_eq!(f.at, ts(is), "{when}");
+        }
+        // Just passed: tomorrow is not what "in ten seconds" meant.
+        for when in [
+            "2027-03-25T15:00:04+01:00",
+            "2027-03-25T15:00:00+01:00",
+            "2027-03-25T14:51:00+01:00",
+        ] {
+            assert!(no(when).contains("15:00:00"), "{when}: {}", no(when));
+        }
+        assert_eq!(
+            at("2027-03-25T14:50:00+01:00", Repeat::Once),
+            is("2027-03-26T14:50:00+01:00", true)
+        );
+        assert!(no("2027-03-24T23:00:00+01:00").contains("past"));
+        assert!(no("2026-03-25T21:00:00+01:00").contains("past"));
+        for when in [
+            "",
+            "tomorrow at eight",
+            "21:00",
+            "2027-02-30T08:00:00+01:00",
+        ] {
+            assert!(no(when).contains("RFC 3339"), "{when}");
+        }
+        // Today's time was past, and tomorrow the clocks skip it.
+        let saturday = ts("2027-03-27T15:00:00+01:00");
+        let e = first_time("2027-03-27T02:30:00+01:00", Repeat::Once, saturday, &cet);
+        assert!(e.unwrap_err().contains("skip"));
+    }
+
+    #[test]
+    fn a_moment_for_the_logbook() {
+        assert_eq!(
+            utc_text(ts("2027-01-02T00:30:00+01:00")),
+            "2027-01-01T23:30:00+00:00"
+        );
     }
 
     #[test]
