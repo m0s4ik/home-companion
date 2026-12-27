@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion 0.5</title>
+<title>Alfred · home-companion 0.6</title>
 <meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.6: the intercom between rooms.">
-<meta property="og:title" content="Alfred · home-companion 0.5">
-<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.5: internet radio and background sounds.">
+<meta property="og:title" content="Alfred · home-companion 0.6">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.6: the intercom between rooms.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/device-home.png">
 <meta name="theme-color" content="#03050d">
@@ -138,10 +138,11 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .slip p { color: var(--ink-2); font-size: 16.5px; line-height: 1.5; min-height: 3em; }
 .slip p q { color: var(--ink); font-style: italic; quotes: "\201C" "\201D"; }
 
-/* ── the music room (0.5) ─────────────────────────────── */
+/* ── new in 0.6, and the music room ─────────────────────────────── */
 .night { margin-top: clamp(64px, 9vw, 120px); background: var(--night); color: var(--night-text); padding-block: clamp(64px, 8vw, 110px); position: relative; }
 .night::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: repeating-linear-gradient(90deg, var(--brass) 0 18px, transparent 18px 26px); opacity: .5; }
 .night section { padding-top: 0; }
+.night section.music { padding-top: clamp(64px, 9vw, 120px); }
 .night .num { color: #d4ab63; }
 .night .head h2 { color: var(--night-text); }
 .night .head p { color: var(--night-text-2); }
@@ -310,7 +311,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
     <nav aria-label="Sections">
       <a href="#ring">Ring for him</a>
-      <a href="#new">New in 0.5</a>
+      <a href="#new">New in 0.6</a>
       <a href="#how">How it works</a>
       <a class="keep" href="#install">Install</a>
     </nav>
@@ -362,8 +363,8 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
           <li><button class="bell" type="button" aria-pressed="false" data-img="timers" data-alt="Timers and alarms: two timers, one paused, and two alarms with their days" data-cap="<q>Set a pasta timer for 10 minutes.</q> A reflex: understood on the device and done at once. Timers and alarms ring even with Home Assistant down."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A pasta timer</span><span class="kind">On the device</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="house-ask" data-alt="Living room blind: close it? No and Yes, and the time left to answer" data-cap="<q>Close the living room blind.</q> Covers and valves ask first, out loud and on the screen. After a spoken yes you have two seconds to take it back."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The blind</span><span class="kind">Asks first</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="reminder-due" data-alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes" data-cap="<q>Remind me to call mum at five.</q> Kept on the device; when it is due it fills the screen with a chime until you tap OK, say “stop”, or put it off ten minutes."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">A reminder</span><span class="kind">Insists, politely</span></span></button></li>
-          <li><button class="bell" type="button" aria-pressed="false" data-img="widget-radio" data-alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys" data-cap="<q>Okay Alfred, radio.</q> Plays the station heard last, or the first favourite. The widget stays on the radio while it plays, with its controls inside."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Radio”</span><span class="kind new">Music room</span></span></button></li>
-          <li><button class="bell" type="button" aria-pressed="false" data-img="sounds" data-alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the 30, 60 and 90 minute timer" data-cap="<q>Play the rain.</q> Then “add the fireplace”. Up to four sounds together, each at its own level, without the internet."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The rain</span><span class="kind new">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="widget-radio" data-alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys" data-cap="<q>Okay Alfred, radio.</q> Plays the station heard last, or the first favourite. The widget stays on the radio while it plays, with its controls inside."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">“Radio”</span><span class="kind">Music room</span></span></button></li>
+          <li><button class="bell" type="button" aria-pressed="false" data-img="sounds" data-alt="The Sounds page: twelve sounds with a level each, rain and fireplace playing, and the 30, 60 and 90 minute timer" data-cap="<q>Play the rain.</q> Then “add the fireplace”. Up to four sounds together, each at its own level, without the internet."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">The rain</span><span class="kind">Music room</span></span></button></li>
           <li><button class="bell" type="button" aria-pressed="false" data-img="night" data-alt="The night screen: Alfred asleep in his nightcap, the dimmed clock at 23:48 and the next alarm at 07:00" data-cap="<q>Good night.</q> Do not disturb goes on. At night he sleeps in his nightcap; the clock stays, dimmed, with the next alarm."><svg class="ico" aria-hidden="true"><use href="#bell"/></svg><span><span class="what">Good night</span><span class="kind">Do not disturb</span></span></button></li>
         </ul>
         <p class="panel-foot">Say them, or tap. Tap Talk if you would rather not say his name.</p>
@@ -385,8 +386,36 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <section class="wrap" aria-labelledby="new-h">
       <div class="head">
         <div>
-          <h2 id="new-h">New in 0.5: the music room.</h2>
-          <p>Two new things to keep the house company: internet radio stations from a free directory, and twelve sounds for the background. Both have a widget on the home and a page of their own, and both answer to the voice.</p>
+          <h2 id="new-h">New in 0.6: from room to room.</h2>
+          <p>The devices in the house talk to each other, in your own voice. And Alfred now serves on a second device.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>The <i>intercom</i></h3>
+          <p>A message plays in the other room <b>as you said it</b>, and can be answered or heard again. A call rings there, then you speak a turn each. The other room's microphone never opens until someone there answers.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/widget-intercom-two.png" width="1280" height="800" alt="The Intercom widget: Kitchen and Living room, each with Message and Call, and Tell everyone"><figcaption><b>The widget.</b> The other rooms, under a finger.</figcaption></figure>
+          </div>
+          <p class="saying">“Tell the kitchen dinner is ready.”<span>Also “call the kitchen” and “tell everyone”, which speaks on every satellite in the house.</span></p>
+          <p class="small-print">It goes through Home Assistant. Replies and calls need home-companion at both ends.</p>
+        </article>
+        <article class="room">
+          <h3>The <i>Echo Show 5</i></h3>
+          <p>A preview on Amazon's first-generation Echo Show 5, on its own Debian, with a layout for its smaller screen. Voice, screen, touch and buttons work; AirPlay is for music only.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/devices.jpg" width="1800" height="733" alt="An Echo Show 5 and a ThinkSmart View side by side, each with Alfred's home screen"><figcaption><b>Side by side.</b> Echo Show 5 and ThinkSmart View.</figcaption></figure>
+          </div>
+          <p class="saying">One file, one command, two devices.<span>The <a href="#install">installer</a> recognises the device, and stops on any other before it changes anything.</span></p>
+          <p class="small-print">No camera, Bluetooth or Home Assistant view there. The bootloader has to be unlocked by the owner first, which erases the device and can leave it unusable if it goes wrong.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap music" aria-labelledby="music-h">
+      <div class="head">
+        <div>
+          <h2 id="music-h">The music room.</h2>
+          <p>Two things to keep the house company: internet radio stations from a free directory, and twelve sounds for the background. Both have a widget on the home and a page of their own, and both answer to the voice.</p>
         </div>
       </div>
       <div class="duo">
