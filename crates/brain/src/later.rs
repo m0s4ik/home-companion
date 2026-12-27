@@ -32,7 +32,12 @@
 //!   does not load `automations.yaml`, and older versions may give a new automation the state of
 //!   a deleted one with the same name;
 //! - a Home Assistant that crashed forgets up to 15 minutes of states: a command that ran may
-//!   look missed. Before saying so, read its logbook ([`Seen::with_logbook`]).
+//!   look missed. Before saying so, read its logbook ([`Seen::with_logbook`]);
+//! - Home Assistant's trigger is on its own clock and in its own time zone, and nothing makes the
+//!   device's the same. [`Timing::new`] wants to know what Home Assistant's zone says
+//!   ([`zone_question`]). `now` is Home Assistant's clock everywhere here (the `Date` of its HTTP
+//!   answers will do): with a device a minute ahead, a command that is about to start would look
+//!   missed.
 
 use serde_json::{Map, Value, json};
 
@@ -241,14 +246,42 @@ pub enum Timing {
     },
 }
 
-/// Seconds east of UTC at a moment, in Home Assistant's time zone (`clock::local(t).offset` on a
-/// device with the same zone). Home Assistant's trigger is on its own clock: with the wrong zone
-/// a command does not run at a wrong time, its date check makes it missed.
+/// Seconds east of UTC at a moment, in the device's time zone (`clock::local(t).offset`), which
+/// must be Home Assistant's. If it were not, a single command would never run (its date has the
+/// offset), but a repeating one would run every day at the wrong hour: its trigger is a local
+/// time and nothing else. So [`Timing::new`] refuses. A zone changed afterwards does not move the
+/// automations, only what [`Timing::next`] and [`status`] say of the repeating ones.
 pub type Zone<'a> = &'a dyn Fn(i64) -> i64;
 
+/// What to ask Home Assistant before making a command for the moment `at`: a template (POST to
+/// `/api/template`) whose answer [`zone_answer`] reads. At that moment, not now: until then the
+/// clocks may change, and two zones may agree today only.
+pub fn zone_question(at: i64) -> String {
+    format!("{{{{ {at} | timestamp_custom('%z', true) }}}}")
+}
+
+/// `+0100` as seconds east of UTC. None: not an answer to the question, make nothing.
+pub fn zone_answer(text: &str) -> Option<i64> {
+    let t = text.trim();
+    let digits = t.strip_prefix(['+', '-'])?;
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (h, m): (i64, i64) = (digits[..2].parse().ok()?, digits[2..].parse().ok()?);
+    let s = h * 3600 + m * 60;
+    (h < 24 && m < 60).then_some(if t.starts_with('-') { -s } else { s })
+}
+
 impl Timing {
-    /// The time of a new command asked at `now`: `at` is its (first) time.
-    pub fn new(at: i64, repeat: Repeat, now: i64, zone: Zone) -> Result<Timing, String> {
+    /// The time of a new command asked at `now`: `at` is its (first) time, `theirs` the offset
+    /// Home Assistant has then ([`zone_answer`]).
+    pub fn new(
+        at: i64,
+        repeat: Repeat,
+        now: i64,
+        zone: Zone,
+        theirs: i64,
+    ) -> Result<Timing, String> {
         if at < now + MIN_LEAD {
             return Err("when: that time is already past".into());
         }
@@ -258,6 +291,14 @@ impl Timing {
         let offset = zone(at);
         if offset % 60 != 0 || offset.abs() >= DAY {
             return Err("when: this time zone is not supported".into());
+        }
+        if offset != theirs {
+            return Err(format!(
+                "when: this device's time zone ({}) is not Home Assistant's ({}): they must be the \
+                 same",
+                crate::clock::offset_text(offset),
+                crate::clock::offset_text(theirs)
+            ));
         }
         let day = (at + offset).div_euclid(DAY);
         let days = match repeat {
@@ -919,7 +960,7 @@ mod tests {
     }
 
     fn timing(at: &str, repeat: Repeat) -> Timing {
-        Timing::new(ts(at), repeat, ts(at) - HOUR, &cet).unwrap()
+        Timing::new(ts(at), repeat, ts(at) - HOUR, &cet, cet(ts(at))).unwrap()
     }
 
     fn blind(t: Timing) -> Later {
@@ -1008,13 +1049,58 @@ mod tests {
     #[test]
     fn times_that_are_refused() {
         let now = ts("2027-01-02T08:00:00Z");
-        let new = |at| Timing::new(at, Repeat::Once, now, &cet);
+        let new = |at| Timing::new(at, Repeat::Once, now, &cet, HOUR);
         assert!(new(now - 1).is_err());
         assert!(new(now + 1).is_err());
         assert!(new(now + MIN_LEAD).is_ok());
         assert!(new(now + 365 * DAY).is_ok());
         assert!(new(now + 400 * DAY).is_err());
-        assert!(Timing::new(now + 60, Repeat::Once, now, &|_| 1234).is_err());
+        assert!(Timing::new(now + 60, Repeat::Once, now, &|_| 1234, 1234).is_err());
+    }
+
+    /// A device left in UTC, a house in central Europe: "every morning at eight" would be seven.
+    #[test]
+    fn a_device_in_another_time_zone_makes_nothing() {
+        let utc = |_: i64| 0;
+        let at = ts("2027-01-02T08:00:00+01:00");
+        for r in ["once", "daily", "weekly", "weekdays", "weekend"] {
+            let r = Repeat::parse(r).unwrap();
+            let why = Timing::new(at, r, at - HOUR, &utc, HOUR).unwrap_err();
+            assert!(why.contains("+00:00") && why.contains("+01:00"), "{why}");
+            assert!(Timing::new(at, r, at - HOUR, &cet, HOUR).is_ok());
+        }
+        // Asked in winter for a summer day: what counts is the offset then.
+        let (now, at) = (ts("2027-01-02T08:00:00Z"), ts("2027-07-05T08:00:00+02:00"));
+        assert!(Timing::new(at, Repeat::Daily, now, &|_| HOUR, 2 * HOUR).is_err());
+        assert!(Timing::new(at, Repeat::Daily, now, &cet, 2 * HOUR).is_ok());
+    }
+
+    #[test]
+    fn asking_home_assistant_for_its_zone() {
+        assert_eq!(
+            zone_question(1_800_000_000),
+            "{{ 1800000000 | timestamp_custom('%z', true) }}"
+        );
+        for (s, o) in [
+            ("+0100", HOUR),
+            (" -0330\n", -(3 * HOUR + 1800)),
+            ("+0000", 0),
+            ("+1400", 14 * HOUR),
+        ] {
+            assert_eq!(zone_answer(s), Some(o), "{s}");
+        }
+        for s in [
+            "",
+            "0100",
+            "+01:00",
+            "+01000",
+            "+2400",
+            "+0160",
+            "+01è",
+            "Europe/Rome",
+        ] {
+            assert_eq!(zone_answer(s), None, "{s}");
+        }
     }
 
     #[test]
