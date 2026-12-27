@@ -41,6 +41,9 @@ use serde_json::{Map, Value, json};
 pub const ID_PREFIX: &str = "home_companion_later_";
 /// How long after its time a command may still be starting, before it counts as missed (s).
 pub const GRACE: i64 = 60;
+/// Switched off within this long of its start, a single command ended by itself (s): commands to
+/// devices take seconds. Later, somebody switched off one that had failed.
+pub const ENDS_WITHIN: i64 = 120;
 /// A command is made at least this long before its time: Home Assistant has to load it (s).
 pub const MIN_LEAD: i64 = 5;
 /// And at most this long (s): a year.
@@ -531,7 +534,7 @@ pub struct Seen {
     pub last_triggered: Option<i64>,
     /// Its actions are running now.
     pub running: bool,
-    /// When it last switched off, from the logbook if that was read.
+    /// When it first switched off after its last start, from the logbook if that was read.
     pub off_at: Option<i64>,
 }
 
@@ -548,6 +551,7 @@ impl Seen {
     /// automation is in its `item_id`, but not in every version of Home Assistant (2026.12.3 has
     /// it): without it, the entity id and the text have to do.
     pub fn with_logbook(mut self, events: &Value) -> Seen {
+        let mut offs = Vec::new();
         for e in events.as_array().into_iter().flatten() {
             if e.get("entity_id").and_then(Value::as_str) != Some(self.entity_id.as_str()) {
                 continue;
@@ -564,12 +568,21 @@ impl Seen {
                 }
             };
             if field("state") == Some("off") {
-                self.off_at = self.off_at.max(Some(when));
+                offs.push(when);
             } else if started {
                 self.last_triggered = self.last_triggered.max(Some(when));
             }
         }
+        // Not the last one: it may have been switched on and off again since.
+        if let Some(start) = self.last_triggered {
+            self.off_at = offs.into_iter().filter(|o| *o >= start).min();
+        }
         self
+    }
+
+    /// It ran to its last step: None if the logbook was not read, or does not have it.
+    fn ended(&self) -> Option<bool> {
+        Some(self.off_at? - self.last_triggered? <= ENDS_WITHIN)
     }
 }
 
@@ -616,7 +629,9 @@ pub enum Status {
     Waiting,
     Running,
     /// Once: its actions ran to the end. Home Assistant sent the command; a device that does not
-    /// answer, or an entity that is gone, still ends here: never "the light is off".
+    /// answer, or an entity that is gone, still ends here: never "the light
+    /// is off". By the states alone also one that failed and was then switched off by hand: read
+    /// the logbook ([`Seen::with_logbook`]) before saying "done".
     Done,
     /// Its time passed and it did not run: Home Assistant was off, or it crashed right after
     /// (see [`Seen::with_logbook`]). Once: it never will. Repeating: only the last time.
@@ -637,12 +652,15 @@ pub fn status(timing: &Timing, seen: &Seen, now: i64, zone: Zone) -> Status {
     let started = |t: i64| seen.last_triggered.is_some_and(|l| l >= t);
     match seen.state.as_str() {
         "on" | "off" if seen.running => Status::Running,
-        "off" if once && seen.last_triggered.is_some() => Status::Done,
+        "off" if once && seen.last_triggered.is_some() => match seen.ended() {
+            Some(false) => Status::Failed,
+            _ => Status::Done,
+        },
         "off" => Status::SwitchedOff,
         "on" if once => match *timing {
             // On again after it ran to the end: Home Assistant crashed before keeping its state.
             Timing::Once { at, .. } if started(at - 1) => {
-                if seen.off_at.is_some_and(|o| o >= at - 1) {
+                if seen.ended() == Some(true) {
                     Status::Done
                 } else {
                     Status::Failed
@@ -1327,6 +1345,44 @@ mod tests {
         let mut other = started.clone();
         other["entity_id"] = json!("automation.night");
         assert_eq!(st(&log(json!([other])), at + 600), Status::Missed);
+    }
+
+    #[test]
+    fn a_failed_command_switched_off_by_hand_is_not_done() {
+        let at = ts("2027-01-02T08:00:00+01:00");
+        let once = timing("2027-01-02T08:00:00+01:00", Repeat::Once);
+        let went = |state: &str, last: Option<i64>, rows: Value| {
+            let s = Seen {
+                entity_id: "automation.alfred_blind".into(),
+                id: "home_companion_later_1".into(),
+                state: state.into(),
+                last_triggered: last,
+                ..Seen::default()
+            };
+            status(&once, &s.with_logbook(&rows), at + 2 * HOUR, &cet)
+        };
+        let started = json!({"entity_id": "automation.alfred_blind", "message": "triggered by time",
+            "item_id": "home_companion_later_1", "domain": "automation", "when": at as f64 + 0.4});
+        let off = |after: i64| {
+            json!({"entity_id": "automation.alfred_blind", "state": "off",
+                "when": (at + after) as f64 + 0.5})
+        };
+        // Refused at eight, switched off by somebody at nine.
+        let rows = json!([started, off(HOUR)]);
+        assert_eq!(went("off", Some(at), rows.clone()), Status::Failed);
+        assert_eq!(went("on", None, rows), Status::Failed);
+        // By itself, at once; what comes later (a restart, somebody) changes nothing.
+        for rows in [
+            json!([started, off(0)]),
+            json!([started, off(0), off(HOUR)]),
+            json!([off(HOUR), off(0), started]),
+            json!([off(-HOUR), started, off(20)]),
+        ] {
+            assert_eq!(went("off", Some(at), rows.clone()), Status::Done, "{rows}");
+            assert_eq!(went("on", None, rows.clone()), Status::Done, "{rows}");
+        }
+        // Without the logbook the states cannot tell the two apart.
+        assert_eq!(went("off", Some(at), Value::Null), Status::Done);
     }
 
     #[test]
