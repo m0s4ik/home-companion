@@ -169,8 +169,10 @@ pub fn status_result(radio: &Radio) -> Value {
 fn started(radio: &Radio, station: &Station, from: &str, wait: Duration, asked_at: u64) -> Value {
     let until = Instant::now() + wait;
     loop {
-        let s = radio.status().filter(|s| s.station.key() == station.key());
-        let fresh = radio.changes() > asked_at;
+        // Read together: a start between two reads would make the old failure look new.
+        let (s, changes) = radio.status_and_changes();
+        let s = s.filter(|s| s.station.key() == station.key());
+        let fresh = changes > asked_at;
         match s.as_ref().map(|s| &s.state) {
             Some(PlayState::Playing) if fresh => break,
             Some(PlayState::Failed(f)) if fresh => {

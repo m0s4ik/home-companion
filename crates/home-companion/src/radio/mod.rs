@@ -474,6 +474,12 @@ impl Radio {
         lock(&self.0.st).generation
     }
 
+    /// The status and the [`Radio::changes`] it belongs to, of the same moment.
+    pub fn status_and_changes(&self) -> (Option<Status>, u64) {
+        let st = lock(&self.0.st);
+        (st.status.clone(), st.generation)
+    }
+
     /// A station is current (playing, connecting, paused or failed): the radio is the music.
     pub fn is_on(&self) -> bool {
         lock(&self.0.st).status.is_some()
@@ -1085,6 +1091,36 @@ mod tests {
                 if l.len() == MAX_FAVOURITES && l[0] == st(0)),
             "the write failed: still all of them, {g:?}"
         );
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The status and its count are of the same moment, whatever another thread starts
+    /// meanwhile: an old status with a new count would pass for the new start's.
+    #[test]
+    fn a_status_comes_with_its_own_count() {
+        let (r, _audio, dir, _got) = radio_on("count", "exit 7");
+        let numbered = |n: u64| Status {
+            station: st(1),
+            state: PlayState::Paused,
+            artist: String::new(),
+            title: n.to_string(),
+        };
+        const CHANGES: u64 = 20_000;
+        let w = r.clone();
+        let writer = std::thread::spawn(move || {
+            for n in 1..=CHANGES {
+                assert_eq!(w.replace(Some(numbered(n))), n);
+            }
+        });
+        loop {
+            let (s, n) = r.status_and_changes();
+            assert_eq!(s, (n > 0).then(|| numbered(n)));
+            if n == CHANGES || writer.is_finished() {
+                break;
+            }
+        }
+        writer.join().unwrap();
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }
