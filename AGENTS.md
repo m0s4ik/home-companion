@@ -66,7 +66,12 @@ and never move or delete a tag of a published one.
    ([check-bundle.sh](tools/release/check-bundle.sh), [packaging/tests/install.sh](packaging/tests/install.sh)) and
    leaves a draft with `home-companion-<version>-arm64.tar.gz` and `SHA256SUMS`, a pre-release when the version has
    `-rc`. Run again before publishing, it replaces the draft's files and keeps its notes.
-4. The maintainer writes the notes over the draft's skeleton, tries the bundle on a device, and publishes.
+4. The maintainer writes the notes over the draft's skeleton and tries the bundle on a device.
+5. A release (not a release candidate) is in `main` before it is published: the README's install command takes
+   `get.sh` from there. The draft can be built first, from the version's branch; then merge that branch with a merge
+   commit, not squashed or rebased, so that the draft's commit is in `main` as it is and nothing is built again. Until
+   it is, the workflow warns and the skeleton of the notes says so.
+6. The maintainer publishes.
 
 What the bundle takes from outside, with fixed sums: [packaging/README.md](packaging/README.md#the-release-bundle).
 

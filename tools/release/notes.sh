@@ -5,7 +5,7 @@
 # The skeleton of a release's notes, on standard output, for the draft the release workflow makes: the same parts as the
 # releases before, to be written by hand before publishing ("TODO" marks each).
 #
-#   tools/release/notes.sh <version>        # needs the repository's tags
+#   tools/release/notes.sh <version>        # at the release's commit; needs the repository's tags and origin/main
 set -eu
 
 VERSION=${1:?usage: notes.sh <version>}
@@ -16,6 +16,16 @@ tags() { git tag -l 'v[0-9]*' | case "$VERSION" in *-rc*) cat ;; *) grep -v -e -
 PREVIOUS=$({ tags; echo "v$VERSION"; } | sort -u | sed 's/-rc/~rc/' | sort -V | sed 's/~rc/-rc/' |
     awk -v v="v$VERSION" '$0 == v { print p; exit } { p = $0 }')
 
+# The README's install command and the web page are main's: a release candidate can stay on its branch, a release cannot
+case "$VERSION" in
+*-rc*) ;;
+*)
+    git merge-base --is-ancestor HEAD origin/main 2>/dev/null || cat <<END
+**TODO, before publishing:** when these notes were made, this commit was not in \`main\`, where the README's install command takes \`get.sh\` from. Merge its branch with a merge commit (not squashed or rebased: the tag goes on this very commit), then delete this paragraph.
+
+END
+    ;;
+esac
 echo "TODO: what this release is, in two sentences."
 if [ -n "$PREVIOUS" ]; then
     echo "Changes since [${PREVIOUS#v}]($REPO/releases/tag/$PREVIOUS)."
@@ -55,7 +65,7 @@ END
     ;;
 *)
     cat <<END
-curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh | sh
+curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/v$VERSION/packaging/get.sh | sh
 \`\`\`
 
 or from the phone, in the system's Wi-Fi setup: tick home-companion. On a device that already has home-companion: *More → Settings → Information → Updates*.

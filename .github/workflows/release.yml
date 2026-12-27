@@ -71,6 +71,14 @@ jobs:
             build=false
             echo "v$version is published already: nothing to build" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+          # A release's README and installer are read from main: it can be built before the merge, not published
+          case "$version" in
+          *-rc*) ;;
+          *)
+            [ "$build" = false ] || git merge-base --is-ancestor "$commit" origin/main ||
+              echo "::warning title=Merge before publishing::${commit:0:7} is not in main yet: merge its branch, with a merge commit, before publishing $version (the draft stays good)"
+            ;;
+          esac
           printf 'version=%s\ncommit=%s\nbuild=%s\n' "$version" "$commit" "$build" | tee -a "$GITHUB_OUTPUT"
 
   # Everything a push is checked with, on that commit
