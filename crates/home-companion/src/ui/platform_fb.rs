@@ -345,6 +345,12 @@ impl Output {
         }
     }
 
+    /// What was drawn last, in the panel's own orientation.
+    #[cfg(test)]
+    pub fn back(&mut self) -> &mut [Bgrx] {
+        &mut self.back
+    }
+
     pub fn rendering_rotation(&self) -> RenderingRotation {
         match self.rotation {
             90 => RenderingRotation::Rotate90,
@@ -380,14 +386,20 @@ impl Output {
     }
 }
 
-/// Draws what changed, if anything did: into the back buffer, then its dirty rows to the
-/// framebuffer. Returns what was drawn.
-fn draw(window: &MinimalSoftwareWindow, out: &mut Output) -> Option<PhysicalRegion> {
+/// One frame, if something changed: the window into the back buffer, then its dirty rows to the
+/// framebuffer. Returns what was drawn. The renderer is turned only meanwhile: Slint's `take_snapshot`
+/// (the screenshot) draws with the same one into a buffer of the window's size, not turned, and with
+/// 90 or 270 left on it panics.
+pub fn draw(window: &MinimalSoftwareWindow, out: &mut Output) -> Option<PhysicalRegion> {
+    let rotation = out.rendering_rotation();
     let mut drawn = None;
     window.draw_if_needed(|renderer| {
-        renderer.set_rendering_rotation(out.rendering_rotation());
+        // A snapshot that failed half way leaves the other type (`save_png`).
+        renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+        renderer.set_rendering_rotation(rotation);
         let stride = out.width as usize;
         let region = renderer.render(&mut out.back, stride);
+        renderer.set_rendering_rotation(RenderingRotation::NoRotation);
         out.present(&region);
         drawn = Some(region);
     });

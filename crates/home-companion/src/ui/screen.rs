@@ -522,10 +522,12 @@ pub fn local_now() -> (usize, i32, usize, i32, i32) {
     }
 }
 
+/// The screen as it is, upright, as PNG. It runs in the screen's loop: a panic in the renderer is an
+/// error like the others, never the end of the process.
 pub fn save_png<S: Screen>(app: &S, path: &Path) -> Result<(), String> {
-    let buf = app
-        .window()
-        .take_snapshot()
+    let snapshot = std::panic::AssertUnwindSafe(|| app.window().take_snapshot());
+    let buf = std::panic::catch_unwind(snapshot)
+        .map_err(|_| "take_snapshot: the renderer panicked".to_string())?
         .map_err(|e| format!("take_snapshot: {e}"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
