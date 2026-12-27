@@ -2969,12 +2969,82 @@ fn attention(rows: &[Row]) -> bool {
         || rows.iter().any(|r| r.id == "agent" && r.key == "ha_agent_missing")
 }
 
-fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop: fn() -> bool) {
+/// The checks the thread makes by itself.
+struct ByItself {
+    started: Instant,
+    /// The one at start was due (made only if there was something to check).
+    first_done: bool,
+    /// The last one of the daily ones: on this process's clock, which no wrong date moves, and
+    /// on the system's, which goes on while the device sleeps.
+    last: Option<(Instant, u64)>,
+    again: seal::Again,
+}
+
+impl ByItself {
+    /// After the start: Home Assistant may be starting too.
+    const FIRST: Duration = Duration::from_secs(60);
     const DAY: u64 = 24 * 3600;
-    let started = Instant::now();
-    let mut started_check_done = false;
+
+    fn new(started: Instant) -> ByItself {
+        ByItself {
+            started,
+            first_done: false,
+            last: None,
+            again: Default::default(),
+        }
+    }
+
+    /// The check of the day; `checked_at` = the last one, of an earlier process too.
+    fn is_due(&self, checked_at: u64, now: Instant, wall: u64) -> bool {
+        match self.last {
+            _ if !self.first_done => now.duration_since(self.started) >= Self::FIRST,
+            Some((at, then)) => {
+                now.duration_since(at).as_secs() >= Self::DAY || wall >= then + Self::DAY
+            }
+            // Written with the clock ahead: nothing known.
+            None => wall < checked_at || wall >= checked_at + Self::DAY,
+        }
+    }
+
+    /// Nobody asked for anything: a minute after the start, then once a day; with "only its
+    /// room" on also between two ([`seal::Again`]), and with a long-lived token too, since the
+    /// voice depends on it.
+    fn turn(
+        &mut self,
+        cfg: &SetupConfig,
+        st: &mut State,
+        unsaved: &mut Unsaved,
+        ev: &Sender<SetupEvent>,
+        (now, wall): (Instant, u64),
+    ) {
+        let due = self.is_due(st.checked_at, now, wall);
+        let first = !self.first_done;
+        self.first_done |= due;
+        // Only once configured.
+        if due && st.configured && cfg.auth.is_linked() {
+            self.last = Some((now, wall));
+            background(cfg, st, unsaved, first, ev);
+            return;
+        }
+        if !self.first_done || !st.room_locked {
+            return;
+        }
+        let away = cfg.presence.is_away();
+        if !cfg.auth.has_token() {
+            // Nothing can be checked any more.
+            conclude(cfg, st, unsaved, Seal::default());
+        } else if self.again.due(st.seal.is_sealed(), away, now) || due {
+            if due {
+                self.last = Some((now, wall));
+            }
+            check_again(cfg, st, unsaved, ev);
+        }
+    }
+}
+
+fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop: fn() -> bool) {
+    let mut by_itself = ByItself::new(Instant::now());
     let mut usage = super::usage::Tracker::default();
-    let mut again = seal::Again::default();
     let mut unsaved = Unsaved::default();
     loop {
         if stop() {
@@ -2990,28 +3060,8 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
         // At start, and after `home-companion ha-setup` in another process.
         cfg.presence.set_sealed(st.seal.is_sealed());
         let Some(cmd) = cmd else {
-            // By itself: a minute after the start, then once a day; only once configured.
-            let due = if !started_check_done {
-                started.elapsed() >= Duration::from_secs(60)
-            } else {
-                auth::now_secs() >= st.checked_at + DAY
-            };
-            if due && st.configured && cfg.auth.is_linked() {
-                let first = !started_check_done;
-                started_check_done = true;
-                background(&cfg, &mut st, &mut unsaved, first, &ev);
-                continue;
-            }
-            started_check_done |= due;
-            if started_check_done && st.room_locked {
-                let away = cfg.presence.is_away();
-                if !cfg.auth.has_token() {
-                    // Nothing can be checked any more.
-                    conclude(&cfg, &mut st, &mut unsaved, Seal::default());
-                } else if again.due(st.seal.is_sealed(), away, Instant::now()) {
-                    check_again(&cfg, &mut st, &mut unsaved, &ev);
-                }
-            }
+            let now = (Instant::now(), auth::now_secs());
+            by_itself.turn(&cfg, &mut st, &mut unsaved, &ev, now);
             continue;
         };
         if cmd == SetupCmd::Usage {
@@ -3229,14 +3279,28 @@ fn check_and_tell(
     }
 }
 
-/// With "only its room" on, the check between two daily ones ([`seal::Again`]).
+/// A check by itself that could not be made; with "only its room" on it keeps the voice off, so
+/// the screen says it.
+fn not_checked(
+    cfg: &SetupConfig,
+    st: &mut State,
+    unsaved: &mut Unsaved,
+    ev: &Sender<SetupEvent>,
+    error: String,
+) {
+    log::info!(event = "ha_setup"; "check: {error}");
+    conclude(cfg, st, unsaved, Seal::default());
+    if st.room_locked {
+        let _ = ev.send(SetupEvent::Attention(true));
+        let _ = ev.send(SetupEvent::Rows(unreachable_rows(error)));
+    }
+}
+
+/// With "only its room" on, a check that changes nothing in Home Assistant ([`ByItself`]).
 fn check_again(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, ev: &Sender<SetupEvent>) {
     match body_of(cfg).and_then(|b| connect(cfg).map(|api| (api, b))) {
         Ok((mut api, body)) => check_and_tell(cfg, &mut api, st, unsaved, &body, ev),
-        Err(e) => {
-            log::info!(event = "ha_setup"; "check: {e}");
-            conclude(cfg, st, unsaved, Seal::default());
-        }
+        Err(e) => not_checked(cfg, st, unsaved, ev, e),
     }
 }
 
@@ -3285,8 +3349,7 @@ fn background(
         Ok(())
     })();
     if let Err(e) = r {
-        log::info!(event = "ha_setup"; "check: {e}");
-        conclude(cfg, st, unsaved, Seal::default());
+        not_checked(cfg, st, unsaved, ev, e);
     }
     st.checked_at = auth::now_secs();
     if let Err(e) = st.save(&cfg.state_file) {
@@ -6350,6 +6413,106 @@ mod tests {
         assert!(presence.sealed());
         let tools = ha.lock().unwrap().subs[&ai][0]["data"]["llm_hass_api"].clone();
         assert_eq!(tools, json!([own]));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn the_check_of_the_day_whatever_the_date_did() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        const DAY: u64 = ByItself::DAY;
+        let wall = 1_700_000_000;
+        let mut b = ByItself::new(t);
+        assert!(!b.is_due(0, at(59), wall));
+        assert!(b.is_due(wall, at(60), wall), "at every start");
+        b.first_done = true;
+        // The last one was another process's.
+        assert!(!b.is_due(wall - 10, at(61), wall));
+        assert!(b.is_due(wall - DAY, at(61), wall));
+        assert!(
+            b.is_due(wall + 90 * DAY, at(61), wall),
+            "the clock was ahead"
+        );
+        // This one's: the date went back, or did not move, or the device slept.
+        b.last = Some((at(60), wall + 90 * DAY));
+        assert!(!b.is_due(0, at(70), wall));
+        assert!(!b.is_due(0, at(59 + DAY), wall));
+        assert!(b.is_due(0, at(60 + DAY), wall));
+        assert!(b.is_due(0, at(70), wall + 91 * DAY));
+    }
+
+    /// With a long-lived token, "sealed" is not for ever: checked at start and every day, with
+    /// the mode on; with it off nothing is asked of Home Assistant, as always.
+    #[test]
+    fn with_a_long_lived_token_the_voice_is_checked_every_day() {
+        let (ha, url, file, ai) = sealed_on_the_network("seal-token");
+        let presence = Presence::default();
+        presence.set(true);
+        let cfg = config_on(&url, &file, &presence);
+        assert!(cfg.auth.has_token() && !cfg.auth.is_linked());
+        let own = format!("mcp-{}", State::load(&file).mcp_entry);
+        let (ev, told) = channel();
+        let t = Instant::now();
+        let mut unsaved = Unsaved::default();
+        let mut by_itself = ByItself::new(t);
+        let mut turn = |s: u64| {
+            let mut st = State::load(&file);
+            unsaved.put_over(&mut st, &file);
+            let now = (t + Duration::from_secs(s), auth::now_secs() + s);
+            by_itself.turn(&cfg, &mut st, &mut unsaved, &ev, now);
+            (State::load(&file).seal, told.try_iter().count() > 0)
+        };
+        let sealed = Seal::of(vec![]);
+        let spoiled = Seal::of(vec![Gap::OtherTools]);
+
+        set_tools(&mut ha.lock().unwrap(), &ai, json!(["assist", own]));
+        assert_eq!(turn(61), (sealed.clone(), false), "the mode is off");
+        std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+        assert_eq!(turn(62), (spoiled.clone(), true));
+        assert!(!presence.sealed());
+
+        // Put right: seen by the check after a while. Then only once a day.
+        set_tools(&mut ha.lock().unwrap(), &ai, json!([own]));
+        assert_eq!(turn(63), (spoiled.clone(), false));
+        assert_eq!(turn(80), (sealed.clone(), true));
+        assert!(presence.sealed());
+        set_tools(&mut ha.lock().unwrap(), &ai, json!(["assist", own]));
+        assert_eq!(turn(61 + ByItself::DAY), (sealed, false));
+        assert_eq!(turn(62 + ByItself::DAY), (spoiled, true));
+        assert!(!presence.sealed());
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// A check by itself that Home Assistant did not answer: the voice goes off, and the screen
+    /// says why; not a word with the mode off.
+    #[test]
+    fn a_check_by_itself_that_fails_is_said_with_the_mode_on() {
+        let file = tmp("seal-silent");
+        State {
+            configured: true,
+            seal: Seal::of(vec![]),
+            ..Default::default()
+        }
+        .save(&file)
+        .unwrap();
+        let presence = Presence::default();
+        let cfg = config_on("http://127.0.0.1:1", &file, &presence);
+        let (ev, told) = channel();
+        for locked in [false, true] {
+            if locked {
+                std::fs::write(file.with_file_name("room-lock.json"), "{}").unwrap();
+            }
+            let mut st = State::load(&file);
+            background(&cfg, &mut st, &mut Unsaved::default(), false, &ev);
+            assert!(!presence.sealed() && !State::load(&file).seal.is_sealed());
+            let told: Vec<_> = told.try_iter().collect();
+            assert_eq!(told.contains(&SetupEvent::Attention(true)), locked);
+            let rows = told.iter().find_map(|e| match e {
+                SetupEvent::Rows(r) => Some(level(r, "link").0),
+                _ => None,
+            });
+            assert_eq!(rows, locked.then_some(Level::Bad), "{told:?}");
+        }
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
