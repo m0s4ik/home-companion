@@ -20,7 +20,7 @@
 <a href="#read-more">Read more</a>
 </p>
 
-<p align="center"><img src="docs/images/devices.jpg" width="900" alt="An Echo Show 5 and a ThinkSmart View side by side, each with Alfred's home screen: the Radio widget with a station on air on the first; a reminder, a timer and AirPlay music on the second"></p>
+<p align="center"><img src="docs/images/devices-hero.webp" width="900" alt="A white Echo Show 5 in front of a larger, black ThinkSmart View, each with Alfred's home screen: the Radio widget with a station on air on the first; a reminder, a timer and AirPlay music on the second"></p>
 
 **home-companion** is a light voice companion with a face: **Alfred**, an elderly butler who hears "Okay Alfred" on the
 device, answers aloud and keeps the timers, the music and the house at hand. The thinking is done by **the AI you
