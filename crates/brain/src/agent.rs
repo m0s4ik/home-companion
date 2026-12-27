@@ -21,8 +21,8 @@ use crate::house::Action;
 use crate::jobs;
 use crate::llm::{Client, LlmError, ToolCall, ToolSpec};
 use crate::memory::{Added, FactOp, Memory, NewFact, Tidy, TidyResult, now};
-use crate::question::{Effect, Question, State, Via};
-use crate::safety::{Gate, sanitize};
+use crate::question::{Effect, Needs, Question, State, Via};
+use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 pub struct Brain {
@@ -59,6 +59,10 @@ pub struct Brain {
     questions_cv: Condvar,
     /// The yes/no words of the grammar, by language.
     answer_words: Mutex<Option<(String, Arc<AnswerWords>)>>,
+    /// The room lock: the area id of the room this device keeps to (None: off). A command on
+    /// anything not wholly in that room needs the PIN ([`Brain::needs_pin`]). Kept in the
+    /// database, so a brain that starts is limited before the body says anything.
+    room_lock: Mutex<Option<String>>,
     /// The exposed entities, kept a minute (every house command needs them).
     entities: Mutex<Option<(Instant, Vec<crate::ha::Entity>)>>,
     /// The body's subscriptions (the control socket): timers go to the device this way.
@@ -148,6 +152,26 @@ impl Questions {
             .find(|q| q.id == id)
             .map(|q| q.state.name())
     }
+
+    /// `old`, no longer live, closes unanswered: another question takes its place, or the room
+    /// lock changed under it. Its event.
+    fn replaced(&mut self, mut old: Question) -> Value {
+        log::info!(event = "brain_gate", gate = "replaced"; "question {} replaced", old.id);
+        old.state = State::Expired { via: Via::Replaced };
+        let done = crate::events::confirm_done(old.id, None, Via::Replaced.name(), &[]);
+        self.closed = Some(old);
+        self.dirty = true;
+        done
+    }
+}
+
+/// `asked` of `home_control`'s result: the question, and `needs` when a yes is not enough.
+fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
+    let mut v = json!({"question": question, "id": id});
+    if let Some(n) = needs.name() {
+        v["needs"] = json!(n);
+    }
+    v
 }
 
 /// The ids `heard` gives its turns (the body never uses this bit).
@@ -155,6 +179,9 @@ const LEGACY_TURN: u64 = 1 << 62;
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
      the user's choice): tell the user to use the Home Assistant app";
+
+/// Why a command that needs the PIN did not run.
+const PIN_NOTE: &str = "not in this device's room: the PIN is needed, on its screen";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -180,9 +207,48 @@ struct DoneControl {
 }
 
 /// The scene of a snapshot: one of [`UNDO_KEPT`] slots, so at most that many scenes exist in Home
-/// Assistant (scenes made by `scene.create` live in memory only, until it restarts).
-fn undo_scene(id: i64) -> String {
-    format!("home_companion_undo_{}", id.rem_euclid(UNDO_KEPT as i64))
+/// Assistant (scenes made by `scene.create` live in memory only, until it restarts). Every
+/// companion of the house writes the same slots: with the room lock on they have the room's id in
+/// their name, so the Undo of a locked device never plays the snapshot another device made of
+/// another room.
+fn undo_scene(id: i64, room: Option<&str>) -> String {
+    let slot = id.rem_euclid(UNDO_KEPT as i64);
+    match room {
+        None => format!("home_companion_undo_{slot}"),
+        Some(r) => format!("home_companion_undo_{r}_{slot}"),
+    }
+}
+
+/// What lets a command of the house through [`Brain::run_control`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Asked for (at once, or after a yes): with the room lock on only in the room; the screen
+    /// gets an "Undo".
+    Asked,
+    /// The "Undo" itself: the same limits, and no "Undo" of its own.
+    Undo,
+    /// The PIN was typed for it: anywhere, without "Undo" (which needs no PIN).
+    Pin,
+}
+
+/// What may be done with an entity when asked for: its gate and the room lock together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum May {
+    Allow,
+    Confirm,
+    Pin,
+    Never,
+}
+
+impl May {
+    fn name(self) -> &'static str {
+        match self {
+            May::Allow => "allow",
+            May::Confirm => "confirm",
+            May::Pin => "pin",
+            May::Never => "never",
+        }
+    }
 }
 
 /// How long an "Undo" stays possible, and how many are kept.
@@ -230,14 +296,6 @@ fn gate_from(s: &str) -> Option<Gate> {
         "confirm" => Some(Gate::Confirm),
         "never" => Some(Gate::Never),
         _ => None,
-    }
-}
-
-fn gate_name(g: Gate) -> &'static str {
-    match g {
-        Gate::Allow => "allow",
-        Gate::Confirm => "confirm",
-        Gate::Never => "never",
     }
 }
 
@@ -701,6 +759,13 @@ impl Brain {
     pub fn with_clock(cfg: Config, clock: Arc<dyn Clock>) -> Result<Brain, String> {
         let memory = Memory::open(&cfg.memory_dir())
             .map_err(|e| format!("memory {}: {e}", cfg.memory.dir))?;
+        // Not read = not known to be off: better no brain than one that does not know its limits.
+        let room_lock = memory
+            .room_lock()
+            .map_err(|e| format!("memory {}: the room lock: {e}", cfg.memory.dir))?;
+        if let Some(area) = &room_lock {
+            log::info!(event = "brain_room_lock", area = area.as_str(); "the room lock is on: only {area} without the PIN");
+        }
         let ha = Arc::new(Ha::new(cfg.home_assistant.clone()));
         let ai = Client::new(cfg.ai.clone(), Some(ha.clone()));
         let (name, _) = persona(Path::new(&cfg.character_dir), &cfg.language);
@@ -719,6 +784,7 @@ impl Brain {
             questions: Mutex::new(Questions::default()),
             questions_cv: Condvar::new(),
             answer_words: Mutex::new(None),
+            room_lock: Mutex::new(room_lock),
             entities: Mutex::new(None),
             hub: std::sync::OnceLock::new(),
             chosen_lists: Mutex::new(Vec::new()),
@@ -764,6 +830,96 @@ impl Brain {
         }
         m.set_meta("gates", &v.to_string())
             .map_err(|e| e.to_string())
+    }
+
+    /// `room_lock.set`: the room lock on for the area `area_id`, or off (None). The body says it at
+    /// every connection: the same again changes nothing, but is saved if it was not (an error
+    /// then, until it is: a restart would not find it). A change closes the question still
+    /// open (asked under the other rules) and forgets what could be undone.
+    pub fn set_room_lock(&self, area_id: Option<&str>) -> Result<(), String> {
+        if area_id.is_some_and(|a| a.trim().is_empty()) {
+            return Err("area_id: an area's id, or null to turn the room lock off".into());
+        }
+        let area = area_id.map(str::to_string);
+        let mut events = Vec::new();
+        let saved = {
+            // The questions are held meanwhile: none is answered between the two.
+            let mut qs = lock(&self.questions);
+            let m = self.mem();
+            let mut cur = lock(&self.room_lock);
+            let same = *cur == area;
+            if same && m.room_lock().is_ok_and(|saved| saved == area) {
+                return Ok(());
+            }
+            let saved = m
+                .set_room_lock(area.as_deref())
+                .map_err(|e| format!("the room lock was not saved: {e}"));
+            if same {
+                return saved;
+            }
+            if saved.is_err() && area.is_none() {
+                return saved;
+            }
+            // Not saved, it is on all the same (until the next start).
+            *cur = area.clone();
+            if let Some(old) = qs.live.take() {
+                events.push(qs.replaced(old));
+            }
+            saved
+        };
+        match &area {
+            Some(a) => {
+                log::info!(event = "brain_room_lock", area = a.as_str(); "the room lock is on: only {a} without the PIN")
+            }
+            None => log::info!(event = "brain_room_lock"; "the room lock is off"),
+        }
+        lock(&self.done_controls).clear();
+        // Where the devices are is read again (busy: it is being read right now).
+        if let Ok(mut cache) = self.entities.try_lock() {
+            *cache = None;
+        }
+        self.broadcast(&events);
+        self.questions_cv.notify_all();
+        saved
+    }
+
+    /// The area of the room lock (None: off).
+    pub fn room_lock(&self) -> Option<String> {
+        lock(&self.room_lock).clone()
+    }
+
+    /// `room_lock.here`: the room this device is in now (area id, name), from its own satellite.
+    pub fn room_lock_here(&self) -> Result<(String, String), String> {
+        let own = self.satellite();
+        if own.is_empty() {
+            return Err("this device's own satellite is not known yet".into());
+        }
+        self.ha()
+            .ok_or("Home Assistant is not configured")?
+            .area_of(&own, Duration::from_secs(10))?
+            .map(|(id, name)| (id, sanitize(&name, 60)))
+            .ok_or_else(|| "this device has no area in Home Assistant".into())
+    }
+
+    /// Only after the PIN: the room lock is on and this entity is not wholly in the room (its
+    /// area, a group's members), or its effect may be anywhere (a scene, a script, a button).
+    /// The one rule every command of the house goes by: [`Brain::home_control`] asks by it,
+    /// [`Brain::run_control`] and [`Brain::undo_control`] refuse by it.
+    pub fn needs_pin(&self, e: &crate::ha::Entity) -> bool {
+        lock(&self.room_lock)
+            .as_deref()
+            .is_some_and(|room| acts_anywhere(&e.entity_id) || !e.inside(room))
+    }
+
+    /// What may be done with one entity: never stays never, also with the PIN; then the room
+    /// lock, over the user's own choice for it.
+    fn may(&self, e: &crate::ha::Entity) -> May {
+        match self.gate_of(e) {
+            Gate::Never => May::Never,
+            _ if self.needs_pin(e) => May::Pin,
+            Gate::Confirm => May::Confirm,
+            Gate::Allow => May::Allow,
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -905,10 +1061,11 @@ impl Brain {
     }
 
     /// The questions' clock work, with the brain's clock: an open question unanswered for 30 s
-    /// closes (`confirm_done`, timeout); a spoken yes whose second has passed, or a yes on the
-    /// screen, runs: each action on a fresh list of the exposed entities, only if still exposed
-    /// and not "never", without Undo (`changed`), then one `confirm_done` with the devices that
-    /// failed. No lock is held while Home Assistant works.
+    /// (60 s with the PIN) closes (`confirm_done`, timeout); a spoken yes whose second has passed,
+    /// a yes on the screen, or the PIN, runs: each action on a fresh list of the exposed
+    /// entities, only if still exposed and not "never" (`changed`, without Undo after the PIN),
+    /// then one `confirm_done` with the devices that failed. No lock is held while Home Assistant
+    /// works.
     pub fn poll_questions(&self) {
         let now = self.now_ms();
         let mut events = Vec::new();
@@ -948,8 +1105,10 @@ impl Brain {
         }
     }
 
-    /// Carries out a question answered yes (see [`Brain::poll_questions`]).
+    /// Carries out a question answered yes (see [`Brain::poll_questions`]). Without the PIN,
+    /// what needs it by now (the room lock turned on, a device moved to another room) fails.
     fn execute(&self, mut q: Question) {
+        let pass = if q.unlocked() { Pass::Pin } else { Pass::Asked };
         let via = match q.state {
             State::Executing { via } => via,
             _ => Via::Screen,
@@ -970,7 +1129,7 @@ impl Brain {
                         continue;
                     }
                     // Undo as for any house command: a yes is not a reason to lose it.
-                    if let Err(err) = self.run_control(ha, e, &a.service, &a.data, true) {
+                    if let Err(err) = self.run_control(ha, e, &a.service, &a.data, pass) {
                         log::warn!(event = "brain_house", entity = e.entity_id.as_str(); "{}: {err}", a.service);
                         failed.push(name);
                     }
@@ -1018,34 +1177,31 @@ impl Brain {
         let _ = self.questions_cv.wait_timeout(qs, max);
     }
 
-    /// A new question for the actions that need a yes; the live one (if any) closes as
-    /// replaced, never carried out. (id, text).
-    fn ask(&self, actions: Vec<Action>) -> (i64, String) {
+    /// A new question for the actions that need a yes, or the PIN; the live one (if any) closes
+    /// as replaced, never carried out. (id, text).
+    fn ask(&self, actions: Vec<Action>, needs: Needs) -> (i64, String) {
         let id = self.next_id();
-        let text = crate::house::question_text(&actions, crate::house::Lang::of(&self.language()));
+        let lang = crate::house::Lang::of(&self.language());
+        let text = match needs {
+            Needs::Yes => crate::house::question_text(&actions, lang),
+            Needs::Pin => crate::house::pin_text(&actions, lang),
+        };
         let turn = self.open_turn().map(|t| t.seq);
-        let q = Question::new(id, actions, text.clone(), self.now_ms(), turn);
+        let q = Question::new(id, actions, text.clone(), self.now_ms(), turn, needs);
         let mut events = Vec::new();
         {
             let mut qs = lock(&self.questions);
-            if let Some(mut old) = qs.live.take() {
-                log::info!(event = "brain_gate", gate = "replaced"; "question {} replaced by {id}", old.id);
-                old.state = State::Expired { via: Via::Replaced };
-                events.push(crate::events::confirm_done(
-                    old.id,
-                    None,
-                    Via::Replaced.name(),
-                    &[],
-                ));
-                qs.closed = Some(old);
+            if let Some(old) = qs.live.take() {
+                events.push(qs.replaced(old));
             }
             events.push(crate::events::confirm(
                 id,
                 &q.text,
                 &q.names,
                 q.expires_at(),
+                needs,
             ));
-            log::info!(event = "brain_gate", gate = "confirm", devices = q.names.len(); "question {id}: {text}");
+            log::info!(event = "brain_gate", gate = needs.name().unwrap_or("confirm"), devices = q.names.len(); "question {id}: {text}");
             qs.live = Some(q);
             qs.dirty = true;
         }
@@ -1056,7 +1212,7 @@ impl Brain {
 
     /// The question these actions already have in this turn, as `home_control` reports it:
     /// None when there is none (a new one is asked).
-    fn known_question(&self, actions: &[Action]) -> Option<Value> {
+    fn known_question(&self, actions: &[Action], needs: Needs) -> Option<Value> {
         let key = crate::house::key_of(actions);
         let open = self.open_turn()?;
         let same_turn = |q: &Question| q.turn == Some(open.seq) || open.answers == Some(q.id);
@@ -1066,10 +1222,10 @@ impl Brain {
             .iter()
             .chain(qs.run.iter().map(|(q, _)| q))
             .chain(qs.closed.iter())
-            .find(|q| q.key == key && same_turn(q))?;
+            .find(|q| q.key == key && q.needs == needs && same_turn(q))?;
         let mut r = json!({"state": q.state.reported()});
         if matches!(q.state, State::Open) {
-            r["asked"] = json!({"question": q.text, "id": q.id});
+            r["asked"] = asked_json(&q.text, q.id, q.needs);
         }
         if let Some(say) = q.state.say() {
             r["say"] = json!(say);
@@ -1092,7 +1248,8 @@ impl Brain {
     }
 
     /// "Undo" on the screen for the `changed` event `id` (events.rs): the inverse service, for
-    /// 2 minutes after the command, on a device that is not "never" (a confirmed blind too).
+    /// 2 minutes after the command, on a device that is not "never" (a confirmed blind too) and,
+    /// with the room lock on, still in the room: a touch is not the PIN.
     pub fn undo_control(&self, id: i64) -> Result<(), String> {
         let d = {
             let mut v = self.done_controls.lock().unwrap_or_else(|e| e.into_inner());
@@ -1104,8 +1261,10 @@ impl Brain {
                 .ok_or("nothing to undo (too late?)")?;
             v.remove(i)
         };
+        // With the room lock on, where the device is now, not up to a minute ago.
+        let room = self.room_lock();
         let e = self
-            .exposed(false)?
+            .exposed(room.is_some())?
             .into_iter()
             .find(|e| e.entity_id == d.entity_id)
             .ok_or_else(|| format!("{} is not exposed any more", d.entity_id))?;
@@ -1114,8 +1273,16 @@ impl Brain {
         if self.gate_of(&e) == Gate::Never {
             return Err("not allowed: this device is never controlled from here".into());
         }
+        // Before the snapshot's scene below, which does not go through `run_control`.
+        if self.needs_pin(&e) {
+            log::info!(event = "brain_gate", gate = "pin"; "undo refused: {} needs the PIN", e.entity_id);
+            return Err(PIN_NOTE.into());
+        }
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
-        if let Some(scene) = &d.scene {
+        // Only a snapshot of this lock's own slots (a command under way while it was turned on
+        // took one of the common ones).
+        let scene = d.scene.filter(|s| *s == undo_scene(d.id, room.as_deref()));
+        if let Some(scene) = &scene {
             let scene_entity = format!("scene.{scene}");
             match ha.control(
                 &scene_entity,
@@ -1145,26 +1312,32 @@ impl Brain {
         if d.undo_service == SNAPSHOT_ONLY {
             return Err("the device could not be put back as it was".into());
         }
-        self.run_control(ha, &e, d.undo_service, &json!({}), false)
+        self.run_control(ha, &e, d.undo_service, &json!({}), Pass::Undo)
     }
 
-    /// Runs a service on an exposed entity and tells the screen it is done (`changed`). With
-    /// `undo_ok` and a clear inverse the screen gets an "Undo" (never after a yes: a blind or a
-    /// valve is moved back only by asking again; and not for an undo itself).
+    /// Runs a service on an exposed entity and tells the screen it is done (`changed`), with an
+    /// "Undo" when it was asked for ([`Pass::Asked`]) and can be put back. Whatever needs the PIN
+    /// runs only with it ([`Pass::Pin`]): the last check before Home Assistant.
     fn run_control(
         &self,
         ha: &Ha,
         e: &crate::ha::Entity,
         service: &str,
         data: &Value,
-        undo_ok: bool,
+        pass: Pass,
     ) -> Result<(), String> {
+        if pass != Pass::Pin && self.needs_pin(e) {
+            log::warn!(event = "brain_gate", gate = "pin"; "{} on {} needs the PIN", service, e.entity_id);
+            return Err(PIN_NOTE.into());
+        }
         let id = self.next_id();
         // A service with no inverse ("set_cover_position") is undone by the snapshot alone.
-        let undo = inverse(service).or(Some(SNAPSHOT_ONLY)).filter(|_| undo_ok);
+        let undo = inverse(service)
+            .or(Some(SNAPSHOT_ONLY))
+            .filter(|_| pass == Pass::Asked);
         // Before the command: a snapshot of the entity for the undo (brightness, colour…).
         let scene = undo.and_then(|_| {
-            let scene = undo_scene(id);
+            let scene = undo_scene(id, self.room_lock().as_deref());
             // A group: each member as it is (the group as one light would turn them all on).
             let snap = if e.members.is_empty() { vec![e.entity_id.clone()] } else { e.members.clone() };
             let data = json!({"scene_id": scene, "snapshot_entities": snap});
@@ -2463,13 +2636,18 @@ impl Brain {
                     e.name,
                     e.area,
                     e.state,
-                    gate_name(self.gate_of(e))
+                    self.may(e).name()
                 )
             })
             .collect();
+        let may = if self.room_lock().is_some() {
+            "allow, confirm, pin = only with the PIN typed on the device's screen, never"
+        } else {
+            "allow, confirm, never"
+        };
         Ok(Value::from(external(
             &format!(
-                "entity_id | name [device] (class) | area | state | may (allow, confirm, never)\n{}",
+                "entity_id | name [device] (class) | area | state | may ({may})\n{}",
                 lines.join("\n")
             ),
             12000,
@@ -2479,15 +2657,24 @@ impl Brain {
     /// `home_control`: plan → gate each action → the allowed ones at once (with Undo), the ones
     /// that need a yes in ONE question (or the state of the question they already have in this
     /// turn), the never ones named back. The result always has done, asked, refused, failed.
+    /// One that needs the PIN ([`Brain::needs_pin`]) makes it a question with the PIN for all of
+    /// them.
     fn home_control(&self, args: &Value) -> Result<Value, String> {
-        let exposed = self.exposed(false)?;
+        // With the room lock on, what is in the room now: a list a minute old may have a device
+        // moved since, or a group that was not up yet and did not say what is in it.
+        let exposed = self.exposed(self.room_lock().is_some())?;
         let actions = crate::house::plan(&exposed, args, &|e| self.gate_of(e) == Gate::Never)?;
         let (mut allow, mut confirm, mut never) = (Vec::new(), Vec::new(), Vec::new());
+        let mut needs = Needs::Yes;
         for a in actions {
-            match self.gate_of(&a.entity) {
-                Gate::Allow => allow.push(a),
-                Gate::Confirm => confirm.push(a),
-                Gate::Never => never.push(a),
+            match self.may(&a.entity) {
+                May::Allow => allow.push(a),
+                May::Confirm => confirm.push(a),
+                May::Pin => {
+                    needs = Needs::Pin;
+                    confirm.push(a);
+                }
+                May::Never => never.push(a),
             }
         }
         let refused: Vec<String> = never.iter().map(|a| a.entity.full_name()).collect();
@@ -2497,7 +2684,7 @@ impl Brain {
             r["note"] = json!(NEVER_NOTE);
         }
         if !confirm.is_empty()
-            && let Some(known) = self.known_question(&confirm)
+            && let Some(known) = self.known_question(&confirm, needs)
         {
             for (k, v) in known.as_object().into_iter().flatten() {
                 r[k] = v.clone();
@@ -2507,7 +2694,7 @@ impl Brain {
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
         let (mut done, mut failed) = (Vec::new(), Vec::new());
         for a in &allow {
-            match self.run_control(ha, &a.entity, &a.service, &a.data, true) {
+            match self.run_control(ha, &a.entity, &a.service, &a.data, Pass::Asked) {
                 Ok(()) => done.push(a.entity.full_name()),
                 Err(e) => failed.push(format!("{}: {e}", a.entity.full_name())),
             }
@@ -2516,8 +2703,8 @@ impl Brain {
         r["done"] = json!(done);
         r["failed"] = json!(failed);
         if !confirm.is_empty() {
-            let (id, text) = self.ask(confirm);
-            r["asked"] = json!({"question": text, "id": id});
+            let (id, text) = self.ask(confirm, needs);
+            r["asked"] = asked_json(&text, id, needs);
             r["say"] = json!(crate::question::SAY_NOTHING);
         }
         Ok(r)
@@ -3565,6 +3752,7 @@ impl Brain {
                 &q.text,
                 &q.names,
                 q.expires_at(),
+                q.needs,
             ));
             if let State::Confirming { until_ms, .. } = q.state {
                 v.push(crate::events::confirm_pending(q.id, until_ms));
@@ -3844,6 +4032,8 @@ mod tests {
             device_class: String::new(),
             attributes: json!({}),
             members: Vec::new(),
+            area_id: "office".into(),
+            reach: Vec::new(),
         };
         let all = vec![
             ent("light.office", "Office", ""),

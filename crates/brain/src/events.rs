@@ -14,9 +14,9 @@
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
 //! | `alarm` | `hour`, `minute`, `days` | a local alarm (days: bit 0 = Monday; 0 = once) |
 //! | `changed` | `id`, `entity_id`, `name`, `service`, `state` (or null), `undo` | a card "done" for a house command, with "Undo" when `undo` |
-//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it) |
+//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere |
 //! | `confirm_pending` | `id`, `until_ms` (unix ms) | a spoken yes was heard: the commands run at `until_ms` unless a no (or the stop word) comes first |
-//! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
+//! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
 //! | `show_view` | `path` (a Home Assistant path) or `camera` (a `camera.*` entity) | opens Home Assistant's view there |
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
@@ -26,6 +26,8 @@
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
 
 use serde_json::{Value, json};
+
+use crate::question::Needs;
 
 /// A timer of `seconds`, with what it is for ("pasta") when the user said it.
 pub fn timer(seconds: i64, name: Option<&str>) -> Value {
@@ -64,9 +66,14 @@ pub fn changed(
            "service": service, "state": state, "undo": undo})
 }
 
-/// House commands wait for a yes: the question as the screen shows it, the devices' names.
-pub fn confirm(id: i64, text: &str, names: &[String], expires_at: i64) -> Value {
-    json!({"event": "confirm", "id": id, "text": text, "names": names, "expires_at": expires_at})
+/// House commands wait for a yes, or for the PIN: the question as the screen shows it, the
+/// devices' names.
+pub fn confirm(id: i64, text: &str, names: &[String], expires_at: i64, needs: Needs) -> Value {
+    let mut v = json!({"event": "confirm", "id": id, "text": text, "names": names, "expires_at": expires_at});
+    if let Some(n) = needs.name() {
+        v["needs"] = json!(n);
+    }
+    v
 }
 
 /// A spoken yes to question `id`: the commands run at `until_ms` unless a no comes first.
@@ -166,6 +173,7 @@ mod tests {
                 "Close Living room blind?",
                 &["Living room blind".to_string()],
                 1_794_150_000,
+                Needs::Yes,
             ),
             confirm_pending(42, 1_794_150_001_000),
             confirm_done(42, Some(true), "voice_reflex", &[]),
@@ -207,6 +215,13 @@ mod tests {
             intercom(14, "call", &["assist_satellite.kitchen".into()], "Kitchen"),
             intercom(15, "hang_up", &[], ""),
             intercom_rooms(),
+            confirm(
+                45,
+                "To turn off Living room light, the PIN is needed.",
+                &["Living room light".to_string()],
+                1_794_150_060,
+                Needs::Pin,
+            ),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

@@ -311,6 +311,27 @@ impl Ha {
         ))
     }
 
+    /// The area an entity is in now: (id, name); None when it has none.
+    pub fn area_of(
+        &self,
+        entity_id: &str,
+        timeout: Duration,
+    ) -> Result<Option<(String, String)>, String> {
+        let mut r = self
+            .call_many(
+                vec![
+                    json!({"type": "config/entity_registry/list_for_display"}),
+                    json!({"type": "config/device_registry/list"}),
+                    json!({"type": "config/area_registry/list"}),
+                ],
+                timeout,
+            )?
+            .into_iter();
+        let mut next = || r.next().unwrap_or_else(|| Err("no answer".into()));
+        let (registry, devices, areas) = (next()?, next()?, next()?);
+        Ok(area_from(entity_id, &registry, &devices, &areas))
+    }
+
     /// A service of the entity's own domain on one entity (`light.turn_on`, `cover.open_cover`…).
     pub fn control(
         &self,
@@ -344,6 +365,8 @@ pub struct Entity {
     /// The device the entity belongs to, when its name is not already the device's ("" otherwise).
     pub device: String,
     pub area: String,
+    /// The id of `area`: the entity's own, else its device's ("" without one).
+    pub area_id: String,
     pub state: String,
     pub device_class: String,
     /// A few attributes worth knowing (brightness, position, temperature, unit…).
@@ -351,9 +374,19 @@ pub struct Entity {
     /// A group's members (its `entity_id` attribute: a light group, a Hue room): an Undo
     /// snapshots each of them, not the group as one light.
     pub members: Vec<String>,
+    /// The area ids of everything a command on it reaches besides itself: a group's members, the
+    /// members of the groups among them, the speakers playing together with it. "" = something
+    /// in no area, or a group that does not say what is in it.
+    pub reach: Vec<String>,
 }
 
 impl Entity {
+    /// Wholly in the area `area_id`: the entity and all it reaches. Something without an area is
+    /// in none.
+    pub fn inside(&self, area_id: &str) -> bool {
+        !area_id.is_empty() && self.area_id == area_id && self.reach.iter().all(|a| a == area_id)
+    }
+
     /// Name and device together, for matching words like "garage" or "cancello" in either.
     pub fn full_name(&self) -> String {
         if self.device.is_empty() {
@@ -424,6 +457,66 @@ pub fn residents_from(states: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The area id of an entity: its own, else its device's. `registry` = `list_for_display`
+/// (`{"entities": [{"ei": id, "ai": area, "di": device, …}]}`).
+fn area_id_of(entity_id: &str, registry: &Value, devices: &Value) -> Option<String> {
+    fn find<'a>(list: &'a Value, key: &str, id: &str) -> Option<&'a Value> {
+        list.as_array()?
+            .iter()
+            .find(|x| x.get(key).and_then(Value::as_str) == Some(id))
+    }
+    fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+        v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    }
+    let e = find(registry.get("entities")?, "ei", entity_id)?;
+    text(e, "ai")
+        .or_else(|| text(find(devices, "id", text(e, "di")?)?, "area_id"))
+        .map(str::to_string)
+}
+
+/// The room an entity is in: its area's id and name (pure, for tests).
+pub fn area_from(
+    entity_id: &str,
+    registry: &Value,
+    devices: &Value,
+    areas: &Value,
+) -> Option<(String, String)> {
+    let id = area_id_of(entity_id, registry, devices)?;
+    let name = areas
+        .as_array()?
+        .iter()
+        .find(|a| a.get("area_id").and_then(Value::as_str) == Some(id.as_str()))?
+        .get("name")
+        .and_then(Value::as_str)?
+        .to_string();
+    Some((id, name))
+}
+
+/// What a command on an entity also reaches, from its attributes: a group's members
+/// (`entity_id`), the speakers that play together with it (`group_members`). None in the list =
+/// a group whose members cannot be told: an `entity_id` of another shape, or an integration's
+/// own mark (`is_hue_group`, `is_deconz_group`) without them.
+fn reached(attrs: &Value) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = Vec::new();
+    for key in ["entity_id", "group_members"] {
+        match attrs.get(key) {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(v)) => {
+                out.extend(v.iter().map(|m| m.as_str().map(str::to_string)));
+            }
+            Some(_) => out.push(None),
+        }
+    }
+    let marked =
+        attrs.as_object().into_iter().flatten().any(|(k, v)| {
+            k.starts_with("is_") && k.ends_with("_group") && v.as_bool() == Some(true)
+        });
+    if marked && out.is_empty() {
+        out.push(None);
+    }
+    out
+}
+
 pub fn entities_from(
     exposed: &Value,
     states: &Value,
@@ -456,11 +549,6 @@ pub fn entities_from(
             .flatten()
             .find(|d| d.get("id").and_then(Value::as_str) == Some(id))
     };
-    let device_area = |id: &str| -> Option<String> {
-        device(id)
-            .and_then(|d| d.get("area_id").and_then(Value::as_str))
-            .map(str::to_string)
-    };
     let device_name = |id: &str| -> Option<String> {
         let d = device(id)?;
         ["name_by_user", "name"]
@@ -480,6 +568,35 @@ pub fn entities_from(
             .into_iter()
             .flatten()
             .find(|e| e.get("ei").and_then(Value::as_str) == Some(id))
+    };
+    // The areas of all a group reaches, groups inside groups included (each looked at once, so
+    // two groups that hold each other end).
+    let reach = |id: &str, attrs: &Value| -> Vec<String> {
+        let mut seen: Vec<String> = vec![id.to_string()];
+        let mut todo = reached(attrs);
+        let mut areas: Vec<String> = Vec::new();
+        while let Some(m) = todo.pop() {
+            let area = match m {
+                Some(m) if seen.contains(&m) => continue,
+                Some(m) => {
+                    let inner = states
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|s| s.get("entity_id").and_then(Value::as_str) == Some(m.as_str()))
+                        .and_then(|s| s.get("attributes"));
+                    todo.extend(inner.map(reached).unwrap_or_default());
+                    let area = area_id_of(&m, registry, devices).unwrap_or_default();
+                    seen.push(m);
+                    area
+                }
+                None => String::new(),
+            };
+            if !areas.contains(&area) {
+                areas.push(area);
+            }
+        }
+        areas
     };
     let mut out: Vec<Entity> = states
         .as_array()
@@ -508,12 +625,7 @@ pub fn entities_from(
                 (None, Some(d)) => (d, String::new()),
                 (None, None) => (friendly.unwrap_or(id).to_string(), String::new()),
             };
-            let area_id = reg(id).and_then(|r| {
-                r.get("ai")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| r.get("di").and_then(Value::as_str).and_then(device_area))
-            });
+            let area_id = area_id_of(id, registry, devices);
             let mut kept = serde_json::Map::new();
             for k in KEPT_ATTRIBUTES {
                 if let Some(v) = attrs.get(*k).filter(|v| !v.is_null()) {
@@ -525,6 +637,7 @@ pub fn entities_from(
                 name,
                 device,
                 area: area_id.as_deref().map(area_name).unwrap_or_default(),
+                area_id: area_id.unwrap_or_default(),
                 state: s
                     .get("state")
                     .and_then(Value::as_str)
@@ -546,6 +659,7 @@ pub fn entities_from(
                             .collect()
                     })
                     .unwrap_or_default(),
+                reach: reach(id, &attrs),
             })
         })
         .collect();
@@ -625,6 +739,117 @@ mod tests {
         );
         assert_eq!(e[2].device_class, "shutter");
         assert_eq!(e[2].domain(), "cover");
+    }
+
+    /// The area an entity counts in, and all a command on it reaches: what the room lock goes by.
+    #[test]
+    fn inside_a_room_with_all_it_reaches() {
+        let ids = [
+            "light.desk",
+            "light.lamp",
+            "light.none",
+            "light.empty",
+            "light.pair",
+            "light.mixed",
+            "light.nested",
+            "light.loop_a",
+            "light.loop_b",
+            "light.stray",
+            "light.hue",
+            "light.odd",
+            "media_player.kids",
+            "media_player.alone",
+        ];
+        let exposed = {
+            let mut e = json!({"exposed_entities": {}});
+            for id in ids {
+                e["exposed_entities"][id] = json!({"conversation": true});
+            }
+            e
+        };
+        let state = |id: &str, a: Value| json!({"entity_id": id, "state": "on", "attributes": a});
+        let states = json!([
+            state("light.desk", json!({})),
+            state("light.lamp", json!({})),
+            state("light.none", json!({})),
+            state("light.empty", json!({})),
+            state("light.sofa", json!({})),
+            state(
+                "light.pair",
+                json!({"entity_id": ["light.desk", "light.lamp"]})
+            ),
+            state(
+                "light.mixed",
+                json!({"entity_id": ["light.desk", "light.sofa"]})
+            ),
+            // A group in the room, of a group in the room, of a light that is not.
+            state(
+                "light.nested",
+                json!({"entity_id": ["light.pair", "light.mixed"]})
+            ),
+            state("light.loop_a", json!({"entity_id": ["light.loop_b"]})),
+            state("light.loop_b", json!({"entity_id": ["light.loop_a"]})),
+            // A member Home Assistant's registry does not know.
+            state("light.stray", json!({"entity_id": ["light.yaml"]})),
+            // Groups that do not say what is in them.
+            state("light.hue", json!({"is_hue_group": true})),
+            state("light.odd", json!({"entity_id": "light.sofa"})),
+            state(
+                "media_player.kids",
+                json!({"group_members": ["media_player.kids", "media_player.living"]})
+            ),
+            state(
+                "media_player.alone",
+                json!({"group_members": ["media_player.alone"]})
+            ),
+        ]);
+        let mut entries = vec![
+            json!({"ei": "light.lamp", "di": "d1"}),
+            json!({"ei": "light.none", "di": "d2"}),
+            json!({"ei": "light.empty", "ai": ""}),
+            json!({"ei": "light.sofa", "ai": "living_room", "di": "d1"}),
+            json!({"ei": "media_player.living", "ai": "living_room"}),
+        ];
+        for id in ids {
+            if !entries.iter().any(|e| e["ei"] == id) {
+                entries.push(json!({"ei": id, "ai": "kids_room"}));
+            }
+        }
+        let registry = json!({"entities": entries});
+        let devices = json!([{"id": "d1", "area_id": "kids_room"}, {"id": "d2", "area_id": null}]);
+        let areas = json!([{"area_id": "kids_room", "name": "Kids room"},
+            {"area_id": "living_room", "name": "Living room"}]);
+        let all = entities_from(&exposed, &states, &registry, &devices, &areas);
+        let inside: Vec<&str> = all
+            .iter()
+            .filter(|e| e.inside("kids_room"))
+            .map(|e| e.entity_id.as_str())
+            .collect();
+        assert_eq!(
+            inside,
+            [
+                "light.desk",
+                "light.lamp",
+                "light.loop_a",
+                "light.loop_b",
+                "light.pair",
+                "media_player.alone"
+            ]
+        );
+        // No area is no room, not the same room.
+        assert!(all.iter().all(|e| !e.inside("")));
+        // The registries did not answer: nothing is known to be in the room.
+        let all = entities_from(&exposed, &states, &Value::Null, &Value::Null, &Value::Null);
+        assert_eq!(all.len(), ids.len());
+        assert!(all.iter().all(|e| !e.inside("kids_room")));
+
+        let room = |id: &str| area_from(id, &registry, &devices, &areas);
+        assert_eq!(
+            room("light.lamp"),
+            Some(("kids_room".into(), "Kids room".into()))
+        );
+        assert_eq!(room("light.none"), None);
+        assert_eq!(room("light.unknown"), None);
     }
 
     #[test]

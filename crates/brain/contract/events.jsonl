@@ -23,3 +23,4 @@
 {"event":"intercom","id":14,"action":"call","to":["assist_satellite.kitchen"],"room":"Kitchen"}
 {"event":"intercom","id":15,"action":"hang_up","to":[],"room":""}
 {"event":"intercom","action":"rooms"}
+{"event":"confirm","id":45,"text":"To turn off Living room light, the PIN is needed.","names":["Living room light"],"expires_at":1794150060,"needs":"pin"}
