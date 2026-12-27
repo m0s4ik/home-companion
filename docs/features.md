@@ -204,10 +204,12 @@ For a device in a child's room. **Settings → Only its own room** keeps his voi
 - scenes, scripts and buttons always need the PIN, even in the room: they can act anywhere. So does a group with a
   member elsewhere, and a device without a room;
 - the settings, the memories, the conversations, Home Assistant's pages and view, and letting in a new browser are
-  behind the same PIN. They lock again at the home screen, with the screen off, or after a while without a touch;
+  behind the same PIN. They lock again as soon as you leave them, with the screen off, or after two minutes without a
+  touch (ten while Home Assistant is being linked or repaired);
 - locks, alarms, doors and gates stay out of reach, PIN or not.
 
-The page shows the room, asks for the PIN twice and turns it on. It needs an AI in Home Assistant that reaches the
+The page shows the room, asks for the PIN twice and turns it on. Turning it off, or choosing another PIN, asks for the
+PIN again. It needs an AI in Home Assistant that reaches the
 house **only** through Alfred's tools: when something is in the way the page says what, and **Repair** puts right what
 it can. If that changes later, the device sends no more speech to Home Assistant and says that it takes a grown-up; the
 timers, the music and the other reflexes go on. The room stays the one it was turned on with, even if the device moves

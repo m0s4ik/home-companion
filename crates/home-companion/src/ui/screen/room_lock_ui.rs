@@ -9,9 +9,10 @@
 //!   draws nothing of a page that is not, whoever opened it and however; the change then comes to
 //!   [`Ui::page_passes`], before the page starts anything, which puts the page before back and
 //!   opens the pad. A page missing from the list asks for the PIN and fails a test.
-//! - The right PIN opens the pages until the home comes back, Home Assistant's view closes, the
-//!   screen goes off or mirrors a phone, or nobody touches it for [`UNLOCK_IDLE`]. It opens the
-//!   view alone when it was typed for the view.
+//! - The right PIN opens the pages until a free one is on screen (the home, More), Home
+//!   Assistant's view closes, the screen goes off or mirrors a phone, or nobody touches it for
+//!   [`UNLOCK_IDLE`]. It opens the view alone when it was typed for the view. Turning the mode off
+//!   and changing its PIN ask for it once more: whoever finds the page open cannot.
 //! - A page the device opens by itself (after a restart, at the end of a mirroring) neither asks
 //!   for the PIN nor goes round it: it does not open.
 //! - The pad takes the PIN from fingers only: never from a voice, and the remote screen neither
@@ -132,6 +133,10 @@ pub(super) enum Wanted {
     HaView,
     /// The view at what the brain was asked for.
     Show(View),
+    /// Settings → Only its own room: "Turn off".
+    TurnOff,
+    /// The same page: "Change the PIN".
+    ChangePin,
 }
 
 /// Which pad is open: one at a time takes the keys, the one drawn on top.
@@ -449,8 +454,8 @@ impl<S: Screen> Ui<S> {
                 // Something else opened a page of its own over it ("take a photo").
                 self.close_door();
             }
-            if page == "home" {
-                self.lock_pages("home");
+            if page_free(page) {
+                self.lock_pages(page);
             }
             return true;
         }
@@ -538,6 +543,13 @@ impl<S: Screen> Ui<S> {
             Wanted::Show(v) => {
                 self.pass_view();
                 crate::ui::webview::request_view(v);
+            }
+            Wanted::TurnOff => self.turn_off(),
+            Wanted::ChangePin => {
+                if self.room_locked() {
+                    self.room_lock.borrow_mut().step = Step::First;
+                }
+                self.refresh_room_lock();
             }
         }
     }
@@ -888,34 +900,18 @@ impl<S: Screen> Ui<S> {
         }
         let on = self.room_locked();
         self.room_lock.borrow_mut().not_saved = false;
-        if matches!(what, "on" | "change") {
-            self.drop_pad(Pad::New);
-        }
         match what {
             "on" if !on => {
+                self.drop_pad(Pad::New);
                 let mut r = self.room_lock.borrow_mut();
                 let sealed = r.seal.as_ref().is_some_and(Seal::is_sealed);
                 if sealed && matches!(r.here, Here::Room(..)) {
                     r.step = Step::First;
                 }
             }
-            "change" if on => self.room_lock.borrow_mut().step = Step::First,
-            "off" if on => {
-                let r = self.room_lock.borrow_mut().lock.disable();
-                match r {
-                    Ok(()) => {
-                        log::info!(event = "room_lock", on = false; "room lock: off");
-                        self.room_lock.borrow_mut().view_pass = None;
-                        self.tell_brain();
-                        self.show_room_lock();
-                        self.ask_room_here();
-                    }
-                    Err(e) => {
-                        log::error!(event = "room_lock"; "room lock: still on: {e}");
-                        self.room_lock.borrow_mut().not_saved = true;
-                    }
-                }
-            }
+            // What would keep the parents out, or let anyone in: the PIN again, not only the page.
+            "change" if on => self.ask_pin(Wanted::ChangePin),
+            "off" if on => self.ask_pin(Wanted::TurnOff),
             "repair" => self.ask_seal(true),
             "check" if !on => {
                 self.ask_seal(false);
@@ -925,6 +921,26 @@ impl<S: Screen> Ui<S> {
         }
         self.refresh_room_lock();
         self.render_pin();
+    }
+
+    fn turn_off(&self) {
+        if self.room_locked() {
+            let r = self.room_lock.borrow_mut().lock.disable();
+            match r {
+                Ok(()) => {
+                    log::info!(event = "room_lock", on = false; "room lock: off");
+                    self.room_lock.borrow_mut().view_pass = None;
+                    self.tell_brain();
+                    self.show_room_lock();
+                    self.ask_room_here();
+                }
+                Err(e) => {
+                    log::error!(event = "room_lock"; "room lock: still on: {e}");
+                    self.room_lock.borrow_mut().not_saved = true;
+                }
+            }
+        }
+        self.refresh_room_lock();
     }
 
     fn new_pin_typed(&self, pin: String) {
@@ -1393,6 +1409,30 @@ mod tests {
         done(&dir);
     }
 
+    /// The conversations and the widget go back to More, not to the home: free, so it locks too,
+    /// and whoever finds the screen there is asked again.
+    #[test]
+    fn a_free_page_locks_the_ones_behind_the_pin() {
+        let (ui, dir, _rx) = locked("lock-back");
+        let w = &ui.screen;
+        for page in ["chat", "widgets"] {
+            open(&ui, "altro");
+            open(&ui, page);
+            type_pin(&ui, "2580");
+            assert_eq!(w.get_page(), page);
+            open(&ui, "altro");
+            assert_eq!((w.get_page(), w.get_dialog()), ("altro".into(), "".into()));
+            open(&ui, "settings");
+            assert_eq!(
+                (w.get_page(), w.get_dialog()),
+                ("altro".into(), "pin".into()),
+                "after {page}"
+            );
+            w.invoke_pin_key("cancel".into());
+        }
+        done(&dir);
+    }
+
     #[test]
     fn wrong_pins_then_a_wait_and_the_pad_left_alone_closes() {
         let (ui, dir, rx) = locked("lock-wrong");
@@ -1732,8 +1772,14 @@ mod tests {
         ui.room_lock_reply("room_lock.set", Some(&ok));
         assert_eq!(w.get_room_lock_trouble(), "");
 
-        // Another PIN, then off, from the same page.
+        // Another PIN, then off, from the same page: each after the PIN in use, whoever is there.
+        let shown = || (w.get_room_lock_view(), w.get_dialog());
         w.invoke_room_lock_action("change".into());
+        assert_eq!(shown(), ("on".into(), "pin".into()));
+        type_pin(&ui, "1470");
+        assert_eq!(shown(), ("on".into(), "pin".into()));
+        type_pin(&ui, "2580");
+        assert_eq!(shown(), ("new".into(), "".into()));
         type_pin(&ui, "1470");
         type_pin(&ui, "1470");
         open(&ui, "home");
@@ -1746,6 +1792,13 @@ mod tests {
         type_pin(&ui, "1470");
         assert_eq!(w.get_page(), PAGE);
         w.invoke_room_lock_action("off".into());
+        assert_eq!(shown(), ("on".into(), "pin".into()));
+        type_pin(&ui, "2580");
+        w.invoke_pin_key("cancel".into());
+        assert_eq!(shown(), ("on".into(), "".into()));
+        assert!(ui.room_locked());
+        w.invoke_room_lock_action("off".into());
+        type_pin(&ui, "1470");
         assert!(!ui.room_locked() && !dir.join(FILE).exists());
         assert_eq!(w.get_room_lock_view(), "off");
         open(&ui, "home");
@@ -2153,6 +2206,7 @@ mod tests {
             type_pin(&ui, "2580");
         }
         w.invoke_room_lock_action("off".into());
+        type_pin(&ui, "2580");
         until("the brain free", &|| b.room_lock().is_none());
         b.mcp_call(
             "home_control",
