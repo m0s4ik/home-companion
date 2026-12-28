@@ -1600,6 +1600,14 @@ impl Core {
         // Talk pressed while a detection was being checked: the button wins.
         self.checking = None;
         self.wake_dropped = None;
+        // Nothing opens the microphone once it is off, not even a question of the brain's (it
+        // stays on the screen). Only Talk does, with the tile off: that touch asks for it.
+        if self.mic_switch_off || (self.mic_muted && trigger != Trigger::Talk) {
+            log::info!(event = "conversation_refused", trigger = trigger.name(), mic_off = true; "{}: the microphone is off, not listening", trigger.name());
+            self.follow_window = false;
+            self.go_idle();
+            return;
+        }
         // With the reflex helper up, the utterance is held back and decoded locally first; Home
         // Assistant is not needed for a reflex (Wi-Fi off, Home Assistant down).
         self.speaking_text.clear();
@@ -2043,6 +2051,13 @@ impl Core {
     }
 
     fn on_wake(&mut self, d: wakeword::Detection, audio: Vec<i16>) {
+        if self.mic_off() && self.phase != Phase::Listening {
+            // Heard just before the microphone went off; the wake thread streams since then.
+            log::info!(event = "wake_word_mic_off", name = d.name.as_str(); "wake word {} with the microphone off: ignored", d.name);
+            self.mic_idle();
+            self.d.mic.request_reset();
+            return;
+        }
         self.near_wake.woke();
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
         let answers = matches!(
@@ -2154,6 +2169,18 @@ impl Core {
             return;
         }
         self.save_dropped_wake(&c.det, text, louder);
+        self.mic_idle();
+        self.d.mic.request_reset();
+    }
+
+    /// The microphone went off, or Stop was pressed, while a detection was being checked: no
+    /// conversation comes of it, whatever the check hears (its answer finds nothing waiting).
+    fn cancel_check(&mut self, why: &str) {
+        if self.checking.take().is_none() {
+            return;
+        }
+        log::info!(event = "wake_check_cancelled", why = why; "wake check cancelled: {why}");
+        self.wake_dropped = None;
         self.mic_idle();
         self.d.mic.request_reset();
     }
@@ -4063,7 +4090,7 @@ impl Core {
                     // a few times in a row.
                     // Not with the microphone off (its switch moved while he spoke, or muted on
                     // the screen): the window would show Listening and hear nothing.
-                    let mic_off = self.mic_muted || self.mic_switch_off;
+                    let mic_off = self.mic_off();
                     // Nor while AirPlay music plays: it is only ducked, and a window would
                     // hear it as speech.
                     // The background sounds neither (rain is heard as speech too).
@@ -4895,6 +4922,7 @@ impl Core {
     /// is a No; never otherwise (a question open on the screen stays).
     fn on_stop(&mut self) {
         log::info!(event = "stop", phase = self.phase.name(); "Stop pressed in {}", self.phase.name());
+        self.cancel_check("stop");
         if self.intercom_stop() {
             return;
         }
@@ -5034,9 +5062,14 @@ impl Core {
 
     // ---- music and the control center ----------------------------------------------------
 
+    /// The microphone is off, on the screen or by the device's switch.
+    fn mic_off(&self) -> bool {
+        self.mic_muted || self.mic_switch_off
+    }
+
     /// Back to waiting for the wake word, or to nothing while the microphone is switched off.
     fn mic_idle(&self) {
-        self.d.mic.set(if self.mic_muted || self.mic_switch_off {
+        self.d.mic.set(if self.mic_off() {
             MicMode::Off
         } else {
             MicMode::Wake
@@ -5053,7 +5086,7 @@ impl Core {
         self.ui(UiCommand::Control {
             airplay,
             airplay_audio_only: self.d.music.as_ref().is_some_and(|m| m.audio_only()),
-            mic_on: !self.mic_muted && !self.mic_switch_off,
+            mic_on: !self.mic_off(),
             mic_switch_off: self.mic_switch_off,
         });
     }
@@ -5067,6 +5100,9 @@ impl Core {
         }
         self.mic_switch_off = !on;
         log::info!(event = "mic_hw_switch", on = on, initial = initial; "microphone switch {}", if on { "on" } else { "muted" });
+        if !on {
+            self.cancel_check("microphone off");
+        }
         if !on && self.phase == Phase::Listening {
             self.stop_conversation();
         }
@@ -5090,6 +5126,9 @@ impl Core {
                 log::info!(event = "mic_switch", on = !self.mic_muted; "microphone {}", if self.mic_muted { "off" } else { "on" });
                 if let Some(s) = &self.d.settings {
                     s.save_mic_muted(self.mic_muted);
+                }
+                if self.mic_muted {
+                    self.cancel_check("microphone off");
                 }
                 if !self.phase.in_conversation() {
                     self.mic_idle();

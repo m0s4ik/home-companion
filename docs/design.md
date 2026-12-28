@@ -61,8 +61,9 @@ the next sound would lose about half a second. So (`crates/audio`, its README ha
 - **Volume**: a percentage put on the card's amplifier control (on the ThinkSmart View 'Speaker Amp Master', 2 dB
   per 5 % step, 100 % = 0 dB, the ceiling), or on the software gain of the mix where there is no such control
   (`crates/home-companion/src/volume.rs`). Kept in `<state_dir>/settings.toml`.
-- **Microphone switch**: in the control centre; off, the wake word is not listened for (Talk on the screen still
-  works).
+- **Microphone switch**: in the control centre; off, the wake word is not listened for and nothing opens the microphone
+  by itself, not even a question of the brain's (Talk on the screen still works). Switched off, or with Stop, while a
+  detection is being checked (section 5), that detection is dropped.
 
 ## 3. Home Assistant does the thinking
 

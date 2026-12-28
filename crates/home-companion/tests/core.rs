@@ -1163,6 +1163,15 @@ struct CheckingReflex {
     sent: Arc<Mutex<Vec<reflex::proto::Request>>>,
     answers: Mutex<std::collections::VecDeque<Check>>,
     louder: Mutex<std::collections::VecDeque<Check>>,
+    meanwhile: Option<Meanwhile>,
+}
+
+/// What reaches the core while its wake check of this number (from 0) runs, before the answer.
+type Meanwhile = (usize, fn() -> CoreEvent);
+
+fn checks(sent: &[reflex::proto::Request]) -> usize {
+    let verify = |r: &&_| matches!(r, reflex::proto::Request::Verify { .. });
+    sent.iter().filter(verify).count()
 }
 
 impl home_companion::reflex::ReflexLink for CheckingReflex {
@@ -1170,6 +1179,13 @@ impl home_companion::reflex::ReflexLink for CheckingReflex {
         true
     }
     fn send(&self, r: reflex::proto::Request) -> bool {
+        let before = checks(&self.sent.lock().unwrap());
+        if let Some((n, event)) = self.meanwhile
+            && matches!(r, reflex::proto::Request::Verify { .. })
+            && before == n
+        {
+            let _ = self.tx.lock().unwrap().send(event());
+        }
         if let reflex::proto::Request::Verify { id, samples, .. } = &r
             && let Some((text, known)) = if samples[0] == SOFT {
                 self.answers.lock().unwrap().pop_front().flatten()
@@ -1208,12 +1224,29 @@ fn wake_check_run(answer: Check) -> CheckRun {
 /// The same for a detection every half a second, each with its answer, and `louder` for the louder
 /// audio of those without the name; `retry`: how soon after a dropped one the next stands.
 fn wake_check_runs(answers: &[Check], louder: &[Check], retry: Duration) -> CheckRun {
+    wake_check_with(answers, louder, retry, None, None)
+}
+
+/// The same with an event during a check, and the microphone's recordings in a directory.
+fn wake_check_with(
+    answers: &[Check],
+    louder: &[Check],
+    retry: Duration,
+    meanwhile: Option<Meanwhile>,
+    recordings: Option<&std::path::Path>,
+) -> CheckRun {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
     let acfg = audio::AudioConfig {
         backend: audio::Backend::Null,
         realtime: false,
+        recorder: recordings.map(|dir| audio::RecorderConfig {
+            dir: dir.join("utterances"),
+            keep: 10,
+            pre_roll_ms: 100,
+            wake_context_ms: 1000,
+        }),
         ..Default::default()
     };
     let audio = audio::Audio::start(
@@ -1239,6 +1272,7 @@ fn wake_check_runs(answers: &[Check], louder: &[Check], retry: Duration) -> Chec
             sent: sent.clone(),
             answers: Mutex::new(answers.iter().copied().collect()),
             louder: Mutex::new(louder.iter().copied().collect()),
+            meanwhile,
         }),
         &home_companion::config::ReflexesCfg::default(),
         repo.join("characters/alfred/grammar"),
@@ -1249,7 +1283,7 @@ fn wake_check_runs(answers: &[Check], louder: &[Check], retry: Duration) -> Chec
         presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
-        recorder: None,
+        recorder: audio.recorder(),
         ui: ui_tx,
         mic: mic.clone(),
         audio: Some(audio),
@@ -1398,10 +1432,7 @@ fn a_wake_soon_after_a_dropped_one_stands() {
 fn a_wake_without_the_name_is_checked_again_louder() {
     let soon = Duration::from_secs(8);
     let run = |first, louder: Check| wake_check_runs(&[Some((first, true))], &[louder], soon);
-    let asked = |r: &CheckRun| {
-        let verify = |q: &&_| matches!(q, reflex::proto::Request::Verify { .. });
-        r.sent.iter().filter(verify).count()
-    };
+    let asked = |r: &CheckRun| checks(&r.sent);
     for first in ["", "okay", "[unk]"] {
         let r = run(first, Some(("okay alfred", true)));
         assert!(listened(&r), "{first:?}: {:?}", r.ui);
@@ -1422,6 +1453,77 @@ fn a_wake_without_the_name_is_checked_again_louder() {
     let r = run("alfred", None);
     assert!(listened(&r));
     assert_eq!(asked(&r), 1);
+}
+
+/// The microphone switched off, or Stop pressed, while a detection is being checked: whatever the
+/// check then hears, or if it never answers, no conversation starts and nothing listens.
+#[test]
+fn a_wake_check_ends_with_the_microphone_off_or_a_stop() {
+    let switch = || CoreEvent::MicSwitch {
+        on: false,
+        initial: false,
+    };
+    let stop = || CoreEvent::Ui(UiEvent::Stop);
+    let events: [fn() -> CoreEvent; 3] = [mic_tile, switch, stop];
+    let after = [
+        ("tile", MicMode::Off),
+        ("switch", MicMode::Off),
+        ("stop", MicMode::Wake),
+    ];
+    let heard = Some(("okay alfred", true));
+    let mut wrong = Vec::new();
+    for (event, (name, mic)) in events.into_iter().zip(after) {
+        for (check, first, louder) in [
+            (0, heard, None),
+            (0, None, None),
+            (1, Some(("", true)), heard),
+        ] {
+            let meanwhile = Some((check, event));
+            let soon = Duration::from_secs(8);
+            let r = wake_check_with(&[first], &[louder], soon, meanwhile, None);
+            let got = (checks(&r.sent), listened(&r), audio_fed(&r), r.mic);
+            if got != (check + 1, false, 0, mic) {
+                wrong.push(format!("{name}, check {check}, {first:?}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn mic_tile() -> CoreEvent {
+    CoreEvent::Ui(UiEvent::ControlTile("mic".into()))
+}
+
+/// A detection already on its way when the microphone was switched off is not even checked.
+#[test]
+fn a_wake_after_the_microphone_went_off_is_nothing() {
+    let answers = [Some(("", true)), Some(("okay alfred", true))];
+    let soon = Duration::from_secs(8);
+    let r = wake_check_with(&answers, &[], soon, Some((0, mic_tile)), None);
+    assert!(!listened(&r), "{:?}", r.ui);
+    assert_eq!((checks(&r.sent), r.mic), (1, MicMode::Off));
+}
+
+/// A dropped detection is kept with what both checks heard, to tune them.
+#[test]
+fn a_dropped_wake_is_kept_with_what_the_checks_heard() {
+    let dir = std::env::temp_dir().join(format!("home-companion-dropped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let soon = Duration::from_secs(8);
+    let louder = [Some(("okay [unk]", true))];
+    let r = wake_check_with(&[Some(("okay", true))], &louder, soon, None, Some(&dir));
+    assert!(!listened(&r), "{:?}", r.ui);
+    let kept: Vec<_> = std::fs::read_dir(dir.join("false-wakes"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let text = std::fs::read_to_string(&kept[0]).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(info["check_heard"], "okay");
+    assert_eq!(info["louder"], "okay [unk]");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The radio on the music road: a station plays (a fake curl serving an Ogg tone), the music

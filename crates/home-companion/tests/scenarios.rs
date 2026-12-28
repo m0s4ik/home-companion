@@ -297,6 +297,30 @@ fn c03_a_cancel_answered_after_the_cue_and_a_pause_reaches_home_assistant() {
     });
 }
 
+/// The microphone off on the screen: Talk listens all the same, but the brain's question opens
+/// nothing by itself and stays on the screen with its buttons.
+#[test]
+fn c03_a_question_does_not_listen_with_the_microphone_off() {
+    let r = run_setup(
+        Setup::new(
+            asking(600, late_question(), bye(2000)),
+            vec![
+                press(When::View(Phase::Home), 100, || {
+                    UiEvent::ControlTile("mic".into())
+                }),
+                press(When::Ms(200), 0, || UiEvent::Talk),
+                press(When::Port("turn", 1), 50, question),
+            ],
+        )
+        .utts(vec![chiudi(), Utt::says("sì")]),
+    );
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("talk", "question")]);
+    let listened = r.views.iter().filter(|p| **p == Phase::Listening).count();
+    assert_eq!(listened, 1, "{:?}", r.views);
+    assert!(r.port("confirm.answer").is_empty(), "{:?}", r.port);
+}
+
 /// What could not be done while a question waits is said after its answer, not over it.
 #[test]
 fn c03_what_went_wrong_waits_for_the_question() {
