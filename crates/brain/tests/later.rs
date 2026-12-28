@@ -1633,6 +1633,49 @@ fn with_the_pin_there_is_one_question() {
     );
 }
 
+/// A question is about no more commands than the user is told of, by voice and on the screen: one
+/// that nobody hears named may be one too many. Three with the PIN, whose pad takes the screen.
+#[test]
+fn no_question_about_commands_it_cannot_name() {
+    let mut l = L::in_house("too-many", "it", casa());
+    let mut ids = vec![l.every("cover.salone", "open_cover", SEVEN, "weekdays")];
+    for hour in 10..17 {
+        ids.push(l.set(
+            "light.scrivania",
+            "turn_on",
+            &format!("2026-11-09T{hour}:00:00+01:00"),
+        ));
+        l.clock.advance(180_000);
+    }
+    l.told();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let refused = |r: &Value, most: &str| {
+        let why = r["error"].as_str().unwrap_or_default();
+        assert!(why.contains(most), "{r}");
+    };
+    refused(&l.says(1, "Annulla tutto", &ids), "at most 7");
+    assert_eq!(l.told(), Vec::<String>::new());
+    asked(&l.says(2, "Annulla tutto", &ids[..7]));
+    let a = l.request(json!({"cmd": "room_lock.set", "area_id": "studio"}));
+    assert_eq!(a, json!({"ok": true}));
+    l.told();
+    refused(&l.says(3, "Annulla tutto", &ids[..4]), "at most 3");
+    assert_eq!(l.told(), Vec::<String>::new());
+    assert_eq!(l.ids().len(), 8);
+    // Only the room's own: no PIN.
+    let r = l.says(4, "Annulla quelle della luce", &ids[1..5]);
+    asked(&r);
+    assert!(r["asked"]["needs"].is_null(), "{r}");
+    l.told();
+    let r = l.says(5, "Annulla le prime tre", &ids[..3]);
+    let (q, text) = asked(&r);
+    assert!(
+        text.contains("alle 7:00") && text.contains("alle 10:00") && text.contains("alle 11:00")
+    );
+    l.answer(q, true, "pin");
+    assert_eq!(l.ids().len(), 5);
+}
+
 /// Home Assistant's text chat: no device asks the question there.
 #[test]
 fn from_the_chat_nothing_is_cancelled() {

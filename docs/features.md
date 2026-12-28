@@ -212,7 +212,7 @@ room it was asked in, and what went wrong if something did.
 
 - **To cancel**: "cancel the blind at eight", "cancel everything but the lamp". Alfred always asks first, saying which
   one and when ("Remove Kitchen blind, every day at 8:00?"): "yes", "cancel it" or a touch removes it, "no" or "keep it"
-  leaves it. Or touch **Cancel** on its row, and once more to confirm. Not from Home Assistant's text chat. On a device kept
+  leaves it. At most seven at a time (three when it takes the PIN), all of them named. Or touch **Cancel** on its row, and once more to confirm. Not from Home Assistant's text chat. On a device kept
   to [its own room](#-only-its-own-room) everybody can read the list; cancelling what reaches outside the room takes the
   PIN.
 - **In Home Assistant** they are automations named "Alfred: …", yours to change or delete

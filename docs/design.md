@@ -168,7 +168,8 @@ other covers and valves only after a spoken yes the satellite heard).
   - *Cancelling always asks* (`cancel_job`): the model picks the commands, and for "the blind at ten" it once took the
     one at seven, the only one there was. Nothing compares its choice with the sentence (words, times and names are said
     in too many ways): one question of the device says which they are and when ("Remove Kitchen blind to 20%, every day
-    at 7:00?"), all of them up to three, else how many and the first two, with the others on the screen; only a yes
+    at 7:00?"), all of them up to three, else how many and the first two, with the others on the screen (at most seven
+    in all, three when the PIN's keys take the screen: of more nothing is asked, the model says so); only a yes
     removes them, and only those still as the question said. To that question alone "cancel it" and "remove it" are a
     yes (`cancel_yes`, `cancel_no` in the character's grammar), said or touched. With the room lock on, one that is not
     wholly in the room makes it the question with the PIN. A question is never replaced by, nor replaces, one of the

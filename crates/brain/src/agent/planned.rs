@@ -929,6 +929,17 @@ impl Brain {
             }
             None => {}
         }
+        // One that nobody hears named may be one too many.
+        let most = crate::house::most_to_cancel(needs == Needs::Pin);
+        if found.len() > most {
+            failed.push(format!(
+                "none of these {} commands was cancelled: the device names each one in its question, \
+                 at most {most} at a time. Tell the user, and ask which to cancel first; or they cancel \
+                 them on the screen, under More, Scheduled",
+                found.len()
+            ));
+            found.clear();
+        }
         if !failed.is_empty() {
             r["failed"] = json!(failed);
         }

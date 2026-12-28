@@ -903,6 +903,14 @@ pub fn later_pin_text(actions: &[Action], when: &str, lang: Lang) -> String {
 
 /// Up to these many are all named in a question; of more, the first [`FEW`] - 1.
 const FEW: usize = 3;
+/// The others that the body's screen names under a question whether to cancel (`names_rest`).
+const ON_SCREEN: usize = 5;
+
+/// The most commands of one question whether to cancel: all of them named, said or on the screen,
+/// where the PIN's keys leave no room for more than the question.
+pub fn most_to_cancel(pin: bool) -> usize {
+    if pin { FEW } else { FEW - 1 + ON_SCREEN }
+}
 
 /// The names of `items`, and how many more there are.
 fn first_few<T>(items: &[T]) -> (&[T], usize) {
@@ -977,24 +985,17 @@ fn quoted(name: &str, lang: Lang) -> String {
     }
 }
 
-/// The same when one of them needs the PIN.
+/// The same when one of them needs the PIN ([`most_to_cancel`]: all of them named).
 pub fn cancel_pin_text(items: &[(String, String)], lang: Lang) -> String {
-    let n = items.len();
-    let which = if n > FEW {
-        let list = cancel_list(items, lang);
-        let commands = lang.pick("comandi", "commands", "opdrachten", "Befehle");
-        format!("{n} {commands} ({list})")
-    } else {
-        let names: Vec<String> = items
-            .iter()
-            .map(|(name, when)| cancel_name(&quoted(name, lang), when, lang))
-            .collect();
-        match names.split_last() {
-            Some((last, rest)) if !rest.is_empty() => {
-                format!("{} {} {last}", rest.join(", "), and(lang))
-            }
-            _ => names.concat(),
+    let names: Vec<String> = items
+        .iter()
+        .map(|(name, when)| cancel_name(&quoted(name, lang), when, lang))
+        .collect();
+    let which = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("{} {} {last}", rest.join(", "), and(lang))
         }
+        _ => names.concat(),
     };
     match lang {
         Lang::It => format!("Per annullare {which} serve il PIN."),
@@ -1788,8 +1789,8 @@ mod tests {
         }
         assert_eq!(cancel_question(&items(1, ""), Lang::It), "Tolgo A?");
         assert_eq!(
-            cancel_pin_text(&items(5, ""), Lang::It),
-            "Per annullare 5 comandi (A; B; e altri 3) serve il PIN."
+            cancel_pin_text(&items(3, ""), Lang::It),
+            "Per annullare «A», «B» e «C» serve il PIN."
         );
         assert_eq!(
             reminders_gone(&items(1, "Domani alle 8:00"), Lang::It),
