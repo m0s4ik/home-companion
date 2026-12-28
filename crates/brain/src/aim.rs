@@ -6,17 +6,18 @@
 //!
 //! - with the target the model quotes the user's own words for it (`place_words`), and they must
 //!   be in what was heard: this sentence, or the ones it goes on from;
-//! - no words ("turn on the light"): this device's room is meant, and a target anywhere else is
-//!   refused;
+//! - no words, or words that name nothing ("turn on the light", "please", "at eight"): this
+//!   device's room is meant, and a target anywhere else is refused;
 //! - words that were said: what the model gives is done as it is. It is refused only when they
-//!   are the very name of another room or device.
+//!   are the very name of another room or device, or of devices in several rooms;
+//! - the whole house: the words say all of it, or the sentence leaves something out.
 //!
 //! The target is never swapped for another: a call is carried out, or it means this room because
 //! nothing was named, or it is refused with what to do instead. All of it comes before the gates,
 //! which judge the devices chosen here. Without a sentence (Home Assistant's text chat) there is
 //! nothing to check, and the model is taken at its word.
 
-use crate::agent::{candidates, resolve_entity};
+use crate::agent::{candidates, is_time, resolve_entity};
 use crate::ha::{Entity, Room};
 use crate::intercom::{self, words};
 use crate::safety::acts_anywhere;
@@ -41,7 +42,7 @@ impl Said {
     /// Whether one of the sentences has all these words. "Turn it off" goes on from the turn just
     /// before also after the wake word; one that says "the light" is a request of its own.
     fn has(&self, quote: &[String]) -> bool {
-        let own = words(&self.text).iter().any(|w| is(KINDS, w));
+        let own = words(&self.text).iter().any(|w| is_kind(w));
         let user = self.talk.iter().position(|(his, _)| !his);
         let last = user.filter(|_| !own).map_or(0, |i| i + 1);
         let last = self.talk[..last].iter().map(|(_, s)| s.as_str());
@@ -49,8 +50,8 @@ impl Said {
     }
 
     /// Checks how often a command is for: `quote` are the user's words for it, as the model gives
-    /// them. The error says what to do instead.
-    pub fn repeats(&self, daily: bool, quote: &str) -> Result<(), String> {
+    /// them. The error says what to do instead. `known`: the language has its words here.
+    pub fn repeats(&self, daily: bool, quote: &str, known: bool) -> Result<(), String> {
         let q = words(quote);
         if q.is_empty() {
             return Err(
@@ -59,17 +60,29 @@ impl Said {
                     .into(),
             );
         }
-        let Some(from) = self.sentences().find(|s| all_in(&q, s)) else {
+        if !self.sentences().any(|s| all_in(&q, s)) {
             return Err(
                 "repeat_words are not in what the user said: nothing was set. Copy their exact words for how often; \
                  if they said none, repeat is \"once\" and repeat_words \"\""
                     .into(),
             );
-        };
-        if daily && words(from).iter().any(|w| is(WORKING_DAYS, w)) {
+        }
+        let any = |list: &str| q.iter().any(|w| is(list, w));
+        // "Every day", "once a day"; "every week", "fine settimana".
+        let each = any(EACH) || any("volta once einmal keer fine");
+        let each_day = each && (any(DAY) || any(NIGHT));
+        let some_days = any(WEEKDAYS) || (each && any(WEEK));
+        if known && !each_day && !some_days && !any(OFTEN) && !any(WORKING_DAYS) {
             return Err(
-                "the user said the working days, not every day: nothing was set. Call again with repeat \"weekdays\" \
-                 (for Saturday and Sunday too, a second call with \"weekend\")"
+                "repeat_words do not say how often: nothing was set. Copy the user's exact words for it (\"every \
+                 day\", \"on Mondays\"); if they said none, repeat is \"once\" and repeat_words \"\""
+                    .into(),
+            );
+        }
+        if daily && (any(WORKING_DAYS) || (some_days && !each_day)) {
+            return Err(
+                "the user said some days, not every day: nothing was set. Call again with repeat \"weekdays\" (Monday \
+                 to Friday), \"weekend\" (Saturday and Sunday) or \"weekly\" (one day), one call for each"
                     .into(),
             );
         }
@@ -119,29 +132,150 @@ enum Quote {
 
 type Targets = Result<Vec<Entity>, String>;
 
-/// What a light, a blind, a fan or the heating is called by its kind, in the four languages: that
-/// names none of them ("turn on the light").
-const KINDS: &str = "luce luci lampada lampade light lights lamp lamps licht lichter lichten lampe lampen \
-     tapparella tapparelle serranda serrande persiana persiane tenda tende blind blinds shutter shutters curtain \
-     curtains rollladen rolladen rollo rollos jalousie jalousien vorhang vorhange rolluik rolluiken gordijn gordijnen \
-     ventilatore ventilatori fan fans ventilator ventilatoren termostato riscaldamento thermostat heating heizung \
-     verwarming";
+/// What the devices of a domain are called by their kind, in the four languages: that names none of
+/// them ("turn on the light"). In these lists "x*" is every word that begins so.
+const KINDS: [(&str, &str); 5] = [
+    (
+        "light",
+        "luce luci lampada lampade lampadina lampadine light lights lamp lamps bulb bulbs licht lichter \
+         lichten lampe lampen gluhbirne gluhbirnen",
+    ),
+    (
+        "cover",
+        "tapparella tapparelle serranda serrande persiana persiane avvolgibile avvolgibili tenda tende \
+         blind blinds shutter shutters shade shades curtain curtains rollladen rolladen rollo rollos \
+         jalousie jalousien vorhang vorhange rolluik rolluiken gordijn gordijnen",
+    ),
+    (
+        "fan",
+        "ventilatore ventilatori fan fans ventilator ventilatoren",
+    ),
+    (
+        "climate",
+        "termostato riscaldamento condizionatore condizionatori clima climatizzatore aria condizionata \
+         termosifone termosifoni radiatore radiatori thermostat radiator radiators heating ac air \
+         conditioner conditioning heizung heizkorper klimaanlage klima verwarming airco",
+    ),
+    (
+        "media_player",
+        "tv tele televisione televisore television telly fernseher fernsehen televisie",
+    ),
+];
 
 /// This room, said as such.
 const HERE: &str =
     "qui qua questa questo stanza here this room hier diesem dieser raum zimmer deze kamer";
 
 /// Small words beside the ones before a room's name ([`intercom::SMALL`]): "the lamp on the desk".
-const SMALL: &str = "of on from sul sullo sulla sui sulle da dal dalla dei degli delle d negli von vom am an auf beim zum \
-     zur van op bij aan";
+const SMALL: &str = "of on from sul sullo sulla sui sulle da dal dalla dei degli delle d negli von vom am an \
+     auf beim zum zur van op bij aan";
 
 const ARTICLES: &str = "il lo la i gli le l the der die das den het de";
 
-const WORKING_DAYS: &str = "feriale feriali lavorativo lavorativi weekday weekdays workday workdays werktag werktags \
-     werktage werktagen wochentag wochentags wochentage wochentagen werkdag werkdagen weekdag weekdagen doordeweeks";
+/// All of it; [`EACH`] too.
+const ALL: &str = "tutto tutti tutta tutte casa ovunque dappertutto all everything everywhere whole entire \
+     house alle alles uberall haus ganz* gesamt* overal huis hele heel";
+const EACH: &str = "ogni tutti tutte every each jede* alle elke elk iedere ieder";
+/// Every room, said as a room ("every room", "alle Zimmer").
+const ROOMS: &str = "stanze rooms raume kamers";
+/// All but some.
+const BUT: &str = "tranne eccetto salvo meno esclus* fuorche except but minus apart excluding außer ausser \
+     ohne behalve";
+
+/// What there is in a sentence beside the devices and the places: the verb of the command.
+const VERBS: &str = "spegn* speng* spent* accend* acceso accesa accesi accese chiud* chius* apri apre aprir* \
+     aperta aperte alza* alzi abbass* tir* mett* impost* regol* lasci* fai fa fare puoi puo potresti potete \
+     vorrei voglio vuoi turn* switch* put set dim dimmer kill shut close closed open opened lower raise pull \
+     make get keep leave can could would will mach mache machen schalte schalten schalt stell stellen dreh \
+     drehe drehen schließ* schliess* offne* fahr fahre lass ausmach* anmach* ausschalt* einschalt* kannst \
+     konntest wurdest doe doen zet zetten mag kun kan schakel schakelen sluit sluiten draai uitdoen aandoen \
+     uitzetten aanzetten dimmen";
+/// Its small words, courtesies, and what a time or a value is said with.
+const ASIDE: &str = "per favore piacere cortesia gentil* grazie mille prego ehi senti dai alfred mi me ci si \
+     un una po pochino proprio little bisschen beetje poco sta pure anche solo ancora se con ora adesso \
+     subito poi che e ed fra tra entro verso circa mezz mezza mezzo oretta quarto prima dopo cena pranzo \
+     before after dinner lunch vor nach voor na cento percento gradi buonanotte buongiorno please kindly \
+     thanks thank you hey hi now just only then and a an one bit sec for with off half past percent degrees \
+     bitte danke mal nur kurz jetzt gleich mir du sie es aus ein und fur mit um uhr halb viertel prozent \
+     grad ubermorgen fruh spater taglich alsjeblieft alstublieft graag bedankt even alleen eens nu uit u je \
+     en om over dicht zu procent graden";
+/// The other half of a verb ("pull down the blind"), or a place ("the light down there").
+const MOVES: &str = "tir* alza* abbass* mett* turn* pull* put raise* lower* mach* dreh* fahr* lass doe laat \
+     haal trek";
+const WAYS: &str = "su giu up down hoch runter rauf herunter omhoog omlaag";
+
+const DAY: &str = "giorno giorni sera sere mattin* pomerigg* day days morning* evening* afternoon* tag tage \
+     tagen abend* morgen* nachmittag* vormittag* dag dagen avond* ochtend* middag*";
+const WEEK: &str = "settiman* week weeks woche wochen weken";
+/// "At night" is a time, "the night light" a device.
+const NIGHT: &str = "notte notti night* nacht* nachts";
+const WEEKDAYS: &str = "luned* marted* mercoled* gioved* venerd* sabat* domenic* monday* tuesday* wednesday* \
+     thursday* friday* saturday* sunday* montag* dienstag* mittwoch* donnerstag* freitag* samstag* \
+     sonnabend* sonntag* maandag* dinsdag* woensdag* donderdag* vrijdag* zaterdag* zondag* weekend* \
+     wochenend*";
+const WORKING_DAYS: &str = "ferial* lavorativ* weekday* workday* werktag* wochentag* werkdag* \
+     weekdag* doordeweeks";
+const OFTEN: &str = "sempre quotidian* giornalment* settimanal* always daily everyday weekly mornings \
+     evenings nights immer taglich* wochentlich* altijd dagelijks* wekelijks*";
 
 fn is(list: &str, word: &str) -> bool {
-    list.split_whitespace().any(|w| w == word)
+    list.split(' ').any(|w| match w.strip_suffix('*') {
+        Some(start) => word.starts_with(start),
+        None => w == word,
+    })
+}
+
+fn is_kind(word: &str) -> bool {
+    KINDS.iter().any(|(_, list)| is(list, word))
+}
+
+/// The word is what this domain's devices are called.
+fn is_kind_of(domain: &str, word: &str) -> bool {
+    KINDS.iter().any(|(d, list)| *d == domain && is(list, word))
+}
+
+/// Without the verb of the command, its courtesies and its time: "please turn off the light at
+/// eight" is "light".
+fn bare(quote: &[String]) -> Vec<String> {
+    let moves = quote.iter().any(|w| is(MOVES, w));
+    let kind = quote.iter().any(|w| is_kind(w));
+    let aside = |w: &str| {
+        [VERBS, ASIDE, DAY, WEEK, WEEKDAYS].iter().any(|l| is(l, w))
+            || (moves && is(WAYS, w))
+            || (!kind && is(NIGHT, w))
+            || is_time(w)
+    };
+    quote.iter().filter(|w| !aside(w)).cloned().collect()
+}
+
+/// The words say all of them: "all the lights", "the whole house"; not "all day", "alle otto"
+/// (Italian: at eight) or "all the lights in this room".
+fn says_all(s: &str) -> bool {
+    let all = words(s);
+    let here = all.iter().any(|w| is(HERE, w));
+    all.iter().enumerate().any(|(i, w)| {
+        if !is(ALL, w) && !is(EACH, w) {
+            return false;
+        }
+        let small = |w: &&String| !small(w) && !is("altre altri other anderen andere", w);
+        let Some(next) = all[i + 1..].iter().find(small) else {
+            return is(ALL, w) && !here;
+        };
+        let what = is_kind(next) || is(ROOMS, next);
+        if is(HERE, next) {
+            return is(EACH, w);
+        }
+        !here
+            && if ["all", "alle"].contains(&w.as_str()) || !is(ALL, w) {
+                what || is("off aus uit", next)
+            } else {
+                !is(DAY, next) && !is(NIGHT, next)
+            }
+    })
+}
+
+fn small(w: &str) -> bool {
+    w != "my" && (intercom::SMALL.contains(&w) || is(SMALL, w))
 }
 
 /// The words of a name or of a quote that count: "in the kitchen" is "kitchen". "My room" is not
@@ -149,7 +283,6 @@ fn is(list: &str, word: &str) -> bool {
 fn key(s: &str) -> Vec<String> {
     let mut written = s.split(|c: char| !c.is_alphanumeric());
     let there = written.any(|w| w.to_lowercase() == "là");
-    let small = |w: &str| w != "my" && (intercom::SMALL.contains(&w) || is(SMALL, w));
     let mut all = words(s);
     all.retain(|w| !small(w) || (there && w == "la"));
     all
@@ -158,27 +291,24 @@ fn key(s: &str) -> Vec<String> {
 /// Whether a name (not only a kind) is all in the quote.
 fn quoted(name: &str, quote: &[String]) -> bool {
     let name = key(name);
-    !name.iter().all(|w| is(KINDS, w)) && name.iter().all(|w| quote.contains(w))
+    !name.iter().all(|w| is_kind(w)) && name.iter().all(|w| quote.contains(w))
 }
 
 /// Without the kind: "the kitchen lights" are of the kitchen.
 fn place(key: &[String]) -> String {
-    let place = key.iter().map(String::as_str).filter(|w| !is(KINDS, w));
+    let place = key.iter().map(String::as_str).filter(|w| !is_kind(w));
     place.collect::<Vec<_>>().join(" ")
 }
 
 fn is_here(s: &str) -> bool {
     let k = key(s);
-    !k.is_empty() && k.iter().all(|w| is(HERE, w))
+    !k.is_empty() && k.iter().all(|w| is(HERE, w)) && !is_house(s)
 }
 
-/// The whole house, as a model says it ("whole house", "tutta la casa", "ganzes Haus").
+/// The whole house, as a model says it ("whole house", "tutta la casa", "alle Zimmer").
 fn is_house(area: &str) -> bool {
-    const HOUSE: &str = "ganzes ganzen gesamte gesamtes heel intera stanze rooms";
-    let mut k = key(area);
-    k.retain(|w| !is(KINDS, w));
-    let house = |w: &String| is(HOUSE, w) || intercom::everyone(w);
-    intercom::everyone(area) || (!k.is_empty() && k.iter().all(house))
+    let house = |w: &String| is_kind(w) || [ALL, EACH, ROOMS, HERE].iter().any(|l| is(l, w));
+    intercom::everyone(area) || (says_all(area) && key(area).iter().all(house))
 }
 
 /// The words are this device's name: "the test lamp" is "Test lamp". A name of one word may be a
@@ -212,6 +342,10 @@ const NOT_SAID: &str = "place_words are not in what the user said: nothing was d
 const NOT_ALL: &str = "place_words is the whole sentence: nothing was done. Call again with only the words for the room or \
      the device in it; if there are none, with place_words \"\" and without area and entity_id";
 
+const NOT_ALL_OF_IT: &str = "area is the whole house, and place_words do not say all of it: nothing was done. If the user \
+     said so, call again with their exact words for it (\"all the lights\"); if they named a room or a device, with \
+     that one; if they named none, with place_words \"\" and without area and entity_id";
+
 const LEFT_OUT: &str =
     "everything there is in except: nothing was done. Go on with the others, if any";
 
@@ -231,6 +365,7 @@ impl Aim<'_> {
                 };
                 if let (Quote::Named(q), Some(given)) = (&quote, &call.words) {
                     self.agree(q, &words(given), &found)?;
+                    self.not_homonyms(q, &found)?;
                 }
                 found
             }
@@ -263,29 +398,34 @@ impl Aim<'_> {
         let Some(given) = &call.words else {
             return Ok(Quote::Missing);
         };
-        let mut q = key(given);
-        if q.iter().all(|w| is(KINDS, w) || is(HERE, w)) && self.called(given).is_empty() {
-            // "All the lights" says more than "the lights" ("all" is also a small word, "all'ingresso").
-            let mut all = words(given);
-            all.retain(|w| w == "all" || w == "alle");
-            if all.is_empty() {
-                return Ok(Quote::Nothing(q));
-            }
-            q.extend(all);
+        let (mut q, all) = (key(given), says_all(given));
+        let rooms = self.called(call.area);
+        let mut names = self.rooms.iter().filter(|r| rooms.contains(&r.id));
+        let mut ids = call.ids.iter().flat_map(|id| candidates(self.exposed, id));
+        let its_name = names.any(|r| r.names.iter().any(|n| quoted(n, &q)))
+            || ids.any(|e| quoted(&e.name, &q));
+        let nothing = |w: &String| [HERE, ALL, EACH].iter().any(|l| is(l, w)) || is_kind(w);
+        if !all && !its_name && bare(&q).iter().all(nothing) && self.called(given).is_empty() {
+            q.retain(|w| is_kind(w) || is(HERE, w));
+            return Ok(Quote::Nothing(q));
         }
-        if !said.has(&q) {
+        if all {
+            // Also small words ("all'ingresso").
+            q.extend(
+                words(given)
+                    .into_iter()
+                    .filter(|w| w == "all" || w == "alle"),
+            );
+        }
+        // The kind may be the model's own: "and in the bathroom?" is of the light.
+        let place: Vec<String> = q.iter().filter(|w| !is_kind(w)).cloned().collect();
+        if !said.has(if place.is_empty() { &q } else { &place }) {
             return Err(NOT_SAID.into());
         }
         // The whole of a command does not say what in it is the place, unless the name is there.
         let text = key(&said.text);
         let whole = !said.follows && text.len() > 1 && text.iter().all(|w| q.contains(w));
-        let rooms = self.called(call.area);
-        let mut names = self.rooms.iter().filter(|r| rooms.contains(&r.id));
-        let mut ids = call.ids.iter().flat_map(|id| candidates(self.exposed, id));
-        if whole
-            && !names.any(|r| r.names.iter().any(|n| quoted(n, &q)))
-            && !ids.any(|e| quoted(&e.name, &q))
-        {
+        if whole && !its_name && !(all && is_house(call.area)) {
             return Err(NOT_ALL.into());
         }
         Ok(Quote::Named(q))
@@ -303,6 +443,18 @@ impl Aim<'_> {
                 self.areas("")
             ));
         }
+        let text = key(&said.text);
+        let other = |r: &&Room| r.id != self.here && r.names.iter().any(|n| quoted(n, &text));
+        if area.is_empty()
+            && *quote == Quote::Missing
+            && let Some(name) = self.rooms.iter().find(other).and_then(|r| r.names.first())
+        {
+            return Err(format!(
+                "place_words is missing, and the user said {name}: nothing was done. If this command is for it, call \
+                 again with it in area and the user's exact words for it in place_words; if they named no room or \
+                 device for this command, with place_words \"\""
+            ));
+        }
         let rooms = self.called(area);
         let here = rooms.is_empty() && (area.is_empty() || is_here(area));
         if here || rooms == [self.here] {
@@ -313,19 +465,38 @@ impl Aim<'_> {
         }
         let house = rooms.is_empty() && is_house(area);
         let there = |e: &Entity| house || rooms.contains(&e.area_id);
-        let named = match quote {
-            Quote::Named(_) => true,
-            Quote::Missing => {
-                let said_so = self.is_in(said, area, &rooms)
-                    || self.only(&words(&said.text), call.domain, there);
-                !house && (self.here.is_empty() || said_so)
-            }
-            Quote::Nothing(q) => !house && self.only(q, call.domain, there),
-        };
+        if house && !self.all_said(said, quote, call) {
+            return Err(NOT_ALL_OF_IT.into());
+        }
+        let named = house
+            || match quote {
+                Quote::Named(_) => true,
+                Quote::Missing => {
+                    self.here.is_empty()
+                        || self.is_in(said, area, &rooms)
+                        || self.only(said, quote, call.domain, there)
+                }
+                Quote::Nothing(_) => self.only(said, quote, call.domain, there),
+            };
         if !named {
             return Err(self.not_named(quote, area));
         }
         self.all(call, there)
+    }
+
+    /// The whole house was said: all of the kind, and no room; or all but some.
+    fn all_said(&self, said: &Said, quote: &Quote, call: &Call) -> bool {
+        let but = |s: &str| words(s).iter().any(|w| is(BUT, w));
+        if !call.except.is_empty() && said.sentences().any(but) {
+            return true;
+        }
+        let (Quote::Named(q), Some(given)) = (quote, &call.words) else {
+            return false;
+        };
+        let mut rooms = self.rooms.iter().flat_map(|r| &r.names);
+        says_all(given)
+            && !rooms.any(|n| !is_house(n) && quoted(n, q))
+            && (!q.iter().any(|w| is_kind(w)) || q.iter().any(|w| is_kind_of(call.domain, w)))
     }
 
     /// The device a name (or an id) of the model's means.
@@ -355,7 +526,7 @@ impl Aim<'_> {
             let no_more = match quote {
                 Quote::Missing => false,
                 Quote::Nothing(_) => true,
-                Quote::Named(q) => q.iter().all(|w| is(HERE, w) || in_name(w)),
+                Quote::Named(q) => bare(q).iter().all(|w| is(HERE, w) || in_name(w)),
             };
             if no_more {
                 keep(&mut left, |e| self.is_here(e));
@@ -364,7 +535,7 @@ impl Aim<'_> {
         let e = match left.as_slice() {
             [one] => *one,
             [] => return resolve_entity(self.exposed, asked).cloned(),
-            many => return Err(ambiguous(asked, many)),
+            many => return Err(self.which(many)),
         };
         let same = |o: &Entity| o.entity_id == e.entity_id;
         // A scene of no room is of every room.
@@ -376,11 +547,13 @@ impl Aim<'_> {
                 Quote::Missing => {
                     self.here.is_empty()
                         || self.is_named(said, e, asked)
-                        || self.only(&words(&said.text), e.domain(), same)
+                        || self.only(said, quote, e.domain(), same)
                 }
                 Quote::Nothing(q) => {
-                    self.only(q, e.domain(), same)
-                        || (*q == key(&e.name) && !self.has_here(e.domain()))
+                    self.only(said, quote, e.domain(), same)
+                        || (*q == key(&e.name)
+                            && !self.has_such_here(q)
+                            && self.homonyms(q, e.domain()).is_empty())
                 }
             };
         if !named {
@@ -394,10 +567,76 @@ impl Aim<'_> {
         room.any(|r| r.names.iter().any(|n| quoted(n, quote)))
     }
 
-    /// "The blind" may be the blinds of another room when there are no others in the house.
-    fn only(&self, kind: &[String], domain: &str, found: impl Fn(&Entity) -> bool) -> bool {
+    /// "The blind" may be the blinds of another room when there are no others in the house. The
+    /// only heating or TV needs no word at all ("set it to 21 degrees"), unless "here" was said,
+    /// or the sentence is for another kind.
+    fn only(
+        &self,
+        said: &Said,
+        quote: &Quote,
+        domain: &str,
+        found: impl Fn(&Entity) -> bool,
+    ) -> bool {
+        let text = words(&said.text);
+        let quoted = match quote {
+            Quote::Nothing(q) => q,
+            _ => &text,
+        };
+        let own = |w: &String| is_kind_of(domain, w);
+        let free = !["light", "cover"].contains(&domain)
+            && !quoted.iter().any(|w| is_kind(w) || is(HERE, w))
+            && (text.iter().any(own) || !text.iter().any(|w| is_kind(w)));
         let mut all = self.exposed.iter().filter(|e| e.domain() == domain);
-        kind.iter().any(|w| is(KINDS, w)) && all.all(found)
+        (free || quoted.iter().any(own)) && all.all(found)
+    }
+
+    /// The devices of a domain these words are the very name of, when they are in several rooms.
+    fn homonyms(&self, q: &[String], domain: &str) -> Vec<&Entity> {
+        let named = |q: &[String]| {
+            let kind = self.exposed.iter().filter(|e| e.domain() == domain);
+            let same = |e: &&Entity| {
+                let k = key(&e.name);
+                k == q || (!place(q).is_empty() && place(&k) == place(q))
+            };
+            let mut same: Vec<&Entity> = kind.filter(same).collect();
+            keep(&mut same, |e| key(&e.name) == q);
+            same
+        };
+        let mut same = named(q);
+        if same.is_empty() {
+            same = named(&bare(q));
+        }
+        if same.iter().all(|e| e.area_id == same[0].area_id) {
+            same.clear();
+        }
+        same
+    }
+
+    /// The words are the name of devices in several rooms, and do not say which: only the one
+    /// of this room may be meant.
+    fn not_homonyms(&self, q: &[String], found: &[Entity]) -> Result<(), String> {
+        let many = found
+            .first()
+            .map_or(vec![], |e| self.homonyms(q, e.domain()));
+        let room = !self.called(&place(q)).is_empty();
+        if many.is_empty() || room || found.iter().all(|e| self.is_here(e)) {
+            return Ok(());
+        }
+        Err(self.which(&many))
+    }
+
+    fn which(&self, many: &[&Entity]) -> String {
+        let here: Vec<&&Entity> = many.iter().filter(|e| self.is_here(e)).collect();
+        let next = match here.as_slice() {
+            [e] => format!("Without a room, this device's is meant: {}", e.entity_id),
+            _ => "Ask the user which one".into(),
+        };
+        let many: Vec<String> = many.iter().map(|e| listed(e)).collect();
+        format!(
+            "ambiguous, these match the name: {}. Nothing was done. {next}. If the user did say which, call again with \
+             its entity_id and, in place_words, their words for the room too",
+            many.join(", ")
+        )
     }
 
     /// The room's name was said (the parameter is missing).
@@ -410,19 +649,22 @@ impl Aim<'_> {
     /// The device's name was said, or its room's (the parameter is missing).
     fn is_named(&self, said: &Said, e: &Entity, asked: &str) -> bool {
         let asked = asked.split_once('.').map_or(asked, |(_, object)| object);
-        self.is_said(said, &e.name)
-            || self.is_said(said, asked)
+        let name = self.is_said(said, &e.name) || self.is_said(said, asked);
+        (name && self.homonyms(&key(&e.name), e.domain()).is_empty())
             || self.is_in(said, &e.area, std::slice::from_ref(&e.area_id))
     }
 
     fn is_said(&self, said: &Said, name: &str) -> bool {
         let k = key(name);
-        !k.iter().all(|w| is(KINDS, w)) && said.has(&k)
+        !k.iter().all(|w| is_kind(w)) && said.has(&k)
     }
 
     /// When the words are the very name of a room or of a device, the target is it, or in it.
     fn agree(&self, q: &[String], given: &[String], found: &[Entity]) -> Result<(), String> {
-        let rooms = self.called(&place(q));
+        let mut rooms = self.called(&place(q));
+        if rooms.is_empty() {
+            rooms = self.called(&place(&bare(q)));
+        }
         let called = self.exposed.iter().filter(|e| is_called(e, given));
         let devices: Vec<&Entity> = called.collect();
         let of_room = |e: &Entity| {
@@ -430,9 +672,17 @@ impl Aim<'_> {
                 || e.area_id.is_empty()
                 || e.reach.iter().any(|r| rooms.contains(r))
         };
+        // "Küchenlicht" is of the kitchen, and may be all of its lights.
+        let quote = q.concat();
+        let part = |n: &String| quote.contains(&key(n).concat());
+        let in_word = |e: &Entity| {
+            let mut room = self.rooms.iter().filter(|r| r.id == e.area_id);
+            room.any(|r| r.names.iter().any(part))
+        };
         let of_device = |e: &Entity| {
             devices.iter().any(|d| {
-                (!d.area_id.is_empty() && d.area_id == e.area_id)
+                let room = !d.area_id.is_empty() && d.area_id == e.area_id;
+                (room && (d.domain() != e.domain() || in_word(e)))
                     || d.members.contains(&e.entity_id)
                     || e.members.contains(&d.entity_id)
             })
@@ -550,6 +800,12 @@ impl Aim<'_> {
     fn has_here(&self, domain: &str) -> bool {
         let mut kind = self.exposed.iter().filter(|e| e.domain() == domain);
         kind.any(|e| self.is_here(e))
+    }
+
+    /// There is something here that these words may be for: "the lamp" is of this room.
+    fn has_such_here(&self, q: &[String]) -> bool {
+        let mut here = self.exposed.iter().filter(|e| self.is_here(e));
+        here.any(|e| key(&e.name) == q || q.iter().any(|w| is_kind_of(e.domain(), w)))
     }
 
     fn none_here(&self, domain: &str) -> String {

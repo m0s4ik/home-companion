@@ -564,8 +564,10 @@ fn the_whole_house_and_what_is_left_out() {
         what["except"] = json!(w.rooms);
         assert!(h.no(what).contains("except"));
         // Never every scene.
+        h.no(json!({"domain": "scene", "service": "turn_on", "area": house, "place_words": words}));
+        h.say(house, false);
         let r = h.no(
-            json!({"domain": "scene", "service": "turn_on", "area": house, "place_words": words}),
+            json!({"domain": "scene", "service": "turn_on", "area": house, "place_words": house}),
         );
         assert!(r.contains("which scene"), "{r}");
     }
@@ -804,7 +806,14 @@ fn a_device_by_its_name() {
         let r = h.control(args.clone());
         assert_eq!(r["done"], json!(["Ceiling fan"]), "{args}: {r}");
         args["place_words"] = json!("");
+        let r = h.control(args.clone());
+        assert_eq!(r["done"], json!(["Ceiling fan"]), "{args}: {r}");
+        // Not for the light.
+        h.say("Turn on the light", false);
+        h.no(args.clone());
+        args["place_words"] = json!("the light");
         h.no(args);
+        h.say("Turn on the fan", false);
     }
     // A blind, and the only ones are there: also without the parameter.
     let mut h = H::with("only-blind", &WORDS[1], |f| {
@@ -846,14 +855,13 @@ fn how_often_is_what_was_said() {
             let (r, _) = plan(&mut h, right, json!(words));
             assert_eq!(r["scheduled"][0]["repeat"], right, "{said}: {r}");
             let (r, ids) = plan(&mut h, "daily", json!(words));
-            let working = right == "weekdays"
-                && !words.to_lowercase().contains("fr")
-                && !words.contains("ven")
-                && !words.contains("vrij");
-            if working {
+            if right != "daily" {
                 assert_eq!(ids, NONE, "{said}: {r}");
                 assert!(r["error"].as_str().unwrap().contains("\"weekdays\""), "{r}");
             }
+            // Not how often: the light, the verb and the hour.
+            let (r, ids) = plan(&mut h, right, json!(w.later_named.1));
+            assert_eq!(ids, NONE, "{said}: {r}");
         }
         // Once needs no words, and the words may be in the turn it goes on from.
         h.say(w.later_named.0, false);
@@ -924,6 +932,13 @@ fn how_often_in_other_words() {
             "Ogni mattina alle otto spegni la luce faro",
             "daily",
             "ogni mattina",
+        ),
+        (
+            1,
+            "",
+            "Nei giorni feriali ricordami la pillola e ogni giorno alle otto spegni la luce faro",
+            "daily",
+            "ogni giorno",
         ),
         (
             1,
@@ -1021,6 +1036,232 @@ fn how_often_in_other_words() {
             "repeat": repeat, "repeat_words": words}),
         );
         assert_eq!(r["scheduled"][0]["repeat"], repeat, "{said}: {r}");
+    }
+}
+
+/// What is not how often: the hour, the verb; and what is not every day.
+#[test]
+fn a_repeat_nobody_said_is_refused() {
+    for (i, said, repeat, words) in [
+        (1, "Alle otto spegni la luce faro", "daily", "alle otto"),
+        (1, "Alle otto spegni la luce faro", "daily", "spegni"),
+        (0, "At eight turn off the lamp beacon", "daily", "at eight"),
+        (
+            2,
+            "Mach um acht das Licht Leuchtturm aus",
+            "daily",
+            "um acht",
+        ),
+        (
+            3,
+            "Doe om acht uur de lamp vuurtoren uit",
+            "weekly",
+            "om acht uur",
+        ),
+        (
+            1,
+            "Dal lunedì al venerdì alle otto spegni la luce faro",
+            "daily",
+            "dal lunedì al venerdì",
+        ),
+        (
+            0,
+            "Every weekend turn off the lamp beacon",
+            "daily",
+            "every weekend",
+        ),
+    ] {
+        let mut h = H::new("no-repeat", &WORDS[i]);
+        h.say(said, false);
+        let (r, ids) = h.plans(
+            json!({"entity_id": NAMED, "place_words": WORDS[i].later_named.1,
+            "repeat": repeat, "repeat_words": words}),
+        );
+        assert_eq!(ids, NONE, "{said}: {r}");
+    }
+    // In a language without words here, only that they were said.
+    let mut h = H::new("no-repeat-fr", &WORDS[0]);
+    h.b.set_language("fr");
+    h.say("Tous les jours à huit heures éteins lamp beacon", false);
+    let (r, ids) = h.plans(json!({"entity_id": NAMED, "place_words": "lamp beacon",
+        "repeat": "daily", "repeat_words": "tous les jours"}));
+    assert_eq!(ids, [NAMED], "{r}");
+}
+
+/// "Please", "turn on the light" and the like are words that were said, and name nothing.
+#[test]
+fn words_that_name_nothing() {
+    for (w, courtesy, all) in [
+        (&WORDS[0], "please", "every room"),
+        (&WORDS[1], "per favore", "ogni stanza"),
+        (&WORDS[2], "bitte", "alle Zimmer"),
+        (&WORDS[3], "alsjeblieft", "alle kamers"),
+    ] {
+        let mut h = H::new("nothing", w);
+        let verb = w.on.0.split(',').next().unwrap();
+        h.say(w.on.0, false);
+        for words in [courtesy, verb] {
+            for area in [w.rooms[1], w.all.2, all] {
+                h.turns_on(json!({"area": area, "place_words": words}), &[]);
+            }
+            h.turns_on(json!({"entity_id": SECOND[0], "place_words": words}), &[]);
+            h.turns_on(json!({"place_words": words}), &HERE);
+        }
+        // Every room is the house, not this room.
+        h.say(w.all.0, false);
+        h.turns_on(json!({"area": all, "place_words": w.all.1}), &every());
+        // The kind may be the model's own, the place is not.
+        h.answers("OK.");
+        h.say(w.and_third.0, true);
+        let words = format!("{} {}", w.on.1, w.and_third.1);
+        h.turns_on(json!({"area": w.rooms[2], "place_words": words}), &THIRD);
+    }
+    let mut h = H::new("nothing-it", &WORDS[1]);
+    for (said, words, area) in [
+        ("Fra due minuti spegni la luce", "spegni la luce", "Cucina"),
+        ("Fra due minuti spegni la luce", "fra due minuti", "Cucina"),
+        (
+            "Accendi la luce in cucina e basta",
+            "in cucina",
+            "whole house",
+        ),
+        (
+            "Accendi tutte le luci in cucina",
+            "tutte le luci in cucina",
+            "whole house",
+        ),
+        ("Alle otto accendi la luce", "alle otto", "whole house"),
+    ] {
+        h.say(said, false);
+        h.turns_on(json!({"area": area, "place_words": words}), &[]);
+    }
+    // All of it, left out something: the words for the lights are enough.
+    h.say("Accendi le luci tranne la cucina", false);
+    let args =
+        |words: &str| json!({"area": "whole house", "except": ["Cucina"], "place_words": words});
+    for words in ["le luci", ""] {
+        h.turns_on(args(words), &[HERE[0], HERE[1], NAMED, "light.third"]);
+    }
+    h.say("Accendi la luce, per favore", false);
+    h.turns_on(args("per favore"), &[]);
+    // "All the lights" are not all the blinds.
+    h.say("Accendi tutte le luci", false);
+    h.no(
+        json!({"domain": "cover", "service": "open_cover", "area": "whole house",
+        "place_words": "tutte le luci"}),
+    );
+    // The room was said, and the model left it out with its words.
+    h.say("Accendi la luce in cucina", false);
+    let e = h.no(json!({"service": "turn_on", "domain": "light"}));
+    assert!(
+        e.contains("place_words is missing") && e.contains("Cucina"),
+        "{e}"
+    );
+}
+
+/// Several devices called the same: this room's, unless the words say the room.
+#[test]
+fn the_same_name_in_several_rooms() {
+    let mut h = H::with("same-name", &WORDS[1], |f| {
+        add(f, "light.c_here", "Luce soffitto", "Sala giochi");
+        add(f, "light.c_second", "Luce soffitto", "Cucina");
+        add(f, "light.c_third", "Luce soffitto", "Soffitta");
+        add(f, "light.p_second", "Lampadario", "Cucina");
+        add(f, "light.p_third", "Lampadario", "Soffitta");
+    });
+    h.say("Accendi la luce soffitto", false);
+    for words in ["la luce soffitto", "accendi la luce soffitto"] {
+        for args in [
+            json!({"entity_id": "luce soffitto", "place_words": words}),
+            json!({"entity_id": "light.c_here", "place_words": words}),
+        ] {
+            h.turns_on(args, &["light.c_here"]);
+        }
+    }
+    for args in [
+        json!({"entity_id": "light.c_second", "place_words": "la luce soffitto"}),
+        json!({"entity_id": "luce soffitto", "area": "Cucina", "place_words": "la luce soffitto"}),
+        json!({"area": "Cucina", "place_words": "la luce soffitto"}),
+        json!({"entity_id": "light.c_second"}),
+    ] {
+        h.turns_on(args.clone(), &[]);
+        let (r, ids) = h.plans(args);
+        assert_eq!(ids, NONE, "{r}");
+    }
+    let e = h.no(json!({"entity_id": "light.c_second", "service": "turn_on",
+        "place_words": "la luce soffitto"}));
+    assert!(e.contains("ambiguous") && e.contains("light.c_here"), "{e}");
+    // None here: which.
+    h.say("Accendi il lampadario", false);
+    for asked in ["lampadario", "light.p_second"] {
+        let e =
+            h.no(json!({"entity_id": asked, "service": "turn_on", "place_words": "il lampadario"}));
+        assert!(e.contains("ambiguous") && e.contains("Soffitta"), "{e}");
+    }
+    h.say("Accendi il lampadario in cucina", false);
+    h.turns_on(
+        json!({"entity_id": "light.p_second", "place_words": "il lampadario in cucina"}),
+        &["light.p_second"],
+    );
+    // Another device of the same room is not the one that was named.
+    h.say("Accendi la mensola", false);
+    for args in [
+        json!({"entity_id": HERE[0], "place_words": "la mensola"}),
+        json!({"area": "Sala giochi", "place_words": "la mensola"}),
+    ] {
+        h.turns_on(args, &[]);
+    }
+}
+
+/// What a TV or the heating is called is a kind too, and each kind is of its domain.
+#[test]
+fn every_kind_has_its_domain() {
+    let mut h = H::with("kinds", &WORDS[1], |f| {
+        add(f, "media_player.here", "TV", "Sala giochi");
+        add(f, "media_player.second", "TV", "Cucina");
+        add(f, "climate.third", "Zona notte", "Soffitta");
+    });
+    let tv = |place: &str, words: &str| json!({"domain": "media_player", "service": "turn_off", "area": place, "place_words": words});
+    for words in ["la TV", "la televisione", "il televisore"] {
+        h.say(&format!("Spegni {words}"), false);
+        h.no(tv("Cucina", words));
+        assert_eq!(h.control(tv("", words))["done"], json!(["TV"]), "{words}");
+    }
+    // The only heating of the house, with no word for it; not for the light.
+    let warm = json!({"entity_id": "climate.third", "service": "set_temperature",
+        "data": {"temperature": 21}, "place_words": ""});
+    for said in ["Metti 21 gradi", "Metti il clima a 21"] {
+        h.say(said, false);
+        assert_eq!(
+            h.control(warm.clone())["done"],
+            json!(["Zona notte"]),
+            "{said}"
+        );
+    }
+    h.say("Metti 21 gradi", false);
+    let mut missing = warm.clone();
+    missing.as_object_mut().unwrap().remove("place_words");
+    assert_eq!(h.control(missing.clone())["done"], json!(["Zona notte"]));
+    h.say("Spegni la luce", false);
+    for words in ["", "la luce"] {
+        let mut args = warm.clone();
+        args["place_words"] = json!(words);
+        h.no(args);
+    }
+    h.no(missing);
+    h.say("Metti 21 gradi qui", false);
+    let mut args = warm;
+    args["place_words"] = json!("qui");
+    h.no(args);
+}
+
+/// Some models take no more than 1024 characters for a tool.
+#[test]
+fn the_descriptions_are_short_enough() {
+    let h = H::new("short", &WORDS[0]);
+    for t in h.b.mcp_tools() {
+        let n = t.description.chars().count();
+        assert!(n <= 1024, "{}: {n}", t.name);
     }
 }
 

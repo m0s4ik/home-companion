@@ -105,12 +105,14 @@ other covers and valves only after a spoken yes the satellite heard).
 - **Which devices** (`crates/brain/src/aim.rs`): models sometimes make up a room nobody said. The model understands
   the sentence, the brain only checks facts. With the target the model quotes the user's own words for it
   (`place_words`), and they must be in the sentence Home Assistant transcribed, or, in a follow-up ("and in the
-  kitchen?", "yes, that one"), in the last two minutes of talk. No words, or words that name nothing ("the light",
-  "here"): this device's room, and a call for any other place is refused. Words that were said: the call is done **as
-  it is**, unless they are the very name of another room or device. The brain never swaps one target for another: it
-  does what it was given, or refuses with what to do instead. The whole house needs its words too ("all the lights"),
-  and what is left out of it is a parameter (`except`). A repeat has its own words (`repeat_words`), and `daily` is
-  refused when they were "every weekday". Without `place_words` (older instructions) the name of the room or of the
+  kitchen?", "yes, that one"), in the last two minutes of talk. No words, or words that name nothing (the verb, a
+  courtesy, a time, "the light", "here"): this device's room, and a call for any other place is refused, unless it is
+  for the only fan, heating or TV of the house. Words that were said: the call is done **as it is**, unless they are
+  the very name of another room or device; a name that devices of several rooms share is this room's, or it is asked.
+  The brain never swaps one target for another: it does what it was given, or refuses with what to do instead. The
+  whole house needs words that say all of it ("all the lights"), or something left out in the sentence, which is a
+  parameter (`except`). A repeat has its own words (`repeat_words`), which must say how often, and `daily` is refused
+  when they were "every weekday" or "on Mondays". Without `place_words` (older instructions) the name of the room or of the
   device must be in the sentence. Without a sentence (Home Assistant's text chat) the model is taken at its word. All
   of it comes **before** the gates, which judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what

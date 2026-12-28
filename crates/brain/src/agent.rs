@@ -26,6 +26,7 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod planned;
+pub(crate) use planned::is_time;
 
 pub struct Brain {
     cfg: Config,
@@ -192,11 +193,11 @@ fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
 const LEGACY_TURN: u64 = 1 << 62;
 
 /// Which devices a house command is for ([`crate::aim`]): what both tools take.
-const PLACE_WORDS: &str = "the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'all the \
-     lights'), copied from this request, or from the turn just before if they go on from it. '' if they \
-     named none ('accendi la luce', 'close the blind')";
-const AREA: &str = "the room the user named: every device of this domain in it; 'whole house' if they said all of \
-     them. Leave it out when they named no room";
+const PLACE_WORDS: &str = "only the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'the \
+     lamp in the hall', 'all the lights'), not the verb or the time, copied from this request, or from the turn \
+     just before if they go on from it. '' if they named none ('accendi la luce', 'close the blind')";
+const AREA: &str = "the room the user named: every device of this domain in it; 'whole house' only if they said all \
+     of them. Leave it out when they named no room";
 const EXCEPT: &str = "the rooms or devices the user wants left out: ['kitchen'] for 'all the lights but the kitchen'";
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
@@ -2381,24 +2382,20 @@ impl Brain {
             v.push(ToolSpec {
                 name: "home_control",
                 description: "Do something on a device NOW (at a time or after a while: home_later), \
-                              at once (no need to call home_entities first: \
-                              entity_id may be the device's name as the user said it): a service of \
-                              its own domain (light: turn_on, \
-                              turn_off, toggle with data brightness_pct; cover: open_cover, \
-                              close_cover, stop_cover, set_cover_position with data position; climate: \
-                              set_temperature with data temperature; media_player: media_pause, \
-                              volume_set…). If the result has asked, say nothing: the question is on \
-                              the screen and the device listens for the answer. Locks, alarms, doors, \
-                              gates and garage doors are never controlled by voice. For a whole room or \
-                              several devices ('spegni le luci del soggiorno', 'turn off the kitchen \
-                              lights') give area (and domain) or entity_ids instead of entity_id: one \
-                              call does every device that may be done at once, and says which ones; \
-                              never pick just one of them. Always copy into place_words the user's own \
-                              words for the room or the device: 'spegni la luce in cucina' = area \
-                              Cucina, place_words 'in cucina'. They named none ('accendi la luce', \
-                              'close the blind') = place_words '' and domain, no area and no entity_id: \
-                              this device's room is meant. 'All the lights' = area 'whole house'. Never \
-                              guess a room.",
+                              at once (home_entities first is not needed): a service of its own \
+                              domain (light: turn_on, turn_off, toggle with data brightness_pct; \
+                              cover: open_cover, close_cover, stop_cover, set_cover_position; \
+                              climate: set_temperature; media_player: media_pause, volume_set…). If \
+                              the result has asked, say nothing: the question is on the screen and \
+                              the device listens for the answer. Never locks, alarms, doors, gates or \
+                              garage doors. One device: entity_id, its id or its name as the user \
+                              said it. A whole room or several devices: area (and domain) or \
+                              entity_ids, in one call; never pick just one of them. Always copy into \
+                              place_words the user's own words for the room or the device, without \
+                              the verb: 'spegni la luce in cucina' = area Cucina, place_words 'in \
+                              cucina'. They named none ('accendi la luce') = place_words '' and \
+                              domain, no area and no entity_id: this device's room is meant. 'All the \
+                              lights' = area 'whole house'. Never guess a room.",
                 parameters: obj(
                     json!({
                         "entity_id": {"type": "string"},

@@ -179,6 +179,15 @@ impl Sentence<'_> {
         assert!(done.is_err(), "{:?}: {args}: {done:?}", self.said);
     }
 
+    /// The same, in the sentence itself.
+    fn names(&self, name: &str) -> bool {
+        let said = Said {
+            text: self.said.text.clone(),
+            ..Said::default()
+        };
+        Sentence { said, ..*self }.has(name)
+    }
+
     /// Whether all the words of a name are there, in any sentence.
     fn has(&self, name: &str) -> bool {
         let words = |s: &str| -> Vec<String> {
@@ -214,7 +223,13 @@ fn the_right_call_is_done_as_it_is() {
             for area in ["", s.here] {
                 let here = home.at(domain, s.here);
                 s.does(json!({"area": area, "place_words": ""}), here.clone());
-                s.does(json!({"area": area}), here);
+                // Without the parameter: "I'm going to the kitchen" needs a second look.
+                let named = |r: &&Room| r.names[0] != s.here && s.names(&r.names[0]);
+                if area.is_empty() && home.rooms.iter().any(|r| named(&r)) {
+                    s.refused(json!({}));
+                } else {
+                    s.does(json!({"area": area}), here);
+                }
             }
             return;
         }
@@ -271,8 +286,8 @@ fn what_nobody_named_is_never_touched() {
         s.refused(json!({"area": "whole house", "place_words": ""}));
         s.refused(json!({"area": "whole house"}));
         s.refused(json!({"area": "Pantry", "place_words": ""}));
-        // "The lamp" is of this room.
-        if !["", "lampada"].contains(&s.quote) {
+        // "The lamp", or "the lights", are of this room.
+        if !["", "lampada", "le luci"].contains(&s.quote) {
             s.refused(json!({"place_words": s.quote}));
         }
         for room in &s.home.rooms {
@@ -280,16 +295,20 @@ fn what_nobody_named_is_never_touched() {
             if there.is_empty() || name == s.here {
                 continue;
             }
-            s.refused(json!({"area": name, "place_words": ""}));
-            s.refused(json!({"entity_id": there[0], "place_words": ""}));
-            s.refused(json!({"entity_ids": there, "place_words": ""}));
+            // The only fan, or heating, of the house needs no name.
+            let only = there.len() == s.home.at(domain, "*").len();
+            if !only || ["light", "cover"].contains(&domain) {
+                s.refused(json!({"area": name, "place_words": ""}));
+                s.refused(json!({"entity_id": there[0], "place_words": ""}));
+                s.refused(json!({"entity_ids": there, "place_words": ""}));
+            }
             if !s.has(name) {
                 s.refused(json!({"area": name, "place_words": name}));
                 // "The fan", and all of them are there.
                 if there.len() < s.home.at(domain, "*").len() {
                     s.refused(json!({"area": name}));
                 }
-                if !s.said.follows {
+                if !s.said.follows && !only {
                     s.refused(json!({"area": name, "place_words": all}));
                 }
             }
@@ -303,4 +322,77 @@ fn what_nobody_named_is_never_touched() {
             }
         }
     });
+}
+
+/// The verb with the kind ("turn off the light"), a time or a courtesy, quoted from the sentences
+/// that name nothing: they are no place, neither for another room nor for the whole house.
+#[test]
+fn a_verb_and_a_kind_name_nothing() {
+    const VERBS: &str = "speg spen acce chiud abbass alza tira mett turn kill close off \
+         mach schalt aus doe uit zet";
+    const LIGHT: &str = "luce luci light lights licht lichter lampen";
+    const COVER: &str = "tapparella blind rollladen rolluik";
+    const ASIDE: &str = "per favore|per piacere|per cortesia|gentilmente|grazie|grazie mille|alle undici e mezza|\
+         tra un'oretta|tra un minuto|lunedì alle nove|alle ventidue e trenta|all'una|a mezzanotte|di notte|\
+         tutto il giorno|di tutta la stanza|tutte le luci qui|al trenta per cento|please|would you kindly|\
+         in a sec|at night|all the lights in the room|bitte|kannst du mal kurz|alsjeblieft|kun je|\
+         spegni la luce per favore|could you dim the lights|prima di cena|buonanotte";
+    let homes = homes();
+    let mut n = 0;
+    sentences(&homes, &mut |s| {
+        let (domain, target) = s.domain();
+        if target != "here" {
+            return;
+        }
+        let kinds = if domain == "cover" { COVER } else { LIGHT };
+        let words: Vec<&str> = s.said.text.split_whitespace().collect();
+        let low = |w: &str| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        };
+        let verb = |w: &&&str| VERBS.split_whitespace().any(|v| low(w).starts_with(v));
+        let mut quotes: Vec<String> = Vec::new();
+        for (i, w) in words.iter().enumerate() {
+            if !kinds.split_whitespace().any(|k| k == low(w)) {
+                continue;
+            }
+            if let Some(back) = words[..i].iter().rev().take(5).position(|w| verb(&w)) {
+                quotes.push(words[i - back - 1..=i].join(" "));
+            }
+            if let Some(on) = words[i + 1..].iter().take(2).position(|w| verb(&w)) {
+                quotes.push(words[i..i + on + 2].join(" "));
+            }
+        }
+        // "All the lights" says a lot; past a comma, it is another thing.
+        quotes.retain(|q| {
+            let mut w = q.split_whitespace().map(low);
+            !q.contains(',') && !w.any(|w| w.starts_with("tutt") || w == "all" || w == "alle")
+        });
+        n += quotes.len();
+        let text = s.said.text.to_lowercase();
+        let aside = ASIDE.split('|').filter(|a| text.contains(a));
+        quotes.extend(aside.map(String::from));
+        quotes.sort();
+        quotes.dedup();
+        for quote in &quotes {
+            s.refused(json!({"area": "whole house", "place_words": quote}));
+            for room in &s.home.rooms {
+                let (name, there) = (&room.names[0], s.home.at(domain, &room.names[0]));
+                if name == s.here || there.is_empty() || there.len() == s.home.at(domain, "*").len()
+                {
+                    continue;
+                }
+                s.refused(json!({"area": name, "place_words": quote}));
+                // "Di notte" is not for a light called "Notte", but nobody can tell.
+                let e = s.home.devices.iter().find(|e| e.entity_id == there[0]);
+                if !quote.contains(&e.unwrap().name.to_lowercase()) {
+                    s.refused(json!({"entity_id": there[0], "place_words": quote}));
+                }
+            }
+            // For this room, they are as good as none.
+            let here = s.home.at(domain, s.here);
+            s.does(json!({"place_words": quote}), here);
+        }
+    });
+    assert!(n > 200, "{n}");
 }

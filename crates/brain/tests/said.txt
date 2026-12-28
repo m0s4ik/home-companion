@@ -205,6 +205,8 @@ Salotto | in salotto | Ho cambiato idea, spegnila | < Fatto. > Accendi la luce i
 Salotto | in salotto | Troppo forte, abbassala | < Fatto. > Accendi la luce in salotto
 =Piantana | piantana | Spegnila | < Fatto. > Accendi la piantana
 Salotto | in salotto | E in salotto? | < Fatto. > Spegni la luce
+Salotto | la luce in salotto | E in salotto? | < Fatto. > Spegni la luce
+* - Cucina | le luci | Spegni le luci tranne la cucina
 Salotto | in salotto | Anche in salotto | < Ho spento la luce in cucina. > Spegni la luce in cucina
 here | | Spegni la luce | < In camera da letto ci sono 21 gradi. > Quanti gradi ci sono in camera da letto?
 here | | Adesso spegni la luce | < Ho chiuso la tapparella in salotto. > Chiudi la tapparella in salotto
@@ -222,8 +224,8 @@ switch:=Macchina del caffè | macchina del caffè | Accendi la macchina del caff
 switch:=Presa albero | albero | Accendi l'albero
 cover:* | tutte le tapparelle | Chiudi tutte le tapparelle
 =Lampadario | il lampadario in salotto | Spegni il lampadario in salotto
-=Lampadario (Camera da letto) | lampadario | Spegni il lampadario in camera
-=Lampadario (Camera da letto) | lampadario | Spegni il lampadario della camera da letto
+=Lampadario (Camera da letto) | lampadario in camera | Spegni il lampadario in camera
+=Lampadario (Camera da letto) | lampadario della camera da letto | Spegni il lampadario della camera da letto
 =Piantana | la piantana | Spegni la piantana
 =Piantana | la piantana in salotto | Spegni la piantana in salotto
 =Sottopensile | il sottopensile | Spegni il sottopensile
@@ -309,6 +311,8 @@ Corridoio | del corridoio | Spegni la luce del bagno e del corridoio
 * - Cucina | tutte le luci | Spegni tutte le luci eccetto quelle di questa stanza
 * - Cucina | le altre luci della casa | Spegni le altre luci della casa
 * | tutto | Spegni tutto
+* | Spegni tutto | Spegni tutto
+* | Tutte le luci | Tutte le luci
 * | tutte le luci di casa | Spegni tutte le luci di casa
 * | tutte le luci della casa | Spegni tutte le luci della casa, andiamo via
 * | tutte le luci | Vai a spegnere tutte le luci

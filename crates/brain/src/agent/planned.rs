@@ -22,7 +22,8 @@
 //!   looks right after its time ([`Brain::later_pass`]), any other when it reads the list. One
 //!   that did not run stays in the list for a week, and the device that made it says so once.
 
-use std::sync::{MutexGuard, TryLockError};
+use std::collections::HashSet;
+use std::sync::{LazyLock, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -304,18 +305,14 @@ pub(super) fn spec() -> ToolSpec {
         name: "home_later",
         description: "Do something on a device of the house LATER, at a time or after a while, once \
                       or repeating: 'alle 8 metti la tapparella della camera al 20%', 'tra mezz'ora \
-                      spegni la luce', 'every weekday at 7 open the blinds', 'turn the heating to 18 \
-                      at eleven tonight'. Same arguments as home_control, plus when and repeat: \
-                      place_words are the user's own words for the room or the device, '' and no area \
-                      if they named none. Home \
-                      Assistant runs it at that time, also with this device off. NOT for now \
+                      spegni la luce', 'every weekday at 7 open the blinds'. Same arguments as \
+                      home_control, also place_words, plus when and repeat. NOT for now \
                       (home_control), NOT to be reminded of something (schedule), NOT to ring (timer, \
                       alarm). It cannot wait for something to happen (sunset, somebody coming home, a \
                       temperature): say so. Only an exact result: turn_on, turn_off, a position, a \
                       temperature; no toggle, no 'by 30% more', since nobody knows the state at that \
-                      time. The rules are home_control's, applied now: locks, alarms, doors, gates and \
-                      garage doors never. If the result has asked, say nothing: the question, with day \
-                      and time, is on the screen and the device hears the answer. If it has scheduled, \
+                      time. The rules are home_control's, applied now. If the result has asked, say \
+                      nothing: the question, with day and time, is on the screen and the device hears the answer. If it has scheduled, \
                       say back what, the day and the time (in_words). One call for one time; to change \
                       one, cancel_job and a new call. list_jobs shows them, cancel_job takes one away.",
         parameters: json!({"type": "object", "properties": {
@@ -433,10 +430,21 @@ fn names_a_time(text: &str) -> bool {
 /// 0 to 59, in digits or in words, but for "one", which is also an article.
 fn is_number(w: &str) -> bool {
     use reflex::slots::{de_number, en_number, it_number, nl_number};
-    w.bytes().all(|b| b.is_ascii_digit())
-        || (2..=59).any(|n| {
-            w == it_number(n) || w == en_number(n) || w == nl_number(n) || w == de_number(n)
-        })
+    static WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        let all = |n| [it_number(n), en_number(n), nl_number(n), de_number(n)];
+        (2..=59).flat_map(all).map(|w| fold(&w)).collect()
+    });
+    w.bytes().all(|b| b.is_ascii_digit()) || WORDS.contains(&fold(w))
+}
+
+/// Whatever its accents: "fünf" is "funf".
+fn fold(w: &str) -> String {
+    crate::intercom::words(w).concat()
+}
+
+/// A word that says a time by itself, or a number.
+pub(crate) fn is_time(w: &str) -> bool {
+    is_number(w) || TIMES.iter().any(|l| l.split(' ').any(|k| k == w))
 }
 
 /// What follows a number is a share or a temperature: "at 20%", "um 21 Grad".
@@ -545,7 +553,8 @@ impl Brain {
             && let Some(said) = self.heard_now()
         {
             let quote = get("repeat_words");
-            said.repeats(repeat == Repeat::Daily, quote).map_err(bad)?;
+            said.repeats(repeat == Repeat::Daily, quote, self.has_words())
+                .map_err(bad)?;
         }
         let home = self.home(true).map_err(|e| self.why_not_exposed(ha, e))?;
         let actions = self.aimed(&home, args).map_err(bad)?;
