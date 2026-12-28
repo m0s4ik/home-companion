@@ -64,6 +64,9 @@ const CONFIG: &str = "/api/config/automation/config/";
 /// What the model is told when nobody said when.
 pub(super) const NO_TIME_SAID: &str = "the user did not say a time: nothing was set. To do it now \
      call home_control; if the time is missing, ask for it";
+/// What the model is told when nobody asked to take a command away.
+const NOT_ASKED_OFF: &str = "the user did not ask to cancel or change one: nothing was cancelled. If \
+     they may want it, ask them which one to cancel";
 
 /// Why a command for later was not made, read or taken away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,54 +339,129 @@ pub(super) fn spec() -> ToolSpec {
     }
 }
 
-/// Whether a sentence says a time or a while: a number, or one of these words (Italian, English,
-/// Dutch, German). Loose on purpose: it only stops a model that plans what nobody asked for.
+/// Words that say a time or a while by themselves.
+const TIMES: [&str; 4] = [
+    // Italian
+    "domani dopodomani domattina oggi stasera stanotte stamattina stamani stamane mattina mattino \
+     pomeriggio serata mezzogiorno mezzanotte mezzora mezzoretta oretta ore minuto minuti secondi \
+     giorni sere notti settimana settimane feriali tardi lunedì lunedi martedì martedi mercoledì \
+     mercoledi giovedì giovedi venerdì venerdi sabato domenica",
+    // English
+    "tomorrow today tonight afternoon noon midday midnight hour hours minute minutes seconds later \
+     mornings evenings nights days daily week weeks weekly weekday weekdays weekend weekends monday \
+     tuesday wednesday thursday friday saturday sunday mondays tuesdays wednesdays thursdays \
+     fridays saturdays sundays",
+    // Dutch
+    "morgen overmorgen vandaag vanavond vannacht vanochtend vanmorgen vanmiddag ochtend ochtends \
+     middag middags avonds nachts middernacht uur uren uurtje minuut minuten seconden kwartier \
+     kwartiertje straks dagen dagelijks werkdagen doordeweeks maandag dinsdag woensdag donderdag \
+     vrijdag zaterdag zondag",
+    // German
+    "heute übermorgen früh morgens vormittag vormittags nachmittag nachmittags mittag mittags \
+     abends nachts mitternacht uhr stunde stunden sekunden viertelstunde später tage tagen täglich \
+     woche wochen wöchentlich werktags wochentags wochenende montag dienstag mittwoch donnerstag \
+     freitag samstag sonntag",
+];
+
+/// The same in more words, "#" being a number: what "eight" or "night" need beside them to be a
+/// time ("the two lamps", "the night light" and "ogni luce" are none).
+const TIME_PHRASES: [&str; 4] = [
+    "alle #|all una|dalle #|ore #|verso le #|dopo le #|entro le #|per le #|prima delle #|tra #|\
+     fra #|tra poco|fra poco|# ora|un ora|mezz ora|mezza ora|quarto d ora|di sera|di notte|\
+     di giorno|la sera|la notte|questa sera|questa notte|ogni sera|ogni notte|ogni giorno",
+    "at #|at one|in #|by #|by one|until #|till #|before #|after #|around #|# am|# pm|# a m|# p m|\
+     o clock|half past|quarter past|quarter to|at night|in the morning|in the evening|\
+     in the night|this morning|this evening|every morning|every evening|every night|every day|\
+     each morning|each evening|each night|each day",
+    "om #|om één|over #|tegen #|rond #|vanaf #|na #|half #|kwart voor|kwart over|in de avond|\
+     in de nacht|deze avond|deze nacht|elke avond|elke nacht|elke dag|iedere avond|iedere nacht|\
+     iedere dag",
+    "um #|um eins|gegen #|ab #|nach #|halb #|viertel nach|viertel vor|am abend|in der nacht|\
+     diesen abend|diese nacht|jeden abend|jede nacht|jeden tag",
+];
+
+/// Whether a sentence says a time or a while ("at eight", "in ten minutes", "tomorrow"), in
+/// Italian, English, Dutch or German. Only a brake on a model that plans what nobody asked for: it
+/// is loose on purpose, a time refused is worse than one let through.
 fn names_a_time(text: &str) -> bool {
-    const WORDS: [&str; 4] = [
-        // Italian
-        "domani dopodomani oggi stasera stanotte stamattina stamani mattina mattino \
-         pomeriggio sera notte mezzogiorno mezzanotte mezz mezza mezzora ore minuto minuti \
-         secondi tra fra ogni giorno giorni settimana feriali dopo tardi lunedì lunedi \
-         martedì martedi mercoledì mercoledi giovedì giovedi venerdì venerdi sabato \
-         domenica",
-        // English
-        "tomorrow today tonight morning afternoon evening night noon midnight clock hour \
-         hours minute minutes seconds half quarter later after every day daily week weekly \
-         weekday weekdays weekend monday tuesday wednesday thursday friday saturday sunday",
-        // Dutch
-        "morgen overmorgen vandaag vanavond vannacht vanochtend vanmiddag ochtend ochtends \
-         middag avond avonds nacht middernacht uur uren minuut minuten seconden kwartier \
-         straks elke iedere dag dagelijks over werkdagen doordeweeks maandag dinsdag \
-         woensdag donderdag vrijdag zaterdag zondag",
-        // German
-        "heute übermorgen abend abends nachts früh morgens vormittag nachmittag mittag \
-         mittags mitternacht uhr stunde stunden sekunden halbe halben viertelstunde später \
-         jeden jede tag täglich woche werktags wochentags wochenende montag dienstag \
-         mittwoch donnerstag freitag samstag sonntag",
-    ];
     let t = text.to_lowercase();
+    // "20:30": the one number that is a time by itself.
+    let digits = |s: Option<char>| s.is_some_and(|c| c.is_ascii_digit());
+    let clock = |(i, _): (usize, &str)| {
+        digits(t[..i].chars().next_back()) && digits(t[i + 1..].chars().next())
+    };
+    if t.match_indices(':').any(clock) {
+        return true;
+    }
+    let t = t.replace('%', " % ").replace('°', " ° ");
     let words: Vec<&str> = t
-        .split(|c: char| !c.is_alphanumeric())
+        .split(|c: char| !c.is_alphanumeric() && c != '%' && c != '°')
         .filter(|w| !w.is_empty())
         .collect();
-    let said = |w: &str| {
-        w.bytes().any(|b| b.is_ascii_digit())
-            || WORDS.iter().any(|l| l.split(' ').any(|k| k == w))
-            || {
-                use reflex::slots::{de_number, en_number, it_number, nl_number};
-                // Not "one", which is also an article.
-                (2..=24).any(|n| {
-                    w == it_number(n) || w == en_number(n) || w == nl_number(n) || w == de_number(n)
-                })
-            }
+    let time = |w: &str| {
+        let unit = w.trim_matches(|c: char| c.is_ascii_digit());
+        // "8pm", "20h30", "30min"
+        (digits(w.chars().next()) && ["am", "pm", "h", "u", "uhr", "uur", "min"].contains(&unit))
+            || TIMES.iter().any(|l| l.split(' ').any(|k| k == w))
     };
-    words.iter().any(|w| said(w))
-        || words.windows(2).any(|w| {
-            matches!(
-                w,
-                ["all", "una"] | ["at", "one"] | ["om", "één" | "een"] | ["um", "eins"]
-            )
+    let phrase = |p: &str| {
+        let p: Vec<&str> = p.split(' ').collect();
+        (0..words.len()).any(|i| {
+            words[i..].len() >= p.len()
+                && p.iter()
+                    .zip(&words[i..])
+                    .all(|(p, w)| if *p == "#" { is_number(w) } else { p == w })
+                && !(p.last() == Some(&"#") && is_measure(&words[i + p.len()..]))
         })
+    };
+    // "Eight and a half", to "when?".
+    const AROUND: &str = "le e un una uno mezza quarto meno circa in punto one and a half quarter past \
+         to about een één en over voor kwart eins und halb viertel vor nach dopo";
+    let bare = |w: &&str| is_number(w) || AROUND.split(' ').any(|k| k == *w);
+    words.iter().any(|w| time(w))
+        || TIME_PHRASES.iter().any(|l| l.split('|').any(phrase))
+        || (!words.is_empty() && words.iter().all(bare))
+        // "Spegnila dopo".
+        || words.last() == Some(&"dopo")
+}
+
+/// 0 to 59, in digits or in words, but for "one", which is also an article.
+fn is_number(w: &str) -> bool {
+    use reflex::slots::{de_number, en_number, it_number, nl_number};
+    w.bytes().all(|b| b.is_ascii_digit())
+        || (2..=59).any(|n| {
+            w == it_number(n) || w == en_number(n) || w == nl_number(n) || w == de_number(n)
+        })
+}
+
+/// What follows a number is a share or a temperature: "at 20%", "um 21 Grad".
+fn is_measure(next: &[&str]) -> bool {
+    const UNITS: &str = "% ° percent percento procent prozent gradi grado degrees degree graden graad \
+         grad kelvin";
+    next.first()
+        .is_some_and(|w| UNITS.split(' ').any(|u| u == *w))
+        || matches!(next, ["per", "cento" | "cent", ..])
+}
+
+/// Words of a request to take a command away, or to change it (the old one goes and a new one is
+/// made): Italian, English, Dutch and German, a word's start is enough.
+const ASK_CANCEL: [&str; 4] = [
+    "annull|disdi|cancell|togli|rimuov|elimin|leva |lascia |non |ferma|basta|smett|disattiv|sposta|\
+     cambi|modific|anticip|posticip|rimand|ritard|anzi|invece|meglio|facciamo",
+    "cancel|remove|delete|call off|get rid|drop|scrap|clear|forget|never mind|nevermind|don't|\
+     don’t|do not|not |no longer|stop|skip|undo|change|move|postpone|delay|push|earlier|instead|\
+     rather|actually|better|make it",
+    "annule|verwijder|schrap|haal|niet|geen|hoeft|laat maar|vergeet|wijzig|verander|verzet|verplaats|\
+     verschuif|uitstel|stel uit|eerder|liever|toch|beter|maak er",
+    "absag|abbrech|brich|storn|lösch|entfern|streich|nimm|nicht|kein|vergiss|änder|verschieb|\
+     verleg|früher|später|lieber|doch|stattdessen|besser",
+];
+
+fn asks_to_cancel(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ASK_CANCEL.iter().any(|l| l.split('|').any(|w| t.contains(w)))
+        // "Sag den Rollladen um acht ab".
+        || t.trim_end_matches(|c: char| !c.is_alphanumeric()).ends_with(" ab")
 }
 
 /// A number that differs between two commands made in the same millisecond, here or on another
@@ -408,15 +486,29 @@ fn refused(r: &Rest) -> Trouble {
 }
 
 impl Brain {
-    /// Whether the user's sentence (or one it goes on from) says when. In a language without
-    /// words here there is nothing to judge by.
+    /// Whether the user's sentence (or one it goes on from) says when.
     pub(super) fn asked_for_later(&self) -> bool {
+        !self.has_words()
+            || self.asked_in_turn(|t| {
+                names_a_time(&t.text) || t.before.iter().any(|s| names_a_time(s))
+            })
+    }
+
+    /// The same for taking one away, or changing it; or a yes to what the agent asked ("shall I
+    /// cancel it?").
+    fn asked_to_cancel(&self) -> bool {
+        !self.has_words()
+            || self.asked_in_turn(|t| {
+                asks_to_cancel(&t.text)
+                    || t.before.iter().any(|s| asks_to_cancel(s))
+                    || (!t.before.is_empty() && self.answer_words().classify(&t.text) == Some(true))
+            })
+    }
+
+    /// The language spoken here has its words above: in another there is nothing to judge by.
+    fn has_words(&self) -> bool {
         let code = self.language();
-        let known = ["it", "en", "nl", "de"];
-        if !known.contains(&code.split(['-', '_']).next().unwrap_or("")) {
-            return true;
-        }
-        self.asked_in_turn(|t| names_a_time(&t.text) || t.before.iter().any(|s| names_a_time(s)))
+        ["it", "en", "nl", "de"].contains(&code.split(['-', '_']).next().unwrap_or(""))
     }
 
     /// `home_later`: the plan and the gates of `home_control`, on the devices as they are in
@@ -670,8 +762,9 @@ impl Brain {
         Ok(r)
     }
 
-    /// `cancel_job`: a reminder (a number) or a command for later (its id). A command that is
-    /// not wholly about this room, with the room lock on, is a question with the PIN.
+    /// `cancel_job`: a reminder (a number) or a command for later (its id), which goes only when
+    /// the user asked: it may be another device's, and repeating. One that is not wholly about
+    /// this room, with the room lock on, is a question with the PIN.
     pub(super) fn cancel_planned(&self, id: &Value) -> Result<Value, String> {
         let id = match id {
             Value::String(s) => s.trim().to_string(),
@@ -683,6 +776,9 @@ impl Brain {
                 Ok(_) => Err(format!("no reminder {n} to cancel")),
                 Err(e) => Err(e.to_string()),
             };
+        }
+        if !self.asked_to_cancel() {
+            return Err(NOT_ASKED_OFF.into());
         }
         let (ha, now, p) = self.find(&id).map_err(|e| e.text)?;
         if !p.pin {
@@ -1370,6 +1466,37 @@ mod tests {
             "zet de lamp straks uit",
             "Schalte das Licht um elf aus",
             "Mach den Rollladen übermorgen auf",
+            // The hour in other ways.
+            "spegni la luce verso le 8 di sera",
+            "domattina alza la tapparella",
+            "tra un’ora spegni la luce",
+            "accendi la ventola per un'ora",
+            "fra un quarto d'ora chiudi",
+            "chiudi le tapparelle ogni sera",
+            "spegnila dopo",
+            "metti il riscaldamento a 21 gradi alle 7",
+            "20:30 luce spenta",
+            "turn on the lamp at 8pm",
+            "lamp off by eight",
+            "turn it off in ten",
+            "doe de lamp uit om 20u30",
+            "at half past ten close the blinds",
+            "set the lamp to 20% at 8",
+            "every night turn off the lights",
+            "Doe het licht om half acht uit",
+            "elke avond de rolluiken dicht",
+            "Mach das Licht um halb acht aus",
+            "jeden Abend die Rollläden zu",
+            "am Abend das Licht an",
+            "viertel nach acht das Licht aus",
+            // The answer to "when?".
+            "alle otto",
+            "otto e mezza",
+            "le 8 e 30",
+            "eight",
+            "half past eight",
+            "halb neun",
+            "half negen",
         ] {
             assert!(names_a_time(yes), "{yes}");
         }
@@ -1382,8 +1509,68 @@ mod tests {
             "close the blind in the kitchen",
             "doe het licht uit in de keuken",
             "mach das Licht in der Küche aus",
+            // A number is not a time.
+            "metti la luce del soggiorno al 20%",
+            "metti la tapparella al venti per cento",
+            "accendi due luci",
+            "accendi le 2 luci del bagno",
+            "metti il riscaldamento a 21 gradi",
+            "set the light to 20 percent",
+            "put the blind at 20%",
+            "set the heating at 21 degrees",
+            "turn on the two lamps",
+            "zet de lamp op 20 procent",
+            "zet de verwarming op 21 graden",
+            "Stell die Heizung auf 21 Grad",
+            "Dimm das Licht auf 20%",
+            "schalte zwei Lampen ein",
+            // Nor are these words, by themselves.
+            "spegni le luci della zona giorno e della zona notte",
+            "spegni ogni luce",
+            "accendi la luce tra il divano e la finestra",
+            "metti la tapparella a mezza altezza",
+            "turn on the night light",
+            "turn off every light",
+            "open the blind half way",
+            "turn off the lights all over the house",
+            "elke lamp uit",
+            "jede Lampe aus",
         ] {
             assert!(!names_a_time(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_cancels() {
+        for yes in [
+            "Annulla quello delle 8",
+            "togli il comando della tapparella",
+            "non chiudere più le tapparelle la sera",
+            "sposta la tapparella alle nove",
+            "anzi, alle nove",
+            "Cancel the light tomorrow",
+            "don't close the blinds tonight",
+            "make it nine",
+            "move the blind to nine",
+            "Annuleer het licht van morgen",
+            "Laat maar, het rolluik hoeft niet dicht",
+            "Sag den Rollladen um acht ab.",
+            "Lösch das von acht Uhr",
+            "Doch lieber um neun",
+        ] {
+            assert!(asks_to_cancel(yes), "{yes}");
+        }
+        for no in [
+            "Che comandi ho in programma?",
+            "cosa c'è in programma domani?",
+            "a che ora si chiudono le tapparelle?",
+            "What is scheduled?",
+            "what will you do at eight?",
+            "Wat staat er gepland voor morgen?",
+            "Was ist für heute geplant?",
+            "Sag mir, was ab acht geplant ist",
+        ] {
+            assert!(!asks_to_cancel(no), "{no}");
         }
     }
 

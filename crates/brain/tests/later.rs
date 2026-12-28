@@ -970,6 +970,12 @@ fn only_when_the_user_said_a_time() {
     l.set("light.kids", "turn_off", EIGHT);
     l.turn(3, "Turn it off at eleven", None, false);
     l.set("light.kids", "turn_off", "2026-11-08T23:00:00+01:00");
+    // A number is not a time.
+    l.turn(4, "Set the lamp to 20%", None, false);
+    l.no("light.kids", "turn_on", EIGHT);
+    l.turn(5, "Turn on the two lamps", None, false);
+    l.no("light.kids", "turn_on", EIGHT);
+    assert_eq!(l.ids().len(), 2);
 }
 
 /// In the turn of the yes the model calls again what it had asked, with "in half an hour" worked
@@ -1054,6 +1060,48 @@ fn a_yes_does_not_double_what_was_set_at_once() {
     assert!(r["scheduled"][0]["already"].is_string(), "{r}");
     assert_eq!(r["scheduled"][0]["in_words"], "Today at 16:30", "{r}");
     assert_eq!(l.ids().len(), 1);
+}
+
+#[test]
+fn a_command_goes_only_when_the_user_asked() {
+    let l = L::new("asked-off");
+    let r = l.call(
+        "home_later",
+        json!({"entity_id": "light.kids", "service": "turn_off", "when": EIGHT, "repeat": "daily"}),
+    );
+    let id = r["scheduled"][0]["id"].as_str().unwrap().to_string();
+    let other = l.set("switch.kids", "turn_off", EIGHT);
+    l.turn(1, "What is scheduled for tonight?", None, false);
+    let r = l.call("cancel_job", json!({"id": id}));
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was cancelled"),
+        "{r}"
+    );
+    assert_eq!(l.ids().len(), 2);
+    // "Which one?", and the answer.
+    l.turn(2, "Cancel the one at eight", None, false);
+    l.request(json!({"cmd": "turn.end", "id": 2, "said": "Which one?"}));
+    l.turn(3, "The lamp", None, true);
+    assert_eq!(
+        l.call("cancel_job", json!({"id": id}))["cancelled"],
+        "Turn off Kids lamp"
+    );
+    let again = l.set("light.kids", "turn_off", EIGHT);
+    // "Shall I cancel it?"
+    l.turn(5, "What is scheduled?", None, false);
+    l.request(json!({"cmd": "turn.end", "id": 5, "said": "The lamp. Shall I cancel it?"}));
+    l.turn(6, "Yes", None, true);
+    let r = l.call("cancel_job", json!({"id": again}));
+    assert_eq!(r["cancelled"], "Turn off Kids lamp", "{r}");
+    // To change one is to cancel it and make another.
+    l.turn(7, "Make the fan nine instead", None, false);
+    assert_eq!(
+        l.call("cancel_job", json!({"id": other}))["cancelled"],
+        "Turn off Kids fan"
+    );
 }
 
 #[test]
