@@ -6452,13 +6452,14 @@ mod tests {
         assert!(cfg.auth.has_token() && !cfg.auth.is_linked());
         let own = format!("mcp-{}", State::load(&file).mcp_entry);
         let (ev, told) = channel();
-        let t = Instant::now();
+        // Both clocks read once: a second that ended in between would make the day's check early.
+        let (t, wall) = (Instant::now(), auth::now_secs());
         let mut unsaved = Unsaved::default();
         let mut by_itself = ByItself::new(t);
         let mut turn = |s: u64| {
             let mut st = State::load(&file);
             unsaved.put_over(&mut st, &file);
-            let now = (t + Duration::from_secs(s), auth::now_secs() + s);
+            let now = (t + Duration::from_secs(s), wall + s);
             by_itself.turn(&cfg, &mut st, &mut unsaved, &ev, now);
             (State::load(&file).seal, told.try_iter().count() > 0)
         };
