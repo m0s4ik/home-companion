@@ -22,7 +22,8 @@
 //! AI moves the agent: a new one under it, the pipeline on it, the old one removed (only when the
 //! body made it); an AI with speech-to-text or voice entities of its own preselects them. The
 //! voice engine's voices (`tts/engine/voices`) may be chosen too; until one is, a voice engine the
-//! body puts in speaks with the character's preferred voice when it has one.
+//! body puts in speaks with the character's preferred voice when it has one. The model of the
+//! agent is chosen too, from its own form ([`model`]).
 //!
 //! The Wyoming and the MCP integration hold the body's address: when they point at another one
 //! (the device installed again, a new lease), the run brings them here, whoever made them
@@ -50,6 +51,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 mod address;
+pub mod model;
 pub mod seal;
 
 use super::auth::{self, Auth};
@@ -246,6 +248,8 @@ pub struct Choices {
     pub voice: Vec<Pick>,
     /// The areas of Home Assistant.
     pub room: Vec<Pick>,
+    /// The model of the body's agent (None: no agent, or its form tells nothing of one).
+    pub model: Option<Box<model::Model>>,
     /// In use: `voice` empty = the engine's default timbre.
     pub current: Choice,
     /// The pipeline's voice as the reflexes ask for it (None: no pipeline or no voice engine).
@@ -253,11 +257,12 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The options of one kind ("room", "ai", "stt", "tts", "voice").
+    /// The options of one kind ("room", "ai", "model", "stt", "tts", "voice").
     pub fn of(&self, kind: &str) -> &[Pick] {
         match kind {
             "room" => &self.room,
             "ai" => &self.ai,
+            "model" => self.model.as_ref().map_or(&[], |m| &m.offered),
             "stt" => &self.stt,
             "voice" => &self.voice,
             _ => &self.tts,
@@ -269,6 +274,7 @@ impl Choices {
         match kind {
             "room" => &self.current.room,
             "ai" => &self.current.ai,
+            "model" => self.model.as_ref().map_or("", |m| &m.now),
             "stt" => &self.current.stt,
             "voice" => &self.current.voice,
             _ => &self.current.tts,
@@ -287,7 +293,7 @@ impl Choices {
 }
 
 /// The kinds of choice, in screen order.
-pub const CHOICES: [&str; 5] = ["room", "ai", "stt", "tts", "voice"];
+pub const CHOICES: [&str; 6] = ["room", "ai", "model", "stt", "tts", "voice"];
 
 /// Home Assistant's own addresses, from its network adapters (`network`, admin only): the
 /// enabled ones (all of them when none is), never loopback. Empty when it cannot tell.
@@ -797,8 +803,15 @@ fn follow_room(api: &mut dyn Api, seen: &Seen, st: &mut State, body: &Body) {
     log::info!(event = "ha_setup"; "the satellite is in {}", body.room);
 }
 
-/// What may be chosen and what is in use, as Home Assistant has it.
-fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choices {
+/// What may be chosen and what is in use, as Home Assistant has it (`model`: the agent's, read
+/// from its form already).
+fn choices_of(
+    api: &mut dyn Api,
+    seen: &Seen,
+    st: &State,
+    body: &Body,
+    model: Option<model::Model>,
+) -> Choices {
     let ai = seen
         .ais()
         .iter()
@@ -825,6 +838,7 @@ fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choice
         stt: seen.picks("stt"),
         tts: seen.picks("tts"),
         voice,
+        model: model.map(Box::new),
         current: Choice {
             ai: find_ai(seen, st, &body.choice.ai)
                 .map(|e| s(e, "entry_id").to_string())
@@ -842,8 +856,15 @@ fn choices_of(api: &mut dyn Api, seen: &Seen, st: &State, body: &Body) -> Choice
 
 /// What may be chosen on the screen (Home Assistant read once).
 pub fn choices(api: &mut dyn Api, st: &State, body: &Body) -> Result<Choices, String> {
+    choices_asked(api, st, body, false)
+}
+
+/// [`choices`]; `ask`: with the models the agent's form hides ([`model::Model::unread`]).
+fn choices_asked(api: &mut dyn Api, st: &State, body: &Body, ask: bool) -> Result<Choices, String> {
     let seen = read(api)?;
-    Ok(choices_of(api, &seen, st, body))
+    let agent = agent_of(&seen, st, body);
+    let model = agent.and_then(|_| model::read(api, &st.ai_entry, &st.agent_sub, ask).ok());
+    Ok(choices_of(api, &seen, st, body, model.and_then(|m| m.1)))
 }
 
 /// The user chose `id` for `kind` ("ai", "stt", "tts", "voice") on the screen: `choice` changed
@@ -894,6 +915,18 @@ pub fn choose(
         }
         _ => return Err(format!("choose: {kind}")),
     }
+    Ok(())
+}
+
+/// The user chose a model on the screen ([`model::change`]). The AI's integration loads again
+/// after it, a moment later: until then its forms are the old ones, then they do not answer.
+fn choose_model(api: &mut dyn Api, st: &State, id: &str) -> Result<(), model::Refused> {
+    model::change(api, &st.ai_entry, &st.agent_sub, id)?;
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = wait_for(api, 15, |api| {
+        let read = model::read(api, &st.ai_entry, &st.agent_sub, false);
+        read.ok().and_then(|(_, model)| model)
+    });
     Ok(())
 }
 
@@ -1131,11 +1164,7 @@ fn sub_settings(api: &mut dyn Api, ai: &str, kind: &str, sub: &str) -> Result<Va
         .into_iter()
         .flatten()
     {
-        let v = field
-            .pointer("/description/suggested_value")
-            .or_else(|| field.get("default"))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let v = shown(field).cloned().unwrap_or(Value::Null);
         out.insert(s(field, "name").to_string(), v);
     }
     Ok(Value::Object(out))
@@ -1194,12 +1223,14 @@ pub fn check_all(
     if st.room_locked {
         seal::explain(&mut rows, &seal);
     }
-    (rows, Some(choices_of(api, &seen, st, body)), seal)
+    let choices = choices_of(api, &seen, st, body, cache.model);
+    (rows, Some(choices), seal)
 }
 
 #[derive(Default)]
 struct AgentCache {
     settings: Option<Value>,
+    model: Option<model::Model>,
 }
 
 fn rows_of(
@@ -1282,16 +1313,15 @@ fn rows_of(
         (None, _) => Row::new("agent", Level::Skipped, "no_ai"),
         (Some(_), None) => Row::new("agent", Level::Bad, "missing"),
         (Some(e), Some(entity)) => {
-            if cache.settings.is_none() {
-                cache.settings = agent_settings(api, s(e, "entry_id"), &st.agent_sub).ok();
+            if cache.settings.is_none()
+                && let Ok((settings, model)) =
+                    model::read(api, s(e, "entry_id"), &st.agent_sub, false)
+            {
+                (cache.settings, cache.model) = (Some(settings), model);
             }
             let settings = cache.settings.clone().unwrap_or(Value::Null);
             let recommended = settings.get("recommended") == Some(&json!(true));
-            let model = ["chat_model", "model"]
-                .iter()
-                .find_map(|k| settings.get(*k).and_then(Value::as_str))
-                .filter(|m| !m.is_empty() && !recommended)
-                .map(String::from);
+            let model = (cache.model.as_ref().map(model::Model::name)).filter(|m| !m.is_empty());
             match &mcp {
                 Some(m) if !settings.is_null() && !has_api(&settings, &mcp_api(m)) => {
                     Row::new("agent", Level::Warn, "no_tools")
@@ -2195,6 +2225,15 @@ fn is_search_switch(field: &Value) -> bool {
         && (s(field, "type") == "boolean" || field.pointer("/selector/boolean").is_some())
 }
 
+/// What a form's field shows: the current value, else its default (a null is no value: Google's
+/// form has one in each field never set).
+fn shown(field: &Value) -> Option<&Value> {
+    let current = field.pointer("/description/suggested_value");
+    current
+        .filter(|v| !v.is_null())
+        .or_else(|| field.get("default").filter(|v| !v.is_null()))
+}
+
 /// A form's data: `ours` first, else what it shows (the current value, its default); web search
 /// switches on when `search`.
 fn fill(
@@ -2212,11 +2251,7 @@ fn fill(
         let n = s(x, "name");
         if search && is_search_switch(x) {
             d.insert(n.into(), json!(true));
-        } else if let Some(v) = ours
-            .get(n)
-            .or(x.pointer("/description/suggested_value"))
-            .or(x.get("default"))
-        {
+        } else if let Some(v) = ours.get(n).or(shown(x)) {
             d.insert(n.into(), v.clone());
         }
     }
@@ -2549,20 +2584,7 @@ fn reconfigure_sub(
         ),
     )?;
     let flow_id = s(&f, "flow_id").to_string();
-    let mut data = serde_json::Map::new();
-    for x in f
-        .get("data_schema")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        if let Some(v) = x
-            .pointer("/description/suggested_value")
-            .or(x.get("default"))
-        {
-            data.insert(s(x, "name").into(), v.clone());
-        }
-    }
+    let mut data = fill(&f, &serde_json::Map::new(), false);
     change(&mut data);
     let (_, mut r) = api.rest(
         "POST",
@@ -2579,20 +2601,7 @@ fn reconfigure_sub(
         if !next_page {
             break;
         }
-        let mut more = serde_json::Map::new();
-        for x in r
-            .get("data_schema")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(v) = x
-                .pointer("/description/suggested_value")
-                .or(x.get("default"))
-            {
-                more.insert(s(x, "name").into(), v.clone());
-            }
-        }
+        let more = fill(&r, &serde_json::Map::new(), false);
         r = api
             .rest(
                 "POST",
@@ -2819,8 +2828,11 @@ pub enum SetupCmd {
     /// "Repair" on a row.
     RepairRow(String),
     /// A choice on the screen: its kind ("ai", "stt", "tts") and what was picked; then a repair.
-    /// "room": only the room ([`choose_room`]), no repair.
+    /// "room": only the room ([`choose_room`]), no repair; "model": only the agent's model
+    /// ([`model`]), then a check.
     Choose(String, String),
+    /// The models the agent's form hides, for the choice open on the screen.
+    Models,
     /// Remove what the body made, then the link.
     Unlink,
     /// The AI's precise use, when its integration counts it (ha/usage.rs); quiet, no "busy".
@@ -3127,6 +3139,13 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 let _ = st.save(&cfg.state_file);
             }
             match &cmd {
+                SetupCmd::Choose(kind, id) if kind == "model" => {
+                    if let Err(e) = choose_model(&mut api, &st, id) {
+                        log::warn!(event = "ha_setup"; "model {id}: {} {}", e.key, e.why);
+                        let _ = ev.send(SetupEvent::Failed(format!("{}\u{1f}{}", e.key, e.why)));
+                    }
+                    check_and_tell(&cfg, &mut api, &mut st, &mut unsaved, &body, &ev);
+                }
                 SetupCmd::Choose(kind, id) if kind == "room" => {
                     let before = cfg.settings.room().unwrap_or_default().called;
                     let renamed = choose_room(&mut api, &mut st, &mut body, &cfg.settings, id)?;
@@ -3138,6 +3157,10 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                         SetupEvent::Choices(choices(&mut api, &st, &body)?)
                     });
                 }
+                SetupCmd::Models => match choices_asked(&mut api, &st, &body, true) {
+                    Ok(c) => send_choices(&cfg, &ev, c),
+                    Err(e) => log::warn!(event = "ha_setup"; "models: {e}"),
+                },
                 SetupCmd::Check | SetupCmd::CheckSeal(_) => {
                     let (rows, choices, seal) = check_all(&mut api, &st, &body, brain);
                     conclude(&cfg, &mut st, &mut unsaved, seal);
@@ -3806,6 +3829,7 @@ mod tests {
                 f
             };
             json!([
+                field("chat_model", "string", json!("m-best")),
                 field("reasoning_effort", "select", json!("low")),
                 field("web_search", "boolean", json!(false)),
                 field("web_search_context_size", "select", json!("medium")),
@@ -4790,6 +4814,46 @@ mod tests {
             ha.flows.is_empty() && ha.steps.is_empty(),
             "no flow left open"
         );
+    }
+
+    #[test]
+    fn the_model_in_use_is_told_from_the_first_setup_on() {
+        let file = tmp("model-told");
+        let agent = |rows: &[Row]| rows.iter().find(|r| r.id == "agent").cloned().unwrap();
+        let mut ha = FakeHa::new();
+        let ai = ha.add_ai();
+        // The web search is in the model settings: the setup turns "recommended" off for it,
+        // and the model is the one of that day.
+        ha.search.insert(ai.clone(), "model");
+        let mut st = State::default();
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        let told = agent(&rows);
+        assert_eq!(told.key, "ha_agent_ok_model");
+        assert!(told.args.contains(&("model".into(), "m-best".into())));
+        let writes = ha.writes;
+        let c = choices(&mut ha, &st, &body()).unwrap();
+        let m = c.model.unwrap();
+        assert_eq!(
+            (m.now.as_str(), m.recommended.as_deref()),
+            ("m-best", Some("m-best"))
+        );
+        assert_eq!(ha.writes, writes, "only read");
+        assert!(ha.flows.is_empty() && ha.steps.is_empty());
+
+        // Weeks later Home Assistant recommends another: chosen, the search and the tools stay.
+        ha.subs.get_mut(&ai).unwrap()[0]["data"]["chat_model"] = json!("m-old");
+        let c = check_all(&mut ha, &st, &body(), brain).1.unwrap();
+        assert_eq!(c.current_of("model"), "m-old");
+        let before = ha.subs[&ai][0]["data"].clone();
+        choose_model(&mut ha, &st, model::RECOMMENDED).unwrap();
+        let mut want = before;
+        want["chat_model"] = json!("m-best");
+        assert_eq!(ha.subs[&ai][0]["data"], want);
+        assert_eq!(want["web_search"], true);
+        assert!(ha.flows.is_empty() && ha.steps.is_empty());
+        // No agent yet, no model.
+        let c = choices(&mut ha, &State::default(), &body()).unwrap();
+        assert_eq!(c.model, None);
     }
 
     #[test]
