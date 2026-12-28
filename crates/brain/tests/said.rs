@@ -336,7 +336,9 @@ fn a_verb_and_a_kind_name_nothing() {
          tra un'oretta|tra un minuto|lunedì alle nove|alle ventidue e trenta|all'una|a mezzanotte|di notte|\
          tutto il giorno|di tutta la stanza|tutte le luci qui|al trenta per cento|please|would you kindly|\
          in a sec|at night|all the lights in the room|bitte|kannst du mal kurz|alsjeblieft|kun je|\
-         spegni la luce per favore|could you dim the lights|prima di cena|buonanotte";
+         del tutto|prima di tutto|tutta la luce|la luce tutta|\
+         tutta la tapparella|tapparella tutta giù|ganz aus|ganz hell|ganz runter|das licht ganz aus|\
+         heel zacht|het licht heel zacht|the whole light|first of all|spegni la luce per favore|could you dim the lights|prima di cena|buonanotte";
     let homes = homes();
     let mut n = 0;
     sentences(&homes, &mut |s| {
@@ -395,4 +397,129 @@ fn a_verb_and_a_kind_name_nothing() {
         }
     });
     assert!(n > 200, "{n}");
+}
+
+/// "All the lights", quoted from a sentence that says a room or "here", is not the whole house:
+/// neither as an area nor as a list of its devices.
+#[test]
+fn all_the_lights_of_a_room_are_not_the_house() {
+    const ALL: &str = "tutte le luci|tutte le tapparelle|tutto|tutta|all the lights|all lights|everything|\
+         alle lichter|alle rollläden|alles|ganz|alle lampen|alle rolluiken|heel|whole|all";
+    let homes = homes();
+    let mut n = 0;
+    sentences(&homes, &mut |s| {
+        let (domain, target) = s.domain();
+        // A place that is not in the house cannot be told from other words.
+        if target.starts_with('*') || target == "none" {
+            return;
+        }
+        let text = format!(" {} ", s.said.text.to_lowercase().replace(',', " "));
+        let quotes = ALL.split('|').filter(|q| text.contains(&format!(" {q} ")));
+        for quote in quotes {
+            n += 1;
+            s.refused(json!({"area": "whole house", "place_words": quote}));
+            let house = s.home.at(domain, "*");
+            s.refused(json!({"entity_ids": house, "place_words": quote}));
+            if let Some((_, except)) = target.split_once(" - ") {
+                let args = json!({"area": "whole house", "place_words": quote, "except": [except]});
+                s.refused(args);
+            }
+        }
+    });
+    assert!(n > 40, "{n}");
+}
+
+/// A room to leave out that the model forgot in `except` is not turned off with the others.
+#[test]
+fn a_forgotten_except_is_refused() {
+    let homes = homes();
+    let mut n = 0;
+    sentences(&homes, &mut |s| {
+        let (_, target) = s.domain();
+        // "Leave the living room on, and turn off all the others" is a command of its own.
+        if s.quote.contains("altre") {
+            return;
+        }
+        let room = |r: &&Room| target == format!("* - {}", r.names[0]) && s.names(&r.names[0]);
+        if s.home.rooms.iter().any(|r| room(&r)) {
+            n += 1;
+            s.refused(json!({"area": "whole house", "place_words": s.quote}));
+        }
+    });
+    assert!(n > 20, "{n}");
+}
+
+/// Names with their room in them: "the chandelier" is this room's, or nobody knows which.
+#[test]
+fn a_name_with_its_room_is_ambiguous_without_it() {
+    let homes = homes();
+    let home = &homes["it-5"];
+    let said = |here: &'static str, text: &str| Sentence {
+        home,
+        here,
+        target: "",
+        quote: "",
+        said: Said {
+            text: text.into(),
+            ..Said::default()
+        },
+    };
+    let id = |name: &str| home.device(name).entity_id.clone();
+    let other = id("Lampadario salotto");
+    for here in ["Cucina", "Bagno"] {
+        let s = said(here, "Spegni il lampadario");
+        for args in [
+            json!({"entity_id": other, "place_words": "il lampadario"}),
+            json!({"entity_id": "Lampadario salotto", "place_words": "il lampadario"}),
+            json!({"area": "Salotto", "place_words": "il lampadario"}),
+        ] {
+            let e = s.call(&args).unwrap_err();
+            assert!(e.contains("ambiguous"), "{here}: {args}: {e}");
+            let own = e.contains(&format!("is meant: {}", id("Lampadario cucina")));
+            assert_eq!(own, here == "Cucina", "{e}");
+        }
+    }
+    // This room's own, and the one whose room was said.
+    let own = id("Lampadario cucina");
+    let args = json!({"entity_id": own, "place_words": "il lampadario"});
+    said("Cucina", "Spegni il lampadario").does(args, vec![own]);
+    let args = json!({"entity_id": other, "place_words": "il lampadario del salotto"});
+    said("Cucina", "Spegni il lampadario del salotto").does(args, vec![other]);
+    let bedroom = id("Lampadario camera");
+    let args = json!({"entity_id": bedroom, "place_words": "il lampadario della camera da letto"});
+    let s = said("Cucina", "Spegni il lampadario della camera da letto");
+    s.does(args, vec![bedroom]);
+}
+
+/// Without a room, words that only say how far do not suggest the whole house.
+#[test]
+fn the_whole_blind_is_not_the_whole_house() {
+    let homes = homes();
+    for (home, here, text, quote) in [
+        (
+            "it-1",
+            "Cucina",
+            "Chiudi tutta la tapparella verde",
+            "tutta la tapparella verde",
+        ),
+        (
+            "de-1",
+            "Küche",
+            "Mach das grüne Licht ganz aus",
+            "das grüne Licht ganz aus",
+        ),
+    ] {
+        let s = Sentence {
+            home: &homes[home],
+            here,
+            target: "",
+            quote,
+            said: Said {
+                text: text.into(),
+                ..Said::default()
+            },
+        };
+        let e = s.call(&json!({"place_words": quote})).unwrap_err();
+        assert!(!e.contains("whole house"), "{e}");
+    }
 }

@@ -83,6 +83,83 @@ Dachboden: Balken, Licht Leuchtturm
 Speelkamer: Lamp, Plank
 Keuken: Spoelbak, Tafellamp
 Zolder: Balk, Lamp vuurtoren
+= it-5 it
+Salotto: Lampadario salotto, Piantana, cover:Tapparella salotto
+Cucina: Lampadario cucina, Sottopensile, cover:Tapparella cucina
+Camera da letto: Lampadario camera, cover:Tapparella camera
+Bagno: Specchio
+= de-3 de
+Wohnzimmer: Stehlampe, Leselampe
+Küche: Spüle
+Kinderzimmer: Nachtlicht Kinderzimmer, Nachttischlampen
+= nl-3 nl
+Woonkamer: Staande lamp, Leeslamp
+Keuken: Spoelbak
+Kinderkamer: Nachtlampje, Nachtkastjes
+= en-3 en
+Living Room: Floor lamp, Reading lamp
+Kitchen: Sink light
+Bedroom: Nightstands, Night light
+@ it-5 / Cucina
+here | | Accendi tutte le luci qui
+here | | Accendi tutto qui
+here | | Accendi tutte le luci di questa stanza
+here | | In questa stanza accendi tutte le luci
+here | | In questa stanza, accendi tutte le luci
+here | | Accendi tutte le luci, qui
+here | | Spegni tutte le luci in cucina
+here | | Spegni tutte le luci in cucina e chiudi la tapparella
+here | | Spegni tutte le luci che sono in cucina
+Camera da letto | in camera | Spegni tutte le luci in camera
+Camera da letto | in camera | Tutte le luci, spegnile in camera
+Salotto | in salotto | In salotto spegni tutte le luci, piove
+Salotto - Piantana | in salotto | Tranne la piantana, spegni tutte le luci in salotto
+Salotto - Piantana | in salotto | Spegni tutte le luci in salotto tranne la piantana
+Salotto | in salotto | Spegni tutte le luci in salotto e in camera
+here | | Accendi tutta la luce
+here | | Accendi la luce tutta
+here | | Prima di tutto spegni la luce
+here | | Spegni del tutto la luce
+cover:here | | Chiudi tutta la tapparella
+cover:here | | Chiudi la tapparella del tutto
+cover:here | | Tira giù la tapparella tutta giù
+* | tutte le luci | Vado in cucina e spegni tutte le luci
+* | tutte le luci | Spegni tutte le luci e chiudi la tapparella in salotto
+* | tutte le luci | Spegni tutte le luci che vado in salotto
+* | tutte le luci | Spegni tutte le luci di questa casa
+* | tutte le luci | Spegni tutte le luci questa sera
+* | tutta la casa | Spegni la luce in tutta la casa
+* | tutto | Chiudi la tapparella e spegni tutto
+* - Cucina | tutte le luci | Spegni tutte le luci ma non qui
+* - Cucina | tutte le luci | Spegni tutte le luci, ma lascia accesa la cucina
+* - Camera da letto | tutte le luci | Spegni tutte le luci ma non in camera da letto
+@ de-3 / Wohnzimmer
+=Nachtlicht Kinderzimmer | das Nachtlicht | Mach das Nachtlicht aus
+=Nachttischlampen | die Nachttischlampen | Mach die Nachttischlampen aus
+here | | Mach hier alle Lichter an
+here | | Mach das Licht ganz aus
+here | | Mach das Licht ganz hell
+here | | Mach das Licht nachts aus
+* | alle Lichter | Mach alle Lichter ganz aus
+* | im ganzen Haus | Mach im ganzen Haus das Licht aus
+@ de-1 / Küche
+cover:here | | Mach den Rollladen ganz runter
+@ nl-3 / Woonkamer
+=Nachtlampje | het nachtlampje | Doe het nachtlampje uit
+=Nachtkastjes | de nachtkastjes | Doe de nachtkastjes uit
+here | | Doe het licht heel zacht
+here | | Doe alle lampen hier uit
+* | heel het huis | Doe het licht in heel het huis uit
+@ en-3 / Living Room
+=Nightstands | the nightstands | Turn off the nightstands
+=Night light | the night light | Turn off the night light
+here | | Turn on all the lights in here
+here | | Turn on the whole light
+here | | First of all turn off the light
+Kitchen | in the kitchen | In the kitchen, turn off all the lights
+* | all the lights | Turn off all the lights, I am in the kitchen
+* | all the lights | Turn off all the lights in this house
+* | every room | Turn off the light in every room
 @ it-1 / Cucina
 Salotto | In salotto | In salotto, la luce, spegnila per favore
 Salotto | del salotto | Le luci del salotto me le spegni?
