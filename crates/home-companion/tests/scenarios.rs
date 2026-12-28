@@ -1428,6 +1428,82 @@ fn c28_no_closes_a_question_with_the_pin() {
     assert!(r.summary.conversations.is_empty());
 }
 
+/// With the reflexes off (`install.sh --no-reflexes`) the words are the language's all the same,
+/// never their keys: a question answered No, one nobody answers, an alarm, timers.
+#[test]
+fn c30_without_the_reflexes_the_words_are_said() {
+    let said = |scenario: Vec<Step>, presses: Vec<Press>, alarm: bool| {
+        let mut s = Setup::new(sc(scenario), presses);
+        s.voice = true;
+        s.alarm = alarm;
+        run_setup(s).said
+    };
+    let closed = |event: fn() -> UiEvent| {
+        said(
+            cat(vec![hello(), bye(2000)]),
+            vec![
+                press(When::View(Phase::Home), 100, || {
+                    UiEvent::PinQuestion(42, "Chiudo la tapparella?".into())
+                }),
+                press(When::Ms(200), 0, event),
+            ],
+            false,
+        )
+    };
+    let no = closed(|| UiEvent::QuestionClosed {
+        id: 42,
+        yes: Some(false),
+        via: "screen".into(),
+    });
+    assert_eq!(no, ["Va bene, lascio stare."]);
+    let expired = closed(|| UiEvent::QuestionClosed {
+        id: 42,
+        yes: None,
+        via: "timeout".into(),
+    });
+    assert_eq!(expired, ["Nessuna risposta: lascio stare."]);
+    // Another language chosen on the screen: its words from then on.
+    let steps = cat(vec![hello(), bye(2000)]);
+    let presses = vec![
+        press(When::View(Phase::Home), 100, || {
+            UiEvent::Language("en".into())
+        }),
+        press(When::Ms(100), 0, || {
+            UiEvent::PinQuestion(42, "Close the shutter?".into())
+        }),
+        press(When::Ms(200), 0, || UiEvent::QuestionClosed {
+            id: 42,
+            yes: Some(false),
+            via: "screen".into(),
+        }),
+    ];
+    assert_eq!(said(steps, presses, false), ["All right, I'll leave it."]);
+
+    let alarm = said(cat(vec![hello(), bye(2000)]), vec![], true);
+    assert!(
+        alarm.iter().any(|t| t.starts_with("Sveglia delle ")),
+        "{alarm:?}"
+    );
+    let timer = |name: Option<&str>| {
+        Step::TimerStarted(wyoming::TimerStarted {
+            id: "t".into(),
+            total_seconds: 1,
+            name: name.map(String::from),
+            start_hours: None,
+            start_minutes: None,
+            start_seconds: Some(1),
+        })
+    };
+    for (name, words) in [
+        (None, "Il timer di un secondo è finito."),
+        (Some("pasta"), "Il timer «pasta» è finito."),
+    ] {
+        let steps = cat(vec![hello(), vec![timer(name)], bye(3000)]);
+        let timer = said(steps, vec![], false);
+        assert!(timer.iter().any(|t| t == words), "{timer:?}");
+    }
+}
+
 /// No microphone opens for the answer to a question that needs the PIN: a "no" (or "basta") after
 /// the wake word closes it, a "sì" is no answer to it and goes to Home Assistant as any words.
 #[test]

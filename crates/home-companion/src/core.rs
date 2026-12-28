@@ -434,6 +434,9 @@ pub struct CoreConfig {
     /// Conversation mode (Settings, off by default): how long the microphone stays open after
     /// a spoken answer that is not a question (zero: never).
     pub follow_up_window: Duration,
+    /// The body's words (`locales/`), and the language they start in.
+    pub locales_dir: PathBuf,
+    pub language: String,
 }
 
 impl CoreConfig {
@@ -463,6 +466,8 @@ impl Default for CoreConfig {
             sounds_dir: None,
             usage_prices: Default::default(),
             follow_up_window: Duration::from_secs(6),
+            locales_dir: PathBuf::new(),
+            language: locale::DEFAULT.into(),
         }
     }
 }
@@ -665,13 +670,17 @@ const RETRY_KEEP_MAX: usize = 16_000 * 30;
 const ASKED_QUIET: Duration = Duration::from_secs(6);
 /// A local answer stays on screen this long.
 const LOCAL_ANSWER: Duration = Duration::from_secs(5);
-/// `reflex_adult_needed` when no words are loaded (the reflexes off in the configuration).
-pub(crate) const ADULT_NEEDED: &str = "I can't answer now: I need a grown-up.";
 
 const BARS: usize = 72;
 
+/// The words of `language` in `dir` (None: no such folder, the keys are said; tests).
+fn load_words(dir: &std::path::Path, language: &str) -> Option<locale::Locale> {
+    locale::load_or_english(dir, language).ok()
+}
+
 pub struct Core {
     cfg: CoreConfig,
+    words: Option<locale::Locale>,
     d: Deps,
     cues: Cues,
     phase: Phase,
@@ -950,7 +959,9 @@ fn level_to_bar(db: f32) -> f32 {
 impl Core {
     pub fn new(cfg: CoreConfig, d: Deps) -> Core {
         let cues = cfg.sounds_dir.as_deref().map_or_else(Cues::new, Cues::load);
+        let words = load_words(&cfg.locales_dir, &cfg.language);
         Core {
+            words,
             cfg,
             d,
             cues,
@@ -1687,11 +1698,7 @@ impl Core {
         }
         let (sealed, held) = (self.d.presence.sealed(), self.d.presence.held());
         log::warn!(event = "voice_off", sealed = sealed, held = held; "only its own room: nothing sent to Home Assistant (only through the brain: {sealed}; the brain holds the room: {held})");
-        let text = match &self.d.reflexes {
-            Some(r) => r.text("reflex_adult_needed", &[]),
-            // Without the reflexes the core has no words of the locale.
-            None => ADULT_NEEDED.to_string(),
-        };
+        let text = self.reflex_text("reflex_adult_needed", &[]);
         self.speaking_text = text.clone();
         let clip = self.clip("error");
         match (&self.d.voice, clip) {
@@ -3148,11 +3155,14 @@ impl Core {
         }
     }
 
+    /// Words of the body's own (locales/<lang>.toml) with `{x}` replaced: the reflexes' answers,
+    /// and what is said with the reflexes off too (a question's end, a ringing alarm).
     fn reflex_text(&self, key: &str, args: &[(&str, &str)]) -> String {
-        self.d
-            .reflexes
-            .as_ref()
-            .map_or_else(|| key.to_string(), |r| r.text(key, args))
+        let mut t = self.words.as_ref().map_or(key, |l| l.text(key)).to_string();
+        for (k, v) in args {
+            t = t.replace(&format!("{{{k}}}"), v);
+        }
+        t
     }
 
     // ---- Home Assistant -----------------------------------------------------------------
@@ -4145,6 +4155,7 @@ impl Core {
                 if let Some(s) = &self.d.settings {
                     s.save_language(&code);
                 }
+                self.words = load_words(&self.cfg.locales_dir, &code);
                 if let Some(r) = &mut self.d.reflexes {
                     r.set_language(&code);
                 }

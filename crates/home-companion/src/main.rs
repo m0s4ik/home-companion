@@ -630,6 +630,8 @@ fn go<S: Screen>(
         sounds_dir: Some(std::path::Path::new(&cfg.character.dir).join("sounds")),
         usage_prices: cfg.usage,
         follow_up_window: cfg.conversation.follow_up_window(),
+        locales_dir: cfg.paths.locales_dir.clone().into(),
+        language: opts.language.clone(),
         ..Default::default()
     };
     // Local reflexes: the helper starts now (its model loads in a few seconds) and the core holds
@@ -653,7 +655,6 @@ fn go<S: Screen>(
             Box::new(link),
             &cfg.reflexes,
             grammar_dir,
-            cfg.paths.locales_dir.clone().into(),
             &reflex_language,
         )
     });

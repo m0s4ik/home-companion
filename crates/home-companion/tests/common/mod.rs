@@ -112,6 +112,16 @@ impl FakeBrain {
     }
 }
 
+/// Home Assistant's voice: what it is asked to say, in order (it never comes: the sounds play).
+#[derive(Clone, Default)]
+pub struct FakeVoice(pub Arc<Mutex<Vec<String>>>);
+
+impl home_companion::voice::VoiceLink for FakeVoice {
+    fn say(&self, _: u64, text: &str, _: bool) {
+        self.0.lock().unwrap().push(text.into());
+    }
+}
+
 /// The way to the other rooms: signals and recordings go in the brain's record (a recording as
 /// `intercom.send` with its number of samples), and a recording is played there at once.
 pub struct FakeRooms {
@@ -406,6 +416,8 @@ pub struct Setup {
     pub stop_word: bool,
     /// The brain itself (None: only what it is sent is recorded).
     pub brain: Option<Wire>,
+    /// There is a voice: what it says is in [`Run::said`].
+    pub voice: bool,
 }
 
 impl Setup {
@@ -429,6 +441,7 @@ impl Setup {
             held: false,
             stop_word: false,
             brain: None,
+            voice: false,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -465,6 +478,8 @@ pub struct Run {
     /// started (its own clock starts a little later: an instant of the fake's `sent` is never
     /// later than the same instant here).
     pub port_at: Vec<(f64, Value)>,
+    /// What the voice was asked to say ([`Setup::voice`]).
+    pub said: Vec<String>,
 }
 
 impl Run {
@@ -620,10 +635,10 @@ pub fn run_setup(setup: Setup) -> Run {
             link,
             &home_companion::config::ReflexesCfg::default(),
             repo.join("characters/alfred/grammar"),
-            repo.join("locales"),
             "it",
         )
     });
+    let said = FakeVoice::default();
     let brain = FakeBrain::default();
     if let Some(wire) = setup.brain {
         let _ = brain.1.set(wire(core_tx.clone()));
@@ -687,7 +702,9 @@ pub fn run_setup(setup: Setup) -> Run {
         music: None,
         radio: None,
         sounds: None,
-        voice: None,
+        voice: setup
+            .voice
+            .then(|| Box::new(said.clone()) as Box<dyn home_companion::voice::VoiceLink>),
         brain: Some(Box::new(brain.clone())),
         intercom: Some(Box::new(FakeRooms {
             brain: brain.clone(),
@@ -695,6 +712,8 @@ pub fn run_setup(setup: Setup) -> Run {
         })),
     };
     let mut core_cfg = CoreConfig {
+        locales_dir: repo.join("locales"),
+        language: "it".into(),
         bell_repeats: 2,
         bell_gap: Duration::from_millis(200),
         ..Default::default()
@@ -764,6 +783,7 @@ pub fn run_setup(setup: Setup) -> Run {
             .into_iter()
             .map(|(at, r)| (at.saturating_duration_since(t0).as_secs_f64(), r))
             .collect(),
+        said: said.0.lock().unwrap().clone(),
     }
 }
 

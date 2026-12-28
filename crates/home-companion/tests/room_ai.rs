@@ -79,7 +79,10 @@ fn not_sealed_no_speech_leaves_and_an_adult_is_asked_for() {
     s.state_dir = dir.path();
     let r = run_setup(s);
     nothing_sent(&r);
-    assert_eq!(r.answers(), ["I can't answer now: I need a grown-up."]);
+    assert_eq!(
+        r.answers(),
+        ["Adesso non posso rispondere: serve un adulto."]
+    );
     assert_eq!(r.cues("error"), 1);
     assert!(!r.views.contains(&Phase::Listening), "{:?}", r.views);
     assert_eq!(r.outcomes(), [refused()], "not a reflex's answer");
@@ -98,7 +101,10 @@ fn sealed_with_a_brain_that_does_not_hold_the_room_sends_nothing() {
     s.sealed = true;
     let r = run_setup(s);
     nothing_sent(&r);
-    assert_eq!(r.answers(), ["I can't answer now: I need a grown-up."]);
+    assert_eq!(
+        r.answers(),
+        ["Adesso non posso rispondere: serve un adulto."]
+    );
     assert_eq!(r.outcomes(), [refused()]);
 }
 
@@ -128,7 +134,10 @@ fn not_sealed_under_do_not_disturb() {
     s.state_dir = dir.path();
     let r = run_setup(s);
     nothing_sent(&r);
-    assert_eq!(r.answers(), ["I can't answer now: I need a grown-up."]);
+    assert_eq!(
+        r.answers(),
+        ["Adesso non posso rispondere: serve un adulto."]
+    );
     assert_eq!(r.outcomes(), [refused()]);
 }
 
@@ -165,7 +174,10 @@ fn a_run_is_not_tried_again_once_the_voice_is_off() {
     let r = run_setup(s);
     assert_eq!(r.received("run-pipeline"), 1, "{:?}", r.record.received);
     assert_eq!(r.outcomes(), [refused()]);
-    assert_eq!(r.answers(), ["I can't answer now: I need a grown-up."]);
+    assert_eq!(
+        r.answers(),
+        ["Adesso non posso rispondere: serve un adulto."]
+    );
 }
 
 #[test]

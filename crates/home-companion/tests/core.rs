@@ -549,7 +549,6 @@ fn reflex_run_with(
         Box::new(FakeReflex(sent.clone())),
         &home_companion::config::ReflexesCfg::default(),
         repo.join("characters/alfred/grammar"),
-        repo.join("locales"),
         "it",
     );
     let (radio, settings) = match radio {
@@ -596,7 +595,7 @@ fn reflex_run_with(
         brain: None,
         intercom: None,
     };
-    let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
+    let core = std::thread::spawn(move || Core::new(in_italian(), deps).run(core_rx));
     core_tx.send(CoreEvent::Ui(UiEvent::Talk)).unwrap();
     // 0.3 s quiet, 1 s of "speech", 1 s quiet (the detector ends the utterance after 0.7 s).
     for i in 0..115u64 {
@@ -696,6 +695,15 @@ fn the_radio_by_a_reflex() {
     r.shutdown();
     let _ = std::fs::remove_dir_all(&empty.dir);
     let _ = std::fs::remove_dir_all(&favs.dir);
+}
+
+/// The body's words in Italian, the rest as it is.
+fn in_italian() -> CoreConfig {
+    CoreConfig {
+        locales_dir: locale::repo_locales(),
+        language: "it".into(),
+        ..Default::default()
+    }
 }
 
 /// The background sounds by the reflexes: one on, with its name in the answer and nothing to
@@ -1207,7 +1215,6 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         }),
         &home_companion::config::ReflexesCfg::default(),
         repo.join("characters/alfred/grammar"),
-        repo.join("locales"),
         "it",
     );
     let mic = Arc::new(MicControl::default());
@@ -1239,7 +1246,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
             phrase: "okay alfred".into(),
             timeout: Duration::from_millis(200),
         }),
-        ..Default::default()
+        ..in_italian()
     };
     let core = std::thread::spawn(move || Core::new(cfg, deps).run(core_rx));
     // As the wake thread does: streaming from the detection on.

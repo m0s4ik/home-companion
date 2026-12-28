@@ -355,8 +355,6 @@ pub struct Reflexes {
     pub threshold: f32,
     pub max_listen: Duration,
     pub grammar_dir: PathBuf,
-    pub locales_dir: PathBuf,
-    pub texts: Option<locale::Locale>,
 }
 
 impl Reflexes {
@@ -364,7 +362,6 @@ impl Reflexes {
         link: Box<dyn ReflexLink>,
         cfg: &crate::config::ReflexesCfg,
         grammar_dir: PathBuf,
-        locales_dir: PathBuf,
         language: &str,
     ) -> Reflexes {
         let mut r = Reflexes {
@@ -373,8 +370,6 @@ impl Reflexes {
             threshold: cfg.threshold,
             max_listen: Duration::from_secs_f32(cfg.max_seconds),
             grammar_dir,
-            locales_dir,
-            texts: None,
         };
         r.load(language);
         r
@@ -393,7 +388,6 @@ impl Reflexes {
         } else {
             None
         };
-        self.texts = locale::load_or_english(&self.locales_dir, language).ok();
     }
 
     pub fn set_language(&mut self, language: &str) {
@@ -404,19 +398,6 @@ impl Reflexes {
     /// On for this utterance: the helper is up and the body has the same grammar.
     pub fn usable(&self) -> bool {
         self.grammar.is_some() && self.link.ready()
-    }
-
-    /// An answer's words (`reflex_*` in locales/<lang>.toml) with `{x}` replaced.
-    pub fn text(&self, key: &str, args: &[(&str, &str)]) -> String {
-        let mut t = self
-            .texts
-            .as_ref()
-            .map(|l| l.text(key).to_string())
-            .unwrap_or_else(|| key.to_string());
-        for (k, v) in args {
-            t = t.replace(&format!("{{{k}}}"), v);
-        }
-        t
     }
 }
 
