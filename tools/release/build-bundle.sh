@@ -110,8 +110,20 @@ if [ -n "$ONLY" ]; then
     exit 0
 fi
 
-echo "== binaries ($TARGET)"
 rm -rf "$STAGE" "$OUT/$NAME.tar.gz" "$OUT/SHA256SUMS"
+echo "== the crates in the programs"
+# For THIRD-PARTY.md, before anything else: with PROGRAMS nothing has fetched the crates yet, and a network that fails
+# must stop the build, not shorten the list
+cargo fetch -q --locked --target $TARGET
+CRATES=$(mktemp)
+trap 'rm -f "$CRATES"' EXIT
+for spec in "home-companion --no-default-features --features fbdev,gpu" "brain" "panel" "reflex --features vosk"; do
+    # shellcheck disable=SC2086
+    cargo tree -q --locked -p $spec --target $TARGET -e normal --prefix none -f '{p}|{l}' >>"$CRATES"
+done
+[ -s "$CRATES" ] || { echo "cargo tree: no crates" >&2; exit 1; }
+
+echo "== binaries ($TARGET)"
 mkdir -p "$STAGE/opt/lib" "$STAGE/opt/airplay" "$STAGE/packaging" "$STAGE/tools" "$STAGE/licenses" "$STAGE/source"
 if [ -n "${PROGRAMS:-}" ]; then
     for part in software gpu helpers; do
@@ -231,10 +243,7 @@ cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.s
     echo
     echo "## Rust crates compiled into the binaries (name version | licence)"
     echo
-    for spec in "home-companion --no-default-features --features fbdev,gpu" "brain" "reflex --features vosk"; do
-        # shellcheck disable=SC2086
-        cargo tree -p $spec --target $TARGET -e normal --prefix none -f '{p}|{l}' 2>/dev/null
-    done | sed -e 's/ (\*)$//' -e 's/ (\/[^)]*)//' -e 's/ (proc-macro)//' | sort -u | sed 's/^/- /'
+    sed -e 's/ (\*)$//' -e 's/ (\/[^)]*)//' -e 's/ (proc-macro)//' "$CRATES" | sort -u | sed 's/^/- /'
 } >"$STAGE/THIRD-PARTY.md"
 printf 'version=%s\ncommit=%s%s\nbuilt=%s\nweb_helper=%s\n' "$VERSION" "$COMMIT" "$DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$WEB_FROM" | sed "s|$ROOT/||; s|$HOME|~|" >"$STAGE/VERSION"
