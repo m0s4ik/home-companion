@@ -925,7 +925,13 @@ fn a_command_for_later_says_what_and_when_after_the_yes() {
             ui(UiEvent::QuestionPending(42, now_ms + 1000));
             // Told once, however often the brain says that it is pending.
             ui(UiEvent::QuestionPending(42, now_ms + 1000));
+            // Said once the question is over, not over its words.
             ui(UiEvent::LaterNotSet(NOT.into()));
+            ui(UiEvent::QuestionClosed {
+                id: 42,
+                yes: Some(true),
+                via: "voice_reflex".into(),
+            });
             std::thread::sleep(Duration::from_millis(300));
         },
     );

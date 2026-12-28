@@ -75,6 +75,28 @@ music_previous = ["vorig nummer", "vorige nummer", "vorig liedje", "speel het vo
 silence = ["stil", "wees stil", "stilte", "dat was het", "dank je", "dank je wel", "bedankt", "genoeg"]
 yes = ["ja", "ja graag", "ja hoor", "ja prima", "jazeker", "zeker", "prima", "doe maar", "ga je gang", "akkoord"]
 no = ["nee", "nee dank je", "nee bedankt", "laat maar", "nee laat maar", "niet doen", "hoeft niet", "annuleer"]
+# The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
+# to cancel is a yes. The reflexes take only `yes` as a yes, and never decide an answer with a word that begins as in
+# cancel_words: Vosk may stop at "annuleer" of a longer sentence. Those are judged on Home Assistant's transcript, whole.
+cancel_words = ["annuleer", "annuleren", "verwijder", "weg"]
+cancel_yes = [
+    "annuleer", "annuleer het", "annuleer hem", "annuleer ze", "annuleer die", "annuleer dat", "annuleer maar",
+    "annuleer ze allemaal", "annuleer alles",
+    "verwijder", "verwijder het", "verwijder hem", "verwijder ze", "verwijder die", "verwijder dat",
+    "verwijder maar", "verwijder ze allemaal", "verwijder alles",
+    "annuleren", "alles annuleren", "verwijderen", "alles verwijderen",
+    "haal weg", "haal maar weg", "haal het weg", "haal hem weg", "haal ze weg", "haal die weg",
+    "ja die", "ja allemaal", "graag", "klopt", "natuurlijk", "ok", "oké", "okay",
+]
+cancel_no = [
+    "laat staan", "laat het staan", "laat hem staan", "laat ze staan", "laat maar staan", "laat het zo",
+    "houden", "hou het", "houd het", "behouden", "bewaren",
+    "niet annuleren", "niet verwijderen",
+    "annuleer niet", "annuleer het niet", "annuleer hem niet", "annuleer ze niet", "annuleer die niet",
+    "verwijder niet", "verwijder het niet", "verwijder hem niet", "verwijder ze niet", "verwijder die niet",
+    "haal niet weg", "haal het niet weg", "haal hem niet weg", "haal ze niet weg", "haal die niet weg",
+    "doe het niet", "doe maar niet", "die niet", "niet die", "graag niet", "liever niet", "toch niet", "wacht",
+]
 repeat = ["herhaal", "herhaal dat", "kun je dat herhalen", "zeg dat nog eens", "wat zei je", "nog een keer"]
 # The intercom: the call that rings, or the last message; the call that is on.
 # In a call the microphone is already open, and people say the name all the same.

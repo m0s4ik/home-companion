@@ -161,9 +161,11 @@ fn run(model_dir: &str, grammar_path: &str, wavs: &[String]) -> Result<(), Strin
     let mut current: Option<u64> = None;
     let mut done = true;
     let mut samples = 0usize;
-    // The answers' recognizer, for an utterance that answers a Yes/No question (`Q`).
+    // The answers' recognizer, for an utterance that answers a Yes/No question (`Q`), made again
+    // for the one whether to cancel something (`C`), and back.
     let mut answers =
-        vosk::Recognizer::with_grammar(&model, 16_000.0, &grammar.answer_vosk_json())?;
+        vosk::Recognizer::with_grammar(&model, 16_000.0, &grammar.answer_vosk_json(false))?;
+    let mut answers_cancel = false;
     // Samples given to each recognizer since its creation (its word times count from there).
     let mut fed = [0usize; 2];
     // Which one decodes this utterance: 0 the whole grammar, 1 the answers.
@@ -181,9 +183,15 @@ fn run(model_dir: &str, grammar_path: &str, wavs: &[String]) -> Result<(), Strin
             Err(e) => return Err(format!("reading the body: {e}")),
         };
         match req {
-            Request::Start(id) | Request::StartAnswer(id) => {
-                cur = usize::from(matches!(req, Request::StartAnswer(_)));
-                if cur == 1 {
+            Request::Start(id) | Request::StartAnswer(id) | Request::StartCancelAnswer(id) => {
+                cur = usize::from(!matches!(req, Request::Start(_)));
+                let cancels = matches!(req, Request::StartCancelAnswer(_));
+                if cur == 1 && cancels != answers_cancel {
+                    let json = grammar.answer_vosk_json(cancels);
+                    answers = vosk::Recognizer::with_grammar(&model, 16_000.0, &json)?;
+                    answers_cancel = cancels;
+                    fed[1] = 0;
+                } else if cur == 1 {
                     answers.reset();
                 } else {
                     rec.reset();
@@ -697,6 +705,7 @@ fn replay(
             limits,
             vad: &vad,
             answering: false,
+            cancels: false,
             asked: false,
             elapsed_s: pos,
         };

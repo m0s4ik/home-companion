@@ -81,6 +81,8 @@ pub struct AskCard {
     pub needs_pin: bool,
     /// It is about a command for later ([`HouseCards::takes_long`]).
     takes_long: bool,
+    /// It is whether to cancel commands for later ([`HouseCards::cancels`]).
+    pub cancels: bool,
     /// When it came (unix seconds), for the countdown's full length.
     since: f64,
     /// Yes or No touched then (unix seconds): further taps are ignored.
@@ -116,6 +118,23 @@ impl AskCard {
         let (first, rest) = self.names.split_at(POPUP_NAMES - 1);
         let others = others.replace("{n}", &rest.len().to_string());
         format!("{} {others}", first.join(", "))
+    }
+
+    /// The same when the question [`cancels`](AskCard::cancels): its words name up to
+    /// [`POPUP_NAMES`] commands, of more only the first ones, so here are the others, as many as
+    /// leave room for the buttons (over the PIN pad none).
+    pub fn names_rest(&self, others: &str) -> String {
+        const ROOM: usize = 5;
+        if self.needs_pin || self.names.len() <= POPUP_NAMES {
+            return String::new();
+        }
+        let rest = &self.names[POPUP_NAMES - 1..];
+        if rest.len() <= ROOM {
+            return rest.join(", ");
+        }
+        let (shown, more) = rest.split_at(ROOM - 1);
+        let others = others.replace("{n}", &more.len().to_string());
+        format!("{} {others}", shown.join(", "))
     }
 
     /// A yes came (spoken, waiting for its seconds, or touched): the window says "Doing it…"
@@ -385,6 +404,7 @@ impl HouseCards {
             expires_at,
             needs_pin,
             takes_long: keep.as_ref().is_some_and(|a| a.takes_long),
+            cancels: keep.as_ref().is_some_and(|a| a.cancels),
             since: keep.as_ref().map_or(now_unix, |a| a.since),
             tapped: keep.as_ref().and_then(|a| a.tapped),
             pending_until_ms: keep.as_ref().and_then(|a| a.pending_until_ms),
@@ -400,6 +420,13 @@ impl HouseCards {
     pub fn takes_long(&mut self, id: i64) {
         if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
             a.takes_long = true;
+        }
+    }
+
+    /// The question `id`, just come, is whether to cancel commands for later: "cancel" is a yes.
+    pub fn cancels(&mut self, id: i64) {
+        if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
+            a.cancels = true;
         }
     }
 
@@ -930,6 +957,27 @@ mod tests {
             false,
             1000.0,
         )
+    }
+
+    /// Whether to cancel: the question has the names of a few; of many, the others are under it,
+    /// as long as they leave room for its buttons.
+    #[test]
+    fn a_question_whether_to_cancel_lists_what_it_does_not_name() {
+        let line = |n: usize, pin: bool| {
+            let mut c = HouseCards::default();
+            let names = (1..=n).map(|i| i.to_string()).collect();
+            assert!(c.confirm(42, "Remove?".into(), names, 1030, pin, 1000.0));
+            c.cancels(42);
+            let a = c.ask.unwrap();
+            assert!(a.cancels);
+            a.names_rest("and {n} more")
+        };
+        assert_eq!(line(1, false), "");
+        assert_eq!(line(3, false), "");
+        assert_eq!(line(4, false), "3, 4");
+        assert_eq!(line(7, false), "3, 4, 5, 6, 7");
+        assert_eq!(line(20, false), "3, 4, 5, 6 and 14 more");
+        assert_eq!(line(20, true), "");
     }
 
     #[test]

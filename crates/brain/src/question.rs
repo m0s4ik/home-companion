@@ -17,11 +17,12 @@
 //! closes it.
 //!
 //! The same question comes before a command for a later time ([`Then::Schedule`]): the yes makes
-//! it, nothing is asked when its time comes. Taking one away asks only for the PIN
-//! ([`Then::Cancel`]), when it is about something outside the room.
+//! it, nothing is asked when its time comes. Taking some away ([`Then::Cancel`]) always asks: the
+//! model picks them and may pick the wrong one, the question says which they are, and to it
+//! "cancel" is a yes.
 
 use crate::house::Action;
-use crate::later::Timing;
+use crate::later::{Later, Timing};
 
 /// How long a question waits for an answer (ms).
 pub const ASK_MS: i64 = 30_000;
@@ -37,7 +38,7 @@ pub const CLOCK_STEP_MS: i64 = 5_000;
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
      you will not see the answer and nothing is pending for you. Every later request, even the same \
-     one, is a new call to home_control (or home_later)";
+     one, is a new call to home_control (or home_later, cancel_job)";
 
 /// What a question takes for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,14 +74,19 @@ pub enum Then {
     Do,
     /// The commands at this time: an automation in Home Assistant (agent/planned.rs).
     Schedule(Timing),
-    /// The command for later with this id is taken away.
-    Cancel(String),
+    /// These commands for later are taken away, if they are still what the question said.
+    Cancel(Vec<Later>),
 }
 
 impl Then {
     /// About a command for later: made or cancelled in Home Assistant, which takes its time.
     pub fn for_later(&self) -> bool {
         matches!(self, Then::Schedule(_) | Then::Cancel(_))
+    }
+
+    /// Whether to cancel something: its answers are not those of the other questions.
+    pub fn cancels(&self) -> bool {
+        matches!(self, Then::Cancel(_))
     }
 
     /// The same, give or take the few minutes of [`Timing::near`].
@@ -225,7 +231,7 @@ pub struct Question {
     pub actions: Vec<Action>,
     pub then: Then,
     pub text: String,
-    /// The full name of each action's device (the command's, for [`Then::Cancel`]).
+    /// The full name of each action's device; for [`Then::Cancel`] each command and when it runs.
     pub names: Vec<String>,
     pub asked_ms: i64,
     /// The brain's sequence number of the turn that asked (None: no turn was open).

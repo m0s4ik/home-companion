@@ -448,7 +448,7 @@ its ring and the gold fill) and No stays a target that wins.
   events. Held to its room the page is free, and a row that reaches outside the room goes straight to the PIN pad,
   which names it: the pad is the second touch, and opens nothing else.
 - **A command for later, on the home**: just made, the done card and its pop-up with a calendar in place of the check,
-  what and when, and **Cancel** in place of Undo. One that did not run, or could not be made after a yes, is a card with
+  what and when, and **Cancel** in place of Undo. One that did not run, or could not be made (or cancelled) after a yes, is a card with
   an OK (a touch opens Scheduled); only the second makes a sound and is said aloud, because the yes had promised it.
 - **Reminders due**: the home's message card (bell, gold, OK); OK = done (no voice after it); at night only the card
   (no wake-up of the screen). Late ones say so; missed ones are one card.

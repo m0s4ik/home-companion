@@ -11,9 +11,11 @@
 //!   every device of ours switched off. A permission given holds: the room lock turned on
 //!   afterwards does not take it back (the command is in the list, and can be cancelled).
 //! - The list is one for the house: every automation with our id ([`later::is_our_id`]),
-//!   whichever device made it. With the room lock on, taking away one that is not wholly about
-//!   the room's devices needs the PIN. One changed by hand into something else is shown by its
-//!   name and never touched.
+//!   whichever device made it. By voice, taking some away is always one question that says which
+//!   and when ([`Brain::cancel_planned`]): the model may have picked the one at seven for "the
+//!   blind at ten", and only the user can tell. With the room lock on, one that is not wholly about
+//!   the room's devices makes it the question with the PIN. One changed by hand into something else
+//!   is shown by its name and never touched.
 //! - Home Assistant's "ok" to a new automation proves nothing (it answers so also when it does
 //!   not load `automations.yaml`): it is made when it is among the states, switched on. Until
 //!   then its id is kept as half made, and whatever is left of it is deleted: the user was told
@@ -29,7 +31,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Brain, NEVER_NOTE, PIN_NOTE, Pass, Sorted, asked_json, jobs, local_time_text, lock, sanitize,
+    Brain, NEVER_NOTE, PIN_NOTE, Pass, Sorted, jobs, local_time_text, lock, note_asked, now,
+    sanitize,
 };
 use crate::clock;
 use crate::events::Change;
@@ -37,7 +40,7 @@ use crate::ha::{Entity, Ha, Rest};
 use crate::house::{Action, Lang};
 use crate::later::{self, Later, Repeat, Seen, Status, Timing, Unreadable};
 use crate::llm::ToolSpec;
-use crate::question::{Needs, SAY_NOTHING, Then};
+use crate::question::{Needs, State, Then};
 use crate::safety::Gate;
 
 /// Commands waiting in the whole house, whoever made them.
@@ -68,6 +71,11 @@ pub(super) const NO_TIME_SAID: &str = "the user did not say a time: nothing was 
 /// What the model is told when nobody asked to take a command away.
 const NOT_ASKED_OFF: &str = "the user did not ask to cancel or change one: nothing was cancelled. If \
      they may want it, ask them which one to cancel";
+
+/// What the model is told in Home Assistant's text chat, where no device asks the question.
+const NOT_FROM_CHAT: &str = "nothing was cancelled: a command for later goes only after the device has \
+     asked the user which one, and in the text chat it cannot ask. Tell the user to cancel it on the \
+     device: by voice, or on the screen under More, Scheduled";
 
 /// Why a command for later was not made, read or taken away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +156,13 @@ fn starting() -> Trouble {
 
 fn never() -> Trouble {
     trouble(Why::Never, NEVER_NOTE)
+}
+
+fn gone() -> Trouble {
+    trouble(
+        Why::Gone,
+        "no such command for later: it ran, or was cancelled already (list_jobs says what there is)",
+    )
 }
 
 /// One of our automations, as the list has it.
@@ -268,6 +283,28 @@ impl Board {
         ))
     }
 
+    /// The command `id`, if it is one to take away.
+    fn to_cancel(&self, id: &str) -> Result<&Planned, Trouble> {
+        if !self.admin && !self.items.is_empty() {
+            return Err(not_admin());
+        }
+        let p = self.items.iter().find(|p| p.id == id);
+        let p = p.ok_or_else(|| if self.running { gone() } else { starting() })?;
+        if p.edited {
+            return Err(trouble(
+                Why::Edited,
+                "nothing was done: somebody changed this one in Home Assistant, and it is changed \
+                 or deleted only there (Settings, Automations)",
+            ));
+        }
+        if p.command.is_none() {
+            return Err(unreachable(
+                "nothing was done: Home Assistant does not say what this command is",
+            ));
+        }
+        Ok(p)
+    }
+
     /// An empty list says something only when Home Assistant is up.
     fn known(self) -> Result<Board, Trouble> {
         if self.items.is_empty() && !self.running {
@@ -314,7 +351,7 @@ pub(super) fn spec() -> ToolSpec {
                       time. The rules are home_control's, applied now. If the result has asked, say \
                       nothing: the question, with day and time, is on the screen and the device hears the answer. If it has scheduled, \
                       say back what, the day and the time (in_words). One call for one time; to change \
-                      one, cancel_job and a new call. list_jobs shows them, cancel_job takes one away.",
+                      one, a new call, then cancel_job for the old one. list_jobs shows them.",
         parameters: json!({"type": "object", "properties": {
             "entity_id": {"type": "string", "description": super::ENTITY_ID},
             "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"},
@@ -507,14 +544,21 @@ impl Brain {
             })
     }
 
-    /// The same for taking one away, or changing it; or a yes to what the agent asked ("shall I
-    /// cancel it?").
+    /// The same for taking one away, or changing it; or a yes to what the agent asked; or
+    /// anything but a no when that was "shall I cancel it?": the device's own question comes
+    /// after it.
     fn asked_to_cancel(&self) -> bool {
         !self.has_words()
             || self.asked_in_turn(|t| {
                 asks_to_cancel(&t.text)
                     || t.before.iter().any(|s| asks_to_cancel(s))
-                    || (!t.before.is_empty() && self.answer_words().classify(&t.text) == Some(true))
+                    || (!t.before.is_empty()
+                        && self.answer_words(false).classify(&t.text) == Some(true))
+                    || (t
+                        .talk
+                        .first()
+                        .is_some_and(|(his, s)| *his && s.contains('?') && asks_to_cancel(s))
+                        && self.answer_words(false).classify(&t.text) != Some(false))
             })
     }
 
@@ -653,9 +697,8 @@ impl Brain {
                 Needs::Yes => crate::house::later_question(&confirm, &words, lang),
                 Needs::Pin => crate::house::later_pin_text(&confirm, &words, lang),
             };
-            let (id, text) = self.ask_then(confirm, needs, then, text, None);
-            r["asked"] = asked_json(&text, id, needs);
-            r["say"] = json!(SAY_NOTHING);
+            let asked = self.ask_then(confirm, needs, then, text, Vec::new());
+            note_asked(&mut r, asked, needs);
         }
         Ok(r)
     }
@@ -791,44 +834,199 @@ impl Brain {
         Ok(r)
     }
 
-    /// `cancel_job`: a reminder (a number) or a command for later (its id), which goes only when
-    /// the user asked: it may be another device's, and repeating. One that is not wholly about
-    /// this room, with the room lock on, is a question with the PIN.
-    pub(super) fn cancel_planned(&self, id: &Value) -> Result<Value, String> {
-        let id = match id {
+    /// `cancel_job`: reminders (numbers) go at once; commands for later (their ids) after one
+    /// question for all of them, which says which they are and when. The model picked them, and
+    /// nothing here weighs its choice against the user's words: whoever hears the question can.
+    /// With the room lock on, one that is not wholly about this room makes it the question with
+    /// the PIN. No question, no cancelling: not in the text chat, where no device asks it.
+    pub(super) fn cancel_planned(&self, args: &Value) -> Result<Value, String> {
+        let text = |v: &Value| match v {
             Value::String(s) => s.trim().to_string(),
             other => other.to_string(),
         };
-        if let Ok(n) = id.parse::<i64>() {
-            return match jobs::cancel(self.mem().db(), n) {
-                Ok(1) => Ok(json!(format!("reminder {n} cancelled"))),
-                Ok(_) => Err(format!("no reminder {n} to cancel")),
-                Err(e) => Err(e.to_string()),
-            };
+        let given = args.get("ids").or(args.get("id")).unwrap_or(&Value::Null);
+        let mut ids: Vec<String> = match given {
+            Value::Null => Vec::new(),
+            Value::Array(all) => all.iter().map(text).collect(),
+            one => vec![text(one)],
+        };
+        let mut seen = HashSet::new();
+        ids.retain(|id| !id.is_empty() && seen.insert(id.clone()));
+        if ids.is_empty() {
+            return Err("ids: the ids to cancel, as list_jobs gives them".into());
         }
-        if !self.asked_to_cancel() {
-            return Err(NOT_ASKED_OFF.into());
+        let (reminders, commands): (Vec<String>, Vec<String>) =
+            ids.into_iter().partition(|id| id.parse::<i64>().is_ok());
+        if !commands.is_empty() {
+            if self.heard_now().is_none() {
+                return Err(NOT_FROM_CHAT.into());
+            }
+            // Asked in a turn before and answered with neither a yes nor a no: asked again, or
+            // nobody would hear anything.
+            let known = self.known(|q, turn| match &q.then {
+                Then::Cancel(asked) => {
+                    (q.state != State::Open || q.turn == Some(turn))
+                        && commands.iter().all(|id| asked.iter().any(|c| c.id == *id))
+                }
+                _ => false,
+            });
+            if let Some(known) = known {
+                return Ok(known);
+            }
+            if !self.asked_to_cancel() {
+                return Err(NOT_ASKED_OFF.into());
+            }
         }
-        let (ha, now, p) = self.find(&id).map_err(|e| e.text)?;
-        if !p.pin {
-            self.cancel(ha, &p).map_err(|e| e.text)?;
-            return Ok(json!({"cancelled": p.name}));
-        }
-        let then = Then::Cancel(p.id.clone());
-        if let Some(known) = self.known_question(&[], Needs::Pin, &then) {
-            return Ok(known);
-        }
+        let mut failed = Vec::new();
         let lang = Lang::of(&self.language());
-        let when = p.command.as_ref().filter(|_| p.next.is_some());
-        let when = when.map_or(String::new(), |c| {
-            crate::house::when_text(&c.timing, now, &zone, lang)
+        let mut removed: Vec<(String, String)> = Vec::new();
+        for id in &reminders {
+            match self.cancel_reminder(id, lang) {
+                Ok(r) => removed.push(r),
+                Err(e) => failed.push(e),
+            }
+        }
+        let mut r = json!({"cancelled": null});
+        if !removed.is_empty() {
+            let said = removed
+                .iter()
+                .map(|(t, w)| json!({"what": t, "in_words": w}));
+            r["cancelled"] = said.collect();
+            r["say"] = json!("say what was cancelled: its text and its time (in_words)");
+        }
+        let mut found: Vec<Later> = Vec::new();
+        let mut items: Vec<(String, String)> = Vec::new();
+        let mut changed: Vec<String> = Vec::new();
+        let mut needs = Needs::Yes;
+        let board = (!commands.is_empty()).then(|| {
+            let ha = self.ha().ok_or("Home Assistant is not configured")?;
+            self.look(ha).map_err(|e| e.text)
         });
-        let text = crate::house::cancel_pin_text(&p.name, &when, lang);
-        let (question, text) = self.ask_then(Vec::new(), Needs::Pin, then, text, Some(p.name));
-        Ok(
-            json!({"cancelled": null, "asked": asked_json(&text, question, Needs::Pin),
-            "say": SAY_NOTHING}),
-        )
+        match board {
+            Some(Err(e)) => failed.push(e),
+            Some(Ok(b)) => {
+                for id in &commands {
+                    let (p, c) = match b.to_cancel(id) {
+                        Ok(p) => (p, p.command.as_ref()),
+                        Err(e) => {
+                            if e.why == Why::Edited {
+                                let name = b.items.iter().find(|p| p.id == *id).map(|p| &p.name);
+                                changed.extend(name.cloned());
+                            }
+                            failed.push(format!("{id}: {}", e.text));
+                            continue;
+                        }
+                    };
+                    let when = c.filter(|_| p.next.is_some()).map_or(String::new(), |c| {
+                        crate::house::when_text(&c.timing, b.now, &zone, lang)
+                    });
+                    if p.pin {
+                        needs = Needs::Pin;
+                    }
+                    items.push((p.name.clone(), when));
+                    found.extend(c.cloned());
+                }
+            }
+            None => {}
+        }
+        // One that nobody hears named may be one too many.
+        let most = crate::house::most_to_cancel(needs == Needs::Pin);
+        if found.len() > most {
+            failed.push(format!(
+                "none of these {} commands was cancelled: the device names each one in its question, \
+                 at most {most} at a time. Tell the user, and ask which to cancel first; or they cancel \
+                 them on the screen, under More, Scheduled",
+                found.len()
+            ));
+            found.clear();
+        }
+        if !failed.is_empty() {
+            r["failed"] = json!(failed);
+        }
+        if !found.is_empty() {
+            let mut text = match needs {
+                Needs::Yes => crate::house::cancel_question(&items, lang),
+                Needs::Pin => crate::house::cancel_pin_text(&items, lang),
+            };
+            // From here on the user hears the device, not the model.
+            if !removed.is_empty() {
+                text = format!("{} {text}", crate::house::reminders_gone(&removed, lang));
+            }
+            let names = (items.iter())
+                .map(|(name, when)| crate::house::cancel_name(name, when, lang))
+                .collect();
+            let asked = self.ask_then(Vec::new(), needs, Then::Cancel(found), text, names);
+            for name in &changed {
+                self.not_cancelled(name, Why::Edited);
+            }
+            if removed.is_empty() {
+                asked.as_ref().map_err(Clone::clone)?;
+            }
+            note_asked(&mut r, asked, needs);
+        } else if removed.is_empty() {
+            return Err(failed.join("; "));
+        }
+        Ok(r)
+    }
+
+    /// Takes the reminder `id` away: its text, and when it was for.
+    fn cancel_reminder(&self, id: &str, lang: Lang) -> Result<(String, String), String> {
+        let n = id.parse().map_err(|_| format!("no reminder {id}"))?;
+        let m = self.mem();
+        let j = jobs::get(m.db(), n).map_err(|e| e.to_string())?;
+        let gone = jobs::cancel(m.db(), n).map_err(|e| e.to_string())?;
+        let j = j
+            .filter(|_| gone == 1)
+            .ok_or_else(|| format!("no reminder {n} to cancel"))?;
+        let repeat = Repeat::parse(&j.repeat).unwrap_or(Repeat::Once);
+        // As if it had just been asked for: one already delivered has a time too.
+        let before = j.due_at - 3600;
+        let when = Timing::new(j.due_at, repeat, before, &zone, zone(j.due_at)).map_or_else(
+            |_| local_time_text(j.due_at),
+            |t| crate::house::when_text(&t, now(), &zone, lang),
+        );
+        Ok((j.text, when))
+    }
+
+    fn not_cancelled(&self, name: &str, why: Why) {
+        self.broadcast(&[crate::events::later(Change::NotCancelled {
+            name,
+            why: why.code(),
+        })]);
+    }
+
+    /// The question whether to take `commands` away was answered yes (or with its PIN): those
+    /// that are still what it said go. The names (`names`: theirs, in the question) of the others;
+    /// why, the body hears in a `later` event for each.
+    pub(super) fn cancel_answered(
+        &self,
+        commands: &[Later],
+        names: &[String],
+        pass: Pass,
+    ) -> Vec<String> {
+        let ha = self
+            .ha()
+            .ok_or_else(|| unreachable("Home Assistant is not configured"));
+        let now = ha.and_then(|ha| Ok((ha, self.look(ha)?)));
+        let mut failed = Vec::new();
+        for (c, name) in commands.iter().zip(names) {
+            let done = now.as_ref().map_err(Clone::clone).and_then(|(ha, b)| {
+                let p = b.to_cancel(&c.id)?;
+                if p.command.as_ref() != Some(c) {
+                    return Err(trouble(Why::Edited, "it was changed after the question"));
+                }
+                if p.pin && pass != Pass::Pin {
+                    return Err(trouble(Why::Pin, PIN_NOTE));
+                }
+                self.cancel(ha, p)
+            });
+            if let Err(e) = done {
+                log::warn!(event = "brain_later", why = e.why.code(); "{}: not cancelled: {}", c.id, e.text);
+                self.not_cancelled(&self.shown_name(&c.name), e.why);
+                failed.push(name.clone());
+            }
+        }
+        failed
     }
 
     /// `later.list`: the commands for later of the whole house, the next one first. An error for
@@ -847,7 +1045,7 @@ impl Brain {
     /// `later.cancel`: takes away the command `id`. With the room lock on, one that is not wholly
     /// about this room only after the PIN (`unlocked`: the body checked it).
     pub fn later_cancel(&self, id: &str, unlocked: bool) -> Result<(), Trouble> {
-        let (ha, _, p) = self.find(id)?;
+        let (ha, p) = self.find(id)?;
         if p.pin && !unlocked {
             log::info!(event = "brain_gate", gate = "pin"; "{id}: cancelling it needs the PIN");
             return Err(trouble(Why::Pin, PIN_NOTE));
@@ -856,40 +1054,15 @@ impl Brain {
     }
 
     /// The command `id`, as it is now, if it is one to take away.
-    fn find(&self, id: &str) -> Result<(&Ha, i64, Planned), Trouble> {
-        let gone = || {
-            trouble(
-                Why::Gone,
-                "no such command for later: it ran, or was cancelled already (list_jobs says what \
-                 there is)",
-            )
-        };
+    fn find(&self, id: &str) -> Result<(&Ha, Planned), Trouble> {
         if !later::is_our_id(id) {
             return Err(gone());
         }
         let ha = self
             .ha()
             .ok_or_else(|| unreachable("Home Assistant is not configured"))?;
-        let board = self.look(ha)?;
-        if !board.admin && !board.items.is_empty() {
-            return Err(not_admin());
-        }
-        let running = board.running;
-        let p = board.items.into_iter().find(|p| p.id == id);
-        let p = p.ok_or_else(|| if running { gone() } else { starting() })?;
-        if p.edited {
-            return Err(trouble(
-                Why::Edited,
-                "nothing was done: somebody changed this one in Home Assistant, and it is changed \
-                 or deleted only there (Settings, Automations)",
-            ));
-        }
-        if p.command.is_none() {
-            return Err(unreachable(
-                "nothing was done: Home Assistant does not say what this command is",
-            ));
-        }
-        Ok((ha, board.now, p))
+        let p = self.look(ha)?.to_cancel(id)?.clone();
+        Ok((ha, p))
     }
 
     fn cancel(&self, ha: &Ha, p: &Planned) -> Result<(), Trouble> {

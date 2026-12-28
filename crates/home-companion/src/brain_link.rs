@@ -50,6 +50,8 @@ pub enum BrainMsg {
         expires_at: i64,
         needs_pin: bool,
         later: bool,
+        /// Whether to cancel commands for later: "cancel" said to it is a yes.
+        cancels: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -117,6 +119,15 @@ pub enum Later {
     NotSet {
         name: String,
         why: String,
+    },
+    /// One that was to be cancelled is still there: the same.
+    NotCancelled {
+        name: String,
+        why: String,
+    },
+    /// This question was not asked: another one waited for its answer.
+    NotAsked {
+        question: String,
     },
 }
 
@@ -332,6 +343,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             // Anything it needs that is not known here (a newer brain) is more than a tap.
             needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
             later: v.get("later").and_then(Value::as_bool).unwrap_or(false),
+            cancels: v.get("cancels").and_then(Value::as_bool).unwrap_or(false),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -367,6 +379,11 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
                     name,
                     why: str_of(&v, "why").unwrap_or_default(),
                 },
+                "not_cancelled" => Later::NotCancelled {
+                    name,
+                    why: str_of(&v, "why").unwrap_or_default(),
+                },
+                "not_asked" => Later::NotAsked { question: name },
                 _ => return None,
             })
         }
@@ -855,6 +872,7 @@ mod tests {
                     expires_at: 1_794_150_000,
                     needs_pin: false,
                     later: false,
+                    cancels: false,
                 },
                 BrainMsg::ConfirmPending {
                     id: 42,
@@ -916,6 +934,7 @@ mod tests {
                     expires_at: 1_794_150_060,
                     needs_pin: true,
                     later: false,
+                    cancels: false,
                 },
                 BrainMsg::Confirm {
                     id: 46,
@@ -924,6 +943,7 @@ mod tests {
                     expires_at: 1_794_150_030,
                     needs_pin: false,
                     later: true,
+                    cancels: false,
                 },
                 BrainMsg::Later(Later::Set {
                     id: LATER.into(),
@@ -948,6 +968,22 @@ mod tests {
                 BrainMsg::Later(Later::NotSet {
                     name: "Living room blind to 20%".into(),
                     why: "not_loaded".into(),
+                }),
+                BrainMsg::Confirm {
+                    id: 47,
+                    text: "Remove Living room blind to 20%, tomorrow at 8:00?".into(),
+                    names: vec!["Living room blind to 20% (tomorrow at 8:00)".into()],
+                    expires_at: 1_794_150_030,
+                    needs_pin: false,
+                    later: true,
+                    cancels: true,
+                },
+                BrainMsg::Later(Later::NotCancelled {
+                    name: "Living room blind to 20%".into(),
+                    why: "gone".into(),
+                }),
+                BrainMsg::Later(Later::NotAsked {
+                    question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
                 }),
             ]
         );

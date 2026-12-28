@@ -312,11 +312,29 @@ fn made_listed_and_cancelled() {
     let other = l.set("light.kids", "turn_on", EIGHT);
     assert_ne!(id, other);
     assert_eq!(l.told(), ["later set"]);
-    let r = l.call("cancel_job", json!({"id": id}));
-    assert_eq!(r, json!({"cancelled": "Turn off Kids lamp"}));
+    let r = l.says(1, "Cancel the lamp", &[&id]);
+    l.answer(asked(&r).0, true, "screen");
+    // The model calls again: it hears what the yes did.
+    let r = l.call("cancel_job", json!({"ids": [id]}));
+    assert_eq!(
+        (&r["state"], &r["cancelled"]),
+        (
+            &json!("cancelled"),
+            &json!(["Turn off Kids lamp (today at 16:30)"])
+        )
+    );
+    l.request(json!({"cmd": "turn.end", "id": 1, "said": ""}));
     assert_eq!(l.ids(), std::slice::from_ref(&other));
     assert_eq!(l.cancel(&other, "screen"), json!({"ok": true}));
-    assert_eq!(l.told(), ["later cancelled", "later cancelled"]);
+    assert_eq!(
+        l.told(),
+        [
+            "confirm",
+            "later cancelled",
+            "confirm_done",
+            "later cancelled"
+        ]
+    );
     assert_eq!(l.list(), Vec::<Value>::new());
     // Twice, or something that is not one of ours.
     for id in [id.as_str(), "home_companion_later_", "other", ""] {
@@ -354,7 +372,7 @@ fn reminders_and_commands_in_one_list() {
     assert_eq!(l.cancel(&command, "screen")["code"], "unreachable");
     // A reminder's id as the list gives it, or as a number.
     let r = l.call("cancel_job", json!({"id": id.to_string()}));
-    assert_eq!(r, json!(format!("reminder {id} cancelled")));
+    assert_eq!(r["cancelled"][0]["what"], "the bins", "{r}");
     assert!(l.call("cancel_job", json!({"id": id}))["error"].is_string());
     l.f.set_down(false);
     assert_eq!(l.ids(), [command]);
@@ -571,6 +589,7 @@ fn outside_the_room_it_takes_the_pin() {
     assert_eq!(l.cancel(&lamp, "screen"), json!({"ok": true}));
     // By voice: the question with the PIN, and a no leaves it.
     let ask = |l: &L| {
+        l.turn(1, "Cancel the living room light", None, false);
         let r = l.call("cancel_job", json!({"id": far}));
         assert_eq!(r["asked"]["needs"], "pin", "{r}");
         assert_eq!(
@@ -592,7 +611,8 @@ fn outside_the_room_it_takes_the_pin() {
     l.answer(q, true, "pin");
     assert_eq!(l.ids(), std::slice::from_ref(&blind));
     assert_eq!(l.told(), ["confirm", "later cancelled", "confirm_done"]);
-    l.call("cancel_job", json!({"id": blind}));
+    let r = l.says(2, "Cancel the blind", &[&blind]);
+    l.answer(asked(&r).0, true, "screen");
     assert_eq!(l.ids(), Vec::<String>::new());
     l.nothing_moved();
 }
@@ -1123,23 +1143,565 @@ fn a_command_goes_only_when_the_user_asked() {
     l.turn(2, "Cancel the one at eight", None, false);
     l.request(json!({"cmd": "turn.end", "id": 2, "said": "Which one?"}));
     l.turn(3, "The lamp", None, true);
-    assert_eq!(
-        l.call("cancel_job", json!({"id": id}))["cancelled"],
-        "Turn off Kids lamp"
-    );
-    let again = l.set("light.kids", "turn_off", EIGHT);
+    asked(&l.call("cancel_job", json!({"id": id})));
     // "Shall I cancel it?"
     l.turn(5, "What is scheduled?", None, false);
     l.request(json!({"cmd": "turn.end", "id": 5, "said": "The lamp. Shall I cancel it?"}));
     l.turn(6, "Yes", None, true);
-    let r = l.call("cancel_job", json!({"id": again}));
-    assert_eq!(r["cancelled"], "Turn off Kids lamp", "{r}");
+    asked(&l.call("cancel_job", json!({"id": id})));
     // To change one is to cancel it and make another.
     l.turn(7, "Make the fan nine instead", None, false);
+    asked(&l.call("cancel_job", json!({"id": other})));
+}
+
+/// An Italian home with two blinds and two lamps; the device is in the study.
+fn casa() -> Fake {
+    Fake {
+        exposed: exposed(&[
+            ("cover.prova", "Tapparella prova", "shutter"),
+            ("cover.salone", "Tapparella salone", "shutter"),
+            ("light.scrivania", "Luce scrivania", ""),
+            ("light.salone", "Luce salone", ""),
+        ]),
+        areas: vec![
+            ("cover.prova", "Studio"),
+            ("cover.salone", "Salone"),
+            ("light.scrivania", "Studio"),
+            ("light.salone", "Salone"),
+            ("assist_satellite.kids", "Studio"),
+        ],
+        states: vec![("assist_satellite.kids", "Alfred Studio")],
+        ..Fake::default()
+    }
+}
+
+const SEVEN: &str = "2026-11-09T07:00:00+01:00";
+
+impl L {
+    /// A command that repeats, made and confirmed when it needs it: its id.
+    fn every(&self, entity: &str, service: &str, when: &str, repeat: &str) -> String {
+        let before = self.ids();
+        let args = json!({"entity_id": entity, "service": service, "when": when, "repeat": repeat});
+        let r = self.call("home_later", args);
+        if let Some(q) = r["asked"]["id"].as_i64() {
+            self.answer(q, true, "screen");
+        }
+        let new: Vec<String> = (self.ids().into_iter())
+            .filter(|i| !before.contains(i))
+            .collect();
+        assert_eq!(new.len(), 1, "{r}");
+        new[0].clone()
+    }
+
+    /// The blind of what happened on a real device: open, Monday to Friday at seven.
+    fn seven(&self) -> String {
+        self.every("cover.prova", "open_cover", SEVEN, "weekdays")
+    }
+
+    /// The user says this, and the model takes `ids` away.
+    fn says(&self, turn: i64, text: &str, ids: &[&str]) -> Value {
+        self.turn(turn, text, None, false);
+        self.call("cancel_job", json!({"ids": ids}))
+    }
+
+    /// The assistant answers the turn, and the user goes on.
+    fn goes_on(&self, turn: i64, his: &str, text: &str, ids: &[&str]) -> Value {
+        self.request(json!({"cmd": "turn.end", "id": turn, "said": his}));
+        self.turn(turn + 1, text, None, true);
+        self.call("cancel_job", json!({"ids": ids}))
+    }
+
+    /// The time in which a no still wins goes by.
+    fn settled(&self) {
+        self.clock.advance(CONFIRM_DELAY_MS);
+        self.b.poll_questions();
+    }
+}
+
+/// The question of a result, and its id.
+fn asked(r: &Value) -> (i64, &str) {
+    let q = r["asked"]["question"].as_str();
+    (
+        r["asked"]["id"].as_i64().unwrap_or_else(|| panic!("{r}")),
+        q.unwrap_or_else(|| panic!("{r}")),
+    )
+}
+
+/// What happened on a real device: the only blind there was, at seven, went for the one "at ten".
+#[test]
+fn the_one_at_ten_is_not_the_one_at_seven() {
+    let mut l = L::in_house("ten", "it", casa());
+    let seven = l.seven();
+    l.told();
+    l.turn(1, "Annulla la tapparella delle dieci.", None, false);
+    let r = l.call("cancel_job", json!({"id": seven}));
+    assert_eq!(l.ids(), std::slice::from_ref(&seven), "{r}");
+    let text = "Tolgo Apri Tapparella prova, dal lunedì al venerdì alle 7:00?";
+    let (q, question) = asked(&r);
+    assert_eq!(question, text);
     assert_eq!(
-        l.call("cancel_job", json!({"id": other}))["cancelled"],
-        "Turn off Kids fan"
+        (&r["cancelled"], &r["asked"]["needs"], &r["say"]),
+        (&json!(null), &json!(null), &json!(SAY_NOTHING))
     );
+    // The model calls again: the same question.
+    let again = l.call("cancel_job", json!({"ids": [seven]}));
+    assert_eq!(
+        (&again["state"], &again["asked"]["id"]),
+        (&json!("waiting"), &json!(q))
+    );
+    let ev = l.ev.drain();
+    assert_eq!((ev.len(), &ev[0]["text"]), (1, &json!(text)));
+    assert_eq!(
+        (&ev[0]["later"], &ev[0]["cancels"]),
+        (&json!(true), &json!(true))
+    );
+    // No: it stays.
+    l.answer(q, false, "voice_reflex");
+    l.settled();
+    assert_eq!(l.ids(), std::slice::from_ref(&seven));
+    // Said right it asks the same: nobody compares words. Yes: it goes, after the time in which
+    // a no still wins.
+    let r = l.says(2, "Annulla la tapparella delle sette", &[&seven]);
+    assert_eq!(asked(&r).1, text);
+    l.answer(asked(&r).0, true, "voice_reflex");
+    assert_eq!(l.ids(), std::slice::from_ref(&seven));
+    l.settled();
+    assert_eq!(l.ids(), Vec::<String>::new());
+    assert!(l.told().contains(&"later cancelled".to_string()));
+    l.nothing_moved();
+}
+
+/// The answers as Home Assistant writes them: to this question "cancel" is a yes, the whole
+/// sentence or nothing.
+#[test]
+fn cancel_is_a_yes_to_this_question() {
+    let answers = [
+        (
+            "it",
+            "Annulla.|Sì, annulla.|Annullala|Sì, annullala.|Toglila|Sì, toglila|Sì|Va bene|Sì, grazie",
+            "No|Lascia|Lasciala|Tienila|No, tienila.|No, non annullarla|Lascia stare",
+            "Annulla l'altra.|Annulla solo la luce|Annulla tutto tranne la luce.|Togli i piedi dal divano!",
+        ),
+        (
+            "en",
+            "Cancel|Cancel it.|Yes, cancel|Yes, cancel it.|Remove it|Yes, please",
+            "No|Keep it|Leave it|No, keep it.|Don't cancel it|Never mind",
+            "Cancel the other one.|Cancel only the lamp|Cancel everything but the lamp.|Take your feet off the sofa!",
+        ),
+        (
+            "nl",
+            "Annuleer|Annuleren.|Ja, annuleer|Ja, annuleren|Verwijder|Ja, verwijderen",
+            "Nee|Laat staan|Nee, laat staan|Niet annuleren|Laat maar",
+            "Annuleer de andere.|Annuleer alleen de lamp|Annuleer alles behalve de lamp.|Haal je voeten van de bank!",
+        ),
+        (
+            "de",
+            "Lösch|Löschen.|Ja, löschen|Ja, lösch ihn|Lösch es",
+            "Nein|Behalten|Nein, behalten|Nicht löschen|Lass es",
+            "Lösch den anderen.|Lösch nur die Lampe|Lösch alles außer der Lampe.|Nimm die Füße vom Sofa!",
+        ),
+    ];
+    for (language, yes, no, neither) in answers {
+        let mut l = L::in_house(&format!("answers-{language}"), language, casa());
+        let id = l.set("light.scrivania", "turn_off", EIGHT);
+        let mut turn = 1;
+        for (texts, told) in [
+            (yes, vec!["confirm_pending"]),
+            (no, vec!["confirm_done"]),
+            (neither, vec![]),
+        ] {
+            for text in texts.split('|') {
+                l.clock.advance(180_000);
+                let r = l.says(turn, "Annulla, cancel, annuleer, storniere", &[&id]);
+                let (q, _) = asked(&r);
+                l.told();
+                l.turn(turn + 1, text, Some(q), true);
+                assert_eq!(l.told(), told, "{language}: {text}");
+                turn += 2;
+                l.answer(q, false, "screen");
+            }
+        }
+        assert_eq!(l.ids(), [id]);
+        // Any other question is as it was: "cancel" is a no.
+        let r = l.later("cover.prova", "open_cover", EIGHT);
+        let word = yes.split('|').next().unwrap();
+        l.turn(100, word, r["asked"]["id"].as_i64(), true);
+        l.settled();
+        assert_eq!(l.ids().len(), 1, "{language}: {word}");
+    }
+}
+
+/// An answer that is neither, and the model asks to take the same one away again: the question
+/// is said again, not left waiting in silence.
+#[test]
+fn asked_again_it_asks_again() {
+    let mut l = L::in_house("again", "it", casa());
+    let seven = l.seven();
+    let r = l.says(1, "Annulla la tapparella", &[&seven]);
+    let (first, text) = asked(&r);
+    l.told();
+    l.turn(2, "Annulla quella delle sette", Some(first), true);
+    let again = l.call("cancel_job", json!({"ids": [seven]}));
+    let (second, same) = asked(&again);
+    assert_ne!(first, second);
+    assert_eq!(same, text);
+    assert_eq!(l.told(), ["confirm_done", "confirm"]);
+    // Without the microphone open for it, all the same.
+    l.request(json!({"cmd": "turn.end", "id": 2, "said": ""}));
+    let r = l.says(3, "Annulla la tapparella", &[&seven]);
+    assert_ne!(asked(&r).0, second);
+    l.answer(asked(&r).0, true, "screen");
+    assert_eq!(l.ids(), Vec::<String>::new());
+}
+
+#[test]
+fn several_in_one_question() {
+    let mut l = L::in_house("several", "it", casa());
+    let seven = l.seven();
+    let night = l.every(
+        "light.salone",
+        "turn_off",
+        "2026-11-08T23:00:00+01:00",
+        "daily",
+    );
+    let lamp = l.set("light.scrivania", "turn_off", EIGHT);
+    l.told();
+    // All but one: the model chooses, the question says which.
+    let r = l.says(
+        1,
+        "Annulla tutto tranne la luce del salone",
+        &[&seven, &lamp],
+    );
+    let (q, text) = asked(&r);
+    assert_eq!(
+        text,
+        "Tolgo Apri Tapparella prova, dal lunedì al venerdì alle 7:00; e Spegni Luce scrivania, \
+         domani alle 8:00?"
+    );
+    l.answer(q, true, "screen");
+    assert_eq!(l.ids(), std::slice::from_ref(&night));
+    assert_eq!(
+        l.told(),
+        [
+            "confirm",
+            "later cancelled",
+            "later cancelled",
+            "confirm_done"
+        ]
+    );
+    // Many: how many, the first by name, and all of them on the screen.
+    l.clock.advance(180_000);
+    let mut ids = vec![night];
+    for hour in 10..14 {
+        ids.push(l.set(
+            "light.scrivania",
+            "turn_on",
+            &format!("2026-11-09T{hour}:00:00+01:00"),
+        ));
+    }
+    l.told();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let r = l.says(2, "Annulla tutto", &ids);
+    let (q, text) = asked(&r);
+    assert_eq!(
+        text,
+        "Tolgo 5 comandi: Spegni Luce salone, ogni giorno alle 23:00; Accendi Luce scrivania, \
+         domani alle 10:00; e altri 3?"
+    );
+    let ev = l.ev.drain();
+    assert_eq!(ev[0]["names"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        ev[0]["names"][4],
+        "Accendi Luce scrivania (domani alle 13:00)"
+    );
+    l.answer(q, true, "screen");
+    assert_eq!(l.ids(), Vec::<String>::new());
+}
+
+/// "Yes" to what the assistant proposed: enough for the question.
+#[test]
+fn a_yes_to_the_assistant_gets_to_the_question() {
+    let l = L::in_house("proposed", "it", casa());
+    let seven = l.seven();
+    let his = "Alle dieci non c'è niente. C'è la tapparella delle 7: la annullo?";
+    for (i, text) in ["Sì", "Sì, annullala", "Sì, quella", "Certo che sì"]
+        .into_iter()
+        .enumerate()
+    {
+        l.clock.advance(180_000);
+        let turn = i as i64 * 10 + 1;
+        l.turn(turn, "Che cosa c'è in programma alle dieci?", None, false);
+        let r = l.goes_on(turn, his, text, &[&seven]);
+        l.answer(asked(&r).0, false, "screen");
+    }
+    // A no is one, and so is another question.
+    for (turn, text) in [(51, "No"), (61, "No, grazie")] {
+        l.clock.advance(180_000);
+        l.turn(turn, "Che cosa c'è in programma alle dieci?", None, false);
+        let r = l.goes_on(turn, his, text, &[&seven]);
+        assert!(r["error"].is_string(), "{text}: {r}");
+    }
+    l.clock.advance(180_000);
+    let r = l.says(71, "Che cosa c'è in programma?", &[&seven]);
+    assert!(r["error"].as_str().unwrap().contains("did not ask"), "{r}");
+    assert_eq!(l.ids(), [seven]);
+}
+
+/// "Move it to nine": two questions would take each other's place. The second is not asked, and
+/// nobody keeps quiet about it: the model reads it, the device says it.
+#[test]
+fn two_questions_do_not_take_each_others_place() {
+    let mut l = L::in_house("move", "it", casa());
+    let seven = l.seven();
+    let nine = "2026-11-09T09:00:00+01:00";
+    l.told();
+    l.turn(1, "Sposta la tapparella alle nove di domani", None, false);
+    let r = l.later("cover.prova", "open_cover", nine);
+    let (q, _) = asked(&r);
+    let r = l.call("cancel_job", json!({"ids": [seven]}));
+    assert!(
+        r["error"].as_str().unwrap().contains("one thing at a time"),
+        "{r}"
+    );
+    let ev = l.ev.drain();
+    assert_eq!(ev.len(), 2, "{ev:?}");
+    assert_eq!(
+        (&ev[1]["change"], &ev[1]["name"]),
+        (
+            &json!("not_asked"),
+            &json!("Tolgo Apri Tapparella prova, dal lunedì al venerdì alle 7:00")
+        )
+    );
+    l.answer(q, true, "screen");
+    assert_eq!(l.ids().len(), 2);
+    // The other way round, also with a command for now.
+    l.clock.advance(180_000);
+    l.told();
+    let r = l.says(
+        2,
+        "Annulla quella delle sette, chiudi il salone e poi di nuovo domani alle nove",
+        &[&seven],
+    );
+    let (q, _) = asked(&r);
+    let r = l.call(
+        "home_control",
+        json!({"entity_id": "cover.salone", "service": "close_cover"}),
+    );
+    assert!(
+        r["failed"][0]
+            .as_str()
+            .is_some_and(|e| e.contains("one thing")),
+        "{r}"
+    );
+    assert_eq!(r["asked"], json!(null));
+    let r = l.later("cover.salone", "close_cover", nine);
+    assert!(
+        r["failed"][0]
+            .as_str()
+            .is_some_and(|e| e.contains("one thing")),
+        "{r}"
+    );
+    // Nor another one to cancel, nor while its yes waits its seconds.
+    let other = l.ids().into_iter().find(|i| *i != seven).unwrap();
+    l.turn(3, "Sì", Some(q), true);
+    let r = l.call("cancel_job", json!({"ids": [other]}));
+    assert!(r["error"].is_string(), "{r}");
+    assert_eq!(
+        l.told(),
+        [
+            "confirm",
+            "later not_asked",
+            "later not_asked",
+            "confirm_pending",
+            "later not_asked"
+        ]
+    );
+    l.settled();
+    assert_eq!(l.ids(), [other]);
+    l.nothing_moved();
+}
+
+/// Between the question and the yes it ran, or somebody changed it: it is said.
+#[test]
+fn not_there_any_more_after_the_yes() {
+    let mut l = L::in_house("gone", "it", casa());
+    let (seven, lamp) = (l.seven(), l.set("light.scrivania", "turn_off", EIGHT));
+    let r = l.says(1, "Annulla tutto", &[&seven, &lamp]);
+    // Its time was moved: not what the user said yes to.
+    l.f.automation(&seven, |a| {
+        a.config["triggers"][0]["at"] = json!("07:30:00")
+    });
+    l.f.automations.lock().unwrap().retain(|a| a.id != lamp);
+    l.told();
+    l.answer(asked(&r).0, true, "screen");
+    assert_eq!(l.ids(), std::slice::from_ref(&seven));
+    let ev = l.ev.drain();
+    let said: Vec<(&str, &str)> = ev
+        .iter()
+        .filter(|e| e["change"] == "not_cancelled")
+        .map(|e| (e["name"].as_str().unwrap(), e["why"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Apri Tapparella prova", "edited"),
+            ("Spegni Luce scrivania", "gone")
+        ]
+    );
+    let done = ev.last().unwrap();
+    assert_eq!(done["failed"].as_array().unwrap().len(), 2, "{done}");
+    // To the model too. Asked for again, the question has the new time.
+    let r = l.call("cancel_job", json!({"ids": [seven]}));
+    assert_eq!(
+        (&r["state"], &r["cancelled"]),
+        (&json!("not cancelled"), &json!([]))
+    );
+    let r = l.says(2, "Annulla la tapparella", &[&seven]);
+    assert!(asked(&r).1.contains("alle 7:30"), "{r}");
+
+    // One that is not there is not asked about; of several, it is said and the rest is asked.
+    l.clock.advance(180_000);
+    let r = l.says(3, "Annulla la luce", &[&lamp]);
+    assert!(r["error"].as_str().unwrap().contains("no such"), "{r}");
+    l.told();
+    let r = l.says(4, "Annulla tutto", &[&lamp, &seven]);
+    assert!(asked(&r).1.starts_with("Tolgo Apri"), "{r}");
+    assert!(r["failed"][0].as_str().unwrap().contains("no such"), "{r}");
+}
+
+#[test]
+fn a_reminder_goes_at_once_and_is_said() {
+    let l = L::in_house("reminders", "it", casa());
+    let add = |hours: i64, text: &str| {
+        let when = rfc3339(brain::memory::now() + hours * 3600);
+        let r = l.call("schedule", json!({"when": when, "text": text}));
+        r["id"].as_i64().unwrap().to_string()
+    };
+    let (luca, paper) = (add(30, "chiamare Luca"), add(40, "buttare la carta"));
+    let r = l.says(1, "Annulla il promemoria di Luca", &[&luca]);
+    let gone = &r["cancelled"][0];
+    assert_eq!(gone["what"], "chiamare Luca", "{r}");
+    assert!(gone["in_words"].as_str().unwrap().contains(" alle "), "{r}");
+    assert!(r["say"].as_str().unwrap().contains("time"), "{r}");
+    // With a command: the reminder goes, and the question says so, since the model is not heard.
+    l.clock.advance(180_000);
+    let seven = l.seven();
+    let r = l.says(2, "Annulla tutto", &[&paper, &seven]);
+    let (q, text) = asked(&r);
+    assert!(
+        text.starts_with("Promemoria tolto: «buttare la carta», ")
+            && text.contains(". Tolgo Apri Tapparella prova, "),
+        "{text}"
+    );
+    assert_eq!(l.call("list_jobs", json!({}))["reminders"], json!([]));
+    l.answer(q, true, "screen");
+    assert_eq!(l.ids(), Vec::<String>::new());
+    // One that is not there: nothing at all.
+    let r = l.says(3, "Annulla", &["999"]);
+    assert!(r["error"].is_string(), "{r}");
+    assert!(l.call("cancel_job", json!({}))["error"].is_string());
+}
+
+/// The PIN names the command and its time: it is the only question.
+#[test]
+fn with_the_pin_there_is_one_question() {
+    let mut l = L::in_house("one-pin", "it", casa());
+    let far = l.every("cover.salone", "open_cover", SEVEN, "weekdays");
+    let near = l.set("light.scrivania", "turn_off", EIGHT);
+    let a = l.request(json!({"cmd": "room_lock.set", "area_id": "studio"}));
+    assert_eq!(a, json!({"ok": true}));
+    l.told();
+    let r = l.says(1, "Annulla la tapparella delle dieci", &[&far]);
+    let (q, text) = asked(&r);
+    assert_eq!(r["asked"]["needs"], "pin");
+    assert_eq!(
+        text,
+        "Per annullare «Apri Tapparella salone» (dal lunedì al venerdì alle 7:00) serve il PIN."
+    );
+    // By voice, or with a touch, it is no yes.
+    l.answer(q, true, "voice_reflex");
+    l.answer(q, true, "screen");
+    l.settled();
+    assert_eq!(l.ids().len(), 2);
+    // One of several is enough for it.
+    let r = l.says(2, "Annulla tutto", &[&near, &far]);
+    let (q, text) = asked(&r);
+    assert_eq!(r["asked"]["needs"], "pin");
+    assert_eq!(
+        text,
+        "Per annullare «Spegni Luce scrivania» (domani alle 8:00) e «Apri Tapparella salone» (dal \
+         lunedì al venerdì alle 7:00) serve il PIN."
+    );
+    l.answer(q, true, "pin");
+    assert_eq!(l.ids(), Vec::<String>::new());
+    let told = l.told();
+    assert_eq!(
+        told.iter().filter(|t| *t == "confirm").count(),
+        2,
+        "{told:?}"
+    );
+}
+
+/// A question is about no more commands than the user is told of, by voice and on the screen: one
+/// that nobody hears named may be one too many. Three with the PIN, whose pad takes the screen.
+#[test]
+fn no_question_about_commands_it_cannot_name() {
+    let mut l = L::in_house("too-many", "it", casa());
+    let mut ids = vec![l.every("cover.salone", "open_cover", SEVEN, "weekdays")];
+    for hour in 10..17 {
+        ids.push(l.set(
+            "light.scrivania",
+            "turn_on",
+            &format!("2026-11-09T{hour}:00:00+01:00"),
+        ));
+        l.clock.advance(180_000);
+    }
+    l.told();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let refused = |r: &Value, most: &str| {
+        let why = r["error"].as_str().unwrap_or_default();
+        assert!(why.contains(most), "{r}");
+    };
+    refused(&l.says(1, "Annulla tutto", &ids), "at most 7");
+    assert_eq!(l.told(), Vec::<String>::new());
+    asked(&l.says(2, "Annulla tutto", &ids[..7]));
+    let a = l.request(json!({"cmd": "room_lock.set", "area_id": "studio"}));
+    assert_eq!(a, json!({"ok": true}));
+    l.told();
+    refused(&l.says(3, "Annulla tutto", &ids[..4]), "at most 3");
+    assert_eq!(l.told(), Vec::<String>::new());
+    assert_eq!(l.ids().len(), 8);
+    // Only the room's own: no PIN.
+    let r = l.says(4, "Annulla quelle della luce", &ids[1..5]);
+    asked(&r);
+    assert!(r["asked"]["needs"].is_null(), "{r}");
+    l.told();
+    let r = l.says(5, "Annulla le prime tre", &ids[..3]);
+    let (q, text) = asked(&r);
+    assert!(
+        text.contains("alle 7:00") && text.contains("alle 10:00") && text.contains("alle 11:00")
+    );
+    l.answer(q, true, "pin");
+    assert_eq!(l.ids().len(), 5);
+}
+
+/// Home Assistant's text chat: no device asks the question there.
+#[test]
+fn from_the_chat_nothing_is_cancelled() {
+    let l = L::new("chat");
+    let id = l.set("light.kids", "turn_off", EIGHT);
+    let refused = |l: &L| {
+        let r = l.call("cancel_job", json!({"ids": [id]}));
+        let e = r["error"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert!(e.contains("chat") && e.contains("on the device"), "{e}");
+        assert!(!e.contains("did not ask"), "{e}");
+        assert_eq!(l.ids(), std::slice::from_ref(&id));
+    };
+    refused(&l);
+    // Also just after something was said on the device.
+    l.turn(1, "What time is it?", None, false);
+    l.request(json!({"cmd": "turn.end", "id": 1, "said": "Four."}));
+    refused(&l);
 }
 
 #[test]
@@ -1193,7 +1755,7 @@ fn one_changed_by_hand_is_shown_and_left_alone() {
     for via in ["screen", "pin"] {
         assert_eq!(l.cancel(&id, via)["code"], "edited");
     }
-    let r = l.call("cancel_job", json!({"id": id}));
+    let r = l.says(1, "Cancel Bedtime", &[&id]);
     assert!(
         r["error"].as_str().unwrap().contains("Home Assistant"),
         "{r}"

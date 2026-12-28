@@ -61,7 +61,7 @@ pub struct Brain {
     questions: Mutex<Questions>,
     questions_cv: Condvar,
     /// The yes/no words of the grammar, by language.
-    answer_words: Mutex<Option<(String, Arc<AnswerWords>)>>,
+    answer_words: Mutex<Option<(String, [Arc<AnswerWords>; 2])>>,
     /// The room lock: the area id of the room this device keeps to (None: off). A command on
     /// anything not wholly in that room needs the PIN ([`Brain::needs_pin`]). Kept in the
     /// database, so a brain that starts is limited before the body says anything.
@@ -187,6 +187,25 @@ fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
         v["needs"] = json!(n);
     }
     v
+}
+
+/// The model's error for a question that was not asked ([`Brain::ask_then`]).
+const ONE_AT_A_TIME: &str = "not asked and not done: the device is already asking the user something \
+     else, and it asks one thing at a time. It tells the user itself to ask for this again: say \
+     nothing";
+
+/// The question just asked (or why it was not) in the result `r` of the tool that asked it.
+fn note_asked(r: &mut Value, asked: Result<(i64, String), String>, needs: Needs) {
+    match asked {
+        Ok((id, text)) => {
+            r["asked"] = asked_json(&text, id, needs);
+            r["say"] = json!(crate::question::SAY_NOTHING);
+        }
+        Err(e) => match r["failed"].as_array_mut() {
+            Some(failed) => failed.push(json!(e)),
+            None => r["failed"] = json!([e]),
+        },
+    }
 }
 
 /// The ids `heard` gives its turns (the body never uses this bit).
@@ -402,13 +421,19 @@ pub fn tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "cancel_job",
-            description: "Cancel one reminder or one command for later: 'annulla quello delle 8', \
-                          'cancel the light tomorrow'. Its id exactly as list_jobs gives it (call \
-                          that first; if two could be meant, ask which). If the result has asked, \
-                          say nothing: the device asks for the PIN on its screen.",
+            description: "Cancel reminders or commands for later: 'annulla quello delle 8', 'cancel \
+                          the light tomorrow', 'cancel everything but the lamp'. Their ids exactly as \
+                          list_jobs gives them (call that first), ALL in one call: what \
+                          the user said, never the nearest (none is that: say so, and what there \
+                          is; two could be: ask which). For a command the device itself \
+                          asks the user, saying which one and when: call this at once, do not ask \
+                          'shall I?' first. If the result has asked, say nothing: the device hears \
+                          the answer, or the PIN. A reminder goes at once: always say its text and \
+                          its time (cancelled: what, in_words). To move a command to another time: \
+                          home_later for the new one first, then this for the old one.",
             parameters: obj(
-                json!({"id": {"type": "string", "description": "the id from list_jobs"}}),
-                &["id"],
+                json!({"ids": {"type": "array", "items": {"type": "string"}, "description": "the ids from list_jobs, all those to cancel"}}),
+                &["ids"],
             ),
         },
         ToolSpec {
@@ -1169,21 +1194,15 @@ impl Brain {
             State::Executing { via } => via,
             _ => Via::Screen,
         };
-        let mut failed = Vec::new();
-        match (&q.then, self.ha()) {
-            (Then::Do, _) => failed = self.do_now(&q, pass),
+        let failed = match (&q.then, self.ha()) {
+            (Then::Do, _) => self.do_now(&q, pass),
             (Then::Schedule(timing), Some(ha)) => {
                 let exposed = self.exposed(true);
-                failed = self.later_answered(ha, exposed, &q.actions, *timing, pass);
+                self.later_answered(ha, exposed, &q.actions, *timing, pass)
             }
-            (Then::Schedule(_), None) => failed = q.names.clone(),
-            (Then::Cancel(command), _) => {
-                if let Err(e) = self.later_cancel(command, pass == Pass::Pin) {
-                    log::warn!(event = "brain_later"; "{command}: not cancelled: {}", e.text);
-                    failed = q.names.clone();
-                }
-            }
-        }
+            (Then::Schedule(_), None) => q.names.clone(),
+            (Then::Cancel(commands), _) => self.cancel_answered(commands, &q.names, pass),
+        };
         log::info!(event = "brain_gate", gate = "confirmed", via = via.name(), failed = failed.len(); "question {} carried out", q.id);
         let id = q.id;
         q.state = State::Yes {
@@ -1255,32 +1274,50 @@ impl Brain {
 
     /// A new question for the actions that need a yes, or the PIN; the live one (if any) closes
     /// as replaced, never carried out. (id, text).
-    fn ask(&self, actions: Vec<Action>, needs: Needs) -> (i64, String) {
+    fn ask(&self, actions: Vec<Action>, needs: Needs) -> Result<(i64, String), String> {
         let lang = crate::house::Lang::of(&self.language());
         let text = match needs {
             Needs::Yes => crate::house::question_text(&actions, lang),
             Needs::Pin => crate::house::pin_text(&actions, lang),
         };
-        self.ask_then(actions, needs, Then::Do, text, None)
+        self.ask_then(actions, needs, Then::Do, text, Vec::new())
     }
 
-    /// [`Brain::ask`] with its words, for what the yes does; `name`: what it is about when it has
+    /// [`Brain::ask`] with its words, for what the yes does; `names`: what it is about when it has
     /// no actions.
+    ///
+    /// Two questions of one request ("move the blind to nine": the new one, and the old one to
+    /// take away) would take each other's place, and the first be lost without a word. When one
+    /// of them is whether to cancel, the first stays; the second is an error to the model, and the
+    /// body tells the user that it was not asked. The same while a yes waits out its seconds.
     fn ask_then(
         &self,
         actions: Vec<Action>,
         needs: Needs,
         then: Then,
         text: String,
-        name: Option<String>,
-    ) -> (i64, String) {
+        names: Vec<String>,
+    ) -> Result<(i64, String), String> {
         let id = self.next_id();
         let turn = self.open_turn().map(|t| t.seq);
         let mut q = Question::new(id, actions, text.clone(), self.now_ms(), turn, needs).then(then);
-        q.names.extend(name);
+        q.names.extend(names);
         let mut events = Vec::new();
         {
             let mut qs = lock(&self.questions);
+            let in_the_way = qs.live.as_ref().is_some_and(|old| {
+                (old.then.cancels() || q.then.cancels())
+                    && (matches!(old.state, State::Confirming { .. })
+                        || (old.turn.is_some() && old.turn == turn))
+            });
+            if in_the_way {
+                drop(qs);
+                log::info!(event = "brain_gate", gate = "not_asked"; "another question waits, not asked: {text}");
+                let question = text.trim_end_matches(['?', '.']);
+                let told = crate::events::Change::NotAsked { question };
+                self.broadcast(&[crate::events::later(told)]);
+                return Err(ONE_AT_A_TIME.into());
+            }
             if let Some(old) = qs.live.take() {
                 events.push(qs.replaced(old));
             }
@@ -1290,7 +1327,7 @@ impl Brain {
                 &q.names,
                 q.expires_at(),
                 needs,
-                q.then.for_later(),
+                &q.then,
             ));
             log::info!(event = "brain_gate", gate = needs.name().unwrap_or("confirm"), devices = q.names.len(); "question {id}: {text}");
             qs.live = Some(q);
@@ -1298,7 +1335,7 @@ impl Brain {
         }
         self.broadcast(&events);
         self.questions_cv.notify_all();
-        (id, text)
+        Ok((id, text))
     }
 
     /// The question that the open turn answered with a plain yes or no. What the model calls
@@ -1319,22 +1356,33 @@ impl Brain {
     /// None when there is none (a new one is asked).
     fn known_question(&self, actions: &[Action], needs: Needs, then: &Then) -> Option<Value> {
         let key = crate::house::key_of(actions);
-        let open = self.open_turn()?;
         let answered = self.answered();
-        let same_turn = |q: &Question| q.turn == Some(open.seq) || open.answers == Some(q.id);
         let same = |q: &Question| q.then == *then || (answered == Some(q.id) && q.then.near(then));
+        self.known(|q, _| q.key == key && q.needs == needs && same(q))
+    }
+
+    /// The question of this turn, or that this turn answers, that is the `same` (given it and the
+    /// turn's number).
+    fn known(&self, same: impl Fn(&Question, u64) -> bool) -> Option<Value> {
+        let open = self.open_turn()?;
+        let same_turn = |q: &Question| q.turn == Some(open.seq) || open.answers == Some(q.id);
         let qs = lock(&self.questions);
         let q = qs
             .live
             .iter()
             .chain(qs.run.iter().map(|(q, _)| q))
             .chain(qs.closed.iter())
-            .find(|q| q.key == key && q.needs == needs && same(q) && same_turn(q))?;
+            .find(|q| same_turn(q) && same(q, open.seq))?;
         // What a yes did: a command for later is not done, it is set.
         let (did, state) = match q.then {
             Then::Do => ("done", "done"),
             Then::Schedule(_) => ("scheduled", "set, not done: it runs at its time"),
-            Then::Cancel(_) => ("cancelled", "cancelled"),
+            Then::Cancel(_) => match &q.state {
+                State::Yes { failed, .. } if failed.len() == q.names.len() => {
+                    ("cancelled", "not cancelled")
+                }
+                _ => ("cancelled", "cancelled"),
+            },
         };
         let mut r = json!({"state": match q.state.reported() {
             "done" => state,
@@ -1778,7 +1826,7 @@ impl Brain {
             "intercom" => self.intercom(&call.args),
             "schedule" => self.schedule(&call.args),
             "list_jobs" => self.planned(),
-            "cancel_job" => self.cancel_planned(call.args.get("id").unwrap_or(&Value::Null)),
+            "cancel_job" => self.cancel_planned(&call.args),
             "read_briefing" => Ok(json!(
                 self.mem()
                     .meta("briefing_text")
@@ -2558,11 +2606,10 @@ impl Brain {
         let open = lock(&self.questions)
             .live
             .as_ref()
-            .is_some_and(|x| x.id == q && x.state.answerable());
-        if !open {
-            return;
-        }
-        match self.answer_words().classify(&text) {
+            .filter(|x| x.id == q && x.state.answerable())
+            .map(|x| x.then.cancels());
+        let Some(cancels) = open else { return };
+        match self.answer_words(cancels).classify(&text) {
             Some(yes) => {
                 let _ = self.answer(q, yes, Via::VoiceHa);
             }
@@ -2641,26 +2688,32 @@ impl Brain {
     }
 
     /// The yes/no words of the character's grammar in the language in use (read again when
-    /// the language changes); a minimum of them when the file is missing.
-    fn answer_words(&self) -> Arc<AnswerWords> {
+    /// the language changes); a minimum of them when the file is missing. `cancels`: for the
+    /// question whether to cancel something.
+    fn answer_words(&self, cancels: bool) -> Arc<AnswerWords> {
         let lang = self.language();
         let short = lang.split(['-', '_']).next().unwrap_or("it").to_string();
         let mut cache = lock(&self.answer_words);
         if let Some((l, w)) = cache.as_ref()
             && *l == short
         {
-            return w.clone();
+            return w[usize::from(cancels)].clone();
         }
         let path = Path::new(&self.cfg.character_dir).join(format!("grammar/{short}.toml"));
-        let words = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| reflex::grammar::answer_words(&t))
-            .unwrap_or_else(|e| {
-                log::warn!(event = "brain_answer_words"; "{}: {e}; the built-in minimum", path.display());
-                AnswerWords::minimum()
-            });
-        let w = Arc::new(words);
-        *cache = Some((short, w.clone()));
+        let file = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+        let words = [false, true].map(|cancels| {
+            let words = file
+                .as_deref()
+                .map_err(String::from)
+                .and_then(|t| reflex::grammar::answer_words(t, cancels))
+                .unwrap_or_else(|e| {
+                    log::warn!(event = "brain_answer_words"; "{}: {e}; the built-in minimum", path.display());
+                    AnswerWords::minimum()
+                });
+            Arc::new(words)
+        });
+        let w = words[usize::from(cancels)].clone();
+        *cache = Some((short, words));
         w
     }
 
@@ -2895,9 +2948,7 @@ impl Brain {
         r["done"] = json!(done);
         r["failed"] = json!(failed);
         if !confirm.is_empty() {
-            let (id, text) = self.ask(confirm, needs);
-            r["asked"] = asked_json(&text, id, needs);
-            r["say"] = json!(crate::question::SAY_NOTHING);
+            note_asked(&mut r, self.ask(confirm, needs), needs);
         }
         Ok(r)
     }
@@ -3947,7 +3998,7 @@ impl Brain {
                 &q.names,
                 q.expires_at(),
                 q.needs,
-                q.then.for_later(),
+                &q.then,
             ));
             if let State::Confirming { until_ms, .. } = q.state {
                 v.push(crate::events::confirm_pending(q.id, until_ms));
