@@ -111,8 +111,9 @@ other covers and valves only after a spoken yes the satellite heard).
   or device; a name that devices of several rooms share, their room's own name left out ("Kitchen chandelier"), is this
   room's, or it is asked. Words that were said and no target with them (models forget `entity_id`): only when they are,
   but for articles and prepositions, exactly the whole name of one device of the kind, or of a room, that is the target.
-  Nothing beside them in the sentence may change the name ("desk lamp two", "the big desk lamp"; an hour or a value with
-  its preposition does not), and the sentence has no "but", "not" or "leave". All the rest is refused with the names they
+  The rest of the sentence may only be the command: its verb, courtesies, an hour, a value. Any word the brain does not
+  know there ("the big desk lamp", "apart from", "next to"), a number by itself ("desk lamp two") or "all" may mean
+  another device, or all but this one. All the rest is refused with the names they
   may be, also a name cut short ("the blind" of "close the test blind"): the model calls again by itself, so a refusal
   costs little and the wrong lamp a lot.
   The brain never swaps one target for another: it does what it was given, or refuses with what

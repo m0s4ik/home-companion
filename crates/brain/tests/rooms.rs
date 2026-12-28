@@ -2202,6 +2202,263 @@ fn a_name_with_a_word_more_is_another_one() {
     }
 }
 
+/// The sentence says more than a command for the name in it: it leaves that one out, says which of
+/// several, or has the name only to tell where. In any words: there is no list of them.
+#[test]
+fn a_sentence_that_says_more_is_not_for_its_name() {
+    let house: &[_] = &[
+        ("light.studio", "Luce studio", "Soffitta"),
+        ("light.desk", "Desk lamp", "Soffitta"),
+        ("light.steh", "Stehlampe", "Soffitta"),
+        ("light.staande", "Staande lamp", "Soffitta"),
+        ("light.letto", "Letto", "Camera"),
+        ("cover.lavello", "Tapparella lavello", "Cucina"),
+        ("cover.cortile", "Tapparella cortile", "Cucina"),
+        ("light.bagno", "Specchio", "Bagno"),
+        ("light.vasca", "Vasca", "Bagno grande"),
+    ];
+    // The words, and the sentences with them.
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "la luce studio",
+            &[
+                "Spegni tutto a parte la luce studio",
+                "Spegni tutto ma tieni accesa la luce studio",
+                "Spegni tutto e tieni accesa solo la luce studio",
+                "Tieni accesa la luce studio e spegni il resto",
+                "Tieni accesa la luce studio e spegni tutte le altre",
+                "Spegni tutto escludendo la luce studio",
+                "Spegni tutto, escludi la luce studio",
+                "Spegni tutto con l'eccezione della luce studio",
+                "Spegni tutto, la luce studio resta accesa",
+                "Spegni le altre, la luce studio accesa",
+                "Spegni le luci, la luce studio accesa",
+                "Hai spento la luce studio?",
+                "Spegni la luce vicino la luce studio",
+                "Spegni la luce accanto alla luce studio",
+                "Spegni la luce della luce studio",
+            ],
+        ),
+        (
+            "la cucina",
+            &[
+                "Spegni tutto ma tieni accesa la cucina",
+                "Spegni tutto ma mantieni accesa la cucina",
+                "Spegni tutto a parte la cucina",
+                "Spegni la luce, la cucina accesa",
+            ],
+        ),
+        (
+            "the desk lamp",
+            &[
+                "Turn everything off other than the desk lamp",
+                "Turn off all the lights besides the desk lamp",
+                "Turn everything off with the exception of the desk lamp",
+                "Turn off everything, the desk lamp stays on",
+                "Turn off the lights, the desk lamp on",
+                "You shouldn't turn off the desk lamp",
+                "You can't turn off the desk lamp",
+                "Turn off the light next to the desk lamp",
+                "Turn off the light by the desk lamp",
+            ],
+        ),
+        (
+            "die Stehlampe",
+            &[
+                "Mach alles aus bis auf die Stehlampe",
+                "Mach alles aus, behalte die Stehlampe an",
+                "Mach die Lichter aus, die Stehlampe an",
+            ],
+        ),
+        (
+            "der Stehlampe",
+            &[
+                "Mach alles aus mit Ausnahme der Stehlampe",
+                "Mach alles aus, abgesehen von der Stehlampe",
+            ],
+        ),
+        (
+            "de staande lamp",
+            &[
+                "Doe alles uit met uitzondering van de staande lamp",
+                "Doe alles uit en hou de staande lamp aan",
+                "Doe alles uit, houd de staande lamp aan",
+                "Doe alles uit op de staande lamp na",
+            ],
+        ),
+        (
+            "il letto",
+            &[
+                "Spegni la luce per rifare il letto",
+                "Spegni la luce per il letto",
+                "Spegni la lampada sopra il letto",
+            ],
+        ),
+        (
+            "in cucina",
+            &[
+                "Chiudi la tapparella in cucina che dà sul cortile",
+                "Chiudi la tapparella in cucina che sta sul lavello",
+                "Chiudi la tapparella in cucina che ha il lavello",
+                "Chiudi una tapparella in cucina",
+            ],
+        ),
+        (
+            "in bagno",
+            &[
+                "Spegni la luce in bagno al 1° piano",
+                "Spegni la luce in bagno al primo piano",
+            ],
+        ),
+    ];
+    let home = || {
+        H::with("says-more", &WORDS[1], |f| {
+            for (id, name, area) in house {
+                add(f, id, name, area);
+            }
+        })
+    };
+    let mut wrong = Vec::new();
+    for (words, sentences) in cases {
+        for said in *sentences {
+            let (domain, service) = match said.contains("tapparella") {
+                true => ("cover", "close_cover"),
+                false => ("light", "turn_off"),
+            };
+            let mut h = home();
+            let did = alone(&mut h, said, domain, service, words);
+            if did != ["", ""] {
+                wrong.push(format!("{said} / {words}: {did:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // What was wanted is still a call away.
+    let mut h = home();
+    h.say("Spegni tutto ma tieni accesa la luce studio", false);
+    let r = h.control(
+        json!({"domain": "light", "service": "turn_off", "area": "whole house",
+        "place_words": "tutto", "except": ["Luce studio"]}),
+    );
+    let done = h.done();
+    assert!(
+        !done.is_empty() && !done.contains(&"light.studio".to_string()),
+        "{r}"
+    );
+}
+
+/// "%" and "°" are of the number before them, and what comes after a comma is another thing.
+#[test]
+fn a_value_is_no_name() {
+    for (said, domain, service, words, does) in [
+        (
+            "Metti la luce 50%",
+            "light",
+            "turn_on",
+            "",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Metti la luce 50%",
+            "light",
+            "turn_on",
+            "la luce",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Set the light 30 %",
+            "light",
+            "turn_on",
+            "the light",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Mach das Licht 50%",
+            "light",
+            "turn_on",
+            "",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Doe het licht 50%",
+            "light",
+            "turn_on",
+            "",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Spegni la luce, notte!",
+            "light",
+            "turn_off",
+            "",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Spegni la luce, sei un tesoro",
+            "light",
+            "turn_off",
+            "la luce",
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Chiudi la tapparella 50%",
+            "cover",
+            "close_cover",
+            "",
+            "Tapparella sinistra?",
+        ),
+        (
+            "Tapparella 20%",
+            "cover",
+            "close_cover",
+            "la tapparella",
+            "Tapparella sinistra?",
+        ),
+        (
+            "Metti la luce studio 50%",
+            "light",
+            "turn_on",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            "Luce studio al 50%",
+            "light",
+            "turn_on",
+            "luce studio",
+            "light.studio",
+        ),
+        // Not a value.
+        ("Accendi la luce 2", "light", "turn_on", "la luce", ""),
+        ("Accendi la luce 2 al 50%", "light", "turn_on", "", ""),
+        (
+            "Accendi la luce studio 2 50%",
+            "light",
+            "turn_on",
+            "la luce studio",
+            "",
+        ),
+        ("Accendi la luce notte", "light", "turn_on", "la luce", ""),
+    ] {
+        let mut h = H::with("values", &WORDS[1], |f| {
+            add(f, "light.studio", "Luce studio", "Soffitta");
+        });
+        for did in alone(&mut h, said, domain, service, words) {
+            assert!(
+                did == does || (does.ends_with('?') && did.ends_with(does)),
+                "{said} / {words}: {did:?}"
+            );
+        }
+    }
+    let mut h = H::with("values", &WORDS[1], |f| {
+        add(f, "climate.here", "Termostato", "Sala giochi");
+    });
+    h.say("Metti il termostato 21°", false);
+    let r = h.control(json!({"domain": "climate", "service": "set_temperature",
+        "data": {"temperature": 21}, "place_words": "il termostato"}));
+    assert!(r["error"].is_null(), "{r}");
+}
+
 /// The calls a real model made on 28 December 2026, both rounds, each with its sentence: the device
 /// is in the room to try things in and held to it. What is done at once, or planned, then the question
 /// (the rest of the room's covers is a garage, never opened by voice); "!": an error with this name.

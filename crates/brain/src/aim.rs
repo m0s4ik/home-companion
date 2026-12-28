@@ -12,9 +12,10 @@
 //!   are the very name of another room or device, or of devices in several rooms;
 //! - the whole house: the words say all of it, or the sentence leaves something out;
 //! - no target given: words that were said are one only when they are exactly the whole name of one
-//!   device of the kind, or of a room, and nothing beside them in the sentence may change it. All
-//!   the rest is refused, with the names they may be: the model calls again by itself, and a
-//!   refusal costs far less than the wrong lamp.
+//!   device of the kind, or of a room, and the rest of the sentence is nothing but its command: a
+//!   word not known here ("apart from", "next to", "the one over the sink") may say another one, or
+//!   not this one. All the rest is refused, with the names they may be: the model calls again by
+//!   itself, and a refusal costs far less than the wrong lamp.
 //!
 //! The target is never swapped for another: a call is carried out, or it means this room because
 //! nothing was named, or it is refused with what to do instead. All of it comes before the gates,
@@ -253,15 +254,12 @@ const SINCE: &str = "che perche quando mentre prima dopo because when while befo
 const ARE: &str = "sono ci c stanno are";
 const LEAVE: &str = "lasci* leave keep lass laat";
 const NOT: &str = "no non not nicht nein niet nee";
-/// More words that say no, or something else.
-const NEVER: &str = "senza mai invece anziche don dont never without instead kein* nie ohne statt geen nooit \
-     zonder";
 /// Before a room's name: "in the kitchen", "di Marco".
 const IN: &str = "in nel nello nella nei nelle nell del dello della dei delle dell di da dal dalla sul sulla im \
      vom von of on auf op van";
 
 /// What there is in a sentence beside the devices and the places: the verb of the command.
-const VERBS: &str = "spegn* speng* spent* accend* acceso accesa accesi accese chiud* chius* apri apre aprir* \
+const VERBS: &str = "spegn* speng* spegg* spent* accend* acceso accesa accesi accese chiud* chius* apri apre aprir* \
      aperta aperte alza* alzi abbass* tir* mett* impost* regol* lasci* fai fa fare puoi puo potresti potete \
      vorrei voglio vuoi turn* switch* put set dim dimmer kill shut close closed open opened lower raise pull \
      make get keep leave can could would will mach mache machen schalte schalten schalt stell stellen dreh \
@@ -282,23 +280,37 @@ const MOVES: &str = "tir* alza* abbass* mett* turn* pull* put raise* lower* mach
      haal trek";
 const WAYS: &str = "su giu up down hoch runter rauf herunter omhoog omlaag";
 
-/// What may follow a name in the sentence and is no part of it ([`ends_there`]): a courtesy, the
-/// other half of a verb ("turn the lamp off"),
-const COURTESY: &str = "per favore piacere cortesia grazie alfred ora adesso subito pure anche si please thanks \
-     thank you now too yes bitte danke jetzt gleich mal auch ja alsjeblieft alstublieft graag nu ook ok okay";
+/// Beside a name in a command and its verb ([`only_a_command`]): courtesies, but not "only", which is
+/// about the others too,
+const COURTESY: &str = "favore piacere cortesia grazie alfred ehi ora adesso subito pure anche si mi ci please \
+     thanks thank you hey now too yes bitte danke jetzt gleich mal auch ja du mir alsjeblieft alstublieft graag \
+     nu ook je even ok okay buonanotte buongiorno goodnight";
+/// the other half of a verb,
 const PARTICLES: &str = "on off an aus ein uit aan";
 /// when ("tomorrow", "every day"),
-const WHEN: &str = "domani dopodomani domattina oggi stasera stanotte stamattina ogni tutti tutte tomorrow today \
-     tonight every each heute morgen ubermorgen jede* vandaag vanavond vannacht overmorgen elke elk iedere ieder";
+const WHEN: &str = "domani dopodomani domattina oggi stasera stanotte stamattina tomorrow today tonight heute \
+     morgen ubermorgen vandaag vanavond vannacht overmorgen";
 /// before an hour, a while or a value ("at half past eight", "in an hour", "to 50 percent").
-const UNTIL: &str = "a al all alla alle allo dalle fino entro verso fra tra per in at to by for from until um auf \
-     fur bis ab gegen om op over voor tot tegen vanaf";
-const ABOUT: &str = "un una mezz mezza le the a an half about circa ein eine einer einem einen halben etwa een \
-     ongeveer";
-const HOW_MUCH: &str = "ora quarto massimo minimo meta maximum minimum max min maximal";
+const UNTIL: &str = "a al all alla alle allo dalle nel nella fino entro verso fra tra per in at to by for from \
+     until um im am auf fur bis ab gegen om op over voor tot tegen vanaf";
+const ABOUT: &str =
+    "un una mezz mezza an half about circa ein eine einer einem einen halben etwa een ongeveer";
+const HOW_MUCH: &str = "ora quarto fine massimo minimo meta maximum minimum max min maximal cento cent hundred \
+     hundert honderd";
 /// Of a share or a temperature, after its number.
 const PERCENT: &str =
     "percent percento prozent procent gradi grado degrees degree grad graden graad";
+/// The two ends of an order: with both, one is for something else ("the lights off, the lamp on").
+const ENDS: [(&str, &str); 2] = [
+    (
+        "accend* acces* on an ein aan anmach* einschalt* aandoen aanzetten",
+        "spegn* speng* spegg* spent* off aus uit ausmach* ausschalt* uitdoen uitzetten",
+    ),
+    (
+        "apri apre aprir* apert* open opened offne*",
+        "chiud* chius* close closed shut schließ* schliess* sluit*",
+    ),
+];
 
 const DAY: &str = "giorno giorni sera sere mattin* pomerigg* day days morning* evening* afternoon* tag tage \
      tagen abend* morgen* nachmittag* vormittag* dag dagen avond* ochtend* middag*";
@@ -479,88 +491,101 @@ fn quoted(name: &str, quote: &[String]) -> bool {
     !name.iter().all(|w| is_kind(w)) && name.iter().all(|w| quote.contains(w))
 }
 
-/// Neither the quote nor the sentence is for another kind: "the kitchen blind" is not its lights.
-fn of_this_kind(said: &Said, q: &[String], domain: &str) -> bool {
-    let text = said.find(q).map(words).unwrap_or_default();
-    let mut kinds = text.iter().filter(|w| is_kind(w)).peekable();
-    q.iter().all(|w| !is_kind(w) || is_kind_of(domain, w))
-        && (kinds.peek().is_none() || kinds.any(|w| is_kind_of(domain, w)))
+/// The words of a sentence, "%" and "°" too.
+fn heard(sentence: &str) -> Vec<String> {
+    let s = sentence.replace("°C", "°").replace('%', " percent ");
+    words(&s.replace(['°', 'º'], " degrees "))
 }
 
-/// A sentence leaves something out, or says not to: "all but the kitchen", "leave the lamp on".
-fn leaves_out(sentence: &[String]) -> bool {
-    let out = |w: &String| [BUT, NOT, NEVER, LEAVE].iter().any(|l| is(l, w));
-    sentence.iter().any(out)
+/// A share or a temperature ends here: "percent", "per cento".
+fn percent(after: &[String]) -> bool {
+    match after {
+        [w, ..] if is(PERCENT, w) => true,
+        [per, w, ..] => per == "per" && ["cento", "cent"].contains(&w.as_str()),
+        _ => false,
+    }
 }
 
-/// The words are together in what was said, whatever the small ones between them, wherever they
-/// are, and nothing beside them may be more of the name, or of another one.
+/// "The lights off, the lamp on": which of the two is for the name nobody can tell here.
+fn both_ends(said: &[String]) -> bool {
+    let has = |list: &str| said.iter().any(|w| is(list, w));
+    ENDS.iter().any(|(on, off)| has(on) && has(off))
+}
+
+/// These words are a command of a domain, its time and its courtesies, and nothing else. A number,
+/// or "day", is of a time or of a value that has begun ("at eight", "every day", "50 percent"), and
+/// never by itself ("lamp two"). For a room its kind may be said ("the light in the kitchen"); for a
+/// device that is another one, and only another kind may be there ("and close the blind").
+fn only_a_command(said: &[String], domain: &str, room: bool) -> bool {
+    let time = |w: &String| {
+        is_time(w)
+            || [DAY, NIGHT, WEEK, HOW_MUCH, PERCENT]
+                .iter()
+                .any(|l| is(l, w))
+    };
+    let days = |w: &String| [WEEKDAYS, WORKING_DAYS].iter().any(|l| is(l, w));
+    let mut value = false;
+    said.iter().enumerate().all(|(i, w)| {
+        let after = &said[i + 1..];
+        if is_kind(w) {
+            value = false;
+            let one = i > 0 && is(ABOUT, &said[i - 1]);
+            return !one && is_kind_of(domain, w) == room;
+        }
+        if is(EACH, w) || w == "all" {
+            let next = after.iter().position(|w| !small(w));
+            value = next
+                .is_some_and(|n| time(&after[n]) || days(&after[n]) || percent(&after[n + 1..]));
+            // "All the lights in the kitchen", and not "all the lights ... the desk lamp".
+            return value || (room && next.is_some_and(|n| is_kind(&after[n])));
+        }
+        if days(w) || percent(after) || [UNTIL, WHEN, OFTEN].iter().any(|l| is(l, w)) {
+            value = true;
+            return true;
+        }
+        if time(w) || (value && (is(AND, w) || is(ABOUT, w))) {
+            return value;
+        }
+        if small(w) {
+            return true;
+        }
+        value = false;
+        [VERBS, COURTESY, PARTICLES, AND].iter().any(|l| is(l, w)) && !is(LEAVE, w)
+            || (domain == "cover" && is(WAYS, w))
+    })
+}
+
+/// The words are together in what was said, whatever the small ones between them, and the rest is
+/// [`only_a_command`] for them, with nothing beside them that they may belong to.
 fn stand_alone(said: &Said, q: &[String], domain: &str, room: bool) -> bool {
-    let text = words(said.find(q).unwrap_or_default());
-    if leaves_out(&text) || leaves_out(&words(&said.text)) {
+    let sentence = said.find(q).unwrap_or_default();
+    // "Yes, turn it off", after the sentence with the name.
+    if sentence != said.text && !only_a_command(&heard(&said.text), domain, room) {
         return false;
     }
+    let text = heard(sentence);
     let big = text.iter().enumerate().filter(|(_, w)| !small(w));
     let big: Vec<(usize, &String)> = big.collect();
-    let at = big.windows(q.len().max(1));
-    let mut at = at
-        .filter(|t| t.iter().map(|(_, w)| *w).eq(q))
-        .map(|t| (t[0].0, t[t.len() - 1].0))
-        .peekable();
-    at.peek().is_some()
-        && at.all(|(from, to)| {
-            begins_there(&text[..from], domain, room) && ends_there(&text[to + 1..], domain, room)
-        })
-}
-
-/// What is before a name is no part of it: its article, or the verb; not "the big desk lamp".
-/// The time may be before it ("at eight in the kitchen"). Before a room, the kind too ("the light
-/// in the kitchen"), but no lamp of its own.
-fn begins_there(before: &[String], domain: &str, room: bool) -> bool {
-    if !room && before.last().is_some_and(|w| is(ARTICLES, w)) {
-        return true;
+    let (mut from, mut pieces) = (0, Vec::new());
+    for t in big.windows(q.len().max(1)) {
+        if t.iter().map(|(_, w)| *w).eq(q) {
+            pieces.push(&text[from..t[0].0]);
+            from = t[t.len() - 1].0 + 1;
+        }
     }
-    let Some(i) = before.iter().rposition(|w| !small(w)) else {
-        return true;
+    // "The light for the bed", "one of the kitchen", "the lamp bed".
+    let of_it = |w: Option<&String>, lists: &[&str]| {
+        w.is_some_and(|w| (!room && is_kind(w)) || lists.iter().any(|l| is(l, w)))
     };
-    let w = &before[i];
-    let at = i > 0 && is(UNTIL, &before[i - 1]);
-    (at && is_time(w))
-        || [VERBS, COURTESY, PARTICLES, AND].iter().any(|l| is(l, w))
-        || (room && is_kind_of(domain, w) && begins_there(&before[..i], domain, false))
-}
-
-/// What is after a name is no part of it: nothing, a verb, a courtesy, a time, a value, another
-/// command. A number by itself ("desk lamp two") or "day" is never a time, and a word that is not
-/// known here may be of the name.
-fn ends_there(after: &[String], domain: &str, room: bool) -> bool {
-    let Some((w, rest)) = after.split_first() else {
-        return true;
-    };
-    let percent = |r: &[String]| {
-        r.first().is_some_and(|w| is(PERCENT, w)) || r.starts_with(&["per".into(), "cento".into()])
-    };
-    let value = || {
-        let r = &rest[rest.iter().take_while(|w| is(ABOUT, w)).count()..];
-        r.first().is_some_and(|w| is_time(w) || is(HOW_MUCH, w))
-            || percent(r.get(1..).unwrap_or(&[]))
-    };
-    // "The lamp that is in the kitchen" says which one.
-    let which = || {
-        rest.first()
-            .is_some_and(|w| is(ARE, w) || is("e is ist", w))
-    };
-    let on = [VERBS, COURTESY, PARTICLES].iter().any(|l| is(l, w))
-        || (domain == "cover" && is(WAYS, w))
-        || (room && (is(ARTICLES, w) || is_kind_of(domain, w)));
-    is(AND, w)
-        || (is(SINCE, w) && !which())
-        || [WHEN, WEEKDAYS, WORKING_DAYS, OFTEN]
-            .iter()
-            .any(|l| is(l, w))
-        || percent(rest)
-        || (is(UNTIL, w) && value())
-        || (on && ends_there(rest, domain, room))
+    let before = |p: &&[String]| of_it(p.iter().rev().find(|w| !small(w)), &[UNTIL, ABOUT]);
+    let after = |p: &&[String]| of_it(p.iter().find(|w| !small(w)), &[]);
+    if pieces.is_empty() || pieces.iter().any(before) {
+        return false;
+    }
+    pieces.push(&text[from..]);
+    !pieces[1..].iter().any(after)
+        && !both_ends(&pieces.concat())
+        && pieces.iter().all(|p| only_a_command(p, domain, room))
 }
 
 /// One after the other in the text.
@@ -738,7 +763,8 @@ impl Aim<'_> {
         }
         let (ids, area) = match named {
             Some(Means::Device(e)) => (vec![e.entity_id.clone()], ""),
-            Some(Means::Room(r)) if of_this_kind(said, q, call.domain) => {
+            // "The kitchen blind" is not its lights.
+            Some(Means::Room(r)) if q.iter().all(|w| !is_kind(w) || is_kind_of(call.domain, w)) => {
                 (vec![], r.names.first().map_or("", String::as_str))
             }
             _ => return Ok(None),
@@ -837,14 +863,17 @@ impl Aim<'_> {
         let numbered = |t: &[String]| {
             is_kind_of(domain, &t[0])
                 && (is_number(&t[1]) || is("giorno notte day night tag nacht dag", &t[1]))
-                && !t.get(2).is_some_and(|w| is(PERCENT, w) || w == "per")
+                && !percent(&t[2..])
         };
-        let text = words(&said.text);
-        let mut text = (0..text.len().saturating_sub(1)).map(|i| &text[i..]);
         let devices = self.exposed.iter().filter(device).map(listed);
         let rooms = self.rooms.iter().filter(of_room);
         let rooms = rooms.filter_map(|r| r.names.first().cloned());
-        let numbered = text.find(|t| numbered(t)).map(|t| t[..2].join(" "));
+        // "Light 50%" is a value, and "the light, you are a dear" (Italian: "sei", six) no number.
+        let numbered = pieces.iter().find_map(|p| {
+            let p = heard(p);
+            let mut at = (0..p.len().saturating_sub(1)).map(|i| &p[i..]);
+            at.find(|t| numbered(t)).map(|t| t[..2].join(" "))
+        });
         // A room only when the kind was quoted from it: without words, "the light in the kitchen"
         // may be another command's. Without the parameter, [`Aim::room`] looks for them.
         let cut = matches!(quote, Quote::Nothing(q) if !q.is_empty());

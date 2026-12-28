@@ -321,7 +321,8 @@ fn what_nobody_named_is_never_touched() {
 }
 
 /// The model gives only the words, without the room or the device: what they are the whole name of,
-/// or nothing. Nothing often: a nickname, a word more or a "not" is for the model to say again.
+/// or nothing. Nothing often: a nickname, a reason, another room or a "not" is for the model to say
+/// again.
 #[test]
 fn the_words_alone_are_what_they_name() {
     let homes = homes();
@@ -352,7 +353,7 @@ fn the_words_alone_are_what_they_name() {
             done += 1;
         }
     });
-    assert!(done * 5 > n * 2, "{done} of {n}");
+    assert!(done * 10 > n * 3, "{done} of {n}");
 }
 
 /// The verb with the kind ("turn off the light"), a time or a courtesy, quoted from the sentences
