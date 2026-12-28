@@ -35,7 +35,8 @@ env:
     libasound2-dev libudev-dev libinput-dev libxkbcommon-dev libwayland-dev libgbm-dev libegl1-mesa-dev
     libgles2-mesa-dev libdrm-dev libfontconfig-dev libfreetype-dev
   # TensorFlow Lite Micro takes two minutes of g++ in every job, the same objects every time: ccache keeps them (some
-  # MB). The jobs name it in CC and CXX; the release's bundle is built without it (release.yml).
+  # MB). The jobs name it in CC and CXX; the release's bundle is built without it (release.yml). What another compiler
+  # made is of no use to it, and a cache is never saved again under the same key: so the compiler is in the key.
   CCACHE_COMPILERCHECK: content
   CCACHE_MAXSIZE: 200M
 
@@ -71,11 +72,13 @@ jobs:
         with:
           shared-key: x86
           save-if: false
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
       - name: ccache's cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-x86-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -105,11 +108,13 @@ jobs:
         with:
           shared-key: x86 # x86-programs writes it
           save-if: false
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
       - name: ccache's cache
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-x86-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -136,11 +141,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: x86 # check and x86-units read it too
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
       - name: ccache's cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-x86-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -220,11 +227,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: aarch64
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
       - name: ccache's cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/ccache
-          key: ccache-aarch64-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
+          key: ccache-aarch64-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
