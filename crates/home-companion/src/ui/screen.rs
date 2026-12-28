@@ -6754,17 +6754,7 @@ impl<S: Screen> Ui<S> {
     /// The body started again in the middle of an install: its page, to see the end. Nobody touched
     /// anything: with the pages behind the PIN it is [`UPDATING`], and no pad.
     fn back_after_update(self: &Rc<Self>) {
-        let Some(s) = self
-            .opts
-            .state_dir
-            .as_deref()
-            .and_then(crate::update::status)
-        else {
-            return;
-        };
-        let going =
-            matches!(s.phase.as_str(), "installing" | "waiting") && now_unix() as i64 - s.at < 600;
-        if !going {
+        if !self.update_to_watch() {
             return;
         }
         let page = if self.page_allowed("update") {
@@ -6791,17 +6781,16 @@ impl<S: Screen> Ui<S> {
         matches!(self.screen.get_page().as_str(), "update" | UPDATING) && self.update_to_watch()
     }
 
-    /// The page of an install under way that a mirrored phone covers: its Home button goes back
-    /// there, not past it.
+    /// Leaving a mirrored phone's page, the one of an install under way that it covers: its Home
+    /// button goes back there, not past it.
     fn update_under_mirror(&self) -> Option<&'static str> {
-        let back = {
-            let d = self.desk.borrow();
-            d.mirror.as_ref()?;
-            match d.mirror_back.as_str() {
-                "update" => "update",
-                UPDATING => UPDATING,
-                _ => return None,
-            }
+        if self.room_lock.borrow().page_seen != super::mirror::PAGE {
+            return None;
+        }
+        let back = match self.desk.borrow().mirror_back.as_str() {
+            "update" => "update",
+            UPDATING => UPDATING,
+            _ => return None,
         };
         self.update_to_watch().then_some(back)
     }

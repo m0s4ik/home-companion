@@ -197,7 +197,7 @@ pub(super) struct LockUi {
     /// Home Assistant's view may be on screen, since.
     view_pass: Option<Instant>,
     /// The last page let through.
-    page_seen: String,
+    pub(super) page_seen: String,
     pad: Option<Pad>,
     pad_since: Instant,
     key_at: Instant,
@@ -1933,7 +1933,8 @@ pub(super) mod tests {
     }
 
     /// The arrow goes while the new version is put in and checked, and is always back after:
-    /// however it ended, and when the service has said nothing for ten minutes.
+    /// however it ended, and when the service has said nothing for ten minutes (two, of the check
+    /// it writes every two seconds).
     #[test]
     fn the_arrow_goes_and_comes_back() {
         let (ui, dir, _rx) = updated("update-arrow", false);
@@ -1944,7 +1945,8 @@ pub(super) mod tests {
             ("installing", 590, true),
             ("installing", 601, false),
             ("waiting", 1, true),
-            ("waiting", 601, false),
+            ("waiting", 110, true),
+            ("waiting", 121, false),
             ("waiting", -3_600, false),
             ("done", 1, false),
             ("failed", 1, false),
@@ -1968,6 +1970,17 @@ pub(super) mod tests {
         done(&dir);
     }
 
+    /// A phone's mirroring starts: its page, over the one on screen.
+    fn mirrored(ui: &Screen) {
+        ui.set_mirror(Some(crate::ui::screen::MirrorInfo {
+            source: "Phone".into(),
+            width: 1280,
+            height: 720,
+        }));
+        assert_eq!(ui.screen.get_page(), "mirror");
+        ui.on_page("mirror");
+    }
+
     /// Neither the control center, nor the remote's home, nor a phone's mirroring leads away; the
     /// voice does as ever.
     fn keeps_its_page(name: &str, lock: bool, page: &str) {
@@ -1985,22 +1998,14 @@ pub(super) mod tests {
         assert_eq!(ui.remote_home_now(), Err(Refusal::HomeHere));
         assert_eq!(w.get_page(), page);
         // The mirrored phone comes over it as ever; its Home button goes back to the install.
-        let phone = || {
-            Some(crate::ui::screen::MirrorInfo {
-                source: "Phone".into(),
-                width: 1280,
-                height: 720,
-            })
-        };
-        ui.set_mirror(phone());
-        assert_eq!(w.get_page(), "mirror");
+        mirrored(&ui);
         open(&ui, "home");
         assert_eq!((w.get_page(), w.get_dialog()), (page.into(), "".into()));
         ui.set_mirror(None);
         assert_eq!(w.get_page(), page);
         // Over: everything leads where it did.
-        ui.set_mirror(phone());
-        installing(&dir, "waiting", 601);
+        mirrored(&ui);
+        installing(&dir, "waiting", 121);
         open(&ui, "home");
         assert_eq!(w.get_page(), "home");
         ui.set_mirror(None);
@@ -2018,6 +2023,24 @@ pub(super) mod tests {
     #[test]
     fn an_update_in_sight_keeps_its_page() {
         keeps_its_page("lock-update-keeps", true, "updating");
+    }
+
+    /// Who left the mirrored phone and the Updates page while it downloaded is not taken back there
+    /// when the install starts, the phone still mirrored.
+    #[test]
+    fn an_update_left_under_the_mirror_does_not_call_back() {
+        let (ui, dir, _rx) = updated("update-mirror-left", false);
+        installing(&dir, "downloading", 1);
+        open(&ui, "update");
+        mirrored(&ui);
+        for page in ["home", "timers"] {
+            open(&ui, page);
+            assert_eq!(ui.screen.get_page(), page);
+        }
+        installing(&dir, "installing", 1);
+        open(&ui, "home");
+        assert_eq!(ui.screen.get_page(), "home");
+        done(&dir);
     }
 
     /// Opened with the PIN, the pages lock again (the screen off, nobody there): the install stays
@@ -2050,7 +2073,8 @@ pub(super) mod tests {
         let w = &ui.screen;
         let home = || assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
         for (phase, ago) in [
-            ("waiting", 601),
+            ("waiting", 121),
+            ("installing", 601),
             ("installing", 86_400),
             ("waiting", -3_600),
             ("downloading", 1),
@@ -2066,7 +2090,7 @@ pub(super) mod tests {
         installing(&dir, "waiting", 1);
         ui.back_after_update();
         assert_eq!(w.get_page(), "updating");
-        installing(&dir, "waiting", 700);
+        installing(&dir, "waiting", 121);
         ui.watch_update();
         home();
         assert!(ui.room_locked());
