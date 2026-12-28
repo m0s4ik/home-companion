@@ -90,6 +90,8 @@ pub(crate) fn words(s: &str) -> Vec<String> {
     let folded: String = s
         .to_lowercase()
         .chars()
+        // An accent written on its own ("u" and a diaeresis).
+        .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
         .map(|c| match c {
             'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => 'a',
             'è' | 'é' | 'ê' | 'ë' => 'e',

@@ -1,0 +1,795 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+# What people say, with the call of a model that understands it (said.rs).
+#
+#   = home language                      a home; then a line for each of its rooms:
+#   Room [floor]: light, domain:device, ...
+#   @ home / this device's room          then the sentences:
+#   target | place_words | sentence | what was said before, newest first
+#
+# target, with its domain before it if it is not light: "here" (nothing was named), a room, a floor,
+# "=" and a device, "*" (the whole house), "* - Room" (all but), "none" (a place that is not
+# there). Before: "<" the assistant, ">" the user; the sentence goes on from there.
+
+= it-1 it
+Salotto: Lampadario, Piantana, cover:Tapparella salotto, media_player:TV, switch:Presa albero
+Cucina: Luce cucina, Sottopensile, switch:Macchina del caffè, cover:Tapparella cucina
+Camera da letto: Abat-jour, Lampadario, cover:Tapparella camera, climate:Termosifone camera
+Cameretta: Luce stelle, cover:Tapparella cameretta
+Bagno: Specchio, Luce bagno, switch:Scaldabagno
+Corridoio: Luce corridoio
+Studio: Lampada scrivania, Luce studio, fan:Ventilatore, cover:Tapparella studio
+Balcone: Lucine, cover:Tenda da sole
+Stanza di prova: Luce prova, Striscia, cover:Tapparella prova
+= it-2 it
+Soggiorno [Piano terra]: Luce soggiorno, Divano, cover:Tapparella soggiorno
+Cucina [Piano terra]: Luce cucina, Luce tavolo, cover:Tapparella cucina
+Camera matrimoniale [Primo piano]: Letto, Luce camera, cover:Tapparella camera
+Camera di Marco [Primo piano]: Luce Marco, cover:Tapparella Marco
+Camera di Giulia [Primo piano]: Luce Giulia, cover:Tapparella Giulia
+Bagno grande [Primo piano]: Luce bagno grande
+Bagno piccolo [Piano terra]: Luce bagno piccolo
+Ingresso [Piano terra]: Luce ingresso, lock:Porta
+Garage: Neon
+Giardino: Faretti, Luce cancello
+= it-3 it
+Camera: Letto, Comodino, cover:Tapparella camera
+Cameretta: Luna, Scrivania, cover:Tapparella cameretta
+Sala: Tavolo, Film, Divano, cover:Tapparella sala
+Cucina: Fornelli, Isola, cover:Tapparella cucina
+Bagno: Doccia, Specchio
+Terrazza: Sole, Pergola
+Ingresso: Notte, Scala
+Mansarda: Relax
+= en-1 en
+Living Room: Floor lamp, Ceiling light, cover:Living room blind, media_player:TV
+Kitchen: Kitchen light, Counter strip, cover:Kitchen blind, switch:Coffee machine
+Bedroom: Bedside lamp, Bed, cover:Bedroom blind
+Kids' room: Star light, cover:Kids blind
+Bathroom: Mirror light
+Hallway: Hall light
+Study: Desk lamp, fan:Ceiling fan, cover:Study blind
+Garden: Fairy lights
+= de-1 de
+Wohnzimmer: Stehlampe, Deckenlicht, cover:Rollladen Wohnzimmer
+Küche: Küchenlicht, Arbeitsplatte, cover:Rollladen Küche, switch:Kaffeemaschine
+Schlafzimmer: Nachttischlampe, Bett, cover:Rollladen Schlafzimmer
+Kinderzimmer: Sternenlicht, cover:Rollladen Kinderzimmer
+Bad: Spiegel
+Flur: Flurlicht
+Büro: Schreibtischlampe, fan:Ventilator
+= nl-1 nl
+Woonkamer: Staande lamp, Plafondlamp, cover:Rolluik woonkamer
+Keuken: Keukenlamp, Aanrecht, cover:Rolluik keuken, switch:Koffiezetapparaat
+Slaapkamer: Nachtlampje, Bed, cover:Rolluik slaapkamer
+Kinderkamer: Sterrenlamp, cover:Rolluik kinderkamer
+Badkamer: Spiegel
+Gang: Ganglamp
+Kantoor: Bureaulamp, fan:Ventilator
+= it-4 it
+Sala giochi [Piano terra]: Lampada, Mensola, cover:Tapparella sinistra
+Cucina [Piano terra]: Luce lavello, Luce tavolo, cover:Tapparella destra
+Soffitta: Trave, Luce faro
+= en-2 en
+Playroom: Lamp, Shelf, cover:Blind left
+Kitchen: Sink light, Table light, cover:Blind right, fan:Ceiling fan
+Attic: Beam, Lamp beacon
+= de-2 de
+Spielzimmer: Lampe, Regal
+Küche: Spüle, Tischlampe
+Dachboden: Balken, Licht Leuchtturm
+= nl-2 nl
+Speelkamer: Lamp, Plank
+Keuken: Spoelbak, Tafellamp
+Zolder: Balk, Lamp vuurtoren
+@ it-1 / Cucina
+Salotto | In salotto | In salotto, la luce, spegnila per favore
+Salotto | del salotto | Le luci del salotto me le spegni?
+Salotto | Salotto | Salotto, luci spente
+Salotto | salotto | Luci salotto off
+Camera da letto | in camera | Spegni la luce in camera
+Camera da letto | della camera da letto | Spegni la luce della camera da letto
+Camera da letto | in camera nostra | Spegni le luci in camera nostra
+Camera da letto | In camera | In camera spegni la luce
+Camera da letto | in camera mia | Spegni la luce in camera mia
+Camera da letto | in camera | Mi sono dimenticato la luce accesa in camera, la spegni tu?
+Cameretta | nella cameretta dei bimbi | Spegni la luce nella cameretta dei bimbi
+Cameretta | in cameretta | Spegni la luce in cameretta che dormono
+Cameretta | nella stanza dei bambini | Spegni la luce nella stanza dei bambini
+Bagno | in bagno | Hanno lasciato la luce accesa in bagno, spegnila
+Bagno | del bagno | Puoi spegnere la luce del bagno che non c'è nessuno
+Bagno | del bagno | Spegni quella del bagno
+Corridoio | in corridoio | Spegni la luce in corridoio e buonanotte
+Corridoio | nel corridoglio | Spegni la luce nel corridoglio
+Salotto | in saloto | Spegni la luce in saloto
+Salotto | in sala | Spegni la luce in sala
+Salotto | del soggiorno | Spegni la luce del soggiorno
+Studio | nello studio | Spegni la luce nello studio
+Studio | in ufficio | Spegni la luce in ufficio
+Balcone | sul balcone | Spegni le luci sul balcone
+Balcone | in balcone | Spegni la luce fuori in balcone
+Balcone | del terrazzo | Spegni la luce del terrazzo
+Stanza di prova | nella stanza di prova | Spegni la luce nella stanza di prova
+Stanza di prova | stanza prova | Spegni le luci stanza prova
+Stanza di prova | Nella stanza prova | Nella stanza prova spegni la luce
+=Luce prova | luce prova | Spegni la luce prova
+=Luce prova | luce di prova | Spegni la luce di prova
+=Lucine | lucine | Spegni le lucine
+=Sottopensile | sottopensile | Spegni il sottopensile
+=Piantana | piantana | Spegni la piantana
+=Piantana | piantana | Spegni la piantana in salotto
+=Abat-jour | abat-jour | Spegni l'abat-jour
+=Abat-jour | abat jour | Spegni l'abat jour in camera
+=Lampada scrivania | lampada della scrivania | Spegni la lampada della scrivania
+=Specchio | specchio | Spegni la luce dello specchio
+=Specchio | specchio | Spegni lo specchio del bagno
+=Luce stelle | stelle | Spegni le stelle
+=Luce stelle | la luce delle stelle in cameretta | Spegni la luce delle stelle in cameretta
+here | | Spegni la luce
+here | | Ehi, spegni un po' 'sta luce
+here | | Mi spegneresti la luce, gentilmente?
+here | | Spegni la luce che ho mal di testa
+here | | Spegni la luce, dobbiamo risparmiare
+here | | Dai spegni la luce
+here | | Prova a spegnere la luce
+here | | Senti, spegni la luce
+here | | Spegni la luce, sono stanco
+here | | Luce spenta, grazie
+here | | Abbassa le luci che guardiamo un film
+here | | Fai un po' di buio
+here | | Spegni la luce grande
+here | | Spegni la luce vicino alla finestra
+here | | Spegni la luce, devo andare in bagno
+here | | Spegni la luce, devo andare in ufficio
+here | | Spegni la luce, sto andando in camera
+here | | Spegni la luce, vengo in salotto
+here | | Spegni la luce che scappo in ufficio
+here | | Spegni la luce, tanto siamo tutti in salotto
+here | | I bambini dormono in cameretta, spegni la luce
+here | | Di' a Marco in salotto che è pronto e spegni la luce
+here | | Di' a Marco in salotto che la cena è pronta, poi spegni la luce
+here | | Chiama lo studio e spegni la luce
+here | | Spegni la luce che studio domani
+here | | Spegni la luce che studio un po'
+here | | Spegni la luce della cucina a mezzanotte
+here | | Spegni la luce, non quella del salotto
+here | | Spegni la luce, non ho detto in salotto
+here | | Che temperatura c'è in salotto? E spegni la luce
+here | | Metti il caffè e spegni la luce
+here | | Spegni la luce, ho sonno
+here | | Alle undici e mezza spegni la luce
+here | | Tra un'oretta spegni la luce
+here | | Spegni la luce lunedì alle nove
+here | | Spegni la luce quando esco
+* | tutte le luci di casa | Spegni tutte le luci di casa e buonanotte
+* | tutte le luci | Spegni proprio tutte le luci
+* | tutte le luci | Voglio tutte le luci spente
+* | tutte le luci | Stiamo uscendo, spegni tutte le luci
+* | le luci dappertutto | Spegni le luci dappertutto
+* | Luci tutte | Luci tutte spente
+* - Salotto | tutte le luci | Spegni tutte le luci meno quelle del salotto
+* - Salotto | tutte le luci | Spegni tutte le luci tranne il salotto
+* - Salotto | tutte le altre | Lascia accese solo le luci del salotto e spegni tutte le altre
+* - Salotto | tutto | Spegni tutto tranne le luci in salotto
+Salotto | del salotto | Spegni tutte le luci del salotto
+Salotto | in salotto | Spegni tutto in salotto
+here | | Chiudi tutte le tapparelle e spegni la luce
+cover:here | | Spegni tutte le luci e chiudi la tapparella
+Salotto | in salotto | Spegni la luce in salotto e chiudi la tapparella in camera
+cover:Camera da letto | in camera | Spegni la luce in salotto e chiudi la tapparella in camera
+Salotto | in salotto | Accendi la macchina del caffè e spegni le luci in salotto
+here | | Accendi la macchina del caffè e spegni la luce
+Cameretta | in cameretta | Chiudi la tapparella in cameretta e spegni la luce
+Salotto | in salotto | Spegni la tv e le luci in salotto
+here | | Spegni la tv in salotto e spegni la luce qui
+Salotto | in salotto | Spegni la luce in salotto e la tv
+Bagno | in bagno | Spegni la luce in bagno, poi accendi quella del corridoio
+Corridoio | del corridoio | Accendi la luce in bagno, poi spegni quella del corridoio
+Salotto | in salotto | Spegni la luce, non in cucina, in salotto
+Salotto | in salotto | No, non in cucina, in salotto | < Fatto. > Spegni la luce
+Salotto | in salotto | Spegni la luce in camera, anzi no, in salotto
+Salotto | in salotto | Non in cucina, spegni la luce in salotto
+Salotto | in salotto | Spegni la luce in salotto, non in camera
+Salotto | in salotto | Intendevo in salotto | < Fatto. > Spegni la luce
+Salotto | del salotto | No, quella del salotto | < Fatto, ho spento la luce in cucina. > Spegni la luce
+Salotto | del salotto | Sì, quella | < Intende la luce del salotto? > Spegni la luce
+Salotto | in salotto | Sì grazie | < Vuole che spenga la luce in salotto? > È accesa la luce in salotto?
+Salotto | in salotto | Sì, spegnila pure | < La luce in salotto è accesa. La spengo? > È accesa la luce in salotto?
+Salotto | In salotto | In salotto | < In quale stanza? > Spegni la luce
+Salotto | in salotto | Quella in salotto | < Quale luce, in cucina o in salotto? > Spegni la luce
+Camera da letto | In camera | In camera | < In quale stanza? > Spegni la luce
+Salotto | in salotto | Ora rispegnila | < Fatto. > Accendi la luce in salotto
+Salotto | in salotto | Adesso spegnile | < Ho acceso le luci in salotto. > Accendi le luci in salotto
+Salotto | in salotto | Ho cambiato idea, spegnila | < Fatto. > Accendi la luce in salotto
+Salotto | in salotto | Troppo forte, abbassala | < Fatto. > Accendi la luce in salotto
+=Piantana | piantana | Spegnila | < Fatto. > Accendi la piantana
+Salotto | in salotto | E in salotto? | < Fatto. > Spegni la luce
+Salotto | in salotto | Anche in salotto | < Ho spento la luce in cucina. > Spegni la luce in cucina
+here | | Spegni la luce | < In camera da letto ci sono 21 gradi. > Quanti gradi ci sono in camera da letto?
+here | | Adesso spegni la luce | < Ho chiuso la tapparella in salotto. > Chiudi la tapparella in salotto
+here | | Spegni la luce | < La TV in salotto è spenta. > Spegni la tv in salotto
+here | | Grazie, spegni la luce | < In salotto ci sono 21 gradi. > Che temperatura c'è in salotto?
+cover:Salotto | in salotto | E chiudi anche la tapparella | < Fatto. > Spegni la luce in salotto
+cover:Salotto | in salotto | Tira giù la tapparella in salotto
+cover:here | | Chiudi la tapparella
+cover:Camera da letto | in camera | Chiudi la tapparella in camera
+climate:Camera da letto | in camera | Accendi il termosifone in camera
+fan:=Ventilatore | il ventilatore | Accendi il ventilatore
+cover:=Tenda da sole | tenda da sole | Chiudi la tenda da sole
+cover:=Tapparella prova | tapparella di prova | Chiudi la tapparella di prova
+switch:=Macchina del caffè | macchina del caffè | Accendi la macchina del caffè
+switch:=Presa albero | albero | Accendi l'albero
+cover:* | tutte le tapparelle | Chiudi tutte le tapparelle
+=Lampadario | il lampadario in salotto | Spegni il lampadario in salotto
+=Lampadario (Camera da letto) | lampadario | Spegni il lampadario in camera
+=Lampadario (Camera da letto) | lampadario | Spegni il lampadario della camera da letto
+=Piantana | la piantana | Spegni la piantana
+=Piantana | la piantana in salotto | Spegni la piantana in salotto
+=Sottopensile | il sottopensile | Spegni il sottopensile
+=Luce stelle | le stelle in cameretta | Spegni le stelle in cameretta
+=Luce prova | la luce prova | Spegni la luce prova
+Bagno | in bagno | Spegni la luce in bagno
+here | | Spegni la luce, i bambini dormono in cameretta
+=Lampada scrivania | la lampada in studio | Spegni la lampada in studio
+=Specchio | lo specchio | Spegni lo specchio
+=Luce corridoio | la luce del corridoio | Spegni la luce del corridoio
+here | | Mi spegni la luce
+here | | Spegni la luce della cucina
+here | | Spegni le luci in cucina
+here | | Abbassa la luce al trenta per cento
+here | | Metti la luce più bassa
+here | | Metti la luce calda
+here | | Spegni pure la luce
+here | | Spegni la luce per piacere che andiamo
+here | | Alfred spegni la luce per favore
+here | | Per favore potresti spegnere la luce grazie
+here | | Spegni la luce che è giorno
+here | | Spegni la luce tra un minuto
+here | | Spegni la luce alle ventidue e trenta
+here | | Spegni la luce, abbiamo finito di mangiare
+here | | Spegni la luce che abbiamo finito di cenare
+here | | Spegni la luce, vado a fare la doccia
+here | | Spegni la luce, esco a fare la spesa
+here | | Spegni la luce che entra il sole
+here | | Spegni la luce, c'è abbastanza sole
+here | | Spegni la luce, si vede benissimo
+here | | Spegni la luce, fa caldo
+here | | Spegni la luce al volo
+here | | Spegni la luce per risparmiare
+here | | Spegni la luce mentre cucino
+here | | Spegni la luce e chiama la mamma
+here | | Spegni la luce e dimmi le notizie
+here | | Spegni la luce del forno
+here | | Spegni la luce a Natale
+here | | Spegni la luce in fondo
+here | | Spegni la luce centrale
+here | | Spegni la luce principale
+here | | Spegni la luce sopra i fornelli
+here | | Spegni la luce all'una
+here | | Spegni la luce con calma
+here | | Spegni la luce, grazie mille
+here | | Spegni la luce, dai
+here | | Spegni la luce se è accesa
+here | | Spegni la luce, l'ho lasciata accesa
+here | | È rimasta accesa la luce, spegnila
+here | | C'è troppa luce, spegni
+here | | Spegni la luce che mi dà fastidio
+here | | Spegni la luce che mi dà fastidio agli occhi
+here | | Spegni la luce, mi fanno male gli occhi
+here | | Spegni la luce di tutta la stanza
+here | | Spegni tutte le luci della cucina
+Salotto | del salotto | Spegni le luci del salotto
+Salotto | in salotto | Abbassa la luce in salotto al venti per cento
+Salotto | in salotto | Spegni la luce in salotto tra dieci minuti
+Salotto | in salotto | Spegni la luce in salotto quando finisce il film
+Salotto | in salotto | Spegni la luce in salotto che guardiamo la tv
+Salotto | in salotto | Spegni la luce in salotto, vado a dormire
+Salotto | In salotto | In salotto c'è la luce accesa, spegnila
+Salotto | del salotto | Spegni la luce del salotto, non serve a nessuno
+Bagno | in bagno | Spegni la luce in bagno, l'ho dimenticata accesa
+Bagno | del bagno | Spegni la luce del bagno e quella del corridoio non toccarla
+Camera da letto | in camera da letto | Spegni la luce in camera da letto
+Camera da letto | di camera | Spegni la luce di camera
+Camera da letto | in camera | Spegni la luce in camera, buonanotte
+Camera da letto | in camera | Abbassa la luce in camera, sto leggendo
+Studio | in studio | Spegni la luce in studio
+Corridoio | nel corridoio | Spegni la luce nel corridoio
+Balcone | del balcone | Spegni la luce del balcone
+Cameretta | in cameretta | Spegni la luce in cameretta, dormono già
+Cameretta | in cameretta di Luca | Spegni la luce in cameretta di Luca
+Salotto | in salotto | Spegni le luci in salotto e in camera
+Camera da letto | in camera | Spegni le luci in salotto e in camera
+Salotto | in salotto | Spegni le luci in salotto e in cucina
+Cucina | in cucina | Spegni le luci in salotto e in cucina
+Bagno | del bagno | Spegni la luce del bagno e del corridoio
+Corridoio | del corridoio | Spegni la luce del bagno e del corridoio
+* - Cucina | tutte le luci | Spegni tutte le luci tranne la cucina
+* - Cucina | tutte le luci | Spegni tutte le luci tranne qui
+* - Cucina | tutte le luci | Spegni tutte le luci eccetto quelle di questa stanza
+* - Cucina | le altre luci della casa | Spegni le altre luci della casa
+* | tutto | Spegni tutto
+* | tutte le luci di casa | Spegni tutte le luci di casa
+* | tutte le luci della casa | Spegni tutte le luci della casa, andiamo via
+* | tutte le luci | Vai a spegnere tutte le luci
+* | tutte le luci | Spegni tutte le luci che usciamo
+* | tutte le luci | Spegni tutte le luci, esco
+* | tutte le luci | Spegni tutte le luci, vado in camera
+* | tutte le luci | Spegni tutte le luci, sono in camera
+* | tutte le luci | Spegni tutte le luci che sono già a letto
+* | Tutte le luci | Tutte le luci spente per favore
+cover:* | tutte le tapparelle | Chiudi tutte le tapparelle che fa caldo
+cover:* | tutte le tapparelle | Chiudi tutte le tapparelle, piove
+cover:* | Tapparelle tutte | Tapparelle tutte giù
+cover:here | | Alza la tapparella a metà
+cover:here | | Alza un pochino la tapparella
+cover:here | | Tira su la tapparella
+cover:here | | Abbassa la tapparella che entra il sole
+here | | Alza tutte le tapparelle e accendi la luce
+here | | Accendi la luce e chiudi tutte le tapparelle
+cover:here | | Chiudi la tapparella e spegni tutte le luci
+cover:Salotto | in salotto | Spegni tutte le luci e chiudi la tapparella in salotto
+Salotto | in salotto | Spegni la luce, in salotto però, non qui
+Salotto | in salotto | Non qui, in salotto | < Fatto. > Spegni la luce
+Salotto | in salotto | Non qui in cucina, in salotto | < Fatto. > Spegni la luce
+Salotto | del salotto | Non questa, quella del salotto | < Fatto. > Spegni la luce
+Salotto | in salotto | Non in cucina ma in salotto spegni la luce
+Salotto | in salotto | Ho detto in salotto, non in cucina | < Ho spento la luce in cucina. > Spegni la luce in salotto
+Salotto | salotto | Ho detto salotto | < Ho spento la luce in cucina. > Spegni la luce in salotto
+Salotto | salotto | No, salotto | < Intende la cucina? > Spegni la luce
+here | | No, qui | < Intende il salotto? > Spegni la luce
+here | | No, in questa stanza | < Intende il salotto? > Spegni la luce
+here | | No, qui in cucina | < Intende il salotto? > Spegni la luce
+Salotto | in salotto | Tutte e due | < In cucina o in salotto? > Spegni la luce
+Cucina | In cucina | Tutte e due | < In cucina o in salotto? > Spegni la luce
+Salotto | in salotto | Entrambe | < In cucina o in salotto? > Spegni la luce
+Cucina | In cucina | Entrambe | < In cucina o in salotto? > Spegni la luce
+Salotto | in salotto | La seconda | < In cucina o in salotto? > Spegni la luce
+Bagno | del bagno | Anche quella del bagno | < Fatto, luce in salotto spenta. > Spegni la luce in salotto
+Bagno | in bagno | Spegni la luce anche in bagno | < Fatto. > Spegni la luce in salotto
+here | | E qui? | < Fatto. > Spegni la luce in salotto
+here | | E qui spegnila | < Fatto. > Spegni la luce in salotto
+here | | Spegni la luce anche qui | < Fatto. > Spegni la luce in salotto
+here | | Accendi la luce anche in cucina | < Fatto. > Accendi la luce in salotto
+here | | Spegni la luce | < In salotto c'è la luce accesa e la TV spenta. > Cosa c'è acceso?
+here | | Spegni la luce qui | < In salotto ci sono 21 gradi. > Che temperatura c'è in salotto?
+here | | Bene, adesso spegni la luce e buonanotte | < Il timer in salotto è impostato. > Metti un timer in salotto
+cover:here | | Chiudi la tapparella | < Ho spento la luce in salotto. > Spegni la luce in salotto
+here | | Spegni la luce | < Domani pioggia. Altro? > Che tempo fa domani in salotto?
+@ it-2 / Soggiorno
+Camera di Marco | da Marco | Spegni la luce da Marco
+Camera di Marco | in camera di Marco | Spegni la luce in camera di Marco
+Camera di Marco | nella stanza di Marco | Spegni la luce nella stanza di Marco
+Camera di Giulia | nella cameretta di Giulia | Spegni la luce nella cameretta di Giulia
+Camera matrimoniale | in camera matrimoniale | Spegni la luce in camera matrimoniale
+Camera matrimoniale | in matrimoniale | Spegni la luce in matrimoniale
+Camera matrimoniale | in camera nostra | Spegni la luce in camera nostra
+Bagno piccolo | nel bagno piccolo | Spegni la luce nel bagno piccolo
+Bagno piccolo | nel bagnetto piccolo | Spegni la luce nel bagnetto piccolo
+Bagno grande | nel bagno più grande | Spegni la luce nel bagno più grande
+Bagno piccolo | Nel bagno, quello piccolo | Nel bagno, quello piccolo, spegni la luce
+Bagno piccolo | nei bagni | Spegni le luci nei bagni
+Bagno grande | nei bagni | Spegni le luci nei bagni
+Ingresso | all'ingresso | Spegni la luce all'ingresso
+Ingresso | dell'entrata | Spegni la luce dell'entrata
+Garage | in garage | Spegni la luce in garage
+Garage | del box | Spegni la luce del box
+Garage | il neon | Spegni il neon
+Giardino | in giardino | Spegni le luci in giardino
+Giardino | fuori | Spegni le luci fuori
+Giardino | le luci esterne | Spegni le luci esterne
+=Luce cancello | luce del cancello | Spegni la luce del cancello
+=Luce tavolo | luce del tavolo | Spegni la luce del tavolo
+=Luce tavolo | la luce sopra al tavolo in cucina | Spegni la luce sopra al tavolo in cucina
+=Divano | divano | Spegni il divano
+here | | Spegni la luce, vado a letto
+here | | Spegni la luce che andiamo a letto
+here | | Vado a letto, spegni la luce
+here | | Spegni la luce, sono sul divano
+here | | Spegni le luci al piano terra... anzi solo qui
+here | | Spegni la luce, Marco dorme
+here | | Spegni la luce, Giulia sta dormendo
+here | | Spegni la luce e di' a Giulia che è pronto
+here | | Spegni la luce, porto fuori il cane in giardino
+here | | Marco è in giardino, spegni la luce
+here | | Spegni la luce, stasera ceniamo in giardino
+here | | Chiudi la porta e spegni la luce
+here | | Spegni la luce, il tavolo è già illuminato
+Primo piano | al primo piano | Spegni le luci al primo piano
+Primo piano | di sopra | Spegni le luci di sopra
+Piano terra | al piano terra | Spegni le luci al piano terra
+Camera di Marco | Marco | Spegnila a Marco
+Camera di Marco | Marco | Marco ha lasciato la luce accesa, spegnila
+Camera di Marco | da Marco | Sì, da Marco | < In quale camera? > Spegni la luce in camera
+Camera di Giulia | in quella di Giulia | No, in quella di Giulia | < Ho spento la luce in camera di Marco. > Spegni la luce in camera
+Camera di Giulia | quella di Giulia | L'altra | < Quella di Marco o quella di Giulia? > Spegni la luce in camera
+* - Camera di Giulia | tutte le luci | Spegni tutte le luci tranne in camera di Giulia
+* - Camera di Giulia | tutte le luci | Spegni tutte le luci ma non da Giulia
+* - Giardino | tutte le luci | Spegni tutte le luci, il giardino no
+* - Giardino | le luci di casa | Spegni le luci di casa ma lascia quelle del giardino
+* | tutte le luci | Spegni tutte le luci, sto uscendo dal garage
+* | tutto in casa | Buonanotte, spegni tutto in casa
+@ it-2 / Camera di Marco
+here | | Spegni la luce in camera
+here | | Spegni la luce della mia camera
+here | | Spegni la luce in camera mia
+here | | Spegni la luce, dormo
+here | | Spegni la luce, voglio dormire
+Soggiorno | in soggiorno | Spegni la luce in soggiorno
+here | | Spegni la luce che devo dormire in camera di Giulia
+@ it-1 / Stanza di prova
+here | | Spegni la luce
+here | | Spegni la luce, prova
+here | | Prova: spegni la luce
+here | | Prova la luce, spegnila
+here | | Prova microfono, spegni la luce
+here | | Uno due tre prova, spegni la luce
+=Luce prova | luce prova | Spegni luce prova
+=Luce prova | luce prova | La luce prova, spegnila
+=Striscia | striscia | Spegni la striscia
+here | | Spegni tutte le luci della stanza
+here | | Spegni tutte le luci della stanza di prova
+Cucina | in cucina | Spegni la luce in cucina
+here | | Spegni la luce di questa stanza
+* - Stanza di prova | tutte le luci | Spegni tutte le luci tranne quelle della stanza di prova
+@ it-1 / Studio
+here | | Spegni la luce
+here | | Spegni la luce dello studio
+here | | Spegni la luce che ho finito di studiare
+here | | Spegni la luce e accendi il ventilatore
+fan:here | | Spegni la luce e accendi il ventilatore
+=Lampada scrivania | lampada | Spegni la lampada
+Cucina | in cucina | Spegni la luce in cucina che ora studio
+Balcone | sul balcone | Spegni la luce sul balcone, non serve
+Camera da letto | in camera | Spegni la luce in camera
+Camera da letto | in camera da letto | Spegni la luce in camera da letto, vado a dormire
+Bagno | Il bagno | Il bagno ha ancora la luce accesa, spegni
+@ it-1 / Camera da letto
+here | | Spegni la luce in camera
+here | | Spegni la luce della camera
+here | | Spegni il lampadario
+Cameretta | in cameretta | Spegni la luce in cameretta
+here | | Spegni la luce, i bambini sono già in cameretta
+Cucina | in cucina | Mi sa che in cucina è rimasta la luce accesa, spegni
+here | | Tesoro è in bagno, spegni la luce
+here | | Spegni la luce prima che torni dal bagno
+@ en-1 / Living Room
+Kitchen | Kitchen | Kitchen lights off, would you
+Kitchen | in the kitchen | Can you get the lights in the kitchen? Off, please
+Kitchen | the kitchen | Someone left the kitchen light on, switch it off
+Bedroom | in my bedroom | Turn off the light in my bedroom
+Bedroom | in our bedroom | Turn off the light in our bedroom
+Bedroom | in the master bedroom | Turn off the lights in the master bedroom
+Kids' room | in the kids room | Turn off the light in the kids room
+Kids' room | in the children's room | Turn off the light in the children's room
+Kids' room | in the nursery | Turn off the light in the nursery
+Bathroom | in the bath room | Turn off the light in the bath room
+Bathroom | the toilet | Turn off the toilet light
+Hallway | in the hall | Turn off the light in the hall
+Study | in the office | Turn off the light in the office
+Study | in the study | Turn off the light in the study
+Garden | outside | Turn off the lights outside
+Garden | the garden | Turn off the garden lights
+here | | Turn off the light, I'm going to bed
+here | | Turn off the light, I need to study
+here | | Turn off the light, I have to study in peace
+here | | Turn off the light, I'm off to the kitchen
+here | | Turn off the light, dinner's ready in the kitchen
+here | | The kids are in the garden, turn off the light
+here | | Tell Anna in the kitchen that I'm coming and turn off the light
+here | | Turn off the light in a sec
+here | | Turn off the light, would you kindly
+here | | Turn off the light, we're watching a movie
+here | | Turn off the light by the window
+here | | Turn off the light, it's way too bright
+here | | Hey Alfred, lights off
+here | | Close all the blinds and turn off the light
+cover:here | | Turn off all the lights and close the blind
+=Bed | bed | Turn off the bed light
+=Bedside lamp | bedside lamp | Turn off the bedside lamp
+=Floor lamp | floor lamp | Turn off the floor lamp
+=Star light | star light | Turn off the star light
+fan:=Ceiling fan | ceiling fan | Turn on the ceiling fan
+* | all the lights in the house | Turn off all the lights in the house except none
+* | All lights | All lights off, we're leaving
+* - Garden | all the lights | Turn off all the lights except the garden
+* - Garden | everything | Turn off everything but the garden lights
+* - Kids' room | all the lights | Turn off all the lights but not in the kids' room
+Kitchen | in the kitchen | Not here, in the kitchen | < Done. > Turn off the light
+Kitchen | in the kitchen | Turn off the light, not in the bedroom, in the kitchen
+Kitchen | the kitchen | Yes, the kitchen one | < Which one, the kitchen or the living room? > Turn off the light
+Kitchen | in the kitchen | Turn it off again | < Done. > Turn on the light in the kitchen
+here | | Turn off the light | < It is 21 degrees in the bedroom. > How warm is it in the bedroom?
+here | | Now turn off the light | < The kitchen blind is closed. > Close the kitchen blind
+Bedroom | the bedroom | Turn off the lights in the kitchen, no wait, the bedroom
+@ de-1 / Wohnzimmer
+Küche | In der Küche | In der Küche das Licht aus bitte
+Küche | Küchenlicht | Das Küchenlicht bitte aus
+Küche | in der Küche | Mach mal in der Küche die Lampen aus
+Schlafzimmer | im Schlafzimmer | Mach das Licht im Schlafzimmer aus, ich komme gleich
+Kinderzimmer | bei den Kindern | Mach das Licht bei den Kindern aus
+Kinderzimmer | im Zimmer der Kinder | Mach im Zimmer der Kinder das Licht aus
+Bad | im Badezimmer | Mach das Licht im Badezimmer aus
+Flur | auf dem Flur | Mach das Licht auf dem Flur aus
+Flur | im Gang | Mach das Licht im Gang aus
+Büro | im Arbeitszimmer | Mach das Licht im Arbeitszimmer aus
+here | | Mach das Licht aus, ich gehe ins Bett
+here | | Mach das Licht aus, ich muss in die Küche
+here | | Mach das Licht aus, ich muss ins Büro
+here | | Mach das Licht aus, wir schauen einen Film
+here | | Mach das Licht aus, die Kinder sind im Kinderzimmer
+here | | Mach das Licht aus und die Kaffeemaschine an
+here | | Mach alle Rollläden zu und das Licht aus
+cover:here | | Mach alle Lichter aus und den Rollladen zu
+* | Alle Lichter | Alle Lichter aus, wir fahren los
+* - Küche | Alle Lichter | Alle Lichter aus außer Küche
+Küche | in der Küche | Nein, in der Küche | < Erledigt. > Mach das Licht aus
+Küche | in der Küche | Mach das Licht aus, nicht hier, in der Küche
+Küche | in der Küche | Mach das Licht aus, nicht im Bad, sondern in der Küche
+here | | Mach das Licht aus | < Im Schlafzimmer sind es 21 Grad. > Wie warm ist es im Schlafzimmer?
+=Stehlampe | Stehlampe | Mach die Stehlampe aus
+@ nl-1 / Woonkamer
+Keuken | In de keuken | In de keuken mag het licht uit
+Keuken | keukenlicht | Doe het keukenlicht uit
+Keuken | in de keuken | De lampen in de keuken uit alsjeblieft
+Slaapkamer | op de slaapkamer | Doe het licht op de slaapkamer uit
+Kinderkamer | bij de kinderen | Doe het licht bij de kinderen uit
+Badkamer | in het bad | Doe het licht in het bad uit
+Gang | op de gang | Doe het licht op de gang uit
+Kantoor | in de werkkamer | Doe het licht in de werkkamer uit
+here | | Doe het licht uit, ik ga naar bed
+here | | Doe het licht uit, ik moet naar de keuken
+here | | Doe het licht uit, ik moet naar kantoor
+here | | Doe het licht uit, we kijken een film
+here | | Doe het licht uit, de kinderen zijn in de keuken
+here | | Doe alle rolluiken dicht en het licht uit
+* | Alle lampen | Alle lampen uit, we gaan weg
+* - Keuken | alle lampen | Doe alle lampen uit behalve de keuken
+Keuken | in de keuken | Nee, in de keuken | < Gedaan. > Doe het licht uit
+Keuken | in de keuken | Doe het licht uit, niet hier maar in de keuken
+here | | Doe het licht uit | < In de slaapkamer is het 21 graden. > Hoe warm is het in de slaapkamer?
+=Staande lamp | staande lamp | Doe de staande lamp uit
+@ it-3 / Cucina
+here | | Spegni la luce, vado a letto
+here | | Spegni la luce che si va a letto
+here | | Spegni la luce, vado a fare la doccia
+here | | Spegni la luce, c'è il sole
+here | | Spegni la luce che c'è ancora il sole
+here | | Spegni la luce, inizia il film
+here | | Spegni la luce, guardiamo un film
+here | | Accendi la luce, devo apparecchiare il tavolo
+here | | Spegni la luce, sono già sul divano
+here | | Spegni la luce, buona notte
+here | | Spegni la luce di notte
+here | | Accendi la luce, sto per scendere la scala
+here | | Metti un po' di relax e abbassa la luce
+here | | Spegni la luce, i bambini sono a letto
+=Fornelli | fornelli | Spegni la luce sui fornelli
+=Letto | letto | Spegni la luce sul letto
+=Letto | letto | Spegni la luce del letto in camera
+=Tavolo | tavolo | Spegni la luce sopra il tavolo
+Camera | in camera | Spegni la luce in camera
+Camera | in camera da letto | Spegni la luce in camera da letto
+Camera | nella camera grande | Spegni la luce nella camera grande
+Cameretta | in cameretta | Spegni la luce in cameretta
+Cameretta | nella camera dei piccoli | Spegni la luce nella camera dei piccoli
+Cameretta | nella camera di Luca | Spegni la luce nella camera di Luca
+Sala | in sala | Spegni la luce in sala
+Sala | in sala da pranzo | Spegni la luce in sala da pranzo
+Sala | in salone | Spegni la luce in salone
+Sala | nel soggiorno | Spegni la luce nel soggiorno
+Sala | in salotto | Spegni la luce in salotto
+Terrazza | in terrazza | Spegni la luce in terrazza
+Terrazza | sul terrazzo | Spegni la luce sul terrazzo
+Ingresso | all'ingresso | Spegni la luce all'ingresso
+Mansarda | in mansarda | Spegni la luce in mansarda
+Mansarda | in soffitta | Spegni la luce in soffitta
+@ it-3 / Camera
+here | | Spegni la luce, dormiamo
+Cameretta | nella camera dei bambini | Spegni la luce nella camera dei bambini
+here | | Spegni la luce della camera
+@ it-3 / Cameretta
+here | | Spegni la luce in camera
+here | | Spegni la luce, vado a letto
+Camera | in camera dei genitori | Spegni la luce in camera dei genitori
+Camera | in camera di mamma e papà | Spegni la luce in camera di mamma e papà
+@ en-1 / Kitchen
+here | | Lights off please, I'm done cooking
+here | | Could you dim the lights
+here | | Turn off the light, the movie's starting
+here | | Turn off the light over the stove
+here | | Turn off the light on your way
+here | | Turn the light off for a bit
+here | | Turn off the light in here
+here | | Turn off the light, I'm heading to the study
+here | | Turn off the light, we're eating in the garden
+here | | Turn off the light, I'll be in the living room
+here | | Turn off the light, the baby is in bed
+here | | Turn off the light before I go to bed
+here | | Turn off the light, I left my book in the bedroom
+here | | Remind me to clean the bathroom and turn off the light
+here | | Set a timer for the living room and turn off the light
+here | | Is the light on in the bathroom? And turn off this one
+Living Room | in the family room | Turn off the lights in the family room
+Living Room | the living room | Turn off the living room lights
+Living Room | in the livingroom | Turn off the light in the livingroom
+Living Room | in the front room | Turn off the light in the front room
+Living Room | in the living room | Turn off the lights in the living room, we're going out
+Bathroom | in the bathroom upstairs | Turn off the light in the bathroom upstairs
+Bedroom | in the bedroom | Turn off the light in the bedroom, I'm off to work
+Bedroom | in the bedroom | Turn off the light in the bedroom because the baby is sleeping
+Garden | in the back garden | Turn off the light in the back garden
+Hallway | in the hallway | Turn off the light in the hallway
+Living Room | living room | Turn off the lights in the kitchen and living room
+Kitchen | in the kitchen | Turn off the lights in the kitchen and living room
+* | everything | Turn everything off, we're off
+* | all the lights | Turn off all the lights, we are off to bed
+* | all the lights | Turn off all the lights, I'm in the bedroom already
+* - Kitchen | all the other lights | Turn off all the other lights
+* - Bedroom | all the lights | Turn off all the lights, not the bedroom though
+* - Bedroom | all lights | Turn off all lights minus the bedroom
+@ de-1 / Küche
+here | | Mach das Licht aus, ich bin fertig mit Kochen
+here | | Mach das Licht aus, wir essen im Wohnzimmer
+here | | Mach das Licht aus, ich bin im Wohnzimmer
+here | | Mach das Licht aus, das Bett ruft
+here | | Mach das Licht über dem Herd aus
+here | | Kannst du mal kurz das Licht ausmachen
+here | | Licht aus, danke dir
+here | | Mach das Licht hier drin aus
+Wohnzimmer | im Wohnzimmer | Mach das Licht im Wohnzimmer aus, wir sind fertig
+Schlafzimmer | im Schlafzimmer | Mach im Schlafzimmer das Licht aus
+Kinderzimmer | im Kinderzimmer | Mach das Licht im Kinderzimmer aus, die schlafen schon
+Büro | im Büro | Mach das Licht im Büro aus
+Flur | im Flur | Mach das Licht im Flur aus
+* - Küche | alle anderen Lichter | Mach alle anderen Lichter aus
+* | alles | Mach alles aus, wir gehen
+Schlafzimmer | im Zimmer von Anna | Mach das Licht im Zimmer von Anna aus
+@ nl-1 / Keuken
+here | | Doe het licht uit, ik ben klaar met koken
+here | | Doe het licht uit, we eten in de woonkamer
+here | | Doe het licht uit, ik zit in de woonkamer
+here | | Doe het licht boven het aanrecht uit
+here | | Mag het licht uit
+Woonkamer | in de woonkamer | Doe het licht in de woonkamer uit
+Slaapkamer | in de slaapkamer | Doe het licht in de slaapkamer uit, ik ga slapen
+Kantoor | op kantoor | Doe het licht op kantoor uit
+Kinderkamer | in de kinderkamer | Doe het licht in de kinderkamer uit
+* | alles | Doe alles uit, we zijn weg
+* - Keuken | alle andere lampen | Doe alle andere lampen uit
+@ it-4 / Sala giochi
+here | | Accendi un po' la luce
+here | | Accendi la luce al cinquanta per cento
+here | | Mi accendi la luce per cortesia
+here | | Accendi la luce che non ci vedo
+here | | Potresti spegnere la luce?
+here | | Spegni le luci della stanza
+here | | Accendi la luce in questa stanza
+here | | Accendi tutte le luci qui
+here | | Vado in cucina, spegni la luce qui
+here | | Vado in cucina, spegni la luce
+here | | Spegni la luce qui e accendila in cucina
+Cucina | in cucina | Spegni la luce qui e accendila in cucina
+here | | Spegni la luce e accendila in cucina
+Cucina | in cucina | Spegni la luce e accendila in cucina
+here | | Esco di casa, spegni la luce
+here | | Accendi la luce per favore Alfred, è buio
+here | | Accendi la luce dal lato sinistro
+here | | Metti la luce sul rosso
+here | | Accendi la luce prima di cena
+here | | Spegni la luce, guardo la tv in salotto
+here | | Accendi la luce senza svegliare i bambini
+here | | Accendi la luce tutto il giorno
+here | | Accendi la luce al tramonto
+here | | Accendi la luce e dimmi che tempo fa a Roma
+here | | Ricordami di chiamare in ufficio e accendi la luce
+here | | Mettila rossa
+Cucina | in cucina | Mettila rossa | < Fatto. > Accendi la luce in cucina
+Cucina | in cucina | Impostala su rosso | < Fatto. > Accendi la luce in cucina
+Sala giochi | nella sala giochi | Accendi la luce nella sala giochi
+Cucina | della cucina | Accendi la luce della cucina, grazie
+Cucina | cucina | Accendi la luce cucina
+Cucina | in cucina | Sono in cucina, accendi la luce
+Cucina | in cucina | C'è buio in cucina, accendi la luce
+Cucina | in cucina | La luce in cucina, spegnila
+Cucina | in cucina | Accendi le luci in cucina e in soffitta
+Soffitta | in soffitta | Accendi le luci in cucina e in soffitta
+Soffitta | in soffitta | Non spegnere la luce in cucina, spegni quella in soffitta
+Soffitta | quella della soffitta | Accendi la luce della cucina e quella della soffitta
+Cucina | in cucina al piano terra | Spegni la luce in cucina al piano terra
+Cucina | in cucina | Accendi la luce in cucina, non in soffitta
+=Luce tavolo | in cucina la luce del tavolo | Accendi in cucina la luce del tavolo
+=Luce tavolo | la luce del tavolo | Accendi la luce del tavolo
+=Luce faro | la luce faro | Accendi la luce faro e chiudi la tapparella
+cover:here | | Accendi la luce faro e chiudi la tapparella
+=Luce faro | la luce faro | Accendi la luce faro e spegni la luce tavolo
+=Luce tavolo | la luce tavolo | Accendi la luce faro e spegni la luce tavolo
+=Luce faro | la luce faro | Fra due minuti spegni la luce faro
+* | in tutte le stanze | Spegni la luce in tutte le stanze
+* | tutte le luci | Esco di casa, spegni tutte le luci
+* | tutte le luci | Spegni tutte le luci rimaste accese
+* | tutte le luci | Metti tutte le luci rosse
+* | tutte le luci | Ogni sera alle dieci spegni tutte le luci
+* - Cucina | tutte le luci | Tranne la cucina, spegni tutte le luci
+* - Cucina | tutte le luci | Spegni tutte le luci, cucina esclusa
+* - Cucina | tutte le luci | Spegni tutte le luci ma lascia accesa la cucina
+* - Cucina | le luci tranne in cucina | Spegni le luci tranne in cucina
+* - Cucina, Soffitta | tutte le luci | Accendi tutte le luci tranne quelle della cucina e della soffitta
+* - Cucina, Mensola | tutte le luci | Spegni tutte le luci escluse la cucina e la mensola
+* - Luce faro | tutte le luci | Spegni tutte le luci tranne la luce faro
+Cucina - Luce tavolo | in cucina | Spegni tutte le luci in cucina tranne la luce tavolo
+none | della cantina | Spegni la luce della cantina
+none | del bagno | Spegni la luce del bagno
+none | della cantina | Spegni tutte le luci della cantina
+none | nell'altra stanza | Spegni la luce nell'altra stanza
+none | la luce di là | Spegni la luce di là
+none | di là | Spegni la luce di là
+none | di sotto | Spegni tutte le luci di sotto
+@ en-2 / Playroom
+here | | Lights on
+here | | Kill the lights
+here | | Could you turn the lights off in here
+here | | Turn on the light for the kids
+here | | Make it brighter in here
+here | | Turn on the light, it's dark outside
+here | | I'm coming home, turn on the light
+here | | Turn on the light but not too bright
+here | | Turn off all the lights in the room
+here | | Turn off the light at night
+here | | I'm going to the kitchen, turn off the light here
+here | | Turn off the light and turn on the one in the kitchen
+Kitchen | in the kitchen | Turn off the light and turn on the one in the kitchen
+Kitchen | in the kitchen | Please make sure to turn on the light in the kitchen
+Kitchen | in the kitchen | Turn on the light in the kitchen for dinner
+Kitchen | in the kitchen | It's dark in the kitchen, turn on the light
+Kitchen | in the kitchen | Turn off the lights when you're done in the kitchen
+Kitchen | in the kitchen | Turn off all of the lights in the kitchen
+Kitchen | in the kitchen | Make it blue | < Done. > Turn on the light in the kitchen
+Attic | attic | Turn on the lights in the kitchen and attic
+=Lamp beacon | the lamp beacon | In two minutes turn off the lamp beacon
+=Sink light | the light over the sink | Turn on the light over the sink
+fan:=Ceiling fan | the fan | Turn on the fan
+* | every light in the house | Turn off every light in the house
+* | all the lights | I'm going to bed, turn off all the lights
+* | all the lights | Turn all the lights blue
+* - Kitchen | all the lights | Turn off all the lights and leave the kitchen on
+* - Kitchen | all the lights | Turn off all the lights apart from the ones in the kitchen
+* - Shelf | all lights | Turn off all lights except the shelf
+* - here | the lights except in this room | Turn off the lights except in this room
+none | the bathroom | Turn on the bathroom light
+none | in the other room | Turn off the light in the other room
+none | upstairs | Turn off the lights upstairs
+none | in the cellar | Turn off the light in the cellar
+@ de-2 / Spielzimmer
+here | | Mach das Licht im Zimmer an
+here | | Mach mal das Licht heller
+here | | Mach das Licht auf volle Helligkeit
+here | | Ich gehe in die Küche, mach das Licht hier aus
+here | | Mach das Licht hier aus und in der Küche an
+Küche | in der Küche | Mach das Licht hier aus und in der Küche an
+Küche | Küchenlicht | Schalte das Küchenlicht aus
+Küche | in der Küche | Mach es gemütlich | < Erledigt. > Mach das Licht in der Küche an
+Küche | in der Küche | Mach alle Lichter in der Küche aus
+Dachboden | auf dem Dachboden | Und auf dem Dachboden? | < Erledigt. > Mach das Licht in der Küche an
+=Licht Leuchtturm | das Licht Leuchtturm | Schalte in zwei Minuten das Licht Leuchtturm aus
+* | überall | Mach überall das Licht aus
+* | im ganzen Haus | Mach das Licht im ganzen Haus aus
+* - Küche | alle Lichter | Mach alle Lichter aus außer in der Küche
+* - Küche | alle Lichter | Schalte alle Lichter bis auf die Küche aus
+* - Küche | alle Lichter | Mach alle Lichter an, nur nicht in der Küche
+none | im Bad | Mach das Licht im Bad an
+none | oben | Mach oben das Licht aus
+@ nl-2 / Speelkamer
+here | | Kun je het licht uitdoen
+here | | Zet het licht op rood
+here | | Ik ga naar de keuken, doe het licht hier uit
+Keuken | in de keuken | Doe het licht hier uit en in de keuken aan
+Keuken | in de keuken | Zet hem op rood | < Gedaan. > Doe het licht in de keuken aan
+Zolder | op zolder | En op zolder? | < Gedaan. > Doe het licht in de keuken aan
+=Lamp vuurtoren | de lamp vuurtoren | Doe over twee minuten de lamp vuurtoren uit
+* | in het hele huis | Doe het licht in het hele huis uit
+* | alle lampen in huis | Doe alle lampen in huis uit
+* - Keuken | alle lampen | Doe alle lampen uit, maar niet in de keuken
+* - Plank | alle lampen | Doe alle lampen uit, behalve de plank
+none | in de kelder | Doe het licht in de kelder uit
+none | in de andere kamer | Doe het licht in de andere kamer uit

@@ -786,6 +786,7 @@ fn it_survives_a_restart_and_forgetting_everything() {
     r.turn(5, "forget everything, yes, I am sure", None);
     let (a, err) = r.b.mcp_call("forget_all", &json!({"confirmed": true}));
     assert!(!err, "{a}");
+    r.turn(6, "turn on the living room light", None);
     r.needs_pin(on("light.living"));
     let a = r.request(json!({"cmd": "memory.forget_all", "confirm": true}));
     assert_eq!(a["ok"], true, "{a}");

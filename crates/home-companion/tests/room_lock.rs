@@ -56,13 +56,13 @@ fn start(cfg: &Config, sock: &Path) -> Arc<Brain> {
 
 /// What Home Assistant's agent does with the words, as a tool call.
 fn the_agent(text: &str) -> Option<Value> {
-    let (entity, service) = match text {
-        "spegni la lampada dei bambini" => ("light.kids", "turn_off"),
-        "spegni la luce del soggiorno" => ("light.living", "turn_off"),
-        "chiudi la tapparella" => ("cover.living", "close_cover"),
+    let (entity, service, words) = match text {
+        "spegni la lampada dei bambini" => ("light.kids", "turn_off", "la lampada dei bambini"),
+        "spegni la luce del soggiorno" => ("light.living", "turn_off", "la luce del soggiorno"),
+        "chiudi la tapparella" => ("cover.living", "close_cover", "la tapparella"),
         _ => return None,
     };
-    Some(json!({"entity_id": entity, "service": service}))
+    Some(json!({"entity_id": entity, "service": service, "place_words": words}))
 }
 
 /// The core's requests in their order, and Home Assistant's agent, which calls the brain's tool

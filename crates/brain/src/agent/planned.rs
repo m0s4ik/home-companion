@@ -305,8 +305,9 @@ pub(super) fn spec() -> ToolSpec {
         description: "Do something on a device of the house LATER, at a time or after a while, once \
                       or repeating: 'alle 8 metti la tapparella della camera al 20%', 'tra mezz'ora \
                       spegni la luce', 'every weekday at 7 open the blinds', 'turn the heating to 18 \
-                      at eleven tonight'. Same arguments as home_control, plus when and repeat: leave \
-                      area out if the user did not say a room. Home \
+                      at eleven tonight'. Same arguments as home_control, plus when and repeat: \
+                      place_words are the user's own words for the room or the device, '' and no area \
+                      if they named none. Home \
                       Assistant runs it at that time, also with this device off. NOT for now \
                       (home_control), NOT to be reminded of something (schedule), NOT to ring (timer, \
                       alarm). It cannot wait for something to happen (sunset, somebody coming home, a \
@@ -320,7 +321,9 @@ pub(super) fn spec() -> ToolSpec {
         parameters: json!({"type": "object", "properties": {
             "entity_id": {"type": "string", "description": "the device's name as the user said it, or its entity id"},
             "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"},
-            "area": {"type": "string", "description": super::AREA_SAID},
+            "place_words": {"type": "string", "description": super::PLACE_WORDS},
+            "area": {"type": "string", "description": super::AREA},
+            "except": {"type": "array", "items": {"type": "string"}, "description": super::EXCEPT},
             "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
             "service": {"type": "string", "description": "as in home_control: turn_off, open_cover, set_cover_position…"},
             "data": {"type": "object", "description": "the service's fields, only those needed",
@@ -335,13 +338,14 @@ pub(super) fn spec() -> ToolSpec {
                 }},
             "when": {"type": "string", "description": "RFC 3339 on this home's clock, e.g. 2026-11-05T18:00:00+01:00, worked out from 'Now' in your context: the hour as the user said it ('alle 8' = 08:00, 'le 8 di sera' = 20:00), today if it is still to come, else tomorrow. With repeat: the first time"},
             "repeat": {"type": "string", "enum": ["once", "daily", "weekly", "weekdays", "weekend"],
-                "description": "once (default); daily; weekly (the weekday of when); weekdays (Monday to Friday: 'ogni giorno feriale', 'every weekday' is NOT daily); weekend (Saturday and Sunday). Nothing else: for other days, one weekly call each"}
-        }, "required": ["service", "when"]}),
+                "description": "once (default); daily; weekly (the weekday of when); weekdays (Monday to Friday: 'ogni giorno feriale', 'every weekday' is NOT daily); weekend (Saturday and Sunday). Nothing else: for other days, one weekly call each"},
+            "repeat_words": {"type": "string", "description": "with any repeat but once: the user's exact words for how often ('ogni giorno feriale', 'every Monday')"}
+        }, "required": ["service", "when", "place_words"]}),
     }
 }
 
 /// Words that say a time or a while by themselves.
-pub(crate) const TIMES: [&str; 4] = [
+const TIMES: [&str; 4] = [
     // Italian
     "domani dopodomani domattina oggi stasera stanotte stamattina stamani stamane mattina mattino \
      pomeriggio serata mezzogiorno mezzanotte mezzora mezzoretta oretta ore minuto minuti secondi \
@@ -427,7 +431,7 @@ fn names_a_time(text: &str) -> bool {
 }
 
 /// 0 to 59, in digits or in words, but for "one", which is also an article.
-pub(crate) fn is_number(w: &str) -> bool {
+fn is_number(w: &str) -> bool {
     use reflex::slots::{de_number, en_number, it_number, nl_number};
     w.bytes().all(|b| b.is_ascii_digit())
         || (2..=59).any(|n| {
@@ -442,99 +446,6 @@ fn is_measure(next: &[&str]) -> bool {
     next.first()
         .is_some_and(|w| UNITS.split(' ').any(|u| u == *w))
         || matches!(next, ["per", "cento" | "cent", ..])
-}
-
-/// Phrases that say how often, in the four languages (lower case, no accents).
-const EVERY_WEEKDAY: &str = "ogni giorno feriale|ogni feriale|ogni mattina feriale|ogni sera feriale|feriali|ogni giorno \
-     lavorativo|giorni lavorativi|dal lunedi al venerdi|da lunedi a venerdi|every weekday|each weekday|\
-     weekdays|every workday|workdays|every working day|working days|monday to friday|monday through \
-     friday|mondays to fridays|monday till friday|werktags|wochentags|werktagen|wochentagen|jeden \
-     werktag|jeden wochentag|montag bis freitag|montags bis freitags|werkdagen|weekdagen|elke werkdag|\
-     iedere werkdag|elke weekdag|iedere weekdag|doordeweeks|maandag tot en met vrijdag|maandag tot \
-     vrijdag|maandag t m vrijdag";
-const EVERY_WEEKEND: &str = "ogni weekend|ogni week end|ogni fine settimana|nei weekend|nei fine settimana|tutti i weekend|\
-     tutti i fine settimana|every weekend|each weekend|weekends|jedes wochenende|wochenenden|elk \
-     weekend|ieder weekend|weekenden";
-const EVERY_DAY: &str = "ogni giorno|tutti i giorni|every day|each day|daily|jeden tag|alle tage|taglich|elke dag|iedere dag|\
-     dagelijks";
-/// Before a weekday's name: every week.
-const EACH: [&str; 8] = [
-    "ogni", "tutti i", "tutte le", "every", "each", "jeden", "elke", "iedere",
-];
-/// The names of the days, Monday first; then the ones that say "every" by themselves.
-const DAY_NAMES: [&str; 7] = [
-    "lunedi monday montag maandag",
-    "martedi tuesday dienstag dinsdag",
-    "mercoledi wednesday mittwoch woensdag",
-    "giovedi thursday donnerstag donderdag",
-    "venerdi friday freitag vrijdag",
-    "sabato sabati saturday samstag zaterdag",
-    "domenica domeniche sunday sonntag zondag",
-];
-const DAYS_EACH: [&str; 7] = [
-    "mondays montags",
-    "tuesdays dienstags",
-    "wednesdays mittwochs",
-    "thursdays donnerstags",
-    "fridays freitags",
-    "saturdays samstags",
-    "sundays sonntags",
-];
-/// With these the sentence is not that simple: "every day except Sunday", "every evening, and
-/// tomorrow at eight".
-const NOT_SO_SIMPLE: &str = "tranne eccetto escluso esclusi salvo senza non except excluding but not without außer ohne nicht \
-     behalve zonder niet domani dopodomani oggi stasera stanotte tomorrow today tonight heute \
-     ubermorgen vandaag overmorgen vanavond vannacht";
-
-/// "In ten minutes": what comes before the number, and the units (lower case, no accents).
-const IN: &str = "tra fra in within over binnen innerhalb";
-const WHILES: &str = "minuto minuti ora ore oretta mezzora mezzoretta secondi minute minutes hour hours seconds \
-     minuten stunde stunden sekunden viertelstunde minuut uur uren uurtje kwartier kwartiertje seconden";
-
-/// The sentence has a time that is for once ("tomorrow", "in ten minutes"), or an exception.
-fn not_so_simple(words: &[String]) -> bool {
-    let has = |list: &str, w: &String| list.split_whitespace().any(|n| n == w);
-    // "In half an hour", "tra un quarto d'ora".
-    let after = |i: usize| words[i + 1..].iter().take(5);
-    words.iter().any(|w| has(NOT_SO_SIMPLE, w))
-        || (0..words.len()).any(|i| has(IN, &words[i]) && after(i).any(|w| has(WHILES, w)))
-}
-
-/// A sentence that is not a command of its own: at most a time, for the one before.
-fn only_answers(text: &str) -> bool {
-    !not_so_simple(&crate::intercom::words(text))
-        && !(names_a_time(text) && crate::aim::commands(text))
-}
-
-/// How often a sentence says to do it, when it says it clearly and in one way only.
-fn repeat_in(text: &str) -> Option<Repeat> {
-    let words = crate::intercom::words(text);
-    if not_so_simple(&words) {
-        return None;
-    }
-    let t = format!(" {} ", words.join(" "));
-    let says = |p: &str| t.contains(&format!(" {} ", p.trim()));
-    let any = |l: &str| l.split('|').any(says);
-    let one_of = |l: &str| l.split(' ').any(says);
-    let each = |l: &str| {
-        let day = |e: &str| l.split(' ').any(|d| says(&format!("{e} {d}")));
-        EACH.iter().any(|e| day(e))
-    };
-    let named: Vec<usize> = (0..7)
-        .filter(|i| one_of(DAY_NAMES[*i]) || one_of(DAYS_EACH[*i]))
-        .collect();
-    let weekend_day = named.iter().any(|d| *d > 4);
-    let weekdays = any(EVERY_WEEKDAY);
-    let weekend = any(EVERY_WEEKEND);
-    let daily = any(EVERY_DAY) && !weekdays;
-    let weekly = matches!(named.as_slice(), [d] if each(DAY_NAMES[*d]) || one_of(DAYS_EACH[*d]));
-    match (weekdays, weekend, weekly, daily) {
-        (true, false, false, _) if !weekend_day => Some(Repeat::Weekdays),
-        (false, true, false, false) if named.is_empty() => Some(Repeat::Weekend),
-        (false, false, true, false) => Some(Repeat::Weekly),
-        (false, false, false, true) if named.is_empty() => Some(Repeat::Daily),
-        _ => None,
-    }
 }
 
 /// Words of a request to take a command away, or to change it (the old one goes and a new one is
@@ -600,21 +511,9 @@ impl Brain {
     }
 
     /// The language spoken here has its words above: in another there is nothing to judge by.
-    pub(super) fn has_words(&self) -> bool {
+    fn has_words(&self) -> bool {
         let code = self.language();
         ["it", "en", "nl", "de"].contains(&code.split(['-', '_']).next().unwrap_or(""))
-    }
-
-    /// How often the user asked for it, when the sentence says it clearly. An answer with no more
-    /// than a time ("at eight") goes on from the ones before; another command does not have
-    /// their repeat.
-    fn repeat_said(&self) -> Option<Repeat> {
-        let t = self.heard_now().filter(|_| self.has_words())?;
-        let own = repeat_in(&t.text);
-        if own.is_some() || !only_answers(&t.text) {
-            return own;
-        }
-        t.before.iter().find_map(|s| repeat_in(s))
     }
 
     /// `home_later`: the plan and the gates of `home_control`, on the devices as they are in
@@ -642,13 +541,11 @@ impl Brain {
         let ha = self
             .ha()
             .ok_or_else(|| unreachable("Home Assistant is not configured"))?;
-        if let Some(right) = self.repeat_said().filter(|r| *r != repeat) {
-            return Err(bad(format!(
-                "nothing was set: the user said {:?}, not {:?}. Call again with repeat {:?}",
-                right.name(),
-                repeat.name(),
-                right.name()
-            )));
+        if repeat != Repeat::Once
+            && let Some(said) = self.heard_now()
+        {
+            let quote = get("repeat_words");
+            said.repeats(repeat == Repeat::Daily, quote).map_err(bad)?;
         }
         let home = self.home(true).map_err(|e| self.why_not_exposed(ha, e))?;
         let actions = self.aimed(&home, args).map_err(bad)?;

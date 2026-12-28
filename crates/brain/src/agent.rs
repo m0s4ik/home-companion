@@ -26,7 +26,6 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod planned;
-pub(crate) use planned::{TIMES, is_number};
 
 pub struct Brain {
     cfg: Config,
@@ -192,10 +191,13 @@ fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
 /// The ids `heard` gives its turns (the body never uses this bit).
 const LEGACY_TURN: u64 = 1 << 62;
 
-/// `area` of the house tools.
-const AREA_SAID: &str = "every device of this room (with domain), or of the 'whole house': only what the user \
-     said, in their words. Leave it out when they said no room. What they leave out ('all but the \
-     kitchen') is kept out by itself";
+/// Which devices a house command is for ([`crate::aim`]): what both tools take.
+const PLACE_WORDS: &str = "the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'all the \
+     lights'), copied from this request, or from the turn just before if they go on from it. '' if they \
+     named none ('accendi la luce', 'close the blind')";
+const AREA: &str = "the room the user named: every device of this domain in it; 'whole house' if they said all of \
+     them. Leave it out when they named no room";
+const EXCEPT: &str = "the rooms or devices the user wants left out: ['kitchen'] for 'all the lights but the kitchen'";
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
      the user's choice): tell the user to use the Home Assistant app";
@@ -2391,9 +2393,12 @@ impl Brain {
                               several devices ('spegni le luci del soggiorno', 'turn off the kitchen \
                               lights') give area (and domain) or entity_ids instead of entity_id: one \
                               call does every device that may be done at once, and says which ones; \
-                              never pick just one of them. If the user said no room ('accendi la luce', \
-                              'close the blind'), leave area and entity_id out and give domain: this \
-                              device's room is meant. Never guess a room.",
+                              never pick just one of them. Always copy into place_words the user's own \
+                              words for the room or the device: 'spegni la luce in cucina' = area \
+                              Cucina, place_words 'in cucina'. They named none ('accendi la luce', \
+                              'close the blind') = place_words '' and domain, no area and no entity_id: \
+                              this device's room is meant. 'All the lights' = area 'whole house'. Never \
+                              guess a room.",
                 parameters: obj(
                     json!({
                         "entity_id": {"type": "string"},
@@ -2409,11 +2414,13 @@ impl Brain {
                                 "volume_level": {"type": "number"}
                             }},
                         "confirm_id": {"type": "integer", "description": "ignored"},
-                        "area": {"type": "string", "description": AREA_SAID},
+                        "place_words": {"type": "string", "description": PLACE_WORDS},
+                        "area": {"type": "string", "description": AREA},
+                        "except": {"type": "array", "items": {"type": "string"}, "description": EXCEPT},
                         "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
                         "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"}
                     }),
-                    &["service"],
+                    &["service", "place_words"],
                 ),
             });
             v.push(planned::spec());
@@ -2656,14 +2663,18 @@ impl Brain {
         self.home(fresh).map(|h| h.entities)
     }
 
-    /// The open turn, while it is what the user just said.
-    fn heard_now(&self) -> Option<Turn> {
-        self.open_turn()
-            .filter(|t| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS)
+    /// What the user just said, when it was heard (not in the text chat).
+    fn heard_now(&self) -> Option<crate::aim::Said> {
+        let now = |t: &Turn| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS;
+        self.open_turn().filter(now).map(|t| crate::aim::Said {
+            text: t.text,
+            talk: t.talk,
+            follows: t.follows,
+        })
     }
 
-    /// The actions of `home_control`'s arguments, aimed by what the user said (aim.rs), before
-    /// any gate.
+    /// The actions of `home_control`'s arguments, checked with what the user said (aim.rs),
+    /// before any gate.
     fn aimed(&self, home: &crate::ha::Home, args: &Value) -> Result<Vec<Action>, String> {
         let own = self.satellite();
         let here = home.satellites.iter().find(|(id, _)| *id == own);
@@ -2671,15 +2682,7 @@ impl Brain {
             exposed: &home.entities,
             rooms: &home.rooms,
             here: here.map_or("", |(_, area)| area),
-            said: self.heard_now().map(|t| crate::aim::Said {
-                text: t.text,
-                talk: t.talk,
-                follows: t.follows,
-            }),
-            lang: self
-                .has_words()
-                .then(|| crate::house::Lang::of(&self.language())),
-            name: &self.name,
+            said: self.heard_now(),
         };
         crate::house::plan(&aim, args, &|e| self.gate_of(e) == Gate::Never)
     }
