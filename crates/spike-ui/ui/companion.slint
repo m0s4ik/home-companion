@@ -6281,81 +6281,6 @@ export component CompanionWindow inherits Window {
     }
 
     // ---- Dialogs on the desk.
-    // A browser asks to be let in: who, and the code its page shows; Refuse · Allow.
-    if root.dialog == "panel-ask" && !root.panel-ask-pin: Dialog {
-        icon: Icons.monitor-cellphone-48;
-        title: root.t.panel-ask-title;
-        text: root.t.panel-ask-text;
-        cancel: root.t.panel-refuse;
-        confirm: root.t.panel-allow;
-        touch-enabled: root.panel-ask-ready;
-        content-height: 32px + 16px + 64px;
-        Text {
-            x: 48px;
-            y: 0;
-            width: 672px - 96px;
-            text: root.panel-ask-line;
-            font-size: Fit.text(24px);
-            color: Theme.text-2;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            x: 48px;
-            y: 32px + 16px;
-            width: 672px - 96px;
-            text: root.panel-ask-code;
-            font-size: Fit.text(48px);
-            font-weight: 500;
-            letter-spacing: 12px;
-            color: Theme.accent;
-            horizontal-alignment: center;
-        }
-        answered(yes) => {
-            root.dialog = "";
-            root.panel-answered(yes);
-        }
-    }
-    // The same with the device held to its room: the PIN is the Allow.
-    if root.dialog == "panel-ask" && root.panel-ask-pin: PinDialog {
-        title: root.t.panel-ask-title;
-        text: root.t.room_lock_pin_browser + "\n" + root.panel-ask-line;
-        code: root.panel-ask-code;
-        dots: root.pin-dots;
-        message: root.pin-message;
-        message-bad: root.pin-message-bad;
-        closed: root.pin-closed;
-        closed-big: root.pin-closed-big;
-        closed-text: root.pin-closed-text;
-        cancel: root.t.panel-refuse;
-        key(k) => {
-            root.pin-key(k);
-        }
-    }
-    // A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
-    if root.dialog == "remote-ask": Dialog {
-        icon: Icons.monitor-cellphone-48;
-        title: root.t.remote-ask-title;
-        text: root.t.remote-ask-text;
-        cancel: root.t.remote-deny;
-        confirm: root.t.panel-allow;
-        touch-enabled: root.remote-ask-ready;
-        content-height: 32px;
-        Text {
-            x: 48px;
-            y: 0;
-            width: 672px - 96px;
-            text: root.remote-ask-line;
-            font-size: Fit.text(24px);
-            color: Theme.text-2;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        answered(yes) => {
-            root.dialog = "";
-            root.remote-answered(yes);
-        }
-    }
     // Ask first switched off: what it means, before it is.
     if root.dialog == "remote-confirm-off": Dialog {
         icon: Icons.monitor-cellphone-48;
@@ -7357,6 +7282,84 @@ export component CompanionWindow inherits Window {
 
     // ---- Dialogs that may open over a full view too (the board, Home Assistant's view): drawn over
     // it, not with the desk's dialogs, which it covers. Under a done pop-up, a call and a question.
+    // A browser asks to be let in: who, and the code its page shows; Refuse · Allow.
+    if root.dialog == "panel-ask" && !root.panel-ask-pin: Dialog {
+        icon: Icons.monitor-cellphone-48;
+        centre-x: root.dialog-cx;
+        title: root.t.panel-ask-title;
+        text: root.t.panel-ask-text;
+        cancel: root.t.panel-refuse;
+        confirm: root.t.panel-allow;
+        touch-enabled: root.panel-ask-ready;
+        content-height: 32px + 16px + 64px;
+        Text {
+            x: 48px;
+            y: 0;
+            width: 672px - 96px;
+            text: root.panel-ask-line;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 48px;
+            y: 32px + 16px;
+            width: 672px - 96px;
+            text: root.panel-ask-code;
+            font-size: Fit.text(48px);
+            font-weight: 500;
+            letter-spacing: 12px;
+            color: Theme.accent;
+            horizontal-alignment: center;
+        }
+        answered(yes) => {
+            root.dialog = "";
+            root.panel-answered(yes);
+        }
+    }
+    // The same with the device held to its room: the PIN is the Allow.
+    if root.dialog == "panel-ask" && root.panel-ask-pin: PinDialog {
+        centre-x: root.dialog-cx;
+        title: root.t.panel-ask-title;
+        text: root.t.room_lock_pin_browser + "\n" + root.panel-ask-line;
+        code: root.panel-ask-code;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.panel-refuse;
+        key(k) => {
+            root.pin-key(k);
+        }
+    }
+    // A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
+    if root.dialog == "remote-ask": Dialog {
+        icon: Icons.monitor-cellphone-48;
+        centre-x: root.dialog-cx;
+        title: root.t.remote-ask-title;
+        text: root.t.remote-ask-text;
+        cancel: root.t.remote-deny;
+        confirm: root.t.panel-allow;
+        touch-enabled: root.remote-ask-ready;
+        content-height: 32px;
+        Text {
+            x: 48px;
+            y: 0;
+            width: 672px - 96px;
+            text: root.remote-ask-line;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        answered(yes) => {
+            root.dialog = "";
+            root.remote-answered(yes);
+        }
+    }
     // Something behind the PIN was touched: the pad, over the page it was touched on.
     if root.dialog == "pin": PinDialog {
         title: root.pin-why-title != "" ? root.pin-why-title : root.t.room_lock;

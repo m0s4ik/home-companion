@@ -9894,15 +9894,15 @@ impl<S: Screen> Ui<S> {
     }
 
     /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
-    /// question, its done pop-up, the intercom's window, the PIN's pad and the notice of a restart
-    /// take every touch (a tap around one that only tells closes it); the done strip its own.
+    /// question, its done pop-up, the intercom's window, [`OVER_THE_VIEW`] and the notice of a
+    /// restart take every touch (a tap around one that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
         if self.restart.borrow().is_some()
             || h.ask.is_some()
             || h.popup()
             || self.intercom_window.get()
-            || self.screen.get_dialog() == "pin"
+            || OVER_THE_VIEW.contains(&self.screen.get_dialog().as_str())
         {
             return true;
         }
@@ -10038,6 +10038,8 @@ impl<S: Screen> Ui<S> {
 pub(crate) const BAR_ANSWER: usize = 70;
 /// Who answers (one brain for now: Home Assistant's Assist pipeline).
 const BRAIN: &str = "Home Assistant";
+/// The dialogs companion.slint draws over Home Assistant's view and the board, not under them.
+const OVER_THE_VIEW: [&str; 3] = ["pin", "panel-ask", "remote-ask"];
 /// How the id of a missed alarm's card starts (its time follows): the body's own card among
 /// Home Assistant's.
 const MISSED_ALARM: &str = "home-companion-missed-alarm-";
@@ -13064,6 +13066,54 @@ mod tests {
             ui.panel_call(&json!({"op": "state", "token": token}))["error"],
             "off"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A browser asks to come in, then for the screen, while the board is on it: both questions
+    /// are over the board and answered with a finger; with the device held to its room too.
+    #[test]
+    fn a_browsers_questions_by_touch_over_the_board() {
+        use room_lock_ui::tests::{open_board, pin_by_touch, tap_down, turned_on};
+        let (ui, dir) = headless_ui("ask-board");
+        let w = &ui.screen;
+        ui.end_loading();
+        crate::settings_model::commit(&*ui, Change::Panel(true));
+        crate::settings_model::commit(&*ui, Change::PanelScreen(true));
+        ui.show_demo_board(1);
+        open_board(&ui);
+        let ask_in = || {
+            ui.panel_sessions.borrow_mut().skip_pause();
+            let r = ui.panel_call(&json!({"op": "pair.request", "peer": "192.0.2.24",
+                "agent": {"browser": "Chrome", "os": "macOS"}}));
+            assert_eq!(w.get_dialog(), "panel-ask", "{r}");
+            assert!(ui.house_overlay(640.0, 400.0));
+            r["id"].clone()
+        };
+        let status =
+            |id: &serde_json::Value| ui.panel_call(&json!({"op": "pair.status", "id": id}));
+        // Allow is the button on the right, once the question takes touches.
+        let id = ask_in();
+        w.set_panel_ask_ready(true);
+        assert!(tap_down(&ui, 800.0, 400.0), "Allow of the access");
+        let r = status(&id);
+        assert_eq!(r["status"], "allowed");
+        let token = r["token"].as_str().unwrap().to_string();
+
+        let start = json!({"op": "screen.start", "token": token, "peer": "192.0.2.24"});
+        assert_eq!(ui.panel_call(&start)["waiting"], true);
+        assert_eq!(w.get_dialog(), "remote-ask");
+        w.set_remote_ask_ready(true);
+        assert!(tap_down(&ui, 800.0, 400.0), "Allow of the screen");
+        assert_eq!(w.get_remote_sign(), "Controlled by Chrome on macOS");
+        ui.remote_end(crate::panel::remote::End::Screen);
+
+        turned_on(&ui);
+        let id = ask_in();
+        ui.render_pin();
+        std::thread::sleep(panel_ui::ASK_READY_AFTER);
+        assert_eq!(pin_by_touch(&ui, 640.0), 4);
+        assert_eq!(status(&id)["status"], "allowed");
+        assert_eq!(w.get_page(), "board");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
