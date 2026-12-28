@@ -107,8 +107,8 @@ other covers and valves only after a spoken yes the satellite heard).
   aliases, floors). What it names wins over what the model says; with no room in it, it is this device's room; a room
   that only the model says is refused, with what to do instead, never tried. A follow-up ("and in the kitchen?", "yes,
   that one") is read with the last two minutes of talk. Without a sentence (Home Assistant's text chat) the model is
-  taken at its word. All of it comes **before** the
-  gates, which judge the devices chosen.
+  taken at its word. The same sentence corrects `repeat` ("every weekday" is not `daily`). All of it comes **before**
+  the gates, which judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body

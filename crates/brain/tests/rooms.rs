@@ -43,6 +43,8 @@ struct Words {
     now_off: &'static str,
     /// The assistant asks about the second room; the user's yes.
     asks: (&'static str, &'static str),
+    /// Sentences and the repeat they say.
+    repeats: [(&'static str, &'static str); 5],
 }
 
 const WORDS: [Words; 4] = [
@@ -68,6 +70,16 @@ const WORDS: [Words; 4] = [
         and_third: "And in the attic?",
         now_off: "Now turn it off",
         asks: ("Do you mean the kitchen?", "Yes, that one"),
+        repeats: [
+            ("Every weekday at eight turn on the lamp beacon", "weekdays"),
+            (
+                "From Monday to Friday at eight turn on the lamp beacon",
+                "weekdays",
+            ),
+            ("At eight every weekend turn on the lamp beacon", "weekend"),
+            ("Every Monday at eight turn on the lamp beacon", "weekly"),
+            ("Every day at eight turn on the lamp beacon", "daily"),
+        ],
     },
     Words {
         lang: "it",
@@ -94,6 +106,22 @@ const WORDS: [Words; 4] = [
         and_third: "E in soffitta?",
         now_off: "Ora spegnila",
         asks: ("Intende la cucina?", "Sì, quella"),
+        repeats: [
+            (
+                "Ogni giorno feriale alle otto accendi la luce faro",
+                "weekdays",
+            ),
+            (
+                "Dal lunedì al venerdì alle otto accendi la luce faro",
+                "weekdays",
+            ),
+            (
+                "Ogni fine settimana alle otto accendi la luce faro",
+                "weekend",
+            ),
+            ("Ogni lunedì alle otto accendi la luce faro", "weekly"),
+            ("Tutti i giorni alle otto accendi la luce faro", "daily"),
+        ],
     },
     Words {
         lang: "de",
@@ -117,6 +145,25 @@ const WORDS: [Words; 4] = [
         and_third: "Und auf dem Dachboden?",
         now_off: "Jetzt mach es aus",
         asks: ("Meinen Sie die Küche?", "Ja, genau die"),
+        repeats: [
+            (
+                "Schalte werktags um acht das Licht Leuchtturm an",
+                "weekdays",
+            ),
+            (
+                "Schalte Montag bis Freitag um acht das Licht Leuchtturm an",
+                "weekdays",
+            ),
+            (
+                "Schalte jedes Wochenende um acht das Licht Leuchtturm an",
+                "weekend",
+            ),
+            (
+                "Schalte jeden Montag um acht das Licht Leuchtturm an",
+                "weekly",
+            ),
+            ("Schalte jeden Tag um acht das Licht Leuchtturm an", "daily"),
+        ],
     },
     Words {
         lang: "nl",
@@ -140,6 +187,25 @@ const WORDS: [Words; 4] = [
         and_third: "En op zolder?",
         now_off: "Doe het nu uit",
         asks: ("Bedoelt u de keuken?", "Ja, die"),
+        repeats: [
+            (
+                "Doe op werkdagen om acht uur de lamp vuurtoren aan",
+                "weekdays",
+            ),
+            (
+                "Doe van maandag tot en met vrijdag om acht uur de lamp vuurtoren aan",
+                "weekdays",
+            ),
+            (
+                "Doe elk weekend om acht uur de lamp vuurtoren aan",
+                "weekend",
+            ),
+            (
+                "Doe elke maandag om acht uur de lamp vuurtoren aan",
+                "weekly",
+            ),
+            ("Doe elke dag om acht uur de lamp vuurtoren aan", "daily"),
+        ],
     },
 ];
 
@@ -607,6 +673,51 @@ fn a_room_by_its_other_names() {
     ] {
         h.say(said, false);
         h.turns_on(json!({"area": area}), devices);
+    }
+}
+
+/// "Every weekday" is not every day.
+#[test]
+fn a_repeat_that_is_not_what_was_said() {
+    for w in &WORDS {
+        let mut h = H::new("repeat", w);
+        for (said, right) in w.repeats {
+            for repeat in ["once", "daily", "weekly", "weekdays", "weekend"] {
+                h.say(said, false);
+                let (r, ids) = h.plans(json!({"entity_id": NAMED, "repeat": repeat}));
+                if repeat == right {
+                    // Saturday and Sunday, or a Monday: whatever the day, it is made.
+                    let made = r["scheduled"][0]["repeat"] == right;
+                    assert!(made, "{said}: {repeat}: {r}");
+                } else {
+                    let e = r["error"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{said}: {repeat}: {r}"));
+                    assert!(e.contains(&format!("\"{right}\"")), "{said}: {repeat}: {e}");
+                    assert_eq!(ids, Vec::<String>::new());
+                }
+            }
+        }
+    }
+    // Not sure: the model is taken at its word.
+    let mut h = H::new("repeat-unsure", &WORDS[0]);
+    for (said, repeat) in [
+        (
+            "Every day except at the weekend at eight turn it on",
+            "weekdays",
+        ),
+        ("Every Saturday and Sunday at eight turn it on", "weekend"),
+        ("Every Saturday and Sunday at eight turn it on", "weekly"),
+        ("This weekend at eight turn it on", "once"),
+        ("Tomorrow at eight turn it on", "once"),
+        (
+            "Every evening turn it off, and tomorrow at eight on",
+            "once",
+        ),
+    ] {
+        h.say(said, false);
+        let (r, _) = h.plans(json!({"entity_id": NAMED, "repeat": repeat}));
+        assert_eq!(r["scheduled"][0]["repeat"], repeat, "{said}: {r}");
     }
 }
 
