@@ -325,7 +325,8 @@ its ring and the gold fill) and No stays a target that wins.
   right under it. Under the rows, what may be chosen, each on its own page with a check on the one in use: the room (Home
   Assistant's areas; asked once by itself before the first setup, when the body starts again with the room in its name),
   the AI, its model (`ha/setup/model.rs`: the options of the agent's own form in Home Assistant, the recommended one
-  first; without a list, the one in use and the recommended one, and a line that says why), speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
+  first; without a list, the one in use and the recommended one, and a line that says why; not changed while an MCP
+  server of Home Assistant is not loaded, or the agent would lose its tools), speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget

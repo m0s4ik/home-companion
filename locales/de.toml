@@ -387,6 +387,7 @@ ha_failed_admin = "Ein Administratorkonto von Home Assistant ist nötig: verknü
 ha_failed_model = "Es bleibt beim bisherigen Modell: {error}"
 ha_failed_model_download = "Dieses Modell muss erst heruntergeladen werden: Wählen Sie es in Home Assistant. Hier bleibt es beim bisherigen."
 ha_failed_model_gone = "Home Assistant bietet dieses Modell nicht mehr an: Es bleibt beim bisherigen."
+ha_failed_model_tools = "Es bleibt beim bisherigen Modell: Home Assistant erreicht die Werkzeuge von «{error}» gerade nicht, und der Agent würde sie verlieren. Versuchen Sie es erneut, wenn sie funktionieren, oder deaktivieren Sie sie in Home Assistant."
 ha_row_link = "Verknüpfung"
 ha_row_wyoming = "Zuhören und Stimme"
 ha_row_mcp = "Was {name} kann"

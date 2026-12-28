@@ -864,7 +864,7 @@ mod tests {
                 let k = format!("ha_choice_model_{k}");
                 assert_ne!(l.text(&k), k, "{lang}");
             }
-            for k in ["", "_download", "_gone"] {
+            for k in ["", "_download", "_gone", "_tools"] {
                 let k = format!("ha_failed_model{k}");
                 assert_ne!(l.text(&k), k, "{lang}");
             }

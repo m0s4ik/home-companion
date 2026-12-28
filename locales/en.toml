@@ -422,6 +422,7 @@ ha_failed_admin = "A Home Assistant administrator account is needed: link {name}
 ha_failed_model = "The model is still the one before: {error}"
 ha_failed_model_download = "That model has to be downloaded first: choose it in Home Assistant. Here it is still the one before."
 ha_failed_model_gone = "Home Assistant no longer offers that model: it is still the one before."
+ha_failed_model_tools = "The model is still the one before: Home Assistant does not reach the tools of «{error}» right now, and the agent would lose them. Try again when they work, or disable them in Home Assistant."
 ha_row_link = "Link"
 ha_row_wyoming = "Listening and voice"
 ha_row_mcp = "What {name} can do"

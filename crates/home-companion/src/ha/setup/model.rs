@@ -17,12 +17,17 @@
 //! drop the settings behind it (OpenAI's web search, the limits). A flow saves only at its last
 //! page, so whatever is refused before leaves the agent as it was; every flow left open is
 //! closed.
+//!
+//! A form shows only the tools that are there: those of an MCP server that is not loaded just then
+//! are missing from it, and what is sent is saved. So the model waits for them.
 
 use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-use super::{Api, Pick, drop_flow, fill, has_field, reconfigure_agent, s, shown};
+use super::{
+    Api, Pick, drop_flow, entry_state, fill, has_field, mcp_api, reconfigure_agent, s, shown,
+};
 
 /// The pick that stands for the model Home Assistant recommends (no model is called so).
 pub const RECOMMENDED: &str = "(recommended)";
@@ -379,6 +384,24 @@ pub(super) fn read(
     Ok((Value::Object(settings), model))
 }
 
+/// The name of an MCP server whose tools `form` cannot show now: not loaded, and not switched off
+/// by the user.
+fn tools_away(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String> {
+    let Some(tools) = fields(form).find(|x| s(x, "name") == "llm_hass_api") else {
+        return Ok(None);
+    };
+    let offered = options(tools);
+    let (_, entries) = api.rest("GET", "/api/config/config_entries/entry", None)?;
+    let away = entries.as_array().into_iter().flatten().find(|e| {
+        let id = mcp_api(s(e, "entry_id"));
+        s(e, "domain") == "mcp"
+            && s(e, "disabled_by").is_empty()
+            && (entry_state(e) != "loaded"
+                || !(offered.is_empty() || offered.iter().any(|o| o.id == id)))
+    });
+    Ok(away.map(|e| s(e, "title").to_string()))
+}
+
 /// The agent `sub` on the model `pick` (one of [`Model::lines`]), everything else it has kept.
 /// An error leaves it as it was.
 pub(super) fn change(api: &mut dyn Api, ai: &str, sub: &str, pick: &str) -> Result<(), Refused> {
@@ -395,6 +418,15 @@ pub(super) fn change(api: &mut dyn Api, ai: &str, sub: &str, pick: &str) -> Resu
     }
     let on = switch(&first);
     let id = s(&first, "flow_id").to_string();
+    let away = tools_away(api, &first).map_err(Refused::from);
+    if !matches!(away, Ok(None)) {
+        drop_flow(api, &id);
+        let why = away?.unwrap_or_default();
+        return Err(Refused {
+            key: "ha_failed_model_tools",
+            why,
+        });
+    }
     let Place::Here(form) = find(api, ai, sub, first, true)? else {
         return Err(Refused::new("ha_failed_model_gone"));
     };

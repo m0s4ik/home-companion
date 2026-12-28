@@ -412,6 +412,7 @@ ha_failed_admin = "Serve un account amministratore di Home Assistant: collega {n
 ha_failed_model = "Il modello è rimasto quello di prima: {error}"
 ha_failed_model_download = "Quel modello va prima scaricato: lo scelga in Home Assistant. Qui è rimasto quello di prima."
 ha_failed_model_gone = "Home Assistant non offre più quel modello: è rimasto quello di prima."
+ha_failed_model_tools = "Il modello è rimasto quello di prima: Home Assistant ora non raggiunge gli strumenti di «{error}», e l'agente li perderebbe. Riprovi quando funzionano, o li disattivi in Home Assistant."
 ha_row_link = "Collegamento"
 ha_row_wyoming = "Ascolto e voce"
 ha_row_mcp = "Cosa sa fare {name}"

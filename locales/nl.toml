@@ -405,6 +405,7 @@ ha_failed_admin = "Er is een beheerdersaccount van Home Assistant nodig: koppel 
 ha_failed_model = "Het model is niet gewijzigd: {error}"
 ha_failed_model_download = "Dat model moet eerst gedownload worden: kies het in Home Assistant. Hier is het model niet gewijzigd."
 ha_failed_model_gone = "Home Assistant biedt dat model niet meer aan: het model is niet gewijzigd."
+ha_failed_model_tools = "Het model is niet gewijzigd: Home Assistant bereikt de tools van «{error}» nu niet, en de agent zou ze kwijtraken. Probeer het opnieuw als ze werken, of schakel ze uit in Home Assistant."
 ha_row_link = "Koppeling"
 ha_row_wyoming = "Luisteren en stem"
 ha_row_mcp = "Wat {name} kan"
