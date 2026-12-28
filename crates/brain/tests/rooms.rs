@@ -883,6 +883,7 @@ fn how_often_is_what_was_said() {
 /// What the second review found, with the call of a model that understands.
 #[test]
 fn how_often_in_other_words() {
+    let mut wrong = vec![];
     for (i, before, said, repeat, words) in [
         (
             1,
@@ -1024,6 +1025,104 @@ fn how_often_in_other_words() {
             "weekend",
             "in het weekend",
         ),
+        (
+            1,
+            "",
+            "Dal lunedì alla domenica alle otto spegni la luce faro",
+            "daily",
+            "dal lunedì alla domenica",
+        ),
+        (
+            1,
+            "",
+            "Spegni la luce faro alle otto da lunedì fino a domenica",
+            "daily",
+            "da lunedì fino a domenica",
+        ),
+        (
+            0,
+            "",
+            "From Monday to Sunday at eight turn off the lamp beacon",
+            "daily",
+            "from Monday to Sunday",
+        ),
+        (
+            0,
+            "",
+            "Sunday through Saturday at eight turn off the lamp beacon",
+            "daily",
+            "Sunday through Saturday",
+        ),
+        (
+            2,
+            "",
+            "Mach von Montag bis Sonntag um acht das Licht Leuchtturm aus",
+            "daily",
+            "von Montag bis Sonntag",
+        ),
+        (
+            3,
+            "",
+            "Doe van maandag tot en met zondag om acht uur de lamp vuurtoren uit",
+            "daily",
+            "van maandag tot en met zondag",
+        ),
+        (
+            1,
+            "",
+            "Tutte le sere alle otto spegni la luce faro",
+            "daily",
+            "tutte le sere alle otto",
+        ),
+        (
+            1,
+            "",
+            "Tutti i giorni, anche il sabato e la domenica, alle otto spegni la luce faro",
+            "daily",
+            "tutti i giorni, anche il sabato e la domenica",
+        ),
+        (
+            0,
+            "",
+            "Every day of the week at eight turn off the lamp beacon",
+            "daily",
+            "every day of the week",
+        ),
+        (
+            2,
+            "",
+            "Mach alle Tage um acht das Licht Leuchtturm aus",
+            "daily",
+            "alle Tage",
+        ),
+        (
+            2,
+            "",
+            "Mach alle Tage, auch am Wochenende, um acht das Licht Leuchtturm aus",
+            "daily",
+            "alle Tage, auch am Wochenende",
+        ),
+        (
+            3,
+            "",
+            "Doe alle dagen om acht uur de lamp vuurtoren uit",
+            "daily",
+            "alle dagen",
+        ),
+        (
+            3,
+            "",
+            "Doe alle avonden om acht uur de lamp vuurtoren uit",
+            "daily",
+            "alle avonden",
+        ),
+        (
+            1,
+            "",
+            "Tutte le mattine dal lunedì al venerdì alle otto spegni la luce faro",
+            "weekdays",
+            "tutte le mattine dal lunedì al venerdì",
+        ),
     ] {
         let mut h = H::new("other-words", &WORDS[i]);
         if !before.is_empty() {
@@ -1035,13 +1134,17 @@ fn how_often_in_other_words() {
             json!({"entity_id": NAMED, "place_words": WORDS[i].later_named.1,
             "repeat": repeat, "repeat_words": words}),
         );
-        assert_eq!(r["scheduled"][0]["repeat"], repeat, "{said}: {r}");
+        if r["scheduled"][0]["repeat"] != repeat {
+            wrong.push(format!("{said}: {r}"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// What is not how often: the hour, the verb; and what is not every day.
 #[test]
 fn a_repeat_nobody_said_is_refused() {
+    let mut wrong = vec![];
     for (i, said, repeat, words) in [
         (1, "Alle otto spegni la luce faro", "daily", "alle otto"),
         (1, "Alle otto spegni la luce faro", "daily", "spegni"),
@@ -1070,6 +1173,108 @@ fn a_repeat_nobody_said_is_refused() {
             "daily",
             "every weekend",
         ),
+        (
+            1,
+            "Alle otto di sera spegni la luce faro",
+            "daily",
+            "alle otto di sera",
+        ),
+        (
+            1,
+            "Alle otto di sera spegni la luce faro",
+            "weekly",
+            "alle otto di sera",
+        ),
+        (
+            1,
+            "Alle sette di mattina spegni la luce faro",
+            "daily",
+            "alle sette di mattina",
+        ),
+        (
+            1,
+            "Alle 7 e mezza di mattina spegni la luce faro",
+            "daily",
+            "alle 7 e mezza di mattina",
+        ),
+        (
+            0,
+            "At eight in the evening turn off the lamp beacon",
+            "daily",
+            "at eight in the evening",
+        ),
+        (
+            2,
+            "Mach um acht Uhr abends das Licht Leuchtturm aus",
+            "daily",
+            "um acht Uhr abends",
+        ),
+        (
+            3,
+            "Doe om acht uur in de avond de lamp vuurtoren uit",
+            "daily",
+            "om acht uur in de avond",
+        ),
+        (
+            1,
+            "Tutte le mattine dal lunedì al venerdì alle otto spegni la luce faro",
+            "daily",
+            "tutte le mattine dal lunedì al venerdì",
+        ),
+        (
+            0,
+            "Every morning from Monday to Friday turn off the lamp beacon",
+            "daily",
+            "every morning from Monday to Friday",
+        ),
+        (
+            2,
+            "Mach jeden Morgen von Montag bis Freitag das Licht Leuchtturm aus",
+            "daily",
+            "jeden Morgen von Montag bis Freitag",
+        ),
+        (
+            3,
+            "Doe elke ochtend van maandag tot en met vrijdag de lamp vuurtoren uit",
+            "daily",
+            "elke ochtend van maandag tot en met vrijdag",
+        ),
+        (
+            3,
+            "Doe alle doordeweekse dagen om acht uur de lamp vuurtoren uit",
+            "daily",
+            "alle doordeweekse dagen",
+        ),
+        (
+            1,
+            "Ogni lunedì sera alle otto spegni la luce faro",
+            "daily",
+            "ogni lunedì sera",
+        ),
+        (
+            1,
+            "Tutti i giorni tranne la domenica alle otto spegni la luce faro",
+            "daily",
+            "tutti i giorni tranne la domenica",
+        ),
+        (
+            1,
+            "Tutte le sere del fine settimana spegni la luce faro",
+            "daily",
+            "tutte le sere del fine settimana",
+        ),
+        (
+            1,
+            "Il lunedì e la domenica alle otto spegni la luce faro",
+            "daily",
+            "il lunedì e la domenica",
+        ),
+        (
+            3,
+            "Doe op maandag en zondag om acht uur de lamp vuurtoren uit",
+            "daily",
+            "op maandag en zondag",
+        ),
     ] {
         let mut h = H::new("no-repeat", &WORDS[i]);
         h.say(said, false);
@@ -1077,8 +1282,11 @@ fn a_repeat_nobody_said_is_refused() {
             json!({"entity_id": NAMED, "place_words": WORDS[i].later_named.1,
             "repeat": repeat, "repeat_words": words}),
         );
-        assert_eq!(ids, NONE, "{said}: {r}");
+        if ids != NONE {
+            wrong.push(format!("{said}: {r}"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     // In a language without words here, only that they were said.
     let mut h = H::new("no-repeat-fr", &WORDS[0]);
     h.b.set_language("fr");

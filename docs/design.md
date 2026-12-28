@@ -112,7 +112,8 @@ other covers and valves only after a spoken yes the satellite heard).
   room's, or it is asked. The brain never swaps one target for another: it does what it was given, or refuses with what
   to do instead. The whole house needs words that say all of it ("all the lights"), or something left out in the
   sentence, which is a parameter (`except`), and no room, nor "here", in the same command. A repeat has its own words
-  (`repeat_words`), which must say how often, and `daily` is refused when they were "every weekday" or "on Mondays".
+  (`repeat_words`), which must say how often (the Italian "alle otto di sera" is an hour, "alle Tage" is every day),
+  and `daily` is refused when they were "every weekday", "on Mondays" or "every morning from Monday to Friday".
   Without `place_words` (older instructions) the name of the room or of the device must be in the sentence. Without a
   sentence (Home Assistant's text chat) the model is taken at its word. All of it comes **before** the gates, which
   judge the devices chosen.

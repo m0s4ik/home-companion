@@ -74,17 +74,24 @@ impl Said {
         }
         let any = |list: &str| q.iter().any(|w| is(list, w));
         // "Every day", "once a day"; "every week", "fine settimana".
-        let each = any(EACH) || any("volta once einmal keer fine");
+        let all = |(i, w): (usize, &String)| is(EACH, w) && (w != "alle" || all_days(&q[i + 1..]));
+        let each = q.iter().enumerate().any(all) || any("volta once einmal keer fine");
         let each_day = each && (any(DAY) || any(NIGHT));
-        let some_days = any(WEEKDAYS) || (each && any(WEEK));
-        if known && !each_day && !some_days && !any(OFTEN) && !any(WORKING_DAYS) {
+        let each_week = each && any(WEEK);
+        let named = any(WEEKDAYS) || (any("fine") && any(WEEK));
+        if known && !each_day && !each_week && !named && !any(OFTEN) && !any(WORKING_DAYS) {
             return Err(
                 "repeat_words do not say how often: nothing was set. Copy the user's exact words for it (\"every \
                  day\", \"on Mondays\"); if they said none, repeat is \"once\" and repeat_words \"\""
                     .into(),
             );
         }
-        if daily && (any(WORKING_DAYS) || (some_days && !each_day)) {
+        // "Every morning from Monday to Friday" is some days, "every day, also on Sunday" all.
+        let some_days = match named {
+            true => !whole_week(&q) && !(each_day && any(ALSO)),
+            false => each_week && !each_day,
+        };
+        if daily && (any(WORKING_DAYS) || some_days) {
             return Err(
                 "the user said some days, not every day: nothing was set. Call again with repeat \"weekdays\" (Monday \
                  to Friday), \"weekend\" (Saturday and Sunday) or \"weekly\" (one day), one call for each"
@@ -93,6 +100,28 @@ impl Said {
         }
         Ok(())
     }
+}
+
+/// What comes after "alle" makes it "every": "alle Tage", "alle dagen", and not the Italian "alle
+/// otto di sera" (at eight in the evening).
+fn all_days(next: &[String]) -> bool {
+    let next = next.first();
+    next.is_some_and(|w| [DAY, WEEK, NIGHT, WEEKDAYS].iter().any(|l| is(l, w)))
+}
+
+/// From one day of the week round to the one before it: "dal lunedì alla domenica", "Sunday
+/// through Saturday"; not "Monday and Sunday".
+fn whole_week(quote: &[String]) -> bool {
+    let day = |w: &String| WEEKDAYS.split(' ').take(4 * 7).position(|d| is(d, w));
+    let days = quote.iter().enumerate();
+    let days: Vec<_> = days.filter_map(|(i, w)| Some((i, day(w)? % 7))).collect();
+    days.windows(2).any(|two| {
+        let ((i, from), (j, to)) = (two[0], two[1]);
+        let between = &quote[i + 1..j];
+        (to + 1) % 7 == from
+            && between.iter().any(|w| is(TO, w))
+            && between.iter().all(|w| is(TO, w) || is(UP_TO, w))
+    })
 }
 
 /// Whether a sentence has all these words, whatever its capitals, accents and punctuation.
@@ -240,12 +269,19 @@ const DAY: &str = "giorno giorni sera sere mattin* pomerigg* day days morning* e
 const WEEK: &str = "settiman* week weeks woche wochen weken";
 /// "At night" is a time, "the night light" and "das Nachtlicht" are devices.
 const NIGHT: &str = "notte notti night nights nacht nachts";
+/// Every seven from Monday to Sunday ([`whole_week`] counts on it), then the others.
 const WEEKDAYS: &str = "luned* marted* mercoled* gioved* venerd* sabat* domenic* monday* tuesday* wednesday* \
      thursday* friday* saturday* sunday* montag* dienstag* mittwoch* donnerstag* freitag* samstag* \
-     sonnabend* sonntag* maandag* dinsdag* woensdag* donderdag* vrijdag* zaterdag* zondag* weekend* \
-     wochenend*";
+     sonntag* maandag* dinsdag* woensdag* donderdag* vrijdag* zaterdag* zondag* weekend* wochenend* \
+     sonnabend*";
+/// From a day to another ("t/m" in Dutch), and what goes with it ("tot en met", "bis zum").
+const TO: &str = "a al alla fino to till until through thru bis tot t";
+const UP_TO: &str = "en met m zum";
+/// Of a day that every day has too: "every day, weekends included".
+const ALSO: &str = "anche pure compres* inclus* also too even included including auch sogar inklusive \
+     einschließlich ook zelfs inbegrepen";
 const WORKING_DAYS: &str = "ferial* lavorativ* weekday* workday* werktag* wochentag* werkdag* \
-     weekdag* doordeweeks";
+     weekdag* doordeweeks*";
 const OFTEN: &str = "sempre quotidian* giornalment* settimanal* always daily everyday weekly mornings \
      evenings nights immer taglich* wochentlich* altijd dagelijks* wekelijks*";
 
