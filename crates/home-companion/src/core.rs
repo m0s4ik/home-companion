@@ -2522,8 +2522,8 @@ impl Core {
                 self.act(cmd, heard);
             }
             (Reflex::Yes, None) => self.release(true, "yes without a question"),
-            // "Annulla" to "Tolgo la tapparella?" after the wake word is a yes, not the usual no:
-            // like any yes said there, words for Home Assistant.
+            // "Annulla" to "Tolgo la tapparella?" after the wake word is not the usual no: words
+            // for Home Assistant.
             (Reflex::No, None) if self.asks_to_cancel(heard) => {
                 self.release(true, "cancel to a question whether to cancel")
             }
@@ -2546,11 +2546,11 @@ impl Core {
         }
     }
 
-    /// `heard` says yes to the open question whether to cancel something ("annulla").
+    /// The open question is whether to cancel something, and `heard` has a word for it ("annulla").
     fn asks_to_cancel(&self, heard: &str) -> bool {
         let grammar = self.d.reflexes.as_ref().and_then(|r| r.grammar.as_ref());
         self.question.is_some_and(|q| self.cancels(q))
-            && grammar.is_some_and(|g| g.answer_of(heard, true) == Some(Reflex::Yes))
+            && grammar.is_some_and(|g| g.names_cancel(heard))
     }
 
     /// The utterance goes to Home Assistant (`over`: the speech is over, else live after the

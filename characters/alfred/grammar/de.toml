@@ -214,7 +214,9 @@ silence = [
 yes = ["ja", "ja bitte", "klar", "genau", "gerne", "bestätige", "mach das", "mach es"]
 no = ["nein", "nein danke", "lieber nicht", "abbrechen", "vergiss es", "nichts", "lass es"]
 # The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
-# to cancel is a yes.
+# to cancel is a yes. The reflexes take only `yes` as a yes, and never decide an answer with a word that begins as in
+# cancel_words: Vosk may stop at "lösch" of a longer sentence. Those are judged on Home Assistant's transcript, whole.
+cancel_words = ["lösch", "stornier", "entfern", "weg", "abbrech"]
 cancel_yes = [
     "lösch", "lösch es", "lösch ihn", "lösch sie", "lösch das", "lösch den", "lösch die", "lösch es bitte",
     "lösch ihn bitte", "lösch sie bitte", "lösch alle", "lösch sie alle", "lösch alles",

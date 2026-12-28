@@ -172,11 +172,12 @@ fn cancel_question(pin: bool) -> UiEvent {
     }
 }
 
-/// "Annulla" to the question whether to cancel something is its yes, as a reflex and when only
-/// Home Assistant heard it; "tienila" is a no. After the wake word, with the PIN's question on
-/// the screen, it is words for Home Assistant, never the no it is to any other.
+/// To the question whether to cancel something the reflexes take a plain yes or no; "annulla…" is
+/// for Home Assistant, whose transcript the brain judges whole. So it is when the helper heard no
+/// words, and after the wake word with the PIN's question on the screen: never the no it is to
+/// any other question.
 #[test]
-fn c03_cancel_is_a_yes_to_the_question_whether_to_cancel() {
+fn c03_cancel_goes_to_home_assistant_when_that_is_the_question() {
     let to = |utt: Utt, rest: Vec<Step>| {
         run_setup(
             Setup::new(
@@ -190,10 +191,8 @@ fn c03_cancel_is_a_yes_to_the_question_whether_to_cancel() {
         )
     };
     for (word, yes) in [
-        ("annulla", true),
-        ("sì annullala", true),
-        ("togli", true),
         ("sì", true),
+        ("va bene", true),
         ("tienila", false),
         ("no", false),
     ] {
@@ -205,6 +204,27 @@ fn c03_cancel_is_a_yes_to_the_question_whether_to_cancel() {
             "{word}"
         );
     }
+    // What Vosk hears, what was said.
+    for (word, said) in [
+        ("annulla", "Annulla l'altra."),
+        ("[unk]", "Annulla."),
+        ("non annullare", "Non annullarla."),
+    ] {
+        let heard = cat(vec![hear(said, 800), answer("Va bene."), bye(500)]);
+        let r = to(Utt::says(word), heard);
+        assert_clean(&r);
+        assert!(r.port("confirm.answer").is_empty(), "{said}: {:?}", r.port);
+        let turn = &r.port("turn")[1];
+        assert_eq!(
+            (&turn["text"], &turn["answers"]),
+            (&json!(said), &json!(42))
+        );
+    }
+    let r = to(
+        short_yes(),
+        cat(vec![hear("Annulla l'altra.", 800), bye(1000)]),
+    );
+    assert!(r.port("confirm.answer").is_empty(), "{:?}", r.port);
     let r = to(
         short_yes(),
         cat(vec![hear("Sì, annullala.", 800), bye(1000)]),

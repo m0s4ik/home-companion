@@ -171,10 +171,12 @@ other covers and valves only after a spoken yes the satellite heard).
     at 7:00?"), all of them up to three, else how many and the first two, with the others on the screen (at most seven
     in all, three when the PIN's keys take the screen: of more nothing is asked, the model says so); only a yes
     removes them, and only those still as the question said. To that question alone "cancel it" and "remove it" are a
-    yes (`cancel_yes`, `cancel_no` in the character's grammar), said or touched. With the room lock on, one that is not
-    wholly in the room makes it the question with the PIN. A question is never replaced by, nor replaces, one of the
-    same request ("move it to nine"): the second is not asked, the model gets an error and the user is told once the
-    first is answered. Home Assistant's text chat has nobody to ask: nothing is cancelled there. A reminder goes at
+    yes (`cancel_yes`, `cancel_no` in the character's grammar), said or touched. An answer with a word for cancelling
+    (`cancel_words`) is judged on Home Assistant's transcript, whole, never by the reflexes: Vosk may stop at "cancel" of
+    "cancel the other one". They take a no, and a plain yes when nothing else was said. With the room lock on, one that
+    is not wholly in the room makes it the question with the PIN. A question is never replaced by, nor replaces, one of
+    the same request ("move it to nine"): the second is not asked, the model gets an error and the user is told once
+    the first is answered. Home Assistant's text chat has nobody to ask: nothing is cancelled there. A reminder goes at
     once, and is said with its time; the page on the screen cancels as ever, touching twice.
   - *After*: a single one that ran is deleted by the first device that sees it: the one that made it looks a minute
     after its time, all of them hourly and whenever the list is read; nothing is polled in between. One that did not

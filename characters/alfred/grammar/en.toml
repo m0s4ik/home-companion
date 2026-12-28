@@ -58,7 +58,9 @@ silence = ["silence", "be quiet", "that's all", "thanks", "thank you", "enough"]
 yes = ["yes", "yes please", "sure", "confirm", "go ahead", "do it"]
 no = ["no", "no thanks", "no thank you", "cancel", "never mind", "nothing"]
 # The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
-# to cancel is a yes.
+# to cancel is a yes. The reflexes take only `yes` as a yes, and never decide an answer with a word that begins as in
+# cancel_words: Vosk may stop at "cancel" of a longer sentence. Those are judged on Home Assistant's transcript, whole.
+cancel_words = ["cancel", "remove", "delete", "away", "rid"]
 cancel_yes = [
     "cancel", "cancel it", "cancel them", "cancel that", "cancel it please", "cancel them please", "please cancel",
     "please cancel it", "please cancel them", "cancel them all", "cancel all of them", "cancel everything",

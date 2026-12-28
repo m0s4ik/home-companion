@@ -456,34 +456,55 @@ pub struct Grammar {
 }
 
 /// The answers to the question before something is cancelled ("Tolgo la tapparella, domani alle
-/// 7:00?"), where "annulla" is a yes: those of any question, and the grammar's own lists.
+/// 7:00?"), besides those of any question: there "annulla" is a yes.
 const CANCEL_YES: &str = "cancel_yes";
 const CANCEL_NO: &str = "cancel_no";
+/// How the words for cancelling begin.
+const CANCEL_WORDS: &str = "cancel_words";
 
+/// What the reflexes need for that question. They decide only the answers without a word for
+/// cancelling: of "annulla l'altra" Vosk may hear "annulla" alone, and it is no yes. The others are
+/// for Home Assistant, whose transcript is judged whole ([`answer_words`]).
 #[derive(Debug, Clone)]
 struct CancelAnswers {
-    words: AnswerWords,
-    /// Its own words for a yes, as `words` has them.
-    yes: Vec<String>,
-    /// Every phrase as the grammar writes it: Vosk knows no other spelling.
+    /// The answers the reflexes decide: the yes of any question, every no.
+    reflex: AnswerWords,
+    /// Every answer as the grammar writes it (Vosk knows no other spelling), also those not
+    /// decided here: without its word "toglila" comes out as "tienila", and "annulla" as nothing.
     phrases: Vec<String>,
+    /// The yes of this question alone, in a transcript.
+    yes: Vec<String>,
+    /// How the words for cancelling begin.
+    words: Vec<String>,
 }
 
 impl CancelAnswers {
     fn of(f: &File) -> CancelAnswers {
-        let own = f.list(CANCEL_YES);
-        let phrases = ["yes", "no", CANCEL_YES, CANCEL_NO]
-            .iter()
-            .filter_map(|k| f.commands.get(*k))
-            .flatten()
-            .map(|p| normalize(p))
-            .collect();
+        let words = f.list(CANCEL_WORDS);
+        let AnswerWords { mut yes, mut no } = f.answers();
+        no.extend(f.list(CANCEL_NO));
+        for list in [&mut yes, &mut no] {
+            list.retain(|p| !names_any(p, &words));
+        }
         CancelAnswers {
-            words: f.cancel_answers(),
-            yes: own,
-            phrases,
+            reflex: AnswerWords { yes, no },
+            phrases: ["yes", "no", CANCEL_YES, CANCEL_NO]
+                .iter()
+                .filter_map(|k| f.commands.get(*k))
+                .flatten()
+                .map(|p| normalize(p))
+                .collect(),
+            yes: f.list(CANCEL_YES),
+            words,
         }
     }
+}
+
+/// A word of `text` begins as one of `words` (folded).
+fn names_any(text: &str, words: &[String]) -> bool {
+    fold(text)
+        .split(' ')
+        .any(|w| words.iter().any(|k| w.starts_with(k.as_str())))
 }
 
 impl Grammar {
@@ -501,7 +522,7 @@ impl Grammar {
             .ok_or_else(|| format!("no reflex vocabulary for language {:?}", f.language))?;
         let mut phrases: BTreeMap<String, Command> = BTreeMap::new();
         for (name, templates) in &f.commands {
-            if [CANCEL_YES, CANCEL_NO].contains(&name.as_str()) {
+            if [CANCEL_YES, CANCEL_NO, CANCEL_WORDS].contains(&name.as_str()) {
                 continue;
             }
             for t in templates {
@@ -569,7 +590,7 @@ impl Grammar {
     /// Vosk's grammar while a Yes/No question waits for its answer: only the answers plus
     /// "[unk]". Against the whole grammar (thousands of phrases) a short "no" often comes out as
     /// nothing at all; against these few it is heard (device trial 13/11). `cancels`: the question
-    /// before something is cancelled, which has more of them.
+    /// before something is cancelled, which has answers of its own.
     pub fn answer_vosk_json(&self, cancels: bool) -> String {
         let mut list: Vec<&str> = match cancels {
             true => self.cancel.phrases.iter().map(String::as_str).collect(),
@@ -581,10 +602,11 @@ impl Grammar {
 
     /// An answer heard while a question waits: one answer phrase, possibly said more than once
     /// ("no no", "sì sì"); anything else (other words, "[unk]", "no sì") is not an answer. When
-    /// the question `cancels` something, also several that mean the same ("sì annulla").
+    /// the question `cancels` something, also several that mean the same ("no, tienila"), and none
+    /// with a word for cancelling.
     pub fn answer_of(&self, text: &str, cancels: bool) -> Option<Command> {
         if cancels {
-            let yes = self.cancel.words.classify(text)?;
+            let yes = self.cancel.reflex.classify(text)?;
             return Some(if yes { Command::Yes } else { Command::No });
         }
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -595,6 +617,12 @@ impl Grammar {
             let n = p.split_whitespace().count();
             (words.len() % n == 0 && words.chunks(n).all(|ch| ch.join(" ") == p)).then(|| c.clone())
         })
+    }
+
+    /// `text` has a word for cancelling ("annulla"): to the question before something is
+    /// cancelled it is for Home Assistant.
+    pub fn names_cancel(&self, text: &str) -> bool {
+        names_any(text, &self.cancel.words)
     }
 
     /// [`plain_yes`]; when the question `cancels` something, also its own words for it
@@ -1250,78 +1278,101 @@ Uova = { bare = "uova" }
         );
     }
 
-    /// To the question before something is cancelled "annulla" is a yes, in all the languages,
-    /// for the reflexes as for a transcript; to any other it is what it was.
+    /// The question before something is cancelled, in all the languages. A transcript is judged
+    /// whole, and there "annulla" is a yes; the reflexes decide only what has no word for
+    /// cancelling: of "annulla l'altra" Vosk may hear the first word alone.
     #[test]
     fn to_cancel_is_a_yes_when_that_is_the_question() {
-        let of = |lang: &str| {
+        let (yes, no) = (Some(Command::Yes), Some(Command::No));
+        for (lang, reflex_yes, only_yes, reflex_no, only_no, neither, verbs) in [
+            (
+                "it",
+                "sì|sì sì|va bene|sì certo|certo|sì va bene|vai pure",
+                "annulla|sì annulla|annullala|sì annullala|toglila|sì toglila|togli|cancellala|annullala pure|\
+                 sì annulla pure|togli pure|sì per favore|sì quella|ok|ok annulla|annullale tutte|sì tutte|\
+                 rimuovila|annulla tutto",
+                "no|no no|lascia|lasciala|tienila|no tienila|lascia stare|no lascia|no grazie|no aspetta|\
+                 non va bene|va bene così|no va bene così|non quella|no quella no|lasciala stare|non farlo",
+                "non annullare|non cancellarla|no non toglierle|no non annullarla",
+                "no annulla|sì no|annulla quella delle sette|no quella delle dieci|no va bene|no ok|[unk] sì||\
+                 annulla l'altra|annulla solo la luce|annulla tutto tranne la luce|togli l'altra|\
+                 togli i piedi dal divano|sì annulla l'altra|annulla solo la prima|annulla la luce non la tapparella",
+                "annulla annullala annullare annullarla togli toglila togliere cancella cancellarla elimina \
+                 eliminarla rimuovi rimuoverla",
+            ),
+            (
+                "en",
+                "yes|yes yes|yes please|sure|go ahead|do it",
+                "cancel|cancel it|yes cancel|yes cancel it|remove it|delete it|yes cancel it please|please cancel it|\
+                 yes that one|yeah|yeah cancel it|okay|cancel them all|yes all of them|take it away|get rid of it",
+                "no|keep it|leave it|no keep it|never mind|no wait|no not that one|please don't|don't do it|\
+                 leave it alone",
+                "don't cancel it|do not cancel|don't delete it|do not remove it|no don't cancel it",
+                "no cancel|cancel the lamp|no the one at ten|no do it|cancel the other one|cancel only the lamp|\
+                 cancel everything but the lamp|cancel everything except the lamp|take your feet off the sofa|\
+                 yes cancel the other one|cancel just the first one",
+                "cancel remove delete away rid",
+            ),
+            (
+                "nl",
+                "ja|ja ja|ja graag|prima|doe maar|ja prima",
+                "annuleer|annuleren|ja annuleer|ja annuleren|verwijder|ja verwijderen|ja verwijder maar|\
+                 annuleer maar|oké|haal het weg|ja die|annuleer ze allemaal|annuleer alles",
+                "nee|laat staan|nee laat staan|laat maar|doe maar niet|nee die niet|nee wacht|liever niet",
+                "niet annuleren|niet verwijderen|annuleer het niet|nee verwijder hem niet|haal het niet weg",
+                "nee annuleer|nee die van tien uur|nee doe maar|annuleer de andere|annuleer alleen de lamp|\
+                 annuleer alles behalve de lamp|haal je voeten van de bank|ja annuleer de andere|\
+                 annuleer het rolluik niet",
+                "annuleer annuleren verwijder verwijderen weg",
+            ),
+            (
+                "de",
+                "ja|ja ja|ja bitte|klar|genau|mach das",
+                "lösch|löschen|ja löschen|ja lösch ihn|storniere|ja lösch den|ja lösch das|ja abbrechen|okay|\
+                 alle löschen|ja den|lösch ihn bitte|lösch alles|nimm es weg|entferne sie",
+                "nein|behalten|nein behalten|lass es|bitte nicht|den nicht|nein warte|mach das nicht",
+                "abbrechen|nicht löschen|bitte nicht löschen|nein bitte nicht löschen|lösch ihn nicht|\
+                 lösche das nicht|nicht abbrechen",
+                "nein löschen|nein den um zehn|nein mach das|lösch den anderen|lösch die andere|lösch nur die lampe|\
+                 lösch alles außer der lampe|nimm die füße vom sofa|ja lösch den anderen|lösch den rollladen nicht",
+                "lösch lösche löschen storniere stornieren entferne entfernen weg abbrechen",
+            ),
+        ] {
             let path = format!(
                 "{}/../../characters/alfred/grammar/{lang}.toml",
                 env!("CARGO_MANIFEST_DIR")
             );
-            (
-                alfred(lang),
-                answer_words(&std::fs::read_to_string(path).unwrap(), true).unwrap(),
-            )
-        };
-        for (lang, yes, no, neither) in [
-            (
-                "it",
-                "annulla|sì annulla|annullala|sì annullala|toglila|sì toglila|togli|sì|sì sì|va bene|cancellala|\
-                 annullala pure|sì annulla pure|togli pure|sì per favore|sì quella|ok|ok annulla|annullale tutte|\
-                 sì tutte|rimuovila",
-                "no|lascia|lasciala|tienila|no tienila|lascia stare|no lascia|non annullare|no grazie|\
-                 non cancellarla|no non toglierle|no aspetta|non va bene|va bene così|no va bene così|non quella|\
-                 no quella no|lasciala stare",
-                "no annulla|sì no|annulla quella delle sette|no quella delle dieci|no va bene|no ok|[unk] annulla|",
-            ),
-            (
-                "en",
-                "cancel|cancel it|yes cancel|yes cancel it|remove it|yes|delete it|yes cancel it please|please cancel it|\
-                 yes that one|yeah|yeah cancel it|okay|cancel them all|yes all of them",
-                "no|keep it|leave it|no keep it|don't cancel it|never mind|do not cancel|don't delete it|\
-                 do not remove it|no wait|no not that one|please don't|don't do it|leave it alone",
-                "no cancel|cancel the lamp|no the one at ten|no do it",
-            ),
-            (
-                "nl",
-                "annuleer|annuleren|ja annuleer|ja annuleren|verwijder|ja verwijderen|ja|ja verwijder maar|\
-                 annuleer maar|oké|haal het weg|ja die|annuleer ze allemaal",
-                "nee|laat staan|nee laat staan|niet annuleren|niet verwijderen|laat maar|annuleer het niet|\
-                 nee verwijder hem niet|haal het niet weg|doe maar niet|nee die niet|nee wacht|liever niet",
-                "nee annuleer|nee die van tien uur|nee doe maar",
-            ),
-            (
-                "de",
-                "lösch|löschen|ja löschen|ja lösch ihn|storniere|ja|ja lösch den|ja lösch das|ja abbrechen|okay|\
-                 alle löschen|ja den|lösch ihn bitte",
-                "nein|behalten|nein behalten|nicht löschen|lass es|abbrechen|bitte nicht löschen|\
-                 nein bitte nicht löschen|lösch ihn nicht|lösche das nicht|bitte nicht|den nicht|nein warte|\
-                 mach das nicht",
-                "nein löschen|nein den um zehn|nein mach das",
-            ),
-        ] {
-            let (g, w) = of(lang);
+            let g = alfred(lang);
+            let w = answer_words(&std::fs::read_to_string(path).unwrap(), true).unwrap();
             let known: Vec<String> = serde_json::from_str(&g.answer_vosk_json(true)).unwrap();
-            for (texts, answer) in [
-                (yes, Some(Command::Yes)),
-                (no, Some(Command::No)),
-                (neither, None),
+            let in_vosk = |w: &str| known.iter().any(|p| p.split(' ').any(|k| k == w));
+            for (texts, reflex, whole) in [
+                (reflex_yes, &yes, &yes),
+                (only_yes, &None, &yes),
+                (reflex_no, &no, &no),
+                (only_no, &None, &no),
+                (neither, &None, &None),
             ] {
                 for text in texts.split('|') {
-                    assert_eq!(g.answer_of(text, true), answer, "{lang}: {text}");
+                    assert_eq!(g.answer_of(text, true), *reflex, "{lang}: {text}");
                     let heard = w
                         .classify(text)
                         .map(|y| if y { Command::Yes } else { Command::No });
-                    assert_eq!(heard, answer, "{lang}: {text}");
-                    let in_vosk = text
-                        .split(' ')
-                        .all(|w| known.iter().any(|p| p.split(' ').any(|k| k == w)));
+                    assert_eq!(heard, *whole, "{lang}: {text}");
                     assert!(
-                        answer.is_none() || in_vosk,
+                        *whole == yes || !g.clear_yes(text, true),
+                        "{lang}: {text}: a clear yes"
+                    );
+                    assert!(
+                        whole.is_none() || text.split(' ').all(in_vosk),
                         "{lang}: {text}: Vosk has no word for it"
                     );
                 }
+            }
+            // Heard for what they are, not as the nearest no, and never decided here.
+            for verb in verbs.split(' ') {
+                assert!(in_vosk(verb) && g.names_cancel(verb), "{lang}: {verb}");
+                assert_eq!(g.answer_of(verb, true), None, "{lang}: {verb}");
             }
             // Vosk's phrases are spelled as its model has them.
             assert!(
@@ -1330,13 +1381,9 @@ Uova = { bare = "uova" }
                     .all(|p| p == "[unk]" || !p.contains(['{', '[']))
             );
             // Any other question.
-            let first = yes.split('|').next().unwrap();
-            assert_ne!(
-                g.answer_of(first, false),
-                Some(Command::Yes),
-                "{lang}: {first}"
-            );
-            assert_ne!(g.command(first), Some(Command::Yes), "{lang}: {first}");
+            let first = only_yes.split('|').next().unwrap();
+            assert_ne!(g.answer_of(first, false), yes, "{lang}: {first}");
+            assert_ne!(g.command(first), yes, "{lang}: {first}");
         }
         let it = alfred("it");
         assert!(it.clear_yes("Sì, annullala.", true) && it.clear_yes("Annulla", true));

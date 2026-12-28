@@ -1271,7 +1271,8 @@ fn the_one_at_ten_is_not_the_one_at_seven() {
     l.nothing_moved();
 }
 
-/// The answers as Home Assistant writes them: to this question "cancel" is a yes.
+/// The answers as Home Assistant writes them: to this question "cancel" is a yes, the whole
+/// sentence or nothing.
 #[test]
 fn cancel_is_a_yes_to_this_question() {
     let answers = [
@@ -1279,35 +1280,43 @@ fn cancel_is_a_yes_to_this_question() {
             "it",
             "Annulla.|Sì, annulla.|Annullala|Sì, annullala.|Toglila|Sì, toglila|Sì|Va bene|Sì, grazie",
             "No|Lascia|Lasciala|Tienila|No, tienila.|No, non annullarla|Lascia stare",
+            "Annulla l'altra.|Annulla solo la luce|Annulla tutto tranne la luce.|Togli i piedi dal divano!",
         ),
         (
             "en",
             "Cancel|Cancel it.|Yes, cancel|Yes, cancel it.|Remove it|Yes, please",
             "No|Keep it|Leave it|No, keep it.|Don't cancel it|Never mind",
+            "Cancel the other one.|Cancel only the lamp|Cancel everything but the lamp.|Take your feet off the sofa!",
         ),
         (
             "nl",
             "Annuleer|Annuleren.|Ja, annuleer|Ja, annuleren|Verwijder|Ja, verwijderen",
             "Nee|Laat staan|Nee, laat staan|Niet annuleren|Laat maar",
+            "Annuleer de andere.|Annuleer alleen de lamp|Annuleer alles behalve de lamp.|Haal je voeten van de bank!",
         ),
         (
             "de",
             "Lösch|Löschen.|Ja, löschen|Ja, lösch ihn|Lösch es",
             "Nein|Behalten|Nein, behalten|Nicht löschen|Lass es",
+            "Lösch den anderen.|Lösch nur die Lampe|Lösch alles außer der Lampe.|Nimm die Füße vom Sofa!",
         ),
     ];
-    for (language, yes, no) in answers {
+    for (language, yes, no, neither) in answers {
         let mut l = L::in_house(&format!("answers-{language}"), language, casa());
         let id = l.set("light.scrivania", "turn_off", EIGHT);
         let mut turn = 1;
-        for (texts, told) in [(yes, "confirm_pending"), (no, "confirm_done")] {
+        for (texts, told) in [
+            (yes, vec!["confirm_pending"]),
+            (no, vec!["confirm_done"]),
+            (neither, vec![]),
+        ] {
             for text in texts.split('|') {
                 l.clock.advance(180_000);
                 let r = l.says(turn, "Annulla, cancel, annuleer, storniere", &[&id]);
                 let (q, _) = asked(&r);
                 l.told();
                 l.turn(turn + 1, text, Some(q), true);
-                assert_eq!(l.told(), [told], "{language}: {text}");
+                assert_eq!(l.told(), told, "{language}: {text}");
                 turn += 2;
                 l.answer(q, false, "screen");
             }

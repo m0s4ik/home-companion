@@ -191,7 +191,8 @@ pub struct Ctx<'a> {
     pub vad: &'a Vad,
     /// A Yes/No question is open for this utterance ("sì" is a reflex only then).
     pub answering: bool,
-    /// That question is whether to cancel something: "annulla" is a yes to it.
+    /// That question is whether to cancel something: a yes counts only when nothing else was said,
+    /// and an answer that names cancelling is for Home Assistant.
     pub cancels: bool,
     /// The character has just asked something, that question or any other: a short answer ("sì")
     /// may have no words for the helper, so sound without words is not dropped.
@@ -492,13 +493,23 @@ fn vosk_only(g: &Grammar, text: &str, words: &[Word], threshold: f32) -> (Decisi
     (d, last)
 }
 
+/// The words cover all the speech heard since the utterance started.
+fn nothing_else(vad: &Vad, words: &[Word]) -> bool {
+    let (first, last) = (words.first(), words.last());
+    first
+        .zip(last)
+        .is_some_and(|(a, b)| vad.covered_by(a.start, b.end, crate::grammar::COVER_SLACK_S))
+}
+
 fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict {
     let speaking = !over(ctx.vad);
     // Waiting for the answer to a question (the helper then decodes against the answers only):
-    // "no", "no no", "sì sì" are answers whatever the speech around them.
+    // "no", "no no", "sì sì" are answers whatever the speech around them. Not a yes to cancel
+    // something: "sì, ma solo la luce" may come out as "sì".
     if ctx.answering
         && let Some(c) = ctx.grammar.answer_of(text, ctx.cancels)
         && words.iter().all(|w| w.conf >= ctx.threshold)
+        && (!ctx.cancels || c != Command::Yes || nothing_else(ctx.vad, words))
     {
         st.why = "an answer";
         return Verdict::Act(c);
@@ -1117,35 +1128,68 @@ mod tests {
         assert_eq!(s.run_to(30.0).unwrap().1, Verdict::Release { live: true });
     }
 
-    /// "Tolgo la tapparella delle sette?" "Annulla": yes; to any other question it is a no.
+    /// "Tolgo la tapparella delle sette?": a plain yes or no is the reflexes', an answer that
+    /// names cancelling is Home Assistant's; to any other question "annulla" is a no.
     #[test]
     fn cancel_answers_the_question_whether_to_cancel() {
-        for (cancels, text, answer) in [
-            (true, "annulla", Command::Yes),
-            (true, "sì annullala", Command::Yes),
-            (true, "tienila", Command::No),
-            (false, "annulla", Command::No),
+        let to_ha = Verdict::Release { live: false };
+        for (cancels, text, want) in [
+            (true, "sì", Verdict::Act(Command::Yes)),
+            (true, "va bene", Verdict::Act(Command::Yes)),
+            (true, "tienila", Verdict::Act(Command::No)),
+            (true, "annulla", to_ha.clone()),
+            (true, "sì annulla", to_ha.clone()),
+            (true, "non annullare", to_ha),
+            (false, "annulla", Verdict::Act(Command::No)),
         ] {
             let mut s = Sim::new(DEFAULT_RULE, &[(1.0, 1.8)]);
             (s.asked, s.answering, s.cancels) = (true, true, cancels);
             assert_eq!(s.run_to(4.0).unwrap().1, Verdict::Flush);
-            let n = text.split(' ').count() as f32;
-            let words: Vec<Word> = (text.split(' ').enumerate())
-                .map(|(i, x)| {
-                    w(
-                        x,
-                        1.0,
-                        1.0 + 0.8 * i as f32 / n,
-                        1.0 + 0.8 * (i + 1) as f32 / n,
-                    )
-                })
-                .collect();
-            assert_eq!(s.fin(text, &words, false), Verdict::Act(answer), "{text}");
+            let words = spread(text, 1.0, 1.0, 1.8);
+            assert_eq!(s.fin(text, &words, false), want, "{text}");
+        }
+    }
+
+    /// Vosk stops at the words it knows: there a yes counts only when nothing else was said. A no
+    /// is a no whatever is around it, and so is any answer to the other questions.
+    #[test]
+    fn a_yes_to_a_cancel_is_all_that_was_said() {
+        let to_ha = Verdict::Release { live: false };
+        let yes = Verdict::Act(Command::Yes);
+        for (cancels, speech, text, at, want) in [
+            (true, vec![(0.6, 1.2)], "sì", (0.7, 1.0), yes.clone()),
+            (true, vec![(0.6, 2.4)], "sì", (0.7, 1.0), to_ha.clone()),
+            (true, vec![(0.6, 2.4)], "va bene", (1.9, 2.4), to_ha.clone()),
+            (
+                true,
+                vec![(0.6, 1.4), (2.4, 2.8)],
+                "sì",
+                (2.4, 2.8),
+                to_ha.clone(),
+            ),
+            (
+                true,
+                vec![(0.6, 2.4)],
+                "no",
+                (0.7, 1.0),
+                Verdict::Act(Command::No),
+            ),
+            (false, vec![(0.6, 2.4)], "sì", (0.7, 1.0), yes),
+        ] {
+            let mut s = Sim::new(DEFAULT_RULE, &speech);
+            (s.asked, s.answering, s.cancels) = (true, true, cancels);
+            assert_eq!(s.run_to(speech[0].1 + 0.75).unwrap().1, Verdict::Flush);
+            if speech.len() > 1 {
+                assert_eq!(s.fin("", &[], false), Verdict::Hold);
+                let _ = s.run_to(4.0);
+            }
+            let got = s.fin(text, &spread(text, 1.0, at.0, at.1), false);
+            assert_eq!(got, want, "{cancels} {speech:?} {text}");
         }
     }
 
     /// The first word, said as soon as the microphone opens, is part of the answer: without it
-    /// "non va bene" would be a yes, and "sì, annulla" the no it is to any other question.
+    /// "non va bene" would be a yes.
     #[test]
     fn what_is_no_answer_to_a_cancel_is_never_cut_down_to_one() {
         let to_ha = Verdict::Release { live: false };
@@ -1153,10 +1197,8 @@ mod tests {
             (true, "non va bene", 1.0, Verdict::Act(Command::No)),
             (true, "no va bene", 1.0, to_ha.clone()),
             (true, "[unk] va bene", 1.0, to_ha.clone()),
-            (true, "[unk] annulla", 1.0, to_ha.clone()),
-            (true, "sì annulla", 0.6, to_ha),
-            (true, "sì annulla", 1.0, Verdict::Act(Command::Yes)),
-            (true, "ok annulla", 1.0, Verdict::Act(Command::Yes)),
+            (true, "sì certo", 0.6, to_ha),
+            (true, "sì certo", 1.0, Verdict::Act(Command::Yes)),
             // Any other question, as ever.
             (false, "[unk] annulla", 1.0, Verdict::Act(Command::No)),
         ] {
