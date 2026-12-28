@@ -55,7 +55,7 @@ Every part, with its pictures: **[docs/features.md](docs/features.md)**.
 | Device | State | Its Debian | Install |
 |---|---|---|---|
 | **Lenovo ThinkSmart View** (CD-18781Y), 2 GB, 8" 1280 x 800 | Supported | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian) | [Guide](docs/install.md#thinksmart-view) |
-| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | Preview | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian) | [Guide](docs/install.md#echo-show-5), after an unlock |
+| **Amazon Echo Show 5, 1st generation** (2019, `checkers`), 1 GB, 5.5" 960 x 480 | Supported | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian) | [Guide](docs/install.md#echo-show-5), after an unlock |
 
 What each of them does:
 
@@ -104,7 +104,7 @@ screen: Settings → Info.
 ## New in 0.6
 
 - **The intercom** between the rooms, in your own voice.
-- **The Amazon Echo Show 5**, as a preview.
+- **The Amazon Echo Show 5** (1st generation).
 - **One command** installs on both devices.
 - **A lamp** over Alfred when the microphone is off.
 - **A room for each device**, so that two in a house do not get mixed up.
