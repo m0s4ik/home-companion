@@ -44,6 +44,8 @@ struct Ha {
     away: Vec<&'static str>,
     /// The ones switched off by the user.
     disabled: Vec<&'static str>,
+    /// The one that goes away once the agent is saved.
+    leaves: Option<&'static str>,
 }
 
 const PROMPT: &str = "You are Alfred.";
@@ -72,6 +74,7 @@ impl Ha {
             late: 0,
             away: Vec::new(),
             disabled: Vec::new(),
+            leaves: None,
         }
     }
 
@@ -174,6 +177,7 @@ impl Ha {
     fn save(&mut self, sub: String, d: Map<String, Value>) -> Value {
         self.saves += 1;
         self.data.insert(sub, Value::Object(d));
+        self.away.extend(self.leaves.take());
         json!({"type": "abort", "flow_id": "f1", "reason": "reconfigure_successful"})
     }
 
@@ -588,6 +592,27 @@ fn the_tools_of_a_server_that_is_away_are_not_lost() {
     ha.disabled = vec!["mcp-two"];
     ha.change("m-new").unwrap();
     assert_eq!(ha.ours()["llm_hass_api"], json!(["mcp-one"]));
+}
+
+/// Looking for the model may save the form too, where there is nothing behind "recommended".
+#[test]
+fn looking_for_the_model_does_not_lose_the_tools_either() {
+    for (sub, on) in [("bare-on", true), ("bare-off", false)] {
+        let mut ha = Ha::new(Shape::Bare, json!({"recommended": on}));
+        let ours = ha.data["ours"].clone();
+        // Not the other tests' agent: the form is remembered.
+        ha.data.insert(sub.into(), ours.clone());
+        ha.away = vec!["mcp-two"];
+        let (_, m) = read(&mut ha, "ai", sub, true).unwrap();
+        assert_eq!((&ha.data[sub], ha.saves), (&ours, 0));
+        assert_eq!(m.map(|m| m.unread), on.then_some(true), "still to be read");
+        ha.tidy();
+        // Gone only after the first save: putting "recommended" back does not write without it.
+        ha.away.clear();
+        ha.leaves = Some("mcp-two");
+        read(&mut ha, "ai", sub, true).unwrap();
+        assert_eq!(ha.data[sub]["llm_hass_api"], json!(["mcp-one", "mcp-two"]));
+    }
 }
 
 /// The list asked for did not come: it is not said that there is none.

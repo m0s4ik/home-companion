@@ -19,15 +19,14 @@
 //! closed.
 //!
 //! A form shows only the tools that are there: those of an MCP server that is not loaded just then
-//! are missing from it, and what is sent is saved. So the model waits for them.
+//! are missing from it, and what is sent is saved. So whatever writes the agent waits for them
+//! ([`waits`]).
 
 use std::sync::Mutex;
 
 use serde_json::{Map, Value, json};
 
-use super::{
-    Api, Pick, drop_flow, entry_state, fill, has_field, mcp_api, reconfigure_agent, s, shown,
-};
+use super::{Api, Pick, drop_flow, entry_state, fill, has_field, mcp_api, put_back, s, shown};
 
 /// The pick that stands for the model Home Assistant recommends (no model is called so).
 pub const RECOMMENDED: &str = "(recommended)";
@@ -224,7 +223,7 @@ fn model_of(form: &Value, switch: Option<bool>) -> Option<Model> {
 }
 
 /// The agent's form with its settings in use, open.
-fn open(api: &mut dyn Api, ai: &str, sub: &str) -> Result<Value, String> {
+pub(super) fn open(api: &mut dyn Api, ai: &str, sub: &str) -> Result<Value, String> {
     let (_, f) = api.rest(
         "POST",
         "/api/config/config_entries/subentries/flow",
@@ -319,7 +318,15 @@ fn find(api: &mut dyn Api, ai: &str, sub: &str, first: Value, ask: bool) -> Resu
             Place::Nowhere
         });
     }
-    let mut data = fill(&first, &Map::new(), false);
+    // It may be the only one, and saved.
+    if let Some(why) = waits(api, &first)? {
+        return Err(Refused {
+            key: "ha_failed_model_tools",
+            why,
+        });
+    }
+    let before = fill(&first, &Map::new(), false);
+    let mut data = before.clone();
     data.insert(SWITCH.into(), json!(false));
     for _ in 0..3 {
         match send(api, &id, data)? {
@@ -331,9 +338,7 @@ fn find(api: &mut dyn Api, ai: &str, sub: &str, first: Value, ask: bool) -> Resu
                     v.push(sub.to_string());
                 }
                 if on == Some(true) {
-                    reconfigure_agent(api, ai, sub, |d| {
-                        d.insert(SWITCH.into(), json!(true));
-                    })?;
+                    put_back(api, ai, sub, &before)?;
                 }
                 return Ok(Place::Nowhere);
             }
@@ -403,6 +408,16 @@ fn tools_away(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String>
     Ok(away.map(|e| s(e, "title").to_string()))
 }
 
+/// The MCP server to wait for before anything of the agent's `form` is sent ([`tools_away`]); the
+/// form is closed then, and when that cannot be told.
+pub(super) fn waits(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String> {
+    let away = tools_away(api, form);
+    if !matches!(away, Ok(None)) {
+        drop_flow(api, s(form, "flow_id"));
+    }
+    away
+}
+
 /// The agent `sub` on the model `pick` (one of [`Model::lines`]), everything else it has kept.
 /// An error leaves it as it was.
 pub(super) fn change(api: &mut dyn Api, ai: &str, sub: &str, pick: &str) -> Result<(), Refused> {
@@ -419,10 +434,7 @@ pub(super) fn change(api: &mut dyn Api, ai: &str, sub: &str, pick: &str) -> Resu
     }
     let on = switch(&first);
     let id = s(&first, "flow_id").to_string();
-    let away = tools_away(api, &first).map_err(Refused::from);
-    if !matches!(away, Ok(None)) {
-        drop_flow(api, &id);
-        let why = away?.unwrap_or_default();
+    if let Some(why) = waits(api, &first)? {
         return Err(Refused {
             key: "ha_failed_model_tools",
             why,
