@@ -653,6 +653,9 @@ struct Turn {
 /// The turns remembered (one per conversation; the oldest go).
 const TURNS_KEPT: usize = 8;
 
+/// Why an utterance goes to Home Assistant with no reflexes to judge it.
+const NO_REFLEXES: &str = "no reflexes";
+
 /// A new utterance waits at most this long for the previous run's final message.
 const PREVIOUS_RUN_CAP: Duration = Duration::from_secs(3);
 
@@ -775,7 +778,8 @@ pub struct Core {
     /// The conversation of the last run that ended (its words may follow its audio).
     last_run_conv: Option<u64>,
     /// The last thing sent to Home Assistant was a sound without words after a question, and
-    /// nobody has started a conversation since: another one is not sent ([`Self::release`]).
+    /// nobody has started a conversation since: another one is not sent, but to the brain's
+    /// question ([`Self::release`]).
     wordless_sent: bool,
     /// A reflex's answer waiting for its voice.
     voice_wait: Option<VoiceWait>,
@@ -1626,7 +1630,7 @@ impl Core {
         } else if self.run.is_some() {
             // Home Assistant's previous run is still open: the speech is held until it ends.
             self.gate = Some(Gate::new(id, false));
-            self.release(false, "no reflexes");
+            self.release(false, NO_REFLEXES);
             true
         } else {
             self.gate = None;
@@ -2374,8 +2378,8 @@ impl Core {
             .as_ref()
             .and_then(|r| r.grammar.as_ref().map(|gr| (r, gr)))
         else {
-            self.release(false, "no reflexes");
-            return (Verdict::Release { live: true }, "no reflexes");
+            self.release(false, NO_REFLEXES);
+            return (Verdict::Release { live: true }, NO_REFLEXES);
         };
         let ctx = rv::Ctx {
             grammar,
@@ -2511,9 +2515,16 @@ impl Core {
     ///
     /// After a question, one in which the reflexes found no words goes only if it may be an
     /// answer (not the listening cue's echo), and once in a row: a room that makes noise, and a
-    /// speech-to-text that hears words in it, must not keep the microphone open.
+    /// speech-to-text that hears words in it, must not keep the microphone open. To the brain's
+    /// question it goes all the same: only its transcript comes back ([`Run::words_only`]), so
+    /// the agent asks nothing more and the microphone stays closed after it.
+    ///
+    /// With the reflexes lost meanwhile nobody can say that it has no words (who speaks may not
+    /// even have begun): it goes as any other.
     fn release(&mut self, over: bool, why: &'static str) {
-        let wordless = self.held_without_words();
+        let lost = matches!(why, rv::WHY_LOST | NO_REFLEXES);
+        let wordless = !lost && self.held_without_words();
+        let again = self.wordless_sent && self.conv.as_ref().is_some_and(|c| c.answering.is_none());
         let Some(g) = &mut self.gate else { return };
         if g.want.is_some() {
             return;
@@ -2524,8 +2535,8 @@ impl Core {
                 r.link.send(ReflexRequest::End(g.id));
             }
         }
-        if wordless && (self.wordless_sent || !rv::may_answer(&g.vad)) {
-            log::info!(event = "wordless", sent = false, again = self.wordless_sent; "no words after a question ({why}): nothing sent");
+        if wordless && (again || !rv::may_answer(&g.vad)) {
+            log::info!(event = "wordless", sent = false, again = again; "no words after a question ({why}): nothing sent");
             self.no_speech();
             return;
         }

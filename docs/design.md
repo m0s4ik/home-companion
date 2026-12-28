@@ -308,7 +308,8 @@ poses, colours, phrases and sounds at run time.
   own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the
   last sound for 3 s does the audio go to Home Assistant (`Limits::asked_silence_s`: an answer said 2.2 s after a noise
   still finds the listening open, and a short "sì" does not wait longer than that). A noise that goes on and on, with
-  never such a silence, is not sent; if the helper dies meanwhile, what was heard goes at once. And always:
+  never such a silence, is not sent. If the helper dies meanwhile, nobody can say any more that there were no words:
+  the audio goes at once and live, as any request without the reflexes, and none of what follows applies. Otherwise:
   - **Not the cue's echo**: a sound that starts with the listening cue and ends within 1.2 s (`CUE_ECHO_S`; the cue
     lasts 0.72 s) is nobody speaking, and nothing is sent. A short "sì" said over the cue is lost with it.
   - **Never an error**: whatever Home Assistant answers, or if it does not, the listening closes without a sound.
@@ -317,7 +318,9 @@ poses, colours, phrases and sounds at run time.
     (`plain_yes`); it goes to the brain as the reflex would have. Anything else, a "no" too, answers nothing: the
     question stays on the screen with its buttons. One that needs the PIN is not touched by any of this.
   - **Once in a row**: if the next listening has no words either, nothing is sent and the wake word is needed again,
-    so that noise and made-up words cannot keep a conversation going.
+    so that noise and made-up words cannot keep a conversation going. The brain's Yes/No question is not counted: two
+    short "sì", to Alfred's question and then to the brain's, both arrive. It cannot go round either, as only the
+    transcript comes back: the model asks nothing more and the microphone does not open again.
 
   After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
   dropped if nothing follows.

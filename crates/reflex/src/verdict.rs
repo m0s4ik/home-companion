@@ -249,6 +249,8 @@ impl GateState {
 }
 
 const WHY_PARTIAL: &str = "the partial is not a reflex";
+/// [`GateState::why`] of a release because the helper is gone: whether there were words is not known.
+pub const WHY_LOST: &str = "the helper stopped";
 /// [`GateState::why`] of a release in which the detector heard speech and the helper no words.
 pub const WHY_NO_WORDS: &str = "no words yet";
 
@@ -291,7 +293,7 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
     }
     match ev {
         Event::HelperLost => {
-            st.why = "the helper stopped";
+            st.why = WHY_LOST;
             return Verdict::Release {
                 live: st.end_sent_s.is_none(),
             };

@@ -2211,24 +2211,52 @@ fn c32_words_after_a_question_that_fail_are_still_an_error() {
 
 #[test]
 fn c32_the_helper_lost_after_a_question() {
-    // With a sound that may be an answer it goes to Home Assistant, as one without words...
+    // Nobody can tell any more whether there were words: Home Assistant listens on, live, and
+    // what it hears is an answer as any other, whenever it is said.
+    let mut cases = Vec::new();
+    for lost_at in [0.1, 0.5, 0.8, 1.1, 1.6] {
+        cases.push((lost_at, (0.3, 2.0), None, "quella dello studio"));
+        for heard in ["Sì.", "Va bene.", "No, lascia stare."] {
+            cases.push((lost_at, (0.3, 2.0), Some(42), heard));
+        }
+    }
+    cases.push((0.3, (1.5, 3.0), None, "quella dello studio"));
+    cases.push((0.3, (1.5, 1.9), Some(42), "Sì."));
+    // After a sound without words too.
+    cases.push((2.5, (1.0, 1.3), Some(42), "Va bene."));
+    each(cases, |(lost_at, speech, answers, heard)| {
+        let why = format!("lost at {lost_at}, speech {speech:?}, {heard} to {answers:?}");
+        let utt = Utt::says("").speech(&[speech]).lost_at(lost_at);
+        let rest = cat(vec![hear(heard, 1500), answer("Va bene."), bye(500)]);
+        let r = match answers {
+            Some(_) => run_setup(confirming(utt, rest, &[])),
+            None => asked_back(utt, rest),
+        };
+        assert_clean(&r);
+        let runs: Vec<&Value> = (r.record.received.iter())
+            .filter(|m| m.1 == "run-pipeline")
+            .map(|m| &m.2["end_stage"])
+            .collect();
+        assert_eq!(runs, ["tts", "tts"], "{why}");
+        let turns = r.port("turn");
+        assert_eq!(turns.len(), 2, "{why}: {turns:?}");
+        assert_eq!(turns[1]["text"], json!(heard), "{why}");
+        assert_eq!(turns[1]["answers"], json!(answers), "{why}");
+    });
+
+    // And what goes wrong with it is an error, as with no reflexes at all.
+    let code = "intent-failed";
     let r = asked_back(
         short_yes().lost_at(1.6),
-        cat(vec![
-            vec![Step::WaitDetection { timeout_ms: 9000 }],
-            vec![Step::SendError {
-                text: "It failed".into(),
-                code: "intent-failed".into(),
-            }],
-            bye(1500),
-        ]),
+        cat(vec![not_transcribed(code), bye(1500)]),
     );
-    assert_nobody_answered(&r, "a sound");
-    assert_eq!(r.record.run_pipelines.len(), 2);
-    // ... with the cue's echo alone it does not.
-    let r = asked_back(Utt::says("").speech(&[(0.1, 0.7)]).lost_at(1.0), bye(2500));
-    assert_nobody_answered(&r, "the echo");
-    assert_eq!(r.record.run_pipelines.len(), 1);
+    assert_eq!(
+        r.outcomes()[1],
+        pair("follow_up", &format!("error:{code}")),
+        "{:?}",
+        r.record.failures
+    );
+    assert_eq!(r.cues("error"), 1, "{:?}", r.summary.cues);
 }
 
 #[test]
@@ -2406,6 +2434,77 @@ fn c32_a_second_sound_without_words_in_a_row_is_not_sent() {
     assert_eq!(r.record.run_pipelines.len(), 4);
     assert_eq!(r.outcomes()[2], pair("follow_up", "no speech"));
     assert_eq!(r.outcomes()[4], pair("follow_up", "played"));
+}
+
+/// A question of Alfred's answered with a short "sì", and the model calls the tool: the brain's
+/// question 42, `utt` in the listening it opens, then `rest`.
+fn then_confirming(first: Utt, utt: Utt, heard: &str, rest: Vec<Step>) -> Setup {
+    let mut s = asked_back_setup(
+        // One more, if anything listened again.
+        vec![first, utt.clone(), utt],
+        cat(vec![
+            hear(heard, 800),
+            vec![Step::Sleep { ms: 900 }],
+            late_question(),
+            rest,
+        ]),
+    );
+    s.presses.push(press(When::Port("turn", 2), 300, question));
+    s
+}
+
+#[test]
+fn c32_two_short_yeses_in_a_row_both_arrive() {
+    // "Intendeva la tapparella dello studio?" "Sì." "Chiudo la tapparella?" "Sì."
+    each([(1.0, 1.3), (2.6, 3.0)], |at| {
+        let short = || Utt::says("").speech(&[at]);
+        let r = run_setup(then_confirming(
+            short(),
+            short(),
+            "Sì.",
+            cat(vec![hear("Sì.", 800), bye(1500)]),
+        ));
+        assert_clean(&r);
+        assert_eq!(r.port("turn")[1]["text"], json!("Sì."), "{at:?}");
+        assert_eq!(
+            r.port("confirm.answer"),
+            vec![confirm(true, "voice_reflex")],
+            "{at:?}"
+        );
+        assert_eq!(r.outcomes()[2], pair("follow_up", "reflex"), "{at:?}");
+        assert_eq!(r.record.run_pipelines.len(), 3, "{at:?}");
+    });
+}
+
+#[test]
+fn c32_noise_over_the_brains_question_goes_round_no_more() {
+    // The room makes noise and the transcription makes words up, all the time: the brain's
+    // question is transcribed once, the agent hears nothing of it, the microphone stays closed.
+    each(["Grazie.", "Va bene.", ""], |heard| {
+        let r = run_setup(then_confirming(
+            short_yes(),
+            short_yes(),
+            "Grazie.",
+            cat(vec![hear(heard, 800), bye(6000)]),
+        ));
+        assert_clean(&r);
+        assert_eq!(
+            r.outcomes(),
+            vec![
+                pair("talk", "played"),
+                pair("follow_up", "question"),
+                pair("follow_up", "no speech"),
+            ],
+            "{heard:?}"
+        );
+        assert_eq!(r.record.run_pipelines.len(), 3, "{heard:?}");
+        assert_eq!(r.port("turn").len(), 2, "{heard:?}: nothing for the model");
+        assert!(r.port("confirm.answer").is_empty(), "{heard:?}");
+        let listened = r.views.iter().filter(|p| **p == Phase::Listening).count();
+        assert_eq!(listened, 3, "{heard:?}: {:?}", r.views);
+        let last = r.views.iter().rfind(|p| **p != Phase::Offline);
+        assert_eq!(last, Some(&Phase::Home), "{heard:?}: {:?}", r.views);
+    });
 }
 
 #[test]
