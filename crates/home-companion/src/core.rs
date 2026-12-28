@@ -2153,7 +2153,7 @@ impl Core {
             self.wake_accepted(c.det, c.frames);
             return;
         }
-        self.save_dropped_wake(&c.det, text);
+        self.save_dropped_wake(&c.det, text, louder);
         self.mic_idle();
         self.d.mic.request_reset();
     }
@@ -2166,7 +2166,7 @@ impl Core {
     /// A detection dropped by the wake check: the microphone's last seconds (what woke the
     /// character) kept in `false-wakes/` like a "Falso allarme", with `"via": "check"`, for
     /// training the wake word again. Only with the recordings on.
-    fn save_dropped_wake(&self, d: &wakeword::Detection, heard: &str) {
+    fn save_dropped_wake(&self, d: &wakeword::Detection, heard: &str, louder: Option<&str>) {
         let Some(path) = self
             .d
             .recorder
@@ -2205,6 +2205,8 @@ impl Core {
             "wake_word": d.name,
             "probability": d.probability,
             "check_heard": heard,
+            // What the louder audio gave (null: it was not checked again).
+            "louder": louder,
             "conversation_started_unix": serde_json::Value::Null,
             "detected_unix": now_unix(),
             "files": stem,

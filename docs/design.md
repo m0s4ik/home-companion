@@ -340,8 +340,12 @@ poses, colours, phrases and sounds at run time.
     | false ones, in read Italian speech (Multilingual LibriSpeech) | 926 | 105 | 105 |
     | the same, softer or from afar | 926 | 46 | 52 |
 
+    The 706 holds for the levels tried (3 to 21 dB down, in equal parts), not for a house: the louder check helps the soft
+    calls, and of those dropped in an earlier test it recovered 55 of 71 below -35 dBFS but 1 of 33 above -25 dBFS.
+
     Checking the audio up to 0.4 s after the detection was tried instead: it recovered fewer of that person's calls
-    (17 % of the dropped ones) and let through 1 to 4 % of the false ones dropped.
+    (32 of 187 dropped ones, the louder check 90) but more of the synthetic voices' (21 of 44, against 3), and let
+    through 1 to 4 % of the false ones dropped.
   - **Called again**: a second detection within 8 s of a dropped one stands (`WAKE_RETRY`): who is not heard calls again
     at once. What limits this is those 8 s. Other words heard by the check (`[unk]`) exclude it too, but often there are
     none in a false detection: two of them within 8 s can open the listening.
