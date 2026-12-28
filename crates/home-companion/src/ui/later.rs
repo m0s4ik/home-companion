@@ -465,8 +465,10 @@ impl Scheduled {
 
 /// "Tomorrow 08:00 · every day · asked in: Kitchen", without what is not known.
 fn detail(c: &Command, l: &Locale, now: i64) -> String {
-    let when = c.when.map(|w| when_words(l, w, now));
     let repeat = repeat_words(l, &c.repeat, c.when.or(c.last));
+    // Switched off, its next time is none: how often it would run says which one it is.
+    let off = c.status == Status::SwitchedOff && repeat.is_some();
+    let when = c.when.filter(|_| !off).map(|w| when_words(l, w, now));
     let room = c
         .room
         .as_ref()
@@ -754,6 +756,10 @@ mod tests {
             detail(json!({"when": NOW + 6 * DAY, "repeat": "weekend", "room": null})),
             format!("14 Nov {t} · Saturday and Sunday")
         );
+        // Switched off, it has no next time; a single one has nothing else to tell it by.
+        let off = |repeat: &str| detail(json!({"status": "switched_off", "repeat": repeat}));
+        assert_eq!(off("weekly"), "Every Monday · asked in: Kitchen");
+        assert_eq!(off("once"), format!("Tomorrow {t} · asked in: Kitchen"));
         assert_eq!(
             row(json!({"status": "missed", "last": NOW - DAY, "repeat": "daily"})),
             (
