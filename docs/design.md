@@ -324,6 +324,10 @@ poses, colours, phrases and sounds at run time.
 
   After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
   dropped if nothing follows.
+- **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given. For
+  the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,
+  so the brain gets a turn in which nobody asked for anything ("…", `nobodys_turn`), open as long as the run is: its
+  check that the user asked refuses to write, whatever was asked for a moment before.
 - **Isolation**: Vosk runs in a **helper process** (`home-companion-reflex`) started by the body, so a crash in its
   C++ code cannot take the screen down; the body restarts it with a growing pause and never waits for it. About
   140 MB with a language model loaded.

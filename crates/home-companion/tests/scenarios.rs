@@ -1841,8 +1841,23 @@ fn c28_a_failed_stream_and_no_words_after_the_wake_word_closes_silently() {
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
 }
 
+/// The turn the brain gets for conversation `id` when nobody said its words: it asks for nothing,
+/// answers no question and goes on from no other sentence.
+fn nobodys_turn(id: u64) -> Value {
+    json!({"cmd": "turn", "id": id, "text": "…", "answers": null})
+}
+
+/// How the brain's turn of conversation `id` ended.
+fn turn_ends(r: &Run, id: u64) -> Vec<Value> {
+    let mut all = r.port("turn.end");
+    all.retain(|t| t["id"] == id);
+    all
+}
+
 /// OpenAI's transcription may write its own prompt for a noise without words: as no text, though
-/// Home Assistant's agent answers it. Nothing is shown, said or told to the brain.
+/// Home Assistant's agent answers it. Nothing is shown or said; the brain has a turn in which
+/// nobody asked for anything, or it would weigh the agent's tools by an earlier sentence
+/// (b36 in its own scenarios).
 #[test]
 fn c31_the_transcriptions_own_prompt_is_silence() {
     let hint = home_companion::ha::setup::speech_hints("it").unwrap().1;
@@ -1856,10 +1871,15 @@ fn c31_the_transcriptions_own_prompt_is_silence() {
     assert_eq!(r.outcomes(), vec![pair("wake", "no speech")]);
     assert!(r.answers().is_empty(), "{:?}", r.answers());
     assert!(!r.views.contains(&Phase::Speaking), "{:?}", r.views);
-    assert!(r.port("turn").is_empty(), "{:?}", r.port);
     assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
     // Home Assistant is told that its answer has played, or it would wait for it.
     assert_eq!(r.received("played"), 1);
+    // Its turn lasts as long as the run, and nothing of it is kept.
+    assert_eq!(r.port("turn"), vec![nobodys_turn(1)]);
+    let end = json!({"cmd": "turn.end", "id": 1, "said": ""});
+    assert_eq!(turn_ends(&r, 1), vec![end.clone()]);
+    let answered = r.sent_times("synthesize")[0];
+    assert!(r.port_times("turn.end")[0] >= answered, "{:?}", r.port_at);
 
     // In a conversation mode window, which it closes: no other opens after it.
     let r = conversing(
@@ -1870,7 +1890,45 @@ fn c31_the_transcriptions_own_prompt_is_silence() {
     );
     assert_window_closed_quietly(&r);
     assert_eq!(r.answers(), vec!["Sono le cinque."]);
-    assert_eq!(r.port("turn").len(), 1);
+    assert_eq!(r.port("turn")[1..], [nobodys_turn(2)]);
+
+    // Over the brain's question, in a sentence the reflexes left to Home Assistant.
+    let r = run_setup(confirming(Utt::says("[unk]"), noise(), &[]));
+    assert_clean(&r);
+    assert_eq!(r.outcomes()[1], pair("follow_up", "no speech"));
+    assert_eq!(r.port("turn")[1..], [nobodys_turn(2)]);
+    assert!(r.port("confirm.answer").is_empty(), "{:?}", r.port);
+
+    // Stopped before the transcript came.
+    let slow = cat(vec![
+        vec![
+            Step::WaitDetection { timeout_ms: 9000 },
+            Step::Sleep { ms: 2500 },
+            Step::SendTranscript { text: hint.into() },
+        ],
+        answer("Mi dica."),
+        bye(500),
+    ]);
+    let setup = |more: Press| {
+        Setup::new(sc(cat(vec![hello(), slow.clone()])), vec![more])
+            .utts(vec![sound_without_words()])
+            .wake()
+    };
+    let r = run_setup(setup(press(When::View(Phase::Thinking), 100, stop)));
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("wake", "stopped")]);
+    assert!(r.answers().is_empty(), "{:?}", r.answers());
+    assert_eq!(r.port("turn"), vec![nobodys_turn(1)]);
+    assert_eq!(turn_ends(&r, 1), vec![end.clone()]);
+
+    // A timer rings over it.
+    let r = run_setup(setup(press(When::View(Phase::Thinking), 0, || {
+        UiEvent::TimerStart(1, None)
+    })));
+    assert_clean(&r);
+    assert_eq!(r.summary.rung.len(), 1);
+    assert_eq!(r.port("turn"), vec![nobodys_turn(1)]);
+    assert_eq!(turn_ends(&r, 1), vec![end]);
 }
 
 #[test]

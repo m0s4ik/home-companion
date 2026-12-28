@@ -1058,3 +1058,53 @@ fn b35_the_request_lasts_as_long_as_the_conversation_goes_on() {
     follows(33, "e com'è il tempo?");
     assert!(refused(&s.call("forget", json!({"query": "caffè"}))));
 }
+
+/// The transcription wrote its own prompt back for a noise: Home Assistant's agent has it all the
+/// same, and may call anything. The body sends a turn in which nobody said a thing ("…"; c31 in
+/// its own scenarios): nothing is written, whatever was asked for a moment before.
+#[test]
+fn b36_nobodys_words_ask_for_nothing() {
+    let nobody = |s: &S, id: u64| s.turn(id, "…", None);
+    let refused_all = |s: &S, why: &str| {
+        let when = rfc3339(brain::memory::now() + 86400);
+        let calls = [
+            ("schedule", json!({"when": when, "text": "chiamare Luca"})),
+            ("list_add", json!({"items": ["latte"]})),
+            ("list_done", json!({"items": ["latte"]})),
+            ("list_remove", json!({"items": ["latte"]})),
+            ("note_add", json!({"text": "arriva il tecnico"})),
+            ("note_remove", json!({"words": "tecnico"})),
+            ("forget", json!({"query": "caffè"})),
+            ("radio", json!({"action": "play"})),
+        ];
+        for (tool, args) in calls {
+            let r = s.call(tool, args);
+            let e = r["error"].as_str().unwrap_or_default();
+            assert!(e.contains("did not ask"), "{why}, {tool}: {r}");
+        }
+    };
+    // Nothing said before.
+    let s = S::new("b36-first");
+    nobody(&s, 1);
+    refused_all(&s, "first");
+    // The agent's late calls, once Home Assistant's run is over.
+    s.turn_end(1, "");
+    refused_all(&s, "first, ended");
+
+    // A request a moment before, granted then.
+    let s = S::new("b36-after");
+    let when = rfc3339(brain::memory::now() + 86400);
+    s.turn(1, "Ricordami di chiamare Luca domani", None);
+    let r = s.call("schedule", json!({"when": when, "text": "chiamare Luca"}));
+    assert!(r.get("error").is_none(), "{r}");
+    s.turn_end(1, "Va bene.");
+    nobody(&s, 2);
+    refused_all(&s, "after a request");
+    s.turn_end(2, "");
+    refused_all(&s, "after a request, ended");
+
+    // It answers no question either, and the next sentence is heard as ever.
+    s.turn(3, "Ricordami di chiamare Anna domani", None);
+    let r = s.call("schedule", json!({"when": when, "text": "chiamare Anna"}));
+    assert!(r.get("error").is_none(), "{r}");
+}

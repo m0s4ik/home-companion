@@ -646,7 +646,8 @@ struct Turn {
     conv: u64,
     sent: bool,
     ended: bool,
-    /// Stopped by the user: it ends with nothing said (the user did not hear it).
+    /// Stopped by the user, or nobody's words: it ends with nothing said (the user did not hear
+    /// it).
     silenced: bool,
 }
 
@@ -1465,17 +1466,25 @@ impl Core {
         &mut self.turns[i]
     }
 
-    /// The `turn` of conversation `conv` for the brain: once, with a transcript.
+    /// The `turn` of conversation `conv` for the brain: once, with a transcript. The
+    /// transcription's own prompt is nobody's words, but the agent answers it: a turn that asks
+    /// for nothing, and of which nothing is kept.
     fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>, follows: bool) {
-        if text.trim().is_empty() || crate::ha::setup::is_speech_hint(text) {
+        if text.trim().is_empty() {
             return;
         }
+        let nobody = crate::ha::setup::is_speech_hint(text);
         let t = self.turn_of(conv);
         if t.sent {
             return;
         }
         t.sent = true;
-        self.brain_send(crate::brain_link::turn(conv, text, answering, follows));
+        t.silenced |= nobody;
+        self.brain_send(if nobody {
+            crate::brain_link::nobodys_turn(conv)
+        } else {
+            crate::brain_link::turn(conv, text, answering, follows)
+        });
     }
 
     /// The `turn` of conversation `conv` ends (once): Home Assistant's words, or "".
@@ -3534,13 +3543,15 @@ impl Core {
         if crate::ha::setup::is_speech_hint(&text) {
             // Home Assistant's agent answers it all the same: as a stopped conversation's.
             log::info!(event = "no_speech", code = "prompt"; "the transcription wrote its own prompt: no words");
-            if !c.policy.swallows() {
-                if self.phase.in_conversation() {
-                    self.nobody_spoke();
-                } else {
-                    // A timer rings over it: that stays.
-                    c.swallow(Swallow::Stopped);
-                }
+            let (id, swallowed) = (c.id, c.policy.swallows());
+            if !swallowed && !self.phase.in_conversation() {
+                // A timer rings over it: that stays.
+                c.swallow(Swallow::Stopped);
+            }
+            // Before the conversation closes: the turn lasts as long as its run.
+            self.start_turn(id, &text, None, false);
+            if !swallowed && self.phase.in_conversation() {
+                self.nobody_spoke();
             }
             return;
         }
