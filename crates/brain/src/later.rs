@@ -511,8 +511,8 @@ pub enum Unreadable {
 
 /// A new id: the time in milliseconds and any number that differs between two devices asking in
 /// the same one.
-pub fn new_id(now_ms: i64, salt: u32) -> String {
-    format!("{ID_PREFIX}{}_{salt:08x}", now_ms.max(0))
+pub fn new_id(now_ms: i64, tail: u32) -> String {
+    format!("{ID_PREFIX}{}_{tail:08x}", now_ms.max(0))
 }
 
 /// Ours: the prefix, then 1 to 40 of `a-z 0-9 _`. It goes into the URL that deletes as it is: the
