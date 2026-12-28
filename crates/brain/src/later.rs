@@ -60,6 +60,10 @@ pub const MAX_ENTITIES: usize = 50;
 /// the user is asked.
 pub const JUST_PASSED: i64 = 600;
 
+/// "In half an hour" worked out twice, before a question and in the turn of its answer, comes this
+/// near to itself (s): the question waits a minute at most, and the model's clock has no seconds.
+pub const NEAR: i64 = 180;
+
 const DAY: i64 = 86_400;
 const NAME_MAX: usize = 120;
 const TEXT_MAX: usize = 100;
@@ -393,6 +397,22 @@ impl Timing {
                 Days::Weekdays => Repeat::Weekdays,
                 Days::Weekend => Repeat::Weekend,
             },
+        }
+    }
+
+    /// The same, give or take [`NEAR`]. For a repeating one, from whatever day.
+    pub fn near(&self, other: &Timing) -> bool {
+        match (*self, *other) {
+            (Timing::Once { at: a, .. }, Timing::Once { at: b, .. }) => (a - b).abs() <= NEAR,
+            (
+                Timing::Every {
+                    days: a, second: x, ..
+                },
+                Timing::Every {
+                    days: b, second: y, ..
+                },
+            ) => a == b && (x as i64 - y as i64).abs() <= NEAR,
+            _ => false,
         }
     }
 
@@ -1055,6 +1075,18 @@ mod tests {
 
     fn ts(s: &str) -> i64 {
         crate::clock::parse_rfc3339(s).unwrap()
+    }
+
+    #[test]
+    fn near_is_a_few_minutes() {
+        let once = |at| Timing::Once { at, offset: HOUR };
+        let every = |days, from, second| Timing::Every { days, from, second };
+        assert!(once(1000).near(&once(1000 + NEAR)) && once(1000 + NEAR).near(&once(1000)));
+        assert!(!once(1000).near(&once(1001 + NEAR)));
+        assert!(every(Days::All, 5, 28_800).near(&every(Days::All, 6, 28_860)));
+        assert!(!every(Days::All, 5, 28_800).near(&every(Days::All, 5, 32_400)));
+        assert!(!every(Days::All, 5, 28_800).near(&every(Days::Weekdays, 5, 28_800)));
+        assert!(!every(Days::All, 0, 1000).near(&once(1000)));
     }
 
     /// Central European time in 2027: summer time from 28 March to 31 October, 01:00 UTC.

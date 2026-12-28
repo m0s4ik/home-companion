@@ -972,6 +972,90 @@ fn only_when_the_user_said_a_time() {
     l.set("light.kids", "turn_off", "2026-11-08T23:00:00+01:00");
 }
 
+/// In the turn of the yes the model calls again what it had asked, with "in half an hour" worked
+/// out again from a clock that went on.
+#[test]
+fn a_yes_is_not_asked_again_for_a_minute_more() {
+    let mut l = L::new("yes");
+    let half_past = "2026-11-08T16:30:00+01:00";
+    let later = |l: &L, when: &str| l.later("cover.kids", "close_cover", when);
+    l.turn(1, "Close the blind in half an hour", None, false);
+    let r = later(&l, half_past);
+    let q = r["asked"]["id"].as_i64().unwrap();
+    l.request(json!({"cmd": "turn.end", "id": 1, "said": ""}));
+    l.told();
+    l.turn(2, "yes", Some(q), true);
+    // While a no still wins, and once it is made.
+    let r = later(&l, "2026-11-08T16:31:00+01:00");
+    assert_eq!(
+        (&r["state"], &r["asked"]),
+        (&json!("confirming"), &json!(null)),
+        "{r}"
+    );
+    l.clock.advance(CONFIRM_DELAY_MS);
+    l.b.poll_questions();
+    for when in [
+        half_past,
+        "2026-11-08T16:31:00+01:00",
+        "2026-11-08T16:29:00+01:00",
+    ] {
+        let r = later(&l, when);
+        assert!(r["state"].as_str().unwrap().starts_with("set"), "{r}");
+        assert_eq!(r["scheduled"], json!(["Kids blind"]), "{r}");
+        // What was set, whatever the model worked out.
+        assert_eq!(r["in_words"], "Today at 16:30", "{r}");
+    }
+    assert_eq!(l.told(), ["confirm_pending", "later set", "confirm_done"]);
+    assert_eq!(l.ids().len(), 1);
+    // Another time, or another thing to do, is another command.
+    let r = later(&l, "2026-11-08T16:45:00+01:00");
+    assert!(r["asked"]["id"].is_i64(), "{r}");
+    let r = l.later("cover.kids", "open_cover", "2026-11-08T16:31:00+01:00");
+    assert!(r["asked"]["id"].is_i64(), "{r}");
+    l.request(json!({"cmd": "turn.end", "id": 2, "said": "Done"}));
+
+    // In a turn of its own a minute later is a minute later.
+    l.told();
+    l.turn(3, "Close the blind at 16:31", None, false);
+    let r = later(&l, "2026-11-08T16:31:00+01:00");
+    let q = r["asked"]["id"].as_i64().unwrap();
+    l.request(json!({"cmd": "turn.end", "id": 3, "said": ""}));
+    // A no is not asked again either; what is neither, is.
+    l.turn(4, "no", Some(q), true);
+    let r = later(&l, "2026-11-08T16:32:00+01:00");
+    assert_eq!(r["state"], "answered_no", "{r}");
+    l.request(json!({"cmd": "turn.end", "id": 4, "said": ""}));
+    l.turn(5, "Close the blind at 16:31", None, false);
+    let q = later(&l, "2026-11-08T16:31:00+01:00")["asked"]["id"].as_i64();
+    l.turn(6, "make it 16:32", q, true);
+    let r = later(&l, "2026-11-08T16:32:00+01:00");
+    assert!(
+        r["asked"]["question"].as_str().unwrap().contains("16:32"),
+        "{r}"
+    );
+    assert_eq!(l.ids().len(), 1);
+}
+
+/// A light set at once beside a blind that asks: called again in the turn of the yes, it is the
+/// one that is there.
+#[test]
+fn a_yes_does_not_double_what_was_set_at_once() {
+    let l = L::new("yes-light");
+    l.turn(
+        1,
+        "In half an hour turn off the lamp and close the blind",
+        None,
+        false,
+    );
+    l.set("light.kids", "turn_off", "2026-11-08T16:30:00+01:00");
+    let r = l.later("cover.kids", "close_cover", "2026-11-08T16:30:00+01:00");
+    l.turn(2, "yes", r["asked"]["id"].as_i64(), true);
+    let r = l.later("light.kids", "turn_off", "2026-11-08T16:31:00+01:00");
+    assert!(r["scheduled"][0]["already"].is_string(), "{r}");
+    assert_eq!(r["scheduled"][0]["in_words"], "Today at 16:30", "{r}");
+    assert_eq!(l.ids().len(), 1);
+}
+
 #[test]
 fn one_changed_by_hand_is_shown_and_left_alone() {
     let l = L::locked("edited");

@@ -179,8 +179,8 @@ impl Planned {
                     && !matches!(self.status, Status::Waiting | Status::Running)))
     }
 
-    /// It will do just this, at the same time.
-    fn is(&self, group: &[Action], timing: &Timing, now: i64) -> bool {
+    /// It will do just this, at the same time or up to `apart` seconds from it.
+    fn is(&self, group: &[Action], timing: &Timing, now: i64, apart: i64) -> bool {
         let Some(c) = &self.command else { return false };
         let mut ids: Vec<&str> = group.iter().map(|a| a.entity.entity_id.as_str()).collect();
         let mut theirs: Vec<&str> = c.entity_ids.iter().map(String::as_str).collect();
@@ -193,8 +193,10 @@ impl Planned {
                 .iter()
                 .all(|a| a.service == c.service && a.data == c.data)
             && c.timing.repeat() == timing.repeat()
-            && self.next.is_some()
-            && self.next == timing.next(now, &zone)
+            && self
+                .next
+                .zip(timing.next(now, &zone))
+                .is_some_and(|(a, b)| (a - b).abs() <= apart)
     }
 
     /// As `later.list` gives it to the body (control.rs).
@@ -272,7 +274,7 @@ impl Board {
 }
 
 /// Seconds east of UTC on this device's clock.
-fn zone(t: i64) -> i64 {
+pub(super) fn zone(t: i64) -> i64 {
     clock::local(t).offset
 }
 
@@ -489,22 +491,25 @@ impl Brain {
             return Ok(r);
         }
         let lang = Lang::of(&self.language());
-        let words = crate::house::when_text(&timing, board.now, &zone, lang);
-        let entry = |id: &str, name: &str| {
-            json!({"id": id, "what": name, "in_words": words, "repeat": repeat.name(),
-                "when": timing.next(board.now, &zone).map(local_time_text)})
+        let in_words = |t: &Timing| crate::house::when_text(t, board.now, &zone, lang);
+        let words = in_words(&timing);
+        let entry = |id: &str, name: &str, t: &Timing| {
+            json!({"id": id, "what": name, "in_words": in_words(t), "repeat": repeat.name(),
+                "when": t.next(board.now, &zone).map(local_time_text)})
         };
         // The same command twice (the model calls again, or somebody else asked for it): one.
         // Not one that is about to be deleted.
         let half = self.half_made();
+        let apart = self.answered().map_or(0, |_| later::NEAR);
         let mut scheduled = Vec::new();
         let mut new = |g: &Vec<Action>| {
             let there = board
                 .items
                 .iter()
-                .find(|p| p.is(g, &timing, board.now) && !half.contains(&p.id));
+                .find(|p| p.is(g, &timing, board.now, apart) && !half.contains(&p.id));
             if let Some(p) = there {
-                let mut e = entry(&p.id, &p.name);
+                let theirs = p.command.as_ref().map_or(timing, |c| c.timing);
+                let mut e = entry(&p.id, &p.name, &theirs);
                 e["already"] = json!("it was set before: nothing new was made");
                 scheduled.push(e);
             }
@@ -525,7 +530,7 @@ impl Brain {
         for g in &allow {
             let c = self.command(g, timing, &room);
             match self.make(ha, &c, g, Pass::Asked, board.now, &making) {
-                Ok(()) => scheduled.push(entry(&c.id, &self.shown_name(&c.name))),
+                Ok(()) => scheduled.push(entry(&c.id, &self.shown_name(&c.name), &timing)),
                 Err(e) => failed.push(format!("{}: {}", self.shown_name(&c.name), e.text)),
             }
         }

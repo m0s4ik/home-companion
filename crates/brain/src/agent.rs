@@ -1282,19 +1282,35 @@ impl Brain {
         (id, text)
     }
 
+    /// The question that the open turn answered with a plain yes or no. What the model calls
+    /// again in such a turn is what it had asked, also when "in half an hour" comes out a minute
+    /// later than before: its clock went on.
+    fn answered(&self) -> Option<i64> {
+        let id = self.open_turn()?.answers?;
+        let qs = lock(&self.questions);
+        qs.live
+            .iter()
+            .chain(qs.run.iter().map(|(q, _)| q))
+            .chain(qs.closed.iter())
+            .any(|q| q.id == id && !matches!(q.state, State::Open | State::Expired { .. }))
+            .then_some(id)
+    }
+
     /// The question these actions already have in this turn, as `home_control` reports it:
     /// None when there is none (a new one is asked).
     fn known_question(&self, actions: &[Action], needs: Needs, then: &Then) -> Option<Value> {
         let key = crate::house::key_of(actions);
         let open = self.open_turn()?;
+        let answered = self.answered();
         let same_turn = |q: &Question| q.turn == Some(open.seq) || open.answers == Some(q.id);
+        let same = |q: &Question| q.then == *then || (answered == Some(q.id) && q.then.near(then));
         let qs = lock(&self.questions);
         let q = qs
             .live
             .iter()
             .chain(qs.run.iter().map(|(q, _)| q))
             .chain(qs.closed.iter())
-            .find(|q| q.key == key && q.needs == needs && q.then == *then && same_turn(q))?;
+            .find(|q| q.key == key && q.needs == needs && same(q) && same_turn(q))?;
         // What a yes did: a command for later is not done, it is set.
         let (did, state) = match q.then {
             Then::Do => ("done", "done"),
@@ -1323,6 +1339,12 @@ impl Brain {
                 r["failed"] = json!(failed);
             }
             _ => {}
+        }
+        // When it was set for: maybe not what this call says.
+        if let (Then::Schedule(timing), true) = (&q.then, r.get(did).is_some()) {
+            let lang = crate::house::Lang::of(&self.language());
+            let now = self.now_ms() / 1000;
+            r["in_words"] = json!(crate::house::when_text(timing, now, &planned::zone, lang));
         }
         log::info!(event = "brain_gate", gate = "known", state = q.state.name(); "question {} asked again", q.id);
         Some(r)

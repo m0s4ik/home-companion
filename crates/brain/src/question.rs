@@ -77,6 +77,16 @@ pub enum Then {
     Cancel(String),
 }
 
+impl Then {
+    /// The same, give or take the few minutes of [`Timing::near`].
+    pub fn near(&self, other: &Then) -> bool {
+        match (self, other) {
+            (Then::Schedule(a), Then::Schedule(b)) => a.near(b),
+            _ => self == other,
+        }
+    }
+}
+
 /// Where an answer came from (or why the question closed without one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
