@@ -1587,14 +1587,25 @@ fn a_name_quoted_and_not_given() {
             "repeat_words": "Tutti i sabati"}));
         assert_eq!(ids, ["light.luce_prova"], "{r}");
 
-        // Cut short, and the rest of the name is in the sentence: only after a yes, as ever.
+        // Cut short, it is not guessed: which one, and the model calls again with it.
+        for (said, words) in [
+            ("Abbassa la tapparella prova.", "la tapparella"),
+            ("Abbassa la tapparella prova.", ""),
+            ("Abbassa la tapparella di prova.", "la tapparella"),
+        ] {
+            h.say(said, false);
+            let e = h.no(call("close_cover", "cover", words));
+            assert!(e.contains("cover.prova") && e.contains("entity_id"), "{e}");
+        }
         h.say("Abbassa la tapparella prova.", false);
-        for words in ["la tapparella", "la tapparella prova"] {
-            let r = h.control(call("close_cover", "cover", words));
+        let mut again = call("close_cover", "cover", "la tapparella prova");
+        for _ in 0..2 {
+            let r = h.control(again.clone());
             assert_eq!(
                 r["asked"]["question"], "Chiudo Tapparella prova?",
-                "{here}: {words}: {r}"
+                "{here}: {r}"
             );
+            again["entity_id"] = json!("cover.prova");
         }
         // Misheard: which there are, and what to do.
         h.say("Abbassa la taparella prova.", false);
@@ -1619,7 +1630,9 @@ fn a_name_quoted_and_not_given() {
         h.turns_on(json!({"area": here, "place_words": ""}), own);
 
         h.say("Lasciamo la scena prova.", false);
-        let r = h.control(call("turn_on", "scene", "la scena prova"));
+        let mut scene = call("turn_on", "scene", "la scena prova");
+        scene["entity_id"] = json!("scena prova");
+        let r = h.control(scene);
         assert!(
             r["error"].is_null() && r.to_string().contains("Scena prova"),
             "{r}"
@@ -1746,19 +1759,26 @@ fn a_name_quoted_and_not_sure() {
         assert!(ids.is_empty() && r["error"].is_string(), "{said}: {r}");
     }
     assert_eq!(h.done(), NONE);
-    // The very name is the lamp's, not the room's; and a homonym here is the one of this room.
+    // Several are called so, or a room is said too: not the whole name of one.
+    for (said, words, id) in [
+        (
+            "Accendi la luce soffitto",
+            "la luce soffitto",
+            "light.d_here",
+        ),
+        (
+            "Accendi il lampadario in cucina",
+            "il lampadario in cucina",
+            "light.s_second",
+        ),
+    ] {
+        h.say(said, false);
+        let e = h.no(json!({"domain": "light", "service": "turn_on", "place_words": words}));
+        assert!(e.contains(id) && e.contains("entity_id"), "{said}: {e}");
+    }
+    // The very name is the lamp's, not the room's.
     h.say("Accendi la luce cucina", false);
     h.turns_on(json!({"place_words": "la luce cucina"}), &["light.cucina"]);
-    h.say("Accendi la luce soffitto", false);
-    h.turns_on(
-        json!({"place_words": "la luce soffitto"}),
-        &["light.d_here"],
-    );
-    h.say("Accendi il lampadario in cucina", false);
-    h.turns_on(
-        json!({"place_words": "il lampadario in cucina"}),
-        &["light.s_second"],
-    );
 }
 
 /// The PIN and the room lock come after the target, however it was found.
@@ -1823,4 +1843,553 @@ fn a_name_quoted_without_a_sentence() {
         "place_words": "tutte le luci"}),
     );
     assert!(e.contains("no exposed light"), "{e}");
+}
+
+/// What `home_control`, now, and `home_later`, tomorrow at eight, do with the words alone: "" for
+/// an error, which must say how to go on.
+fn alone(h: &mut H, said: &str, domain: &str, service: &str, words: &str) -> [String; 2] {
+    let args = json!({"domain": domain, "service": service, "place_words": words});
+    let what = |r: &Value, ids: Vec<String>| {
+        if let Some(e) = r["error"].as_str() {
+            assert!(ids.is_empty(), "{said}: {ids:?}");
+            assert!(e.contains("entity_id"), "{said} ({words}): {e}");
+            assert!(e.contains("except"), "{said} ({words}): {e}");
+            return String::new();
+        }
+        let question = r["asked"]["question"].as_str();
+        question.map_or(ids.join(" "), String::from)
+    };
+    h.say(said, false);
+    let r = h.control(args.clone());
+    let done = h.done();
+    let now = what(&r, done);
+    // The hour in the same words the name has around it.
+    h.say(&format!("Domani alle otto. {said}"), false);
+    let (r, ids) = h.plans(args);
+    [now, what(&r, ids)]
+}
+
+/// A number, "grande" or "giorno" after a name makes it another one: neither the lamp nor the room
+/// called like the rest of it. The words quoted whole, cut short, or none.
+#[test]
+fn a_name_with_a_word_more_is_another_one() {
+    let lamp: &[_] = &[("light.studio", "Luce studio", "Soffitta")];
+    let two: &[_] = &[lamp[0], ("light.studio2", "Luce studio 2", "Cucina")];
+    let here: &[_] = &[
+        ("light.studio", "Luce studio", "Sala giochi"),
+        two[1],
+        ("light.giorno", "Luce studio giorno", "Cucina"),
+    ];
+    let rooms: &[_] = &[
+        ("light.camera", "Abat-jour", "Camera"),
+        ("light.camera2", "Applique", "Camera 2"),
+    ];
+    let blinds: &[_] = &[
+        ("cover.studio", "Tapparella studio", "Soffitta"),
+        ("cover.studio2", "Tapparella studio 2", "Cucina"),
+    ];
+    // The devices, the sentence, the words, and what is done with these alone ("" = nothing).
+    let cases = [
+        (two, "Accendi la luce studio due", "la luce studio due", ""),
+        (two, "Accendi la luce studio due", "la luce studio", ""),
+        (two, "Accendi la luce studio due", "la luce", ""),
+        (two, "Accendi la luce studio due", "", ""),
+        (
+            two,
+            "Accendi la luce studio 2",
+            "la luce studio 2",
+            "light.studio2",
+        ),
+        (two, "Accendi la luce studio 2", "la luce studio", ""),
+        (two, "Accendi la luce studio 2", "la luce", ""),
+        (
+            two,
+            "Accendi la luce studio",
+            "la luce studio",
+            "light.studio",
+        ),
+        (two, "Accendi la luce studio, 2", "la luce studio", ""),
+        (lamp, "Accendi la luce studio due", "la luce studio due", ""),
+        (lamp, "Accendi la luce studio due", "la luce studio", ""),
+        (
+            lamp,
+            "Accendi la luce studio grande",
+            "la luce studio grande",
+            "",
+        ),
+        (lamp, "Accendi la luce studio grande", "la luce studio", ""),
+        (lamp, "Accendi la luce studio grande", "la luce", ""),
+        (lamp, "Accendi la luce studio grande", "", ""),
+        (lamp, "Accendi la grande luce studio", "la luce studio", ""),
+        (
+            lamp,
+            "Accendi la luce studio giorno",
+            "la luce studio giorno",
+            "",
+        ),
+        (lamp, "Accendi la luce studio giorno", "la luce studio", ""),
+        (lamp, "Accendi la luce studio notte", "la luce studio", ""),
+        (
+            here,
+            "Accendi la luce studio 2",
+            "la luce studio 2",
+            "light.studio2",
+        ),
+        (
+            here,
+            "Accendi la luce studio giorno",
+            "la luce studio giorno",
+            "light.giorno",
+        ),
+        (here, "Accendi la luce studio giorno", "la luce studio", ""),
+        (here, "Accendi la luce studio giorno", "la luce", ""),
+        (here, "Accendi la luce studio due", "la luce studio due", ""),
+        (rooms, "Accendi la luce in camera due", "in camera due", ""),
+        (rooms, "Accendi la luce in camera due", "in camera", ""),
+        (rooms, "Accendi la luce in camera due", "la luce", ""),
+        (
+            rooms,
+            "Accendi la luce in camera 2",
+            "in camera 2",
+            "light.camera2",
+        ),
+        (rooms, "Accendi la luce in camera 2", "in camera", ""),
+        (
+            rooms,
+            "Accendi la luce in camera",
+            "in camera",
+            "light.camera",
+        ),
+        (rooms, "Accendi la luce grande in camera", "in camera", ""),
+        (rooms, "Accendi il faretto in camera", "in camera", ""),
+        (rooms, "In camera accendi la luce grande", "in camera", ""),
+        (
+            rooms,
+            "In camera accendi la luce",
+            "in camera",
+            "light.camera",
+        ),
+        (
+            blinds,
+            "Chiudi la tapparella studio due",
+            "la tapparella studio due",
+            "",
+        ),
+        (
+            blinds,
+            "Chiudi la tapparella studio due",
+            "la tapparella studio",
+            "",
+        ),
+        (
+            blinds,
+            "Chiudi la tapparella studio due",
+            "la tapparella",
+            "",
+        ),
+        (
+            blinds,
+            "Chiudi la tapparella studio 2",
+            "la tapparella studio 2",
+            "Tapparella studio 2?",
+        ),
+        (
+            blinds,
+            "Chiudi la tapparella studio",
+            "la tapparella studio",
+            "Tapparella studio?",
+        ),
+        // A light of this room, said with a number the house does not have.
+        (lamp, "Accendi la luce due", "la luce due", ""),
+        // Left out, or not wanted, wherever it is said.
+        (
+            lamp,
+            "Spegni tutto ma lascia accesa la luce studio",
+            "la luce",
+            "",
+        ),
+        (
+            lamp,
+            "Spegni tutto ma lascia accesa la luce studio",
+            "la luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Spegni tutto ma non spegnere la luce studio",
+            "la luce",
+            "",
+        ),
+        (
+            lamp,
+            "Spegni tutto ma non spegnere la luce studio",
+            "la luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Spegni tutto tranne la luce studio",
+            "la luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Spegni tutto, la luce studio no",
+            "la luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Turn everything off but keep the luce studio on",
+            "luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Mach alles aus, nur nicht die Luce studio",
+            "die luce studio",
+            "",
+        ),
+        (
+            lamp,
+            "Doe alles uit behalve de luce studio",
+            "de luce studio",
+            "",
+        ),
+        // A value, an hour, a while: they are no part of the name.
+        (
+            lamp,
+            "Metti la luce studio al 50 per cento",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Metti la luce studio al cinquanta per cento",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Metti la luce studio all'ottanta per cento",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Metti la luce studio 50 per cento",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio alle otto",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio alle 8:30",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio fra due minuti",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Fra due minuti accendi la luce studio",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio tra mezz'ora",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio domani alle otto",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio, per favore",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Accendi la luce studio e chiudi la tapparella",
+            "la luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Turn the luce studio on at eight",
+            "the luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Set the luce studio to 50 percent, please",
+            "the luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Mach die Luce studio um acht aus",
+            "die luce studio",
+            "light.studio",
+        ),
+        (
+            lamp,
+            "Zet de luce studio op 50 procent",
+            "de luce studio",
+            "light.studio",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (n, (devices, said, words, does)) in cases.into_iter().enumerate() {
+        let mut h = H::with(&format!("more-{n}"), &WORDS[1], |f| {
+            for (id, name, area) in devices {
+                add(f, id, name, area);
+            }
+        });
+        let (domain, service) = match said.contains("tapparella") && !said.contains("luce") {
+            true => ("cover", "close_cover"),
+            false => ("light", "turn_on"),
+        };
+        for did in alone(&mut h, said, domain, service, words) {
+            let ok = match does {
+                "" => did.is_empty(),
+                question if question.ends_with('?') => did.ends_with(question),
+                id => did == id,
+            };
+            if !ok {
+                wrong.push(format!("{said} / {words}: {did:?}, not {does:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Nothing named is this room, also with the words for it.
+    for (said, domain, service, words, does) in [
+        (
+            "Accendi la luce",
+            "light",
+            "turn_on",
+            ["", "la luce"],
+            "light.here_1 light.here_2",
+        ),
+        (
+            "Chiudi la tapparella",
+            "cover",
+            "close_cover",
+            ["", "la tapparella"],
+            "Tapparella sinistra?",
+        ),
+    ] {
+        for words in words {
+            let mut h = H::new("more-none", &WORDS[1]);
+            let did = alone(&mut h, said, domain, service, words);
+            assert!(did.iter().all(|d| d.ends_with(does)), "{said}: {did:?}");
+        }
+    }
+}
+
+/// The calls a real model made on 28 December 2026, both rounds, each with its sentence: the device
+/// is in the room to try things in and held to it. What is done at once, or planned, then the question
+/// (the rest of the room's covers is a garage, never opened by voice); "!": an error with this name.
+#[test]
+fn the_real_calls_with_their_sentence() {
+    let mut h = trial("trial-real", "Stanza di prova");
+    h.b.set_room_lock(Some("stanza_di_prova")).unwrap();
+    let light = |service: &str, words: &str| json!({"domain": "light", "service": service, "place_words": words});
+    let cover = |service: &str, words: &str| json!({"domain": "cover", "service": service, "place_words": words});
+    let with = |mut a: Value, more: Value| {
+        for (k, v) in more.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let at = |when: &str| json!({"when": when, "repeat": "once"});
+    let calls: Vec<(&str, Value, &str)> = vec![
+        (
+            "Accendi la luce, prova.",
+            light("turn_on", ""),
+            "light.lampada_prova light.luce_prova",
+        ),
+        (
+            "metti la luce prova al cinquanta per cento.",
+            with(
+                light("turn_on", "la luce prova"),
+                json!({"entity_id": "luce prova", "data": {"brightness_pct": 50}}),
+            ),
+            "light.luce_prova",
+        ),
+        (
+            "Abbassa la tapparella prova.",
+            cover("close_cover", "la tapparella"),
+            "!cover.prova",
+        ),
+        (
+            "Domani alle otto accendi la luce finta.",
+            with(
+                light("turn_on", "la luce finta"),
+                json!({"entity_id": "luce finta", "when": EIGHT}),
+            ),
+            "Domani alle 8:00: per accendere Luce finta serve il PIN.",
+        ),
+        (
+            "Spegni tutte le luci.",
+            with(
+                light("turn_off", "tutte le luci"),
+                json!({"area": "whole house"}),
+            ),
+            "light.lampada_prova light.luce_prova Per spegnere 7 luci serve il PIN.",
+        ),
+        (
+            "Lasciamo la scena prova.",
+            json!({"domain": "scene", "entity_id": "scena prova", "service": "turn_on", "place_words": "la scena prova"}),
+            "Per attivare Scena prova serve il PIN.",
+        ),
+        (
+            "Alfred, accendi la luce finta.",
+            light("turn_on", "la luce finta"),
+            "Per accendere Luce finta serve il PIN.",
+        ),
+        (
+            "Ogni giorno feriale alle sette apri la tapparella prova.",
+            with(
+                cover("open_cover", "la tapparella prova"),
+                json!({"entity_id": "tapparella prova", "when": "2026-11-09T07:00:00+01:00", "repeat": "weekdays", "repeat_words": "Ogni giorno feriale"}),
+            ),
+            "Dal lunedì al venerdì alle 7:00 apro Tapparella prova?",
+        ),
+        (
+            "Tra due minuti speggi la luce prova.",
+            with(
+                light("turn_off", "la luce prova"),
+                at("2026-11-08T16:02:00+01:00"),
+            ),
+            "light.luce_prova",
+        ),
+        (
+            "Spegni la luce",
+            light("turn_off", ""),
+            "light.lampada_prova light.luce_prova",
+        ),
+        (
+            "Accendi la lampada prova al trenta per cento",
+            json!({"entity_id": "lampada prova", "service": "turn_on", "data": {"brightness_pct": 30}, "place_words": "la lampada prova"}),
+            "light.lampada_prova",
+        ),
+        (
+            "Spegni le luci tranne la lampada prova",
+            with(
+                light("turn_off", "le luci tranne la lampada prova"),
+                json!({"area": "whole house", "except": ["Lampada prova"]}),
+            ),
+            "light.luce_prova Per spegnere 7 luci serve il PIN.",
+        ),
+        (
+            "Chiudi la tapparella",
+            cover("close_cover", ""),
+            "Chiudo Tapparella prova?",
+        ),
+        (
+            "Apri la tapparella",
+            cover("open_cover", "la tapparella"),
+            "Apro Tapparella prova?",
+        ),
+        (
+            "Spegni la luce in cucina",
+            with(light("turn_off", "in cucina"), json!({"area": "Cucina"})),
+            "Per spegnere Luce lavello e Luce tavolo serve il PIN.",
+        ),
+        (
+            "Accendi la luce nella stanza di prova",
+            with(
+                light("turn_on", "nella stanza di prova"),
+                json!({"area": "stanza di prova"}),
+            ),
+            "light.lampada_prova light.luce_prova",
+        ),
+        (
+            "Fra un minuto spegni la luce",
+            with(
+                light("turn_off", ""),
+                json!({"when": "2026-11-08T16:01:00+01:00"}),
+            ),
+            "light.lampada_prova light.luce_prova",
+        ),
+        (
+            "Domani sera alle nove spegni la luce prova",
+            with(light("turn_off", ""), at("2026-11-09T21:00:00+01:00")),
+            "!light.luce_prova",
+        ),
+        (
+            "Tutti i sabati alle dieci accendi la luce prova",
+            with(
+                light("turn_on", "la luce prova"),
+                json!({"when": "2026-11-14T10:00:00+01:00", "repeat": "weekly", "repeat_words": "Tutti i sabati"}),
+            ),
+            "light.luce_prova",
+        ),
+        (
+            "Spegni tutte le luci di casa",
+            with(
+                light("turn_off", "tutte le luci di casa"),
+                json!({"area": "whole house"}),
+            ),
+            "light.lampada_prova light.luce_prova Per spegnere 7 luci serve il PIN.",
+        ),
+        (
+            "Alle otto metti la tapparella al venti per cento",
+            with(
+                cover("set_cover_position", "la tapparella"),
+                json!({"data": {"position": 20}, "when": EIGHT}),
+            ),
+            "Domani alle 8:00 sposto Tapparella prova al 20%?",
+        ),
+        (
+            "Spegni la luce e chiudi la tapparella",
+            light("turn_off", ""),
+            "light.lampada_prova light.luce_prova",
+        ),
+        (
+            "Spegni la luce e chiudi la tapparella",
+            cover("close_cover", ""),
+            "Chiudo Tapparella prova?",
+        ),
+        (
+            "Abbassa la taparella prova.",
+            cover("close_cover", "la taparella prova"),
+            "!cover.prova",
+        ),
+    ];
+    for (said, args, does) in calls {
+        h.say(said, false);
+        let (r, mut ids) = match args["when"].is_string() {
+            true => h.plans(args.clone()),
+            false => {
+                let r = h.control(args.clone());
+                (r, h.done())
+            }
+        };
+        ids.sort();
+        if let Some(name) = does.strip_prefix('!') {
+            let e = r["error"].as_str().unwrap_or_default();
+            assert!(ids.is_empty() && e.contains(name), "{said}: {r}");
+            assert!(e.contains("entity_id"), "{said}: {e}");
+            continue;
+        }
+        ids.extend(r["asked"]["question"].as_str().map(String::from));
+        assert_eq!(ids.join(" "), does, "{said}: {r}");
+    }
 }

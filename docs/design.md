@@ -109,9 +109,12 @@ other covers and valves only after a spoken yes the satellite heard).
   light", "here"): this device's room, and a call for any other place is refused, unless it is for the only fan, heating
   or TV of the house. Words that were said: the call is done **as it is**, unless they are the very name of another room
   or device; a name that devices of several rooms share, their room's own name left out ("Kitchen chandelier"), is this
-  room's, or it is asked. Words that were said and no target with them (models forget `entity_id`): when they are the
-  whole name of one device of the kind, or of a room, that is the target, since the user said it; homonyms as above;
-  anything less sure (a word more, something left out, another kind) is refused with the devices they may be.
+  room's, or it is asked. Words that were said and no target with them (models forget `entity_id`): only when they are,
+  but for articles and prepositions, exactly the whole name of one device of the kind, or of a room, that is the target.
+  Nothing beside them in the sentence may change the name ("desk lamp two", "the big desk lamp"; an hour or a value with
+  its preposition does not), and the sentence has no "but", "not" or "leave". All the rest is refused with the names they
+  may be, also a name cut short ("the blind" of "close the test blind"): the model calls again by itself, so a refusal
+  costs little and the wrong lamp a lot.
   The brain never swaps one target for another: it does what it was given, or refuses with what
   to do instead. The whole house needs words that say all of it ("all the lights"), or something left out in the
   sentence, which is a parameter (`except`), and no room, nor "here", in the same command. A repeat has its own words

@@ -670,7 +670,7 @@ here | | Spegni la luce, dormiamo
 Cameretta | nella camera dei bambini | Spegni la luce nella camera dei bambini
 here | | Spegni la luce della camera
 @ it-3 / Cameretta
-here | | Spegni la luce in camera
+Camera | in camera | Spegni la luce in camera
 here | | Spegni la luce, vado a letto
 Camera | in camera dei genitori | Spegni la luce in camera dei genitori
 Camera | in camera di mamma e papà | Spegni la luce in camera di mamma e papà

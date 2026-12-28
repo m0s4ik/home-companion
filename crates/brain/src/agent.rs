@@ -26,7 +26,7 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod planned;
-pub(crate) use planned::is_time;
+pub(crate) use planned::{is_number, is_time};
 
 pub struct Brain {
     cfg: Config,

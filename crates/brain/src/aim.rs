@@ -10,9 +10,11 @@
 //!   device's room is meant, and a target anywhere else is refused;
 //! - words that were said: what the model gives is done as it is. It is refused only when they
 //!   are the very name of another room or device, or of devices in several rooms;
-//! - the whole house: the words say all of it, or the sentence leaves something out.
-//! - words that were said, and no target given with them: the one device of the kind they are the
-//!   whole name of, or the room; anything less sure is refused, with the devices they may be.
+//! - the whole house: the words say all of it, or the sentence leaves something out;
+//! - no target given: words that were said are one only when they are exactly the whole name of one
+//!   device of the kind, or of a room, and nothing beside them in the sentence may change it. All
+//!   the rest is refused, with the names they may be: the model calls again by itself, and a
+//!   refusal costs far less than the wrong lamp.
 //!
 //! The target is never swapped for another: a call is carried out, or it means this room because
 //! nothing was named, or it is refused with what to do instead. All of it comes before the gates,
@@ -20,9 +22,7 @@
 //! nothing to check, and the model is taken at its word; the name of one device in `place_words` is
 //! then as good as its `entity_id`.
 
-use std::ops::Range;
-
-use crate::agent::{candidates, is_time, resolve_entity};
+use crate::agent::{candidates, is_number, is_time, resolve_entity};
 use crate::ha::{Entity, Room};
 use crate::intercom::{self, words};
 use crate::safety::acts_anywhere;
@@ -253,6 +253,9 @@ const SINCE: &str = "che perche quando mentre prima dopo because when while befo
 const ARE: &str = "sono ci c stanno are";
 const LEAVE: &str = "lasci* leave keep lass laat";
 const NOT: &str = "no non not nicht nein niet nee";
+/// More words that say no, or something else.
+const NEVER: &str = "senza mai invece anziche don dont never without instead kein* nie ohne statt geen nooit \
+     zonder";
 /// Before a room's name: "in the kitchen", "di Marco".
 const IN: &str = "in nel nello nella nei nelle nell del dello della dei delle dell di da dal dalla sul sulla im \
      vom von of on auf op van";
@@ -278,6 +281,24 @@ const ASIDE: &str = "per favore piacere cortesia gentil* grazie mille prego ehi 
 const MOVES: &str = "tir* alza* abbass* mett* turn* pull* put raise* lower* mach* dreh* fahr* lass doe laat \
      haal trek";
 const WAYS: &str = "su giu up down hoch runter rauf herunter omhoog omlaag";
+
+/// What may follow a name in the sentence and is no part of it ([`ends_there`]): a courtesy, the
+/// other half of a verb ("turn the lamp off"),
+const COURTESY: &str = "per favore piacere cortesia grazie alfred ora adesso subito pure anche si please thanks \
+     thank you now too yes bitte danke jetzt gleich mal auch ja alsjeblieft alstublieft graag nu ook ok okay";
+const PARTICLES: &str = "on off an aus ein uit aan";
+/// when ("tomorrow", "every day"),
+const WHEN: &str = "domani dopodomani domattina oggi stasera stanotte stamattina ogni tutti tutte tomorrow today \
+     tonight every each heute morgen ubermorgen jede* vandaag vanavond vannacht overmorgen elke elk iedere ieder";
+/// before an hour, a while or a value ("at half past eight", "in an hour", "to 50 percent").
+const UNTIL: &str = "a al all alla alle allo dalle fino entro verso fra tra per in at to by for from until um auf \
+     fur bis ab gegen om op over voor tot tegen vanaf";
+const ABOUT: &str = "un una mezz mezza le the a an half about circa ein eine einer einem einen halben etwa een \
+     ongeveer";
+const HOW_MUCH: &str = "ora quarto massimo minimo meta maximum minimum max min maximal";
+/// Of a share or a temperature, after its number.
+const PERCENT: &str =
+    "percent percento prozent procent gradi grado degrees degree grad graden graad";
 
 const DAY: &str = "giorno giorni sera sere mattin* pomerigg* day days morning* evening* afternoon* tag tage \
      tagen abend* morgen* nachmittag* vormittag* dag dagen avond* ochtend* middag*";
@@ -458,13 +479,6 @@ fn quoted(name: &str, quote: &[String]) -> bool {
     !name.iter().all(|w| is_kind(w)) && name.iter().all(|w| quote.contains(w))
 }
 
-/// Something is left out in the sentence, or what begins at `at` is not wanted: "all but the
-/// kitchen", "not the desk lamp".
-fn leaves_out(text: &[String], at: usize) -> bool {
-    let before = text[..at].iter().rev().find(|w| !small(w));
-    text.iter().any(|w| is(BUT, w)) || before.is_some_and(|w| is(NOT, w))
-}
-
 /// Neither the quote nor the sentence is for another kind: "the kitchen blind" is not its lights.
 fn of_this_kind(said: &Said, q: &[String], domain: &str) -> bool {
     let text = said.find(q).map(words).unwrap_or_default();
@@ -473,20 +487,85 @@ fn of_this_kind(said: &Said, q: &[String], domain: &str) -> bool {
         && (kinds.peek().is_none() || kinds.any(|w| is_kind_of(domain, w)))
 }
 
-/// The words are together in what was said, whatever the small ones between them, and are not what
-/// to leave out. The kind may be the model's own, when the sentence has none.
-fn in_one_piece(said: &Said, q: &[String]) -> bool {
-    let place: Vec<String> = q.iter().filter(|w| !is_kind(w)).cloned().collect();
-    let Some(sentence) = said.find(q).or_else(|| said.find(&place)) else {
+/// A sentence leaves something out, or says not to: "all but the kitchen", "leave the lamp on".
+fn leaves_out(sentence: &[String]) -> bool {
+    let out = |w: &String| [BUT, NOT, NEVER, LEAVE].iter().any(|l| is(l, w));
+    sentence.iter().any(out)
+}
+
+/// The words are together in what was said, whatever the small ones between them, wherever they
+/// are, and nothing beside them may be more of the name, or of another one.
+fn stand_alone(said: &Said, q: &[String], domain: &str, room: bool) -> bool {
+    let text = words(said.find(q).unwrap_or_default());
+    if leaves_out(&text) || leaves_out(&words(&said.text)) {
         return false;
-    };
-    let text = words(sentence);
-    let own = text.iter().any(|w| is_kind(w));
-    let quote = if own { q } else { &place };
+    }
     let big = text.iter().enumerate().filter(|(_, w)| !small(w));
     let big: Vec<(usize, &String)> = big.collect();
-    let mut at = big.windows(quote.len().max(1));
-    at.any(|t| t.iter().map(|(_, w)| *w).eq(quote) && !leaves_out(&text, t[0].0))
+    let at = big.windows(q.len().max(1));
+    let mut at = at
+        .filter(|t| t.iter().map(|(_, w)| *w).eq(q))
+        .map(|t| (t[0].0, t[t.len() - 1].0))
+        .peekable();
+    at.peek().is_some()
+        && at.all(|(from, to)| {
+            begins_there(&text[..from], domain, room) && ends_there(&text[to + 1..], domain, room)
+        })
+}
+
+/// What is before a name is no part of it: its article, or the verb; not "the big desk lamp".
+/// The time may be before it ("at eight in the kitchen"). Before a room, the kind too ("the light
+/// in the kitchen"), but no lamp of its own.
+fn begins_there(before: &[String], domain: &str, room: bool) -> bool {
+    if !room && before.last().is_some_and(|w| is(ARTICLES, w)) {
+        return true;
+    }
+    let Some(i) = before.iter().rposition(|w| !small(w)) else {
+        return true;
+    };
+    let w = &before[i];
+    let at = i > 0 && is(UNTIL, &before[i - 1]);
+    (at && is_time(w))
+        || [VERBS, COURTESY, PARTICLES, AND].iter().any(|l| is(l, w))
+        || (room && is_kind_of(domain, w) && begins_there(&before[..i], domain, false))
+}
+
+/// What is after a name is no part of it: nothing, a verb, a courtesy, a time, a value, another
+/// command. A number by itself ("desk lamp two") or "day" is never a time, and a word that is not
+/// known here may be of the name.
+fn ends_there(after: &[String], domain: &str, room: bool) -> bool {
+    let Some((w, rest)) = after.split_first() else {
+        return true;
+    };
+    let percent = |r: &[String]| {
+        r.first().is_some_and(|w| is(PERCENT, w)) || r.starts_with(&["per".into(), "cento".into()])
+    };
+    let value = || {
+        let r = &rest[rest.iter().take_while(|w| is(ABOUT, w)).count()..];
+        r.first().is_some_and(|w| is_time(w) || is(HOW_MUCH, w))
+            || percent(r.get(1..).unwrap_or(&[]))
+    };
+    // "The lamp that is in the kitchen" says which one.
+    let which = || {
+        rest.first()
+            .is_some_and(|w| is(ARE, w) || is("e is ist", w))
+    };
+    let on = [VERBS, COURTESY, PARTICLES].iter().any(|l| is(l, w))
+        || (domain == "cover" && is(WAYS, w))
+        || (room && (is(ARTICLES, w) || is_kind_of(domain, w)));
+    is(AND, w)
+        || (is(SINCE, w) && !which())
+        || [WHEN, WEEKDAYS, WORKING_DAYS, OFTEN]
+            .iter()
+            .any(|l| is(l, w))
+        || percent(rest)
+        || (is(UNTIL, w) && value())
+        || (on && ends_there(rest, domain, room))
+}
+
+/// One after the other in the text.
+fn has_run(text: &[String], run: &[String]) -> bool {
+    !run.is_empty() && text.windows(run.len()).any(|t| t == run)
 }
 
 /// Without the kind: "the kitchen lights" are of the kitchen.
@@ -561,7 +640,7 @@ impl Aim<'_> {
             None => self.at_its_word(call)?,
             Some(said) => {
                 let quote = self.quote(said, call)?;
-                let named = self.only_quoted(said, &quote, call, can)?;
+                let named = self.only_quoted(said, &quote, call)?;
                 let call = named.as_ref().unwrap_or(call);
                 let quote = named
                     .as_ref()
@@ -574,7 +653,12 @@ impl Aim<'_> {
                         .collect::<Targets>()?
                 };
                 if let (Quote::Named(q), Some(given)) = (&quote, &call.words) {
-                    self.agree(q, &words(given), &found)?;
+                    // "The lights but the desk lamp": what is after "but" is in `except`.
+                    let wanted = |all: &[String]| -> Vec<String> {
+                        let but = |w: &&String| call.except.is_empty() || !is(BUT, w);
+                        all.iter().take_while(but).cloned().collect()
+                    };
+                    self.agree(&wanted(q), &wanted(&words(given)), &found)?;
                     self.not_homonyms(q, &found)?;
                     if !call.ids.is_empty() && says_all(given) {
                         self.all_in_its_rooms(said, q, call, &found)?;
@@ -602,15 +686,13 @@ impl Aim<'_> {
         }
         if call.area.is_empty() {
             let given = call.words.as_deref().unwrap_or("");
-            let q = key(given);
-            let named = self.fully_named(&q, given, call.domain);
             let sure = !says_all(given) && call.except.is_empty();
-            return match named.as_slice() {
-                [Means::Device(e)] if sure => Ok(vec![(*e).clone()]),
+            return match self.whole_name(given, call.domain)? {
+                Some(Means::Device(e)) if sure => Ok(vec![e.clone()]),
                 _ => Err(format!(
                     "entity_id, entity_ids or area: which devices? Nothing was done. Call again with one device's \
                      name in entity_id, or a room in area (and domain){}",
-                    self.close_to(&q, call.domain)
+                    self.close_to(&key(given), call.domain)
                 )),
             };
         }
@@ -618,82 +700,56 @@ impl Aim<'_> {
         self.all(call, |e| e.area.trim().to_lowercase() == area)
     }
 
-    /// The call with its target, when the model gave only the user's words for it. Those are the
-    /// whole name of one device, or of a room, or an error says what they may be; None: nothing
-    /// was named, or the call has a target.
+    /// The call with its target, when the model gave only the user's words for it and they are the
+    /// whole name of one; None: the call has a target, or nothing was named, or [`Aim::room`] says
+    /// what is missing.
     fn only_quoted<'s>(
         &'s self,
         said: &Said,
         quote: &Quote,
         call: &Call<'s>,
-        can: &dyn Fn(&Entity) -> bool,
     ) -> Result<Option<Call<'s>>, String> {
         if !call.ids.is_empty() || !call.area.is_empty() || !call.except.is_empty() {
             return Ok(None);
         }
-        let given = call.words.as_deref().unwrap_or("");
-        let to = |e: &Entity, words: &str| Call {
-            ids: vec![e.entity_id.clone()],
-            words: Some(words.to_string()),
-            area: "",
-            domain: call.domain,
-            except: vec![],
-        };
         let Quote::Named(q) = quote else {
-            // "The blind", of "lower the test blind": the rest of the name is in the sentence.
-            let (all, sure) = self.in_full(said, quote, call.domain);
-            let mut left: Vec<&Entity> = all.iter().map(|(e, _)| *e).collect();
-            keep(&mut left, can);
-            keep(&mut left, |e| self.is_here(e));
-            return match left.as_slice() {
+            return match self
+                .named_and_not_given(said, quote, call.domain)
+                .as_slice()
+            {
                 [] => Ok(None),
-                [e] if sure => Ok(Some(to(e, &all[0].1))),
-                many if sure => Err(self.which(many)),
-                left if left.iter().any(|e| self.is_here(e)) => Ok(None),
-                left => Err(self.said_and_not_given(left)),
+                names => Err(format!(
+                    "the user said {}, and there is no entity_id or area for it: nothing was done. If this command \
+                     is for it, call again with it in entity_id (a room: in area) and the user's words for it in \
+                     place_words; if they want it left out or as it is, put it in except; if it is for this device's \
+                     room, with that room in area and place_words \"\"",
+                    names.join(", ")
+                )),
             };
         };
-        if says_all(given) || !in_one_piece(said, q) {
+        let given = call.words.as_deref().unwrap_or("");
+        let named = self.whole_name(given, call.domain)?;
+        let room = matches!(named, Some(Means::Room(_)));
+        if says_all(given)
+            || !stand_alone(said, q, call.domain, room)
+            || self.longer_name(said, q, call.domain)
+        {
             return Ok(None);
         }
-        let named = self.fully_named(q, given, call.domain);
-        let mut devices: Vec<&Entity> = Vec::new();
-        let mut rooms: Vec<&Room> = Vec::new();
-        for n in &named {
-            match n {
-                Means::Device(e) => devices.push(e),
-                Means::Room(r) => rooms.push(r),
+        let (ids, area) = match named {
+            Some(Means::Device(e)) => (vec![e.entity_id.clone()], ""),
+            Some(Means::Room(r)) if of_this_kind(said, q, call.domain) => {
+                (vec![], r.names.first().map_or("", String::as_str))
             }
-        }
-        match (devices.as_slice(), rooms.as_slice()) {
-            ([], [room])
-                if of_this_kind(said, q, call.domain)
-                    && self.all_so_called(room, q, call.domain) =>
-            {
-                Ok(room.names.first().map(|name| Call {
-                    area: name,
-                    words: call.words.clone(),
-                    ids: vec![],
-                    domain: call.domain,
-                    except: vec![],
-                }))
-            }
-            ([], _) => Ok(None),
-            (_, []) => match self.closest(quote, call, devices, can).as_slice() {
-                [e] => Ok(Some(to(e, given))),
-                many => Err(self.which(many)),
-            },
-            _ => Err(format!(
-                "place_words may be the room {} or a device: nothing was done. Call again with the room in area, or \
-                 with the device in entity_id: {}",
-                rooms[0].names.first().map_or("", String::as_str),
-                devices
-                    .iter()
-                    .map(|e| listed(e))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )),
-        }
+            _ => return Ok(None),
+        };
+        Ok(Some(Call {
+            ids,
+            area,
+            words: call.words.clone(),
+            domain: call.domain,
+            except: vec![],
+        }))
     }
 
     /// "The lamp in the study" may be the one there that is called a lamp, not all its lights.
@@ -707,100 +763,94 @@ impl Aim<'_> {
         })
     }
 
-    /// What of a kind these words are the whole name of, with no word left over: its devices, and
-    /// the room. The very name of a device ("la luce cucina") is not the room's.
-    fn fully_named(&self, q: &[String], given: &str, domain: &str) -> Vec<Means<'_>> {
+    /// The one device of a kind these words are the whole name of, or the one room, whatever the
+    /// articles and the prepositions; an error when several devices are called so. The very name of
+    /// a device ("la luce cucina") is not the room's; "la luce della cucina" may be both.
+    fn whole_name(&self, given: &str, domain: &str) -> Result<Option<Means<'_>>, String> {
+        let q = key(given);
+        let called =
+            |e: &&Entity| e.domain() == domain && (key(&e.name) == q || key(&e.full_name()) == q);
+        let mut devices: Vec<&Entity> = self.exposed.iter().filter(called).collect();
+        let ids = self.called(&place(&q));
+        let there = |r: &&Room| ids.contains(&r.id) && self.all_so_called(r, &q, domain);
+        let mut rooms: Vec<&Room> = self.rooms.iter().filter(there).collect();
         let given = words(given);
-        let is_it = |e: &&Entity| {
-            let mut room = self.rooms.iter().filter(|r| r.id == e.area_id);
-            let names = room.next().into_iter().flat_map(|r| &r.names);
-            let names = names.chain([&e.area, &e.device]);
-            let own: Vec<String> = names.chain([&e.name]).flat_map(|n| key(n)).collect();
-            quoted(&e.name, q) && bare(q).iter().all(|w| own.contains(w))
-        };
+        let exactly = |e: &Entity| words(&e.name).len() > 1 && is_called(e, &given);
+        if devices.iter().any(|e| exactly(e)) {
+            devices.retain(|e| exactly(e));
+            rooms.clear();
+        }
+        match (devices.as_slice(), rooms.as_slice()) {
+            ([e], []) => Ok(Some(Means::Device(e))),
+            ([], [r]) => Ok(Some(Means::Room(r))),
+            ([_, _, ..], _) => Err(self.which(&devices)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The sentence has the name of a device of the kind, or of a room, that these words are only
+    /// a part of.
+    fn longer_name(&self, said: &Said, q: &[String], domain: &str) -> bool {
+        let text = words(said.find(q).unwrap_or_default());
         let kind = self.exposed.iter().filter(|e| e.domain() == domain);
-        let devices: Vec<&Entity> = kind.filter(is_it).collect();
-        let exactly = |e: &&&Entity| words(&e.name).len() > 1 && is_called(e, &given);
-        let exact: Vec<&Entity> = devices.iter().filter(exactly).copied().collect();
-        if !exact.is_empty() {
-            return exact.into_iter().map(Means::Device).collect();
-        }
-        let ids = self.called(&place(&bare(q)));
-        let there = self.rooms.iter().filter(|r| ids.contains(&r.id));
-        // The only one of its kind in there is the same either way.
-        let all_there = |r: &Room| {
-            let mut kind = self.exposed.iter().filter(|e| e.domain() == domain);
-            kind.all(|e| e.area_id != r.id || devices.iter().any(|d| d.entity_id == e.entity_id))
-        };
-        let there = there.filter(|r| devices.is_empty() || !all_there(r));
-        let rooms = there.map(Means::Room);
-        rooms
-            .chain(devices.iter().copied().map(Means::Device))
-            .collect()
+        let rooms = self.rooms.iter().flat_map(|r| &r.names);
+        kind.map(|e| &e.name).chain(rooms).any(|name| {
+            let (k, name) = (key(name), words(name));
+            k.len() > q.len() && has_run(&k, q) && has_run(&text, &name)
+        })
     }
 
-    /// The devices of a kind whose whole name (more than a word) is in what was just said, and the
-    /// name; whether the quote, cut short, can only be for them: its kind is said nowhere else, and
-    /// they are not what to leave out. A comma may be the transcription's own ("la luce, prova."),
-    /// but not in "la luce, Marco dorme", and it is never sure.
-    fn in_full(&self, said: &Said, quote: &Quote, domain: &str) -> (Vec<(&Entity, String)>, bool) {
-        let pieces = said.text.split([',', '.', ';', ':', '!', '?']).map(words);
-        let pieces = pieces.enumerate();
-        let text: Vec<(usize, String)> = pieces
-            .flat_map(|(i, p)| p.into_iter().map(move |w| (i, w)))
-            .collect();
-        let whole = |at: &Range<usize>| text[at.start].0 == text[at.end - 1].0;
-        let apart = |at: &Range<usize>| {
-            let (first, last) = (text[at.start].0, text[at.end - 1].0);
-            first != last && text.get(at.end).is_none_or(|(i, _)| *i != last)
+    /// What the sentence names, and the model neither quotes nor gives: a device of the kind by its
+    /// whole name (more than a word), "the light in the" room, "light two". A comma may be the
+    /// transcription's own ("la luce, prova."), but not in "la luce, Marco dorme".
+    fn named_and_not_given(&self, said: &Said, quote: &Quote, domain: &str) -> Vec<String> {
+        let pieces: Vec<&str> = said.text.split([',', '.', ';', ':', '!', '?']).collect();
+        // "Test lamp" is also "the lamp of test", but "the light in the room" is no lamp's name.
+        let plain = |s: &str| -> Vec<String> {
+            let all = words(s).into_iter();
+            all.filter(|w| !is("di of von van", w)).collect()
         };
-        let mut found: Vec<(&Entity, String, Range<usize>)> = Vec::new();
-        for e in self.exposed.iter().filter(|e| e.domain() == domain) {
-            for name in [e.name.clone(), e.full_name()] {
-                let w = words(&name);
-                if w.len() < 2 || key(&name).iter().all(|w| is_kind(w)) {
-                    continue;
-                }
-                let same = |t: &[(usize, String)]| t.iter().map(|(_, w)| w).eq(&w);
-                let at = text.windows(w.len()).position(same);
-                let at = at.map(|i| i..i + w.len());
-                let at = at.filter(|at| whole(at) || apart(at));
-                found.extend(at.map(|at| (e, name, at)));
-            }
-        }
-        // "Luce tavolo", of "luce tavolo grande", is not what was said.
-        let longest = found.iter().map(|(_, _, at)| at.len()).max().unwrap_or(0);
-        found.retain(|(_, _, at)| at.len() == longest);
-        found.dedup_by(|a, b| a.0.entity_id == b.0.entity_id);
-        let sure = match (quote, found.as_slice()) {
-            (Quote::Nothing(q), [(_, name, at), rest @ ..]) => {
-                let kinds = text.iter().enumerate();
-                let mut kinds = kinds.filter(|(_, (_, w))| is_kind_of(domain, w));
-                let name = words(name);
-                whole(at)
-                    && rest.iter().all(|(_, _, other)| other == at)
-                    && !q.is_empty()
-                    && q.iter().all(|w| name.contains(w))
-                    && kinds.all(|(i, _)| at.contains(&i))
-                    && !leaves_out(
-                        &text.iter().map(|(_, w)| w.clone()).collect::<Vec<_>>(),
-                        at.start,
-                    )
-            }
-            _ => false,
+        let device = |e: &&Entity| {
+            let mut names = [e.name.clone(), e.full_name()].into_iter();
+            e.domain() == domain
+                && names.any(|n| {
+                    let (k, name) = (key(&n), plain(&n));
+                    let mut two = pieces.windows(2);
+                    k.len() > 1
+                        && !k.iter().all(|w| is_kind(w))
+                        && (pieces.iter().any(|p| has_run(&plain(p), &name))
+                            || (!self.is_here(e)
+                                && two.any(|p| plain(&p.join(" ")).ends_with(&name))))
+                })
         };
-        (found.into_iter().map(|(e, n, _)| (e, n)).collect(), sure)
-    }
-
-    /// The user said a device's name, and the model neither quotes nor gives it.
-    fn said_and_not_given(&self, named: &[&Entity]) -> String {
-        let named: Vec<String> = named.iter().map(|e| listed(e)).collect();
-        format!(
-            "the user said the name of {}, and there is no entity_id: nothing was done. If this command is for it, \
-             call again with it in entity_id and its whole name in place_words; if it is for this device's room, \
-             with that room in area and place_words \"\"",
-            named.join(", ")
-        )
+        let of_room = |r: &&Room| {
+            let mut names = r.names.iter().map(|n| key(n)).filter(|k| !k.is_empty());
+            r.id != self.here
+                && names.any(|k| {
+                    let after = |p: Vec<String>| {
+                        let mut at = p.windows(k.len() + 1);
+                        at.any(|t| is_kind_of(domain, &t[0]) && t[1..] == k)
+                    };
+                    pieces.iter().any(|p| after(key(p)))
+                })
+        };
+        let numbered = |t: &[String]| {
+            is_kind_of(domain, &t[0])
+                && (is_number(&t[1]) || is("giorno notte day night tag nacht dag", &t[1]))
+                && !t.get(2).is_some_and(|w| is(PERCENT, w) || w == "per")
+        };
+        let text = words(&said.text);
+        let mut text = (0..text.len().saturating_sub(1)).map(|i| &text[i..]);
+        let devices = self.exposed.iter().filter(device).map(listed);
+        let rooms = self.rooms.iter().filter(of_room);
+        let rooms = rooms.filter_map(|r| r.names.first().cloned());
+        let numbered = text.find(|t| numbered(t)).map(|t| t[..2].join(" "));
+        // A room only when the kind was quoted from it: without words, "the light in the kitchen"
+        // may be another command's. Without the parameter, [`Aim::room`] looks for them.
+        let cut = matches!(quote, Quote::Nothing(q) if !q.is_empty());
+        let rooms = rooms.filter(|_| cut);
+        let numbered = numbered.filter(|_| *quote != Quote::Missing);
+        devices.chain(rooms).chain(numbered).collect()
     }
 
     /// The devices that some of these words may be for, to go on from an error.
@@ -878,7 +928,8 @@ impl Aim<'_> {
             return Err(format!(
                 "place_words name something, and there is no area or entity_id for it: nothing was done. Call \
                  again with the room in area{house} or the device in entity_id; if it \
-                 is this device's room, with place_words \"\"; if there is no such room or device here, ask the \
+                 is this device's room, with place_words \"\"; what they want left out or as it is goes in except, never \
+                 in entity_id; if there is no such room or device here, ask the \
                  user which one they mean{}. Areas: {}",
                 match quote {
                     Quote::Named(q) => self.close_to(q, call.domain),

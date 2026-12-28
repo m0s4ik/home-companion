@@ -428,7 +428,7 @@ fn names_a_time(text: &str) -> bool {
 }
 
 /// 0 to 59, in digits or in words, but for "one", which is also an article.
-fn is_number(w: &str) -> bool {
+pub(crate) fn is_number(w: &str) -> bool {
     use reflex::slots::{de_number, en_number, it_number, nl_number};
     static WORDS: LazyLock<HashSet<String>> = LazyLock::new(|| {
         let all = |n| [it_number(n), en_number(n), nl_number(n), de_number(n)];
