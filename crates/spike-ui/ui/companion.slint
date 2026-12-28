@@ -1618,6 +1618,10 @@ export component CompanionWindow inherits Window {
     in property <bool> update-attention: false;
     in property <string> update-install;
     in property <bool> update-busy: false;
+    // The new version is being put in or checked (Rust: `Ui::update_to_watch`): its page has no
+    // way out, until it is over or the service has said nothing for ten minutes.
+    in property <bool> update-held: false;
+    property <bool> update-stays: root.update-held && (root.page == "update" || root.page == "updating");
     // The confirmation before installing: the question and the bundle's SHA-256 to compare.
     in property <[UpdateStep]> update-steps: [];
     // Release candidates offered too (a switch on the page; kept in the user's settings).
@@ -4686,6 +4690,7 @@ export component CompanionWindow inherits Window {
             y: Grid.header-y;
             title: root.t.update-title;
             clock: root.clock;
+            back-shown: !root.update-held;
             back => {
                 root.page = "settings";
             }
@@ -4795,13 +4800,14 @@ export component CompanionWindow inherits Window {
     }
 
     // The install as the Updates page shows it, on a device held to its room and back from the
-    // restart (Rust: `Ui::back_after_update`): to look at, with nothing to touch but the way home.
+    // restart (Rust: `Ui::back_after_update`): to look at, with nothing to touch: it goes home by itself.
     if root.desk && root.desk-page == "updating": Rectangle {
         PageHeader {
             x: Grid.col-x;
             y: Grid.header-y;
             title: root.t.update-title;
             clock: root.clock;
+            back-shown: !root.update-held;
             back => {
                 root.page = "home";
             }
@@ -7619,7 +7625,8 @@ export component CompanionWindow inherits Window {
             label: t.label;
             status: t.status;
             on: t.on;
-            enabled: t.enabled;
+            // (The two that open a page wait while the install under way keeps its own.)
+            enabled: t.enabled && !(root.update-stays && (t.key == "camera" || t.key == "ha"));
             tappable: t.tappable;
             clicked => {
                 root.control-tile(t.key);

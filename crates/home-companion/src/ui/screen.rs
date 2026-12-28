@@ -3454,6 +3454,8 @@ impl<S: Screen> Ui<S> {
             let Some(ui) = ui.upgrade() else { return };
             ui.wake(WakeSource::Touch);
             match key.as_str() {
+                // The install under way keeps its page.
+                "camera" | "ha" if ui.update_holds() => {}
                 "airplay" | "mic" => {
                     let _ = tx.send(CoreEvent::Ui(UiEvent::ControlTile(key)));
                 }
@@ -5769,6 +5771,7 @@ impl<S: Screen> Ui<S> {
                 prerelease: Some(false),
                 ..Default::default()
             });
+            self.screen.set_update_held(true);
         }
         // Sample use for the Home Assistant page's row and the use page.
         if matches!(d.page, "ha" | "usage") {
@@ -6554,6 +6557,7 @@ impl<S: Screen> Ui<S> {
         }
         let v = self.update_view();
         self.screen.set_update(&v);
+        self.screen.set_update_held(self.update_to_watch());
     }
 
     fn update_view(&self) -> UpdateView {
@@ -6773,11 +6777,33 @@ impl<S: Screen> Ui<S> {
         self.on_page(page);
     }
 
-    /// [`UPDATING`] has something to show.
+    /// The new version is being put in or checked: [`UPDATING`] has something to show, and the
+    /// Updates page has no way out by touch.
     fn update_to_watch(&self) -> bool {
         let dir = self.opts.state_dir.as_deref();
         let status = dir.and_then(crate::update::status);
         status.is_some_and(|s| crate::update::under_way(&s, now_unix() as i64))
+    }
+
+    /// The page on screen is the one of an install under way: no touch, key or remote leaves it.
+    /// The voice, the intercom and whatever comes over it do as ever.
+    fn update_holds(&self) -> bool {
+        matches!(self.screen.get_page().as_str(), "update" | UPDATING) && self.update_to_watch()
+    }
+
+    /// The page of an install under way that a mirrored phone covers: its Home button goes back
+    /// there, not past it.
+    fn update_under_mirror(&self) -> Option<&'static str> {
+        let back = {
+            let d = self.desk.borrow();
+            d.mirror.as_ref()?;
+            match d.mirror_back.as_str() {
+                "update" => "update",
+                UPDATING => UPDATING,
+                _ => return None,
+            }
+        };
+        self.update_to_watch().then_some(back)
     }
 
     /// [`UPDATING`] open, and every second after: what the install does; once it is over how it
@@ -7542,6 +7568,13 @@ impl<S: Screen> Ui<S> {
     }
 
     fn on_page(self: &Rc<Self>, page: &str) {
+        if page == "home"
+            && let Some(under) = self.update_under_mirror()
+        {
+            self.screen.set_page(under);
+            self.on_page(under);
+            return;
+        }
         // Behind the PIN: nothing of it starts before that is typed.
         if !self.page_passes(page) {
             return;

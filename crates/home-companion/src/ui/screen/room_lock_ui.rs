@@ -438,7 +438,8 @@ impl<S: Screen> Ui<S> {
         self.show_room_lock();
     }
 
-    /// The pages lock again; one behind the PIN goes home, with its dialogs.
+    /// The pages lock again; one behind the PIN goes home, with its dialogs (the Updates page
+    /// with an install under way: to [`super::UPDATING`]).
     pub(super) fn lock_pages(&self, why: &str) {
         let was = {
             let mut r = self.room_lock.borrow_mut();
@@ -463,8 +464,11 @@ impl<S: Screen> Ui<S> {
         if !listed(LOCK_DIALOGS, &self.screen.get_dialog()) {
             self.screen.set_dialog("");
         }
-        if behind {
-            self.go_home();
+        if page == "update" && self.update_to_watch() {
+            // An install under way stays in sight, on the page that needs no PIN.
+            self.go_to(super::UPDATING);
+        } else if behind {
+            self.go_to("home");
         }
     }
 
@@ -485,10 +489,10 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    fn go_home(&self) {
-        self.screen.set_page("home");
+    fn go_to(&self, page: &str) {
+        self.screen.set_page(page);
         if let Some(me) = self.this.borrow().upgrade() {
-            me.on_page("home");
+            me.on_page(page);
         }
     }
 
@@ -1892,25 +1896,150 @@ pub(super) mod tests {
         (calls.get(), left)
     }
 
-    /// Nothing on it does anything, but the arrow that goes home.
+    /// Nothing on it does anything, not even where the arrow is on the other pages.
     #[test]
     fn an_update_in_sight_has_nothing_to_touch() {
         let (ui, dir, _rx) = updated("lock-update-touch", true);
         installing(&dir, "waiting", 1);
         ui.back_after_update();
-        let (calls, left) = touched_all_over(&ui, "updating");
-        assert_eq!(calls, 0);
-        assert!(left > 0, "the arrow");
+        assert_eq!(touched_all_over(&ui, "updating"), (0, 0));
         assert!(!crate::update::requested(&dir) && ui.room_locked());
         done(&dir);
     }
 
-    /// The same fingers on the Updates page do find its buttons.
+    /// The same fingers on the Updates page do find its buttons and its arrow; not while the new
+    /// version is put in.
     #[test]
     fn the_updates_page_has_something_to_touch() {
         let (ui, dir, _rx) = updated("update-touch", false);
         open(&ui, "update");
-        assert!(touched_all_over(&ui, "update").0 > 0);
+        let (calls, left) = touched_all_over(&ui, "update");
+        assert!(calls > 0 && left > 0);
+        installing(&dir, "installing", 1);
+        ui.refresh_update();
+        assert_eq!(touched_all_over(&ui, "update"), (0, 0));
+        done(&dir);
+    }
+
+    /// A finger where the arrow is: the page it leads to, or the same one.
+    fn arrow(ui: &Screen) -> String {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let position = slint::LogicalPosition::new(576.0, 64.0);
+        let button = PointerEventButton::Left;
+        let window = slint::ComponentHandle::window(&ui.screen);
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        ui.screen.get_page().into()
+    }
+
+    /// The arrow goes while the new version is put in and checked, and is always back after:
+    /// however it ended, and when the service has said nothing for ten minutes.
+    #[test]
+    fn the_arrow_goes_and_comes_back() {
+        let (ui, dir, _rx) = updated("update-arrow", false);
+        for (phase, ago, held) in [
+            ("downloading", 1, false),
+            ("checking", 1, false),
+            ("installing", 1, true),
+            ("installing", 590, true),
+            ("installing", 601, false),
+            ("waiting", 1, true),
+            ("waiting", 601, false),
+            ("waiting", -3_600, false),
+            ("done", 1, false),
+            ("failed", 1, false),
+            ("rolled-back", 1, false),
+        ] {
+            // Each from an install under way on the page, as its second goes by.
+            installing(&dir, "installing", 1);
+            open(&ui, "update");
+            assert_eq!(arrow(&ui), "update");
+            installing(&dir, phase, ago);
+            ui.refresh_update();
+            let to = if held { "update" } else { "settings" };
+            assert_eq!(arrow(&ui), to, "{phase}, {ago} s ago");
+        }
+        // No status at all.
+        installing(&dir, "installing", 1);
+        open(&ui, "update");
+        std::fs::remove_file(crate::update::dir(&dir).join("status")).unwrap();
+        ui.refresh_update();
+        assert_eq!(arrow(&ui), "settings");
+        done(&dir);
+    }
+
+    /// Neither the control center, nor the remote's home, nor a phone's mirroring leads away; the
+    /// voice does as ever.
+    fn keeps_its_page(name: &str, lock: bool, page: &str) {
+        use crate::panel::remote::Refusal;
+        let (ui, dir, _rx) = updated(name, lock);
+        let w = &ui.screen;
+        installing(&dir, "installing", 1);
+        ui.back_after_update();
+        for tile in ["ha", "camera"] {
+            w.set_control_open(true);
+            w.invoke_control_tile(tile.into());
+            assert_eq!((w.get_page(), w.get_dialog()), (page.into(), "".into()));
+        }
+        w.set_control_open(false);
+        assert_eq!(ui.remote_home_now(), Err(Refusal::HomeHere));
+        assert_eq!(w.get_page(), page);
+        // The mirrored phone comes over it as ever; its Home button goes back to the install.
+        let phone = || {
+            Some(crate::ui::screen::MirrorInfo {
+                source: "Phone".into(),
+                width: 1280,
+                height: 720,
+            })
+        };
+        ui.set_mirror(phone());
+        assert_eq!(w.get_page(), "mirror");
+        open(&ui, "home");
+        assert_eq!((w.get_page(), w.get_dialog()), (page.into(), "".into()));
+        ui.set_mirror(None);
+        assert_eq!(w.get_page(), page);
+        // Over: everything leads where it did.
+        ui.set_mirror(phone());
+        installing(&dir, "waiting", 601);
+        open(&ui, "home");
+        assert_eq!(w.get_page(), "home");
+        ui.set_mirror(None);
+        open(&ui, "altro");
+        assert_eq!(ui.remote_home_now(), Ok(()));
+        assert_eq!(w.get_page(), "home");
+        done(&dir);
+    }
+
+    #[test]
+    fn an_update_under_way_keeps_its_page() {
+        keeps_its_page("update-keeps", false, "update");
+    }
+
+    #[test]
+    fn an_update_in_sight_keeps_its_page() {
+        keeps_its_page("lock-update-keeps", true, "updating");
+    }
+
+    /// Opened with the PIN, the pages lock again (the screen off, nobody there): the install stays
+    /// in sight, on the page that needs none.
+    #[test]
+    fn the_pages_lock_with_an_update_under_way() {
+        let (ui, dir, _rx) = updated("lock-update-again", true);
+        let w = &ui.screen;
+        open(&ui, "settings");
+        type_pin(&ui, "2580");
+        installing(&dir, "downloading", 1);
+        open(&ui, "update");
+        assert_eq!(w.get_page(), "update");
+        installing(&dir, "installing", 1);
+        ui.refresh_update();
+        ui.lock_away("screen off");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("updating".into(), "".into())
+        );
+        assert!(ui.room_locked() && !ui.page_allowed("update"));
+        assert_eq!(arrow(&ui), "updating");
         done(&dir);
     }
 

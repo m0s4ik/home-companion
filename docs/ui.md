@@ -398,8 +398,12 @@ its ring and the gold fill) and No stays a target that wins.
   the installer's, which writes `left=5` in its status and waits that long. Back from the room's, the start-up says
   "Restarted: going on from where we were…" and gives way to the Home Assistant page at once.
   Back from an update's, the Updates page opens by itself with the steps still under way; on a device held to its room it
-  is `updating` (`--state updating`): the same steps with no button, so no PIN; its arrow goes home, and at the end it
+  is `updating` (`--state updating`): the same steps with no button, so no PIN, and at the end it
   goes home by itself with how it went over it. Without an install going on (said in the last ten minutes) it is not there.
+  While the new version is put in and checked to stay up (`installing`, `waiting`), neither page has its arrow, nor do
+  the control center's camera and Home Assistant tiles, the browser's Home or a mirrored phone's lead away from it; the
+  voice, timers, the intercom and what comes over the page do as ever. Downloading and checking keep the arrow. It is
+  back as soon as the install is over, or when the service has said nothing for ten minutes.
 - **Start-up**: the loading animation on the stage, the character's name, "Starting…", a gold segment sliding on a
   hairline; no clock (the time may not be set yet).
 - **Night** (Settings → Screen, 23-07 by default): only the clock, `night` grey, where it is by day, and one line under

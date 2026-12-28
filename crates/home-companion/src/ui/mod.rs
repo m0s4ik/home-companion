@@ -540,6 +540,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_photo_thumbs(&self, thumbs: Vec<Image>);
     /// Settings → Info: the page of updates.
     fn set_update(&self, u: &UpdateView);
+    /// The install under way keeps its page: no arrow.
+    fn set_update_held(&self, held: bool);
     fn on_update_check(&self, f: impl Fn() + 'static);
     /// Settings → Poses: a row per pose of the catalogue.
     fn set_pose_rows(&self, rows: &[PoseRowData]);
@@ -1960,6 +1962,9 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_update_progress(self, u.progress);
                 $m::CompanionWindow::set_update_switch_shown(self, u.prerelease.is_some());
                 $m::CompanionWindow::set_update_prerelease(self, u.prerelease.unwrap_or(false));
+            }
+            fn set_update_held(&self, held: bool) {
+                $m::CompanionWindow::set_update_held(self, held)
             }
             fn on_update_check(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_update_check(self, f)

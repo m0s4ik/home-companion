@@ -246,6 +246,11 @@ impl<S: Screen> Ui<S> {
     /// `screen.home` from the remote: the home, when remote::home_allowed says so (the access
     /// dialog stays: it is for whoever is in front of the screen).
     pub(super) fn remote_home_now(&self) -> Result<(), crate::panel::remote::Refusal> {
+        // An install under way keeps its page; what is over it closes.
+        let held = self.update_holds();
+        if held && !crate::ui::webview::visible() {
+            return Err(crate::panel::remote::Refusal::HomeHere);
+        }
         let now = std::time::Instant::now();
         {
             let mut r = self.remote.borrow_mut();
@@ -260,7 +265,7 @@ impl<S: Screen> Ui<S> {
         if crate::ui::webview::visible() {
             crate::ui::webview::request_home();
         }
-        if self.screen.get_dialog() != "panel-ask" {
+        if !held && self.screen.get_dialog() != "panel-ask" {
             self.screen.set_page("home");
         }
         Ok(())
