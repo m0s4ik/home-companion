@@ -22,6 +22,7 @@
 //!   looks right after its time ([`Brain::later_pass`]), any other when it reads the list. One
 //!   that did not run stays in the list for a week, and the device that made it says so once.
 
+use std::sync::{MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -52,6 +53,8 @@ const LOOK_AFTER: i64 = later::GRACE + 10;
 const LOADED_WITHIN: Duration = Duration::from_secs(5);
 /// One request to Home Assistant. The tool has 30 s in all (Home Assistant's MCP client).
 const ASK: Duration = Duration::from_secs(8);
+/// A command waits this long for the one that is being made (a second or less, as a rule).
+const TURN: Duration = Duration::from_secs(10);
 /// Where the ids this device made are kept (`meta` in the database): `{"<id>": {"half": bool,
 /// "told": seconds}}`; `half`: not known to be made, to be deleted; `told`: the due time last
 /// said to be missed.
@@ -212,6 +215,10 @@ impl Planned {
     }
 }
 
+/// Held from the count of the commands there are until the new ones are loaded: two asked for at
+/// the same moment would both take the last place, or be the same one twice.
+type Making<'a> = MutexGuard<'a, ()>;
+
 /// One of our automations while it is read: its command (None: not readable now), its status.
 type Found = (Seen, Result<Later, Option<Unreadable>>, Status);
 
@@ -229,6 +236,32 @@ struct Board {
 }
 
 impl Board {
+    /// Commands may be made: by this user, now.
+    fn open(&self) -> Result<(), Trouble> {
+        if !self.admin {
+            return Err(not_admin());
+        }
+        if !self.running {
+            return Err(starting());
+        }
+        Ok(())
+    }
+
+    /// There is room for this many more ([`MAX_WAITING`]).
+    fn room_for(&self, new: usize) -> Result<(), Trouble> {
+        let waiting = self.items.iter().filter(|p| !p.over()).count();
+        if new == 0 || waiting + new <= MAX_WAITING {
+            return Ok(());
+        }
+        Err(trouble(
+            Why::Limit,
+            format!(
+                "nothing was set: {waiting} commands are already waiting in the house and the \
+                 limit is {MAX_WAITING}: ask the user which one to cancel (list_jobs)"
+            ),
+        ))
+    }
+
     /// An empty list says something only when Home Assistant is up.
     fn known(self) -> Result<Board, Trouble> {
         if self.items.is_empty() && !self.running {
@@ -429,13 +462,9 @@ impl Brain {
         }
 
         // Who, how many, when: all before the question.
-        let board = self.look(ha)?;
-        if !board.admin {
-            return Err(not_admin());
-        }
-        if !board.running {
-            return Err(starting());
-        }
+        let making = self.making()?;
+        let board = self.look_as(ha, Some(&making))?;
+        board.open()?;
         let first = later::first_time(get("when"), repeat, board.now, &zone).map_err(bad)?;
         let theirs = self.their_zone(ha, first.at, repeat)?;
         let timing = Timing::new(first.at, repeat, board.now, &zone, theirs).map_err(|e| {
@@ -485,16 +514,7 @@ impl Brain {
         let confirm: Vec<Vec<Action>> = groups(&confirm).into_iter().filter(&mut new).collect();
         let new = allow.len() + confirm.len();
         let confirm = confirm.concat();
-        let waiting = board.items.iter().filter(|p| !p.over()).count();
-        if new > 0 && waiting + new > MAX_WAITING {
-            return Err(trouble(
-                Why::Limit,
-                format!(
-                    "nothing was set: {waiting} commands are already waiting in the house and the \
-                     limit is {MAX_WAITING}: ask the user which one to cancel (list_jobs)"
-                ),
-            ));
-        }
+        board.room_for(new)?;
 
         if first.moved {
             let note = "that time had already passed today: it is for the day in in_words, or in \
@@ -504,7 +524,7 @@ impl Brain {
         let mut failed = Vec::new();
         for g in &allow {
             let c = self.command(g, timing, &room);
-            match self.make(ha, &c, g, Pass::Asked, board.now) {
+            match self.make(ha, &c, g, Pass::Asked, board.now, &making) {
                 Ok(()) => scheduled.push(entry(&c.id, &self.shown_name(&c.name))),
                 Err(e) => failed.push(format!("{}: {}", self.shown_name(&c.name), e.text)),
             }
@@ -525,7 +545,7 @@ impl Brain {
     }
 
     /// The question of a command for later was answered yes (or with its PIN): it is made, if
-    /// it still may be. The names of the devices whose command was not; why, the body hears in a
+    /// it still may be and there is still room. The names of the devices whose command was not; why, the body hears in a
     /// `later` event.
     pub(super) fn later_answered(
         &self,
@@ -536,9 +556,16 @@ impl Brain {
         pass: Pass,
     ) -> Vec<String> {
         let room = self.own_room();
-        let now = self.their_clock(ha);
+        let groups = groups(actions);
+        // Since the question others may have been made, here or from another device.
+        let ready = self.making().and_then(|making| {
+            let board = self.look_as(ha, Some(&making))?;
+            board.open()?;
+            board.room_for(groups.len())?;
+            Ok((making, board.now))
+        });
         let mut failed = Vec::new();
-        for g in groups(actions) {
+        for g in groups {
             // Its devices as they are now: exposed, not "never", in the room or with the PIN.
             let fresh: Result<Vec<Action>, Trouble> = match &exposed {
                 Err(e) => Err(unreachable(e)),
@@ -559,7 +586,10 @@ impl Brain {
                     .collect(),
             };
             let c = self.command(&g, timing, &room);
-            let made = fresh.and_then(|g| self.make(ha, &c, &g, pass, now.clone()?));
+            let made = fresh.and_then(|g| {
+                let (making, now) = ready.as_ref().map_err(Clone::clone)?;
+                self.make(ha, &c, &g, pass, *now, making)
+            });
             if let Err(e) = made {
                 log::warn!(event = "brain_later", why = e.why.code(); "{}: not made: {}", c.id, e.text);
                 self.broadcast(&[crate::events::later(Change::NotSet {
@@ -780,10 +810,39 @@ impl Brain {
         *next = at.min(*next);
     }
 
+    /// The turn to make commands ([`Making`]).
+    fn making(&self) -> Result<Making<'_>, Trouble> {
+        let until = Instant::now() + TURN;
+        loop {
+            if let Some(m) = self.try_making() {
+                return Ok(m);
+            }
+            if Instant::now() >= until {
+                return Err(unreachable(
+                    "nothing was set: Home Assistant is slow, another command is still being made",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn try_making(&self) -> Option<Making<'_>> {
+        match self.later_making.try_lock() {
+            Ok(m) => Some(m),
+            Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// Our automations now, after tidying up ([`Brain::settle`]).
     fn look(&self, ha: &Ha) -> Result<Board, Trouble> {
+        self.look_as(ha, None)
+    }
+
+    /// The same, by who is about to make one.
+    fn look_as(&self, ha: &Ha, making: Option<&Making>) -> Result<Board, Trouble> {
         let mut b = self.read(ha)?;
-        self.settle(ha, &mut b);
+        self.settle(ha, &mut b, making);
         b.items
             .sort_by_key(|p| (p.next.is_none(), p.next, p.last.map(|t| -t), p.id.clone()));
         if let Some(next) = b.items.iter().filter_map(|p| p.next).min() {
@@ -965,13 +1024,14 @@ impl Brain {
     /// Tidies up after a look: what is left of a command that was never made, the single ones
     /// that ran (and, after a week, the ones that did not) are deleted; the ones this device made
     /// that did not run are told, once. Only commands we can read: one changed by hand stays.
-    fn settle(&self, ha: &Ha, b: &mut Board) {
+    fn settle(&self, ha: &Ha, b: &mut Board, making: Option<&Making>) {
         // Home Assistant is still starting: its automations are not all there yet.
         if !b.running || !b.admin {
             return;
         }
-        // Nobody is making one right now: what is half made will not be finished.
-        if let Ok(_making) = self.later_making.try_lock() {
+        // Nobody else is making one right now: what is half made will not be finished.
+        let mine = making.is_none().then(|| self.try_making()).flatten();
+        if making.is_some() || mine.is_some() {
             for id in self.half_made() {
                 match self.delete(ha, &id) {
                     Ok(_) => {
@@ -985,6 +1045,7 @@ impl Brain {
                 }
             }
         }
+        drop(mine);
         let now = b.now;
         b.items.retain(|p| {
             let old = p.last.is_some_and(|t| t + KEPT < now);
@@ -1154,6 +1215,7 @@ impl Brain {
         group: &[Action],
         pass: Pass,
         now: i64,
+        _making: &Making,
     ) -> Result<(), Trouble> {
         for a in group {
             if self.gate_of(&a.entity) == Gate::Never {
@@ -1172,22 +1234,19 @@ impl Brain {
             ));
         }
         let config = later::to_automation(c).map_err(|e| trouble(Why::Refused, e))?;
-        {
-            let _making = lock(&self.later_making);
-            self.mine(|m| m.insert(c.id.clone(), json!({"half": true, "told": 0})));
-            let made = self.load(ha, &c.id, &config);
-            match &made {
-                Ok(()) => {
-                    self.mine(|m| m.insert(c.id.clone(), json!({"half": false, "told": 0})));
-                }
-                // Gone for sure, or never there: else the next look deletes it.
-                Err(_) if self.delete(ha, &c.id).is_ok() => {
-                    self.mine(|m| m.remove(&c.id));
-                }
-                Err(_) => self.look_before(self.now_ms() / 1000),
+        self.mine(|m| m.insert(c.id.clone(), json!({"half": true, "told": 0})));
+        let made = self.load(ha, &c.id, &config);
+        match &made {
+            Ok(()) => {
+                self.mine(|m| m.insert(c.id.clone(), json!({"half": false, "told": 0})));
             }
-            made?;
+            // Gone for sure, or never there: else the next look deletes it.
+            Err(_) if self.delete(ha, &c.id).is_ok() => {
+                self.mine(|m| m.remove(&c.id));
+            }
+            Err(_) => self.look_before(self.now_ms() / 1000),
         }
+        made?;
         log::info!(event = "brain_later", devices = c.entity_ids.len(), repeat = c.timing.repeat().name(); "{} set", c.id);
         let next = c.timing.next(now, &zone);
         if let Some(t) = next {

@@ -668,7 +668,7 @@ fn the_same_command_twice_is_one() {
 
 #[test]
 fn only_an_administrator_makes_automations() {
-    let l = L::new("admin");
+    let mut l = L::new("admin");
     l.f.not_admin.store(true, Ordering::SeqCst);
     // Said before asking, in words; Home Assistant counts every 401 as a failed login: none.
     for (entity, service) in [("light.kids", "turn_off"), ("cover.kids", "close_cover")] {
@@ -677,6 +677,15 @@ fn only_an_administrator_makes_automations() {
     }
     assert_eq!(l.written(), Vec::<String>::new());
     assert_eq!(l.list(), Vec::<Value>::new());
+    // No longer one since the question: nothing is even tried.
+    l.f.not_admin.store(false, Ordering::SeqCst);
+    let r = l.later("cover.kids", "close_cover", EIGHT);
+    let before = l.written();
+    l.told();
+    l.f.not_admin.store(true, Ordering::SeqCst);
+    l.answer(r["asked"]["id"].as_i64().unwrap(), true, "screen");
+    assert_eq!(l.ev.drain()[0]["why"], "not_admin");
+    assert_eq!(l.written(), before);
     // One made by another device, or by this one before: not to be read or cancelled.
     l.f.not_admin.store(false, Ordering::SeqCst);
     let id = l.set("light.kids", "turn_off", EIGHT);
@@ -731,6 +740,63 @@ fn at_most_twenty_in_the_house() {
     let r = l.call("home_later", two);
     assert_eq!(r["scheduled"].as_array().unwrap().len(), 2, "{r}");
     assert_eq!(l.ids().len(), 20);
+}
+
+#[test]
+fn twenty_also_after_a_yes_and_all_at_once() {
+    let mut l = L::new("limit-yes");
+    let minute = |i: i32| format!("2026-11-09T09:{i:02}:00+01:00");
+    for i in 0..19 {
+        l.set("light.kids", "turn_off", &minute(i));
+    }
+    // The twentieth is made while a question waits.
+    let r = l.later("cover.kids", "close_cover", EIGHT);
+    l.set("light.kids", "turn_on", EIGHT);
+    l.told();
+    l.answer(r["asked"]["id"].as_i64().unwrap(), true, "screen");
+    assert_eq!(l.ids().len(), 20);
+    let ev = l.ev.drain();
+    assert_eq!(
+        (&ev[0]["change"], &ev[0]["why"]),
+        (&json!("not_set"), &json!("limit"))
+    );
+    assert_eq!(ev[1]["failed"], json!(["Kids blind"]));
+
+    // Six calls at the same moment, with one place left.
+    let ids = l.ids();
+    l.f.automations.lock().unwrap().retain(|a| a.id != ids[0]);
+    let calls: Vec<_> = (30..36)
+        .map(|i| {
+            let (b, when) = (l.b.clone(), minute(i));
+            std::thread::spawn(move || {
+                let args = json!({"entity_id": "light.kids", "service": "turn_off", "when": when});
+                b.mcp_call("home_later", &args).0
+            })
+        })
+        .collect();
+    let r: Vec<Value> = calls.into_iter().map(|c| c.join().unwrap()).collect();
+    assert_eq!(
+        r.iter().filter(|r| r["error"].is_string()).count(),
+        5,
+        "{r:?}"
+    );
+    assert_eq!(l.ids().len(), 20);
+
+    // The same command twice at the same moment is one.
+    let l = L::new("limit-same");
+    let calls: Vec<_> = (0..4)
+        .map(|_| {
+            let b = l.b.clone();
+            std::thread::spawn(move || {
+                let args = json!({"entity_id": "light.kids", "service": "turn_off", "when": EIGHT});
+                b.mcp_call("home_later", &args).0
+            })
+        })
+        .collect();
+    for c in calls {
+        assert_eq!(c.join().unwrap()["failed"], json!([]));
+    }
+    assert_eq!(l.ids().len(), 1);
 }
 
 #[test]

@@ -93,7 +93,8 @@ pub struct Brain {
     /// When the commands for later are looked at next (seconds; 0 = as soon as Home Assistant is
     /// known): see [`Brain::later_pass`].
     later_look_at: Mutex<i64>,
-    /// Held while one is being made: until it is confirmed it looks like one to delete.
+    /// Held while one is being made, from the count of the ones there are to the new one loaded
+    /// (until then it looks like one to delete): see `planned::Making`.
     later_making: Mutex<()>,
 }
 
