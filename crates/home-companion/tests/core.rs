@@ -1144,11 +1144,14 @@ fn repeat_plays_the_last_answer_again() {
     assert_eq!(r.summary.conversations[1].answer, "");
 }
 
-/// A reflex helper that answers the wake check with `answer` (text, phrase known), or never.
+/// A wake check's answer: text, phrase known; None: it never comes.
+type Check = Option<(&'static str, bool)>;
+
+/// A reflex helper that answers the wake checks with `answers`, in order.
 struct CheckingReflex {
     tx: Mutex<Sender<CoreEvent>>,
     sent: Arc<Mutex<Vec<reflex::proto::Request>>>,
-    answer: Option<(&'static str, bool)>,
+    answers: Mutex<std::collections::VecDeque<Check>>,
 }
 
 impl home_companion::reflex::ReflexLink for CheckingReflex {
@@ -1156,7 +1159,8 @@ impl home_companion::reflex::ReflexLink for CheckingReflex {
         true
     }
     fn send(&self, r: reflex::proto::Request) -> bool {
-        if let (reflex::proto::Request::Verify { id, .. }, Some((text, known))) = (&r, self.answer)
+        if let reflex::proto::Request::Verify { id, .. } = &r
+            && let Some((text, known)) = self.answers.lock().unwrap().pop_front().flatten()
         {
             let _ = self.tx.lock().unwrap().send(CoreEvent::Reflex(
                 home_companion::reflex::ReflexEvent::Verify {
@@ -1181,7 +1185,13 @@ struct CheckRun {
 
 /// A wake word detection (with the wake check on, 200 ms at most) and 10 frames after it, the
 /// helper answering the check with `answer`.
-fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
+fn wake_check_run(answer: Check) -> CheckRun {
+    wake_check_runs(&[answer], Duration::from_secs(8))
+}
+
+/// The same for a detection every half a second, each with its answer; `retry`: how soon after a
+/// dropped one the next stands.
+fn wake_check_runs(answers: &[Check], retry: Duration) -> CheckRun {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -1211,7 +1221,7 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         Box::new(CheckingReflex {
             tx: Mutex::new(core_tx.clone()),
             sent: sent.clone(),
-            answer,
+            answers: Mutex::new(answers.iter().copied().collect()),
         }),
         &home_companion::config::ReflexesCfg::default(),
         repo.join("characters/alfred/grammar"),
@@ -1245,27 +1255,30 @@ fn wake_check_run(answer: Option<(&'static str, bool)>) -> CheckRun {
         wake_check: Some(home_companion::core::WakeCheckCfg {
             phrase: "okay alfred".into(),
             timeout: Duration::from_millis(200),
+            retry,
         }),
         ..in_italian()
     };
     let core = std::thread::spawn(move || Core::new(cfg, deps).run(core_rx));
-    // As the wake thread does: streaming from the detection on.
-    mic.set(MicMode::Stream);
-    core_tx
-        .send(CoreEvent::WakeWord(
-            wakeword::Detection {
-                name: "okay_alfred".into(),
-                probability: 0.98,
-                at_samples: 32_000,
-                at: Duration::from_secs(2),
-            },
-            vec![7; 32_000],
-        ))
-        .unwrap();
-    for i in 0..10u64 {
-        core_tx.send(frame(i, 0.05)).unwrap();
+    for _ in answers {
+        // As the wake thread does: streaming from the detection on.
+        mic.set(MicMode::Stream);
+        core_tx
+            .send(CoreEvent::WakeWord(
+                wakeword::Detection {
+                    name: "okay_alfred".into(),
+                    probability: 0.98,
+                    at_samples: 32_000,
+                    at: Duration::from_secs(2),
+                },
+                vec![7; 32_000],
+            ))
+            .unwrap();
+        for i in 0..10u64 {
+            core_tx.send(frame(i, 0.05)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
-    std::thread::sleep(Duration::from_millis(500));
     let mode = mic.mode();
     core_tx.send(CoreEvent::Quit).unwrap();
     core.join().unwrap();
@@ -1334,6 +1347,27 @@ fn a_wake_stands_when_the_check_does_not_answer_or_cannot_check() {
         assert!(verify_asked(&r));
         assert!(listened(&r), "{answer:?}: {:?}", r.ui);
         assert_eq!(audio_fed(&r), 10, "{answer:?}");
+    }
+}
+
+/// Who is not heard says the name again at once: a second detection soon after a dropped one
+/// stands, though the check hears no name in it either.
+#[test]
+fn a_wake_soon_after_a_dropped_one_stands() {
+    let soon = Duration::from_secs(8);
+    for second in ["", "okay"] {
+        let r = wake_check_runs(&[Some(("", true)), Some((second, true))], soon);
+        assert!(listened(&r), "{second:?}: {:?}", r.ui);
+        assert_eq!(audio_fed(&r), 10, "{second:?}: the second one's frames");
+    }
+    // Later, it is a detection as any other.
+    let r = wake_check_runs(&[Some(("", true)); 2], Duration::from_millis(300));
+    assert!(!listened(&r), "{:?}", r.ui);
+    assert_eq!(r.mic, MicMode::Wake);
+    // Other words heard, in either: somebody is talking, not calling.
+    for (first, second) in [("[unk]", ""), ("", "[unk]"), ("", "okay [unk]")] {
+        let r = wake_check_runs(&[Some((first, true)), Some((second, true))], soon);
+        assert!(!listened(&r), "{first:?}, {second:?}: {:?}", r.ui);
     }
 }
 

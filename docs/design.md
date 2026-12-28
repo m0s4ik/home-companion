@@ -313,7 +313,10 @@ poses, colours, phrases and sounds at run time.
 ## 5. Local reflexes
 
 - **The wake word** ("Okay Alfred") is a microWakeWord model run by TensorFlow Lite Micro inside the body's process
-  (`crates/wakeword`, with ESPHome's front end and detection rules).
+  (`crates/wakeword`, with ESPHome's front end and detection rules). It also fires on ordinary speech, so the helper
+  decodes the 2 s before a detection against the phrase alone and drops one without the name (`wake_check.rs`). That
+  check misses some real calls, and who is not heard calls again at once: a second detection within 8 s of a dropped one
+  stands (`WAKE_RETRY`), unless the check heard other words.
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.

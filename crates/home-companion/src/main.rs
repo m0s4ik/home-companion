@@ -620,6 +620,7 @@ fn go<S: Screen>(
             home_companion::core::WakeCheckCfg {
                 phrase: model.manifest.wake_word.clone(),
                 timeout: Duration::from_millis(cfg.wake_word.verify_timeout_ms as u64),
+                retry: home_companion::core::WAKE_RETRY,
             }
         }),
         bell_repeats: cfg.timers.bell_repeats,

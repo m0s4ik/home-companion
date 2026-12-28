@@ -396,7 +396,13 @@ impl HaLink {
 pub struct WakeCheckCfg {
     pub phrase: String,
     pub timeout: Duration,
+    /// A detection this soon after a dropped one stands ([`WAKE_RETRY`]).
+    pub retry: Duration,
 }
+
+/// Who called and was not heard calls again at once: 2.7, 3.8 and 4.6 s later in the journal of a
+/// device (28/12/2026), where the other 9 detections dropped in three days were minutes apart.
+pub const WAKE_RETRY: Duration = Duration::from_secs(8);
 
 /// A detection waiting for the wake check: the frames heard meanwhile are kept for the
 /// conversation (people go on speaking right after the name).
@@ -796,6 +802,8 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// When the last detection was dropped for no name in it, and no other words either.
+    wake_dropped: Option<Instant>,
     /// Music down for a moment after a wake word almost heard under it.
     near_wake: crate::near_wake::NearWake,
     next_check_id: u64,
@@ -1036,6 +1044,7 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            wake_dropped: None,
             near_wake: Default::default(),
             next_check_id: 1,
             conv_started_wall: None,
@@ -1569,6 +1578,7 @@ impl Core {
     fn start_conversation_for(&mut self, trigger: Trigger, answering: Option<i64>) {
         // Talk pressed while a detection was being checked: the button wins.
         self.checking = None;
+        self.wake_dropped = None;
         // With the reflex helper up, the utterance is held back and decoded locally first; Home
         // Assistant is not needed for a reflex (Wi-Fi off, Home Assistant down).
         self.speaking_text.clear();
@@ -2042,7 +2052,8 @@ impl Core {
     }
 
     /// The wake check's answer (or none in time: `heard` None): the detection stands when the
-    /// name is heard, the phrase cannot be checked or the check did not answer.
+    /// name is heard, the phrase cannot be checked or the check did not answer; also when it is
+    /// the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
     fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
         let Some(c) = self.checking.take() else {
             return;
@@ -2057,13 +2068,23 @@ impl Core {
         // Under the device's own music the check hears nothing at all where the detector did:
         // no words is then "could not check", not "somebody said something else".
         let covered = known && text.is_empty() && self.music_sounds();
-        let why = if covered {
+        let mut why = if covered {
             "nothing heard under music"
         } else {
             why
         };
-        let keep =
+        let mut keep =
             heard.is_none() || !known || covered || reflex::wake_check::heard_name(phrase, text);
+        let dropped = self.wake_dropped.take();
+        if !keep && !reflex::wake_check::other_words(text) {
+            let retry = self.cfg.wake_check.as_ref().map_or(WAKE_RETRY, |w| w.retry);
+            if dropped.is_some_and(|at| c.asked.saturating_duration_since(at) <= retry) {
+                keep = true;
+                why = "again, soon after a dropped one";
+            } else {
+                self.wake_dropped = Some(Instant::now());
+            }
+        }
         log::info!(
             event = "wake_check", kept = keep, heard = text, known = known, why = why,
             probability = c.det.probability as f64, helper_ms = ms, waited_ms = waited_ms;

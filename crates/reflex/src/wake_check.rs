@@ -56,6 +56,11 @@ pub fn heard_name(phrase: &str, text: &str) -> bool {
     !n.is_empty() && text.split_whitespace().any(|w| w.eq_ignore_ascii_case(&n))
 }
 
+/// The check heard words that are not the phrase's: somebody was talking.
+pub fn other_words(text: &str) -> bool {
+    text.split_whitespace().any(|w| w == "[unk]")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,6 +90,13 @@ mod tests {
         assert!(!heard_name("okay alfred", ""));
         assert!(!heard_name("okay alfred", "alfredo"));
         assert!(!heard_name("", "alfred"));
+    }
+
+    #[test]
+    fn other_words_are_told_from_nothing_heard() {
+        assert!(other_words("okay [unk]"));
+        assert!(!other_words("okay"));
+        assert!(!other_words(""));
     }
 
     #[test]
