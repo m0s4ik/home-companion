@@ -109,10 +109,10 @@ const LOOKS: [&str; 4] = [
 ];
 
 /// After "in", "at", "to the" and no place either: "al volo", "at once", "auf volle Helligkeit".
-const NO_PLACE: &str = "volo fretta attimo secondo momento punto modo modalita forza solito letto dormire cena pranzo colazione \
-     moment second minute once least most full course time bed itself mode hurry dinner lunch breakfast \
-     augenblick besten modus volle voller stufe lesen schlafen kochen essen bett abendessen mittagessen fruhstuck \
-     slag stand sterkte volle vol slapen lezen koken eten avondeten";
+const NO_PLACE: &str = "volo fretta attimo secondo momento punto modo modalita forza solito letto dormire tramonto alba cena pranzo colazione \
+     moment second minute once least most full course time bed itself mode hurry sunset sunrise dawn dusk dinner lunch breakfast \
+     augenblick besten modus volle voller stufe lesen schlafen kochen essen bett sonnenuntergang sonnenaufgang abendessen mittagessen fruhstuck \
+     slag stand sterkte volle vol slapen lezen koken eten zonsondergang zonsopkomst avondeten";
 
 /// What stands before the name of a place.
 const PLACE: &str = "in nel nello nella nell nei negli nelle di del dello della dell dei degli delle al allo alla \
@@ -145,6 +145,9 @@ const HOUSE: [&str; 4] = [
     "hele huis|in huis|in het huis|alle kamers|elke kamer|overal",
 ];
 const HERE: &str = "qui|qua|questa stanza|here|this room|hier|diesem zimmer|diesem raum|deze kamer";
+/// This room too, when no name follows ("in the room of the children").
+const THE_ROOM: &str = "della stanza|nella stanza|in stanza|nella mia stanza|della mia stanza|in the room|of the room|\
+     in my room|im zimmer|im raum|in meinem zimmer|in de kamer|van de kamer|in mijn kamer";
 /// Another room, without its name.
 const ELSEWHERE: &str = "altra stanza|altra camera|altre stanze|di la|di sopra|di sotto|piano sopra|piano sotto|\
      other room|other rooms|another room|next room|upstairs|downstairs|next door|anderen zimmer|\
@@ -160,6 +163,9 @@ const GOING: &str = "vado andiamo andando esco usciamo torno arrivo salgo scendo
 /// The two halves of "turn the light off and the fan on".
 const HALVES: &str = "off on aus an ein zu auf uit aan dicht open";
 const AND: &str = "e ed and then und dann en dan";
+/// "And *the one* in the kitchen": after "and", another thing of the same kind.
+const THE_ONE: &str = "quella|quelle|quello|quelli|the one|the ones|das in|das im|die in|die im|das auf|die auf|\
+     dat in|die op|dat op";
 /// "Turn it off": the thing is one said before.
 const IT: &str = "it es hem";
 const ONE: &str = "uno one eins een";
@@ -186,7 +192,7 @@ const LEFT_OUT: &str = "tranne|eccetto|salvo|fuorche|a parte|escluso|esclusa|esc
 const NOT_THESE: &str = "senza|ma non|non in|non nel|non nella|non la|non il|non le|non quella|non quelle|without|\
      but not|but the|but for|but those|not in|not the|ohne|bis auf|aber nicht|nicht in|nicht im|\
      nicht die|nicht das|zonder|maar niet|niet in|niet de|niet het";
-/// "Leave the kitchen on": only beside a command for all.
+/// "Leave the kitchen on": only beside another command.
 const LEAVE: &str = "lascia|lasciando|leave|leaving|keep|lass|lasse|laat";
 
 const DAYTIME: &str = "giorno giorni notte notti sera sere mattina mattine day night evening morning time tag \
@@ -252,6 +258,7 @@ fn plain(word: &str) -> bool {
         || has_any(&VERBS, word)
         || has_any(&PLAIN, word)
         || has_any(&LOOKS, word)
+        || has_any(&ALL, word)
         || is_time(word)
 }
 
@@ -473,8 +480,16 @@ impl Sentence {
         })
     }
 
-    pub fn says_here(&self) -> bool {
-        self.phrases(HERE).next().is_some()
+    /// `known`: the parts of the sentence with a room or a device.
+    pub fn says_here(&self, known: &[Range<usize>]) -> bool {
+        let the_room = |at: Range<usize>| {
+            !known.iter().any(|r| r.contains(&(at.end - 1)))
+                && self.after(at.end - 1).next().is_none_or(|i| {
+                    let w = self.word(i);
+                    plain(w) && !has(WHOSE, w)
+                })
+        };
+        self.phrases(HERE).next().is_some() || self.phrases(THE_ROOM).any(the_room)
     }
 
     pub fn has_kind(&self) -> bool {
@@ -507,14 +522,17 @@ impl Sentence {
 
     /// Where each command starts.
     fn commands(&self) -> Vec<Range<usize>> {
+        let ones: Vec<usize> = self.phrases(THE_ONE).map(|at| at.start).collect();
         let mut starts = vec![0];
         let mut verb = false;
         for i in 0..self.words.len() {
             let w = self.word(i);
-            // "Turn the light off *and* the fan on".
-            let half = i > 0 && has(AND, w) && has(HALVES, self.word(i - 1));
+            // "Turn the light off *and* the fan on", "the light *and* the one in the kitchen".
+            let half =
+                i > 0 && has(AND, w) && (has(HALVES, self.word(i - 1)) || ones.contains(&(i + 1)));
             let is_verb = has_any(&VERBS, w);
-            if half || (is_verb && verb) {
+            // "I am in the office *and* turn the light on".
+            if half || (is_verb && (verb || (i > 0 && has(AND, self.word(i - 1))))) {
                 starts.push(i);
             }
             // The verb of this command is still to come, or it has none.
@@ -550,15 +568,14 @@ impl Sentence {
 
     // ---- all of them
 
-    /// "All", but for "all day": what there is all of, "" when it is not said.
+    /// "All", but for "all day" and "every evening": what there is all of, "" when it is not said.
     fn after_all(&self, lang: Lang) -> Option<&str> {
-        let i = (0..self.words.len()).find(|i| has(ALL[index(lang)], self.word(*i)))?;
-        let next = self
-            .after(i)
-            .map(|j| self.word(j))
-            .find(|w| !small(w) && !has(OF_THEM, w))
-            .unwrap_or("");
-        (!is_time(next)).then_some(next)
+        let all = (0..self.words.len()).filter(|i| has(ALL[index(lang)], self.word(*i)));
+        all.map(|i| {
+            let mut next = self.after(i).map(|j| self.word(j));
+            next.find(|w| !small(w) && !has(OF_THEM, w)).unwrap_or("")
+        })
+        .find(|next| !is_time(next))
     }
 
     pub fn says_house(&self, lang: Lang) -> bool {
@@ -581,9 +598,23 @@ impl Sentence {
     /// with a room or a device, `own`: the character's name.
     pub fn unknown(&self, known: &[Range<usize>], own: &[String]) -> Option<Unknown> {
         let covered = |i: usize| known.iter().any(|r| r.contains(&i));
+        // "Turn on the light and play some music", "…, I have to go to the bathroom": only what is
+        // said with the thing, or a place by itself ("in the cellar, …").
+        let thing = |i: usize| is_kind(self.word(i)) || covered(i);
+        let commands = self.commands();
+        let about = |i: usize| {
+            let its_command = commands.iter().find(|c| c.contains(&i));
+            let with = its_command.cloned().unwrap_or(0..0);
+            let clause = self.words[i].clause;
+            let mut same = with.filter(|j| self.words[*j].clause == clause);
+            let first = self.before(i).last().unwrap_or(i);
+            let place = has(PLACE, self.word(first)) || first == i;
+            !(0..self.words.len()).any(thing) || place || same.any(thing)
+        };
         let elsewhere = self.phrases(ELSEWHERE).find(|at| {
             let way = self.before(at.start).take(2);
             !covered(at.start)
+                && about(at.start)
                 && !self.going(at.start)
                 && !way.into_iter().any(|j| has(WAY, self.word(j)))
         });
@@ -596,7 +627,7 @@ impl Sentence {
             !plain(w) && !covered(i) && !own.iter().any(|o| o == w)
         };
         let all: Vec<usize> = (0..self.words.len())
-            .filter(|i| strange(*i) && !self.going(*i))
+            .filter(|i| strange(*i) && about(*i) && !self.going(*i))
             .collect();
         let kind = self.has_kind() || !known.is_empty();
         let named = all.iter().find(|i| {
@@ -635,6 +666,16 @@ impl Sentence {
                     .is_some_and(|w| has(PLACE, w) || has_any(&VERBS, w))
         })?;
         Some(Unknown::Beside(self.word(beside).to_string()))
+    }
+
+    /// Every word that is nothing known here.
+    pub fn strangers(&self, known: &[Range<usize>], own: &[String]) -> Vec<&str> {
+        let covered = |i: usize| known.iter().any(|r| r.contains(&i));
+        (0..self.words.len())
+            .filter(|i| !covered(*i))
+            .map(|i| self.word(i))
+            .filter(|w| !plain(w) && !own.iter().any(|o| o == w))
+            .collect()
     }
 
     /// A word that makes another room of the one at `place`: "the *kids* bedroom", "the bedroom of
@@ -690,8 +731,8 @@ impl Sentence {
         let leave = || {
             let at = self.phrases(LEAVE).next()?;
             let rest = self.without(&self.left_out(&at, lang));
-            let all = lang.is_some_and(|l| rest.says_all(l));
-            all.then_some((at, false))
+            let other = rest.words.iter().any(|w| has_any(&VERBS, &w.text));
+            other.then_some((at, false))
         };
         let Some((at, sure)) = sure.or_else(maybe).or_else(leave) else {
             return (self.clone(), None);

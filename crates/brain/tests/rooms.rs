@@ -916,7 +916,6 @@ fn what_is_left_out_stays_as_it_is() {
         ("Spegni tutte le luci tranne in cantina", "", &NONE),
         ("Spegni le luci tranne in cucina", "", &NONE),
         ("Spegni le luci tranne in cucina", "tutta la casa", &rest),
-        // Two commands: the second is for what the first leaves out.
         (
             "Spegni tutte le luci in cucina tranne la luce tavolo",
             "",
@@ -1205,6 +1204,8 @@ fn all_the_lights_and_good_night() {
         (0, "Turn off all the lights, I'm going to bed"),
         (0, "Turn off all the lights that are on"),
         (0, "Turn all the lights blue"),
+        (0, "Every evening turn off all the lights"),
+        (1, "Ogni sera spegni tutte le luci"),
         (1, "Spegni tutte le luci, buonanotte"),
         (1, "Spegni tutte le luci buonanotte"),
         (1, "Spegni tutte le luci, vado a letto"),
@@ -1546,5 +1547,124 @@ fn everyday_sentences() {
         ("Doe het licht een beetje zachter", "", &HERE),
         ("Doe het licht in de badkamer aan", "", &NONE),
         ("Doe alle lampen uit, behalve de plank", "", &no_shelf),
+    ]);
+}
+
+/// The same with a time, another command or something else beside, and the room of a good model.
+#[test]
+fn everyday_sentences_with_something_else() {
+    let every = lights(true);
+    H::new("everyday-more", &WORDS[1]).all(&[
+        ("Ogni sera alle dieci spegni tutte le luci", "", &every),
+        ("Alle otto accendi la luce in cucina", "", &SECOND),
+        ("Tra dieci minuti spegni la luce", "", &HERE),
+        ("Domani mattina alle sette accendi la luce", "", &HERE),
+        ("Domattina presto accendi la luce", "", &HERE),
+        ("Accendi la luce tra mezz'ora", "", &HERE),
+        ("Spegni la luce fra un quarto d'ora", "", &HERE),
+        ("Accendi la luce al tramonto", "", &HERE),
+        ("Accendi la luce e metti un po' di musica", "", &HERE),
+        ("Accendi la luce e dimmi che tempo fa a Roma", "", &HERE),
+        ("Accendi la luce e metti la radio", "", &HERE),
+        (
+            "Metti un timer di dieci minuti e accendi la luce in cucina",
+            "",
+            &SECOND,
+        ),
+        (
+            "Ricordami di chiamare in ufficio e accendi la luce",
+            "",
+            &HERE,
+        ),
+        ("Accendi la luce, devo andare in bagno", "", &HERE),
+        ("C'è buio in cucina, accendi la luce", "", &SECOND),
+        ("La luce in cucina, spegnila", "", &SECOND),
+        (
+            "Spegni la luce in cucina e chiudi la tapparella",
+            "",
+            &SECOND,
+        ),
+        (
+            "Chiudi la tapparella e spegni la luce in cucina",
+            "",
+            &SECOND,
+        ),
+        (
+            "Accendi la luce della cucina e quella della soffitta",
+            "Soffitta",
+            &THIRD,
+        ),
+        (
+            "Spegni la luce della cucina e lascia accesa quella della soffitta",
+            "",
+            &SECOND,
+        ),
+        ("Accendi la luce qui e in cucina", "Sala giochi", &HERE),
+        ("Accendi la luce qui e in cucina", "Cucina", &SECOND),
+        ("Spegni tutte le luci di sotto", "", &NONE),
+        ("Vai, accendi la luce", "", &HERE),
+        ("Allora accendi la luce", "", &HERE),
+        ("Accendi la luce che è tardi", "", &HERE),
+        ("Accendi un attimo la luce", "", &HERE),
+        ("Accendi la luce della camera", "", &NONE),
+        ("Spegni la luce del soggiorno", "Cucina", &NONE),
+        (
+            "Spegni tutte le luci tranne la mensola e il lavello",
+            "",
+            &[
+                "light.here_1",
+                "light.named",
+                "light.second_2",
+                "light.third",
+            ],
+        ),
+        ("Accendi tutte le luci qui", "", &HERE),
+        ("Accendi tutte le luci della stanza", "", &HERE),
+        ("Accendi tutte le luci di questa stanza", "", &HERE),
+    ]);
+    H::new("everyday-more", &WORDS[0]).all(&[
+        ("Every night at eleven turn off all the lights", "", &every),
+        ("Turn on the light at sunset", "", &HERE),
+        ("Turn on the light and play some music", "", &HERE),
+        (
+            "Turn the lights on in the kitchen at seven tomorrow",
+            "",
+            &SECOND,
+        ),
+        ("Set the lights to half brightness", "", &HERE),
+        ("Turn off the lights in ten minutes", "", &HERE),
+        ("Turn on the light, I can't see anything", "", &HERE),
+        ("It's dark in the kitchen, turn on the light", "", &SECOND),
+        ("Turn on all the lights in here", "", &HERE),
+        ("Turn on all the lights in this room", "", &HERE),
+        ("Turn off all the lights in the room", "", &HERE),
+        ("Turn on the light in my room", "", &HERE),
+        (
+            "Turn on the light and the one in the kitchen too",
+            "Playroom",
+            &HERE,
+        ),
+        (
+            "Turn off the lights except in this room",
+            "whole house",
+            &[
+                "light.named",
+                "light.second_1",
+                "light.second_2",
+                "light.third",
+            ],
+        ),
+    ]);
+    H::new("everyday-more", &WORDS[2]).all(&[
+        ("Mach in zehn Minuten das Licht aus", "", &HERE),
+        ("Mach alle Lichter im Zimmer aus", "", &HERE),
+        ("Mach jeden Abend alle Lichter aus", "", &every),
+        ("Mach das Licht an und spiel Musik", "", &HERE),
+    ]);
+    H::new("everyday-more", &WORDS[3]).all(&[
+        ("Doe over tien minuten het licht uit", "", &HERE),
+        ("Doe alle lampen in de kamer uit", "", &HERE),
+        ("Doe elke avond alle lampen uit", "", &every),
+        ("Doe het licht aan en zet muziek op", "", &HERE),
     ]);
 }

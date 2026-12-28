@@ -264,7 +264,7 @@ impl<'a> Aim<'a> {
         can: &dyn Fn(&Entity) -> bool,
     ) -> Option<Targets> {
         let named = self.named(s, can);
-        let here = !his && s.says_here();
+        let here = !his && s.says_here(&named.spans);
         let all = !his && self.lang.is_some_and(|l| s.says_all(l));
         let spans: Vec<Range<usize>> = named.devices.iter().map(|(at, _)| s.span(at)).collect();
         // "The light and the coffee maker": the kind asked for is said by itself too.
@@ -487,7 +487,7 @@ impl<'a> Aim<'a> {
                 let known = keep(&mut left, is_named);
                 let by_name = known && left.len() < several;
                 let places: Vec<&Mention> = named.places.iter().filter(|m| !m.going).collect();
-                let here = !his && s.says_here();
+                let here = !his && s.says_here(&named.spans);
                 if !places.is_empty() {
                     let there = |e: &Entity| places.iter().any(|m| m.ids.contains(&e.area_id));
                     // One command here and one there: the model says which this is.
@@ -552,7 +552,7 @@ impl<'a> Aim<'a> {
         let places: Vec<&Mention> = named.places.iter().filter(|m| !m.going).collect();
         if !places.is_empty() {
             let also = |m: &&Mention| s.also_elsewhere(&m.span, e.domain());
-            if there(&named) || s.says_here() || places.iter().any(also) {
+            if there(&named) || s.says_here(&named.spans) || places.iter().any(also) {
                 return Ok(());
             }
             return Err(format!(
@@ -632,7 +632,7 @@ impl<'a> Aim<'a> {
                 out.rooms.extend(m.ids.iter().cloned());
             }
         }
-        if but.what.says_here() && !self.here.is_empty() {
+        if but.what.says_here(&named.spans) && !self.here.is_empty() {
             out.rooms.push(self.here.to_string());
         }
         let ids = named.devices.iter().map(|(_, e)| e.entity_id.clone());
@@ -645,9 +645,17 @@ impl<'a> Aim<'a> {
                 .filter(|e| find(&but.what.key, &key(&e.name)).is_some());
             out.devices.extend(called.map(|e| e.entity_id.clone()));
         }
-        let unknown = || but.what.unknown(&named.spans, &self.own_words());
-        strange |= out.is_empty() || matches!(unknown(), Some(Unknown::Named(_)));
-        if but.sure && strange {
+        if but.sure {
+            // "But for the beacon", of the "Lamp beacon"; a word of nothing known here is asked.
+            for w in but.what.strangers(&named.spans, &self.own_words()) {
+                let called = |e: &&Entity| key(&e.name).iter().any(|n| words::alike(n, w));
+                let ids = self.exposed.iter().filter(called);
+                let before = out.devices.len();
+                out.devices.extend(ids.map(|e| e.entity_id.clone()));
+                strange |= out.devices.len() == before;
+            }
+        }
+        if but.sure && (strange || out.is_empty()) {
             return Err(format!(
                 "the user left something out that is not known here: nothing was done. Ask what they mean, or \
                  give the entity_ids of the others; areas: {}",
