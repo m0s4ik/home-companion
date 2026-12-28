@@ -621,6 +621,9 @@ struct Run {
     /// What was said came back (`transcript`): the audio that comes may be the answer, whose
     /// words may still follow it.
     understood: bool,
+    /// It ends at speech-to-text: over with its transcript, which only the body reads
+    /// ([`Core::on_answer_words`]).
+    words_only: bool,
     /// Its answer's words came (`synthesize`): their voice comes too, whatever Home Assistant
     /// does meanwhile.
     answered: bool,
@@ -643,12 +646,16 @@ struct Turn {
     conv: u64,
     sent: bool,
     ended: bool,
-    /// Stopped by the user: it ends with nothing said (the user did not hear it).
+    /// Stopped by the user, or nobody's words: it ends with nothing said (the user did not hear
+    /// it).
     silenced: bool,
 }
 
 /// The turns remembered (one per conversation; the oldest go).
 const TURNS_KEPT: usize = 8;
+
+/// Why an utterance goes to Home Assistant with no reflexes to judge it.
+const NO_REFLEXES: &str = "no reflexes";
 
 /// A new utterance waits at most this long for the previous run's final message.
 const PREVIOUS_RUN_CAP: Duration = Duration::from_secs(3);
@@ -771,6 +778,10 @@ pub struct Core {
     turns: Vec<Turn>,
     /// The conversation of the last run that ended (its words may follow its audio).
     last_run_conv: Option<u64>,
+    /// The last thing sent to Home Assistant was a sound without words after a question, and
+    /// nobody has started a conversation since: another one is not sent, but to the brain's
+    /// question ([`Self::release`]).
+    wordless_sent: bool,
     /// A reflex's answer waiting for its voice.
     voice_wait: Option<VoiceWait>,
     next_voice_id: u64,
@@ -1017,6 +1028,7 @@ impl Core {
             stray_audio: false,
             turns: Vec::new(),
             last_run_conv: None,
+            wordless_sent: false,
             voice_wait: None,
             next_voice_id: 1,
             say_wait: None,
@@ -1454,17 +1466,25 @@ impl Core {
         &mut self.turns[i]
     }
 
-    /// The `turn` of conversation `conv` for the brain: once, with a transcript.
+    /// The `turn` of conversation `conv` for the brain: once, with a transcript. The
+    /// transcription's own prompt is nobody's words, but the agent answers it: a turn that asks
+    /// for nothing, and of which nothing is kept.
     fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>, follows: bool) {
-        if text.trim().is_empty() || crate::ha::setup::is_speech_hint(text) {
+        if text.trim().is_empty() {
             return;
         }
+        let nobody = crate::ha::setup::is_speech_hint(text);
         let t = self.turn_of(conv);
         if t.sent {
             return;
         }
         t.sent = true;
-        self.brain_send(crate::brain_link::turn(conv, text, answering, follows));
+        t.silenced |= nobody;
+        self.brain_send(if nobody {
+            crate::brain_link::nobodys_turn(conv)
+        } else {
+            crate::brain_link::turn(conv, text, answering, follows)
+        });
     }
 
     /// The `turn` of conversation `conv` ends (once): Home Assistant's words, or "".
@@ -1560,6 +1580,7 @@ impl Core {
         let window = std::mem::take(&mut self.follow_window);
         if trigger != Trigger::FollowUp {
             self.follow_ups = 0;
+            self.wordless_sent = false;
         }
         self.window_vad = window.then(Vad::new);
         let id = self.next_id;
@@ -1618,7 +1639,7 @@ impl Core {
         } else if self.run.is_some() {
             // Home Assistant's previous run is still open: the speech is held until it ends.
             self.gate = Some(Gate::new(id, false));
-            self.release(false, "no reflexes");
+            self.release(false, NO_REFLEXES);
             true
         } else {
             self.gate = None;
@@ -1650,8 +1671,19 @@ impl Core {
             timestamp: None,
             speaker: None,
         });
+        // Sound without words over the brain's question: only a plain yes counts, and the agent
+        // must not answer what a transcription makes up.
+        let words_only = self
+            .conv
+            .as_ref()
+            .is_some_and(|c| c.wordless && c.answering.is_some());
+        let stages = if words_only {
+            wyoming::RunPipeline::asr_only()
+        } else {
+            wyoming::RunPipeline::asr_to_tts()
+        };
         let ok = self.send(&detection)
-            && self.send(&Message::RunPipeline(wyoming::RunPipeline::asr_to_tts()))
+            && self.send(&Message::RunPipeline(stages))
             && self.send(&Message::AudioStart {
                 format: AudioFormat::MIC,
                 timestamp: Some(0),
@@ -1667,6 +1699,7 @@ impl Core {
                 last_heard: Instant::now(),
                 asked_at: None,
                 understood: false,
+                words_only,
                 answered: false,
             });
         }
@@ -1791,6 +1824,11 @@ impl Core {
     }
 
     fn fail(&mut self, outcome: &str) {
+        if self.conv.as_ref().is_some_and(|c| c.wordless) {
+            log::info!(event = "no_speech", code = outcome; "a sound without words after a question: closed, no error shown ({outcome})");
+            self.nobody_spoke();
+            return;
+        }
         self.mic_idle();
         self.d.mic.request_reset();
         self.stop_recorder();
@@ -2316,10 +2354,27 @@ impl Core {
         }
     }
 
+    /// The microphone opened by itself, and not for a conversation mode window: the character
+    /// asked something.
+    fn asked(&self) -> bool {
+        self.conv
+            .as_ref()
+            .is_some_and(|c| c.trigger == Trigger::FollowUp && !c.window)
+    }
+
+    /// Held after a question, and the reflexes found no words in it.
+    fn held_without_words(&self) -> bool {
+        self.asked()
+            && self.gate.as_ref().is_some_and(|g| {
+                g.want.is_none() && g.st.as_ref().is_some_and(|st| !st.heard_words())
+            })
+    }
+
     /// One event of the held utterance through the verdict, and what it says done. Returns the
     /// verdict and why.
     fn judge(&mut self, seen: Seen) -> (Verdict, &'static str) {
         let answering = self.conv.as_ref().is_some_and(|c| c.answering.is_some());
+        let asked = self.asked();
         let Some(g) = self.gate.as_mut().filter(|g| g.want.is_none()) else {
             return (Verdict::Hold, "");
         };
@@ -2332,8 +2387,8 @@ impl Core {
             .as_ref()
             .and_then(|r| r.grammar.as_ref().map(|gr| (r, gr)))
         else {
-            self.release(false, "no reflexes");
-            return (Verdict::Release { live: true }, "no reflexes");
+            self.release(false, NO_REFLEXES);
+            return (Verdict::Release { live: true }, NO_REFLEXES);
         };
         let ctx = rv::Ctx {
             grammar,
@@ -2345,6 +2400,7 @@ impl Core {
             },
             vad: &g.vad,
             answering,
+            asked,
             // The utterance's audio: the helper's and the detector's clock.
             elapsed_s: g.buf.len() as f32 / 16_000.0,
         };
@@ -2465,7 +2521,19 @@ impl Core {
     /// The utterance goes to Home Assistant (`over`: the speech is over, else live after the
     /// buffer). With Home Assistant's previous run still open it waits, buffering, for that
     /// run's end ([`Self::release_waiting`]).
+    ///
+    /// After a question, one in which the reflexes found no words goes only if it may be an
+    /// answer (not the listening cue's echo), and once in a row: a room that makes noise, and a
+    /// speech-to-text that hears words in it, must not keep the microphone open. To the brain's
+    /// question it goes all the same: only its transcript comes back ([`Run::words_only`]), so
+    /// the agent asks nothing more and the microphone stays closed after it.
+    ///
+    /// With the reflexes lost meanwhile nobody can say that it has no words (who speaks may not
+    /// even have begun): it goes as any other.
     fn release(&mut self, over: bool, why: &'static str) {
+        let lost = matches!(why, rv::WHY_LOST | NO_REFLEXES);
+        let wordless = !lost && self.held_without_words();
+        let again = self.wordless_sent && self.conv.as_ref().is_some_and(|c| c.answering.is_none());
         let Some(g) = &mut self.gate else { return };
         if g.want.is_some() {
             return;
@@ -2475,6 +2543,16 @@ impl Core {
             if let Some(r) = &self.d.reflexes {
                 r.link.send(ReflexRequest::End(g.id));
             }
+        }
+        if wordless && (again || !rv::may_answer(&g.vad)) {
+            log::info!(event = "wordless", sent = false, again = again; "no words after a question ({why}): nothing sent");
+            self.no_speech();
+            return;
+        }
+        if let Some(c) = &mut self.conv {
+            c.wordless = wordless;
+            // Tried once: nothing is kept for another run.
+            c.no_retry |= wordless;
         }
         // The reflexes sent it on: someone spoke, and gets a whole turn. A gate that only waits
         // for the previous run decided nothing: the window's time runs on.
@@ -2520,6 +2598,15 @@ impl Core {
     /// The pipeline starts, the buffered audio follows in one burst, then `audio-stop` (`over`)
     /// or the live stream (still speaking).
     fn send_release(&mut self, g: Gate, over: bool, why: &str) {
+        let wordless = self.conv.as_ref().is_some_and(|c| c.wordless);
+        if wordless && (!self.ha_ready() || self.voice_off()) {
+            log::info!(event = "wordless", sent = false; "no words after a question ({why}) and no Home Assistant for them: closed");
+            self.nobody_spoke();
+            return;
+        }
+        if g.st.is_some() {
+            self.wordless_sent = wordless;
+        }
         if !self.ha_ready() {
             log::info!(event = "no_home_assistant", why = why; "not a reflex ({why}) and no Home Assistant");
             self.mic_idle();
@@ -2557,7 +2644,7 @@ impl Core {
                 c.sent.extend_from_slice(&g.buf);
             }
             c.frames_sent += frames;
-            c.no_words = why == "no words yet";
+            c.no_words = why == rv::WHY_NO_WORDS;
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).
             c.first_frame = None;
@@ -3421,7 +3508,34 @@ impl Core {
         }
     }
 
+    /// The transcript of a run that ends with it ([`Run::words_only`]): a plain yes is the yes the
+    /// reflexes missed. Anything else answers nothing: the question stays on the screen.
+    fn on_answer_words(&mut self, text: &str) {
+        self.run_over("transcript");
+        let Some(c) = &self.conv else { return };
+        let working = matches!(self.phase, Phase::Listening | Phase::Thinking);
+        if c.policy.swallows() {
+            self.close("stopped");
+            if working {
+                self.go_idle();
+            }
+            return;
+        }
+        let open = c.answering.is_some() && c.answering == self.question && !self.question_pin;
+        let yes = working && open && reflex::grammar::plain_yes(text);
+        log::info!(event = "answer_words", text = text, yes = yes; "no words for the reflexes, Home Assistant heard {text:?}: {}", if yes { "yes" } else { "no answer" });
+        if yes {
+            self.reflex(Reflex::Yes, text);
+        } else {
+            self.nobody_spoke();
+        }
+    }
+
     fn on_transcript(&mut self, text: String) {
+        if self.run.as_ref().is_some_and(|r| r.words_only) {
+            self.on_answer_words(&text);
+            return;
+        }
         let Some(c) = &mut self.conv else {
             log::debug!("transcript with no conversation");
             return;
@@ -3429,13 +3543,15 @@ impl Core {
         if crate::ha::setup::is_speech_hint(&text) {
             // Home Assistant's agent answers it all the same: as a stopped conversation's.
             log::info!(event = "no_speech", code = "prompt"; "the transcription wrote its own prompt: no words");
-            if !c.policy.swallows() {
-                if self.phase.in_conversation() {
-                    self.nobody_spoke();
-                } else {
-                    // A timer rings over it: that stays.
-                    c.swallow(Swallow::Stopped);
-                }
+            let (id, swallowed) = (c.id, c.policy.swallows());
+            if !swallowed && !self.phase.in_conversation() {
+                // A timer rings over it: that stays.
+                c.swallow(Swallow::Stopped);
+            }
+            // Before the conversation closes: the turn lasts as long as its run.
+            self.start_turn(id, &text, None, false);
+            if !swallowed && self.phase.in_conversation() {
+                self.nobody_spoke();
             }
             return;
         }
@@ -3468,6 +3584,10 @@ impl Core {
     fn on_previous_run(&mut self, m: Message) {
         let Some(r) = self.run.clone() else { return };
         match m {
+            Message::Transcript(_) if r.words_only => {
+                log::info!(event = "previous_run_over", conversation = r.conv; "conversation {}'s run ended with its transcript: swallowed", r.conv);
+                self.run_over("transcript");
+            }
             Message::Transcript(t) => {
                 log::info!(event = "previous_run", conversation = r.conv, text = t.text.as_str(); "transcript of conversation {}'s run: {}", r.conv, t.text);
                 self.start_turn(r.conv, &t.text, r.answering, r.follows);
@@ -3558,7 +3678,8 @@ impl Core {
         if c.policy.swallows() || c.transcript_at.is_some() {
             log::info!(event = "pipeline_left", conversation = id; "Home Assistant left conversation {id} for an announcement: over");
             // Someone waits for these words: the sound says that they do not come.
-            let awaited = c.policy == AnswerPolicy::Play && self.phase == Phase::Thinking;
+            let awaited =
+                c.policy == AnswerPolicy::Play && !c.wordless && self.phase == Phase::Thinking;
             let stopped = c.policy.swallows();
             self.close(if stopped { "stopped" } else { "announcement" });
             self.run_over("an announcement");
@@ -3571,6 +3692,13 @@ impl Core {
             return;
         }
         if !matches!(self.phase, Phase::Listening | Phase::Thinking) {
+            return;
+        }
+        if c.wordless {
+            // Sent once, whatever comes of it.
+            log::info!(event = "pipeline_left", conversation = id; "Home Assistant left conversation {id}, which had no words, for an announcement: over");
+            self.nobody_spoke();
+            self.run_over("an announcement");
             return;
         }
         log::info!(event = "pipeline_again", conversation = id; "Home Assistant left conversation {id} for an announcement: its run again");
@@ -4632,7 +4760,10 @@ impl Core {
             return;
         };
         c.answering = None;
-        if self.phase == Phase::Listening && held {
+        // One without words was sent for this question alone.
+        let held = self.phase == Phase::Listening && held
+            || c.wordless && matches!(self.phase, Phase::Listening | Phase::Thinking);
+        if held {
             log::info!(event = "question_window_over", id = id; "question {id} over: its listening ends");
             if c.policy == AnswerPolicy::Play {
                 c.policy = AnswerPolicy::Swallow(Swallow::Asked);
@@ -5149,7 +5280,12 @@ impl Core {
             && self.gate.is_some()
             && self.listen_deadline.is_some_and(|t| now >= t)
         {
-            self.release(false, "listening too long");
+            if self.held_without_words() {
+                // One noise after another: there was never the silence that closes an answer.
+                self.no_speech();
+            } else {
+                self.release(false, "listening too long");
+            }
         }
         if self.phase == Phase::Listening
             && self.gate.is_none()

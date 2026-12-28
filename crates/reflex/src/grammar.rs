@@ -583,6 +583,17 @@ impl Grammar {
         threshold: f32,
         vad: &crate::vad::Vad,
     ) -> Decision {
+        self.decide_spoken(text, words, threshold, vad.span())
+    }
+
+    /// [`Grammar::decide_covered`] for the speech in `span` (seconds, as [`crate::Vad::span`]).
+    pub fn decide_spoken(
+        &self,
+        text: &str,
+        words: &[Word],
+        threshold: f32,
+        span: Option<(f32, f32)>,
+    ) -> Decision {
         let mut d = self.decide(text, words, threshold);
         let mut words = words;
         // Words that end inside the wake tail (the end of "Okay Alfred" heard as "e", "fred",
@@ -611,7 +622,7 @@ impl Grammar {
             Decision::Accept(c) => {
                 let first = words.first().map_or(0.0, |w| w.start);
                 let last = words.last().map_or(0.0, |w| w.end);
-                if vad.covered_by(first, last, COVER_SLACK_S) {
+                if crate::vad::covered(span, first, last, COVER_SLACK_S) {
                     Decision::Accept(c)
                 } else {
                     Decision::Reject("speech outside the words")
@@ -687,6 +698,13 @@ impl AnswerWords {
             None
         }
     }
+}
+
+/// The whole sentence is one plain yes, "sì", "yes" or "ja", however written ("Sì.", "si",
+/// "YES!"): what counts as a yes when nothing else says that somebody spoke. "Va bene", "ok" and
+/// "grazie" are what a transcription makes up for a noise, so they are none, nor is "sì, grazie".
+pub fn plain_yes(sentence: &str) -> bool {
+    matches!(fold(sentence).as_str(), "si" | "yes" | "ja")
 }
 
 /// Whether `words` is a sequence of whole phrases of `phrases`.
@@ -1136,6 +1154,45 @@ Uova = { bare = "uova" }
         assert!(
             answer_words("format = 1\nlanguage = \"it\"\n[commands]\ntime = [\"ora\"]").is_err()
         );
+    }
+
+    #[test]
+    fn a_plain_yes_is_one_word() {
+        for yes in [
+            "sì",
+            "Sì.",
+            "si",
+            "SÌ!",
+            "sí",
+            "si\u{300}",
+            " Sì… ",
+            "Yes.",
+            "yes",
+            "Ja",
+            "ja!",
+        ] {
+            assert!(plain_yes(yes), "{yes:?}");
+        }
+        for no in [
+            "",
+            ".",
+            "Va bene.",
+            "ok",
+            "Okay.",
+            "Grazie.",
+            "Sì, grazie.",
+            "sì sì",
+            "certo",
+            "confermo",
+            "No.",
+            "Sia",
+            "sure",
+            "yes please",
+            "Jawel",
+            "S. I.",
+        ] {
+            assert!(!plain_yes(no), "{no:?}");
+        }
     }
 
     #[test]

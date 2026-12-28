@@ -110,6 +110,11 @@ pub struct Conversation {
     /// The body's own recognizer found no words in what was sent to Home Assistant (the
     /// reflexes let it go as "no words yet").
     pub no_words: bool,
+    /// Heard after a question of the character's and sent to Home Assistant though the body's own
+    /// recognizer found no words in it: a "sì" too short for it, or a cough. Whatever goes wrong
+    /// with it is not shown nor heard, and to the brain's question it is a yes only if it is a
+    /// plain one ([`reflex::grammar::plain_yes`]).
+    pub wordless: bool,
     /// The run is tried again then (`stt-provider-missing`); meanwhile the microphone's audio
     /// is kept, not sent.
     pub retry_at: Option<Instant>,
@@ -173,6 +178,7 @@ impl Conversation {
             sent: Vec::new(),
             no_retry: false,
             no_words: false,
+            wordless: false,
             retry_at: None,
             message: false,
             voice_off: false,
