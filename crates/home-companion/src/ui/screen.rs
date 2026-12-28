@@ -745,7 +745,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 231] = [
+pub const DEMO_STATES: [&str; 232] = [
     "home",
     "cards",
     "cards-setup",
@@ -882,6 +882,7 @@ pub const DEMO_STATES: [&str; 231] = [
     "what",
     "update",
     "update-confirm",
+    "updating",
     "widget",
     "widget-weather",
     "widget-weather-compact",
@@ -1444,6 +1445,7 @@ impl Demo {
                 page(DEMO_STATES.into_iter().find(|x| *x == s)?)
             }
             "update" => page("update"),
+            "updating" => page(UPDATING),
             "poses" => page("poses"),
             // No station at all: none on, no last one, no favourite.
             "radio-empty" => page("radio"),
@@ -1996,13 +1998,17 @@ const LAZY_CLIPS: [&[&str]; 5] = [
     &LINK_CLIPS,
     &SATISFIED_CLIPS,
 ];
+/// The install under way on a device held to its room: the Updates page's steps, with none of its
+/// buttons, so it needs no PIN. It is there only while they go on ([`Ui::watch_update`]).
+const UPDATING: &str = "updating";
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 7] = [
+const SETTINGS_PAGES: [&str; 8] = [
     "settings",
     "language",
     "screen",
     "panel",
     "update",
+    UPDATING,
     "poses",
     room_lock_ui::PAGE,
 ];
@@ -3187,21 +3193,11 @@ impl<S: Screen> Ui<S> {
             }
         });
         // Back after an update's restart: its page again, to see the end (Andrea, 2026-11-15).
-        if let Some(dir) = ui.opts.state_dir.clone().filter(|_| ui.updater.is_some()) {
+        if ui.updater.is_some() && ui.opts.state_dir.is_some() {
             let w = Rc::downgrade(&ui);
             Timer::single_shot(Duration::from_secs(2), move || {
-                let going = crate::update::status(&dir).is_some_and(|s| {
-                    matches!(s.phase.as_str(), "installing" | "waiting")
-                        && now_unix() as i64 - s.at < 600
-                });
-                if going && let Some(ui) = w.upgrade() {
-                    if ui.room_locked() {
-                        // Nobody touched anything: no page behind the PIN, and no pad for it.
-                        return;
-                    }
-                    log::info!(event = "update"; "update: back after the restart, its page");
-                    ui.screen.set_page("update");
-                    ui.on_page("update");
+                if let Some(ui) = w.upgrade() {
+                    ui.back_after_update();
                 }
             });
         }
@@ -5751,6 +5747,29 @@ impl<S: Screen> Ui<S> {
                 prerelease: Some(false),
             });
         }
+        // Back from the restart, held to its room: the check that the new version stays up.
+        if d.page == UPDATING {
+            let now = crate::update::Status {
+                phase: "waiting".into(),
+                version: "1.2.3".into(),
+                left: 38,
+                ..Default::default()
+            };
+            let (steps, progress) = self.update_steps(&l, Some(&now), &now.version);
+            self.screen.set_update(&UpdateView {
+                facts: l
+                    .text("update_facts")
+                    .replace("{v}", &now.version)
+                    .replace("{repo}", crate::update::DEFAULT_REPO)
+                    .replace("{when}", &l.text("update_today").replace("{t}", "14:25")),
+                state: l.text("update_progress").replace("{v}", &now.version),
+                busy: true,
+                steps,
+                progress,
+                prerelease: Some(false),
+                ..Default::default()
+            });
+        }
         // Sample use for the Home Assistant page's row and the use page.
         if matches!(d.page, "ha" | "usage") {
             let mut u = crate::usage::Usage::default();
@@ -6333,6 +6352,7 @@ impl<S: Screen> Ui<S> {
             && page != super::mirror::PAGE
             && page != "board"
             && !(page == "update" && self.update_going())
+            && page != UPDATING
             && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))
             && self.screen.get_dialog().is_empty()
             && touched.is_none_or(|t| now.duration_since(t) >= PAGE_IDLE)
@@ -6725,6 +6745,54 @@ impl<S: Screen> Ui<S> {
                     "downloading" | "checking" | "installing" | "waiting"
                 ) && now_unix() as i64 - s.at < 3_600
             })
+    }
+
+    /// The body started again in the middle of an install: its page, to see the end. Nobody touched
+    /// anything: with the pages behind the PIN it is [`UPDATING`], and no pad.
+    fn back_after_update(self: &Rc<Self>) {
+        let Some(s) = self
+            .opts
+            .state_dir
+            .as_deref()
+            .and_then(crate::update::status)
+        else {
+            return;
+        };
+        let going =
+            matches!(s.phase.as_str(), "installing" | "waiting") && now_unix() as i64 - s.at < 600;
+        if !going {
+            return;
+        }
+        let page = if self.page_allowed("update") {
+            "update"
+        } else {
+            UPDATING
+        };
+        log::info!(event = "update", page; "update: back after the restart, its page");
+        self.screen.set_page(page);
+        self.on_page(page);
+    }
+
+    /// [`UPDATING`] has something to show.
+    fn update_to_watch(&self) -> bool {
+        let dir = self.opts.state_dir.as_deref();
+        let status = dir.and_then(crate::update::status);
+        status.is_some_and(|s| crate::update::under_way(&s, now_unix() as i64))
+    }
+
+    /// [`UPDATING`] open, and every second after: what the install does; once it is over how it
+    /// ended, on the home.
+    fn watch_update(self: &Rc<Self>) {
+        if self.opts.demo.is_some() {
+            return;
+        }
+        if self.update_to_watch() {
+            self.refresh_update();
+            return;
+        }
+        self.screen.set_page("home");
+        self.on_page("home");
+        self.update_result_check();
     }
 
     /// The installer is about to restart the body: the notice, on whatever page (the Updates
@@ -7536,6 +7604,23 @@ impl<S: Screen> Ui<S> {
         } else if page == "settings" {
             // The row's count of installed poses.
             self.render_poses();
+        }
+        if page == UPDATING {
+            let ui = Rc::downgrade(self);
+            self.update_timer
+                .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+                    if let Some(ui) = ui.upgrade() {
+                        if ui.screen.get_page() == UPDATING {
+                            ui.watch_update();
+                        } else {
+                            ui.update_timer.stop();
+                        }
+                    }
+                });
+            self.watch_update();
+            if self.screen.get_page() != UPDATING {
+                return;
+            }
         }
         if page == "update" {
             self.refresh_update();
@@ -12002,6 +12087,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         before(&dir);
+        // Asked by `before`: the updates' page as on a device, with no check of its own.
+        let update = crate::update::dir(&dir)
+            .exists()
+            .then(|| crate::update::UpdateCfg {
+                check: false,
+                ..Default::default()
+            });
         let prepared = super::super::renderer::prepare_fb(
             super::super::renderer::Kind::Headless,
             Path::new(""),
@@ -12030,7 +12122,7 @@ mod tests {
                 pick: true,
             },
             link: None,
-            update: None,
+            update,
             panel: None,
             radio,
             sounds: true,

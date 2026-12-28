@@ -514,6 +514,7 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("find-ha", Some("setup")),
     // What runs on the device is chosen in front of it.
     ("update", Some("update")),
+    ("updating", Some("update")),
     ("mirror", Some("mirror")),
 ];
 

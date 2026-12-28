@@ -14,7 +14,8 @@
 //!   [`UNLOCK_IDLE`]. It opens the view alone when it was typed for the view. Turning the mode off
 //!   and changing its PIN ask for it once more: whoever finds the page open cannot.
 //! - A page the device opens by itself (after a restart, at the end of a mirroring) neither asks
-//!   for the PIN nor goes round it: it does not open.
+//!   for the PIN nor goes round it: it does not open. An update's restart has a page of its own to
+//!   look at (`updating`), with nothing of the Updates page to touch.
 //! - The brain is what holds the voice to the room: the core sends no speech until it has said that
 //!   it does ([`LockUi::held`]).
 //! - The pad takes the PIN from fingers only: never from a voice, and the remote screen neither
@@ -77,6 +78,9 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     // Someone's phone, shown by that phone: nothing of the device's. What is under it goes home
     // when it starts, so its end opens nothing.
     ("mirror", true),
+    // An install under way after its restart, to look at: no button on it, and it goes home by
+    // itself when there is none (screen.rs, `watch_update`). The Updates page asks for the PIN.
+    ("updating", true),
     ("settings", false),
     ("language", false),
     ("screen", false),
@@ -1767,6 +1771,199 @@ pub(super) mod tests {
         ui.ha_linked.set(true);
         ui.resume_ha();
         assert_eq!(ui.screen.get_page(), "home");
+        assert_eq!(ui.screen.get_dialog(), "");
+        done(&dir);
+    }
+
+    /// What the update service says, written `ago` seconds ago.
+    fn installing(dir: &Path, phase: &str, ago: i64) {
+        let now = std::time::SystemTime::now();
+        let now = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let version = env!("CARGO_PKG_VERSION");
+        std::fs::write(
+            crate::update::dir(dir).join("status"),
+            format!(
+                "phase={phase}\nversion={version}\nleft=38\nat={}\n",
+                now - ago
+            ),
+        )
+        .unwrap();
+    }
+
+    fn updated(name: &str, lock: bool) -> (Screen, PathBuf, Receiver<CoreEvent>) {
+        let (ui, dir, rx) = headless_ui_with(name, true, |d| {
+            std::fs::create_dir_all(crate::update::dir(d)).unwrap()
+        });
+        ui.end_loading();
+        if lock {
+            turned_on(&ui);
+        }
+        (ui, dir, rx)
+    }
+
+    /// Back from an update's restart: the steps to look at, no pad, and no way past the lock; at
+    /// the end how it went, over the home.
+    #[test]
+    fn an_update_goes_on_in_sight_and_the_lock_holds() {
+        use slint::Model;
+        let (ui, dir, _rx) = updated("lock-update", true);
+        let w = &ui.screen;
+        for phase in ["installing", "waiting"] {
+            open(&ui, "home");
+            installing(&dir, phase, 1);
+            ui.back_after_update();
+            assert_eq!(w.get_page(), "updating", "{phase}");
+            assert_eq!(w.get_desk_page(), "updating", "drawn");
+            assert_eq!(w.get_dialog(), "", "no pad");
+            assert_eq!(w.get_update_steps().row_count(), 5);
+            assert!(w.get_update_state().contains(env!("CARGO_PKG_VERSION")));
+        }
+        assert!(ui.room_locked() && !ui.page_allowed("update"));
+        // Left alone it stays, and lets nothing else through.
+        ui.desk.borrow_mut().touched = Instant::now().checked_sub(Duration::from_secs(3600));
+        ui.tick_clock();
+        assert_eq!(w.get_page(), "updating");
+        for page in ["update", "settings"] {
+            open(&ui, page);
+            assert_eq!(
+                (w.get_page(), w.get_dialog()),
+                ("updating".into(), "pin".into()),
+                "{page}"
+            );
+            w.invoke_pin_key("cancel".into());
+        }
+        // The service's last word.
+        installing(&dir, "done", 0);
+        ui.watch_update();
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "update-result".into())
+        );
+        assert!(ui.room_locked());
+        w.invoke_update_result_seen();
+        w.set_dialog("".into());
+        // Over: the page is not there for anybody, and the real one asks for the PIN.
+        open(&ui, "updating");
+        assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+        open(&ui, "update");
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("home".into(), "pin".into())
+        );
+        done(&dir);
+    }
+
+    /// A finger everywhere on `page`, which comes back when the arrow leaves it: how often the
+    /// Updates page's commands were given, and how often the page was left.
+    fn touched_all_over(ui: &Screen, page: &str) -> (u32, u32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        let w = &ui.screen;
+        let calls = Rc::new(std::cell::Cell::new(0));
+        let n = calls.clone();
+        w.on_update_check(move || n.set(n.get() + 1));
+        let n = calls.clone();
+        w.on_update_install_clicked(move || n.set(n.get() + 1));
+        let n = calls.clone();
+        w.on_update_prerelease_changed(move |_| n.set(n.get() + 1));
+        let window = slint::ComponentHandle::window(w);
+        let mut left = 0;
+        for y in (20..790).step_by(20) {
+            for x in (560..1270).step_by(30) {
+                let position = slint::LogicalPosition::new(x as f32, y as f32);
+                let button = PointerEventButton::Left;
+                window.dispatch_event(WindowEvent::PointerPressed { position, button });
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+                if w.get_page() != page {
+                    left += 1;
+                    let to = w.get_page();
+                    assert!(
+                        ["home", "settings"].contains(&to.as_str()),
+                        "{to}: {x}, {y}"
+                    );
+                    w.set_page(page.into());
+                }
+                if w.get_dialog() == "update" {
+                    calls.set(calls.get() + 1);
+                }
+                w.set_dialog("".into());
+                w.set_control_open(false);
+            }
+        }
+        (calls.get(), left)
+    }
+
+    /// Nothing on it does anything, but the arrow that goes home.
+    #[test]
+    fn an_update_in_sight_has_nothing_to_touch() {
+        let (ui, dir, _rx) = updated("lock-update-touch", true);
+        installing(&dir, "waiting", 1);
+        ui.back_after_update();
+        let (calls, left) = touched_all_over(&ui, "updating");
+        assert_eq!(calls, 0);
+        assert!(left > 0, "the arrow");
+        assert!(!crate::update::requested(&dir) && ui.room_locked());
+        done(&dir);
+    }
+
+    /// The same fingers on the Updates page do find its buttons.
+    #[test]
+    fn the_updates_page_has_something_to_touch() {
+        let (ui, dir, _rx) = updated("update-touch", false);
+        open(&ui, "update");
+        assert!(touched_all_over(&ui, "update").0 > 0);
+        done(&dir);
+    }
+
+    /// A status an install left behind opens nothing, nor does one from a clock that went back.
+    #[test]
+    fn an_old_update_is_not_in_sight() {
+        let (ui, dir, _rx) = updated("lock-update-old", true);
+        let w = &ui.screen;
+        let home = || assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+        for (phase, ago) in [
+            ("waiting", 601),
+            ("installing", 86_400),
+            ("waiting", -3_600),
+            ("downloading", 1),
+            ("done", 1),
+            ("failed", 1),
+        ] {
+            installing(&dir, phase, ago);
+            ui.back_after_update();
+            home();
+            assert!(!ui.update_to_watch());
+        }
+        // It grows old with the page open: the service died.
+        installing(&dir, "waiting", 1);
+        ui.back_after_update();
+        assert_eq!(w.get_page(), "updating");
+        installing(&dir, "waiting", 700);
+        ui.watch_update();
+        home();
+        assert!(ui.room_locked());
+        done(&dir);
+    }
+
+    /// Without the lock it is the Updates page as ever.
+    #[test]
+    fn an_update_without_the_lock_is_on_its_page() {
+        let (ui, dir, _rx) = updated("no-lock-update", false);
+        installing(&dir, "waiting", 1);
+        ui.back_after_update();
+        assert_eq!(ui.screen.get_page(), "update");
+        assert_eq!(ui.screen.get_dialog(), "");
+        done(&dir);
+    }
+
+    /// And with its pages open.
+    #[test]
+    fn an_update_after_the_pin_is_on_its_page() {
+        let (ui, dir, _rx) = updated("pin-update", true);
+        open(&ui, "settings");
+        type_pin(&ui, "2580");
+        installing(&dir, "waiting", 1);
+        ui.back_after_update();
+        assert_eq!(ui.screen.get_page(), "update");
         assert_eq!(ui.screen.get_dialog(), "");
         done(&dir);
     }

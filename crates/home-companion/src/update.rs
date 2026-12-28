@@ -634,6 +634,12 @@ pub fn steps(status: Option<&Status>) -> [StepState; 5] {
     out
 }
 
+/// The new version is being put in, or checked to stay up: said by the service at most ten minutes
+/// ago, and not by a status an install that died left behind, whatever the clock did since.
+pub fn under_way(s: &Status, now: i64) -> bool {
+    matches!(s.phase.as_str(), "installing" | "waiting") && (-60..600).contains(&(now - s.at))
+}
+
 /// How long until the installer restarts the body, once it says so: install.sh writes `left`
 /// while still "installing", then waits that long. None before it, and once it is past.
 pub fn restart_in(s: &Status, now: i64) -> Option<std::time::Duration> {

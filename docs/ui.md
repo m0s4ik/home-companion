@@ -397,6 +397,9 @@ its ring and the gold fill) and No stays a target that wins.
   and comes back to go on from here. Nothing to touch. The first two restarts are the body's own (at 0); an update's is
   the installer's, which writes `left=5` in its status and waits that long. Back from the room's, the start-up says
   "Restarted: going on from where we were…" and gives way to the Home Assistant page at once.
+  Back from an update's, the Updates page opens by itself with the steps still under way; on a device held to its room it
+  is `updating` (`--state updating`): the same steps with no button, so no PIN; its arrow goes home, and at the end it
+  goes home by itself with how it went over it. Without an install going on (said in the last ten minutes) it is not there.
 - **Start-up**: the loading animation on the stage, the character's name, "Starting…", a gold segment sliding on a
   hairline; no clock (the time may not be set yet).
 - **Night** (Settings → Screen, 23-07 by default): only the clock, `night` grey, where it is by day, and one line under
