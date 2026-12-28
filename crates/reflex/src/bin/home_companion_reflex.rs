@@ -9,7 +9,8 @@
 //!   home-companion-reflex --model DIR --grammar FILE
 //!   home-companion-reflex --model DIR --grammar FILE --wav F.wav...   (decode files, print one result each)
 //!   home-companion-reflex --model DIR --grammar FILE --verify "okay alfred" --wav F.wav...
-//!       (the wake check of each file's last reflex::wake_check::AUDIO_S seconds, one `verify` each)
+//!       (the wake check of each file's last reflex::wake_check::AUDIO_S seconds, one `verify` each,
+//!       and one more for the louder audio of a file without the name, as the body asks for it)
 //!   home-companion-reflex --model DIR --grammar FILE --eval LIST.tsv [--thresholds 0.8,0.9,...]
 //!   home-companion-reflex --model DIR --grammar FILE --bench LIST.tsv [--threshold 0.8] [--out DIR]
 //!
@@ -297,28 +298,31 @@ fn verify_files(model_dir: &str, phrase: &str, wavs: &[String]) -> Result<(), St
     for (i, w) in wavs.iter().enumerate() {
         let samples = read_wav(w)?;
         let tail = &samples[samples.len().saturating_sub(keep)..];
-        let t = Instant::now();
-        rec.reset();
-        rec.accept(tail);
-        let v: VoskResult = serde_json::from_str(&rec.final_result()).unwrap_or_default();
-        let ms = t.elapsed().as_secs_f64() * 1000.0;
-        eprintln!(
-            "{w}: {:?} {}",
-            v.text,
-            if wake_check::heard_name(phrase, &v.text) {
-                "kept"
-            } else {
-                "dropped"
+        let mut check = |audio: &[i16]| -> Result<String, String> {
+            let t = Instant::now();
+            rec.reset();
+            rec.accept(audio);
+            let v: VoskResult = serde_json::from_str(&rec.final_result()).unwrap_or_default();
+            Reply::Verify {
+                id: i as u64,
+                text: v.text.clone(),
+                known,
+                ms: t.elapsed().as_secs_f64() * 1000.0,
             }
-        );
-        Reply::Verify {
-            id: i as u64,
-            text: v.text,
-            known,
-            ms,
+            .write(&mut out)
+            .map_err(|e| e.to_string())?;
+            Ok(v.text)
+        };
+        let text = check(tail)?;
+        let mut kept = wake_check::heard_name(phrase, &text);
+        let mut louder = String::new();
+        if !kept && let Some(l) = wake_check::louder(phrase, tail) {
+            let t = check(&l)?;
+            kept = wake_check::heard_phrase(phrase, &t);
+            louder = format!(", louder {t:?}");
         }
-        .write(&mut out)
-        .map_err(|e| e.to_string())?;
+        let kept = if kept { "kept" } else { "dropped" };
+        eprintln!("{w}: {text:?}{louder} {kept}");
     }
     Ok(())
 }

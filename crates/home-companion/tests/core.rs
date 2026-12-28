@@ -1147,11 +1147,16 @@ fn repeat_plays_the_last_answer_again() {
 /// A wake check's answer: text, phrase known; None: it never comes.
 type Check = Option<(&'static str, bool)>;
 
-/// A reflex helper that answers the wake checks with `answers`, in order.
+/// The audio that woke the character, so soft that the check asks for it louder too.
+const SOFT: i16 = 7;
+
+/// A reflex helper that answers the wake checks with `answers`, in order; those of the louder
+/// audio with `louder`, then with nothing heard.
 struct CheckingReflex {
     tx: Mutex<Sender<CoreEvent>>,
     sent: Arc<Mutex<Vec<reflex::proto::Request>>>,
     answers: Mutex<std::collections::VecDeque<Check>>,
+    louder: Mutex<std::collections::VecDeque<Check>>,
 }
 
 impl home_companion::reflex::ReflexLink for CheckingReflex {
@@ -1159,8 +1164,13 @@ impl home_companion::reflex::ReflexLink for CheckingReflex {
         true
     }
     fn send(&self, r: reflex::proto::Request) -> bool {
-        if let reflex::proto::Request::Verify { id, .. } = &r
-            && let Some((text, known)) = self.answers.lock().unwrap().pop_front().flatten()
+        if let reflex::proto::Request::Verify { id, samples, .. } = &r
+            && let Some((text, known)) = if samples[0] == SOFT {
+                self.answers.lock().unwrap().pop_front().flatten()
+            } else {
+                let louder = self.louder.lock().unwrap().pop_front();
+                louder.unwrap_or(Some(("", true)))
+            }
         {
             let _ = self.tx.lock().unwrap().send(CoreEvent::Reflex(
                 home_companion::reflex::ReflexEvent::Verify {
@@ -1186,12 +1196,12 @@ struct CheckRun {
 /// A wake word detection (with the wake check on, 200 ms at most) and 10 frames after it, the
 /// helper answering the check with `answer`.
 fn wake_check_run(answer: Check) -> CheckRun {
-    wake_check_runs(&[answer], Duration::from_secs(8))
+    wake_check_runs(&[answer], &[], Duration::from_secs(8))
 }
 
-/// The same for a detection every half a second, each with its answer; `retry`: how soon after a
-/// dropped one the next stands.
-fn wake_check_runs(answers: &[Check], retry: Duration) -> CheckRun {
+/// The same for a detection every half a second, each with its answer, and `louder` for the louder
+/// audio of those without the name; `retry`: how soon after a dropped one the next stands.
+fn wake_check_runs(answers: &[Check], louder: &[Check], retry: Duration) -> CheckRun {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -1222,6 +1232,7 @@ fn wake_check_runs(answers: &[Check], retry: Duration) -> CheckRun {
             tx: Mutex::new(core_tx.clone()),
             sent: sent.clone(),
             answers: Mutex::new(answers.iter().copied().collect()),
+            louder: Mutex::new(louder.iter().copied().collect()),
         }),
         &home_companion::config::ReflexesCfg::default(),
         repo.join("characters/alfred/grammar"),
@@ -1271,7 +1282,7 @@ fn wake_check_runs(answers: &[Check], retry: Duration) -> CheckRun {
                     at_samples: 32_000,
                     at: Duration::from_secs(2),
                 },
-                vec![7; 32_000],
+                vec![SOFT; 32_000],
             ))
             .unwrap();
         for i in 0..10u64 {
@@ -1356,19 +1367,55 @@ fn a_wake_stands_when_the_check_does_not_answer_or_cannot_check() {
 fn a_wake_soon_after_a_dropped_one_stands() {
     let soon = Duration::from_secs(8);
     for second in ["", "okay"] {
-        let r = wake_check_runs(&[Some(("", true)), Some((second, true))], soon);
+        let r = wake_check_runs(&[Some(("", true)), Some((second, true))], &[], soon);
         assert!(listened(&r), "{second:?}: {:?}", r.ui);
         assert_eq!(audio_fed(&r), 10, "{second:?}: the second one's frames");
     }
     // Later, it is a detection as any other.
-    let r = wake_check_runs(&[Some(("", true)); 2], Duration::from_millis(300));
+    let r = wake_check_runs(&[Some(("", true)); 2], &[], Duration::from_millis(300));
     assert!(!listened(&r), "{:?}", r.ui);
     assert_eq!(r.mic, MicMode::Wake);
     // Other words heard, in either: somebody is talking, not calling.
     for (first, second) in [("[unk]", ""), ("", "[unk]"), ("", "okay [unk]")] {
-        let r = wake_check_runs(&[Some((first, true)), Some((second, true))], soon);
-        assert!(!listened(&r), "{first:?}, {second:?}: {:?}", r.ui);
+        // Also when only the louder audio has them.
+        let words = [Some((first, true)), Some((second, true))];
+        let none = [Some(("", true)); 2];
+        for (heard, louder) in [(words, none), (none, words)] {
+            let r = wake_check_runs(&heard, &louder, soon);
+            assert!(!listened(&r), "{first:?}, {second:?}: {:?}", r.ui);
+        }
     }
+}
+
+/// Said softly, the name may be heard only in the louder audio: there the whole phrase is wanted.
+#[test]
+fn a_wake_without_the_name_is_checked_again_louder() {
+    let soon = Duration::from_secs(8);
+    let run = |first, louder: Check| wake_check_runs(&[Some((first, true))], &[louder], soon);
+    let asked = |r: &CheckRun| {
+        let verify = |q: &&_| matches!(q, reflex::proto::Request::Verify { .. });
+        r.sent.iter().filter(verify).count()
+    };
+    for first in ["", "okay", "[unk]"] {
+        let r = run(first, Some(("okay alfred", true)));
+        assert!(listened(&r), "{first:?}: {:?}", r.ui);
+        assert_eq!((asked(&r), audio_fed(&r)), (2, 10), "{first:?}");
+    }
+    // The name alone, other words, or no answer: the first check's no stands.
+    for louder in [
+        Some(("alfred", true)),
+        Some(("okay alfred [unk]", true)),
+        Some(("", true)),
+        None,
+    ] {
+        let r = run("", louder);
+        assert!(!listened(&r), "{louder:?}: {:?}", r.ui);
+        assert_eq!((asked(&r), r.mic), (2, MicMode::Wake), "{louder:?}");
+    }
+    // Heard at once: one check.
+    let r = run("alfred", None);
+    assert!(listened(&r));
+    assert_eq!(asked(&r), 1);
 }
 
 /// The radio on the music road: a station plays (a fake curl serving an Ogg tone), the music

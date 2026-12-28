@@ -314,9 +314,24 @@ poses, colours, phrases and sounds at run time.
 
 - **The wake word** ("Okay Alfred") is a microWakeWord model run by TensorFlow Lite Micro inside the body's process
   (`crates/wakeword`, with ESPHome's front end and detection rules). It also fires on ordinary speech, so the helper
-  decodes the 2 s before a detection against the phrase alone and drops one without the name (`wake_check.rs`). That
-  check misses some real calls, and who is not heard calls again at once: a second detection within 8 s of a dropped one
-  stands (`WAKE_RETRY`), unless the check heard other words.
+  decodes the 2 s before a detection against the phrase alone and drops one without the name (`wake_check.rs`).
+  - **Once more, louder**: said softly or from afar, the name often decodes to nothing at all. So an audio without it is
+    decoded again with its loudest 0.1 s brought to -15 dBFS, and stands only with the whole phrase in it. This takes one
+    more decoding (about 0.4 s on the ThinkSmart View), only for a detection that would be dropped. Measured on
+    28/12/2026 with the wake word model and `home-companion-reflex --verify`, on conditions not used to choose the rule:
+
+    | Detections | How many | Kept before | Kept now |
+    |---|---|---|---|
+    | "Okay Alfred", 12 recordings of one person, varied in speed, level, noise and room | 784 | 570 | 706 |
+    | the same with the three synthetic voices of `crates/wakeword/fixtures` | 288 | 258 | 267 |
+    | false ones, in read Italian speech (Multilingual LibriSpeech) | 926 | 105 | 105 |
+    | the same, softer or from afar | 926 | 46 | 52 |
+
+    Checking the audio up to 0.4 s after the detection was tried instead: it recovered fewer of that person's calls
+    (17 % of the dropped ones) and let through 1 to 4 % of the false ones dropped.
+  - **Called again**: a second detection within 8 s of a dropped one stands (`WAKE_RETRY`): who is not heard calls again
+    at once. What limits this is those 8 s. Other words heard by the check (`[unk]`) exclude it too, but often there are
+    none in a false detection: two of them within 8 s can open the listening.
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.

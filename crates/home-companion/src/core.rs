@@ -402,6 +402,7 @@ pub struct WakeCheckCfg {
 
 /// Who called and was not heard calls again at once: 2.7, 3.8 and 4.6 s later in the journal of a
 /// device (28/12/2026), where the other 9 detections dropped in three days were minutes apart.
+/// These seconds are what limits it: in a false detection too the check often hears no other words.
 pub const WAKE_RETRY: Duration = Duration::from_secs(8);
 
 /// A detection waiting for the wake check: the frames heard meanwhile are kept for the
@@ -409,11 +410,18 @@ pub const WAKE_RETRY: Duration = Duration::from_secs(8);
 struct WakeChecking {
     id: u64,
     det: wakeword::Detection,
+    /// The audio that woke the character.
+    audio: Vec<i16>,
     frames: Vec<CaptureFrame>,
     asked: Instant,
+    /// Until when the helper is waited for.
+    until: Instant,
+    /// What the check heard, without the name in it: it is hearing the audio made louder
+    /// ([`reflex::wake_check::louder`]).
+    first: Option<String>,
 }
 
-/// Frames kept while a wake check runs (the check takes well under a second).
+/// Frames kept while a wake check runs (3 s; its two decodings take less than one together).
 const CHECK_FRAMES: usize = 150;
 
 #[derive(Debug, Clone)]
@@ -2026,44 +2034,59 @@ impl Core {
         // The wake check: asked to the reflex helper, the detection waits for its answer
         // (on_wake_checked) with the frames that follow; nothing on the screen meanwhile.
         if answers && self.checking.is_none() {
-            let phrase = self.cfg.wake_check.as_ref().map(|c| c.phrase.clone());
-            if let (Some(phrase), Some(r)) = (phrase, self.d.reflexes.as_ref())
-                && r.link.ready()
+            let ready = self.d.reflexes.as_ref().is_some_and(|r| r.link.ready());
+            if ready
                 && !audio.is_empty()
+                && let Some((id, until)) = self.ask_check(audio.clone())
             {
-                let id = self.next_check_id;
-                if r.link.send(ReflexRequest::Verify {
+                self.checking = Some(WakeChecking {
                     id,
-                    phrase,
-                    samples: audio,
-                }) {
-                    self.next_check_id += 1;
-                    self.checking = Some(WakeChecking {
-                        id,
-                        det: d,
-                        frames: Vec::new(),
-                        asked: Instant::now(),
-                    });
-                    return;
-                }
+                    det: d,
+                    audio,
+                    frames: Vec::new(),
+                    asked: Instant::now(),
+                    until,
+                    first: None,
+                });
+                return;
             }
         }
         self.wake_accepted(d, Vec::new());
     }
 
+    /// The helper asked to check `samples`: the check's id and until when it is waited for.
+    fn ask_check(&mut self, samples: Vec<i16>) -> Option<(u64, Instant)> {
+        let (r, w) = (self.d.reflexes.as_ref()?, self.cfg.wake_check.as_ref()?);
+        let (id, phrase) = (self.next_check_id, w.phrase.clone());
+        let asked = ReflexRequest::Verify {
+            id,
+            phrase,
+            samples,
+        };
+        if !r.link.send(asked) {
+            return None;
+        }
+        self.next_check_id += 1;
+        Some((id, Instant::now() + w.timeout))
+    }
+
     /// The wake check's answer (or none in time: `heard` None): the detection stands when the
-    /// name is heard, the phrase cannot be checked or the check did not answer; also when it is
-    /// the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
+    /// name is heard, the phrase cannot be checked or the check did not answer. Without the name
+    /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
+    /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
     fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
-        let Some(c) = self.checking.take() else {
+        let Some(mut c) = self.checking.take() else {
             return;
         };
-        let phrase = self
-            .cfg
-            .wake_check
-            .as_ref()
-            .map_or("", |w| w.phrase.as_str());
+        let phrase = self.cfg.wake_check.as_ref().map(|w| w.phrase.clone());
+        let phrase = phrase.as_deref().unwrap_or_default();
         let waited_ms = c.asked.elapsed().as_secs_f64() * 1000.0;
+        // The louder audio's answer, if any; the first one said no.
+        let louder = c.first.is_some().then(|| heard.map_or("", |h| h.0));
+        let heard = match &c.first {
+            Some(first) => Some((first.as_str(), true)),
+            None => heard,
+        };
         let (text, known) = heard.unwrap_or(("", false));
         // Under the device's own music the check hears nothing at all where the detector did:
         // no words is then "could not check", not "somebody said something else".
@@ -2073,10 +2096,26 @@ impl Core {
         } else {
             why
         };
-        let mut keep =
-            heard.is_none() || !known || covered || reflex::wake_check::heard_name(phrase, text);
+        let mut keep = heard.is_none()
+            || !known
+            || covered
+            || reflex::wake_check::heard_name(phrase, text)
+            || louder.is_some_and(|t| reflex::wake_check::heard_phrase(phrase, t));
+        if !keep
+            && louder.is_none()
+            && let Some(l) = reflex::wake_check::louder(phrase, &c.audio)
+        {
+            // The frames go on being kept meanwhile. A helper gone: the first answer decides.
+            let first = text.to_string();
+            if let Some((id, until)) = self.ask_check(l) {
+                (c.id, c.until, c.first) = (id, until, Some(first));
+                self.checking = Some(c);
+                return;
+            }
+        }
         let dropped = self.wake_dropped.take();
-        if !keep && !reflex::wake_check::other_words(text) {
+        let others = |t| reflex::wake_check::other_words(t);
+        if !keep && !others(text) && !louder.is_some_and(others) {
             let retry = self.cfg.wake_check.as_ref().map_or(WAKE_RETRY, |w| w.retry);
             if dropped.is_some_and(|at| c.asked.saturating_duration_since(at) <= retry) {
                 keep = true;
@@ -2086,9 +2125,11 @@ impl Core {
             }
         }
         log::info!(
-            event = "wake_check", kept = keep, heard = text, known = known, why = why,
+            event = "wake_check", kept = keep, heard = text, louder = louder, known = known, why = why,
             probability = c.det.probability as f64, helper_ms = ms, waited_ms = waited_ms;
-            "wake check: {} ({why}: {text:?}, {waited_ms:.0} ms)", if keep { "kept" } else { "dropped" }
+            "wake check: {} ({why}: {text:?}{}, {waited_ms:.0} ms)",
+            if keep { "kept" } else { "dropped" },
+            louder.map_or(String::new(), |t| format!(", louder {t:?}"))
         );
         if keep {
             self.wake_accepted(c.det, c.frames);
@@ -2101,8 +2142,7 @@ impl Core {
 
     /// Until when the running wake check is waited for.
     fn check_deadline(&self) -> Option<Instant> {
-        let (c, w) = self.checking.as_ref().zip(self.cfg.wake_check.as_ref())?;
-        Some(c.asked + w.timeout)
+        self.checking.as_ref().map(|c| c.until)
     }
 
     /// A detection dropped by the wake check: the microphone's last seconds (what woke the

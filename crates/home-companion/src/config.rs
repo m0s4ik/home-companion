@@ -153,7 +153,8 @@ pub struct WakeWordCfg {
     /// in it is dropped (the wake word model also fires on ordinary speech). Needs the reflexes;
     /// without them, or with the helper down, every detection stands as before.
     pub verify: bool,
-    /// Longest wait for the check; past it the detection stands.
+    /// Longest wait for the check; past it the detection stands. The louder second one, for a
+    /// detection without the name, waits as long again; past that the detection is dropped.
     pub verify_timeout_ms: u32,
 }
 
