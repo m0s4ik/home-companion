@@ -486,13 +486,30 @@ const NOT_SO_SIMPLE: &str = "tranne eccetto escluso esclusi salvo senza non exce
      behalve zonder niet domani dopodomani oggi stasera stanotte tomorrow today tonight heute \
      ubermorgen vandaag overmorgen vanavond vannacht";
 
+/// "In ten minutes": what comes before the number, and the units (lower case, no accents).
+const IN: &str = "tra fra in within over binnen innerhalb";
+const WHILES: &str = "minuto minuti ora ore oretta mezzora mezzoretta secondi minute minutes hour hours seconds \
+     minuten stunde stunden sekunden viertelstunde minuut uur uren uurtje kwartier kwartiertje seconden";
+
+/// The sentence has a time that is for once ("tomorrow", "in ten minutes"), or an exception.
+fn not_so_simple(words: &[String]) -> bool {
+    let has = |list: &str, w: &String| list.split_whitespace().any(|n| n == w);
+    // "In half an hour", "tra un quarto d'ora".
+    let after = |i: usize| words[i + 1..].iter().take(5);
+    words.iter().any(|w| has(NOT_SO_SIMPLE, w))
+        || (0..words.len()).any(|i| has(IN, &words[i]) && after(i).any(|w| has(WHILES, w)))
+}
+
+/// A sentence that is not a command of its own: at most a time, for the one before.
+fn only_answers(text: &str) -> bool {
+    !not_so_simple(&crate::intercom::words(text))
+        && !(names_a_time(text) && crate::aim::commands(text))
+}
+
 /// How often a sentence says to do it, when it says it clearly and in one way only.
 fn repeat_in(text: &str) -> Option<Repeat> {
     let words = crate::intercom::words(text);
-    if words
-        .iter()
-        .any(|w| NOT_SO_SIMPLE.split_whitespace().any(|n| n == w))
-    {
+    if not_so_simple(&words) {
         return None;
     }
     let t = format!(" {} ", words.join(" "));
@@ -588,13 +605,16 @@ impl Brain {
         ["it", "en", "nl", "de"].contains(&code.split(['-', '_']).next().unwrap_or(""))
     }
 
-    /// How often the user asked for it, when the sentence (or one it goes on from) says it
-    /// clearly.
+    /// How often the user asked for it, when the sentence says it clearly. An answer with no more
+    /// than a time ("at eight") goes on from the ones before; another command does not have
+    /// their repeat.
     fn repeat_said(&self) -> Option<Repeat> {
         let t = self.heard_now().filter(|_| self.has_words())?;
-        std::iter::once(&t.text)
-            .chain(&t.before)
-            .find_map(|s| repeat_in(s))
+        let own = repeat_in(&t.text);
+        if own.is_some() || !only_answers(&t.text) {
+            return own;
+        }
+        t.before.iter().find_map(|s| repeat_in(s))
     }
 
     /// `home_later`: the plan and the gates of `home_control`, on the devices as they are in

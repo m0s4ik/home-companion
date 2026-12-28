@@ -37,6 +37,7 @@ use crate::ha::{Entity, Room};
 use crate::house::Lang;
 use crate::intercom;
 use crate::safety::acts_anywhere;
+pub(crate) use words::commands;
 use words::{Sentence, Unknown, find, is_kind, is_room_word, key};
 
 /// What was heard.

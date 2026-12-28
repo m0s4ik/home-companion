@@ -271,6 +271,11 @@ pub(super) fn is_house(area: &str) -> bool {
             }))
 }
 
+/// Whether a sentence is more than an answer: it has a command.
+pub(crate) fn commands(text: &str) -> bool {
+    words(text).iter().any(|w| has_any(&VERBS, w))
+}
+
 // ---- names ---------------------------------------------------------------------------------
 
 /// The words that count in a name: no small ones, numbers in digits (speech-to-text writes "lamp

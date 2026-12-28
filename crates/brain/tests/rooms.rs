@@ -1362,6 +1362,46 @@ fn a_room_and_its_floor() {
     ]);
 }
 
+/// "Every day at eight turn it on", and then something to do once.
+#[test]
+fn a_repeat_is_not_for_the_next_command() {
+    let plan = |h: &mut H, repeat: &str| {
+        let when = "2026-11-08T16:10:00+01:00";
+        h.plans(json!({"entity_id": NAMED, "repeat": repeat, "when": when}))
+    };
+    for (i, then) in [
+        (0, "And in ten minutes turn it off"),
+        (0, "And tomorrow at nine turn it off"),
+        (0, "And at nine turn it off"),
+        (1, "E tra dieci minuti spegnila"),
+        (1, "E fra mezz'ora spegnila"),
+        (1, "E domani alle nove spegnila"),
+        (2, "Und in zehn Minuten mach es aus"),
+        (3, "En over tien minuten doe hem uit"),
+    ] {
+        let mut h = H::new("then-once", &WORDS[i]);
+        let every_day = WORDS[i].repeats[4].0;
+        h.say(every_day, false);
+        h.answers("OK.");
+        h.say(then, true);
+        let (r, ids) = plan(&mut h, "once");
+        assert_eq!(ids, [NAMED], "{then}: {r}");
+        if !then.contains("at nine turn") {
+            h.say(&format!("{every_day} {then}"), false);
+            let (r, _) = plan(&mut h, "once");
+            assert!(r["error"].is_null(), "{then}: {r}");
+        }
+        // The time alone, or no time at all: still the sentence before.
+        for answer in ["8:00", "OK"] {
+            h.say(every_day, false);
+            h.answers("?");
+            h.say(answer, true);
+            let (r, _) = plan(&mut h, "once");
+            assert!(r["error"].as_str().unwrap().contains("\"daily\""), "{r}");
+        }
+    }
+}
+
 /// What people say every day, word for word.
 #[test]
 fn everyday_sentences() {
