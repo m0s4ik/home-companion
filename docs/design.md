@@ -353,8 +353,10 @@ poses, colours, phrases and sounds at run time.
 - **Words after a pause**: who waits for the listening cue and then speaks leaves the end of the name, the cue and a
   pause before the words. Home Assistant gets it all in one burst and ends a command by its own rule (0.3 s of sound,
   then 0.7 s of silence), so it would close there, before the words. When the helper found nothing in that first sound
-  the audio is sent from 0.3 s before the pause's end (`GateState::said_from_s`). All of it is sent when the sound may
-  have been somebody's words: a partial had some, or it may be the answer to a question.
+  the audio is sent from 0.3 s before the pause's end (`GateState::said_from_s`). All of it is sent when the sound is
+  shorter than 0.3 s, which closes nothing there and may be a word the helper did not get ("non"), when a partial had
+  words in it, or when it may be the answer to a question. A longer first word that the helper does not get is lost, and
+  so is one that a partial had if another sound without words follows it.
 - **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
   last sentence. For
   the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,

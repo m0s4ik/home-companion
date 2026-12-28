@@ -2638,3 +2638,19 @@ fn c33_words_after_the_cue_and_a_pause_are_the_command() {
         assert_eq!(r.port("turn")[0]["text"], "alle dieci spegni la luce");
     });
 }
+
+/// A short first word the helper did not get ("non"), a pause, the rest: such a sound does not
+/// begin a command for Home Assistant, so nothing closes before the rest and the word is sent too.
+#[test]
+fn c33_a_short_first_word_before_a_pause_is_sent() {
+    each([0.18, 0.28], |long| {
+        let utt = Utt::after_a_sound((0.6, 0.6 + long), "[unk]", (2.2, 4.0));
+        let heard = hear_command("non accendere la luce", 1900);
+        let steps = cat(vec![hello(), heard, answer("Va bene."), bye(500)]);
+        let r = run_setup(Setup::new(sc(steps), vec![]).utts(vec![utt]).wake());
+        let failures = &r.record.failures;
+        assert!(failures.is_empty(), "{long}: {failures:?}");
+        let sent = r.summary.conversations[0].audio_seconds_sent;
+        assert!(sent > 4.0, "{long}: {sent} s");
+    });
+}

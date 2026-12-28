@@ -203,6 +203,8 @@ pub struct Ctx<'a> {
 pub struct GateState {
     /// When `E` was sent (elapsed seconds); cleared by an empty result (the helper goes on).
     end_sent_s: Option<f32>,
+    /// The speech heard by then, in milliseconds.
+    end_speech_ms: u32,
     /// The detector's current end of speech was handled (reset when speech comes back).
     end_handled: bool,
     /// A result kept for the detector's end of speech (rule A).
@@ -217,7 +219,8 @@ pub struct GateState {
     words: bool,
     /// The partials had words since the last empty result, taken back or not.
     partial_words: bool,
-    /// The end of speech (elapsed seconds) up to which an empty result found no words.
+    /// The end of speech (elapsed seconds) up to which an empty result found no words, in sound
+    /// enough for Home Assistant to take it for a command ([`COMMAND_SPEECH_MS`]).
     wordless_until: Option<f32>,
     /// When (elapsed) the detector last heard nobody speaking.
     over_at: f32,
@@ -251,7 +254,8 @@ impl GateState {
     /// closed that sound; otherwise 0.
     ///
     /// Home Assistant gets a held utterance in one go and ends it by its own rule, 0.3 s of sound
-    /// and then 0.7 s of silence: with that sound in it, it closes before the words.
+    /// and then 0.7 s of silence: with that sound in it, it closes before the words. A shorter one
+    /// does not close anything and stays: it may be a word the helper did not get ("non").
     pub fn said_from_s(&self) -> f32 {
         match self.wordless_until {
             Some(t) if self.words => (t - SAID_MARGIN_S).max(0.0),
@@ -274,6 +278,9 @@ pub const WHY_NO_WORDS: &str = "no words yet";
 /// Kept before the words that follow a sound without any ([`GateState::said_from_s`]): their soft
 /// beginning, well inside the [`Vad::END_SILENCE_MS`] of silence that closed the sound.
 const SAID_MARGIN_S: f32 = 0.3;
+
+/// The sound with which a command begins for Home Assistant; less of it ends nothing there.
+const COMMAND_SPEECH_MS: u32 = 300;
 
 /// Sound that starts with the listening cue and ends before this may be only the cue coming back
 /// from the speaker: it lasts 0.72 s, leaves the speaker a little late and rings in the room for
@@ -335,7 +342,11 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
                 st.emptied = true;
                 // Not a sound that may be an answer ("sì"), nor one a partial had words in.
                 let partial_words = std::mem::take(&mut st.partial_words);
-                if ended_at.is_some() && !partial_words && !(ctx.asked && may_answer(ctx.vad)) {
+                if ended_at.is_some()
+                    && st.end_speech_ms >= COMMAND_SPEECH_MS
+                    && !partial_words
+                    && !(ctx.asked && may_answer(ctx.vad))
+                {
                     st.wordless_until = ended_at;
                 }
                 if ctx.asked {
@@ -366,6 +377,7 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
         }
         if st.end_sent_s.is_none() {
             st.end_sent_s = Some(now);
+            st.end_speech_ms = ctx.vad.speech_ms();
             st.why = "end of speech";
             return Verdict::Flush;
         }
@@ -1206,6 +1218,15 @@ mod tests {
             let from = after(sound, at, false, late);
             let want = sound.1 + 0.7 - SAID_MARGIN_S;
             assert!((from - want).abs() < 0.05, "{sound:?}: {from}");
+        }
+        // Too short to begin a command there: a word the helper did not get, kept ("non", a pause,
+        // the rest), also when the voice is back before the result comes.
+        for (sound, at, late) in [
+            ((0.6, 0.78), (3.0, 4.5), 0.02),
+            ((0.6, 0.88), (3.0, 4.5), 0.02),
+            ((0.6, 0.88), (1.65, 3.5), 0.3),
+        ] {
+            assert_eq!(after(sound, at, false, late), 0.0, "{sound:?}");
         }
         // After a question: the cue's echo as well, but not what may be a "sì".
         assert!(after((0.1, 1.0), (3.0, 4.5), true, 0.02) > 1.3);
