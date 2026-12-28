@@ -303,10 +303,24 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
-- **Speech without words**: a "sì" may be too short for Vosk, which then gives an empty text. After a question of
-  Alfred's (the brain's Yes/No one included) that audio goes to Home Assistant, and if it finds no words either (a
-  cough) the listening closes without an error. After the wake word, and in a conversation mode window, nobody was
-  asked anything: a short sound is waited on, and dropped if nothing follows.
+- **Sound without words**: a "sì" may be too short for Vosk, which then gives an empty text, as a cough does. After a
+  question of Alfred's (the brain's Yes/No one included) the listening goes on here: what is said next is judged on its
+  own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the
+  last sound for 3 s does the audio go to Home Assistant (`Limits::asked_silence_s`: an answer said 2.2 s after a noise
+  still finds the listening open, and a short "sì" does not wait longer than that). A noise that goes on and on, with
+  never such a silence, is not sent; if the helper dies meanwhile, what was heard goes at once. And always:
+  - **Not the cue's echo**: a sound that starts with the listening cue and ends within 1.2 s (`CUE_ECHO_S`; the cue
+    lasts 0.72 s) is nobody speaking, and nothing is sent. A short "sì" said over the cue is lost with it.
+  - **Never an error**: whatever Home Assistant answers, or if it does not, the listening closes without a sound.
+  - **To the brain's Yes/No question** the pipeline ends at speech-to-text (`run-pipeline` asr → asr), so no model
+    hears what a transcription makes up for a noise. Only one plain word is a yes: "sì", "yes" or "ja", however written
+    (`plain_yes`); it goes to the brain as the reflex would have. Anything else, a "no" too, answers nothing: the
+    question stays on the screen with its buttons. One that needs the PIN is not touched by any of this.
+  - **Once in a row**: if the next listening has no words either, nothing is sent and the wake word is needed again,
+    so that noise and made-up words cannot keep a conversation going.
+
+  After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
+  dropped if nothing follows.
 - **Isolation**: Vosk runs in a **helper process** (`home-companion-reflex`) started by the body, so a crash in its
   C++ code cannot take the screen down; the body restarts it with a growing pause and never waits for it. About
   140 MB with a language model loaded.

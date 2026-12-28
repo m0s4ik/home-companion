@@ -167,6 +167,9 @@ pub struct Utt {
     pub partials: Vec<(f32, &'static str)>,
     /// The result at `E` (None: none), its words sure at `conf`, over the first speech span.
     pub final_text: Option<&'static str>,
+    /// The results at the `E`s after the first, each over its own speech span (none left:
+    /// `final_text` again).
+    pub then: Vec<&'static str>,
     pub conf: f32,
     /// The helper dies once it got this much audio.
     pub lost_at: Option<f32>,
@@ -179,6 +182,7 @@ impl Utt {
             speech: vec![(0.3, 1.3)],
             partials: Vec::new(),
             final_text: Some(text),
+            then: Vec::new(),
             conf: 1.0,
             lost_at: None,
         }
@@ -189,8 +193,16 @@ impl Utt {
             speech: Vec::new(),
             partials: Vec::new(),
             final_text: Some(""),
+            then: Vec::new(),
             conf: 1.0,
             lost_at: None,
+        }
+    }
+    /// A sound without words, then `text`, said over `at`.
+    pub fn after_a_sound(sound: (f32, f32), text: &'static str, at: (f32, f32)) -> Utt {
+        Utt {
+            then: vec![text],
+            ..Utt::says("").speech(&[sound, at])
         }
     }
     pub fn conf(mut self, c: f32) -> Utt {
@@ -228,6 +240,7 @@ struct ScriptState {
     id: u64,
     samples: usize,
     partials_sent: usize,
+    ends: usize,
     lost: bool,
 }
 
@@ -256,6 +269,7 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
                 st.id = id;
                 st.samples = 0;
                 st.partials_sent = 0;
+                st.ends = 0;
                 st.n += 1;
             }
             Request::Audio(s) => {
@@ -281,8 +295,12 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
             }
             Request::End(id) => {
                 let u = self.utt(st.n - 1);
-                if let Some(text) = u.final_text {
-                    let (a, b) = u.speech.first().copied().unwrap_or((0.0, 0.0));
+                let nth = st.ends;
+                st.ends += 1;
+                let then = nth.checked_sub(1).and_then(|i| u.then.get(i));
+                if let Some(text) = then.copied().or(u.final_text) {
+                    let span = then.map_or(0, |_| nth);
+                    let (a, b) = u.speech.get(span).copied().unwrap_or((0.0, 0.0));
                     let t: Vec<&str> = text.split_whitespace().collect();
                     let d = (b - a) / t.len().max(1) as f32;
                     let words = t
