@@ -676,7 +676,13 @@ fn only_an_administrator_makes_automations() {
         assert!(e.contains("administrator") && e.contains("link"), "{e}");
     }
     assert_eq!(l.written(), Vec::<String>::new());
-    assert_eq!(l.list(), Vec::<Value>::new());
+    // The page says why it is empty; the reminders are told all the same.
+    let r = l.request(json!({"cmd": "later.list"}));
+    assert_eq!((&r["ok"], &r["code"]), (&json!(false), &json!("not_admin")));
+    assert_eq!(
+        l.call("list_jobs", json!({})),
+        json!({"reminders": [], "commands": []})
+    );
     // No longer one since the question: nothing is even tried.
     l.f.not_admin.store(false, Ordering::SeqCst);
     let r = l.later("cover.kids", "close_cover", EIGHT);

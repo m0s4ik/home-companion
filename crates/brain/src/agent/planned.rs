@@ -802,12 +802,17 @@ impl Brain {
         )
     }
 
-    /// `later.list`: the commands for later of the whole house, the next one first.
+    /// `later.list`: the commands for later of the whole house, the next one first. An error for
+    /// a user who may not make them, also when there are none: the page says what is missing.
     pub fn later_list(&self) -> Result<Vec<Planned>, Trouble> {
         let ha = self
             .ha()
             .ok_or_else(|| unreachable("Home Assistant is not configured"))?;
-        self.look(ha)?.known().map(|b| b.items)
+        let board = self.look(ha)?;
+        if !board.admin {
+            return Err(not_admin());
+        }
+        board.known().map(|b| b.items)
     }
 
     /// `later.cancel`: takes away the command `id`. With the room lock on, one that is not wholly
