@@ -102,15 +102,17 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
-- **Which devices** (`crates/brain/src/aim.rs`): models leave the room out, make one up, or give a name that fits
-  several devices, so the sentence Home Assistant transcribed is weighed against the exposed devices and the areas (names,
-  aliases, floors). What it names wins over what the model says; with no room in it, it is this device's room; a room
-  that only the model says, or a place not known here ("the cellar"), is refused, with what to do instead, never tried.
-  What the sentence leaves out ("all the lights but the kitchen") is never touched, and a room that is only where the
-  user is going, or the place of another command, is not taken for this one's. A follow-up ("and in the kitchen?", "yes,
-  that one") is read with the last two minutes of talk. Without a sentence (Home Assistant's text chat) the model is
-  taken at its word. The same sentence corrects `repeat` ("every weekday" is not `daily`). All of it comes **before**
-  the gates, which judge the devices chosen.
+- **Which devices** (`crates/brain/src/aim.rs`): models sometimes make up a room nobody said. The model understands
+  the sentence, the brain only checks facts. With the target the model quotes the user's own words for it
+  (`place_words`), and they must be in the sentence Home Assistant transcribed, or, in a follow-up ("and in the
+  kitchen?", "yes, that one"), in the last two minutes of talk. No words, or words that name nothing ("the light",
+  "here"): this device's room, and a call for any other place is refused. Words that were said: the call is done **as
+  it is**, unless they are the very name of another room or device. The brain never swaps one target for another: it
+  does what it was given, or refuses with what to do instead. The whole house needs its words too ("all the lights"),
+  and what is left out of it is a parameter (`except`). A repeat has its own words (`repeat_words`), and `daily` is
+  refused when they were "every weekday". Without `place_words` (older instructions) the name of the room or of the
+  device must be in the sentence. Without a sentence (Home Assistant's text chat) the model is taken at its word. All
+  of it comes **before** the gates, which judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
