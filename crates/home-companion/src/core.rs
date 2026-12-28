@@ -1456,7 +1456,7 @@ impl Core {
 
     /// The `turn` of conversation `conv` for the brain: once, with a transcript.
     fn start_turn(&mut self, conv: u64, text: &str, answering: Option<i64>, follows: bool) {
-        if text.trim().is_empty() {
+        if text.trim().is_empty() || crate::ha::setup::is_speech_hint(text) {
             return;
         }
         let t = self.turn_of(conv);
@@ -3426,6 +3426,19 @@ impl Core {
             log::debug!("transcript with no conversation");
             return;
         };
+        if crate::ha::setup::is_speech_hint(&text) {
+            // Home Assistant's agent answers it all the same: as a stopped conversation's.
+            log::info!(event = "no_speech", code = "prompt"; "the transcription wrote its own prompt: no words");
+            if !c.policy.swallows() {
+                if self.phase.in_conversation() {
+                    self.nobody_spoke();
+                } else {
+                    // A timer rings over it: that stays.
+                    c.swallow(Swallow::Stopped);
+                }
+            }
+            return;
+        }
         c.transcript_at = Some(Instant::now());
         c.heard = text.clone();
         log::info!(event = "transcript", text = text.as_str(); "heard: {text}");
@@ -3753,14 +3766,7 @@ impl Core {
                 // found no words in it. Nobody asked for the window, so it ends as one nobody
                 // spoke in, not as a failed request.
                 log::info!(event = "follow_up_window_closed", heard = true; "conversation mode: no words in what was heard, back to the wake word");
-                self.mic_idle();
-                self.d.mic.request_reset();
-                self.stop_recorder();
-                self.close("no speech");
-                self.listen_deadline = None;
-                self.think_deadline = None;
-                self.wave.clear();
-                self.go_idle();
+                self.nobody_spoke();
             }
             Some(c)
                 if c.no_words
@@ -3771,14 +3777,7 @@ impl Core {
                 // speech-to-text engines answer an empty text with a failure (OpenAI's:
                 // `stt-stream-failed`). Nobody asked anything, so nothing failed.
                 log::info!(event = "no_speech", code = code.as_str(); "no words after the wake word: back to it, no error shown");
-                self.mic_idle();
-                self.d.mic.request_reset();
-                self.stop_recorder();
-                self.close("no speech");
-                self.listen_deadline = None;
-                self.think_deadline = None;
-                self.wave.clear();
-                self.go_idle();
+                self.nobody_spoke();
             }
             Some(_) if self.phase.in_conversation() || self.phase == Phase::Ringing => {
                 let outcome = format!("error:{code}");
@@ -3786,6 +3785,18 @@ impl Core {
             }
             _ => {}
         }
+    }
+
+    /// The conversation had no words in it: it ends without a sound, back to the wake word.
+    fn nobody_spoke(&mut self) {
+        self.mic_idle();
+        self.d.mic.request_reset();
+        self.stop_recorder();
+        self.close("no speech");
+        self.listen_deadline = None;
+        self.think_deadline = None;
+        self.wave.clear();
+        self.go_idle();
     }
 
     // ---- audio ------------------------------------------------------------------------------

@@ -2434,6 +2434,22 @@ const OPENAI_DOMAINS: [&str; 2] = ["openai_conversation", "openai_usage"];
 const OPENAI_STT_DEFAULT: &str =
     "The following conversation is a smart home user talking to Home Assistant.";
 
+/// `text` is one of the transcription's prompts above, whole, in any language (the pipeline's may
+/// not be the device's) and whatever its capitals and punctuation: on a noise OpenAI's models may
+/// write it back. A part of one is not enough: it could have been said.
+pub fn is_speech_hint(text: &str) -> bool {
+    fn words(s: &str) -> impl Iterator<Item = String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+    }
+    let hints = ["it", "nl", "de"].into_iter().filter_map(speech_hints);
+    hints
+        .map(|(_, stt)| stt)
+        .chain([OPENAI_STT_DEFAULT])
+        .any(|h| words(h).eq(words(text)))
+}
+
 /// The language hints into the pipeline's OpenAI voice and transcription, unless the user wrote
 /// their own there (an empty field, the integration's default or what the body last wrote is
 /// replaced): true when the state changed (the caller saves it).
@@ -3401,6 +3417,30 @@ mod tests {
         assert!(!prompt_is_ours(&ours, ""));
         assert!(!prompt_is_ours("You are a pirate.", ""));
     }
+
+    #[test]
+    fn the_transcriptions_own_prompt_is_told_from_what_is_said() {
+        // Each language's of the body, and the integration's own.
+        for lang in locale::available(&locale::repo_locales()) {
+            let hint = speech_hints(&lang).map_or(OPENAI_STT_DEFAULT, |h| h.1);
+            assert!(is_speech_hint(hint), "{lang}");
+        }
+        assert!(is_speech_hint(
+            " trascrivi in italiano, comandi per un assistente di casa in italiano\n"
+        ));
+        for said in [
+            "",
+            "...",
+            "Trascrivi in italiano.",
+            "Trascrivi in italiano la lista della spesa.",
+            "Comandi per un assistente di casa",
+            "Schreibe auf Deutsch.",
+            "Trascrivi in italiano. Comandi per un assistente di casa in italiano. Accendi la luce.",
+        ] {
+            assert!(!is_speech_hint(said), "{said}");
+        }
+    }
+
     use std::collections::HashMap;
 
     /// A small Home Assistant in memory: config entries, subentries, flows, the entity registry,

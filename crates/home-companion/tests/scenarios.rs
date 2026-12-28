@@ -1841,6 +1841,38 @@ fn c28_a_failed_stream_and_no_words_after_the_wake_word_closes_silently() {
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
 }
 
+/// OpenAI's transcription may write its own prompt for a noise without words: as no text, though
+/// Home Assistant's agent answers it. Nothing is shown, said or told to the brain.
+#[test]
+fn c31_the_transcriptions_own_prompt_is_silence() {
+    let hint = home_companion::ha::setup::speech_hints("it").unwrap().1;
+    let noise = || cat(vec![hear(hint, 800), answer("Mi dica."), bye(1500)]);
+    let r = run_setup(
+        Setup::new(sc(cat(vec![hello(), noise()])), vec![])
+            .utts(vec![sound_without_words()])
+            .wake(),
+    );
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("wake", "no speech")]);
+    assert!(r.answers().is_empty(), "{:?}", r.answers());
+    assert!(!r.views.contains(&Phase::Speaking), "{:?}", r.views);
+    assert!(r.port("turn").is_empty(), "{:?}", r.port);
+    assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
+    // Home Assistant is told that its answer has played, or it would wait for it.
+    assert_eq!(r.received("played"), 1);
+
+    // In a conversation mode window, which it closes: no other opens after it.
+    let r = conversing(
+        "Sono le cinque.",
+        || UiEvent::ConversationMax(3),
+        vec![Utt::says(""), Utt::says("")],
+        noise(),
+    );
+    assert_window_closed_quietly(&r);
+    assert_eq!(r.answers(), vec!["Sono le cinque."]);
+    assert_eq!(r.port("turn").len(), 1);
+}
+
 #[test]
 fn c28_a_failed_stream_after_heard_words_is_still_an_error() {
     // The body's recognizer heard words: somebody asked something, and it went wrong.
