@@ -75,6 +75,16 @@ music_previous = ["vorig nummer", "vorige nummer", "vorig liedje", "speel het vo
 silence = ["stil", "wees stil", "stilte", "dat was het", "dank je", "dank je wel", "bedankt", "genoeg"]
 yes = ["ja", "ja graag", "ja hoor", "ja prima", "jazeker", "zeker", "prima", "doe maar", "ga je gang", "akkoord"]
 no = ["nee", "nee dank je", "nee bedankt", "laat maar", "nee laat maar", "niet doen", "hoeft niet", "annuleer"]
+# The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
+# to cancel is a yes.
+cancel_yes = [
+    "annuleer", "annuleer het", "annuleer hem", "annuleer ze", "annuleer alles", "annuleren", "verwijder",
+    "verwijder het", "verwijder hem", "verwijder ze", "verwijder alles", "verwijderen", "haal weg", "haal maar weg",
+]
+cancel_no = [
+    "laat staan", "laat het staan", "laat hem staan", "laat ze staan", "laat maar staan", "houden", "bewaren",
+    "niet annuleren", "niet verwijderen",
+]
 repeat = ["herhaal", "herhaal dat", "kun je dat herhalen", "zeg dat nog eens", "wat zei je", "nog een keer"]
 # The intercom: the call that rings, or the last message; the call that is on.
 # In a call the microphone is already open, and people say the name all the same.

@@ -191,6 +191,8 @@ pub struct Ctx<'a> {
     pub vad: &'a Vad,
     /// A Yes/No question is open for this utterance ("sì" is a reflex only then).
     pub answering: bool,
+    /// That question is whether to cancel something: "annulla" is a yes to it.
+    pub cancels: bool,
     /// The character has just asked something, that question or any other: a short answer ("sì")
     /// may have no words for the helper, so sound without words is not dropped.
     pub asked: bool,
@@ -495,7 +497,7 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
     // Waiting for the answer to a question (the helper then decodes against the answers only):
     // "no", "no no", "sì sì" are answers whatever the speech around them.
     if ctx.answering
-        && let Some(c) = ctx.grammar.answer_of(text)
+        && let Some(c) = ctx.grammar.answer_of(text, ctx.cancels)
         && words.iter().all(|w| w.conf >= ctx.threshold)
     {
         st.why = "an answer";
@@ -603,6 +605,7 @@ mod tests {
         t: f32,
         rule: Rule,
         answering: bool,
+        cancels: bool,
         asked: bool,
         limits: Limits,
         speech: Vec<(f32, f32)>,
@@ -617,6 +620,7 @@ mod tests {
                 t: 0.0,
                 rule,
                 answering: false,
+                cancels: false,
                 asked: false,
                 limits: Limits::default(),
                 speech: speech.to_vec(),
@@ -632,6 +636,7 @@ mod tests {
                 limits: self.limits,
                 vad: &self.vad,
                 answering: self.answering,
+                cancels: self.cancels,
                 asked: self.asked,
                 elapsed_s: self.t,
             }
@@ -1105,6 +1110,33 @@ mod tests {
         let (text, audio_s) = ("[unk]", s.t);
         s.ev(Event::Partial { text, audio_s });
         assert_eq!(s.run_to(30.0).unwrap().1, Verdict::Release { live: true });
+    }
+
+    /// "Tolgo la tapparella delle sette?" "Annulla": yes; to any other question it is a no.
+    #[test]
+    fn cancel_answers_the_question_whether_to_cancel() {
+        for (cancels, text, answer) in [
+            (true, "annulla", Command::Yes),
+            (true, "sì annullala", Command::Yes),
+            (true, "tienila", Command::No),
+            (false, "annulla", Command::No),
+        ] {
+            let mut s = Sim::new(DEFAULT_RULE, &[(1.0, 1.8)]);
+            (s.asked, s.answering, s.cancels) = (true, true, cancels);
+            assert_eq!(s.run_to(4.0).unwrap().1, Verdict::Flush);
+            let n = text.split(' ').count() as f32;
+            let words: Vec<Word> = (text.split(' ').enumerate())
+                .map(|(i, x)| {
+                    w(
+                        x,
+                        1.0,
+                        1.0 + 0.8 * i as f32 / n,
+                        1.0 + 0.8 * (i + 1) as f32 / n,
+                    )
+                })
+                .collect();
+            assert_eq!(s.fin(text, &words, false), Verdict::Act(answer), "{text}");
+        }
     }
 
     /// R16: only the listening cue's echo: nobody spoke.

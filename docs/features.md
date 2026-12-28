@@ -210,7 +210,9 @@ card with **Cancel** says it too. Repeating is every day, every week, from Monda
 "What is planned?" tells it, and **More → Scheduled** shows it above the device's reminders: what, when, how often, the
 room it was asked in, and what went wrong if something did.
 
-- **To cancel**: "cancel the blind at eight", or touch **Cancel** on its row, and once more to confirm. On a device kept
+- **To cancel**: "cancel the blind at eight", "cancel everything but the lamp". Alfred always asks first, saying which
+  one and when ("Remove Kitchen blind, every day at 8:00?"): "yes", "cancel it" or a touch removes it, "no" or "keep it"
+  leaves it. Or touch **Cancel** on its row, and once more to confirm. Not from Home Assistant's text chat. On a device kept
   to [its own room](#-only-its-own-room) everybody can read the list; cancelling what reaches outside the room takes the
   PIN.
 - **In Home Assistant** they are automations named "Alfred: …", yours to change or delete

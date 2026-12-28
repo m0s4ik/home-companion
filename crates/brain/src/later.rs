@@ -461,7 +461,7 @@ impl Timing {
 }
 
 /// One command for later.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Later {
     /// [`new_id`]'s, prefix included.
     pub id: String,

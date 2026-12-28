@@ -2854,8 +2854,8 @@ fn local_offset(t: i64) -> i64 {
 enum HouseEvent {
     Done(i64, String, bool),
     /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
-    /// a yes.
-    Ask(i64, String, Vec<String>, i64, bool, bool),
+    /// a yes, whether it is about a command for later, whether to cancel it.
+    Ask(i64, String, Vec<String>, i64, bool, bool, bool),
     /// A spoken yes received: id, until_ms.
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
@@ -9657,10 +9657,11 @@ impl<S: Screen> Ui<S> {
                     expires_at,
                     needs_pin,
                     later,
+                    cancels,
                 } => {
                     log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks {text:?}");
                     house_cards.push(HouseEvent::Ask(
-                        id, text, names, expires_at, needs_pin, later,
+                        id, text, names, expires_at, needs_pin, later, cancels,
                     ));
                 }
                 BrainMsg::ConfirmPending { id, until_ms } => {
@@ -9807,7 +9808,7 @@ impl<S: Screen> Ui<S> {
                 // just before, nor the night's, that the touch is for).
                 self.wake(WakeSource::Conversation);
             }
-            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later) => {
+            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later, cancels) => {
                 if !self.house.borrow_mut().confirm(
                     id,
                     text,
@@ -9821,6 +9822,9 @@ impl<S: Screen> Ui<S> {
                 }
                 if later {
                     self.house.borrow_mut().takes_long(id);
+                }
+                if cancels {
+                    self.house.borrow_mut().cancels(id);
                 }
                 // The question needs the screen, whatever it was doing.
                 self.motion.borrow_mut().awake.end_sleep();
@@ -9934,7 +9938,13 @@ impl<S: Screen> Ui<S> {
             }
             self.asking.set(open);
             if let Some(a) = h.ask.as_ref() {
-                self.send(if a.needs_pin {
+                self.send(if a.cancels {
+                    UiEvent::CancelQuestion {
+                        id: a.id,
+                        text: a.text.clone(),
+                        pin: a.needs_pin,
+                    }
+                } else if a.needs_pin {
                     UiEvent::PinQuestion(a.id, a.text.clone())
                 } else {
                     UiEvent::Question(a.id, a.text.clone())
@@ -9971,7 +9981,9 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_ask_icon("");
                 let l = self.locale.borrow();
                 let others = l.text("house_others");
-                let names = if a.needs_pin {
+                let names = if a.cancels {
+                    a.names_rest(others)
+                } else if a.needs_pin {
                     a.names_short(others)
                 } else {
                     a.names_line()

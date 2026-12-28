@@ -195,7 +195,8 @@ none offered = the engine's default voice.
 `volume_set`, `volume_max`, `volume_min`, `silence`, each a list of phrases; `timer_start` needs `{duration}`,
 `alarm_set` `{time}`, `volume_set` `{percent}` (their spoken forms per language are in `crates/reflex/src/slots.rs`).
 Lower case, as Vosk writes it; every word must be in the language model's vocabulary (Vosk logs the missing ones). A
-phrase that could mean two commands is an error. Without the file the character has no reflexes in that language.
+phrase that could mean two commands is an error. `yes` and `no` answer a question; `cancel_yes` and `cancel_no` (optional)
+are more answers to one question only, whether to cancel a house command for later, where "cancel it" is a yes. Without the file the character has no reflexes in that language.
 See [alfred/grammar/it.toml](alfred/grammar/it.toml).
 
 ## character.toml

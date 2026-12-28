@@ -57,6 +57,16 @@ music_previous = ["previous song", "previous track", "go back to the previous so
 silence = ["silence", "be quiet", "that's all", "thanks", "thank you", "enough"]
 yes = ["yes", "yes please", "sure", "confirm", "go ahead", "do it"]
 no = ["no", "no thanks", "no thank you", "cancel", "never mind", "nothing"]
+# The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
+# to cancel is a yes.
+cancel_yes = [
+    "cancel", "cancel it", "cancel them", "cancel that", "cancel everything", "remove", "remove it", "remove them",
+    "remove that", "delete it", "delete them", "take it away",
+]
+cancel_no = [
+    "keep it", "keep them", "leave it", "leave them", "don't", "don't cancel", "don't cancel it", "don't cancel them",
+    "do not cancel", "do not cancel it", "don't remove it",
+]
 repeat = ["repeat", "repeat that", "can you repeat that", "say that again", "what did you say", "come again"]
 # The intercom: the call that rings, or the last message; the call that is on.
 # In a call the microphone is already open, and people say the name all the same.

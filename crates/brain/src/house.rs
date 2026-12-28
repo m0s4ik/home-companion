@@ -901,20 +901,122 @@ pub fn later_pin_text(actions: &[Action], when: &str, lang: Lang) -> String {
     }
 }
 
-/// What is said before taking away a command for later that needs the PIN: its name, and when it
-/// would run ("" = not known).
-pub fn cancel_pin_text(name: &str, when: &str, lang: Lang) -> String {
-    let when = match (when.is_empty(), lang) {
-        (true, _) => String::new(),
-        (false, _) => format!(" ({})", small_when(when, lang)),
+/// Up to these many are all named in a question; of more, the first [`FEW`] - 1.
+const FEW: usize = 3;
+
+/// The names of `items`, and how many more there are.
+fn first_few<T>(items: &[T]) -> (&[T], usize) {
+    match items.len() {
+        n if n > FEW => (&items[..FEW - 1], n - (FEW - 1)),
+        _ => (items, 0),
+    }
+}
+
+/// The question before commands for later are taken away: which they are (name, when it runs, ""
+/// = not known), so that who said "the blind at ten" hears that it is the one at seven ("Tolgo
+/// Apri Tapparella salone, dal lunedì al venerdì alle 7:00?"). Its verb is none of the words that
+/// say no to a question.
+pub fn cancel_question(items: &[(String, String)], lang: Lang) -> String {
+    let n = items.len();
+    let list = cancel_list(items, lang);
+    match (lang, n > FEW) {
+        (Lang::It, false) => format!("Tolgo {list}?"),
+        (Lang::It, true) => format!("Tolgo {n} comandi: {list}?"),
+        (Lang::En, false) => format!("Remove {list}?"),
+        (Lang::En, true) => format!("Remove {n} commands: {list}?"),
+        (Lang::Nl, false) => format!("Verwijderen: {list}?"),
+        (Lang::Nl, true) => format!("{n} opdrachten verwijderen: {list}?"),
+        (Lang::De, false) => format!("Löschen: {list}?"),
+        (Lang::De, true) => format!("{n} Befehle löschen: {list}?"),
+    }
+}
+
+/// "A, tomorrow at 8:00; B, every day at 9:00; and 3 more".
+fn cancel_list(items: &[(String, String)], lang: Lang) -> String {
+    let (named, more) = first_few(items);
+    let mut parts: Vec<String> = named
+        .iter()
+        .map(|(name, when)| match when.is_empty() {
+            true => name.clone(),
+            false => format!("{name}, {}", small_when(when, lang)),
+        })
+        .collect();
+    if more > 0 {
+        parts.push(match lang {
+            Lang::It => format!("altri {more}"),
+            Lang::En => format!("{more} more"),
+            Lang::Nl => format!("nog {more}"),
+            Lang::De => format!("{more} weitere"),
+        });
+    }
+    match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("{}; {} {last}", rest.join("; "), and(lang))
+        }
+        _ => parts.concat(),
+    }
+}
+
+fn and(lang: Lang) -> &'static str {
+    lang.pick("e", "and", "en", "und")
+}
+
+/// "X (tomorrow at 8:00)": one of them on the screen.
+pub fn cancel_name(name: &str, when: &str, lang: Lang) -> String {
+    match when.is_empty() {
+        true => name.into(),
+        false => format!("{name} ({})", small_when(when, lang)),
+    }
+}
+
+fn quoted(name: &str, lang: Lang) -> String {
+    match lang {
+        Lang::It => format!("«{name}»"),
+        Lang::De => format!("\u{201e}{name}\u{201c}"),
+        _ => format!("\u{201c}{name}\u{201d}"),
+    }
+}
+
+/// The same when one of them needs the PIN.
+pub fn cancel_pin_text(items: &[(String, String)], lang: Lang) -> String {
+    let n = items.len();
+    let which = if n > FEW {
+        let list = cancel_list(items, lang);
+        let commands = lang.pick("comandi", "commands", "opdrachten", "Befehle");
+        format!("{n} {commands} ({list})")
+    } else {
+        let names: Vec<String> = items
+            .iter()
+            .map(|(name, when)| cancel_name(&quoted(name, lang), when, lang))
+            .collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => {
+                format!("{} {} {last}", rest.join(", "), and(lang))
+            }
+            _ => names.concat(),
+        }
     };
     match lang {
-        Lang::It => format!("Per annullare «{name}»{when} serve il PIN."),
-        Lang::En => format!("To cancel \u{201c}{name}\u{201d}{when}, the PIN is needed."),
-        Lang::Nl => format!("Om \u{201c}{name}\u{201d}{when} te annuleren is de pincode nodig."),
-        Lang::De => {
-            format!("Um \u{201e}{name}\u{201c}{when} abzubrechen, ist die PIN nötig.")
-        }
+        Lang::It => format!("Per annullare {which} serve il PIN."),
+        Lang::En => format!("To cancel {which}, the PIN is needed."),
+        Lang::Nl => format!("Om {which} te annuleren is de pincode nodig."),
+        Lang::De => format!("Um {which} abzubrechen, ist die PIN nötig."),
+    }
+}
+
+/// The reminders that just went, before a question about the rest: what the model would say is
+/// not heard then.
+pub fn reminders_gone(items: &[(String, String)], lang: Lang) -> String {
+    let list: Vec<String> = items
+        .iter()
+        .map(|(text, when)| format!("{}, {}", quoted(text, lang), small_when(when, lang)))
+        .collect();
+    let list = list.join("; ");
+    match lang {
+        Lang::It => format!("Promemoria tolto: {list}."),
+        Lang::En => format!("Reminder removed: {list}."),
+        Lang::Nl => format!("Geheugensteuntje verwijderd: {list}."),
+        Lang::De => format!("Erinnerung gelöscht: {list}."),
     }
 }
 
@@ -1634,8 +1736,65 @@ mod tests {
                 "Um „Chiudi X“ (Montag bis Freitag um 8:00 Uhr) abzubrechen, ist die PIN nötig.",
             ),
         ] {
-            assert_eq!(cancel_pin_text("Chiudi X", when, lang), text);
+            assert_eq!(
+                cancel_pin_text(&[("Chiudi X".into(), when.into())], lang),
+                text
+            );
         }
+    }
+
+    #[test]
+    fn taking_away_says_which_and_when() {
+        let items = |n: usize, when: &str| -> Vec<(String, String)> {
+            (["A", "B", "C", "D", "E"][..n].iter())
+                .map(|x| (x.to_string(), when.to_string()))
+                .collect()
+        };
+        for (lang, when, one, two, five) in [
+            (
+                Lang::It,
+                "Dal lunedì al venerdì alle 7:00",
+                "Tolgo A, dal lunedì al venerdì alle 7:00?",
+                "Tolgo A, dal lunedì al venerdì alle 7:00; e B, dal lunedì al venerdì alle 7:00?",
+                "Tolgo 5 comandi: A, dal lunedì al venerdì alle 7:00; B, dal lunedì al venerdì \
+                 alle 7:00; e altri 3?",
+            ),
+            (
+                Lang::En,
+                "Every day at 7:00",
+                "Remove A, every day at 7:00?",
+                "Remove A, every day at 7:00; and B, every day at 7:00?",
+                "Remove 5 commands: A, every day at 7:00; B, every day at 7:00; and 3 more?",
+            ),
+            (
+                Lang::Nl,
+                "Morgen om 7:00",
+                "Verwijderen: A, morgen om 7:00?",
+                "Verwijderen: A, morgen om 7:00; en B, morgen om 7:00?",
+                "5 opdrachten verwijderen: A, morgen om 7:00; B, morgen om 7:00; en nog 3?",
+            ),
+            (
+                Lang::De,
+                "Jeden Tag um 7:00 Uhr",
+                "Löschen: A, jeden Tag um 7:00 Uhr?",
+                "Löschen: A, jeden Tag um 7:00 Uhr; und B, jeden Tag um 7:00 Uhr?",
+                "5 Befehle löschen: A, jeden Tag um 7:00 Uhr; B, jeden Tag um 7:00 Uhr; und 3 \
+                 weitere?",
+            ),
+        ] {
+            assert_eq!(cancel_question(&items(1, when), lang), one);
+            assert_eq!(cancel_question(&items(2, when), lang), two);
+            assert_eq!(cancel_question(&items(5, when), lang), five);
+        }
+        assert_eq!(cancel_question(&items(1, ""), Lang::It), "Tolgo A?");
+        assert_eq!(
+            cancel_pin_text(&items(5, ""), Lang::It),
+            "Per annullare 5 comandi (A; B; e altri 3) serve il PIN."
+        );
+        assert_eq!(
+            reminders_gone(&items(1, "Domani alle 8:00"), Lang::It),
+            "Promemoria tolto: «A», domani alle 8:00."
+        );
     }
 
     #[test]

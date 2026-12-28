@@ -164,6 +164,100 @@ fn c03_a_spoken_no_or_basta_in_the_window_answers_no() {
     }
 }
 
+fn cancel_question(pin: bool) -> UiEvent {
+    UiEvent::CancelQuestion {
+        id: 42,
+        text: "Tolgo Apri Tapparella prova, dal lunedì al venerdì alle 7:00?".into(),
+        pin,
+    }
+}
+
+/// "Annulla" to the question whether to cancel something is its yes, as a reflex and when only
+/// Home Assistant heard it; "tienila" is a no. After the wake word, with the PIN's question on
+/// the screen, it is words for Home Assistant, never the no it is to any other.
+#[test]
+fn c03_cancel_is_a_yes_to_the_question_whether_to_cancel() {
+    let to = |utt: Utt, rest: Vec<Step>| {
+        run_setup(
+            Setup::new(
+                asking(600, late_question(), rest),
+                vec![
+                    TALK_AT_HOME,
+                    press(When::Port("turn", 1), 300, || cancel_question(false)),
+                ],
+            )
+            .utts(vec![chiudi(), utt]),
+        )
+    };
+    for (word, yes) in [
+        ("annulla", true),
+        ("sì annullala", true),
+        ("togli", true),
+        ("sì", true),
+        ("tienila", false),
+        ("no", false),
+    ] {
+        let r = to(Utt::says(word), bye(2500));
+        assert_clean(&r);
+        assert_eq!(
+            r.port("confirm.answer"),
+            vec![confirm(yes, "voice_reflex")],
+            "{word}"
+        );
+    }
+    let r = to(
+        short_yes(),
+        cat(vec![hear("Sì, annullala.", 800), bye(1000)]),
+    );
+    assert_clean(&r);
+    assert_eq!(
+        r.port("confirm.answer"),
+        vec![confirm(true, "voice_reflex")]
+    );
+
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![
+                hello(),
+                hear("annulla", 800),
+                answer("Va bene."),
+                bye(500),
+            ])),
+            vec![
+                press(When::View(Phase::Home), 100, || cancel_question(true)),
+                press(When::Ms(300), 0, talk),
+            ],
+        )
+        .utts(vec![Utt::says("annulla")]),
+    );
+    assert_clean(&r);
+    assert!(r.port("confirm.answer").is_empty(), "{:?}", r.port);
+    assert_eq!(r.port("turn").len(), 1);
+}
+
+/// What could not be done while a question waits is said after its answer, not over it.
+#[test]
+fn c03_what_went_wrong_waits_for_the_question() {
+    let mut s = Setup::new(
+        sc(cat(vec![hello(), bye(2000)])),
+        vec![
+            press(When::View(Phase::Home), 100, question),
+            press(When::Ms(100), 0, || {
+                UiEvent::LaterNotSet("Tolgo X: no.".into())
+            }),
+            press(When::Ms(500), 0, || UiEvent::QuestionClosed {
+                id: 42,
+                yes: Some(false),
+                via: "screen".into(),
+            }),
+        ],
+    );
+    s.voice = true;
+    let r = run_setup(s);
+    assert_eq!(r.said, ["Va bene, lascio stare. Tolgo X: no."]);
+    assert_eq!(r.cues("error"), 1);
+}
+
 /// The question on the screen, a new conversation (Talk): it answers nothing.
 fn new_conversation(utt: Utt, rest: Vec<Step>) -> Run {
     run_setup(

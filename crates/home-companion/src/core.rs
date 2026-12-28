@@ -60,6 +60,13 @@ pub enum UiEvent {
     /// The brain's question `id` needs the PIN on the screen (room_lock.rs): its words are said,
     /// the microphone does not open: no spoken answer counts.
     PinQuestion(i64, String),
+    /// The brain's question whether to cancel commands for later, as [`UiEvent::Question`] or, with
+    /// `pin`, as [`UiEvent::PinQuestion`]: "cancel" said to it is a yes.
+    CancelQuestion {
+        id: i64,
+        text: String,
+        pin: bool,
+    },
     /// The right PIN was typed for question `id`: its yes, sent to the brain as such.
     PinAnswer(i64),
     /// Yes or No touched on the question `id`: the core sends the answer to the brain.
@@ -120,8 +127,8 @@ pub enum UiEvent {
     /// [`UiEvent::HouseDone`], but Home Assistant's answer is spoken however short: it says what
     /// and when.
     LaterSet,
-    /// After a yes, a command for later was not made: the error sound and these words (the yes
-    /// said aloud that it would run).
+    /// After a yes, a command for later was not made (or not cancelled), or a question about one
+    /// was not asked: the error sound and these words, once no question waits for its answer.
     LaterNotSet(String),
     /// The control center's "do not disturb": on until this unix time (Some) or off (None), the
     /// same as the reflex.
@@ -758,6 +765,10 @@ pub struct Core {
     question: Option<i64>,
     /// That question is answered with the PIN only (UiEvent::PinQuestion).
     question_pin: bool,
+    /// It is whether to cancel something (UiEvent::CancelQuestion).
+    question_cancels: bool,
+    /// What went wrong meanwhile (UiEvent::LaterNotSet), said once it is closed: not over it.
+    after_question: Vec<String>,
     /// The open question's words ("Chiudo la tapparella?"), said aloud and echoed on a yes.
     question_text: String,
     /// The question being said aloud before the microphone opens for its answer.
@@ -1019,6 +1030,8 @@ impl Core {
             dnd_until: None,
             question: None,
             question_pin: false,
+            question_cancels: false,
+            after_question: Vec::new(),
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
@@ -1587,10 +1600,10 @@ impl Core {
         let gated = self.d.reflexes.as_ref().is_some_and(|r| {
             // The answer to a question: decoded against the answers only (a short "no" is
             // lost against the whole grammar).
-            let start = if answering.is_some() {
-                ReflexRequest::StartAnswer(id)
-            } else {
-                ReflexRequest::Start(id)
+            let start = match answering {
+                Some(q) if self.cancels(q) => ReflexRequest::StartCancelAnswer(id),
+                Some(_) => ReflexRequest::StartAnswer(id),
+                None => ReflexRequest::Start(id),
             };
             r.usable() && r.link.send(start)
         });
@@ -1849,6 +1862,11 @@ impl Core {
             || (self.noticing && matches!(p, Phase::Home | Phase::Offline))
             || self.confirming_now().is_some()
             || self.pin_waits(p).is_some()
+    }
+
+    /// The question `id` is the open one, and it is whether to cancel something.
+    fn cancels(&self, id: i64) -> bool {
+        self.question_cancels && self.question == Some(id)
     }
 
     /// The question on the screen that waits for the PIN, with nothing else going on: no
@@ -2373,7 +2391,9 @@ impl Core {
     /// One event of the held utterance through the verdict, and what it says done. Returns the
     /// verdict and why.
     fn judge(&mut self, seen: Seen) -> (Verdict, &'static str) {
-        let answering = self.conv.as_ref().is_some_and(|c| c.answering.is_some());
+        let answers = self.conv.as_ref().and_then(|c| c.answering);
+        let answering = answers.is_some();
+        let cancels = answers.is_some_and(|q| self.cancels(q));
         let asked = self.asked();
         let Some(g) = self.gate.as_mut().filter(|g| g.want.is_none()) else {
             return (Verdict::Hold, "");
@@ -2400,6 +2420,7 @@ impl Core {
             },
             vad: &g.vad,
             answering,
+            cancels,
             asked,
             // The utterance's audio: the helper's and the detector's clock.
             elapsed_s: g.buf.len() as f32 / 16_000.0,
@@ -2481,9 +2502,11 @@ impl Core {
         let answering = self.conv.as_ref().and_then(|c| c.answering);
         // The one that needs the PIN opens no microphone for its answer: a "no" said after the
         // wake word is its No all the same (a "yes" never is anything to it).
-        let refused = self
-            .question
-            .filter(|_| self.question_pin && matches!(cmd, Reflex::No | Reflex::Silence));
+        let refused = self.question.filter(|_| {
+            self.question_pin
+                && matches!(cmd, Reflex::No | Reflex::Silence)
+                && !self.asks_to_cancel(heard)
+        });
         match (&cmd, answering.or(refused)) {
             (Reflex::Yes | Reflex::No | Reflex::Silence, Some(id)) => {
                 let yes = cmd == Reflex::Yes;
@@ -2499,6 +2522,11 @@ impl Core {
                 self.act(cmd, heard);
             }
             (Reflex::Yes, None) => self.release(true, "yes without a question"),
+            // "Annulla" to "Tolgo la tapparella?" after the wake word is a yes, not the usual no:
+            // like any yes said there, words for Home Assistant.
+            (Reflex::No, None) if self.asks_to_cancel(heard) => {
+                self.release(true, "cancel to a question whether to cancel")
+            }
             // The background sounds turned off on the device: their phrases are no reflex.
             (
                 Reflex::SoundOn { .. }
@@ -2516,6 +2544,13 @@ impl Core {
             }
             _ => self.act(cmd, heard),
         }
+    }
+
+    /// `heard` says yes to the open question whether to cancel something ("annulla").
+    fn asks_to_cancel(&self, heard: &str) -> bool {
+        let grammar = self.d.reflexes.as_ref().and_then(|r| r.grammar.as_ref());
+        self.question.is_some_and(|q| self.cancels(q))
+            && grammar.is_some_and(|g| g.answer_of(heard, true) == Some(Reflex::Yes))
     }
 
     /// The utterance goes to Home Assistant (`over`: the speech is over, else live after the
@@ -3522,7 +3557,13 @@ impl Core {
             return;
         }
         let open = c.answering.is_some() && c.answering == self.question && !self.question_pin;
-        let yes = working && open && reflex::grammar::plain_yes(text);
+        let cancels = c.answering.is_some_and(|q| self.cancels(q));
+        let grammar = self.d.reflexes.as_ref().and_then(|r| r.grammar.as_ref());
+        let clear = grammar.map_or_else(
+            || reflex::grammar::plain_yes(text),
+            |g| g.clear_yes(text, cancels),
+        );
+        let yes = working && open && clear;
         log::info!(event = "answer_words", text = text, yes = yes; "no words for the reflexes, Home Assistant heard {text:?}: {}", if yes { "yes" } else { "no answer" });
         if yes {
             self.reflex(Reflex::Yes, text);
@@ -4274,8 +4315,9 @@ impl Core {
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
             UiEvent::Intercom(c) => self.on_intercom(c),
-            UiEvent::Question(id, text) => self.on_question(id, text, false),
-            UiEvent::PinQuestion(id, text) => self.on_question(id, text, true),
+            UiEvent::Question(id, text) => self.on_question(id, text, false, false),
+            UiEvent::PinQuestion(id, text) => self.on_question(id, text, true, false),
+            UiEvent::CancelQuestion { id, text, pin } => self.on_question(id, text, pin, true),
             UiEvent::QuestionAnswer { id, yes } => {
                 self.on_question_answer(id, yes, crate::brain_link::Via::Screen)
             }
@@ -4335,6 +4377,9 @@ impl Core {
                     c.for_later = true;
                 }
                 self.on_house_done();
+            }
+            UiEvent::LaterNotSet(text) if self.question.is_some() => {
+                self.after_question.push(text);
             }
             UiEvent::LaterNotSet(text) => {
                 if self.phase != Phase::Ringing && !self.dnd(now_unix()) {
@@ -4527,7 +4572,7 @@ impl Core {
     /// it) and the microphone opens at once for "sì" or "no": a new conversation answering
     /// `id`. Any other time (home, a bell, an announcement) only the pop-up. One that needs the
     /// PIN is said, and then nothing listens.
-    fn on_question(&mut self, id: i64, text: String, pin: bool) {
+    fn on_question(&mut self, id: i64, text: String, pin: bool, cancels: bool) {
         if self.question == Some(id) {
             // The brain's replay after a new subscription.
             return;
@@ -4535,6 +4580,7 @@ impl Core {
         self.question = Some(id);
         self.question_text = text;
         self.question_pin = pin;
+        self.question_cancels = cancels;
         self.refresh_stop_listening();
         if let Some(r) = &mut self.run {
             let now = Instant::now();
@@ -4742,19 +4788,22 @@ impl Core {
                 self.go_idle();
             }
         }
-        match (yes, via) {
-            (Some(false), _) => {
-                let t = self.reflex_text("question_no", &[]);
-                self.notice(&t);
-            }
+        let mut words = match (yes, via) {
+            (Some(false), _) => self.reflex_text("question_no", &[]),
             // Unanswered: the brain's timeout, or the screen's own safety net a moment before it
             // (never a question replaced by a newer one).
-            (None, v) if v != "replaced" => {
-                let t = self.reflex_text("question_expired", &[]);
-                self.notice(&t);
+            (None, v) if v != "replaced" => self.reflex_text("question_expired", &[]),
+            _ => String::new(),
+        };
+        if self.question.is_none() && via != "replaced" && !self.after_question.is_empty() {
+            for text in self.after_question.drain(..) {
+                words = format!("{words} {text}");
             }
-            _ => {}
+            if self.phase != Phase::Ringing && !self.dnd(now_unix()) {
+                self.cue("error");
+            }
         }
+        self.notice(words.trim());
         let held = self.gate.as_ref().is_some_and(|g| g.want.is_none());
         let Some(c) = self.conv.as_mut().filter(|c| c.answering == Some(id)) else {
             return;

@@ -272,12 +272,29 @@ impl<S: Screen> Ui<S> {
                 log::warn!(event = "later_not_set", why = why.as_str(); "for later: {name} was not made ({why})");
                 self.house.borrow_mut().not_scheduled();
                 let text = later::not_set(&self.locale.borrow(), &why);
-                self.send(UiEvent::LaterNotSet(format!("{name}: {text}")));
-                self.wake(WakeSource::Conversation);
-                self.later_card(name, text);
+                self.later_undone(name, text);
+            }
+            Later::NotCancelled { name, why } => {
+                log::warn!(event = "later_not_cancelled", why = why.as_str(); "for later: {name} was not cancelled ({why})");
+                self.house.borrow_mut().not_scheduled();
+                let text = later::not_cancelled(&self.locale.borrow(), &why);
+                self.later_undone(name, text);
+            }
+            Later::NotAsked { question } => {
+                log::info!(event = "later_not_asked"; "not asked, another question waits: {question}");
+                let text = self.locale.borrow().text("later_not_asked").to_string();
+                self.later_undone(question, text);
             }
         }
         self.later_changed();
+    }
+
+    /// What was asked for and is not done: said aloud (after the question on the screen, if one
+    /// waits) and left on a card.
+    fn later_undone(&self, title: String, text: String) {
+        self.send(UiEvent::LaterNotSet(format!("{title}: {text}")));
+        self.wake(WakeSource::Conversation);
+        self.later_card(title, text);
     }
 
     /// A card on the home until its OK, next to the reminders'; a touch on it opens the page.
@@ -515,6 +532,24 @@ mod tests {
             [UiEvent::LaterNotSet(format!("Kids fan: {text}"))]
         );
         assert_eq!(cards()[2], ("Kids fan".to_string(), text));
+        // Still there after the yes to "Remove …?", and a question that was never asked.
+        ui.later_event(Later::NotCancelled {
+            name: "Kids fan".into(),
+            why: "gone".into(),
+        });
+        ui.later_event(Later::NotAsked {
+            question: "Remove Kids fan, today at 9:00".into(),
+        });
+        let gone = later::not_cancelled(&l, "gone");
+        let not_asked = l.text("later_not_asked");
+        assert_eq!(
+            sent(&rx),
+            [
+                UiEvent::LaterNotSet(format!("Kids fan: {gone}")),
+                UiEvent::LaterNotSet(format!("Remove Kids fan, today at 9:00: {not_asked}")),
+            ]
+        );
+        assert_eq!(cards()[3..].len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
