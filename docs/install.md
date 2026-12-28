@@ -59,6 +59,9 @@ The device restarts and shows a QR code and a six-digit code: scan the first wit
 page that opens, give it the Wi-Fi and a login. Alfred is already ticked: the device downloads and installs
 home-companion by itself. Then follow the screen: language → Home Assistant (found on the network) → QR code.
 
+Once linked, More → Home Assistant shows which AI model Alfred thinks with (**Model**) and changes it: the setup takes
+the one Home Assistant proposes that day, and does not follow it when Home Assistant later recommends another.
+
 ## Already on its Debian: one command, on the device
 
 The same on a ThinkSmart View with thinksmart-view-debian and on an Echo Show 5 with echo-show-debian, over ssh:

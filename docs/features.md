@@ -459,7 +459,10 @@ over MCP, Alfred's agent under your AI and his voice pipeline. Nothing to type, 
 ## 🎛️ The Home Assistant page
 
 More → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
-text-to-speech and the voice among those your Home Assistant has; **Check and repair** looks at every step of the
+text-to-speech and the voice among those your Home Assistant has. **Model** says which model of that AI he uses and
+changes it: the list is the one Home Assistant offers, with the one it recommends first. An AI that gives no list
+(OpenAI: there the model is typed in Home Assistant) shows the one in use and the recommended one. Instructions, tools,
+limits and web search stay as they are. **Check and repair** looks at every step of the
 setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant. A device
 installed again finds its old entries there: [what it does with them, and when to remove one by
 hand](../packaging/INSTALL.md).
