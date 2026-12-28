@@ -114,6 +114,15 @@ While it rings, listens or is in a call the remote screen is hidden; a window th
 Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
 microphone); Repeat and the widget's Listen, which only play, work from there too.
 
+The **PIN pad** (`design/pin.slint`: `PinEntry`, and `PinDialog` around it) is one for its four places: under a question
+about something outside the device's room, over the page where something behind the PIN was touched, under a browser's
+request (with its code), on the page that chooses the PIN. Four dots, a line (a hint, or in `danger` "Wrong PIN. Tries
+left: 3"), keys 180 x 84 with a gap of 10: 1-9, then Cancel · 0 · delete. During a wait the keys give way to the time
+left (96, `accent`) and why; with a file that cannot be read, to how to reset it. The keys tell Rust which was touched
+and Rust says only how many digits are in. A pad that opened by itself takes nothing for its first 700 ms; one opened
+by a touch closes after a minute alone. A pad that closes, however, leaves no digit to the next one. Under a question
+about more than three devices the first two are named, then "and 5 more": the keys need the room.
+
 The house **Yes/No question** (a cover, a valve) is a `Dialog` the brain owns: it opens on the brain's `confirm`
 and closes on its `confirm_done` only (a tap marks it and waits; safety nets: its expiry, 3 s after a tap). A spoken
 yes is taken back for one second: meanwhile the gold Yes button pulses (`confirm-blink`, about three pulses between
@@ -172,7 +181,7 @@ its ring and the gold fill) and No stays a target that wins.
   night, the screen off, the control centre, a dialog) and the page stays a whole interval when the home is back.
   The page on screen is a photograph: new data shows when it comes back, or at the minute (no thread ever writes a
   property: the feeds and Home Assistant's data wait in the screen until then). A swipe across turns it, a tap opens
-  its own page (Reminders, Weather, Shopping, the trends, the city, Notes, To check); Now playing and At home
+  its own page (Scheduled, Weather, Shopping, the trends, the city, Notes, To check); Now playing and At home
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
   **Radio** (`Kind::Radio`, `ui/radio_view.rs`; always in the turn when on: with no favourite and nothing on it
@@ -244,7 +253,7 @@ its ring and the gold fill) and No stays a target that wins.
   them), **city** (the weather page with another city's data in its own time zone: "local time 15:02" in the
   condition's line; the cities as chips above; "Weather data by Open-Meteo.com (CC BY 4.0)" under the forecast),
   **Notes** (a row per note with its date, ✕ asks "Delete?" and Undo stays 5 s; "To write one: by voice or from the
-  browser"; the chips "Reminders · Notes" join it to the Reminders page, which has the same chips: More has no room
+  browser"; the chips "Scheduled · Notes" join it to the Scheduled page, which has the same chips: More has no room
   for a ninth tile), **To check** (`page == "to-check"`: "Doors and windows open" and "Low batteries", a group each with
   a row per thing, the batteries from the emptiest with their percent; read only),
   **Intercom** (`page == "intercom"`, from the widget's one line only): the widget's full size, the same `IntercomPage`,
@@ -273,13 +282,14 @@ its ring and the gold fill) and No stays a target that wins.
   stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
-- **More**: tiles in the order of use: Timers and alarms, Reminders (when the brain answers), Music (while something
-  plays; the radio's page while the radio is what plays), Shopping (when a list is configured), Memories (when the
-  brain answers; "2 to confirm" when something waits), Conversations, Home Assistant, **Widgets** ("5 on the home ·
-  Radio on air"), and Settings last in the bottom right corner; each says what is going on there. With more than four
-  tiles they become compact (two columns, the icon left of the words), with more than six dense (four rows on the
-  page). Past eight (Music with every other tile there) the tiles scroll in the desk column, with the bottom
-  `ScrollFade` as Widgets; Settings stays the last tile. HA stays in the left slot, Talk in the middle.
+- **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
+  house commands together), Music (while something plays; the radio's page while the radio is what plays), Shopping
+  (when a list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations,
+  Home Assistant, **Widgets** ("5 on the home · Radio on air"), and Settings last in the bottom right corner; each says
+  what is going on there. With more than four tiles they become compact (two columns, the icon left of the words), with
+  more than six dense (four rows on the page). Past eight (Music with every other tile there) the tiles scroll in the
+  desk column, with the bottom `ScrollFade` as Widgets; Settings stays the last tile. HA stays in the left slot, Talk
+  in the middle.
 - **Conversations**: sessions separated by "Today · 14:02 · Home Assistant", the user's lines in bubbles on the right,
   the answers on the left with a gold rule, newest at the bottom, scrolling. Band: **Start over** (the next exchange
   starts a new session), Talk, **Clear** (asks first). The history (`crates/home-companion/src/history.rs`): text only,
@@ -300,9 +310,13 @@ its ring and the gold fill) and No stays a target that wins.
   without the wake word for `[conversation] follow_up_seconds`, and
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
-  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; **Suspend {name}** →
+  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
   "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
   itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
+- **Only its own room** (Settings, `room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
+  device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
+  "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not
+  taken it, turned on or off. Only on the screen, not in the browser panel nor sent to the remote screen.
 - **Home Assistant** (the tile in More, the setup card, the control centre): linked, one row per check of the setup
   in Home Assistant (link, listening and voice, the brain's tools, the AI, the character's agent, speech and voice,
   who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line.
@@ -410,9 +424,23 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
-- **Reminders**: a page of the reminders still to come; a due one is the home's message card (bell, gold, OK); OK =
-  done (no voice after it); at night only the card (no wake-up of the screen). Late ones say so; missed ones are one
-  card.
+- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `later.slint`): what is still
+  to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
+  them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
+  three lines at most; when, how often and the room it was asked in, 20 `text-3`; what went wrong, 20 in `danger`) with
+  a 176 px pill. **Cancel** turns gold and asks "Cancel it?" for 5 s, a second touch does it, a `Spinner` takes its
+  place until Home Assistant answers; a cancellation that fails says why in the row. No pill on one changed by hand in
+  Home Assistant. When there is no list, one row in its place says it is being read, or why it cannot be: Home
+  Assistant does not answer (with Retry), the user is not an administrator, the brain is off. The list is read when the
+  page opens, after any change and when the next command was due: the rows of the last one stay meanwhile, and give way
+  to the reason if it cannot be read. Then REMINDERS, this device's (the cross asks "Delete?"), and the calendar's
+  events. Held to its room the page is free, and a row that reaches outside the room goes straight to the PIN pad,
+  which names it: the pad is the second touch, and opens nothing else.
+- **A command for later, on the home**: just made, the done card and its pop-up with a calendar in place of the check,
+  what and when, and **Cancel** in place of Undo. One that did not run, or could not be made after a yes, is a card with
+  an OK (a touch opens Scheduled); only the second makes a sound and is said aloud, because the yes had promised it.
+- **Reminders due**: the home's message card (bell, gold, OK); OK = done (no voice after it); at night only the card
+  (no wake-up of the screen). Late ones say so; missed ones are one card.
 - **Shopping** (`[lists] shopping`, any to-do list of Home Assistant): a home card (cart, "Shopping list · 4 items", the
   first items; tap = the page), a tile in More and a page of open items (a circle and the text; a tap ticks it in
   Home Assistant and it goes).
@@ -551,6 +579,9 @@ browser panel. Named "Board" ("Plancia" in Italian).
  A phone mirrors its screen ──▶ Screen mirroring ──home──▶ Home (card ──tap──▶ back to it)
                                        └──the session ends──▶ the page it opened over
 ```
+
+With the device held to its room, a way to a page behind the PIN (Settings and all under it, Conversations, Memories,
+Widgets, Home Assistant and its view) goes through the pad and comes back here with Cancel.
 
 ## 10. Motion and cost
 

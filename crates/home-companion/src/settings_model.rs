@@ -953,6 +953,13 @@ pub(crate) mod tests {
     fn panel_items_are_the_reviewed_list() {
         let flagged: Vec<&str> = ITEMS.iter().filter(|i| i.panel).map(|i| i.key).collect();
         assert_eq!(flagged, PANEL_KEYS);
+        // "Only its own room" is no setting at all: it is turned on and off with the PIN, on its
+        // page (ui/screen/room_lock_ui.rs), and a setter here would be a way round it.
+        assert!(
+            ITEMS
+                .iter()
+                .all(|i| !i.key.contains("room") && !i.key.contains("pin"))
+        );
         for k in PANEL_KEYS {
             let k = k.to_ascii_lowercase();
             for bad in [

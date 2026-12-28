@@ -5,7 +5,8 @@
 //! the brain (house commands by voice, free text or entity ids) and the body (the screen's
 //! tiles): domains that are never controlled (default: alarms and locks, and covers of the
 //! classes `garage`, `gate`, `door` or named so) are refused; sensitive ones (default: covers
-//! and valves) need a yes first. Pure, no I/O.
+//! and valves) need a yes first. And which ones act on more than themselves
+//! ([`acts_anywhere`]), for a device that keeps to its room. Pure, no I/O.
 
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +36,17 @@ impl Default for SafetyCfg {
             never_cover_classes: vec!["garage".into(), "gate".into(), "door".into()],
         }
     }
+}
+
+/// Domains whose entities stand for something else: what a scene, a script or a button does may
+/// be anywhere in the house, whatever area it is assigned to. A fixed list, not a setting: none
+/// of them can be told to stay in a room.
+const ANYWHERE_DOMAINS: &[&str] = &["scene", "script", "button", "input_button", "automation"];
+
+/// The entity's effect may be outside the area it is in ([`ANYWHERE_DOMAINS`]).
+pub fn acts_anywhere(entity_id: &str) -> bool {
+    let domain = entity_id.split('.').next().unwrap_or("");
+    ANYWHERE_DOMAINS.contains(&domain)
 }
 
 /// The words of a domain, as beginnings of words.
@@ -583,6 +595,28 @@ mod tests {
             c.entity_gate("automation.lights", "", "Lights at dusk"),
             Gate::Allow
         );
+    }
+
+    #[test]
+    fn scenes_scripts_and_buttons_act_anywhere() {
+        for id in [
+            "scene.movie",
+            "script.good_night",
+            "button.restart",
+            "input_button.dinner",
+            "automation.lights",
+        ] {
+            assert!(acts_anywhere(id), "{id}");
+        }
+        for id in [
+            "light.scene",
+            "switch.button",
+            "input_boolean.guests",
+            "cover.kitchen",
+            "",
+        ] {
+            assert!(!acts_anywhere(id), "{id}");
+        }
     }
 
     #[test]

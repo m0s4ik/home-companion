@@ -11,9 +11,10 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use home_companion::brain_link::BrainPort;
 use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, MicMode, Phase, Summary, UiCommand, UiEvent,
 };
@@ -73,15 +74,26 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The brain's side of the port: every request, in order, with when it came.
+/// The brain's side of the port: every request, in order, with when it came, and handed on to
+/// the real brain if the test has one ([`Setup::brain`]).
 #[derive(Clone, Default)]
-pub struct FakeBrain(pub Arc<Mutex<Vec<(Instant, Value)>>>);
+pub struct FakeBrain(
+    pub Arc<Mutex<Vec<(Instant, Value)>>>,
+    Arc<OnceLock<Box<dyn BrainPort>>>,
+);
 
-impl home_companion::brain_link::BrainPort for FakeBrain {
+impl BrainPort for FakeBrain {
     fn send(&self, req: Value) {
-        self.0.lock().unwrap().push((Instant::now(), req));
+        self.0.lock().unwrap().push((Instant::now(), req.clone()));
+        if let Some(real) = self.1.get() {
+            real.send(req);
+        }
     }
 }
+
+/// A real brain behind the core's port: given the way to the core (what the screen forwards of
+/// the brain's events), where the core's requests go.
+pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort>>;
 
 impl FakeBrain {
     pub fn all(&self) -> Vec<Value> {
@@ -115,18 +127,18 @@ impl home_companion::intercom::Link for FakeRooms {
         HERE.into()
     }
     fn signal(&self, req: Value) {
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn ask_rooms(&self, _now: bool) {
         let req = serde_json::json!({"cmd": "intercom.rooms"});
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
         let call = req["call"].as_str().unwrap_or("").to_string();
         let id = req["id"].as_u64().unwrap_or(0);
         req["cmd"] = "intercom.send".into();
         req["samples"] = pcm.len().into();
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
         let done = home_companion::intercom::Cmd::Sent { call, id, ok: true };
         let _ = self
             .tx
@@ -384,6 +396,16 @@ pub struct Setup {
     pub alarm_ring: Option<Duration>,
     /// The timers kept in this file (None: in memory).
     pub timers: Option<std::path::PathBuf>,
+    /// The body's state directory (None: no settings).
+    pub state_dir: Option<std::path::PathBuf>,
+    /// The setup found that the voice goes only through the brain.
+    pub sealed: bool,
+    /// The brain said that it holds the device to its room.
+    pub held: bool,
+    /// The stop word is said once, as soon as it is listened for.
+    pub stop_word: bool,
+    /// The brain itself (None: only what it is sent is recorded).
+    pub brain: Option<Wire>,
 }
 
 impl Setup {
@@ -402,6 +424,11 @@ impl Setup {
             alarm_at: None,
             alarm_ring: None,
             timers: None,
+            state_dir: None,
+            sealed: false,
+            held: false,
+            stop_word: false,
+            brain: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -598,6 +625,9 @@ pub fn run_setup(setup: Setup) -> Run {
         )
     });
     let brain = FakeBrain::default();
+    if let Some(wire) = setup.brain {
+        let _ = brain.1.set(wire(core_tx.clone()));
+    }
     let mut alarms = home_companion::alarms::Alarms::in_memory();
     if setup.alarm {
         // Not in a minute's last seconds: the core must see the same one.
@@ -612,8 +642,28 @@ pub fn run_setup(setup: Setup) -> Run {
         let at = home_companion::alarms::Now::at(t);
         alarms.add(at.hour as u8, at.minute as u8, 0);
     }
+    let presence = home_companion::ha::presence::Presence::default();
+    presence.set_sealed(setup.sealed);
+    presence.set_held(setup.held);
+    if setup.stop_word {
+        let (mic, tx, stop) = (mic.clone(), core_tx.clone(), pump_stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if mic.stop_listening() {
+                    let _ = tx.send(CoreEvent::StopWord(wakeword::Detection {
+                        name: "stop_alfred".into(),
+                        probability: 0.98,
+                        at_samples: 32_000,
+                        at: Duration::from_secs(2),
+                    }));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
     let deps = Deps {
-        presence: Default::default(),
+        presence,
         sender: server.sender(),
         player,
         recorder: None,
@@ -629,7 +679,7 @@ pub fn run_setup(setup: Setup) -> Run {
             None => Timers::in_memory(),
         },
         alarms,
-        settings: None,
+        settings: (setup.state_dir.as_deref()).map(home_companion::settings::Settings::in_dir),
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,

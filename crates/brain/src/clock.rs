@@ -262,6 +262,18 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     Some(total_seconds)
 }
 
+/// An RFC 3339 time as it is written: the wall clock (seconds, as if it were UTC) and the offset
+/// beside it (None: not written).
+pub fn as_written(s: &str) -> Option<(i64, Option<i64>)> {
+    if let Some(wall) = parse_rfc3339(&format!("{s}Z")) {
+        return Some((wall, None));
+    }
+    let at = parse_rfc3339(s)?;
+    let offset = s.rfind(['+', '-', 'Z', 'z'])?;
+    let wall = parse_rfc3339(&format!("{}Z", &s[..offset]))?;
+    Some((wall, Some(wall - at)))
+}
+
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = y - if m <= 2 { 1 } else { 0 };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -302,6 +314,21 @@ mod tests {
         assert_eq!(days_from_civil(2026, 11, 5), 20762);
         assert_eq!(parse_rfc3339(""), None);
         assert_eq!(parse_rfc3339("1969-12-31T23:59:59Z"), None);
+    }
+
+    #[test]
+    fn a_time_as_it_is_written() {
+        let wall = 1_793_898_000 + 3600;
+        for (s, offset) in [
+            ("2026-11-05T18:00:00+01:00", Some(3600)),
+            ("2026-11-05T18:00:00-0430", Some(-16_200)),
+            ("2026-11-05T18:00:00.5Z", Some(0)),
+            ("2026-11-05 18:00", None),
+        ] {
+            assert_eq!(as_written(s), Some((wall, offset)), "{s}");
+        }
+        assert_eq!(as_written("tomorrow"), None);
+        assert_eq!(as_written("2026-11-05"), None);
     }
 
     #[test]

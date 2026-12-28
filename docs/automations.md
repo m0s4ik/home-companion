@@ -185,6 +185,44 @@ automation:
         data: {volume_level: "{{ before }}"}
 ```
 
+## Sentences, and a device kept to its room
+
+A sentence that starts an automation (`trigger: conversation`) is run by Home Assistant itself, before the AI and the
+device's tools: [Only its own room](features.md#-only-its-own-room) never sees it, whatever it moves. Keep such an
+automation away from a child's device with a condition on where the sentence was said:
+
+```yaml
+triggers:
+  - trigger: conversation
+    command: open the garage
+conditions:
+  # Not from this satellite; one that was typed (no device) passes.
+  - "{{ trigger.device_id != device_id('assist_satellite.alfred_kids_room') }}"
+```
+
+## The commands for later
+
+"At eight set the blind to 20%" becomes an automation of yours: named "Alfred: …", with an id that begins with
+`home_companion_later_`. Under Settings → Automations you can rename it, move its time or delete it, and Alfred's list
+follows. Change what it does and Alfred only shows its name, as one changed in Home Assistant: from then on it is yours,
+and he neither cancels it nor deletes it once it has run. **More → Scheduled** on the device lists them all
+([the house, later](features.md#-the-house-later)). If making one fails with "automations.yaml", this line is
+missing in `configuration.yaml`:
+
+```yaml
+automation: !include automations.yaml
+```
+
+Each time Alfred makes one or deletes one, also by itself once it has run, Home Assistant writes the whole
+`automations.yaml` again, as it does when you save an automation from its pages: your automations stay, the **comments
+and the layout you gave that file by hand do not**. If you care about them, keep your own automations in another file
+beside it:
+
+```yaml
+automation: !include automations.yaml
+automation mine: !include my_automations.yaml
+```
+
 ## The intercom's signals
 
 Two companions tell each other about their messages and calls with the event `home_companion_intercom` on Home

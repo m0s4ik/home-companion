@@ -148,6 +148,8 @@ type Known = (i64, String, String, Option<i64>, Option<i64>);
 
 /// How long a rejected fact is remembered as rejected.
 const TOMBSTONE_DAYS: i64 = 180;
+/// The room lock's key in `meta`: the area id; no row = off.
+const ROOM_LOCK: &str = "room_lock";
 
 /// What becomes of a fact stored before 0.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -834,6 +836,25 @@ impl Memory {
             .optional()
             .ok()
             .flatten()
+    }
+
+    /// The room lock's area id, None when it is off. An error is an error, not "off".
+    pub fn room_lock(&self) -> rusqlite::Result<Option<String>> {
+        self.db
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![ROOM_LOCK],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// The room lock on for the area `area_id`, or off (None).
+    pub fn set_room_lock(&self, area_id: Option<&str>) -> rusqlite::Result<()> {
+        match area_id {
+            Some(a) => self.set_meta(ROOM_LOCK, a),
+            None => self.del_meta(ROOM_LOCK),
+        }
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {

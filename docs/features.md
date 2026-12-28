@@ -193,6 +193,84 @@ a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls i
 <img src="images/house-done-asked.png" width="400" alt="The same window after the yes: Living room blind, Closed, with Undo and its time"> <!-- state: house-done-asked -->
 </p>
 
+## 📅 The house, later
+
+"At eight set the bedroom blind to 20%", "turn the light off in half an hour", "every weekday at seven open the
+blinds": the same commands, at a time. A light or a switch is set at once; a cover asks for its yes **now**, with the
+day and the time in the question, and at eight nobody asks anything. Alfred tells you what he will do and when, and a
+card with **Cancel** says it too. Repeating is every day, every week, from Monday to Friday or at the weekend.
+
+**Home Assistant does it**, so it works with Alfred switched off, and the list is one for all the devices in the house.
+"What is planned?" tells it, and **More → Scheduled** shows it above the device's reminders: what, when, how often, the
+room it was asked in, and what went wrong if something did.
+
+- **To cancel**: "cancel the blind at eight", or touch **Cancel** on its row, and once more to confirm. On a device kept
+  to [its own room](#-only-its-own-room) everybody can read the list; cancelling what reaches outside the room takes the
+  PIN.
+- **In Home Assistant** they are automations named "Alfred: …", yours to change or delete
+  ([more](automations.md#the-commands-for-later)). One you changed there stays on the list, and is cancelled there.
+- **A single one goes away once it has run.** If Home Assistant was off at that time it is not done late: a card says so.
+  (If you keep the automations out of Home Assistant's logbook, and it crashes right after running one, the card can be
+  wrong: the logbook is where Alfred checks.)
+
+What it takes: the device linked to Home Assistant as an **administrator** (only they can make automations; the page
+says so when it is not), and the same time zone on both. If you write `automations.yaml` by hand, read
+[what happens to it](automations.md#the-commands-for-later) first.
+
+What it does not do: more than 20 at a time, a year ahead or more, "when I come home" or "if it rains" (an automation of
+yours does that), a step up or down ("a bit brighter"), and never locks, alarms, doors and gates. An hour that does not
+exist because the clocks go forward that night is refused, and you are asked for another.
+
+<p align="center">
+<img src="images/scheduled.png" width="400" alt="Scheduled: two house commands, each with when it runs and Cancel, and a reminder under them"> <!-- state: scheduled -->
+<img src="images/later-set.png" width="400" alt="Living room blind to 20%, tomorrow at 08:00, Monday to Friday, with Cancel"> <!-- state: later-set -->
+</p>
+
+## 🔒 Only its own room
+
+For a device in a child's room. **Settings → Only its own room** keeps his voice commands to the room the device is in
+(its area in Home Assistant):
+
+- what is in that room works as always: lights at once, a blind after the yes;
+- **anything else in the house waits for a 4-digit PIN** typed on the screen within a minute. A spoken "yes" does
+  nothing, and the PIN is never taken by voice;
+- a command for later is weighed the same when you ask for it, and cancelling one that reaches outside the room needs
+  the PIN;
+- scenes, scripts and buttons always need the PIN, even in the room: they can act anywhere. So does a group with a
+  member elsewhere, and a device without a room;
+- the settings, the memories, the conversations, Home Assistant's pages and view, and letting in a new browser are
+  behind the same PIN. They lock again as soon as you leave them, with the screen off, or after two minutes without a
+  touch (ten while Home Assistant is being linked or repaired);
+- locks, alarms, doors and gates stay out of reach, PIN or not.
+
+The page shows the room, asks for the PIN twice and turns it on. Turning it off, or choosing another PIN, asks for the
+PIN again. It needs an AI in Home Assistant that reaches the
+house **only** through Alfred's tools: when something is in the way the page says what, and **Repair** puts right what
+it can. If that changes later, or the brain has not confirmed the room, the device sends no more speech to Home Assistant and
+says that it takes a grown-up; the timers, the music and the other reflexes go on. The room stays the one it was turned on with, even if the device moves
+to another area: turn it off and on again.
+
+<p align="center">
+<img src="images/house-ask-pin.png" width="400" alt="To turn off the kitchen light the PIN is needed: a keypad, Cancel and the time left"> <!-- state: house-ask-pin -->
+<img src="images/room-lock.png" width="400" alt="Only its own room: what it does, the room of the device and Turn on"> <!-- state: room-lock -->
+</p>
+
+**Forgotten PIN**: from a terminal on the device, `sudo rm /var/lib/home-companion/room-lock.json` turns it off within
+a minute. After five wrong PINs each further one waits: 1, 5, 15, then 60 minutes.
+
+What it does **not** stop:
+
+- your own automations started by a sentence: Home Assistant runs them before the AI ever hears it
+  ([how to keep one to some devices](automations.md#sentences-and-a-device-kept-to-its-room));
+- questions: "is the front door open?" is still answered;
+- the tiles on the board, which are the ones you put there, and the browsers already let in;
+- what Home Assistant shows as something of that room but acts elsewhere: a group of lights made in the Zigbee bridge
+  looks like one light, a helper (a switch, a number, a list) or a robot vacuum goes where it goes. Give those no
+  room, and they need the PIN.
+
+A change of the AI or of the voice assistant made in Home Assistant is noticed at the next check: at start, when Home
+Assistant connects again, once a day, or when that page is opened.
+
 ## 🔕 The control centre and do not disturb
 
 A pull from the top edge opens the control centre: Wi-Fi, AirPlay, the microphone, night mode, do not disturb and

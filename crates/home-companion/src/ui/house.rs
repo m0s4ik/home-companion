@@ -21,12 +21,27 @@ pub const GROUP_MAX: usize = 16;
 /// right at once, with a big target), then the card stays for the rest of [`DONE_CARD`].
 pub const UNDO_POPUP: Duration = Duration::from_secs(5);
 
-/// A house command went through (BrainMsg::Changed).
+/// A command of a done card, for its Undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Carried out: undone (`control.undo`).
+    Ran(i64),
+    /// Made for later: cancelled (`later.cancel`), with the PIN when `pin`.
+    Later { id: String, pin: bool },
+}
+
+impl Command {
+    fn is_later(&self) -> bool {
+        matches!(self, Command::Later { .. })
+    }
+}
+
+/// A house command went through (BrainMsg::Changed), or was made for later (BrainMsg::Later).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoneCard {
-    /// The commands in the card, oldest first (one, or a group).
-    pub ids: Vec<i64>,
-    /// Their lines, "Kitchen light: off" ([`done_line`]).
+    /// The commands in the card, oldest first (one, or a group; all of one kind).
+    pub commands: Vec<Command>,
+    /// Their lines, "Kitchen light: off" ([`done_line`]), "Kitchen light off: tomorrow 8:00".
     pub lines: Vec<String>,
     pub undo: bool,
     /// When the last one came (a group grows while they keep coming).
@@ -42,13 +57,18 @@ pub struct DoneCard {
     undo_now: bool,
 }
 
-/// After a tap on Yes or No, the card waits this long for the brain's `confirm_done` before it
-/// closes by itself (the brain is gone or did not hear it).
+/// After a tap, the card waits this long for the brain's `confirm_done` before it closes by itself
+/// (the brain is gone or did not hear it).
 pub const TAPPED_WAIT_S: f64 = 3.0;
+/// The same after a yes to a command for later: it is checked, made, and waited for until Home
+/// Assistant has loaded it, up to 30 s. A brain that goes away closes it at once
+/// ([`HouseCards::brain_gone`]).
+pub const WORKING_WAIT_S: f64 = 40.0;
 
 /// A house command waits for a yes (BrainMsg::Confirm). The brain's events are its only truth:
 /// it opens with `confirm`, works with `confirm_pending`, closes with `confirm_done`; the
-/// safety nets (the brain died) close it at `expires_at` or [`TAPPED_WAIT_S`] after a tap.
+/// safety nets (the brain died) close it at `expires_at` or [`TAPPED_WAIT_S`] after a tap, and
+/// [`WORKING_WAIT_S`] after a yes to a command for later.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AskCard {
     pub id: i64,
@@ -57,6 +77,10 @@ pub struct AskCard {
     pub names: Vec<String>,
     /// Unix seconds: the brain gives up then (and says so with `confirm_done`).
     pub expires_at: i64,
+    /// Only the PIN typed on the screen is a yes (outside the room the device is held to).
+    pub needs_pin: bool,
+    /// It is about a command for later ([`HouseCards::takes_long`]).
+    takes_long: bool,
     /// When it came (unix seconds), for the countdown's full length.
     since: f64,
     /// Yes or No touched then (unix seconds): further taps are ignored.
@@ -67,6 +91,9 @@ pub struct AskCard {
     tapped_yes: bool,
     /// Cancel was touched once it was too late for a no: what it does is undone when done.
     undo_wanted: bool,
+    /// Its command for later was not made, and that is said already
+    /// ([`HouseCards::not_scheduled`]).
+    not_scheduled: bool,
 }
 
 impl AskCard {
@@ -78,6 +105,17 @@ impl AskCard {
         } else {
             String::new()
         }
+    }
+
+    /// The same over the PIN pad, whose keys leave less room: the first names only when there are
+    /// more than [`POPUP_NAMES`], then `others` ("and {n} more").
+    pub fn names_short(&self, others: &str) -> String {
+        if self.names.len() <= POPUP_NAMES {
+            return self.names_line();
+        }
+        let (first, rest) = self.names.split_at(POPUP_NAMES - 1);
+        let others = others.replace("{n}", &rest.len().to_string());
+        format!("{} {others}", first.join(", "))
     }
 
     /// A yes came (spoken, waiting for its seconds, or touched): the window says "Doing it…"
@@ -104,6 +142,20 @@ impl AskCard {
     /// Cancel was touched too late for a no: the window waits for the "done" to undo it.
     pub fn undo_wanted(&self) -> bool {
         self.undo_wanted
+    }
+
+    /// When it closes by itself (unix seconds): the brain should have closed it before.
+    fn gives_up_at(&self) -> f64 {
+        if self.takes_long && self.working() {
+            let yes = match self.pending_until_ms {
+                Some(ms) => ms as f64 / 1000.0,
+                None => self.tapped.unwrap_or(self.since),
+            };
+            return yes + WORKING_WAIT_S;
+        }
+        let expires = self.expires_at as f64;
+        self.tapped
+            .map_or(expires, |t| expires.min(t + TAPPED_WAIT_S))
     }
 }
 
@@ -151,6 +203,45 @@ impl HouseCards {
     /// before (within [`GROUP`], both with or both without Undo): then its time starts again.
     /// True when it joined a group.
     pub fn changed(&mut self, id: i64, line: String, undo: bool, now: Instant) -> bool {
+        self.done(Command::Ran(id), line, undo, now)
+    }
+
+    /// A command for later was made: the same card, whose Undo cancels it. True when it joined a
+    /// group.
+    pub fn scheduled(&mut self, id: String, line: String, pin: bool, now: Instant) -> bool {
+        self.done(Command::Later { id, pin }, line, true, now)
+    }
+
+    /// The command for later `id` is cancelled (here, by voice): its card goes. False: it was not
+    /// on it.
+    pub fn unscheduled(&mut self, id: &str) -> bool {
+        let Some(d) = self.done.as_mut() else {
+            return false;
+        };
+        let Some(i) = d
+            .commands
+            .iter()
+            .position(|c| matches!(c, Command::Later { id: i, .. } if i == id))
+        else {
+            return false;
+        };
+        d.commands.remove(i);
+        d.lines.remove(i);
+        if d.commands.is_empty() {
+            self.done = None;
+        }
+        true
+    }
+
+    /// After a yes, the command for later was not made: said on a card of its own, so that the
+    /// `confirm_done` on its way adds none.
+    pub fn not_scheduled(&mut self) {
+        if let Some(a) = self.ask.as_mut() {
+            a.not_scheduled = true;
+        }
+    }
+
+    fn done(&mut self, command: Command, line: String, undo: bool, now: Instant) -> bool {
         // Carried out after a yes: the question's window goes on with it.
         let (from_ask, undo_now) = match self.ask.as_ref().filter(|a| a.working()) {
             Some(a) => (true, a.undo_wanted),
@@ -161,10 +252,11 @@ impl HouseCards {
         };
         if let Some(d) = self.done.as_mut() {
             if d.undo == undo
-                && d.ids.len() < GROUP_MAX
+                && d.commands[0].is_later() == command.is_later()
+                && d.commands.len() < GROUP_MAX
                 && now.saturating_duration_since(d.last) <= GROUP
             {
-                d.ids.push(id);
+                d.commands.push(command);
                 d.lines.push(line);
                 d.last = now;
                 d.until = now + DONE_CARD;
@@ -178,7 +270,7 @@ impl HouseCards {
             }
         }
         self.done = Some(DoneCard {
-            ids: vec![id],
+            commands: vec![command],
             lines: vec![line],
             undo,
             last: now,
@@ -272,6 +364,7 @@ impl HouseCards {
         text: String,
         names: Vec<String>,
         expires_at: i64,
+        needs_pin: bool,
         now_unix: f64,
     ) -> bool {
         if (expires_at as f64) <= now_unix {
@@ -290,13 +383,24 @@ impl HouseCards {
             text,
             names,
             expires_at,
+            needs_pin,
+            takes_long: keep.as_ref().is_some_and(|a| a.takes_long),
             since: keep.as_ref().map_or(now_unix, |a| a.since),
             tapped: keep.as_ref().and_then(|a| a.tapped),
             pending_until_ms: keep.as_ref().and_then(|a| a.pending_until_ms),
             tapped_yes: keep.as_ref().is_some_and(|a| a.tapped_yes),
-            undo_wanted: keep.is_some_and(|a| a.undo_wanted),
+            undo_wanted: keep.as_ref().is_some_and(|a| a.undo_wanted),
+            not_scheduled: keep.is_some_and(|a| a.not_scheduled),
         });
         true
+    }
+
+    /// The question `id`, just come, is about a command for later: after its yes Home Assistant
+    /// may take [`WORKING_WAIT_S`].
+    pub fn takes_long(&mut self, id: i64) {
+        if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
+            a.takes_long = true;
+        }
     }
 
     /// A spoken yes to `id` was received (`confirm_pending`): the window works ("Doing it…",
@@ -322,7 +426,11 @@ impl HouseCards {
         failed: Vec<String>,
         now: Instant,
     ) -> bool {
-        if yes == Some(true) {
+        let said = self
+            .ask
+            .as_ref()
+            .is_some_and(|a| a.id == id && a.not_scheduled);
+        if yes == Some(true) && !said {
             for line in failed {
                 self.changed(id, line, false, now);
             }
@@ -342,8 +450,22 @@ impl HouseCards {
     }
 
     /// Yes or No touched: the question's id, once (further taps are ignored). The card stays
-    /// until the brain says the question is over (after a yes: "Doing it…").
+    /// until the brain says the question is over (after a yes: "Doing it…"). A yes to a question
+    /// that needs the PIN is no answer: [`HouseCards::pin_answer`] is.
     pub fn answer(&mut self, now_unix: f64, yes: bool) -> Option<i64> {
+        if yes && self.ask.as_ref().is_some_and(|a| a.needs_pin) {
+            return None;
+        }
+        self.tapped(now_unix, yes)
+    }
+
+    /// The right PIN was typed for question `id`: its yes, as [`HouseCards::answer`].
+    pub fn pin_answer(&mut self, id: i64, now_unix: f64) -> Option<i64> {
+        self.ask.as_ref().filter(|a| a.id == id && a.needs_pin)?;
+        self.tapped(now_unix, true)
+    }
+
+    fn tapped(&mut self, now_unix: f64, yes: bool) -> Option<i64> {
         let a = self.ask.as_mut()?;
         if a.tapped.is_some() || a.working() {
             return None;
@@ -365,15 +487,23 @@ impl HouseCards {
         }
     }
 
+    /// The brain went away: a yes it was carrying out will not be heard of again. A question
+    /// still open stays until its time (the brain may be back, and replay it).
+    pub fn brain_gone(&mut self) {
+        if self.ask.as_ref().is_some_and(AskCard::working) {
+            self.clear_question();
+        }
+    }
+
     /// The last question that left the screen, once.
     pub fn take_closed(&mut self) -> Option<Closed> {
         self.closed.take()
     }
 
-    /// "Undo" touched: the commands' ids, the card closed.
-    pub fn undo(&mut self) -> Option<Vec<i64>> {
+    /// "Undo" touched: the commands, the card closed.
+    pub fn undo(&mut self) -> Option<Vec<Command>> {
         match self.done.take() {
-            Some(d) if d.undo => Some(d.ids),
+            Some(d) if d.undo => Some(d.commands),
             other => {
                 self.done = other;
                 None
@@ -397,10 +527,7 @@ impl HouseCards {
         if let Some(id) = self
             .ask
             .as_ref()
-            .filter(|a| {
-                now_unix >= a.expires_at as f64
-                    || a.tapped.is_some_and(|t| now_unix >= t + TAPPED_WAIT_S)
-            })
+            .filter(|a| now_unix >= a.gives_up_at())
             .map(|a| a.id)
         {
             self.closed = Some(Closed {
@@ -423,6 +550,11 @@ impl HouseCards {
 }
 
 impl DoneCard {
+    /// Its commands are for later: its Undo is a "Cancel".
+    pub fn for_later(&self) -> bool {
+        self.commands[0].is_later()
+    }
+
     /// What the card and the pop-up say: (card line, pop-up name, pop-up state). One command:
     /// its line, its name and state. A group: "<first> and N more: <state>" on the card
     /// (`more` is the locale's "{name} e altri {n}"), on the pop-up the names one per line, at
@@ -632,12 +764,12 @@ mod tests {
         let t = c.done.as_ref().unwrap().texts(more, "e altri {n}");
         assert_eq!(t.2, "");
         assert_eq!(t.1, "Soggiorno SX\nSoggiorno centro\ne altri 2");
-        assert_eq!(c.undo(), Some(vec![1, 2, 3, 4]));
+        assert_eq!(c.undo(), Some([1, 2, 3, 4].map(Command::Ran).to_vec()));
         // Far apart, or one with Undo and one without: two cards (the newer replaces).
         c.changed(5, "a: spento".into(), true, t0);
         assert!(!c.changed(6, "b: spento".into(), true, t0 + GROUP * 2));
         assert!(!c.changed(7, "c: acceso".into(), false, t0 + GROUP * 2));
-        assert_eq!(c.done.as_ref().unwrap().ids, vec![7]);
+        assert_eq!(c.done.as_ref().unwrap().commands, [Command::Ran(7)]);
         assert_eq!(
             c.done.as_ref().unwrap().texts("x", "y"),
             ("c: acceso".into(), "c".into(), "acceso".into())
@@ -668,7 +800,7 @@ mod tests {
         c.changed(41, "a".into(), true, t0);
         c.changed(42, "b".into(), false, t0 + Duration::from_secs(5));
         assert!(!c.tick(t0 + Duration::from_secs(24), 0.0));
-        assert_eq!(c.done.as_ref().map(|d| d.ids.clone()), Some(vec![42]));
+        assert_eq!(c.done.as_ref().unwrap().commands, [Command::Ran(42)]);
     }
 
     #[test]
@@ -679,9 +811,114 @@ mod tests {
         assert_eq!(c.undo(), None);
         assert!(c.done.is_some(), "a card without Undo stays");
         c.changed(8, "y".into(), true, t0);
-        assert_eq!(c.undo(), Some(vec![8]));
+        assert_eq!(c.undo(), Some(vec![Command::Ran(8)]));
         assert!(c.done.is_none());
         assert_eq!(c.undo(), None);
+    }
+
+    /// A command for later has the same card: its Undo cancels it, and it goes when it is
+    /// cancelled another way. It never joins the card of one that ran.
+    #[test]
+    fn a_command_for_later_has_the_same_card() {
+        let t0 = Instant::now();
+        let s = Duration::from_millis(70);
+        let mut c = HouseCards::default();
+        c.changed(1, "Hall light: off".into(), true, t0);
+        assert!(!c.done.as_ref().unwrap().for_later());
+        assert!(!c.scheduled("a".into(), "Lamp off: tomorrow 8:00".into(), false, t0 + s));
+        assert!(c.scheduled("b".into(), "Fan off: tomorrow 8:00".into(), true, t0 + s));
+        let d = c.done.clone().unwrap();
+        assert!(d.for_later() && c.popup());
+        assert_eq!(
+            d.texts("{name} and {n} more", "and {n} more").0,
+            "Lamp off and 1 more: tomorrow 8:00"
+        );
+        assert!(c.unscheduled("a"));
+        assert!(!c.unscheduled("a"), "once");
+        let b = Command::Later {
+            id: "b".into(),
+            pin: true,
+        };
+        assert_eq!(c.done.as_ref().unwrap().commands, vec![b.clone()]);
+        assert_eq!(c.done.as_ref().unwrap().lines, ["Fan off: tomorrow 8:00"]);
+        assert_eq!(c.clone().undo(), Some(vec![b]));
+        assert!(c.unscheduled("b"));
+        assert!(c.done.is_none() && !c.popup());
+    }
+
+    /// A yes to a command for later takes Home Assistant many seconds: the window works until the
+    /// brain closes it, past the question's own time; a brain that goes away closes it at once.
+    #[test]
+    fn a_yes_works_as_long_as_it_takes() {
+        let t0 = Instant::now();
+        let yes = |c: &mut HouseCards| {
+            assert!(c.confirm(42, "At 8?".into(), vec![], 1010, false, 1000.0));
+            c.takes_long(42);
+            let _ = c.take_closed();
+            assert_eq!(c.answer(1009.0, true), Some(42));
+        };
+        let mut c = HouseCards::default();
+        yes(&mut c);
+        assert!(!c.tick(t0, 1009.0 + WORKING_WAIT_S - 0.1));
+        assert!(!c.scheduled("a".into(), "Lamp off: tomorrow 8:00".into(), false, t0));
+        assert!(c.confirm_done(42, Some(true), "screen", vec![], t0));
+        assert!(c.popup_from_ask(), "the same window goes on");
+        assert_eq!(c.cancel(0), Cancel::Undo);
+
+        let mut c = HouseCards::default();
+        yes(&mut c);
+        assert!(c.tick(t0, 1009.0 + WORKING_WAIT_S), "not for ever");
+        // A spoken yes: from its seconds on.
+        let mut c = HouseCards::default();
+        ask(&mut c, 43);
+        c.takes_long(43);
+        c.pending(43, 1_990_000);
+        assert!(!c.tick(t0, 2000.0));
+        assert!(c.tick(t0, 1990.0 + WORKING_WAIT_S));
+
+        let mut c = HouseCards::default();
+        ask(&mut c, 44);
+        c.brain_gone();
+        assert!(c.ask.is_some(), "not answered yet: it may be back");
+        let _ = c.answer(1001.0, true);
+        c.brain_gone();
+        assert!(c.ask.is_none());
+        assert_eq!(c.take_closed().map(|x| x.via), Some("brain".into()));
+    }
+
+    /// A yes to a command for now is carried out in a moment: as before there were any for later.
+    #[test]
+    fn a_yes_for_now_does_not_wait_long() {
+        let t0 = Instant::now();
+        let mut c = HouseCards::default();
+        ask(&mut c, 42);
+        let _ = c.answer(1001.0, true);
+        assert!(!c.tick(t0, 1001.0 + TAPPED_WAIT_S - 0.1));
+        assert!(c.tick(t0, 1001.0 + TAPPED_WAIT_S));
+        assert_eq!(c.take_closed().map(|x| x.via), Some("screen".into()));
+        // A spoken one: until the question's own time.
+        ask(&mut c, 43);
+        c.pending(43, 1_002_000);
+        assert!(!c.tick(t0, 1999.9));
+        assert!(c.tick(t0, 2000.0));
+    }
+
+    /// Not made after a yes: said on its own card, no "not done" line next to it.
+    #[test]
+    fn a_command_for_later_not_made_is_told_once() {
+        let t0 = Instant::now();
+        let mut c = HouseCards::default();
+        ask(&mut c, 42);
+        let _ = c.answer(1001.0, true);
+        c.not_scheduled();
+        ask(&mut c, 42);
+        c.confirm_done(42, Some(true), "screen", vec!["Lamp: not done".into()], t0);
+        assert!(c.done.is_none() && c.ask.is_none());
+        // The next question is another matter.
+        ask(&mut c, 43);
+        let _ = c.answer(1001.0, true);
+        c.confirm_done(43, Some(true), "screen", vec!["Lamp: not done".into()], t0);
+        assert!(c.done.is_some());
     }
 
     fn ask(c: &mut HouseCards, id: i64) -> bool {
@@ -690,15 +927,41 @@ mod tests {
             "Chiudo?".into(),
             vec!["Tapparella".into()],
             2000,
+            false,
             1000.0,
         )
+    }
+
+    #[test]
+    fn a_question_that_needs_the_pin_takes_no_plain_yes() {
+        let mut c = HouseCards::default();
+        let confirm = |c: &mut HouseCards| {
+            assert!(c.confirm(42, "Turn it off?".into(), vec![], 1060, true, 1000.0));
+        };
+        confirm(&mut c);
+        assert_eq!(c.answer(1001.0, true), None);
+        assert!(!c.ask.as_ref().unwrap().working());
+        assert_eq!(c.pin_answer(41, 1001.0), None, "another question's PIN");
+        // The brain's replay keeps it so, and Cancel is a No.
+        confirm(&mut c);
+        assert_eq!(c.answer(1002.0, false), Some(42));
+        assert_eq!(c.pin_answer(42, 1002.0), None, "answered already");
+        c.confirm_done(42, Some(false), "screen", vec![], Instant::now());
+        confirm(&mut c);
+        assert_eq!(c.pin_answer(42, 1003.0), Some(42));
+        assert!(c.ask.as_ref().unwrap().working());
+        // Where no PIN is asked, none is taken.
+        let mut c = HouseCards::default();
+        assert!(ask(&mut c, 43));
+        assert_eq!(c.pin_answer(43, 1001.0), None);
+        assert_eq!(c.answer(1001.0, true), Some(43));
     }
 
     #[test]
     fn ask_expires_and_counts_down() {
         let t0 = Instant::now();
         let mut c = HouseCards::default();
-        assert!(c.confirm(42, "Close the blind?".into(), vec![], 1030, 1000.0));
+        assert!(c.confirm(42, "Close the blind?".into(), vec![], 1030, false, 1000.0));
         assert_eq!(c.ask_left(1000.0), 1.0);
         assert!((c.ask_left(1015.0) - 0.5).abs() < 1e-6);
         assert!(!c.tick(t0, 1029.9));
@@ -716,7 +979,7 @@ mod tests {
         assert_eq!(c.take_closed(), None, "once");
         assert_eq!(c.ask_left(1031.0), 0.0);
         // Already over when it arrives: nothing.
-        assert!(!c.confirm(43, "late".into(), vec![], 999, 1000.0));
+        assert!(!c.confirm(43, "late".into(), vec![], 999, false, 1000.0));
         assert!(c.ask.is_none());
     }
 
@@ -883,6 +1146,7 @@ mod tests {
             "Chiudo 2 tapparelle?".into(),
             vec!["Tapparella sinistra".into(), "Tapparella destra".into()],
             2000,
+            false,
             1000.0,
         );
         assert_eq!(

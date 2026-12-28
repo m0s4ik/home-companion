@@ -124,8 +124,9 @@ fn main() -> std::process::ExitCode {
         log::warn!("control socket {}: {e}", cfg.control_socket);
     }
     // Once a minute: conversations quiet for a while (summary and facts), the nightly tidy-up,
-    // the morning summary and the reminders. The wall clock is read each time, so after a
-    // suspend the next pass catches up (late or missed reminders, the tidy-up within 6 h).
+    // the morning summary, the reminders, the commands for later. The wall clock is read each
+    // time, so after a suspend the next pass catches up (late or missed reminders, the tidy-up
+    // within 6 h).
     let (b, h) = (brain.clone(), hub.clone());
     std::thread::spawn(move || {
         loop {
@@ -133,10 +134,12 @@ fn main() -> std::process::ExitCode {
             b.close_sessions();
             let events = b.tick(brain::memory::now());
             h.broadcast(&events);
+            // The commands for later: Home Assistant is asked only when one was due, or hourly.
+            b.later_pass();
         }
     });
     // The Yes/No questions: woken by a new question or an answer, else at the next deadline
-    // (an answer's second, a question's 30 s), at most 5 s asleep; carries out the yeses.
+    // (an answer's second, a question's 30 or 60 s), at most 5 s asleep; carries out the yeses.
     let b = brain.clone();
     let _ = std::thread::Builder::new()
         .name("questions".into())

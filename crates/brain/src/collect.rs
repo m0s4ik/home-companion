@@ -113,6 +113,7 @@ pub const ASK_FORGET: &[&str] = &[
 /// only of them has nothing to remember.
 const ACTION_TOOLS: &[&str] = &[
     "home_control",
+    "home_later",
     "home_entities",
     "timer",
     "timer_cancel",

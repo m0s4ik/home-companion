@@ -85,6 +85,16 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
+**"Only its own room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
+rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
+Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
+through the brain (the agent has the body's tools and no others, its pipeline and its satellite are on it). With the
+mode on and that not so, or not known, the body sends no speech to Home Assistant: it says that it takes a grown-up,
+the reflexes stay, and Settings → Home Assistant shows the reason in red. The same while the brain itself has not said
+that it holds the device to its room ([Only its own room](#only-its-own-room)). There a repair puts all of it back, the user's
+own choices included. A change made in Home Assistant is seen at the next check: at start, once a day, when Home
+Assistant connects again, when the page is opened.
+
 ### home-companion-brain
 
 A small Rust process on the device (`crates/brain`, its own user and systemd unit) that lends Home Assistant's agent
@@ -92,6 +102,52 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
+- **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
+  is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
+  scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
+  owns the lock and the PIN, typed on its screen and checked there; the brain is told the area (`room_lock.set`) and
+  "the PIN was right" (`confirm.answer`, `via` `pin`), never the PIN. A yes by voice or a touch is ignored, a no closes
+  the question. One rule decides (`Brain::needs_pin`), when a command is asked for, again right before it runs and at
+  its Undo. The area is kept in the brain's database, so a brain that restarts is limited before the body connects;
+  what cannot be told (no area, the registry not read) needs the PIN. Never stays never, also with it.
+- **Commands for later** ("at eight set the blind to 20%", also daily, weekly, on weekdays or at the weekend) are
+  **automations of Home Assistant**, made by the brain (`home_later`; `crates/brain/src/later.rs` what they look like,
+  `agent/planned.rs` making and reading them). Home Assistant runs them because it is on when a device is not, knows
+  its own clock and leaves a trace, and because the list is then one for all the devices in the house.
+  - *Everything is decided when it is asked*, by the gates above with the real entity and service: what is never moved
+    by voice is refused, a cover asks for its yes and what is outside a locked room for its PIN **before** the
+    automation is made, in a question that says the day and the time. Nothing is asked at that time. A permission
+    given holds if the room lock comes later; with the lock on, *cancelling* what is not wholly in the room needs the
+    PIN. Only absolute results (no toggle, no "30% more"), and only what `home_control` could do now.
+  - *What is made*: one automation for each kind of command, `home_companion_later_<ms>_<random>` (an id is never
+    used twice: Home Assistant remembers the state of a deleted one), named "Alfred: Kitchen blind to 20%", with a
+    `time` trigger, a condition on the date and its offset from UTC (or the days of the week) and the action; a single
+    one then turns itself off. It is an ordinary automation: the user sees it, changes it, deletes it. One changed into
+    something the brain would not have made is listed by name and never touched. Home Assistant does not expose new
+    automations to its voice assistant, and the brain never does.
+  - *What it takes*: the device's Home Assistant user must be an **administrator** (only they may make automations,
+    `POST`/`DELETE /api/config/automation/config/<id>`), `configuration.yaml` must load `automations.yaml` as a normal
+    installation does, and the two clocks must be in the same time zone. Each is checked when a command is asked for and
+    said in words. The first over the WebSocket, since Home Assistant counts every REST request refused as a failed
+    login; the second by looking, after the "ok", for an automation that is on (none: it is deleted again, and looked
+    for every minute until it is gone); the third with a template, for a repeating command also half a year on. The
+    price: Home Assistant writes the **whole** `automations.yaml` again each time one is made or deleted, by itself
+    too once it has run, so that comments and a layout of the user's own in that file are lost (as when an automation
+    is saved from its pages).
+  - *Times*: "eight" is eight on the wall. Already past today, it is tomorrow (just past: asked again); a day in the
+    past, one a year away and an hour that the change of the clocks skips are refused. A repeating one does not run on
+    the day its hour is skipped. At most 20 wait in the whole house, counted again after a yes, and the same command
+    asked for twice is one. The clock that counts is Home Assistant's: when it does not answer nothing is made,
+    deleted or said to be missed.
+  - *Only what was asked*: a command for later wants a time in the user's sentence and cancelling one wants a word for
+    it (that sentence or the ones it goes on from, in the four languages). They are brakes on the model, loose on
+    purpose, not guarantees.
+  - *After*: a single one that ran is deleted by the first device that sees it: the one that made it looks a minute
+    after its time, all of them hourly and whenever the list is read; nothing is polled in between. One that did not
+    run (Home Assistant was off, or refused it) is never made up for: a card without a sound on the device that made
+    it, and a week in the list. Before saying so the brain reads Home Assistant's logbook, since after a crash its
+    states are up to a quarter of an hour old. In a logbook that leaves the automations out there is nothing to read,
+    as when it did not run: that one is told as missed.
 - **Memory is kept on the device, one store of facts**: SQLite with FTS5 (no embeddings) in the brain's state
   directory. A fact is *active* (the agent knows it), a *candidate* (heard once: shown on the screen under "To
   confirm", not told to the agent) or *rejected* (deleted by the user, kept a while so it is not learned again).
@@ -124,6 +180,40 @@ same way. "Times in a row" (1-10, 3 at first) bounds how many windows follow one
 among them, before the wake word is needed again: the count starts over only with the wake word or a touch, so a
 television cannot keep it going. No window opens over a ringing timer, a reminder on the screen, playing music or
 with the microphone off.
+
+### Only its own room
+
+For a device in a child's room. Settings → Only its own room holds the voice to the Home Assistant area the device is
+in; anything else asks for a 4-digit PIN **typed on the screen**, never taken by voice nor from a browser. Off, nothing
+changes. This is the body's half; which command is outside the room is the brain's.
+
+- **State** (`crates/home-companion/src/room_lock.rs`): `<state_dir>/room-lock.json`, readable only by the body: the
+  area, a salted SHA-256 of the PIN, the wrong tries. The mode is on if and only if the file is there. A file that
+  cannot be read is the mode on with no PIN that opens; removing the file from a terminal is the way back in.
+- **Wrong PINs**: after the fifth in a row a wait of 1 minute, then 5, 15 and 60, 60 again for each further one. The
+  count is on disk before the answer, and a clock set back shortens nothing, nor does a disk that cannot be written:
+  the body goes on from its own count, until it starts again.
+- **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
+  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, the stop word (it is listened for as long as the
+  question waits on the screen) or a "no" after the wake word is a No.
+- **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
+  asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
+  until it is typed. The pages lock again as soon as a free one is on screen (the home, More), when Home Assistant's
+  view closes, with the screen off, when a phone mirrors its screen, and after two minutes without a touch (ten while the
+  work is elsewhere: Home Assistant linked from a phone, the setup repairing it, its outcome left to read). Home
+  Assistant's view, "Repair" on the home and a browser's request to be let in are behind the same PIN. Turning the mode
+  off and changing the PIN ask for it once more, on their own page: whoever finds that open does neither. A page the
+  device would open by itself stays shut.
+- **Turning it on** also needs the voice to reach the house only through the brain, which the setup's check says
+  (`seal_from_setup`, the one place where the page asks it): with something missing the page says what and offers
+  "Repair", and an answer that never comes counts as missing.
+- **The brain** is told the area (`room_lock.set`) at every connection and at every change, and again each minute until
+  it takes it. The body is the source, the brain keeps the last one across its restarts. The voice waits for its answer
+  (`Presence::held`): on every new connection, with a brain that refuses it or does not know the mode, and with a file
+  that cannot be read (which room it was is not known then), no speech goes to Home Assistant.
+
+What it is not: a way to keep out someone with a terminal, Home Assistant's own app or the network. Four digits hold a
+curious finger because of the waits, not because of the hash.
 
 ### The intercom
 
@@ -348,7 +438,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   brain's MCP server).
 - **The body** decides (`crates/home-companion/src/panel/`): every request becomes one line on its Unix socket
   (`panel.sock`), from a closed list (`protocol.rs`). A new browser is let in only after comparing a code on the
-  device's screen (`sessions.rs`, at most five, each revocable there); what the panel shows (the widget's preview,
+  device's screen (`sessions.rs`, at most five, each revocable there; with the PIN, where the device is held to its
+  room); what the panel shows (the widget's preview,
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop

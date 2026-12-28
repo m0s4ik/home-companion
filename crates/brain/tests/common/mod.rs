@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! What the brain's integration tests share: a fake Home Assistant (its WebSocket API, with
-//! entities that can be un-exposed, services that fail and a switch that takes it down), the
+//! entities that can be un-exposed, services that fail and a switch that takes it down; and the
+//! little of its REST API that makes automations, answering as 2026.12.3 does), the
 //! body's side of the control socket, and readers of the brain's events that never sleep.
 
 #![allow(dead_code)]
@@ -11,10 +12,11 @@ use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use brain::agent::Brain;
+use brain::clock::{Clock, ManualClock, SystemClock};
 use brain::config::Config;
 use serde_json::{Value, json};
 
@@ -28,6 +30,34 @@ pub fn exposed(v: &[(&str, &str, &str)]) -> Exposed {
             .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
             .collect(),
     ))
+}
+
+/// A service's name ("create") and what to do when it is called.
+pub type During = (&'static str, Box<dyn FnOnce() + Send>);
+
+/// An automation of the fake Home Assistant: made by `POST`, and changed by the tests as Home
+/// Assistant (or its user) would.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Automation {
+    pub id: String,
+    pub config: Value,
+    /// "on", "off", "unavailable".
+    pub state: String,
+    pub last_triggered: Option<i64>,
+    pub running: bool,
+}
+
+impl Automation {
+    pub fn entity_id(&self) -> String {
+        format!("automation.a_{}", self.id)
+    }
+
+    fn state(&self) -> Value {
+        json!({"entity_id": self.entity_id(), "state": self.state, "attributes": {
+            "id": self.id, "friendly_name": self.config["alias"], "mode": "single",
+            "last_triggered": self.last_triggered.map(rfc3339),
+            "current": i64::from(self.running)}})
+    }
 }
 
 /// What the fake Home Assistant knows and answers.
@@ -46,6 +76,10 @@ pub struct Fake {
     pub calendar: Arc<Mutex<Value>>,
     /// Areas of exposed entities: (entity_id, area name).
     pub areas: Vec<(&'static str, &'static str)>,
+    /// Entities moved while a test runs: (entity_id, the name of its area now, "" = none).
+    pub moved: Arc<Mutex<Vec<(String, String)>>>,
+    /// Command types Home Assistant refuses (`success: false`).
+    pub refusing: Arc<Mutex<Vec<&'static str>>>,
     /// Groups among the exposed entities: (entity_id, members).
     pub groups: Vec<(&'static str, Vec<&'static str>)>,
     /// Entities whose `call_service` fails (`success: false`).
@@ -55,9 +89,51 @@ pub struct Fake {
     pub announcing: Arc<Mutex<Vec<String>>>,
     /// Home Assistant is down: every connection is dropped at once.
     pub down: Arc<AtomicBool>,
+    /// Something that happens (once) while Home Assistant carries out this service.
+    pub during: Arc<Mutex<Option<During>>>,
+    pub automations: Arc<Mutex<Vec<Automation>>>,
+    /// Every request of the REST API: "POST /api/…".
+    pub rest: Arc<Mutex<Vec<String>>>,
+    /// The token is of a user who is not an administrator.
+    pub not_admin: Arc<AtomicBool>,
+    /// `configuration.yaml` does not load `automations.yaml`: "ok", and no automation.
+    pub not_loaded: Arc<AtomicBool>,
+    /// New automations are born switched off.
+    pub born_off: Arc<AtomicBool>,
+    /// Home Assistant is still starting.
+    pub starting: Arc<AtomicBool>,
+    /// The next request with this method ("POST") is carried out and its answer is lost.
+    pub lose: Arc<Mutex<Option<&'static str>>>,
+    /// Its time zone as `+0100`; None: the device's.
+    pub zone: Arc<Mutex<Option<&'static str>>>,
+    /// After its next answer to a request with this method, it is down.
+    pub falls_after: Arc<Mutex<Option<&'static str>>>,
+    /// Methods it answers with an error of its own (500), and does nothing.
+    pub broken: Arc<Mutex<Vec<&'static str>>>,
+    /// The clock in its HTTP answers (seconds; 0: right, as `clocks` say; [`NO_DATE`]: none).
+    pub now: Arc<AtomicI64>,
+    /// The clocks of the devices of this house (none: the real one). Moved one at a time by the
+    /// tests: the right time is the latest.
+    pub clocks: Arc<Mutex<Vec<Arc<ManualClock>>>>,
+    pub logbook: Arc<Mutex<Vec<Value>>>,
 }
 
+/// [`Fake::now`]: its answers do not say what time it is.
+pub const NO_DATE: i64 = -1;
+
 impl Fake {
+    fn date(&self) -> Option<i64> {
+        match self.now.load(Ordering::SeqCst) {
+            NO_DATE => None,
+            0 => {
+                let clocks = self.clocks.lock().unwrap();
+                let latest = clocks.iter().map(|c| c.now_ms()).max();
+                Some(latest.unwrap_or_else(|| SystemClock.now_ms()) / 1000)
+            }
+            t => Some(t),
+        }
+    }
+
     /// Takes an entity out of the ones exposed to the voice assistant.
     pub fn unexpose(&self, entity_id: &str) {
         self.exposed.lock().unwrap().retain(|e| e.0 != entity_id);
@@ -69,6 +145,63 @@ impl Fake {
 
     pub fn set_down(&self, down: bool) {
         self.down.store(down, Ordering::SeqCst);
+    }
+
+    /// Puts an entity in another area ("" = in none).
+    pub fn move_to(&self, entity_id: &str, area: &str) {
+        self.moved
+            .lock()
+            .unwrap()
+            .push((entity_id.into(), area.into()));
+    }
+
+    /// The automations there are now.
+    pub fn automations(&self) -> Vec<Automation> {
+        self.automations.lock().unwrap().clone()
+    }
+
+    /// Changes the automation `id`.
+    pub fn automation(&self, id: &str, change: impl FnOnce(&mut Automation)) {
+        let mut all = self.automations.lock().unwrap();
+        change(all.iter_mut().find(|a| a.id == id).expect("automation"));
+    }
+
+    /// The automation `id` runs at `at`, as Home Assistant's own would: a single one switches
+    /// itself off at the end.
+    pub fn run(&self, id: &str, at: i64) {
+        let mut entity = String::new();
+        let mut once = false;
+        self.automation(id, |a| {
+            entity = a.entity_id();
+            a.last_triggered = Some(at);
+            once = a.config["actions"].as_array().unwrap().len() > 1;
+            if once {
+                a.state = "off".into();
+            }
+        });
+        let mut log = self.logbook.lock().unwrap();
+        log.push(
+            json!({"when": at as f64, "entity_id": entity, "domain": "automation",
+            "message": "triggered by time", "item_id": id}),
+        );
+        if once {
+            log.push(json!({"when": at as f64 + 0.3, "entity_id": entity, "state": "off"}));
+        }
+    }
+
+    /// Where the entities are now: (entity_id, area name).
+    fn placed(&self) -> Vec<(String, String)> {
+        let moved = self.moved.lock().unwrap();
+        self.areas
+            .iter()
+            .map(|(id, area)| {
+                let now = moved.iter().rev().find(|(m, _)| m == id);
+                (
+                    id.to_string(),
+                    now.map_or(area.to_string(), |(_, a)| a.clone()),
+                )
+            })
+            .collect()
     }
 }
 
@@ -140,6 +273,62 @@ fn ws_send(s: &mut TcpStream, v: &Value) {
 
 fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
     f.calls.lock().unwrap().push(cmd.clone());
+    if let Some(t) = cmd["type"].as_str()
+        && f.refusing.lock().unwrap().contains(&t)
+    {
+        return Err(format!("{t} is refused"));
+    }
+    let user = !f.not_admin.load(Ordering::SeqCst);
+    match (cmd["type"].as_str(), cmd["service"].as_str()) {
+        (Some("auth/current_user"), _) => {
+            return Ok(json!({"id": "u1", "name": "Alfred", "is_admin": user}));
+        }
+        (Some("get_config"), _) => {
+            let starting = f.starting.load(Ordering::SeqCst);
+            return Ok(json!({"state": if starting { "STARTING" } else { "RUNNING" }}));
+        }
+        (Some("automation/config"), _) => {
+            if !user {
+                return Err("Unauthorized".into());
+            }
+            return f
+                .automations()
+                .into_iter()
+                .find(|a| cmd["entity_id"] == a.entity_id())
+                .map(|a| json!({"config": a.config}))
+                .ok_or("Entity not found".into());
+        }
+        (Some("logbook/get_events"), _) => {
+            let since = brain::clock::parse_rfc3339(cmd["start_time"].as_str().unwrap()).unwrap();
+            let ids = cmd["entity_ids"].as_array().unwrap();
+            let log = f.logbook.lock().unwrap();
+            return Ok(log
+                .iter()
+                .filter(|e| ids.contains(&e["entity_id"]))
+                .filter(|e| e["when"].as_f64().unwrap() >= since as f64)
+                .cloned()
+                .collect());
+        }
+        (Some("call_service"), Some(service)) if cmd["domain"] == "automation" => {
+            let mut all = f.automations.lock().unwrap();
+            for a in all
+                .iter_mut()
+                .filter(|a| cmd["service_data"]["entity_id"] == a.entity_id())
+            {
+                a.state = service.trim_start_matches("turn_").into();
+            }
+            return Ok(json!(null));
+        }
+        _ => {}
+    }
+    let now = f
+        .during
+        .lock()
+        .unwrap()
+        .take_if(|(service, _)| cmd["service"] == *service);
+    if let Some((_, act)) = now {
+        act();
+    }
     if cmd["type"] == "call_service"
         && let Some(id) = cmd["service_data"]["entity_id"].as_str()
         && f.failing.lock().unwrap().iter().any(|x| x == id)
@@ -201,13 +390,15 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
                         json!({"entity_id": id, "state": "idle",
                     "attributes": {"friendly_name": name}})
                     }))
+                    .chain(f.automations().iter().map(Automation::state))
                     .collect::<Vec<_>>()
             ),
             (Some("call_service"), Some("calendar"), Some("get_events")) => {
                 json!({"context": {}, "response": f.calendar.lock().unwrap().clone()})
             }
             (Some("config/entity_registry/list_for_display"), _, _) => json!({"entities":
-            f.areas.iter().map(|(id, a)| json!({"ei": id, "ai": a.to_lowercase().replace(' ', "_")})).collect::<Vec<_>>()}),
+            f.placed().iter().map(|(id, a)| if a.is_empty() { json!({"ei": id}) } else {
+                json!({"ei": id, "ai": a.to_lowercase().replace(' ', "_")}) }).collect::<Vec<_>>()}),
             (Some("config/area_registry/list"), _, _) => {
                 json!(
                     f.areas
@@ -256,6 +447,119 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
     )
 }
 
+/// The REST API: (status, body).
+fn rest(f: &Fake, method: &str, path: &str, body: &str) -> (u16, String) {
+    f.rest.lock().unwrap().push(format!("{method} {path}"));
+    let not_found = json!({"message": "Resource not found"}).to_string();
+    if path == "/api/" {
+        return (200, json!({"message": "API running."}).to_string());
+    }
+    if f.not_admin.load(Ordering::SeqCst) {
+        return (401, "401: Unauthorized".into());
+    }
+    if f.broken.lock().unwrap().contains(&method) {
+        return (500, "500: Internal Server Error".into());
+    }
+    let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if path == "/api/template" {
+        // `{{ 1794150000 | timestamp_custom('%z', true) }}`, one or more.
+        let asked = body["template"].as_str().unwrap();
+        let zone = *f.zone.lock().unwrap();
+        let answers: Vec<String> = asked
+            .split("{{ ")
+            .skip(1)
+            .map(|t| {
+                let (at, rest) = t.split_once(' ').unwrap();
+                assert_eq!(rest.trim_end(), "| timestamp_custom('%z', true) }}");
+                let ours = brain::clock::local(at.parse().unwrap()).offset;
+                let ours = brain::clock::offset_text(ours).replace(':', "");
+                zone.map_or(ours, str::to_string)
+            })
+            .collect();
+        return (200, answers.join(" "));
+    }
+    let Some(id) = path.strip_prefix("/api/config/automation/config/") else {
+        return (404, "404: Not Found".into());
+    };
+    let mut all = f.automations.lock().unwrap();
+    let there = all.iter().position(|a| a.id == id);
+    match (method, there) {
+        ("GET", Some(i)) => (200, all[i].config.to_string()),
+        ("GET", None) => (404, not_found),
+        ("DELETE", Some(i)) => {
+            all.remove(i);
+            (200, json!({"result": "ok"}).to_string())
+        }
+        ("DELETE", None) => (400, not_found),
+        ("POST", None) => {
+            if !f.not_loaded.load(Ordering::SeqCst) {
+                let off = f.born_off.load(Ordering::SeqCst);
+                all.push(Automation {
+                    id: id.into(),
+                    config: body,
+                    state: if off { "off" } else { "on" }.into(),
+                    last_triggered: None,
+                    running: false,
+                });
+            }
+            (200, json!({"result": "ok"}).to_string())
+        }
+        // An id is used once.
+        ("POST", Some(_)) => panic!("{id} is there already"),
+        _ => (405, "405: Method Not Allowed".into()),
+    }
+}
+
+fn serve_rest(f: &Fake, s: &mut TcpStream, head: &str, mut body: Vec<u8>) {
+    let mut line = head.lines().next().unwrap().split(' ');
+    let (method, path) = (line.next().unwrap(), line.next().unwrap());
+    assert!(head.contains("Authorization: Bearer t\r\n"), "{head}");
+    let length: usize = head
+        .lines()
+        .find_map(|l| l.strip_prefix("Content-Length: "))
+        .map_or(0, |n| n.parse().unwrap());
+    while body.len() < length {
+        let mut b = [0u8; 512];
+        match s.read(&mut b) {
+            Ok(n) if n > 0 => body.extend_from_slice(&b[..n]),
+            _ => return,
+        }
+    }
+    let (status, text) = rest(f, method, path, &String::from_utf8(body).unwrap());
+    if f.lose.lock().unwrap().take_if(|m| *m == method).is_some() {
+        return;
+    }
+    let date = f
+        .date()
+        .map_or(String::new(), |t| format!("Date: {}\r\n", http_date(t)));
+    let _ = write!(
+        s,
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         {date}\r\n{text}",
+        text.len()
+    );
+    let falls = f.falls_after.lock().unwrap().take_if(|m| *m == method);
+    if falls.is_some() {
+        f.set_down(true);
+    }
+}
+
+/// "Sun, 08 Nov 2026 15:00:00 GMT" (the day of the week is not looked at).
+fn http_date(ts: i64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let t = rfc3339(ts);
+    let month: usize = t[5..7].parse().unwrap();
+    format!(
+        "Sun, {} {} {} {} GMT",
+        &t[8..10],
+        MONTHS[month - 1],
+        &t[..4],
+        &t[11..19]
+    )
+}
+
 /// A fake Home Assistant: any number of commands on each connection, answered in order.
 pub fn fake_ha(f: Fake) -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -277,6 +581,12 @@ pub fn fake_ha(f: Fake) -> String {
                         return;
                     }
                     req.extend_from_slice(&b[..n]);
+                }
+                let end = req.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                let body = req.split_off(end);
+                let head = String::from_utf8(req).unwrap();
+                if !head.contains("/api/websocket ") {
+                    return serve_rest(&f, &mut s, &head, body);
                 }
                 let _ = s.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
                 ws_send(&mut s, &json!({"type": "auth_required"}));

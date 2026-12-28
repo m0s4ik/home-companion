@@ -57,6 +57,11 @@ pub enum UiEvent {
     /// is still busy with the request that asked it, the microphone opens at once for the
     /// answer, where "sì" and "no" are reflexes.
     Question(i64, String),
+    /// The brain's question `id` needs the PIN on the screen (room_lock.rs): its words are said,
+    /// the microphone does not open: no spoken answer counts.
+    PinQuestion(i64, String),
+    /// The right PIN was typed for question `id`: its yes, sent to the brain as such.
+    PinAnswer(i64),
     /// Yes or No touched on the question `id`: the core sends the answer to the brain.
     QuestionAnswer {
         id: i64,
@@ -111,6 +116,13 @@ pub enum UiEvent {
     MirrorStop,
     /// The brain's "done" card for a house command is on the screen (BrainMsg::Changed).
     HouseDone,
+    /// A house command for later was made, and its card is on the screen (BrainMsg::Later): as
+    /// [`UiEvent::HouseDone`], but Home Assistant's answer is spoken however short: it says what
+    /// and when.
+    LaterSet,
+    /// After a yes, a command for later was not made: the error sound and these words (the yes
+    /// said aloud that it would run).
+    LaterNotSet(String),
     /// The control center's "do not disturb": on until this unix time (Some) or off (None), the
     /// same as the reflex.
     DoNotDisturb(Option<u64>),
@@ -653,6 +665,8 @@ const RETRY_KEEP_MAX: usize = 16_000 * 30;
 const ASKED_QUIET: Duration = Duration::from_secs(6);
 /// A local answer stays on screen this long.
 const LOCAL_ANSWER: Duration = Duration::from_secs(5);
+/// `reflex_adult_needed` when no words are loaded (the reflexes off in the configuration).
+pub(crate) const ADULT_NEEDED: &str = "I can't answer now: I need a grown-up.";
 
 const BARS: usize = 72;
 
@@ -726,6 +740,8 @@ pub struct Core {
     dnd_until: Option<u64>,
     /// The brain's Yes/No question on the screen (UiEvent::Question).
     question: Option<i64>,
+    /// That question is answered with the PIN only (UiEvent::PinQuestion).
+    question_pin: bool,
     /// The open question's words ("Chiudo la tapparella?"), said aloud and echoed on a yes.
     question_text: String,
     /// The question being said aloud before the microphone opens for its answer.
@@ -980,6 +996,7 @@ impl Core {
             replay: None,
             dnd_until: None,
             question: None,
+            question_pin: false,
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
@@ -1314,6 +1331,7 @@ impl Core {
                 }
             }
             let outcome = match (c.policy, outcome) {
+                _ if c.voice_off => "voice_off",
                 (AnswerPolicy::Swallow(Swallow::HouseQuiet), "stopped") => "house_quiet",
                 (AnswerPolicy::Swallow(Swallow::Asked), "stopped") => "question",
                 _ => outcome,
@@ -1328,7 +1346,7 @@ impl Core {
             let by = crate::ha::events::handled_by(outcome, r.audio_seconds_sent, &r.answer);
             self.tell_home_assistant("ended", c.trigger, Some(by));
             // Home Assistant's services worked on it (speech sent or an answer back).
-            if r.audio_seconds_sent > 0.0 || !r.answer.is_empty() {
+            if r.audio_seconds_sent > 0.0 || (!r.answer.is_empty() && !c.voice_off) {
                 if let Some(u) = &mut self.usage {
                     let day = crate::usage::local_day(crate::timers::now_unix() as i64);
                     u.add(&day, r.audio_seconds_sent, r.answer_seconds, &r.answer);
@@ -1485,6 +1503,23 @@ impl Core {
         self.release_waiting();
     }
 
+    /// A house command went through (or was made for later): the "ok" at once, with the card
+    /// (the AI's words and their voice come many seconds later). Once per conversation, never
+    /// over an answer already speaking or the bell, and not again after a spoken yes's own
+    /// (QuestionPending).
+    fn on_house_done(&mut self) {
+        let first = self.conv.as_mut().is_some_and(|c| {
+            let first = c.policy == AnswerPolicy::Play;
+            if first {
+                c.policy = AnswerPolicy::AfterCommand;
+            }
+            first
+        });
+        if first && self.dinged.is_none() {
+            self.success_cue();
+        }
+    }
+
     /// The success sound for a house command or a spoken yes received: never over an answer
     /// speaking or the bell (do not disturb does not silence it: the user just asked).
     fn success_cue(&mut self) {
@@ -1579,10 +1614,7 @@ impl Core {
             self.open_pipeline()
         };
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         let listen = if window {
@@ -1596,8 +1628,12 @@ impl Core {
     }
 
     /// Starts Home Assistant's pipeline for the current conversation (detection, run-pipeline,
-    /// audio-start); false if the connection failed. Only with no run open (see [`Run`]).
+    /// audio-start); false if the connection failed, or if the speech may not go there
+    /// ([`Self::voice_off`]): then [`Self::not_opened`]. Only with no run open (see [`Run`]).
     fn open_pipeline(&mut self) -> bool {
+        if self.voice_off() {
+            return false;
+        }
         let detection = Message::Detection(wyoming::Detection {
             name: Some(self.cfg.wake_name.clone()),
             timestamp: None,
@@ -1625,6 +1661,61 @@ impl Core {
         }
         self.summary.detections_sent += 1;
         ok
+    }
+
+    /// "Only its own room" is on and Home Assistant's pipeline is not known to answer only through
+    /// the brain (`ha/setup/seal.rs`), or the brain not known to hold the device to its room
+    /// (`ui/screen/room_lock_ui.rs`): no speech goes there. The reflexes stay.
+    fn voice_off(&self) -> bool {
+        let dir = self.d.settings.as_ref().and_then(|s| s.path.parent());
+        dir.is_some_and(crate::room_lock::is_on)
+            && !(self.d.presence.sealed() && self.d.presence.held())
+    }
+
+    /// The conversation whose pipeline did not open ends: said and shown that it takes an
+    /// adult if the voice is off, quietly if the connection failed.
+    fn not_opened(&mut self) {
+        self.mic_idle();
+        self.d.mic.request_reset();
+        self.stop_recorder();
+        self.listen_deadline = None;
+        self.think_deadline = None;
+        if !self.voice_off() {
+            self.close("disconnected");
+            self.go_idle();
+            return;
+        }
+        let (sealed, held) = (self.d.presence.sealed(), self.d.presence.held());
+        log::warn!(event = "voice_off", sealed = sealed, held = held; "only its own room: nothing sent to Home Assistant (only through the brain: {sealed}; the brain holds the room: {held})");
+        let text = match &self.d.reflexes {
+            Some(r) => r.text("reflex_adult_needed", &[]),
+            // Without the reflexes the core has no words of the locale.
+            None => ADULT_NEEDED.to_string(),
+        };
+        self.speaking_text = text.clone();
+        let clip = self.clip("error");
+        match (&self.d.voice, clip) {
+            (Some(v), Some(cue)) if !self.dnd(now_unix()) => {
+                let id = self.next_voice_id;
+                v.say(id, &text, self.ha.is_connected());
+                self.next_voice_id += 1;
+                self.voice_wait = Some(VoiceWait {
+                    id,
+                    cue,
+                    text: text.clone(),
+                    deadline: Instant::now() + crate::voice::VOICE_WAIT,
+                });
+            }
+            _ => self.cue("error"),
+        }
+        if let Some(c) = &mut self.conv {
+            c.answer = text.clone();
+            c.voice_off = true;
+        }
+        self.ui(UiCommand::Answer(text));
+        self.wave.clear();
+        self.local_until = Some(Instant::now() + LOCAL_ANSWER);
+        self.set_phase(Phase::Speaking);
     }
 
     /// The run that failed with `stt-provider-missing`, once more: the pipeline again, the audio
@@ -1668,10 +1759,7 @@ impl Core {
             c.live_offset = frames;
         }
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         if self.phase == Phase::Thinking {
@@ -1707,13 +1795,22 @@ impl Core {
     }
 
     /// The stop word listens only while there is something to stop: an answer, a bell, a due
-    /// reminder on the screen, the second in which a spoken yes can still be taken back.
+    /// reminder on the screen, the second in which a spoken yes can still be taken back, a
+    /// question that waits for the PIN.
     fn stop_wanted(&self, p: Phase) -> bool {
         matches!(p, Phase::Thinking | Phase::Ringing)
             || (p == Phase::Speaking && !self.voice_here)
             || (self.intercom.in_call() && matches!(p, Phase::Home | Phase::Offline))
             || (self.noticing && matches!(p, Phase::Home | Phase::Offline))
             || self.confirming_now().is_some()
+            || self.pin_waits(p).is_some()
+    }
+
+    /// The question on the screen that waits for the PIN, with nothing else going on: no
+    /// microphone opens for it, so the stop word is its No.
+    fn pin_waits(&self, p: Phase) -> Option<i64> {
+        self.question
+            .filter(|_| self.question_pin && matches!(p, Phase::Home | Phase::Offline))
     }
 
     /// The stop word detector follows [`Self::stop_wanted`] now.
@@ -1765,7 +1862,16 @@ impl Core {
             _ if self.confirming_now().is_some() => self.on_stop(),
             Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(),
             Phase::Home | Phase::Offline if self.noticing => self.ui(UiCommand::NoticeStop),
-            _ => {}
+            _ => {
+                if let Some(id) = self.pin_waits(self.phase) {
+                    log::info!(event = "question_answer", id = id, yes = false, via = "stop"; "question {id}: no (stop word)");
+                    self.brain_send(crate::brain_link::confirm_answer(
+                        id,
+                        false,
+                        crate::brain_link::Via::Stop,
+                    ));
+                }
+            }
         }
     }
 
@@ -2307,10 +2413,15 @@ impl Core {
 
     /// A reflex the verdict accepted. "Sì", "no" and "basta" answer the brain's question when
     /// this conversation was opened for it; any other time "sì" is for Home Assistant and "no"
-    /// or "basta" end the conversation.
+    /// or "basta" end the conversation (and close a question that waits for the PIN).
     fn reflex(&mut self, cmd: Reflex, heard: &str) {
         let answering = self.conv.as_ref().and_then(|c| c.answering);
-        match (&cmd, answering) {
+        // The one that needs the PIN opens no microphone for its answer: a "no" said after the
+        // wake word is its No all the same (a "yes" never is anything to it).
+        let refused = self
+            .question
+            .filter(|_| self.question_pin && matches!(cmd, Reflex::No | Reflex::Silence));
+        match (&cmd, answering.or(refused)) {
             (Reflex::Yes | Reflex::No | Reflex::Silence, Some(id)) => {
                 let yes = cmd == Reflex::Yes;
                 log::info!(event = "question_answer", id = id, yes = yes, via = "voice_reflex"; "question {id}: {} (said)", if yes { "yes" } else { "no" });
@@ -2453,10 +2564,7 @@ impl Core {
             if over { ", speech over" } else { ", then live" }
         );
         if !ok {
-            self.mic_idle();
-            self.stop_recorder();
-            self.close("disconnected");
-            self.go_idle();
+            self.not_opened();
             return;
         }
         if over {
@@ -3221,8 +3329,9 @@ impl Core {
                     c.synth_at = Some(Instant::now());
                     if !c.policy.swallows() {
                         c.answer = s.text.clone();
-                        quiet =
-                            c.policy == AnswerPolicy::AfterCommand && quiet_after_command(&s.text);
+                        quiet = c.policy == AnswerPolicy::AfterCommand
+                            && !c.for_later
+                            && quiet_after_command(&s.text);
                         if !quiet {
                             self.ui(UiCommand::Answer(s.text));
                         }
@@ -4016,8 +4125,14 @@ impl Core {
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
             UiEvent::Intercom(c) => self.on_intercom(c),
-            UiEvent::Question(id, text) => self.on_question(id, text),
-            UiEvent::QuestionAnswer { id, yes } => self.on_question_answer(id, yes),
+            UiEvent::Question(id, text) => self.on_question(id, text, false),
+            UiEvent::PinQuestion(id, text) => self.on_question(id, text, true),
+            UiEvent::QuestionAnswer { id, yes } => {
+                self.on_question_answer(id, yes, crate::brain_link::Via::Screen)
+            }
+            UiEvent::PinAnswer(id) => {
+                self.on_question_answer(id, true, crate::brain_link::Via::Pin)
+            }
             UiEvent::QuestionPending(id, until_ms) => self.on_question_pending(id, until_ms),
             UiEvent::QuestionClosed { id, yes, via } => self.on_question_closed(id, yes, &via),
             UiEvent::MessageOk(_) => {
@@ -4064,21 +4179,18 @@ impl Core {
             UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
-            UiEvent::HouseDone => {
-                let first = self.conv.as_mut().is_some_and(|c| {
-                    let first = c.policy == AnswerPolicy::Play;
-                    if first {
-                        c.policy = AnswerPolicy::AfterCommand;
-                    }
-                    first
-                });
-                // The command went through: the "ok" at once, with the card (the AI's words
-                // and their voice come many seconds later). Once per conversation, never over
-                // an answer already speaking or the bell, and not again after a spoken yes's
-                // own (QuestionPending).
-                if first && self.dinged.is_none() {
-                    self.success_cue();
+            UiEvent::HouseDone => self.on_house_done(),
+            UiEvent::LaterSet => {
+                if let Some(c) = &mut self.conv {
+                    c.for_later = true;
                 }
+                self.on_house_done();
+            }
+            UiEvent::LaterNotSet(text) => {
+                if self.phase != Phase::Ringing && !self.dnd(now_unix()) {
+                    self.cue("error");
+                }
+                self.notice(&text);
             }
             UiEvent::MirrorStop => {
                 if let Some(m) = &self.d.music {
@@ -4263,14 +4375,17 @@ impl Core {
     /// The brain's question `id` is on the screen. While the character works on the request
     /// that asked it (thinking, or saying it), the spoken question is dropped (the screen shows
     /// it) and the microphone opens at once for "sì" or "no": a new conversation answering
-    /// `id`. Any other time (home, a bell, an announcement) only the pop-up.
-    fn on_question(&mut self, id: i64, text: String) {
+    /// `id`. Any other time (home, a bell, an announcement) only the pop-up. One that needs the
+    /// PIN is said, and then nothing listens.
+    fn on_question(&mut self, id: i64, text: String, pin: bool) {
         if self.question == Some(id) {
             // The brain's replay after a new subscription.
             return;
         }
         self.question = Some(id);
         self.question_text = text;
+        self.question_pin = pin;
+        self.refresh_stop_listening();
         if let Some(r) = &mut self.run {
             let now = Instant::now();
             r.asked_at = Some(now);
@@ -4325,7 +4440,9 @@ impl Core {
                 // What may be said right after the answer, ready in the cache by then (else a
                 // yes's "Chiudo la tapparella." comes 1.5 s into its two seconds to take it back).
                 if self.ha.is_connected() {
-                    v.prepare(&self.yes_notice());
+                    if !self.question_pin {
+                        v.prepare(&self.yes_notice());
+                    }
                     v.prepare(&self.reflex_text("question_no", &[]));
                 }
                 self.asking_voice = Some(AskVoice {
@@ -4343,11 +4460,17 @@ impl Core {
         }
     }
 
-    /// The microphone opens for the answer to question `id`.
+    /// The microphone opens for the answer to question `id` (never for one that needs the PIN:
+    /// back home, the pad waits on the screen).
     fn listen_for_question(&mut self, id: i64) {
         self.asking_voice = None;
         if self.question != Some(id) {
             // Answered (touched) or closed while it was being said.
+            self.go_idle();
+            return;
+        }
+        if self.question_pin {
+            log::info!(event = "question_pin", id = id; "question {id}: waits for the PIN on the screen");
             self.go_idle();
             return;
         }
@@ -4394,13 +4517,14 @@ impl Core {
 
     /// Yes or No touched: the answer goes to the brain; the conversation that waited for it
     /// (or the one that asked it) ends without a word.
-    fn on_question_answer(&mut self, id: i64, yes: bool) {
-        log::info!(event = "question_answer", id = id, yes = yes, via = "screen"; "question {id}: {} (touched)", if yes { "yes" } else { "no" });
-        self.brain_send(crate::brain_link::confirm_answer(
-            id,
-            yes,
-            crate::brain_link::Via::Screen,
-        ));
+    fn on_question_answer(&mut self, id: i64, yes: bool, via: crate::brain_link::Via) {
+        let by_pin = via == crate::brain_link::Via::Pin;
+        if yes && self.question == Some(id) && self.question_pin != by_pin {
+            log::warn!(event = "question_answer", id = id, yes = yes, via = via.as_str(); "question {id}: a yes without its PIN is no answer");
+            return;
+        }
+        log::info!(event = "question_answer", id = id, yes = yes, via = via.as_str(); "question {id}: {} (touched)", if yes { "yes" } else { "no" });
+        self.brain_send(crate::brain_link::confirm_answer(id, yes, via));
         let ours = self.conv.as_mut().is_some_and(|c| {
             let ours = c.answering == Some(id) || c.policy == AnswerPolicy::Swallow(Swallow::Asked);
             if ours {
@@ -4454,8 +4578,8 @@ impl Core {
         }
         if self.confirming.is_some_and(|(c, _)| c == id) {
             self.confirming = None;
-            self.refresh_stop_listening();
         }
+        self.refresh_stop_listening();
         if self.dinged == Some(id) {
             self.dinged = None;
         }

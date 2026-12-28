@@ -27,9 +27,13 @@ import { ScrollFade, MusicBar, CornerClock,
     DoneCard, Status, WidgetPanel, WidgetRow, WeatherHero, BoardGrid, BoardTileData, StationTile, StationCell,
     SoundGlyph, SoundsNotice, Lamp, CharacterLamp, IntercomPage
 } from "design/components.slint";
+import { PinDialog } from "design/pin.slint";
+import { RoomLockPage } from "room-lock.slint";
+import { LaterRow, LaterItem, LaterNote } from "later.slint";
 import { CasaScreen, CasaBridge } from "casa.slint";
 import { WeatherPage, ListsPage, PickPage, EventRow, ForecastRow, ChoiceRow, PickRow } from "ha-pages.slint";
 export { ForecastRow, ChoiceRow } from "ha-pages.slint";
+export { LaterRow } from "later.slint";
 export { CasaBridge, CasaMenuRow } from "casa.slint";
 export { Feedback, Status } from "design/components.slint";
 export { Grid, Fit } from "design/tokens.slint";
@@ -310,6 +314,15 @@ export struct Words {
     panel_ask_text: string,
     panel_allow: string,
     panel_refuse: string,
+    room_lock: string,
+    room_lock_intro: string,
+    room_lock_room: string,
+    room_lock_turn_on: string,
+    room_lock_turn_off: string,
+    room_lock_change_pin: string,
+    room_lock_retry: string,
+    room_lock_pin_page: string,
+    room_lock_pin_browser: string,
     panel_screen: string,
     panel_screen_hint: string,
     panel_screen_confirm: string,
@@ -345,8 +358,11 @@ export struct Words {
     memories_wrong: string,
     memories_empty: string,
     reminders_section: string,
-    reminders: string,
-    reminders_empty: string,
+    scheduled: string,
+    scheduled_empty: string,
+    later_section: string,
+    later_cancel: string,
+    later_cancel_sure: string,
     delete_question: string,
     forget_all: string,
     forget_question: string,
@@ -862,8 +878,9 @@ export component CompanionWindow inherits Window {
         memories-confirm: "TO CONFIRM",
         memories-right: "Right", memories-wrong: "Wrong",
         memories-empty: "Nothing yet: say \"Okay Alfred, remember that…\".",
-        reminders-section: "REMINDERS", reminders: "Reminders",
-        reminders-empty: "No reminders coming: say \"Okay Alfred, remind me…\".",
+        reminders-section: "REMINDERS", scheduled: "Scheduled",
+        scheduled-empty: "Nothing scheduled: say \"Okay Alfred, remind me…\" or \"…at 9 pm turn off the light\".",
+        later-section: "HOUSE COMMANDS", later-cancel: "Cancel", later-cancel-sure: "Sure?",
         delete-question: "Delete?", forget-all: "Forget all",
         forget-question: "Forget everything?",
         forget-text: "What Alfred knows about you, his notes and the past conversations go away for good.",
@@ -973,6 +990,38 @@ export component CompanionWindow inherits Window {
     in property <string> panel-ask-code: "";
     // The dialog's buttons answer only once it has been on screen a moment (700 ms).
     in property <bool> panel-ask-ready: true;
+    // "Only its own room" (Rust: ui/screen/room_lock_ui.rs). `pages-locked`: on, and nobody has
+    // typed the PIN: a page that `page-free` does not let through is not drawn, whoever opened
+    // it, until Rust has taken the screen back and shown the pad (dialog "pin").
+    in property <bool> pages-locked: false;
+    pure callback page-free(string) -> bool;
+    // A question, or a browser's request, that only the PIN allows.
+    in property <bool> ask-needs-pin: false;
+    in property <bool> panel-ask-pin: false;
+    // The pad, whatever it is open for: how many digits are in, the line under them, or why it
+    // takes none. The digits are Rust's.
+    in property <int> pin-dots: 0;
+    in property <string> pin-message: "";
+    in property <bool> pin-message-bad: false;
+    in property <bool> pin-closed: false;
+    in property <string> pin-closed-big: "";
+    in property <string> pin-closed-text: "";
+    // What the pad over a page is for, when it is not to open one ("" = the usual words).
+    in property <string> pin-why-title: "";
+    in property <string> pin-why-text: "";
+    callback pin-key(string);
+    // Settings → Only its own room: the view ("off", "on", "new", "again"), the room, what is
+    // in the way, the buttons there are, the Settings row's value.
+    in property <string> room-lock-view: "off";
+    in property <string> room-lock-name: "";
+    in property <string> room-lock-trouble: "";
+    in property <bool> room-lock-trouble-bad: true;
+    in property <bool> room-lock-can-turn-on: false;
+    in property <bool> room-lock-can-repair: false;
+    in property <bool> room-lock-can-retry: false;
+    in property <string> room-lock-pin-title: "";
+    in property <string> room-lock-summary: "";
+    callback room-lock-action(string);
     callback panel-toggled(bool);
     callback panel-revoke(string);
     callback panel-revoke-all();
@@ -1160,7 +1209,6 @@ export component CompanionWindow inherits Window {
     in property <string> notes-title: "";
     in property <string> notes-hint: "";
     in property <string> notes-empty: "";
-    in property <string> reminders-chip: "";
     callback note-delete(int);
     // The shopping list (`[lists] shopping`): on = configured; its open items.
     in property <bool> shopping-on: false;
@@ -1176,6 +1224,17 @@ export component CompanionWindow inherits Window {
     in property <[ChoiceRow]> choice-calendars: [];
     in property <[JobRow]> event-rows: [];
     callback choice-toggled(string);
+    // The house commands for later, on the same page (the brain's; Rust: ui/later.rs): the rows, or
+    // why there are none; `later-none`: there is nothing to say of them.
+    in property <[LaterRow]> later-rows: [];
+    in property <string> later-note: "";
+    in property <bool> later-reading: false;
+    in property <bool> later-retry: false;
+    in property <bool> later-none: true;
+    // The demo's picture of the page's end.
+    in property <bool> scheduled-at-end: false;
+    callback later-touched(string);
+    callback later-again();
     // Settings → Home Assistant: the checks, a status line, working, set up once.
     in property <[HaRow]> ha-rows: [];
     in property <[HaRow]> ha-urgent: [];
@@ -1241,6 +1300,9 @@ export component CompanionWindow inherits Window {
     in property <bool> done-shown: false;
     in property <string> done-line: "";
     in property <bool> done-undo: false;
+    // It is a command for later: its Undo is a "Cancel".
+    in property <bool> done-later: false;
+    property <string> done-back: root.done-later ? root.t.later-cancel : root.t.undo;
     // The big Undo pop-up first (5 s), its time left (1..0); OK closes it, the card stays.
     in property <bool> done-popup: false;
     in property <float> done-left: 1;
@@ -1614,7 +1676,10 @@ export component CompanionWindow inherits Window {
     // The desk page drawn under the mirrored screen is the one it opened over: the home steps
     // back as it was while the mirror comes in (and comes forward as it is), not an empty desk.
     property <string> page-under: "home";
-    property <string> desk-page: root.page == "mirror" ? root.page-under : root.page;
+    // A page behind the PIN is drawn only once it is given: until then nothing is (and Rust, told
+    // of the change, goes back and asks for it).
+    property <string> asked-page: root.page == "mirror" ? root.page-under : root.page;
+    out property <string> desk-page: root.pages-locked && !root.page-free(root.asked-page) ? "" : root.asked-page;
     changed settings-open => {
         if (root.settings-open) {
             root.page = "settings";
@@ -2047,7 +2112,7 @@ export component CompanionWindow inherits Window {
                     }
                 }
                 if c.kind != "timer" && c.kind != "music": InfoCard {
-                    icon: c.kind == "done" || c.kind == "done-undo" ? Icons.check-circle-32
+                    icon: c.kind == "done" || c.kind == "done-undo" ? (root.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
                         : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
                         : c.kind == "setup" ? Icons.view-dashboard-32
                         : c.kind == "message" ? Icons.bell-32
@@ -2073,7 +2138,7 @@ export component CompanionWindow inherits Window {
                         : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
                     title: c.title;
                     text: c.text;
-                    action: c.kind == "done-undo" ? root.t.undo
+                    action: c.kind == "done-undo" ? root.done-back
                         : c.kind == "message" || c.kind == "reminder" || c.kind.starts-with("hc-") ? root.t.ok : "";
                     closable: c.kind == "mirror" || c.kind == "ready";
                     action-clicked => {
@@ -2737,7 +2802,7 @@ export component CompanionWindow inherits Window {
                 compact: altro-page.compact;
                 dense: altro-page.dense;
                 icon: Icons.calendar-clock-48;
-                label: root.t.reminders;
+                label: root.t.scheduled;
                 status: root.tile-reminders;
                 clicked => {
                     root.page-back = "altro";
@@ -3338,7 +3403,7 @@ export component CompanionWindow inherits Window {
                     text: root.t.section-device;
                 }
                 Group {
-                    height: (root.suspend-shown ? 5 : 4) * 76px;
+                    height: (root.suspend-shown ? 6 : 5) * 76px;
                     Row {
                         y: 0;
                         width: parent.width;
@@ -3368,8 +3433,19 @@ export component CompanionWindow inherits Window {
                             root.page = "panel";
                         }
                     }
-                    if root.suspend-shown: Row {
+                    // The device's voice held to its room, the rest behind a PIN.
+                    Row {
                         y: 228px;
+                        width: parent.width;
+                        icon: Icons.lock-28;
+                        label: root.t.room_lock;
+                        value: root.room-lock-summary;
+                        clicked => {
+                            root.page = "room-lock";
+                        }
+                    }
+                    if root.suspend-shown: Row {
+                        y: 304px;
                         width: parent.width;
                         icon: Icons.power-sleep-28;
                         label: root.t.suspend-row;
@@ -3379,7 +3455,7 @@ export component CompanionWindow inherits Window {
                         }
                     }
                     Row {
-                        y: root.suspend-shown ? 304px : 228px;
+                        y: root.suspend-shown ? 380px : 304px;
                         width: parent.width;
                         icon: Icons.information-28;
                         label: root.t.info;
@@ -3390,6 +3466,42 @@ export component CompanionWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    // ---- Settings → Only its own room.
+    if root.desk && root.desk-page == "room-lock": RoomLockPage {
+        clock: root.clock;
+        t: {
+            title: root.t.room_lock,
+            intro: root.t.room_lock_intro,
+            room: root.t.room_lock_room,
+            turn_on: root.t.room_lock_turn_on,
+            turn_off: root.t.room_lock_turn_off,
+            change_pin: root.t.room_lock_change_pin,
+            repair: root.t.ha-repair,
+            again: root.t.room_lock_retry,
+            cancel: root.t.cancel,
+        };
+        view: root.room-lock-view;
+        room: root.room-lock-name;
+        trouble: root.room-lock-trouble;
+        trouble-bad: root.room-lock-trouble-bad;
+        can-turn-on: root.room-lock-can-turn-on;
+        can-repair: root.room-lock-can-repair;
+        can-retry: root.room-lock-can-retry;
+        pin-title: root.room-lock-pin-title;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        back => {
+            root.page = "settings";
+        }
+        action(what) => {
+            root.room-lock-action(what);
+        }
+        key(k) => {
+            root.pin-key(k);
         }
     }
 
@@ -3676,7 +3788,7 @@ export component CompanionWindow inherits Window {
             alignment: start;
             Chip {
                 width: 220px;
-                label: root.reminders-chip;
+                label: root.t.scheduled;
                 clicked => {
                     root.page = "reminders";
                 }
@@ -4220,19 +4332,20 @@ export component CompanionWindow inherits Window {
         }
     }
 
-    // ---- Promemoria: home-companion-brain's reminders still to come (a reminder is not a memory, nor a timer
-    // or an alarm: its own page), soonest first; a row asks before it is deleted.
+    // ---- Scheduled: what is still to come from the brain (not a memory, nor a timer or an alarm:
+    // its own page): the house commands for later, of the whole house, then this device's
+    // reminders, soonest first, and the calendar; a row asks before it is cancelled or deleted.
     if root.desk && root.desk-page == "reminders": Rectangle {
         PageHeader {
             x: Grid.col-x;
             y: Grid.header-y;
-            title: root.t.reminders;
+            title: root.t.scheduled;
             clock: root.clock;
             back => {
                 root.page = root.page-back;
             }
         }
-        // Reminders · Notes: the board lives next to the reminders (Altro has no room).
+        // Scheduled · Notes: the board lives next to them (Altro has no room).
         HorizontalLayout {
             x: Grid.col-x;
             y: Grid.page-y;
@@ -4241,7 +4354,7 @@ export component CompanionWindow inherits Window {
             alignment: start;
             Chip {
                 width: 220px;
-                label: root.reminders-chip;
+                label: root.t.scheduled;
                 chosen: true;
             }
             Chip {
@@ -4252,15 +4365,40 @@ export component CompanionWindow inherits Window {
                 }
             }
         }
-        Flickable {
+        rem-flick := Flickable {
             x: Grid.col-x;
             y: Grid.page-y + 80px;
             width: Grid.col-width;
             height: Grid.page-height - 80px;
-            content-height: max(self.height, rem-col.preferred-height);
+            content-height: max(self.height, rem-col.preferred-height + 16px);
+            viewport-y: root.scheduled-at-end ? self.height - self.content-height : 0px;
             rem-col := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
+                if root.later-rows.length > 0 || root.later-note != "": SectionTitle {
+                    text: root.t.later-section;
+                }
+                if root.later-note != "": LaterNote {
+                    text: root.later-note;
+                    reading: root.later-reading;
+                    retry: root.later-retry ? root.t.retry : "";
+                    still: root.still;
+                    again => {
+                        root.later-again();
+                    }
+                }
+                for c in root.later-rows: LaterItem {
+                    command: c;
+                    cancel: root.t.later-cancel;
+                    sure: root.t.later-cancel-sure;
+                    still: root.still;
+                    touched => {
+                        root.later-touched(c.id);
+                    }
+                }
+                if root.job-rows.length > 0: SectionTitle {
+                    text: root.t.reminders-section;
+                }
                 for j in root.job-rows: DeletableRow {
                     text: j.text;
                     detail: j.when;
@@ -4276,15 +4414,22 @@ export component CompanionWindow inherits Window {
                     text: e.text;
                     detail: e.when;
                 }
-                if root.job-rows.length == 0 && root.event-rows.length == 0: Text {
-                    height: 120px;
-                    text: root.t.reminders-empty;
+                if root.later-none && root.job-rows.length == 0 && root.event-rows.length == 0: Text {
+                    height: max(120px, self.preferred-height + 24px);
+                    text: root.t.scheduled-empty;
                     font-size: Fit.text(24px);
                     color: Theme.text-3;
                     vertical-alignment: center;
                     wrap: word-wrap;
                 }
             }
+        }
+        ScrollFade {
+            x: rem-flick.x;
+            y: rem-flick.y + rem-flick.height - self.height;
+            width: rem-flick.width;
+            more: rem-flick.content-height > rem-flick.height + 1px
+                && rem-flick.content-y > rem-flick.height - rem-flick.content-height + 1px;
         }
         PrimaryButton {
             x: root.slot-mid;
@@ -6137,7 +6282,7 @@ export component CompanionWindow inherits Window {
 
     // ---- Dialogs on the desk.
     // A browser asks to be let in: who, and the code its page shows; Refuse · Allow.
-    if root.dialog == "panel-ask": Dialog {
+    if root.dialog == "panel-ask" && !root.panel-ask-pin: Dialog {
         icon: Icons.monitor-cellphone-48;
         title: root.t.panel-ask-title;
         text: root.t.panel-ask-text;
@@ -6169,6 +6314,38 @@ export component CompanionWindow inherits Window {
         answered(yes) => {
             root.dialog = "";
             root.panel-answered(yes);
+        }
+    }
+    // The same with the device held to its room: the PIN is the Allow.
+    if root.dialog == "panel-ask" && root.panel-ask-pin: PinDialog {
+        title: root.t.panel-ask-title;
+        text: root.t.room_lock_pin_browser + "\n" + root.panel-ask-line;
+        code: root.panel-ask-code;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.panel-refuse;
+        key(k) => {
+            root.pin-key(k);
+        }
+    }
+    // Something behind the PIN was touched: the pad, over the page it was touched on.
+    if root.dialog == "pin": PinDialog {
+        title: root.pin-why-title != "" ? root.pin-why-title : root.t.room_lock;
+        text: root.pin-why-title != "" ? root.pin-why-text : root.t.room_lock_pin_page;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.cancel;
+        centre-x: root.dialog-cx;
+        key(k) => {
+            root.pin-key(k);
         }
     }
     // A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
@@ -7187,7 +7364,8 @@ export component CompanionWindow inherits Window {
         y: self.full ? (root.conversation ? root.height - 24px - self.height : 24px)
             : root.conversation ? 24px : Grid.cards-y + 2 * (Grid.card-height + Grid.card-gap);
         line: root.done-line;
-        undo-label: root.done-undo ? root.t.undo : "";
+        icon: root.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32;
+        undo-label: root.done-undo ? root.done-back : "";
         undo => {
             root.done-undo-clicked();
         }
@@ -7200,12 +7378,12 @@ export component CompanionWindow inherits Window {
         closable: true;
         box-width: 520px;
         centre-x: root.dialog-cx;
-        icon: Icons.check-circle-48;
+        icon: root.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48;
         title: root.done-name;
         text: root.done-state;
         text-gold: true;
-        confirm: root.t.undo;
-        confirm-icon: Icons.undo-36;
+        confirm: root.done-back;
+        confirm-icon: root.done-later ? Icons.close-36 : Icons.undo-36;
         left: root.done-left;
         answered(yes) => {
             root.done-undo-clicked();
@@ -7269,12 +7447,31 @@ export component CompanionWindow inherits Window {
     // within a spoken yes's seconds, else an undo as soon as it is done), then the done ("Closed",
     // Cancel = Undo, its time left), then it closes. One window, one Cancel in one place.
     property <bool> ask-done: !root.ask-shown && root.done-shown && root.done-popup && root.done-from-ask;
-    if (root.ask-shown || root.ask-done) && !root.starting: Dialog {
+    // One about something outside the room the device is held to: the pad under the question, its
+    // Cancel is the No; after the PIN the same window goes on as after a yes.
+    property <bool> ask-pin-open: root.ask-shown && root.ask-needs-pin && !root.ask-working;
+    if root.ask-pin-open && !root.starting: PinDialog {
+        title: root.ask-text;
+        text: root.ask-names;
+        left: root.ask-left;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.cancel;
+        centre-x: root.dialog-cx;
+        key(k) => {
+            root.pin-key(k);
+        }
+    }
+    if (root.ask-shown || root.ask-done) && !root.ask-pin-open && !root.starting: Dialog {
         property <bool> asking: root.ask-shown && !root.ask-working;
         // The veil stays to the end: one window, and the page under it does not read through.
         scrim: true;
         closable: root.ask-done;
-        icon: root.ask-icon-path != "" && self.asking ? @image-url("") : root.ask-done ? Icons.check-circle-48
+        icon: root.ask-icon-path != "" && self.asking ? @image-url("") : root.ask-done ? (root.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48)
             : root.ask-working ? Icons.refresh-44 : Icons.help-circle-48;
         icon-path: self.asking ? root.ask-icon-path : "";
         title: root.ask-done ? root.done-name : root.ask-working ? root.ask-working-title : root.ask-text;
@@ -7282,9 +7479,9 @@ export component CompanionWindow inherits Window {
         text-gold: root.ask-done;
         cancel: self.asking ? root.t.no : "";
         confirm: self.asking ? root.t.yes
-            : root.ask-done ? (root.done-undo ? root.t.undo : "")
+            : root.ask-done ? (root.done-undo ? root.done-back : "")
             : root.ask-cancelled ? "" : root.t.undo;
-        confirm-icon: self.asking ? @image-url("") : Icons.undo-36;
+        confirm-icon: self.asking ? @image-url("") : root.ask-done && root.done-later ? Icons.close-36 : Icons.undo-36;
         spinning: root.ask-working && !root.ask-done;
         busy-bar: root.ask-working && !root.ask-done;
         still: root.still;
