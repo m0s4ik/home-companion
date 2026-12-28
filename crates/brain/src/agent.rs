@@ -196,6 +196,8 @@ const LEGACY_TURN: u64 = 1 << 62;
 const PLACE_WORDS: &str = "only the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'the \
      lamp in the hall', 'all the lights'), not the verb or the time, copied from this request, or from the turn \
      just before if they go on from it. '' if they named none ('accendi la luce', 'close the blind')";
+const ENTITY_ID: &str = "the device's name as the user said it ('luce scrivania'), or its entity id: ALWAYS when they \
+     named a device, place_words alone is not enough";
 const AREA: &str = "the room the user named: every device of this domain in it; 'whole house' only if they said all \
      of them. Leave it out when they named no room";
 const EXCEPT: &str = "the rooms or devices the user wants left out: ['kitchen'] for 'all the lights but the kitchen'";
@@ -2382,24 +2384,23 @@ impl Brain {
             });
             v.push(ToolSpec {
                 name: "home_control",
-                description: "Do something on a device NOW (at a time or after a while: home_later), \
-                              at once (home_entities first is not needed): a service of its own \
+                description: "Do something on a device NOW (later: home_later), at once (home_entities first is not needed): a service of its own \
                               domain (light: turn_on, turn_off, toggle with data brightness_pct; \
                               cover: open_cover, close_cover, stop_cover, set_cover_position; \
                               climate: set_temperature; media_player: media_pause, volume_set…). If \
-                              the result has asked, say nothing: the question is on the screen and \
-                              the device listens for the answer. Never locks, alarms, doors, gates or \
-                              garage doors. One device: entity_id, its id or its name as the user \
-                              said it. A whole room or several devices: area (and domain) or \
-                              entity_ids, in one call; never pick just one of them. Always copy into \
-                              place_words the user's own words for the room or the device, without \
-                              the verb: 'spegni la luce in cucina' = area Cucina, place_words 'in \
-                              cucina'. They named none ('accendi la luce') = place_words '' and \
+                              the result has asked, say nothing: the device asks and \
+                              hears the answer. Never locks, alarms, doors, gates or \
+                              garage doors. A device they named ALWAYS goes in entity_id, its name as \
+                              they said it, as well as in place_words: 'spegni la luce scrivania' = \
+                              entity_id 'luce scrivania', place_words 'la luce scrivania'. A whole \
+                              room or several devices: area (and domain) or entity_ids, in one call. \
+                              place_words are the user's own words for the room or the device: 'spegni \
+                              la luce in cucina' = area Cucina, place_words 'in cucina'. They named none ('accendi la luce') = place_words '' and \
                               domain, no area and no entity_id: this device's room is meant. 'All the \
                               lights' = area 'whole house'. Never guess a room.",
                 parameters: obj(
                     json!({
-                        "entity_id": {"type": "string"},
+                        "entity_id": {"type": "string", "description": ENTITY_ID},
                         "service": {"type": "string"},
                         "data": {"type": "object", "description": "the service's fields, only those needed",
                             "properties": {

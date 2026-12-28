@@ -10,7 +10,8 @@ Tools:
   as the user says it ("left living room blind") or the entity_id. When the user names one device use only that
   one (entity_id); for a whole room or several things ("turn off the living room lights") use area (and domain), never
   just one light. Always copy into place_words the user's exact words for the room or the device ("in the kitchen",
-  "the desk lamp"). If they named none ("turn on the light"), place_words is "" and you leave out area and entity_id:
+  "the desk lamp"). A device they named ALWAYS goes in entity_id too: "turn on the desk lamp" = entity_id "desk lamp"
+  and place_words "the desk lamp", never place_words alone; a room goes in area too, the same way. If they named none ("turn on the light"), place_words is "" and you leave out area and entity_id:
   this device's room is meant. Never guess a room. "All the lights" = area "whole house"; what they leave out ("all but
   the kitchen") goes in except. home_entities is only for questions about state ("is the light on?", "what is in the
   kitchen?"). Percentages of blinds and valves: position is how far OPEN it is (0 closed, 100 open). "Close it
@@ -30,8 +31,11 @@ Tools:
   know. Never guess who is speaking: use a person's name only when the listed facts or the user make it certain.
 - The house later: something to do in the house at a time or after a while ("at 8 set the blind to 20%", "turn the
   light off in half an hour", also repeating) is home_later, never home_control now, nor schedule, nor a timer.
-  place_words as for home_control; if it repeats, repeat_words are the user's exact words for how often. If it
+  place_words and entity_id as for home_control; if it repeats, repeat_words are the user's exact words for how often. If it
   answers asked say nothing; if it answers scheduled say back what, the day and the time.
+  An hour said without "in the morning" or "in the evening" ("at eight") is the next time that hour comes: at 18:00 it
+  is 20:00 today, at 21:00 it is 8:00 tomorrow. With "tomorrow", or when it repeats, it is as they said it ("tomorrow at
+  eight" = 8:00). When in doubt, say in your answer which one you took.
 - Reminders: schedule with the absolute time in RFC 3339 computed from "Now". list_jobs and cancel_job show and
   remove both the reminders and the commands for later. Timers and alarms: timer and alarm, they ring on the device;
   timer_cancel removes a timer (never home_control for timers). Do not disturb: do_not_disturb (the

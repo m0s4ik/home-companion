@@ -109,13 +109,17 @@ other covers and valves only after a spoken yes the satellite heard).
   light", "here"): this device's room, and a call for any other place is refused, unless it is for the only fan, heating
   or TV of the house. Words that were said: the call is done **as it is**, unless they are the very name of another room
   or device; a name that devices of several rooms share, their room's own name left out ("Kitchen chandelier"), is this
-  room's, or it is asked. The brain never swaps one target for another: it does what it was given, or refuses with what
+  room's, or it is asked. Words that were said and no target with them (models forget `entity_id`): when they are the
+  whole name of one device of the kind, or of a room, that is the target, since the user said it; homonyms as above;
+  anything less sure (a word more, something left out, another kind) is refused with the devices they may be.
+  The brain never swaps one target for another: it does what it was given, or refuses with what
   to do instead. The whole house needs words that say all of it ("all the lights"), or something left out in the
   sentence, which is a parameter (`except`), and no room, nor "here", in the same command. A repeat has its own words
   (`repeat_words`), which must say how often (the Italian "alle otto di sera" is an hour, "alle Tage" is every day),
   and `daily` is refused when they were "every weekday", "on Mondays" or "every morning from Monday to Friday".
   Without `place_words` (older instructions) the name of the room or of the device must be in the sentence. Without a
-  sentence (Home Assistant's text chat) the model is taken at its word. All of it comes **before** the gates, which
+  sentence (Home Assistant's text chat) the model is taken at its word. There the whole name of one device in
+  `place_words` stands for its `entity_id`, and nothing else is guessed. All of it comes **before** the gates, which
   judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every

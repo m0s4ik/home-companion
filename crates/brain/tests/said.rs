@@ -286,10 +286,6 @@ fn what_nobody_named_is_never_touched() {
         s.refused(json!({"area": "whole house", "place_words": ""}));
         s.refused(json!({"area": "whole house"}));
         s.refused(json!({"area": "Pantry", "place_words": ""}));
-        // "The lamp", or "the lights", are of this room.
-        if !["", "lampada", "le luci"].contains(&s.quote) {
-            s.refused(json!({"place_words": s.quote}));
-        }
         for room in &s.home.rooms {
             let (name, there) = (&room.names[0], s.home.at(domain, &room.names[0]));
             if there.is_empty() || name == s.here {
@@ -322,6 +318,42 @@ fn what_nobody_named_is_never_touched() {
             }
         }
     });
+}
+
+/// The model gives only the words, without the room or the device: what they are the whole name of,
+/// or nothing.
+#[test]
+fn the_words_alone_are_what_they_name() {
+    let homes = homes();
+    let (mut done, mut n) = (0, 0);
+    sentences(&homes, &mut |s| {
+        let (domain, target) = s.domain();
+        // "The lamp", or "the lights", are of this room.
+        if ["", "lampada", "le luci"].contains(&s.quote) {
+            return;
+        }
+        let args = json!({"place_words": s.quote});
+        let mut meant = match target.strip_prefix('=') {
+            Some(name) => vec![s.home.device(name).entity_id.clone()],
+            None if target == "none" || target.starts_with('*') || target.contains(" - ") => {
+                return s.refused(args);
+            }
+            None => s.home.at(domain, target),
+        };
+        meant.sort();
+        n += 1;
+        if let Ok(did) = s.call(&args) {
+            // "Das Küchenlicht", of a kitchen with a light of that name, is that light.
+            let one = |e: &&Entity| did == [e.entity_id.as_str()] && meant.contains(&did[0]);
+            let one = s.home.devices.iter().find(one);
+            let named =
+                one.is_some_and(|e| s.quote.to_lowercase().ends_with(&e.name.to_lowercase()));
+            assert!(did == meant || named, "{:?}: {args}: {did:?}", s.said);
+            done += 1;
+        }
+    });
+    println!("{done} of {n}");
+    assert!(done * 2 > n, "{done} of {n}");
 }
 
 /// The verb with the kind ("turn off the light"), a time or a courtesy, quoted from the sentences

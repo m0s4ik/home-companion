@@ -511,9 +511,8 @@ fn what_was_named_is_done_as_given() {
             h.turns_on(json!({"area": area, "place_words": words}), &[]);
         }
         h.turns_on(json!({"entity_id": NAMED, "place_words": words}), &[]);
-        // Quoted, and nothing given for it: not this room.
-        let e = h.no(json!({"service": "turn_on", "place_words": words}));
-        assert!(e.contains("area") && e.contains(second), "{e}");
+        // Quoted, and nothing given for it: the words are the whole name of the room.
+        h.turns_on(json!({"place_words": words}), &SECOND);
         // A room that is not there: which there are.
         let e = h.no(json!({"service": "turn_on", "area": "Lounge", "place_words": words}));
         assert!(e.contains(third), "{e}");
@@ -1531,4 +1530,297 @@ fn the_room_lock_holds() {
         assert_eq!(r["asked"]["needs"], "pin", "{r}");
         assert_eq!(h.done(), HERE);
     }
+}
+
+/// The house of the calls below, made by a real model on 28 December 2026: rooms to try things in,
+/// with two lamps that differ by a word, and this device in another one.
+fn trial(name: &str, here: &'static str) -> H {
+    H::with(name, &WORDS[1], |f| {
+        add(f, "light.luce_prova", "Luce prova", "Stanza di prova");
+        add(f, "light.lampada_prova", "Lampada prova", "Stanza di prova");
+        add(f, "light.luce_finta", "Luce finta", "Stanza finta");
+        add(f, "cover.prova", "Tapparella prova", "Stanza di prova");
+        add(f, "cover.finta", "Tapparella finta", "Stanza finta");
+        add(f, "scene.prova", "Scena prova", "");
+        let garage = (
+            "cover.garage".into(),
+            "Garage prova".into(),
+            "garage".into(),
+        );
+        f.exposed.lock().unwrap().push(garage);
+        f.areas.push(("cover.garage", "Stanza di prova"));
+        f.areas.retain(|(id, _)| *id != "assist_satellite.here");
+        f.areas.push(("assist_satellite.here", here));
+    })
+}
+
+/// The model quotes the device's name and forgets `entity_id`: it is the user's own target.
+#[test]
+fn a_name_quoted_and_not_given() {
+    for here in ["Sala giochi", "Stanza di prova"] {
+        let mut h = trial(&format!("trial-{}", here.len()), here);
+        let call = |service: &str, domain: &str, words: &str| json!({"domain": domain, "service": service, "place_words": words});
+        h.say("Alfred, accendi la luce finta.", false);
+        h.turns_on(
+            call("turn_on", "light", "la luce finta"),
+            &["light.luce_finta"],
+        );
+        h.say("metti la luce prova al cinquanta per cento.", false);
+        h.turns_on(
+            json!({"entity_id": "luce prova", "data": {"brightness_pct": 50},
+                "place_words": "la luce prova"}),
+            &["light.luce_prova"],
+        );
+        h.turns_on(
+            call("turn_on", "light", "la luce prova"),
+            &["light.luce_prova"],
+        );
+
+        // Later, the same.
+        h.say("Tra due minuti speggi la luce prova.", false);
+        let (r, ids) = h.plans(json!({"domain": "light", "place_words": "la luce prova",
+            "when": "2026-11-08T16:02:00+01:00", "repeat": "once"}));
+        assert_eq!(ids, ["light.luce_prova"], "{r}");
+        h.say("Tutti i sabati alle dieci accendi la luce prova", false);
+        let (r, ids) = h.plans(json!({"domain": "light", "place_words": "la luce prova",
+            "service": "turn_on", "when": "2026-11-14T10:00:00+01:00", "repeat": "weekly",
+            "repeat_words": "Tutti i sabati"}));
+        assert_eq!(ids, ["light.luce_prova"], "{r}");
+
+        // Cut short, and the rest of the name is in the sentence: only after a yes, as ever.
+        h.say("Abbassa la tapparella prova.", false);
+        for words in ["la tapparella", "la tapparella prova"] {
+            let r = h.control(call("close_cover", "cover", words));
+            assert_eq!(
+                r["asked"]["question"], "Chiudo Tapparella prova?",
+                "{here}: {words}: {r}"
+            );
+        }
+        // Misheard: which there are, and what to do.
+        h.say("Abbassa la taparella prova.", false);
+        let e = h.no(call("close_cover", "cover", "la taparella prova"));
+        assert!(e.contains("cover.prova") && e.contains("entity_id"), "{e}");
+        assert!(!e.contains("cover.finta"), "{e}");
+
+        // The name in two pieces, and no words for it: not the lights of this room.
+        h.say("Accendi la luce, finta.", false);
+        for words in ["", "la luce"] {
+            let e = h.no(call("turn_on", "light", words));
+            assert!(
+                e.contains("light.luce_finta") && e.contains("entity_id"),
+                "{e}"
+            );
+        }
+        // Unless the model says it is this room.
+        let own: &[&str] = match here {
+            "Sala giochi" => &HERE,
+            _ => &["light.lampada_prova", "light.luce_prova"],
+        };
+        h.turns_on(json!({"area": here, "place_words": ""}), own);
+
+        h.say("Lasciamo la scena prova.", false);
+        let r = h.control(call("turn_on", "scene", "la scena prova"));
+        assert!(
+            r["error"].is_null() && r.to_string().contains("Scena prova"),
+            "{r}"
+        );
+        // The gates are after it: a garage is never opened by voice.
+        h.say("Apri il garage prova", false);
+        let r = h.control(call("open_cover", "cover", "il garage prova"));
+        assert_eq!(r["refused"].as_array().map(Vec::len), Some(1), "{r}");
+        assert!(services(&h.f).iter().all(|s| !s.contains("garage")));
+
+        // All the lights is still the whole house, and nothing less.
+        h.say("Spegni tutte le luci.", false);
+        let e = h.no(call("turn_off", "light", "tutte le luci"));
+        assert!(e.contains("whole house"), "{e}");
+        let r = h.control(json!({"area": "whole house", "domain": "light",
+            "place_words": "tutte le luci", "service": "turn_off"}));
+        assert_eq!(r["done"].as_array().map(Vec::len), Some(9), "{r}");
+    }
+}
+
+/// Not sure, not done: a word more or less, what is left out, another kind, words from here and
+/// there, a name of several devices.
+#[test]
+fn a_name_quoted_and_not_sure() {
+    let mut h = H::with("unsure", &WORDS[1], |f| {
+        add(f, "light.finta", "Luce finta", "Cucina");
+        add(f, "cover.finta", "Tapparella finta", "Cucina");
+        add(f, "light.cucina", "Luce cucina", "Cucina");
+        add(f, "light.s_second", "Lampadario", "Cucina");
+        add(f, "light.s_third", "Lampadario", "Soffitta");
+        add(f, "light.d_here", "Luce soffitto", "Sala giochi");
+        add(f, "light.d_third", "Luce soffitto", "Soffitta");
+        add(f, "switch.coffee", "Macchina del caffè", "Cucina");
+    });
+    for (said, domain, words, names) in [
+        (
+            "Accendi la lampada finta",
+            "light",
+            "la lampada finta",
+            "light.finta",
+        ),
+        (
+            "Accendi la luce finta grande",
+            "light",
+            "la luce finta grande",
+            "light.finta",
+        ),
+        (
+            "Accendi le luci tranne la luce finta",
+            "light",
+            "la luce finta",
+            "light.finta",
+        ),
+        (
+            "Non la luce finta, la lampada",
+            "light",
+            "la luce finta",
+            "light.finta",
+        ),
+        (
+            "Accendi la luce e la tapparella finta",
+            "light",
+            "la luce finta",
+            "light.finta",
+        ),
+        (
+            "Accendi le luci tranne in cucina",
+            "light",
+            "in cucina",
+            "area",
+        ),
+        // The room, or the lamp called like it.
+        (
+            "Accendi la luce della cucina",
+            "light",
+            "la luce della cucina",
+            "light.cucina",
+        ),
+        (
+            "Accendi il lampadario",
+            "light",
+            "il lampadario",
+            "light.s_third",
+        ),
+        // Another kind.
+        (
+            "Chiudi la tapparella in cucina",
+            "light",
+            "in cucina",
+            "area",
+        ),
+        (
+            "Accendi la luce in cucina",
+            "switch",
+            "la luce in cucina",
+            "area",
+        ),
+        // The blind that was named, and the one of this room.
+        (
+            "Chiudi la tapparella finta e poi la tapparella",
+            "cover",
+            "la tapparella",
+            "cover.finta",
+        ),
+        (
+            "Chiudi la tapparella, non la tapparella finta",
+            "cover",
+            "la tapparella",
+            "cover.finta",
+        ),
+    ] {
+        h.say(said, false);
+        let args = json!({"domain": domain, "service": "turn_on", "place_words": words});
+        let args = match domain {
+            "cover" => json!({"domain": domain, "service": "close_cover", "place_words": words}),
+            _ => args,
+        };
+        let e = h.no(args.clone());
+        assert!(e.contains(names) && e.contains("entity_id"), "{said}: {e}");
+        let mut later = args;
+        later["when"] = json!(EIGHT);
+        h.say(&format!("Domani alle otto: {said}"), false);
+        let (r, ids) = h.plans(later);
+        assert!(ids.is_empty() && r["error"].is_string(), "{said}: {r}");
+    }
+    assert_eq!(h.done(), NONE);
+    // The very name is the lamp's, not the room's; and a homonym here is the one of this room.
+    h.say("Accendi la luce cucina", false);
+    h.turns_on(json!({"place_words": "la luce cucina"}), &["light.cucina"]);
+    h.say("Accendi la luce soffitto", false);
+    h.turns_on(
+        json!({"place_words": "la luce soffitto"}),
+        &["light.d_here"],
+    );
+    h.say("Accendi il lampadario in cucina", false);
+    h.turns_on(
+        json!({"place_words": "il lampadario in cucina"}),
+        &["light.s_second"],
+    );
+}
+
+/// The PIN and the room lock come after the target, however it was found.
+#[test]
+fn a_name_quoted_is_behind_the_room_lock() {
+    let mut h = trial("trial-lock", "Stanza di prova");
+    h.b.set_room_lock(Some("stanza_di_prova")).unwrap();
+    h.say("Alfred, accendi la luce finta.", false);
+    let args = json!({"domain": "light", "service": "turn_on", "place_words": "la luce finta"});
+    let r = h.control(args);
+    assert_eq!(r["asked"]["needs"], "pin", "{r}");
+    h.say("Domani alle otto accendi la luce finta.", false);
+    let (r, ids) = h.plans(json!({"domain": "light", "place_words": "la luce finta"}));
+    assert_eq!(
+        (r["asked"]["needs"].as_str(), ids.len()),
+        (Some("pin"), 0),
+        "{r}"
+    );
+    assert_eq!(h.done(), NONE);
+    h.say("Accendi la luce prova", false);
+    h.turns_on(
+        json!({"place_words": "la luce prova"}),
+        &["light.luce_prova"],
+    );
+}
+
+/// Without a sentence (the text chat) the words are the model's: the name of one device is its
+/// `entity_id`, and nothing else is guessed.
+#[test]
+fn a_name_quoted_without_a_sentence() {
+    let mut h = trial("trial-text", "Stanza di prova");
+    h.turns_on(
+        json!({"place_words": "la luce finta"}),
+        &["light.luce_finta"],
+    );
+    let (r, ids) = h.plans(json!({"domain": "light", "place_words": "la luce prova"}));
+    assert!(
+        ids == ["light.luce_prova"] || r["error"].to_string().contains("time"),
+        "{r}"
+    );
+    for words in [
+        "",
+        "la luce",
+        "in cucina",
+        "tutte le luci",
+        "la luce in cantina",
+        "la lampadina prova",
+    ] {
+        let e = h.no(json!({"service": "turn_on", "domain": "light", "place_words": words}));
+        assert!(
+            e.contains("entity_id") && e.contains("area"),
+            "{words}: {e}"
+        );
+        assert_eq!(
+            e.contains("light.lampada_prova"),
+            words.contains("prova"),
+            "{e}"
+        );
+    }
+    let e = h.no(
+        json!({"service": "turn_off", "area": "whole house", "domain": "light",
+        "place_words": "tutte le luci"}),
+    );
+    assert!(e.contains("no exposed light"), "{e}");
 }

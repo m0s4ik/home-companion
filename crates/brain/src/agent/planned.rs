@@ -306,7 +306,7 @@ pub(super) fn spec() -> ToolSpec {
         description: "Do something on a device of the house LATER, at a time or after a while, once \
                       or repeating: 'alle 8 metti la tapparella della camera al 20%', 'tra mezz'ora \
                       spegni la luce', 'every weekday at 7 open the blinds'. Same arguments as \
-                      home_control, also place_words, plus when and repeat. NOT for now \
+                      home_control (a device they named ALWAYS in entity_id, also in place_words), plus when and repeat. NOT for now \
                       (home_control), NOT to be reminded of something (schedule), NOT to ring (timer, \
                       alarm). It cannot wait for something to happen (sunset, somebody coming home, a \
                       temperature): say so. Only an exact result: turn_on, turn_off, a position, a \
@@ -316,7 +316,7 @@ pub(super) fn spec() -> ToolSpec {
                       say back what, the day and the time (in_words). One call for one time; to change \
                       one, cancel_job and a new call. list_jobs shows them, cancel_job takes one away.",
         parameters: json!({"type": "object", "properties": {
-            "entity_id": {"type": "string", "description": "the device's name as the user said it, or its entity id"},
+            "entity_id": {"type": "string", "description": super::ENTITY_ID},
             "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"},
             "place_words": {"type": "string", "description": super::PLACE_WORDS},
             "area": {"type": "string", "description": super::AREA},
@@ -333,7 +333,7 @@ pub(super) fn spec() -> ToolSpec {
                     "percentage": {"type": "integer"},
                     "volume_level": {"type": "number"}
                 }},
-            "when": {"type": "string", "description": "RFC 3339 on this home's clock, e.g. 2026-11-05T18:00:00+01:00, worked out from 'Now' in your context: the hour as the user said it ('alle 8' = 08:00, 'le 8 di sera' = 20:00), today if it is still to come, else tomorrow. With repeat: the first time"},
+            "when": {"type": "string", "description": "RFC 3339 on this home's clock, e.g. 2026-11-05T18:00:00+01:00, worked out from 'Now' in your context: with a day or a repeat the hour as the user said it ('domani alle 8' = 08:00, 'alle 8 di sera' = 20:00); with neither, and no morning or evening ('alle otto'), the next time that hour comes: at 18:00 it is 20:00 today, at 21:00 08:00 tomorrow; in doubt, say in the answer which you took. With repeat: the first time"},
             "repeat": {"type": "string", "enum": ["once", "daily", "weekly", "weekdays", "weekend"],
                 "description": "once (default); daily; weekly (the weekday of when); weekdays (Monday to Friday: 'ogni giorno feriale', 'every weekday' is NOT daily); weekend (Saturday and Sunday). Nothing else: for other days, one weekly call each"},
             "repeat_words": {"type": "string", "description": "with any repeat but once: the user's exact words for how often ('ogni giorno feriale', 'every Monday')"}
