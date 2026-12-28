@@ -18,6 +18,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::ha::setup::model::{LISTED, Line, Model};
 use crate::ha::setup::{Level, ROWS, Row, SetupCmd, SetupEvent};
 
 /// After its own start Home Assistant takes a while to set its integrations up (the hub's
@@ -114,10 +115,35 @@ pub(super) struct HaPage {
     /// A run asked by the user left something to fix: the page says it tried, and the Home
     /// Assistant button opens the view again.
     pub tried: bool,
+    /// The run asked is another model for the agent: refused, there is nothing to fix.
+    pub model_run: bool,
     /// Asked while the check by itself was running: next.
     pub queued: Option<SetupCmd>,
     /// `--state ha`: set up already (no state file).
     pub demo_configured: bool,
+}
+
+/// The page of the agent's model: the line over the list and the list (id, name, in use).
+fn model_pick(m: &Model, text: impl Fn(&str) -> String) -> (String, Vec<(String, String, bool)>) {
+    let mut hint = text(match (m.unread, m.offered.is_empty()) {
+        (true, _) => "ha_choice_model_reading",
+        (_, true) => "ha_choice_model_free",
+        _ => "ha_choice_model_hint",
+    });
+    if m.more {
+        let more = text("ha_choice_model_more").replace("{n}", &LISTED.to_string());
+        hint = format!("{hint} {more}");
+    }
+    let name = |l: &Line| match (l.recommended, l.name.is_empty()) {
+        (false, _) => l.name.clone(),
+        (true, true) => text("ha_choice_model_recommended"),
+        (true, false) => format!("{} ({})", text("ha_choice_model_recommended"), l.name),
+    };
+    let rows = m
+        .lines()
+        .into_iter()
+        .map(|l| (l.id.clone(), name(&l), l.on));
+    (hint, rows.collect())
 }
 
 impl<S: Screen> Ui<S> {
@@ -256,7 +282,15 @@ impl<S: Screen> Ui<S> {
         let ui = Rc::downgrade(self);
         self.screen.on_ha_pick(move |kind| {
             if let Some(ui) = ui.upgrade() {
-                ui.ha_page.borrow_mut().picking = kind;
+                let unread = {
+                    let mut p = ui.ha_page.borrow_mut();
+                    p.picking = kind;
+                    p.picking == "model" && p.choices.model.as_ref().is_some_and(|m| m.unread)
+                };
+                // Its list comes while the page is open.
+                if unread {
+                    ui.ha_send(SetupCmd::Models, false);
+                }
                 ui.render_ha();
                 ui.screen.set_page("ha-pick");
             }
@@ -265,18 +299,29 @@ impl<S: Screen> Ui<S> {
         self.screen.on_ha_picked(move |id| {
             if let Some(ui) = ui.upgrade() {
                 let kind = std::mem::take(&mut ui.ha_page.borrow_mut().picking);
-                let same = ui.ha_page.borrow().choices.current_of(&kind) == id;
+                let same = {
+                    let c = &ui.ha_page.borrow().choices;
+                    match c.model.as_ref().filter(|_| kind == "model") {
+                        Some(m) => m.lines().iter().any(|l| l.on && l.id == id),
+                        None => c.current_of(&kind) == id,
+                    }
+                };
                 if !kind.is_empty() && !same {
                     log::info!(event = "ha_setup"; "{kind} chosen on the screen: {id}");
                     {
                         let mut p = ui.ha_page.borrow_mut();
-                        let name = p
-                            .choices
-                            .of(&kind)
-                            .iter()
-                            .find(|o| o.id == id)
-                            .map(|o| o.name.clone())
+                        let models = p.choices.model.iter().filter(|_| kind == "model");
+                        let name = models
+                            .flat_map(|m| m.lines())
+                            .map(|l| (l.id, l.name))
+                            .chain(
+                                (p.choices.of(&kind).iter())
+                                    .map(|o| (o.id.clone(), o.name.clone())),
+                            )
+                            .find(|(o, _)| *o == id)
+                            .map(|(_, name)| name)
                             .unwrap_or_default();
+                        p.model_run = kind == "model";
                         p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
                             .replace("{what}", &name);
                     }
@@ -499,7 +544,11 @@ impl<S: Screen> Ui<S> {
             p.status.clone()
         };
         let picks = ha_picks(&p.choices, |k| word(&l, k, name));
-        if !p.picking.is_empty() {
+        if let ("model", Some(m)) = (p.picking.as_str(), &p.choices.model) {
+            let (hint, rows) = model_pick(m, |k| word(&l, k, name));
+            self.screen
+                .set_ha_pick(&word(&l, "ha_choice_model", name), &hint, &rows);
+        } else if !p.picking.is_empty() {
             let rows: Vec<(String, String, bool)> = p
                 .choices
                 .of(&p.picking)
@@ -595,9 +644,21 @@ impl<S: Screen> Ui<S> {
                     if !b {
                         p.step.clear();
                     }
+                    // A list that did not come is not awaited any more.
+                    if !b
+                        && p.picking == "model"
+                        && self.screen.get_page() == "ha-pick"
+                        && let Some(m) = &mut p.choices.model
+                    {
+                        m.unread = false;
+                    }
                     if was && !b && p.asked {
                         p.asked = false;
                         let fine = !p.rows.iter().any(needs);
+                        if std::mem::take(&mut p.model_run) && !(fine && p.status.is_empty()) {
+                            // Why is in its own pop-up; the rows are what they were before.
+                            continue;
+                        }
                         p.tried = !fine || !p.status.is_empty();
                         if p.tried {
                             // Never the end without a word: the page stays, its rows say why.
@@ -642,7 +703,15 @@ impl<S: Screen> Ui<S> {
                     p.rows = rows;
                 }
                 SetupEvent::Choices(c) => {
-                    p.choices = c;
+                    let before = std::mem::replace(&mut p.choices, c);
+                    let same_ai = before.current.ai == p.choices.current.ai;
+                    // The list asked once stays while the agent is still on the recommended one.
+                    if let (Some(old), Some(m)) = (before.model, &mut p.choices.model)
+                        && (same_ai && m.unread && !old.offered.is_empty())
+                        && old.recommended.as_ref() == Some(&old.now)
+                    {
+                        *m = old;
+                    }
                     ask_room |= p.after_link;
                 }
                 SetupEvent::AskRoom => {
@@ -756,6 +825,50 @@ mod tests {
         // A reload of its integration.
         assert_eq!(link_of(true, up(3600), false), Link::Settling);
         assert_eq!(link_of(true, up(3600), true), Link::Lost);
+    }
+
+    #[test]
+    fn the_page_of_the_model() {
+        let pick = |id: &str| crate::ha::setup::Pick {
+            id: id.into(),
+            name: id.to_uppercase(),
+        };
+        let mut m = Model {
+            now: "a".into(),
+            recommended: Some("b".into()),
+            offered: vec![pick("a"), pick("b")],
+            ..Default::default()
+        };
+        let page = |m: &Model| model_pick(m, |k| k.trim_start_matches("ha_choice_model_").into());
+        let (hint, rows) = page(&m);
+        assert_eq!(hint, "hint");
+        let names: Vec<_> = rows.iter().map(|r| (r.1.as_str(), r.2)).collect();
+        assert_eq!(names, [("recommended (B)", false), ("A", true)]);
+        // No list: the two known, and why.
+        m.offered.clear();
+        let (hint, rows) = page(&m);
+        assert_eq!((hint.as_str(), rows.len()), ("free", 2));
+        // The recommended one, whichever it is; its list not asked yet.
+        let m = Model {
+            recommended: Some(String::new()),
+            unread: true,
+            ..Default::default()
+        };
+        let (hint, rows) = page(&m);
+        assert_eq!(hint, "reading");
+        assert_eq!((rows[0].1.as_str(), rows[0].2), ("recommended", true));
+        let dir = locale::repo_locales();
+        for lang in ["it", "en", "nl", "de"] {
+            let l = locale::load(&dir, lang).unwrap();
+            for k in ["free", "more", "reading", "recommended"] {
+                let k = format!("ha_choice_model_{k}");
+                assert_ne!(l.text(&k), k, "{lang}");
+            }
+            for k in ["", "_download", "_gone"] {
+                let k = format!("ha_failed_model{k}");
+                assert_ne!(l.text(&k), k, "{lang}");
+            }
+        }
     }
 
     #[test]
