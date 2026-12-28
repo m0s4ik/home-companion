@@ -14,7 +14,7 @@
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
 //! | `alarm` | `hour`, `minute`, `days` | a local alarm (days: bit 0 = Monday; 0 = once) |
 //! | `changed` | `id`, `entity_id`, `name`, `service`, `state` (or null), `undo` | a card "done" for a house command, with "Undo" when `undo` |
-//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere |
+//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes), `later` (true; absent = false) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere. `later`: it is about a command for later, whose yes may take Home Assistant up to 30 s before its `confirm_done` |
 //! | `confirm_pending` | `id`, `until_ms` (unix ms) | a spoken yes was heard: the commands run at `until_ms` unless a no (or the stop word) comes first |
 //! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
 //! | `later` | `change`: `set` (`id`, `name`, `when`, `repeat`, `pin`), `cancelled` (`id`, `name`), `missed` and `failed` (`id`, `name`, `when`, `repeat`), `not_set` (`name`, `why`) | a house command for later (agent/planned.rs). `set`: a card with its time and "Cancel" (`later.cancel`; it asks the PIN when `pin`). `cancelled`: that card, and the row of the list, go. `missed`, `failed`: a card without a sound: at `when` it did not run (Home Assistant was off), or Home Assistant refused it; told once, by the device that made it. `not_set`: after a yes, it was not made; `why` is one of the `code`s of `later.list` and `later.cancel` (control.rs), and the `confirm_done` that follows names its devices in `failed`. With any of them, a list that is open is read again (`later.list`). What other devices make or cancel is not told |
@@ -69,11 +69,21 @@ pub fn changed(
 }
 
 /// House commands wait for a yes, or for the PIN: the question as the screen shows it, the
-/// devices' names.
-pub fn confirm(id: i64, text: &str, names: &[String], expires_at: i64, needs: Needs) -> Value {
+/// devices' names; `later`: they are for later, or one that is to be cancelled.
+pub fn confirm(
+    id: i64,
+    text: &str,
+    names: &[String],
+    expires_at: i64,
+    needs: Needs,
+    later: bool,
+) -> Value {
     let mut v = json!({"event": "confirm", "id": id, "text": text, "names": names, "expires_at": expires_at});
     if let Some(n) = needs.name() {
         v["needs"] = json!(n);
+    }
+    if later {
+        v["later"] = json!(true);
     }
     v
 }
@@ -232,6 +242,7 @@ mod tests {
                 &["Living room blind".to_string()],
                 1_794_150_000,
                 Needs::Yes,
+                false,
             ),
             confirm_pending(42, 1_794_150_001_000),
             confirm_done(42, Some(true), "voice_reflex", &[]),
@@ -279,6 +290,15 @@ mod tests {
                 &["Living room light".to_string()],
                 1_794_150_060,
                 Needs::Pin,
+                false,
+            ),
+            confirm(
+                46,
+                "Tomorrow at 8:00, open Living room blind?",
+                &["Living room blind".to_string()],
+                1_794_150_030,
+                Needs::Yes,
+                true,
             ),
             later(Change::Set {
                 id: "home_companion_later_1794150000000_0a1b2c3d",

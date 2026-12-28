@@ -2823,7 +2823,7 @@ enum HouseEvent {
     Done(i64, String, bool),
     /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
     /// a yes.
-    Ask(i64, String, Vec<String>, i64, bool),
+    Ask(i64, String, Vec<String>, i64, bool, bool),
     /// A spoken yes received: id, until_ms.
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
@@ -9521,9 +9521,12 @@ impl<S: Screen> Ui<S> {
                     names,
                     expires_at,
                     needs_pin,
+                    later,
                 } => {
                     log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks {text:?}");
-                    house_cards.push(HouseEvent::Ask(id, text, names, expires_at, needs_pin));
+                    house_cards.push(HouseEvent::Ask(
+                        id, text, names, expires_at, needs_pin, later,
+                    ));
                 }
                 BrainMsg::ConfirmPending { id, until_ms } => {
                     log::info!(event = "house_confirm_pending", id = id; "house: yes to {id} received");
@@ -9669,7 +9672,7 @@ impl<S: Screen> Ui<S> {
                 // just before, nor the night's, that the touch is for).
                 self.wake(WakeSource::Conversation);
             }
-            HouseEvent::Ask(id, text, names, expires_at, needs_pin) => {
+            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later) => {
                 if !self.house.borrow_mut().confirm(
                     id,
                     text,
@@ -9680,6 +9683,9 @@ impl<S: Screen> Ui<S> {
                 ) {
                     log::info!(event = "house_confirm", id = id; "house: question {id} over already");
                     return;
+                }
+                if later {
+                    self.house.borrow_mut().takes_long(id);
                 }
                 // The question needs the screen, whatever it was doing.
                 self.motion.borrow_mut().awake.end_sleep();

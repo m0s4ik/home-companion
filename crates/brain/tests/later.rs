@@ -527,6 +527,9 @@ fn outside_the_room_it_takes_the_pin() {
     ] {
         let r = l.later(entity, service, EIGHT);
         assert_eq!(r["asked"]["needs"], "pin", "{r}");
+        let ev = l.ev.drain();
+        let asks = ev.iter().find(|e| e["event"] == "confirm").unwrap();
+        assert_eq!(asks["later"], true, "{ev:?}");
         assert_eq!(r["scheduled"], json!([]), "{r}");
         assert_eq!(l.ids().len(), 2);
     }

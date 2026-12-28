@@ -24,6 +24,7 @@
 {"event":"intercom","id":15,"action":"hang_up","to":[],"room":""}
 {"event":"intercom","action":"rooms"}
 {"event":"confirm","id":45,"text":"To turn off Living room light, the PIN is needed.","names":["Living room light"],"expires_at":1794150060,"needs":"pin"}
+{"event":"confirm","id":46,"text":"Tomorrow at 8:00, open Living room blind?","names":["Living room blind"],"expires_at":1794150030,"later":true}
 {"event":"later","change":"set","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%","when":1794211200,"repeat":"once","pin":false}
 {"event":"later","change":"cancelled","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%"}
 {"event":"later","change":"missed","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%","when":1794211200,"repeat":"weekdays"}

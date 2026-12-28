@@ -1272,6 +1272,7 @@ impl Brain {
                 &q.names,
                 q.expires_at(),
                 needs,
+                q.then.for_later(),
             ));
             log::info!(event = "brain_gate", gate = needs.name().unwrap_or("confirm"), devices = q.names.len(); "question {id}: {text}");
             qs.live = Some(q);
@@ -3859,6 +3860,7 @@ impl Brain {
                 &q.names,
                 q.expires_at(),
                 q.needs,
+                q.then.for_later(),
             ));
             if let State::Confirming { until_ms, .. } = q.state {
                 v.push(crate::events::confirm_pending(q.id, until_ms));

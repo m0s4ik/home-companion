@@ -57,18 +57,18 @@ pub struct DoneCard {
     undo_now: bool,
 }
 
-/// After a tap on No, the card waits this long for the brain's `confirm_done` before it closes by
-/// itself (the brain is gone or did not hear it).
+/// After a tap, the card waits this long for the brain's `confirm_done` before it closes by itself
+/// (the brain is gone or did not hear it).
 pub const TAPPED_WAIT_S: f64 = 3.0;
-/// After a yes: it is carried out before its `confirm_done`, and Home Assistant may take its time
-/// (a command for later is checked, made, and waited for until it is loaded: up to 30 s). A brain
-/// that goes away closes it at once ([`HouseCards::brain_gone`]).
+/// The same after a yes to a command for later: it is checked, made, and waited for until Home
+/// Assistant has loaded it, up to 30 s. A brain that goes away closes it at once
+/// ([`HouseCards::brain_gone`]).
 pub const WORKING_WAIT_S: f64 = 40.0;
 
 /// A house command waits for a yes (BrainMsg::Confirm). The brain's events are its only truth:
 /// it opens with `confirm`, works with `confirm_pending`, closes with `confirm_done`; the
-/// safety nets (the brain died) close it at `expires_at`, [`TAPPED_WAIT_S`] after a No or
-/// [`WORKING_WAIT_S`] after a yes.
+/// safety nets (the brain died) close it at `expires_at` or [`TAPPED_WAIT_S`] after a tap, and
+/// [`WORKING_WAIT_S`] after a yes to a command for later.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AskCard {
     pub id: i64,
@@ -79,6 +79,8 @@ pub struct AskCard {
     pub expires_at: i64,
     /// Only the PIN typed on the screen is a yes (outside the room the device is held to).
     pub needs_pin: bool,
+    /// It is about a command for later ([`HouseCards::takes_long`]).
+    takes_long: bool,
     /// When it came (unix seconds), for the countdown's full length.
     since: f64,
     /// Yes or No touched then (unix seconds): further taps are ignored.
@@ -144,7 +146,7 @@ impl AskCard {
 
     /// When it closes by itself (unix seconds): the brain should have closed it before.
     fn gives_up_at(&self) -> f64 {
-        if self.working() {
+        if self.takes_long && self.working() {
             let yes = match self.pending_until_ms {
                 Some(ms) => ms as f64 / 1000.0,
                 None => self.tapped.unwrap_or(self.since),
@@ -382,6 +384,7 @@ impl HouseCards {
             names,
             expires_at,
             needs_pin,
+            takes_long: keep.as_ref().is_some_and(|a| a.takes_long),
             since: keep.as_ref().map_or(now_unix, |a| a.since),
             tapped: keep.as_ref().and_then(|a| a.tapped),
             pending_until_ms: keep.as_ref().and_then(|a| a.pending_until_ms),
@@ -390,6 +393,14 @@ impl HouseCards {
             not_scheduled: keep.is_some_and(|a| a.not_scheduled),
         });
         true
+    }
+
+    /// The question `id`, just come, is about a command for later: after its yes Home Assistant
+    /// may take [`WORKING_WAIT_S`].
+    pub fn takes_long(&mut self, id: i64) {
+        if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
+            a.takes_long = true;
+        }
     }
 
     /// A spoken yes to `id` was received (`confirm_pending`): the window works ("Doing it…",
@@ -842,6 +853,7 @@ mod tests {
         let t0 = Instant::now();
         let yes = |c: &mut HouseCards| {
             assert!(c.confirm(42, "At 8?".into(), vec![], 1010, false, 1000.0));
+            c.takes_long(42);
             let _ = c.take_closed();
             assert_eq!(c.answer(1009.0, true), Some(42));
         };
@@ -859,6 +871,7 @@ mod tests {
         // A spoken yes: from its seconds on.
         let mut c = HouseCards::default();
         ask(&mut c, 43);
+        c.takes_long(43);
         c.pending(43, 1_990_000);
         assert!(!c.tick(t0, 2000.0));
         assert!(c.tick(t0, 1990.0 + WORKING_WAIT_S));
@@ -871,6 +884,23 @@ mod tests {
         c.brain_gone();
         assert!(c.ask.is_none());
         assert_eq!(c.take_closed().map(|x| x.via), Some("brain".into()));
+    }
+
+    /// A yes to a command for now is carried out in a moment: as before there were any for later.
+    #[test]
+    fn a_yes_for_now_does_not_wait_long() {
+        let t0 = Instant::now();
+        let mut c = HouseCards::default();
+        ask(&mut c, 42);
+        let _ = c.answer(1001.0, true);
+        assert!(!c.tick(t0, 1001.0 + TAPPED_WAIT_S - 0.1));
+        assert!(c.tick(t0, 1001.0 + TAPPED_WAIT_S));
+        assert_eq!(c.take_closed().map(|x| x.via), Some("screen".into()));
+        // A spoken one: until the question's own time.
+        ask(&mut c, 43);
+        c.pending(43, 1_002_000);
+        assert!(!c.tick(t0, 1999.9));
+        assert!(c.tick(t0, 2000.0));
     }
 
     /// Not made after a yes: said on its own card, no "not done" line next to it.

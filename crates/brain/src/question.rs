@@ -78,6 +78,11 @@ pub enum Then {
 }
 
 impl Then {
+    /// About a command for later: made or cancelled in Home Assistant, which takes its time.
+    pub fn for_later(&self) -> bool {
+        matches!(self, Then::Schedule(_) | Then::Cancel(_))
+    }
+
     /// The same, give or take the few minutes of [`Timing::near`].
     pub fn near(&self, other: &Then) -> bool {
         match (self, other) {

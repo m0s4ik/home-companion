@@ -41,13 +41,15 @@ pub enum BrainMsg {
     Changed(Changed),
     /// House commands wait for a yes (`confirm`): a Yes/No card until `expires_at` (unix s);
     /// `names` = the full name of each device. `needs_pin`: outside the room the device is held
-    /// to ([`crate::room_lock`]): only the PIN typed on the screen is a yes.
+    /// to ([`crate::room_lock`]): only the PIN typed on the screen is a yes. `later`: about a
+    /// command for later, whose yes takes many seconds.
     Confirm {
         id: i64,
         text: String,
         names: Vec<String>,
         expires_at: i64,
         needs_pin: bool,
+        later: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -320,6 +322,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             expires_at: int_of(&v, "expires_at").unwrap_or(0),
             // Anything it needs that is not known here (a newer brain) is more than a tap.
             needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
+            later: v.get("later").and_then(Value::as_bool).unwrap_or(false),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -842,6 +845,7 @@ mod tests {
                     names: vec!["Living room blind".into()],
                     expires_at: 1_794_150_000,
                     needs_pin: false,
+                    later: false,
                 },
                 BrainMsg::ConfirmPending {
                     id: 42,
@@ -902,6 +906,15 @@ mod tests {
                     names: vec!["Living room light".into()],
                     expires_at: 1_794_150_060,
                     needs_pin: true,
+                    later: false,
+                },
+                BrainMsg::Confirm {
+                    id: 46,
+                    text: "Tomorrow at 8:00, open Living room blind?".into(),
+                    names: vec!["Living room blind".into()],
+                    expires_at: 1_794_150_030,
+                    needs_pin: false,
+                    later: true,
                 },
                 BrainMsg::Later(Later::Set {
                     id: LATER.into(),
