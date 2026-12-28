@@ -232,6 +232,15 @@ pub fn turn(id: u64, text: &str, answers: Option<i64>, follows: bool) -> Value {
     v
 }
 
+/// The turn of the conversation `id` in which nobody said a thing, though Home Assistant's agent has
+/// words to act on (the transcription's own prompt): it asks for nothing, so that the brain's
+/// tools refuse what only the user may ask for, answers no question and goes on from nothing.
+/// Its text is not the prompt, whose words may be a request's ("trascrivi" has "scrivi" in it), nor
+/// empty, which the brain takes for a call it has nothing to judge by.
+pub fn nobodys_turn(id: u64) -> Value {
+    turn(id, "…", None, false)
+}
+
 /// Home Assistant's answer to the conversation `id`: the turn is over.
 pub fn turn_end(id: u64, said: &str) -> Value {
     json!({"cmd": "turn.end", "id": id, "said": said})

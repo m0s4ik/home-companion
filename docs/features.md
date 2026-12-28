@@ -188,10 +188,11 @@ or no by voice or with a tap; after a spoken yes you have two seconds to take it
 says what was done, with Undo. Locks, alarms, doors and gates are never moved by voice:
 a cover named so ("Garage", "Front gate") is one, even if Home Assistant calls it a shutter.
 
-**Without a room, it is the one Alfred is in**: "turn on the light" in the kitchen is the kitchen's. What you say
-decides, not what the AI makes of it: a room or a device you name is the one, and if the AI picks a room you did not
-say, Alfred does nothing there. A room answers to its name, its aliases in Home Assistant and its floor ("the lights
-upstairs"), so if you call the living room "the lounge", add it there as an alias. "All the lights" is the whole house.
+**Without a room, it is the one Alfred is in**: "turn on the light" in the kitchen is the kitchen's. For
+another room, or a device by its name, the AI has to show Alfred the words you said for it: if you did not say them,
+nothing happens there. A room answers to its name, its aliases in Home Assistant and its floor ("the lights upstairs"),
+so if you call the living room "the lounge", add it there as an alias. "All the lights" is the whole house, and "all but
+the kitchen" leaves the kitchen as it is.
 
 <p align="center">
 <img src="images/house-ask.png" width="400" alt="Living room blind: close it? No and Yes, and the time left to answer"> <!-- state: house-ask -->

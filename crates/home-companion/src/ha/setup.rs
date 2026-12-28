@@ -204,6 +204,9 @@ pub struct State {
     pub retool: bool,
     /// The MCP entry the body had, now another body's: taken off the agent with `retool`.
     pub mcp_left: String,
+    /// The MCP server that has to be loaded in Home Assistant before the agent can be written
+    /// without losing its tools ([`agent_to_date`]); empty = nothing waits.
+    pub agent_waits: String,
     /// Why there is no MCP entry: one the user has to remove first.
     pub mcp_taken: Option<address::Taken>,
     /// Whether the voice reaches the house only through the brain, as the last check found it
@@ -1740,32 +1743,10 @@ pub fn repair(
             st.retool = false;
             st.mcp_left.clear();
             save(st);
-        } else if forced("agent") || st.retool {
-            let mcps: Vec<String> = seen
-                .entries
-                .iter()
-                .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
-                .map(|e| mcp_api(s(e, "entry_id")))
-                .collect();
-            add_tools(api, &ai_id, &st.agent_sub, &st.mcp_entry, &mcps)?;
-            st.retool = false;
-            st.mcp_left.clear();
-            save(st);
+        } else if forced("agent") {
+            st.retool = true;
         }
-        {
-            if refresh_prompt(api, st, body)? {
-                save(st);
-            }
-            // Agents the body made before it switched web search on: once.
-            if st.agent_ours && !st.web_search_done {
-                match agent_web_search(api, &ai_id, &st.agent_sub) {
-                    Ok(()) => log::info!(event = "ha_setup"; "agent: web search on"),
-                    Err(e) => log::info!(event = "ha_setup"; "agent: without web search ({e})"),
-                }
-                st.web_search_done = true;
-                save(st);
-            }
-        }
+        agent_to_date(api, &seen, st, body, &save)?;
         let sub = st.agent_sub.clone();
         // The AI integration reloads after a new agent: its entity comes a few seconds later.
         agent = wait_for(api, 20, |api| {
@@ -2172,9 +2153,8 @@ fn create_agent(api: &mut dyn Api, ai: &str, mcp: &str, body: &Body) -> Result<S
         .find(|x| !before.contains(x))
         .ok_or_else(|| "agent: not found after creation".to_string())?;
     if let Some(v) = restore {
-        reconfigure_agent(api, ai, &sub, |d| {
-            d.insert("recommended".into(), v);
-        })?;
+        data.insert("recommended".into(), v);
+        put_back(api, ai, &sub, &data)?;
     }
     Ok(sub)
 }
@@ -2320,23 +2300,17 @@ fn submit_with_search(
 
 /// Web search switched on in the agent the body made, its other settings kept (see
 /// [`submit_with_search`]).
-fn agent_web_search(api: &mut dyn Api, ai: &str, sub: &str) -> Result<(), String> {
-    let (_, f) = api.rest(
-        "POST",
-        "/api/config/config_entries/subentries/flow",
-        Some(
-            json!({"handler": [ai, "conversation"], "show_advanced_options": false,
-                    "subentry_id": sub, "source": "reconfigure"}),
-        ),
-    )?;
-    let before = fill(&f, &serde_json::Map::new(), false).remove("recommended");
+fn agent_web_search(api: &mut dyn Api, ai: &str, sub: &str) -> Result<Step, String> {
+    let f = model::open(api, ai, sub)?;
+    if let Some(server) = model::waits(api, &f)? {
+        return Ok(Step::Waits(server));
+    }
+    let before = fill(&f, &serde_json::Map::new(), false);
     match submit_with_search(api, &f, &serde_json::Map::new())? {
-        (_, true) => Ok(()),
+        (_, true) => Ok(Step::Done),
         (_, false) => {
-            if let Some(v) = before {
-                reconfigure_agent(api, ai, sub, |d| {
-                    d.insert("recommended".into(), v);
-                })?;
+            if before.contains_key("recommended") {
+                put_back(api, ai, sub, &before)?;
             }
             Err("no web search option".into())
         }
@@ -2364,7 +2338,7 @@ fn add_tools(
     sub: &str,
     mcp: &str,
     mcps: &[String],
-) -> Result<(), String> {
+) -> Result<Step, String> {
     reconfigure_agent(api, ai, sub, |data| {
         let mut apis: Vec<Value> = match data.get("llm_hass_api") {
             Some(Value::Array(a)) => a.clone(),
@@ -2384,14 +2358,15 @@ fn add_tools(
 }
 
 /// The body's tools and no others on the agent, the rest of its settings kept: "only its own room".
+/// The others go on purpose: nothing to wait for.
 fn set_only_tools(api: &mut dyn Api, ai: &str, sub: &str, mcp: &str) -> Result<(), String> {
-    reconfigure_agent(api, ai, sub, |data| {
+    reconfigure_sub(api, ai, "conversation", sub, |data| {
         data.insert("llm_hass_api".into(), json!([mcp_api(mcp)]));
     })
 }
 
 /// The agent's instructions replaced by the body's.
-fn set_prompt(api: &mut dyn Api, ai: &str, sub: &str, prompt: &str) -> Result<(), String> {
+fn set_prompt(api: &mut dyn Api, ai: &str, sub: &str, prompt: &str) -> Result<Step, String> {
     reconfigure_agent(api, ai, sub, |data| {
         data.insert("prompt".into(), json!(prompt));
     })
@@ -2410,28 +2385,114 @@ pub fn prompt_is_ours(current: &str, written: &str) -> bool {
     }
 }
 
-/// The body's newer instructions into the agent, unless the user changed them there: true when
-/// the state changed (the caller saves it).
-fn refresh_prompt(api: &mut dyn Api, st: &mut State, body: &Body) -> Result<bool, String> {
+/// What came of something to write into the agent.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Done,
+    /// There was nothing to write.
+    Nothing,
+    /// Nothing was written: this MCP server is not loaded in Home Assistant, and the agent would
+    /// lose its tools ([`model::waits`]).
+    Waits(String),
+}
+
+impl State {
+    /// The agent waits for `server`: said once in the log, tried again by the thread
+    /// ([`ByItself`]).
+    fn wait_for(&mut self, server: String) {
+        let server = if server.is_empty() {
+            "MCP".into()
+        } else {
+            server
+        };
+        if self.agent_waits != server {
+            log::info!(event = "ha_setup"; "agent: written once {server} is loaded in Home Assistant");
+            self.agent_waits = server;
+        }
+    }
+}
+
+/// What the agent there is still lacks: the body's tools (`retool`), its newer instructions, web
+/// search. What has to wait ([`State::agent_waits`]) stays to be done.
+fn agent_to_date(
+    api: &mut dyn Api,
+    seen: &Seen,
+    st: &mut State,
+    body: &Body,
+    save: &dyn Fn(&State),
+) -> Result<(), String> {
+    let (ai, sub) = (st.ai_entry.clone(), st.agent_sub.clone());
+    if st.retool {
+        let mcps: Vec<String> = seen
+            .entries
+            .iter()
+            .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
+            .map(|e| mcp_api(s(e, "entry_id")))
+            .collect();
+        if let Step::Waits(server) = add_tools(api, &ai, &sub, &st.mcp_entry, &mcps)? {
+            st.wait_for(server);
+            save(st);
+            return Ok(());
+        }
+        st.retool = false;
+        st.mcp_left.clear();
+        save(st);
+    }
+    match refresh_prompt(api, st, body)? {
+        Step::Waits(server) => {
+            st.wait_for(server);
+            save(st);
+            return Ok(());
+        }
+        Step::Done => save(st),
+        Step::Nothing => {}
+    }
+    // Agents the body made before it switched web search on: once.
+    if st.agent_ours && !st.web_search_done {
+        match agent_web_search(api, &ai, &sub) {
+            Ok(Step::Waits(server)) => {
+                st.wait_for(server);
+                save(st);
+                return Ok(());
+            }
+            Ok(_) => log::info!(event = "ha_setup"; "agent: web search on"),
+            Err(e) => log::info!(event = "ha_setup"; "agent: without web search ({e})"),
+        }
+        st.web_search_done = true;
+        save(st);
+    }
+    if !st.agent_waits.is_empty() {
+        st.agent_waits.clear();
+        save(st);
+    }
+    Ok(())
+}
+
+/// The body's newer instructions into the agent, unless the user changed them there. Done: the
+/// state changed (the caller saves it).
+fn refresh_prompt(api: &mut dyn Api, st: &mut State, body: &Body) -> Result<Step, String> {
     if st.agent_sub.is_empty() || st.ai_entry.is_empty() || body.prompt.trim().is_empty() {
-        return Ok(false);
+        return Ok(Step::Nothing);
     }
     let settings = agent_settings(api, &st.ai_entry, &st.agent_sub)?;
     let Some(current) = settings.get("prompt").and_then(Value::as_str) else {
-        return Ok(false);
+        return Ok(Step::Nothing);
     };
     if current == body.prompt {
         let changed = st.prompt_written != body.prompt;
         st.prompt_written = body.prompt.clone();
-        return Ok(changed);
+        return Ok(if changed { Step::Done } else { Step::Nothing });
     }
     if !prompt_is_ours(current, &st.prompt_written) {
-        return Ok(false);
+        return Ok(Step::Nothing);
     }
-    set_prompt(api, &st.ai_entry, &st.agent_sub, &body.prompt)?;
+    let step = set_prompt(api, &st.ai_entry, &st.agent_sub, &body.prompt)?;
+    if step != Step::Done {
+        return Ok(step);
+    }
     st.prompt_written = body.prompt.clone();
     log::info!(event = "ha_setup"; "agent: newer instructions");
-    Ok(true)
+    Ok(step)
 }
 
 /// What the body writes into OpenAI's options for its language: the voice's instructions and the
@@ -2556,14 +2617,38 @@ fn refresh_speech(
     Ok(changed)
 }
 
-/// The agent's reconfigure form, filled with its current settings, changed by `change` and sent.
+/// The agent's reconfigure form, filled with its current settings, changed by `change` and sent;
+/// not sent while it does not show all the tools the agent may have.
 fn reconfigure_agent(
     api: &mut dyn Api,
     ai: &str,
     sub: &str,
     change: impl FnOnce(&mut serde_json::Map<String, Value>),
+) -> Result<Step, String> {
+    let f = model::open(api, ai, sub)?;
+    if let Some(server) = model::waits(api, &f)? {
+        return Ok(Step::Waits(server));
+    }
+    submit_changed(api, "conversation", &f, change)?;
+    Ok(Step::Done)
+}
+
+/// "Recommended" as it was (`before`: the form's data), after a form saved with it off for
+/// nothing. The tools are named too: those of a server gone meanwhile are refused by Home
+/// Assistant, where left out they would be lost.
+fn put_back(
+    api: &mut dyn Api,
+    ai: &str,
+    sub: &str,
+    before: &serde_json::Map<String, Value>,
 ) -> Result<(), String> {
-    reconfigure_sub(api, ai, "conversation", sub, change)
+    reconfigure_sub(api, ai, "conversation", sub, |d| {
+        for k in ["llm_hass_api", "recommended"] {
+            if let Some(v) = before.get(k) {
+                d.insert(k.into(), v.clone());
+            }
+        }
+    })
 }
 
 /// A subentry's reconfigure form (`kind`: its type), filled with its current settings, changed
@@ -2583,8 +2668,18 @@ fn reconfigure_sub(
                     "subentry_id": sub, "source": "reconfigure"}),
         ),
     )?;
-    let flow_id = s(&f, "flow_id").to_string();
-    let mut data = fill(&f, &serde_json::Map::new(), false);
+    submit_changed(api, kind, &f, change)
+}
+
+/// The open reconfigure form `f` of a subentry, filled, changed and sent.
+fn submit_changed(
+    api: &mut dyn Api,
+    kind: &str,
+    f: &Value,
+    change: impl FnOnce(&mut serde_json::Map<String, Value>),
+) -> Result<(), String> {
+    let flow_id = s(f, "flow_id").to_string();
+    let mut data = fill(f, &serde_json::Map::new(), false);
     change(&mut data);
     let (_, mut r) = api.rest(
         "POST",
@@ -2847,6 +2942,9 @@ pub enum SetupCmd {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SetupEvent {
+    /// What the run that starts is for (then `Busy(true)`, and all it has to say up to
+    /// `Busy(false)`).
+    Started(SetupCmd),
     /// Working (true) or done (false).
     Busy(bool),
     Rows(Vec<Row>),
@@ -3006,6 +3104,8 @@ struct ByItself {
     /// on the system's, which goes on while the device sleeps.
     last: Option<(Instant, u64)>,
     again: seal::Again,
+    /// The next try of what waits to be written into the agent.
+    agent: seal::Again,
 }
 
 impl ByItself {
@@ -3019,6 +3119,7 @@ impl ByItself {
             first_done: false,
             last: None,
             again: Default::default(),
+            agent: Default::default(),
         }
     }
 
@@ -3036,7 +3137,7 @@ impl ByItself {
 
     /// Nobody asked for anything: a minute after the start, then once a day; with "only its
     /// own room" on also between two ([`seal::Again`]), and with a long-lived token too, since the
-    /// voice depends on it.
+    /// voice depends on it. What waits to be written into the agent is tried again meanwhile.
     fn turn(
         &mut self,
         cfg: &SetupConfig,
@@ -3054,10 +3155,17 @@ impl ByItself {
             background(cfg, st, unsaved, first, ev);
             return;
         }
-        if !self.first_done || !st.room_locked {
+        if !self.first_done {
             return;
         }
         let away = cfg.presence.is_away();
+        let waits = !st.agent_waits.is_empty();
+        if self.agent.due(!waits, away, now) && waits && st.configured && cfg.auth.has_token() {
+            try_agent_again(cfg, st);
+        }
+        if !st.room_locked {
+            return;
+        }
         if !cfg.auth.has_token() {
             // Nothing can be checked any more.
             conclude(cfg, st, unsaved, Seal::default());
@@ -3110,6 +3218,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             }
             continue;
         }
+        let _ = ev.send(SetupEvent::Started(cmd.clone()));
         if ev.send(SetupEvent::Busy(true)).is_err() {
             return;
         }
@@ -3130,6 +3239,9 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 Err(e) if cmd != SetupCmd::Unlink && e != "not_admin" => {
                     log::warn!(event = "ha_setup"; "{cmd:?}: {e}");
                     conclude(&cfg, &mut st, &mut unsaved, Seal::default());
+                    if matches!(&cmd, SetupCmd::Choose(kind, _) if kind == "model") {
+                        let _ = ev.send(SetupEvent::Failed(format!("ha_failed_model\u{1f}{e}")));
+                    }
                     let _ = ev.send(SetupEvent::Rows(unreachable_rows(e)));
                     return Ok(());
                 }
@@ -3370,8 +3482,12 @@ fn background(
             st.tools_hash = b.tools_hash.clone();
             log::info!(event = "ha_setup"; "the tools changed: Home Assistant reads them again");
         }
-        if at_start && let Err(e) = refresh_prompt(&mut api, st, &body) {
-            log::warn!(event = "ha_setup"; "agent instructions: {e}");
+        if at_start {
+            match refresh_prompt(&mut api, st, &body) {
+                Ok(Step::Waits(server)) => st.wait_for(server),
+                Ok(_) => {}
+                Err(e) => log::warn!(event = "ha_setup"; "agent instructions: {e}"),
+            }
         }
         if at_start && !st.pipeline.is_empty() {
             match read(&mut api).and_then(|seen| refresh_speech(&mut api, &seen, st, &body)) {
@@ -3393,6 +3509,30 @@ fn background(
     st.checked_at = auth::now_secs();
     if let Err(e) = st.save(&cfg.state_file) {
         log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+    }
+}
+
+/// What waited for an MCP server ([`State::agent_waits`]), tried again. Quiet: nothing is wrong
+/// with the agent, it is only as it was.
+fn try_agent_again(cfg: &SetupConfig, st: &mut State) {
+    let save = |st: &State| {
+        if let Err(e) = st.save(&cfg.state_file) {
+            log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+        }
+    };
+    let r = body_of(cfg).and_then(|body| {
+        let mut api = connect(cfg)?;
+        let seen = read(&mut api)?;
+        if agent_of(&seen, st, &body).is_none() {
+            // Gone meanwhile: a repair makes another, up to date.
+            st.agent_waits.clear();
+            save(st);
+            return Ok(());
+        }
+        agent_to_date(&mut api, &seen, st, &body, &save)
+    });
+    if let Err(e) = r {
+        log::info!(event = "ha_setup"; "agent, still to be written: {e}");
     }
 }
 
@@ -3792,6 +3932,29 @@ mod tests {
                 .unwrap_or_default()
         }
 
+        /// The tools of an MCP server that is not loaded.
+        fn is_away(&self, api: &str) -> bool {
+            self.entries
+                .iter()
+                .any(|e| mcp_api(s(e, "entry_id")) == api && entry_state(e) != "loaded")
+        }
+
+        /// The user's own MCP server, its tools on the agent beside the body's.
+        fn add_server(&mut self, ai: &str) -> String {
+            let id = self.id();
+            self.entries.push(
+                json!({"entry_id": id, "domain": "mcp", "title": "Other", "state": "loaded"}),
+            );
+            let tools = &mut self.subs.get_mut(ai).unwrap()[0]["data"]["llm_hass_api"];
+            tools.as_array_mut().unwrap().push(json!(mcp_api(&id)));
+            id
+        }
+
+        fn set_state(&mut self, entry: &str, state: &str) {
+            let e = self.entries.iter_mut().find(|e| e["entry_id"] == entry);
+            e.unwrap()["state"] = json!(state);
+        }
+
         fn agent_form(&self, ai: &str, sub: Option<&str>) -> Value {
             let data = sub
                 .and_then(|id| self.subs.get(ai)?.iter().find(|x| x["subentry_id"] == id))
@@ -3804,10 +3967,21 @@ mod tests {
                 }
                 f
             };
+            // As the integrations do: only the tools that are there are offered, and shown as in use.
+            let mut tools = field("llm_hass_api", false);
+            let apis: Vec<Value> = std::iter::once("assist".to_string())
+                .chain(self.of_domain("mcp").iter().map(|e| mcp_api(e)))
+                .filter(|a| !self.is_away(a))
+                .map(|a| json!({"value": a, "label": a}))
+                .collect();
+            tools["selector"] = json!({"select": {"multiple": true, "options": apis}});
+            if let Some(Value::Array(shown)) = tools.pointer_mut("/description/suggested_value") {
+                shown.retain(|a| !self.is_away(a.as_str().unwrap()));
+            }
             let mut form = json!([
                 field("name", true),
                 field("prompt", false),
-                field("llm_hass_api", false),
+                tools,
                 field("recommended", false)
             ]);
             if matches!(self.search.get(ai), Some(&"first" | &"refuse")) {
@@ -4156,6 +4330,10 @@ mod tests {
                         json!({"type": "form", "flow_id": id, "data_schema": form})
                     }
                     ("POST", ["subentries", "flow", id]) => {
+                        let sent = body["llm_hass_api"].as_array().into_iter().flatten();
+                        if let Some(a) = sent.filter_map(Value::as_str).find(|a| self.is_away(a)) {
+                            return Err(format!("HTTP 400 not an option: {a}"));
+                        }
                         let (ai, sub) = self.flows.remove(*id).ok_or("no flow")?;
                         let mut body = body;
                         let mode = self.search.get(&ai).copied().unwrap_or("");
@@ -4778,7 +4956,7 @@ mod tests {
             prompt: agent_prompt(&dir, "it", "Alfred"),
             ..body()
         };
-        assert!(refresh_prompt(&mut ha, &mut st, &newer).unwrap());
+        assert_eq!(refresh_prompt(&mut ha, &mut st, &newer), Ok(Step::Done));
         let now = ha.subs[&ai][0]["data"]["prompt"]
             .as_str()
             .unwrap()
@@ -4786,7 +4964,7 @@ mod tests {
         assert!(now.contains("sensor.alfred_memory'"), "{now}");
         // Edited by the user: left.
         ha.subs.get_mut(&ai).unwrap()[0]["data"]["prompt"] = json!("Sei un pirata.");
-        assert!(!refresh_prompt(&mut ha, &mut st, &newer).unwrap());
+        assert_eq!(refresh_prompt(&mut ha, &mut st, &newer), Ok(Step::Nothing));
         assert_eq!(ha.subs[&ai][0]["data"]["prompt"], "Sei un pirata.");
     }
 
@@ -4805,7 +4983,7 @@ mod tests {
             prompt: "Sei Alfred, dai del Lei.".into(),
             ..body()
         };
-        assert!(refresh_prompt(&mut ha, &mut st, &newer).unwrap());
+        assert_eq!(refresh_prompt(&mut ha, &mut st, &newer), Ok(Step::Done));
         let d = &ha.subs[&ai][0]["data"];
         assert_eq!(d["prompt"], "Sei Alfred, dai del Lei.");
         assert_eq!(d["reasoning_effort"], "low", "the model page as it was");
@@ -4814,6 +4992,127 @@ mod tests {
             ha.flows.is_empty() && ha.steps.is_empty(),
             "no flow left open"
         );
+    }
+
+    /// A form does not show the tools of a server that is not loaded, and what it does not show
+    /// would be lost: the instructions wait, and are written when it is back.
+    #[test]
+    fn newer_instructions_never_cost_the_agent_its_tools() {
+        for search in ["", "model"] {
+            let file = tmp("prompt-away");
+            let mut ha = FakeHa::new();
+            let ai = ha.add_ai();
+            ha.search.insert(ai.clone(), search);
+            let mut st = State::default();
+            run(&mut ha, &mut st, &file, Scope::Missing);
+            let other = ha.add_server(&ai);
+            let newer = Body {
+                prompt: "Sei Alfred, dai del Lei.".into(),
+                ..body()
+            };
+            for (away, title) in [(other, "Other"), (st.mcp_entry.clone(), "Alfred")] {
+                ha.subs.get_mut(&ai).unwrap()[0]["data"]["prompt"] = json!("Sei Alfred.");
+                st.prompt_written = "Sei Alfred.".into();
+                let before = ha.subs[&ai][0]["data"].clone();
+                ha.set_state(&away, "setup_retry");
+                let step = refresh_prompt(&mut ha, &mut st, &newer);
+                assert_eq!(step, Ok(Step::Waits(title.into())));
+                assert_eq!(ha.subs[&ai][0]["data"], before);
+                assert_eq!(st.prompt_written, "Sei Alfred.");
+                assert!(ha.flows.is_empty(), "no flow left open");
+
+                ha.set_state(&away, "loaded");
+                assert_eq!(refresh_prompt(&mut ha, &mut st, &newer), Ok(Step::Done));
+                let mut want = before;
+                want["prompt"] = json!(newer.prompt);
+                assert_eq!(ha.subs[&ai][0]["data"], want);
+                assert_eq!(st.prompt_written, newer.prompt);
+            }
+        }
+    }
+
+    /// The body's tools (after their integration was made again) and the web search wait too; the
+    /// repair goes on without them, and whatever comes next finds them still to be done.
+    #[test]
+    fn a_repair_never_costs_the_agent_its_tools() {
+        let (mut ha, mut st, file, ai) = with_ai("agent-away");
+        let own = json!(mcp_api(&st.mcp_entry));
+        let other = ha.add_server(&ai);
+        let both = json!([own, mcp_api(&other)]);
+        ha.search.insert(ai.clone(), "model");
+        ha.set_state(&other, "setup_retry");
+
+        st.web_search_done = false;
+        let before = ha.subs[&ai][0]["data"].clone();
+        let rows = run(&mut ha, &mut st, &file, Scope::Missing);
+        assert_eq!(level(&rows, "agent").0, Level::Ok, "{rows:?}");
+        assert_eq!(ha.subs[&ai][0]["data"], before);
+        assert!(!st.web_search_done && st.agent_waits == "Other");
+        run(&mut ha, &mut st, &file, Scope::Row("agent".into()));
+        assert_eq!(ha.subs[&ai][0]["data"], before);
+        assert!(st.retool && State::load(&file) == st);
+        assert!(ha.flows.is_empty() && ha.steps.is_empty());
+
+        ha.set_state(&other, "loaded");
+        run(&mut ha, &mut st, &file, Scope::Missing);
+        let d = &ha.subs[&ai][0]["data"];
+        assert_eq!(
+            (&d["llm_hass_api"], &d["web_search"]),
+            (&both, &json!(true))
+        );
+        assert!(!st.retool && st.web_search_done && st.agent_waits.is_empty());
+
+        // "Only its own room" takes the others off, there or not.
+        ha.set_state(&other, "setup_retry");
+        set_only_tools(&mut ha, &ai, &st.agent_sub, &st.mcp_entry).unwrap();
+        assert_eq!(ha.subs[&ai][0]["data"]["llm_hass_api"], json!([own]));
+    }
+
+    /// The thread tries again by itself what waited, and calls nobody for it.
+    #[test]
+    fn what_waits_for_a_server_is_written_when_it_is_back() {
+        let (ha, url, file, ai) = sealed_on_the_network("agent-again");
+        let other = ha.lock().unwrap().add_server(&ai);
+        ha.lock().unwrap().set_state(&other, "setup_retry");
+        let presence = Presence::default();
+        presence.set(true);
+        let mut cfg = config_on(&url, &file, &presence);
+        cfg.prompt = "Sei Alfred, dai del Lei.".into();
+        let (ev, told) = channel();
+        let mut st = State::load(&file);
+        background(&cfg, &mut st, &mut Unsaved::default(), true, &ev);
+        assert_eq!(State::load(&file).agent_waits, "Other");
+        let told: Vec<_> = told.try_iter().collect();
+        assert!(told.contains(&SetupEvent::Attention(false)), "{told:?}");
+
+        let (ev, told) = channel();
+        let (t, wall) = (Instant::now(), auth::now_secs());
+        let mut by_itself = ByItself::new(t);
+        by_itself.first_done = true;
+        let mut turn = |s: u64| {
+            let mut st = State::load(&file);
+            let now = (t + Duration::from_secs(s), wall + s);
+            by_itself.turn(&cfg, &mut st, &mut Unsaved::default(), &ev, now);
+            let d = ha.lock().unwrap().subs[&ai][0]["data"].clone();
+            (d["prompt"] == cfg.prompt.as_str(), State::load(&file))
+        };
+        // Tried at 90, and still away.
+        for s in [60, 90] {
+            let (written, st) = turn(s);
+            assert!(!written && st.agent_waits == "Other");
+        }
+        ha.lock().unwrap().set_state(&other, "loaded");
+        assert!(!turn(91).0, "not at every turn");
+        let (written, st) = turn(200);
+        assert!(written && st.agent_waits.is_empty());
+        assert_eq!(st.prompt_written, cfg.prompt);
+        let own = mcp_api(&st.mcp_entry);
+        assert_eq!(
+            ha.lock().unwrap().subs[&ai][0]["data"]["llm_hass_api"],
+            json!([own, mcp_api(&other)])
+        );
+        assert_eq!(told.try_iter().count(), 0);
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     #[test]
@@ -6617,6 +6916,28 @@ mod tests {
                 _ => None,
             });
             assert_eq!(rows, locked.then_some(Level::Bad), "{told:?}");
+        }
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// A model chosen while Home Assistant does not answer was not changed, and that is said; each
+    /// run says what it is for.
+    #[test]
+    fn a_model_chosen_with_home_assistant_away() {
+        let file = tmp("model-away");
+        let setup = thread_on("http://127.0.0.1:1", &file, &Presence::default());
+        let choose = SetupCmd::Choose("model".into(), "m-new".into());
+        for (cmd, fails) in [(SetupCmd::Check, false), (choose, true)] {
+            setup.tx.send(cmd.clone()).unwrap();
+            let mut told = Vec::new();
+            while told.last() != Some(&SetupEvent::Busy(false)) {
+                told.push(setup.rx.recv_timeout(LONG).unwrap());
+            }
+            assert_eq!(told[0], SetupEvent::Started(cmd));
+            let failed = told.iter().any(
+                |e| matches!(e, SetupEvent::Failed(why) if why.starts_with("ha_failed_model\u{1f}")),
+            );
+            assert_eq!(failed, fails, "{told:?}");
         }
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }

@@ -40,6 +40,12 @@ struct Ha {
     /// Flows closed, and those closed that were over already (404).
     closed: u32,
     late: u32,
+    /// The MCP servers that are not loaded: the form neither offers nor shows their tools.
+    away: Vec<&'static str>,
+    /// The ones switched off by the user.
+    disabled: Vec<&'static str>,
+    /// The one that goes away once the agent is saved.
+    leaves: Option<&'static str>,
 }
 
 const PROMPT: &str = "You are Alfred.";
@@ -66,6 +72,9 @@ impl Ha {
             saves: 0,
             closed: 0,
             late: 0,
+            away: Vec::new(),
+            disabled: Vec::new(),
+            leaves: None,
         }
     }
 
@@ -86,13 +95,23 @@ impl Ha {
         let list = json!({"select": {"options": options, "mode": "dropdown"}});
         let off = json!({"field": "recommended", "value": false});
         let on = d.get("recommended") == Some(&json!(true));
+        // As the integrations do: only what is loaded is offered, and shown as in use.
+        let there = |id: &str| !self.away.contains(&id) && !self.disabled.contains(&id);
+        let apis: Vec<Value> = [("mcp-one", "One"), ("mcp-two", "Two")]
+            .iter()
+            .filter(|(id, _)| there(id))
+            .map(|(id, name)| json!({"value": id, "label": name}))
+            .collect();
+        let mut tools = field(
+            "llm_hass_api",
+            json!({"selector": {"select": {"multiple": true, "options": apis}}}),
+        );
+        if let Some(Value::Array(shown)) = tools.pointer_mut("/description/suggested_value") {
+            shown.retain(|v| there(v.as_str().unwrap()));
+        }
         let first = vec![
             field("prompt", json!({"selector": {"template": {}}})),
-            field(
-                "llm_hass_api",
-                json!({"selector": {"select": {"multiple": true, "options": [
-                    {"value": "mcp-one", "label": "One"}, {"value": "mcp-two", "label": "Two"}]}}}),
-            ),
+            tools,
         ];
         // The switch has a default, not a suggested value.
         let switch = json!({"name": "recommended", "type": "boolean", "required": true,
@@ -158,6 +177,7 @@ impl Ha {
     fn save(&mut self, sub: String, d: Map<String, Value>) -> Value {
         self.saves += 1;
         self.data.insert(sub, Value::Object(d));
+        self.away.extend(self.leaves.take());
         json!({"type": "abort", "flow_id": "f1", "reason": "reconfigure_successful"})
     }
 
@@ -244,6 +264,18 @@ impl Api for Ha {
         path: &str,
         body: Option<Value>,
     ) -> Result<(u16, Value), String> {
+        if path == "/api/config/config_entries/entry" {
+            let entry = |id: &str, title: &str| {
+                let api = format!("mcp-{id}");
+                let off = self.disabled.contains(&api.as_str());
+                let loaded = !off && !self.away.contains(&api.as_str());
+                json!({"entry_id": id, "domain": "mcp", "title": title,
+                    "disabled_by": off.then_some("user"),
+                    "state": if loaded { "loaded" } else { "setup_retry" }})
+            };
+            let ai = json!({"entry_id": "ai", "domain": "ai", "title": "AI", "state": "loaded"});
+            return Ok((200, json!([ai, entry("one", "One"), entry("two", "Two")])));
+        }
         let at = path
             .strip_prefix("/api/config/config_entries/subentries/flow")
             .unwrap();
@@ -516,6 +548,80 @@ fn what_is_refused_changes_nothing() {
     ha.tidy();
     // The agent deleted in Home Assistant.
     assert!(read(&mut ha, "ai", "gone", false).is_err());
+}
+
+/// A form does not show the tools of a server that is not loaded, and what it does not show would
+/// be lost: the model waits.
+#[test]
+fn the_tools_of_a_server_that_is_away_are_not_lost() {
+    let ours = json!({"recommended": false, "chat_model": "m-old", "model": "m-old"});
+    for shape in [
+        Shape::Together(true),
+        Shape::Pages,
+        Shape::Again,
+        Shape::Plain,
+    ] {
+        for away in ["mcp-one", "mcp-two"] {
+            let mut ha = Ha::new(shape, ours.clone());
+            ha.away = vec![away];
+            let before = ha.ours().clone();
+            let pick = if shape == Shape::Pages {
+                RECOMMENDED
+            } else {
+                "m-new"
+            };
+            let e = ha.change(pick).unwrap_err();
+            let name = if away == "mcp-one" { "One" } else { "Two" };
+            assert_eq!(
+                (e.key, e.why.as_str()),
+                ("ha_failed_model_tools", name),
+                "{shape:?}"
+            );
+            assert_eq!((ha.ours(), ha.saves), (&before, 0), "{shape:?}");
+            ha.tidy();
+            // Back: the model changes, and the tools are still there.
+            ha.away.clear();
+            ha.change(pick).unwrap();
+            assert_eq!(ha.saves, 1);
+            ha.tidy();
+        }
+    }
+    // One the user switched off is not waited for.
+    let mut ha = Ha::new(Shape::Together(true), ours);
+    ha.data["ours"]["llm_hass_api"] = json!(["mcp-one"]);
+    ha.disabled = vec!["mcp-two"];
+    ha.change("m-new").unwrap();
+    assert_eq!(ha.ours()["llm_hass_api"], json!(["mcp-one"]));
+}
+
+/// Looking for the model may save the form too, where there is nothing behind "recommended".
+#[test]
+fn looking_for_the_model_does_not_lose_the_tools_either() {
+    for (sub, on) in [("bare-on", true), ("bare-off", false)] {
+        let mut ha = Ha::new(Shape::Bare, json!({"recommended": on}));
+        let ours = ha.data["ours"].clone();
+        // Not the other tests' agent: the form is remembered.
+        ha.data.insert(sub.into(), ours.clone());
+        ha.away = vec!["mcp-two"];
+        let (_, m) = read(&mut ha, "ai", sub, true).unwrap();
+        assert_eq!((&ha.data[sub], ha.saves), (&ours, 0));
+        assert_eq!(m.map(|m| m.unread), on.then_some(true), "still to be read");
+        ha.tidy();
+        // Gone only after the first save: putting "recommended" back does not write without it.
+        ha.away.clear();
+        ha.leaves = Some("mcp-two");
+        read(&mut ha, "ai", sub, true).unwrap();
+        assert_eq!(ha.data[sub]["llm_hass_api"], json!(["mcp-one", "mcp-two"]));
+    }
+}
+
+/// The list asked for did not come: it is not said that there is none.
+#[test]
+fn a_list_that_could_not_be_read() {
+    let mut ha = Ha::new(Shape::Again, json!({"recommended": true}));
+    ha.broken = Some(1);
+    assert!(ha.read(true).unwrap().unread);
+    ha.tidy();
 }
 
 #[test]

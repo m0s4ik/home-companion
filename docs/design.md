@@ -102,15 +102,20 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
-- **Which devices** (`crates/brain/src/aim.rs`): models leave the room out, make one up, or give a name that fits
-  several devices, so the sentence Home Assistant transcribed is weighed against the exposed devices and the areas (names,
-  aliases, floors). What it names wins over what the model says; with no room in it, it is this device's room; a room
-  that only the model says, or a place not known here ("the cellar"), is refused, with what to do instead, never tried.
-  What the sentence leaves out ("all the lights but the kitchen") is never touched, and a room that is only where the
-  user is going, or the place of another command, is not taken for this one's. A follow-up ("and in the kitchen?", "yes,
-  that one") is read with the last two minutes of talk. Without a sentence (Home Assistant's text chat) the model is
-  taken at its word. The same sentence corrects `repeat` ("every weekday" is not `daily`). All of it comes **before**
-  the gates, which judge the devices chosen.
+- **Which devices** (`crates/brain/src/aim.rs`): models sometimes make up a room nobody said. The model understands the
+  sentence, the brain only checks facts. With the target the model quotes the user's own words for it (`place_words`),
+  and they must be in the sentence Home Assistant transcribed, or, in a follow-up ("and in the kitchen?", "yes, that
+  one"), in the last two minutes of talk. No words, or words that name nothing (the verb, a courtesy, a time, "the
+  light", "here"): this device's room, and a call for any other place is refused, unless it is for the only fan, heating
+  or TV of the house. Words that were said: the call is done **as it is**, unless they are the very name of another room
+  or device; a name that devices of several rooms share, their room's own name left out ("Kitchen chandelier"), is this
+  room's, or it is asked. The brain never swaps one target for another: it does what it was given, or refuses with what
+  to do instead. The whole house needs words that say all of it ("all the lights"), or something left out in the
+  sentence, which is a parameter (`except`), and no room, nor "here", in the same command. A repeat has its own words
+  (`repeat_words`), which must say how often, and `daily` is refused when they were "every weekday" or "on Mondays".
+  Without `place_words` (older instructions) the name of the room or of the device must be in the sentence. Without a
+  sentence (Home Assistant's text chat) the model is taken at its word. All of it comes **before** the gates, which
+  judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
@@ -312,6 +317,32 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **Sound without words**: a "sì" may be too short for Vosk, which then gives an empty text, as a cough does. After a
+  question of Alfred's (the brain's Yes/No one included) the listening goes on here: what is said next is judged on its
+  own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the
+  last sound for 3 s does the audio go to Home Assistant (`Limits::asked_silence_s`: an answer said 2.2 s after a noise
+  still finds the listening open, and a short "sì" does not wait longer than that). A noise that goes on and on, with
+  never such a silence, is not sent. If the helper dies meanwhile, nobody can say any more that there were no words:
+  the audio goes at once and live, as any request without the reflexes, and none of what follows applies. Otherwise:
+  - **Not the cue's echo**: a sound that starts with the listening cue and ends within 1.2 s (`CUE_ECHO_S`; the cue
+    lasts 0.72 s) is nobody speaking, and nothing is sent. A short "sì" said over the cue is lost with it.
+  - **Never an error**: whatever Home Assistant answers, or if it does not, the listening closes without a sound.
+  - **To the brain's Yes/No question** the pipeline ends at speech-to-text (`run-pipeline` asr → asr), so no model
+    hears what a transcription makes up for a noise. Only one plain word is a yes: "sì", "yes" or "ja", however written
+    (`plain_yes`); it goes to the brain as the reflex would have. Anything else, a "no" too, answers nothing: the
+    question stays on the screen with its buttons. One that needs the PIN is not touched by any of this.
+  - **Once in a row**: if the next listening has no words either, nothing is sent and the wake word is needed again,
+    so that noise and made-up words cannot keep a conversation going. The brain's Yes/No question is not counted: two
+    short "sì", to Alfred's question and then to the brain's, both arrive. It cannot go round either, as only the
+    transcript comes back: the model asks nothing more and the microphone does not open again.
+
+  After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
+  dropped if nothing follows.
+- **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given. For
+  the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,
+  so the brain gets a turn in which nobody asked for anything ("…", `nobodys_turn`), open as long as the run is: its
+  check that the user asked refuses to write, whatever was asked for a moment before, and the house does not move
+  (`home_control`, `home_later`).
 - **Isolation**: Vosk runs in a **helper process** (`home-companion-reflex`) started by the body, so a crash in its
   C++ code cannot take the screen down; the body restarts it with a growing pause and never waits for it. About
   140 MB with a language model loaded.

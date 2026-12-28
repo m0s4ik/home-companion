@@ -26,7 +26,7 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod planned;
-pub(crate) use planned::{TIMES, is_number};
+pub(crate) use planned::is_time;
 
 pub struct Brain {
     cfg: Config,
@@ -192,10 +192,13 @@ fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
 /// The ids `heard` gives its turns (the body never uses this bit).
 const LEGACY_TURN: u64 = 1 << 62;
 
-/// `area` of the house tools.
-const AREA_SAID: &str = "every device of this room (with domain), or of the 'whole house': only what the user \
-     said, in their words. Leave it out when they said no room. What they leave out ('all but the \
-     kitchen') is kept out by itself";
+/// Which devices a house command is for ([`crate::aim`]): what both tools take.
+const PLACE_WORDS: &str = "only the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'the \
+     lamp in the hall', 'all the lights'), not the verb or the time, copied from this request, or from the turn \
+     just before if they go on from it. '' if they named none ('accendi la luce', 'close the blind')";
+const AREA: &str = "the room the user named: every device of this domain in it; 'whole house' only if they said all \
+     of them. Leave it out when they named no room";
+const EXCEPT: &str = "the rooms or devices the user wants left out: ['kitchen'] for 'all the lights but the kitchen'";
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
      the user's choice): tell the user to use the Home Assistant app";
@@ -1734,6 +1737,7 @@ impl Brain {
             "list_add" if !self.asked_going_on(ASK_ADD) => Err(NOT_ASKED.into()),
             "list_done" | "list_remove" if !self.asked(ASK_REMOVE) => Err(NOT_ASKED.into()),
             "schedule" if !self.asked_going_on(ASK_REMIND) => Err(NOT_ASKED.into()),
+            "home_control" | "home_later" if self.nobody_spoke() => Err(NOBODY_SPOKE.into()),
             "home_later" if !self.asked_for_later() => Err(planned::NO_TIME_SAID.into()),
             "list_add" | "list_read" | "list_done" | "list_remove" => match self.ha() {
                 Some(ha) => self.pick_list(&s("list")).and_then(|(entity, name)| {
@@ -2379,21 +2383,20 @@ impl Brain {
             v.push(ToolSpec {
                 name: "home_control",
                 description: "Do something on a device NOW (at a time or after a while: home_later), \
-                              at once (no need to call home_entities first: \
-                              entity_id may be the device's name as the user said it): a service of \
-                              its own domain (light: turn_on, \
-                              turn_off, toggle with data brightness_pct; cover: open_cover, \
-                              close_cover, stop_cover, set_cover_position with data position; climate: \
-                              set_temperature with data temperature; media_player: media_pause, \
-                              volume_set…). If the result has asked, say nothing: the question is on \
-                              the screen and the device listens for the answer. Locks, alarms, doors, \
-                              gates and garage doors are never controlled by voice. For a whole room or \
-                              several devices ('spegni le luci del soggiorno', 'turn off the kitchen \
-                              lights') give area (and domain) or entity_ids instead of entity_id: one \
-                              call does every device that may be done at once, and says which ones; \
-                              never pick just one of them. If the user said no room ('accendi la luce', \
-                              'close the blind'), leave area and entity_id out and give domain: this \
-                              device's room is meant. Never guess a room.",
+                              at once (home_entities first is not needed): a service of its own \
+                              domain (light: turn_on, turn_off, toggle with data brightness_pct; \
+                              cover: open_cover, close_cover, stop_cover, set_cover_position; \
+                              climate: set_temperature; media_player: media_pause, volume_set…). If \
+                              the result has asked, say nothing: the question is on the screen and \
+                              the device listens for the answer. Never locks, alarms, doors, gates or \
+                              garage doors. One device: entity_id, its id or its name as the user \
+                              said it. A whole room or several devices: area (and domain) or \
+                              entity_ids, in one call; never pick just one of them. Always copy into \
+                              place_words the user's own words for the room or the device, without \
+                              the verb: 'spegni la luce in cucina' = area Cucina, place_words 'in \
+                              cucina'. They named none ('accendi la luce') = place_words '' and \
+                              domain, no area and no entity_id: this device's room is meant. 'All the \
+                              lights' = area 'whole house'. Never guess a room.",
                 parameters: obj(
                     json!({
                         "entity_id": {"type": "string"},
@@ -2409,11 +2412,13 @@ impl Brain {
                                 "volume_level": {"type": "number"}
                             }},
                         "confirm_id": {"type": "integer", "description": "ignored"},
-                        "area": {"type": "string", "description": AREA_SAID},
+                        "place_words": {"type": "string", "description": PLACE_WORDS},
+                        "area": {"type": "string", "description": AREA},
+                        "except": {"type": "array", "items": {"type": "string"}, "description": EXCEPT},
                         "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
                         "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"}
                     }),
-                    &["service"],
+                    &["service", "place_words"],
                 ),
             });
             v.push(planned::spec());
@@ -2480,6 +2485,12 @@ impl Brain {
         self.asked_in_turn(|t| {
             asked_in(&t.text, words) || t.before.iter().any(|s| asked_in(s, words))
         })
+    }
+
+    /// The turn is the one in which nobody said a thing ("…": the transcription wrote its own
+    /// prompt back). No sentence names a room there, so that this one would be meant.
+    fn nobody_spoke(&self) -> bool {
+        !self.asked_in_turn(|t| t.text.chars().any(char::is_alphanumeric))
     }
 
     fn asked_in_turn(&self, test: impl Fn(&Turn) -> bool) -> bool {
@@ -2656,14 +2667,18 @@ impl Brain {
         self.home(fresh).map(|h| h.entities)
     }
 
-    /// The open turn, while it is what the user just said.
-    fn heard_now(&self) -> Option<Turn> {
-        self.open_turn()
-            .filter(|t| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS)
+    /// What the user just said, when it was heard (not in the text chat).
+    fn heard_now(&self) -> Option<crate::aim::Said> {
+        let now = |t: &Turn| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS;
+        self.open_turn().filter(now).map(|t| crate::aim::Said {
+            text: t.text,
+            talk: t.talk,
+            follows: t.follows,
+        })
     }
 
-    /// The actions of `home_control`'s arguments, aimed by what the user said (aim.rs), before
-    /// any gate.
+    /// The actions of `home_control`'s arguments, checked with what the user said (aim.rs),
+    /// before any gate.
     fn aimed(&self, home: &crate::ha::Home, args: &Value) -> Result<Vec<Action>, String> {
         let own = self.satellite();
         let here = home.satellites.iter().find(|(id, _)| *id == own);
@@ -2671,15 +2686,7 @@ impl Brain {
             exposed: &home.entities,
             rooms: &home.rooms,
             here: here.map_or("", |(_, area)| area),
-            said: self.heard_now().map(|t| crate::aim::Said {
-                text: t.text,
-                talk: t.talk,
-                follows: t.follows,
-            }),
-            lang: self
-                .has_words()
-                .then(|| crate::house::Lang::of(&self.language())),
-            name: &self.name,
+            said: self.heard_now(),
         };
         crate::house::plan(&aim, args, &|e| self.gate_of(e) == Gate::Never)
     }
@@ -4016,6 +4023,9 @@ fn external(s: &str, max: usize) -> String {
 /// What a writing tool says when the user did not ask for it.
 const NOT_ASKED: &str = "the user did not ask for this: nothing was written. Answer the question itself \
      (say plainly when you cannot know, e.g. no web search)";
+/// What a house command says in a turn without words.
+const NOBODY_SPOKE: &str = "nobody said anything, the user did not ask for this: nothing was done. Do not \
+     call it again";
 /// Words of a request to put something on a list (Italian, English, Dutch and German, lower case;
 /// a word's start is enough: "aggiung" for aggiungi, aggiungere).
 const ASK_ADD: &[&str] = &[

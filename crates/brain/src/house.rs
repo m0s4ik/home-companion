@@ -13,7 +13,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::aim::Aim;
+use crate::aim::{Aim, Call};
 use crate::ha::Entity;
 use crate::later::{Days, Timing, Zone};
 
@@ -281,39 +281,32 @@ pub fn plan(
     }
     let mut ids = strings(args.get("entity_id"));
     ids.extend(strings(args.get("entity_ids")));
-    let mut targets: Vec<Entity> = Vec::new();
-    let can = |e: &Entity| canonical(e.domain(), service).is_ok();
-    let named = |id: &String| aim.device(id, get("area"), &can);
-    let in_room = |domain: &str| aim.area(get("area"), domain, &|e| never(e) || can(e));
+    let mut domain = get("domain").trim_end_matches('.').to_lowercase();
+    let area = get("area");
+    let heard = aim.said.is_some();
     // "light" for "turn on the light" is a kind, not a device.
-    let kind = match ids.as_slice() {
-        [one] if aim.said.is_some() => Some(one.trim_end_matches('.')).filter(|d| row(d).is_some()),
-        _ => None,
-    };
-    if let Some(domain) = kind {
-        targets = match in_room(domain) {
-            Ok(there) => there,
-            // The one fan of the house, for "the fan" where there is none.
-            Err(e) if get("area").is_empty() && !aim.says_where() => {
-                vec![named(&ids[0]).map_err(|_| e)?]
-            }
-            Err(e) => return Err(e),
-        };
-    } else if !ids.is_empty() {
-        for id in &ids {
-            targets.push(named(id)?);
+    if let [one] = ids.as_slice() {
+        let kind = one.trim_end_matches('.').to_lowercase();
+        if heard && row(&kind).is_some() && aim.is_kind(&kind, area) {
+            domain = kind;
+            ids.clear();
         }
-    } else {
-        let domain = get("domain").trim_end_matches('.').to_lowercase();
-        // Without one: lights, or the first kind that takes the service ("close_cover").
-        let takes = |d: &str| canonical(d, service).is_ok();
-        let first = SERVICES.iter().map(|(d, _)| *d).find(|d| takes(d));
-        let domain = match domain.as_str() {
-            "" => first.unwrap_or("light"),
-            d => d,
-        };
-        targets = in_room(domain)?;
     }
+    let can = |domain: &str| canonical(domain, service).is_ok();
+    if domain.is_empty() {
+        // Lights, or the first kind that takes the service ("close_cover").
+        let first = SERVICES.iter().map(|(d, _)| *d).find(|d| can(d));
+        domain = first.filter(|_| heard).unwrap_or("light").into();
+    }
+    let words = args.get("place_words").filter(|w| !w.is_null());
+    let call = Call {
+        ids,
+        area,
+        domain: &domain,
+        words: words.map(|w| strings(Some(w)).join(" ")),
+        except: strings(args.get("except")),
+    };
+    let mut targets = aim.targets(&call, &|e| can(e.domain()))?;
     let mut seen: Vec<String> = Vec::new();
     targets.retain(|e| {
         let new = !seen.contains(&e.entity_id);
@@ -960,7 +953,13 @@ mod tests {
                 });
             }
         }
-        plan(&Aim::unheard(h, &rooms), args, never)
+        let aim = Aim {
+            exposed: h,
+            rooms: &rooms,
+            here: "",
+            said: None,
+        };
+        plan(&aim, args, never)
     }
 
     fn ent(id: &str, name: &str, area: &str) -> Entity {

@@ -693,6 +693,7 @@ fn replay(
             limits,
             vad: &vad,
             answering: false,
+            asked: false,
             elapsed_s: pos,
         };
         let mut v = Verdict::Hold;

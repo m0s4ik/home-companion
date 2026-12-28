@@ -10608,6 +10608,142 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A model picked while the page's own check is at work: the outcome is said once the model was
+    /// tried, not at the end of a check; and what is left to fix is not taken for a refusal.
+    #[test]
+    fn the_outcome_of_a_model_is_its_own() {
+        use crate::ha::setup::model::Model;
+        use crate::ha::setup::{Choices, Level, Pick, Row, Setup, SetupCmd, SetupEvent};
+        let (ui, dir, rx) = headless_ui_rx("ha-model-run");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let tell = |evs: Vec<SetupEvent>| {
+            for e in evs {
+                events.send(e).unwrap();
+            }
+            ui.poll_ha();
+        };
+        // What the setup's thread says of one run.
+        let run = |cmd: &SetupCmd, said: Vec<SetupEvent>| {
+            tell(vec![
+                SetupEvent::Started(cmd.clone()),
+                SetupEvent::Busy(true),
+            ]);
+            tell(said);
+            tell(vec![SetupEvent::Busy(false)]);
+        };
+        let row = |level, key: &str| {
+            SetupEvent::Rows(vec![Row {
+                id: "agent".into(),
+                level,
+                key: key.into(),
+                args: Vec::new(),
+                repair: false,
+            }])
+        };
+        let model = |unread| {
+            let pick = |id: &str| Pick {
+                id: id.into(),
+                name: id.to_uppercase(),
+            };
+            SetupEvent::Choices(Choices {
+                model: Some(Box::new(Model {
+                    now: if unread { "" } else { "old" }.into(),
+                    recommended: Some(if unread { "" } else { "old" }.into()),
+                    offered: if unread {
+                        Vec::new()
+                    } else {
+                        vec![pick("old"), pick("new")]
+                    },
+                    unread,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        };
+        let words = || -> Vec<String> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Say(s)) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        };
+        let check = SetupCmd::Check;
+        let choose = SetupCmd::Choose("model".into(), "new".into());
+        let pick = || {
+            w.invoke_ha_pick("model".into());
+            w.invoke_ha_picked("new".into());
+        };
+        let refused = || SetupEvent::Failed("ha_failed_model\u{1f}not_supported".into());
+
+        w.set_page("ha".into());
+        run(&check, vec![row(Level::Ok, "ha_agent_ok"), model(false)]);
+        let _ = (asked(), words());
+        // The check of the page, still at work when the model is picked.
+        ui.ha_page_opened();
+        tell(vec![
+            SetupEvent::Started(check.clone()),
+            SetupEvent::Busy(true),
+        ]);
+        pick();
+        w.set_page("ha".into());
+        ui.ha_page_opened();
+        tell(vec![SetupEvent::Busy(false)]);
+        let sent = asked();
+        assert_eq!(sent.last(), Some(&choose), "{sent:?}");
+        // Another check that was on its way before the choice.
+        run(&check, vec![row(Level::Ok, "ha_agent_ok")]);
+        assert!(!w.get_ha_done() && w.get_ha_popup(), "not tried yet");
+        assert_eq!(words(), Vec::<String>::new());
+        run(&choose, vec![refused(), row(Level::Ok, "ha_agent_ok")]);
+        assert!(w.get_ha_line().contains("not_supported"));
+        assert!(!w.get_ha_done() && !w.get_ha_busy());
+        assert_eq!(words(), Vec::<String>::new());
+        w.invoke_ha_dismiss();
+
+        // A failed check before it is not its failure.
+        pick();
+        run(
+            &check,
+            vec![SetupEvent::Failed("ha_failed\u{1f}gone".into())],
+        );
+        run(&choose, vec![row(Level::Ok, "ha_agent_ok")]);
+        assert!(w.get_ha_done() && w.get_ha_line().is_empty());
+        assert_eq!(words(), ["All set."]);
+
+        // Changed, with something else to fix as before: said, and it is not "all set".
+        w.invoke_ha_dismiss();
+        pick();
+        run(&choose, vec![row(Level::Bad, "ha_mcp_missing")]);
+        assert!(!w.get_ha_done() && !w.get_ha_busy());
+        assert!(words()[0].starts_with("The model is changed"));
+
+        // The list of the models: awaited until its own run is over, and then said not to have come.
+        tell(vec![SetupEvent::Choices(Choices::default())]);
+        run(&check, vec![model(true)]);
+        let _ = asked();
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [SetupCmd::Models]);
+        run(&check, vec![model(true)]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        run(&SetupCmd::Models, Vec::new());
+        let hint = w.get_ha_pick_hint();
+        assert!(hint.contains("did not give the list"), "{hint}");
+        // Opened again, asked again.
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [SetupCmd::Models]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        run(&SetupCmd::Models, vec![model(false)]);
+        assert_eq!(slint::Model::row_count(&w.get_ha_pick_rows()), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The first setup: the room is asked once by itself after the link, again if nobody answered,
     /// and the name it gives keeps the page busy until the body starts again.
     #[test]

@@ -364,8 +364,10 @@ fn reminders_and_commands_in_one_list() {
 fn a_blind_asks_now_with_the_day_and_the_time() {
     let mut l = L::speaking("blind", "it");
     let args = json!({"entity_id": "cover.kids", "service": "set_cover_position",
-        "data": {"position": 20}, "when": EIGHT, "repeat": "weekdays"});
-    l.request(json!({"cmd": "turn", "id": 1, "text": "ogni mattina alle otto metti la tapparella al 20%"}));
+        "data": {"position": 20}, "when": EIGHT, "repeat": "weekdays",
+        "repeat_words": "ogni mattina feriale"});
+    l.request(json!({"cmd": "turn", "id": 1,
+        "text": "ogni mattina feriale alle otto metti la tapparella al 20%"}));
     let r = l.call("home_later", args.clone());
     let text = "Dal lunedì al venerdì alle 8:00 sposto Kids blind al 20%?";
     assert_eq!(r["asked"]["question"], text, "{r}");

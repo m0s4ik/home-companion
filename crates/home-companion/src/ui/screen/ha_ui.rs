@@ -115,8 +115,11 @@ pub(super) struct HaPage {
     /// A run asked by the user left something to fix: the page says it tried, and the Home
     /// Assistant button opens the view again.
     pub tried: bool,
-    /// The run asked is another model for the agent: refused, there is nothing to fix.
-    pub model_run: bool,
+    /// The run asked by the user, and the one at work now (a check by itself may come before).
+    pub run: Option<SetupCmd>,
+    pub at_work: Option<SetupCmd>,
+    /// The list of the models was asked for and did not come.
+    pub list_failed: bool,
     /// Asked while the check by itself was running: next.
     pub queued: Option<SetupCmd>,
     /// `--state ha`: set up already (no state file).
@@ -124,8 +127,14 @@ pub(super) struct HaPage {
 }
 
 /// The page of the agent's model: the line over the list and the list (id, name, in use).
-fn model_pick(m: &Model, text: impl Fn(&str) -> String) -> (String, Vec<(String, String, bool)>) {
+/// `failed`: the list did not come.
+fn model_pick(
+    m: &Model,
+    failed: bool,
+    text: impl Fn(&str) -> String,
+) -> (String, Vec<(String, String, bool)>) {
     let mut hint = text(match (m.unread, m.offered.is_empty()) {
+        (true, _) if failed => "ha_choice_model_unread",
         (true, _) => "ha_choice_model_reading",
         (_, true) => "ha_choice_model_free",
         _ => "ha_choice_model_hint",
@@ -241,8 +250,12 @@ impl<S: Screen> Ui<S> {
     }
 
     pub(super) fn ha_page_opened(&self) {
-        // A run asked by the user is on already: its rows are coming.
-        if !self.ha_page.borrow().asked {
+        // A run asked by the user is on already, or is the next one: its rows are coming.
+        let asked = {
+            let p = self.ha_page.borrow();
+            p.asked || p.queued.is_some()
+        };
+        if !asked {
             self.ha_send(SetupCmd::Check, false);
         }
     }
@@ -285,6 +298,7 @@ impl<S: Screen> Ui<S> {
                 let unread = {
                     let mut p = ui.ha_page.borrow_mut();
                     p.picking = kind;
+                    p.list_failed = false;
                     p.picking == "model" && p.choices.model.as_ref().is_some_and(|m| m.unread)
                 };
                 // Its list comes while the page is open.
@@ -321,7 +335,6 @@ impl<S: Screen> Ui<S> {
                             .find(|(o, _)| *o == id)
                             .map(|(_, name)| name)
                             .unwrap_or_default();
-                        p.model_run = kind == "model";
                         p.step = word(&ui.locale.borrow(), "ha_step_switch", &ui.character.name)
                             .replace("{what}", &name);
                     }
@@ -488,6 +501,7 @@ impl<S: Screen> Ui<S> {
                 self.ha_page.borrow_mut().busy = true;
                 let mut p = self.ha_page.borrow_mut();
                 p.asked = true;
+                p.run = Some(cmd.clone());
                 p.done = false;
                 p.status.clear();
             }
@@ -545,7 +559,7 @@ impl<S: Screen> Ui<S> {
         };
         let picks = ha_picks(&p.choices, |k| word(&l, k, name));
         if let ("model", Some(m)) = (p.picking.as_str(), &p.choices.model) {
-            let (hint, rows) = model_pick(m, |k| word(&l, k, name));
+            let (hint, rows) = model_pick(m, p.list_failed, |k| word(&l, k, name));
             self.screen
                 .set_ha_pick(&word(&l, "ha_choice_model", name), &hint, &rows);
         } else if !p.picking.is_empty() {
@@ -638,25 +652,39 @@ impl<S: Screen> Ui<S> {
             }
             let mut p = self.ha_page.borrow_mut();
             match ev {
+                SetupEvent::Started(cmd) => p.at_work = Some(cmd),
                 SetupEvent::Busy(b) => {
                     let was = p.busy;
                     p.busy = b;
+                    let ended = if b { None } else { p.at_work.take() };
+                    // A list that did not come is not awaited any more.
+                    if ended == Some(SetupCmd::Models) {
+                        p.list_failed = p.choices.model.as_ref().is_some_and(|m| m.unread);
+                    }
+                    // Another run that was before the one the user asked for: that one is next.
+                    if p.asked && ended.is_some() && ended != p.run {
+                        p.busy = true;
+                        p.status.clear();
+                        continue;
+                    }
                     if !b {
                         p.step.clear();
                     }
-                    // A list that did not come is not awaited any more.
-                    if !b
-                        && p.picking == "model"
-                        && self.screen.get_page() == "ha-pick"
-                        && let Some(m) = &mut p.choices.model
-                    {
-                        m.unread = false;
-                    }
                     if was && !b && p.asked {
                         p.asked = false;
+                        let run = p.run.take();
+                        let model = matches!(run, Some(SetupCmd::Choose(k, _)) if k == "model");
                         let fine = !p.rows.iter().any(needs);
-                        if std::mem::take(&mut p.model_run) && !(fine && p.status.is_empty()) {
-                            // Why is in its own pop-up; the rows are what they were before.
+                        // Refused: why is in its own pop-up, and the rows are what they were
+                        // before. Changed, with something else to fix as before: said.
+                        if model && !p.status.is_empty() {
+                            continue;
+                        }
+                        if model && !fine {
+                            drop(p);
+                            let l = self.locale.borrow();
+                            let said = word(&l, "ha_model_left_say", &self.character.name);
+                            self.send(UiEvent::Say(said));
                             continue;
                         }
                         p.tried = !fine || !p.status.is_empty();
@@ -839,7 +867,11 @@ mod tests {
             offered: vec![pick("a"), pick("b")],
             ..Default::default()
         };
-        let page = |m: &Model| model_pick(m, |k| k.trim_start_matches("ha_choice_model_").into());
+        let page = |m: &Model| {
+            model_pick(m, false, |k| {
+                k.trim_start_matches("ha_choice_model_").into()
+            })
+        };
         let (hint, rows) = page(&m);
         assert_eq!(hint, "hint");
         let names: Vec<_> = rows.iter().map(|r| (r.1.as_str(), r.2)).collect();
@@ -860,11 +892,11 @@ mod tests {
         let dir = locale::repo_locales();
         for lang in ["it", "en", "nl", "de"] {
             let l = locale::load(&dir, lang).unwrap();
-            for k in ["free", "more", "reading", "recommended"] {
+            for k in ["free", "more", "reading", "recommended", "unread"] {
                 let k = format!("ha_choice_model_{k}");
                 assert_ne!(l.text(&k), k, "{lang}");
             }
-            for k in ["", "_download", "_gone"] {
+            for k in ["", "_download", "_gone", "_tools"] {
                 let k = format!("ha_failed_model{k}");
                 assert_ne!(l.text(&k), k, "{lang}");
             }

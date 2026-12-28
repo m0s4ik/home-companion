@@ -32,6 +32,8 @@ pub struct Vad {
     silence_run: u32,
     first_speech: Option<u32>,
     last_speech: Option<u32>,
+    /// The first speech frame after the last end of speech ([`Vad::END_SILENCE_MS`] of silence).
+    sound_start: Option<u32>,
     pending: Vec<i16>,
 }
 
@@ -61,6 +63,7 @@ impl Vad {
             silence_run: 0,
             first_speech: None,
             last_speech: None,
+            sound_start: None,
             pending: Vec::with_capacity(FRAME),
         }
     }
@@ -95,6 +98,9 @@ impl Vad {
         }
         if speech {
             self.speech_frames += 1;
+            if self.sound_start.is_none() || self.silence_run * FRAME_MS >= Self::END_SILENCE_MS {
+                self.sound_start = Some(self.frames);
+            }
             self.silence_run = 0;
             self.first_speech.get_or_insert(self.frames);
             self.last_speech = Some(self.frames);
@@ -130,10 +136,19 @@ impl Vad {
 
     /// Seconds from the start: the first and the last speech frame.
     pub fn span(&self) -> Option<(f32, f32)> {
-        let a = self.first_speech?;
+        self.since(self.first_speech?)
+    }
+
+    /// The same for the last sound alone: the speech since the last [`Self::END_SILENCE_MS`] of
+    /// silence.
+    pub fn last_sound(&self) -> Option<(f32, f32)> {
+        self.since(self.sound_start?)
+    }
+
+    fn since(&self, first: u32) -> Option<(f32, f32)> {
         let b = self.last_speech?;
         Some((
-            a as f32 * FRAME_MS as f32 / 1000.0,
+            first as f32 * FRAME_MS as f32 / 1000.0,
             (b + 1) as f32 * FRAME_MS as f32 / 1000.0,
         ))
     }
@@ -141,15 +156,25 @@ impl Vad {
     /// The words (start and end in seconds from the start) cover the speech: nothing was said
     /// more than `slack` seconds after the last word, nor well before the first one.
     pub fn covered_by(&self, first_word_start: f32, last_word_end: f32, slack: f32) -> bool {
-        match self.span() {
-            None => true,
-            Some((a, b)) => {
-                // Sound at the very start is the wake word's tail and the wake (or follow-up) cue
-                // coming back from the speaker, not something else said: tolerated before a
-                // phrase starting within a couple of seconds (a "no" after a pause, 1.95 s).
-                let wake_tail = a <= WAKE_TAIL_S && first_word_start <= WAKE_TAIL_S + 2.0;
-                b <= last_word_end + slack && (wake_tail || a + 2.0 * slack >= first_word_start)
-            }
+        covered(self.span(), first_word_start, last_word_end, slack)
+    }
+}
+
+/// [`Vad::covered_by`] for the speech in `span`.
+pub fn covered(
+    span: Option<(f32, f32)>,
+    first_word_start: f32,
+    last_word_end: f32,
+    slack: f32,
+) -> bool {
+    match span {
+        None => true,
+        Some((a, b)) => {
+            // Sound at the very start is the wake word's tail and the wake (or follow-up) cue
+            // coming back from the speaker, not something else said: tolerated before a
+            // phrase starting within a couple of seconds (a "no" after a pause, 1.95 s).
+            let wake_tail = a <= WAKE_TAIL_S && first_word_start <= WAKE_TAIL_S + 2.0;
+            b <= last_word_end + slack && (wake_tail || a + 2.0 * slack >= first_word_start)
         }
     }
 }
@@ -188,6 +213,24 @@ mod tests {
         assert!((a - 0.3).abs() < 0.05 && (b - 1.1).abs() < 0.05, "{a} {b}");
         assert!(v.covered_by(0.35, 1.0, 0.3));
         assert!(!v.covered_by(0.35, 0.6, 0.3));
+    }
+
+    #[test]
+    fn the_last_sound_starts_after_an_end_of_speech() {
+        let mut v = Vad::new();
+        v.push(&noise(300, 0.001));
+        assert_eq!(v.last_sound(), None);
+        v.push(&tone(300, 0.05));
+        // A pause inside the sound, shorter than an end of speech.
+        v.push(&noise(400, 0.001));
+        v.push(&tone(300, 0.05));
+        assert_eq!(v.last_sound(), v.span());
+        v.push(&noise(1000, 0.001));
+        assert_eq!(v.last_sound(), v.span());
+        v.push(&tone(300, 0.05));
+        let (a, b) = v.last_sound().unwrap();
+        assert!((a - 2.3).abs() < 0.05 && (b - 2.6).abs() < 0.05, "{a} {b}");
+        assert!((v.span().unwrap().0 - 0.3).abs() < 0.05);
     }
 
     #[test]

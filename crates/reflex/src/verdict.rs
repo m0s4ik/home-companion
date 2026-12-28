@@ -48,17 +48,23 @@
 //! | | accepted, `Yes`, no question open | `Release { live: !over }` |
 //! | | empty, not over | `Hold` (the helper goes on) |
 //! | | empty, over, less speech than [`Vad::MIN_SPEECH_MS`] | `Quiet` |
+//! | | empty, over, a question asked ([`Ctx::asked`]) | `Hold` (the helper goes on) |
 //! | | empty, over, before `no_words_wait_s` | `Hold` (the helper goes on: no restart) |
 //! | | empty, over, later | `Release { live: true }` |
 //! | | rejected, ends on an open word ([`unfinished`]) | `Release { live: true }` |
 //! | | rejected otherwise (not one phrase, `[unk]`, unsure, speech outside the words) | `Release { live: !over }` |
 //! | any | over (first time since speech), no result yet, no `E` pending | `Flush`: the body sends `E` |
-//! | any | `E` sent `helper_wait_s` ago, no result | `Release { live: false }` |
+//! | any | `E` sent `helper_wait_s` ago, no result | `Release { live: false }`; a question asked and no words yet: as an empty result, until a late one comes |
 //! | any | the partial has been offending for `stability_s` | `Release { live: true }` |
+//! | any | a question asked, sound without words that may be an answer ([`may_answer`]), `asked_silence_s` of silence | `Release { live: false }` |
 //! | any | after sound without words, `no_words_silence_s` of silence | `Quiet` |
-//! | any | `max_listen_s` reached, no `E` pending | `Release { live: true }` |
+//! | any | `max_listen_s` reached (a question asked: since the last sound without words), no `E` pending | `Release { live: true }`; a question asked and no words yet: `Quiet` |
 //! | `HelperLost` | | `Release { live: no E pending }` |
 //! | otherwise | | `Hold` |
+//!
+//! With a question asked, a sound without words is over and done with: the words said after it are
+//! judged on their own (rule A's coverage starts from the last sound), so "sì", "no" or "basta"
+//! after a cough are the reflexes they would have been without it.
 
 /// (1): negatives acted on, allowed.
 pub const OBJECTIVE_MAX_FALSE_ACCEPTS: usize = 0;
@@ -133,6 +139,11 @@ pub struct Limits {
     pub no_words_wait_s: f32,
     /// After sound without words, this much silence: nobody is going to speak.
     pub no_words_silence_s: f32,
+    /// The same when a question was asked and the sound may be its answer: then Home Assistant
+    /// gets it. Long enough for who coughs, or hears the cue out, and then answers (noise to
+    /// 1.3 s or the cue's echo to 1.0 s and "sì" at 3.2 s: pauses of 1.9 and 2.2 s), with 0.8 s to
+    /// spare; no longer, because the "sì" that was the sound itself waits all of it.
+    pub asked_silence_s: f32,
     /// The early release: how long a partial that cannot become a phrase must stay so (None: no
     /// early release).
     pub stability_s: Option<f32>,
@@ -145,6 +156,7 @@ impl Default for Limits {
             helper_wait_s: 1.5,
             no_words_wait_s: 3.0,
             no_words_silence_s: Vad::NO_SPEECH_MS as f32 / 1000.0,
+            asked_silence_s: 3.0,
             stability_s: Some(DEFAULT_STABILITY_S),
         }
     }
@@ -179,6 +191,9 @@ pub struct Ctx<'a> {
     pub vad: &'a Vad,
     /// A Yes/No question is open for this utterance ("sì" is a reflex only then).
     pub answering: bool,
+    /// The character has just asked something, that question or any other: a short answer ("sì")
+    /// may have no words for the helper, so sound without words is not dropped.
+    pub asked: bool,
     /// Seconds since the utterance started.
     pub elapsed_s: f32,
 }
@@ -196,6 +211,12 @@ pub struct GateState {
     offending_since: Option<f32>,
     /// Sound without words: speech heard by then, waiting for more.
     no_words: Option<u32>,
+    /// An empty result came: the sound until then had no words.
+    emptied: bool,
+    /// The helper found words, and no empty result took them back.
+    words: bool,
+    /// When (elapsed) the detector last heard nobody speaking.
+    over_at: f32,
     /// The verdict was given (anything but Hold/Flush).
     done: bool,
     why: &'static str,
@@ -216,6 +237,11 @@ impl GateState {
         self.why
     }
 
+    /// The helper found words in the utterance (`[unk]` too: something said, outside the grammar).
+    pub fn heard_words(&self) -> bool {
+        self.words
+    }
+
     /// Whether the last release came from a partial (the early release).
     pub fn released_by_partial(&self) -> bool {
         self.why == WHY_PARTIAL
@@ -223,6 +249,23 @@ impl GateState {
 }
 
 const WHY_PARTIAL: &str = "the partial is not a reflex";
+/// [`GateState::why`] of a release because the helper is gone: whether there were words is not known.
+pub const WHY_LOST: &str = "the helper stopped";
+/// [`GateState::why`] of a release in which the detector heard speech and the helper no words.
+pub const WHY_NO_WORDS: &str = "no words yet";
+
+/// Sound that starts with the listening cue and ends before this may be only the cue coming back
+/// from the speaker: it lasts 0.72 s, leaves the speaker a little late and rings in the room for
+/// about 0.15 s more; the rest is margin, since the real echo was not measured.
+pub const CUE_ECHO_S: f32 = 1.2;
+
+/// The sound heard may be somebody's answer: enough of it, and not only the listening cue's echo.
+pub fn may_answer(vad: &Vad) -> bool {
+    vad.speech_ms() >= Vad::MIN_SPEECH_MS
+        && vad
+            .span()
+            .is_some_and(|(a, b)| a > WAKE_TAIL_S || b > CUE_ECHO_S)
+}
 
 fn over(vad: &Vad) -> bool {
     vad.ended() || vad.nobody_spoke()
@@ -243,12 +286,14 @@ pub fn verdict(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
 
 fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
     let now = ctx.elapsed_s;
-    if !over(ctx.vad) {
+    if over(ctx.vad) {
+        st.over_at = now;
+    } else {
         st.end_handled = false;
     }
     match ev {
         Event::HelperLost => {
-            st.why = "the helper stopped";
+            st.why = WHY_LOST;
             return Verdict::Release {
                 live: st.end_sent_s.is_none(),
             };
@@ -265,6 +310,14 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
         } => {
             if !endpoint {
                 st.end_sent_s = None;
+            }
+            st.words = !text.trim().is_empty();
+            if !st.words {
+                st.emptied = true;
+                if ctx.asked {
+                    // What the partials had was no words after all.
+                    st.offending_since = None;
+                }
             }
             let decide_now = !endpoint || !matches!(ctx.rule, Rule::Covered) || over(ctx.vad);
             if decide_now {
@@ -294,7 +347,10 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
         }
     }
     if let Some(t) = st.end_sent_s {
-        if now - t >= ctx.limits.helper_wait_s {
+        if now - t >= ctx.limits.helper_wait_s && ctx.asked && !st.words {
+            st.end_sent_s = None;
+            st.no_words.get_or_insert(ctx.vad.speech_ms());
+        } else if now - t >= ctx.limits.helper_wait_s {
             st.why = "no answer from the helper";
             return Verdict::Release { live: false };
         }
@@ -305,14 +361,28 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
             return Verdict::Release { live: true };
         }
     }
-    if st.no_words.is_some()
-        && st.end_sent_s.is_none()
-        && ctx.vad.silence_ms() as f32 / 1000.0 >= ctx.limits.no_words_silence_s
-    {
-        st.why = "no speech after sound without words";
-        return Verdict::Quiet;
+    if st.no_words.is_some() && st.end_sent_s.is_none() {
+        let silence_s = ctx.vad.silence_ms() as f32 / 1000.0;
+        if ctx.asked && silence_s >= ctx.limits.asked_silence_s && may_answer(ctx.vad) {
+            st.why = WHY_NO_WORDS;
+            return Verdict::Release { live: false };
+        }
+        if silence_s >= ctx.limits.no_words_silence_s {
+            st.why = "no speech after sound without words";
+            return Verdict::Quiet;
+        }
     }
-    if st.end_sent_s.is_none() && now >= ctx.limits.max_listen_s {
+    let speaking_since = if ctx.asked && st.emptied {
+        st.over_at
+    } else {
+        0.0
+    };
+    if st.end_sent_s.is_none() && now - speaking_since >= ctx.limits.max_listen_s {
+        if ctx.asked && !st.words {
+            // A fan, a hoover: not an answer.
+            st.why = "a sound without words that does not stop";
+            return Verdict::Quiet;
+        }
         st.why = "still speaking";
         return Verdict::Release { live: true };
     }
@@ -326,6 +396,7 @@ fn partial(st: &mut GateState, ctx: &Ctx, text: &str, audio_s: f32) -> Option<Ve
     }
     let words: Vec<&str> = text.split_whitespace().collect();
     if !words.is_empty() {
+        st.words = true;
         st.no_words = None;
     }
     // While a question waits, the partials come from the answers' grammar: they never release
@@ -375,13 +446,16 @@ pub fn is_word_prefix(g: &Grammar, text: &str) -> bool {
 
 /// The acceptance rule on a final result.
 pub fn accept(ctx: &Ctx, text: &str, words: &[Word]) -> Decision {
+    accept_in(ctx, text, words, ctx.vad.span())
+}
+
+/// [`accept`], the words weighed against the speech in `span`.
+fn accept_in(ctx: &Ctx, text: &str, words: &[Word], span: Option<(f32, f32)>) -> Decision {
     match ctx.rule {
-        Rule::Covered => ctx
-            .grammar
-            .decide_covered(text, words, ctx.threshold, ctx.vad),
+        Rule::Covered => ctx.grammar.decide_spoken(text, words, ctx.threshold, span),
         Rule::VoskOnly => vosk_only(ctx.grammar, text, words, ctx.threshold).0,
         Rule::TailCovered { slack_s } => match vosk_only(ctx.grammar, text, words, ctx.threshold) {
-            (Decision::Accept(c), last_end) => match ctx.vad.span() {
+            (Decision::Accept(c), last_end) => match span {
                 Some((_, b)) if b > last_end + slack_s => {
                     Decision::Reject("speech after the words")
                 }
@@ -427,7 +501,12 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
         st.why = "an answer";
         return Verdict::Act(c);
     }
-    match accept(ctx, text, words) {
+    let span = if ctx.asked && st.emptied {
+        ctx.vad.last_sound()
+    } else {
+        ctx.vad.span()
+    };
+    match accept_in(ctx, text, words, span) {
         Decision::Accept(Command::Yes) if !ctx.answering => {
             st.why = "yes without a question";
             Verdict::Release { live: speaking }
@@ -445,12 +524,12 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
             } else if ctx.vad.speech_ms() < Vad::MIN_SPEECH_MS {
                 st.why = "no speech";
                 Verdict::Quiet
-            } else if ctx.elapsed_s < ctx.limits.no_words_wait_s {
+            } else if ctx.asked || ctx.elapsed_s < ctx.limits.no_words_wait_s {
                 st.no_words.get_or_insert(ctx.vad.speech_ms());
                 st.why = "no words yet, listening on";
                 Verdict::Hold
             } else {
-                st.why = "no words yet";
+                st.why = WHY_NO_WORDS;
                 Verdict::Release { live: true }
             }
         }
@@ -524,6 +603,7 @@ mod tests {
         t: f32,
         rule: Rule,
         answering: bool,
+        asked: bool,
         limits: Limits,
         speech: Vec<(f32, f32)>,
         seed: u32,
@@ -537,6 +617,7 @@ mod tests {
                 t: 0.0,
                 rule,
                 answering: false,
+                asked: false,
                 limits: Limits::default(),
                 speech: speech.to_vec(),
                 seed: 12345,
@@ -551,6 +632,7 @@ mod tests {
                 limits: self.limits,
                 vad: &self.vad,
                 answering: self.answering,
+                asked: self.asked,
                 elapsed_s: self.t,
             }
         }
@@ -632,6 +714,7 @@ mod tests {
         for rule in [DEFAULT_RULE, C1] {
             let mut s = Sim::new(rule, &[(0.0, 0.4), (1.95, 2.3)]);
             s.answering = true;
+            s.asked = true;
             let (at, v) = s.run_to(2.0).unwrap();
             assert_eq!(v, Verdict::Flush, "{at}");
             assert!(s.st.end_sent());
@@ -932,6 +1015,162 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// A question asked, then `speech`, the helper's result at each end of it (a word `sure`, over
+    /// its sound; "" for none): what comes in the end, when and why.
+    fn asked(
+        answering: bool,
+        speech: &[(f32, f32)],
+        results: &[&str],
+    ) -> (f32, Verdict, &'static str) {
+        let mut s = Sim::new(DEFAULT_RULE, speech);
+        (s.asked, s.answering) = (true, answering);
+        for (i, text) in results.iter().enumerate() {
+            let (at, v) = s.run_to(30.0).unwrap();
+            if v != Verdict::Flush {
+                return (at, v, s.st.why());
+            }
+            let words: Vec<Word> = match text.is_empty() {
+                true => vec![],
+                false => vec![w(text, 1.0, speech[i].0, speech[i].1)],
+            };
+            let v = s.fin(text, &words, false);
+            if v != Verdict::Hold {
+                return (at, v, s.st.why());
+            }
+        }
+        let (at, v) = s.run_to(30.0).unwrap();
+        (at, v, s.st.why())
+    }
+
+    /// R14: after a question, a "sì" too short for the helper is Home Assistant's, once the
+    /// listening closes. Not asked anything (the wake word, a conversation mode window), it is
+    /// waited on as before.
+    #[test]
+    fn r14_short_answer_without_words() {
+        for answering in [false, true] {
+            for speech in [&[(1.0, 1.3)][..], &[(0.1, 0.7), (1.0, 1.3)], &[(2.5, 3.1)]] {
+                let (at, v, why) = asked(answering, speech, &[""]);
+                assert_eq!(v, Verdict::Release { live: false }, "{speech:?}");
+                assert_eq!(why, WHY_NO_WORDS);
+                let end = speech.last().unwrap().1;
+                assert!((at - end - 3.0).abs() < 0.05, "{speech:?}: {at}");
+            }
+        }
+        let mut s = Sim::new(DEFAULT_RULE, &[(1.0, 1.3)]);
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Hold);
+        assert_eq!(s.run_to(8.0).unwrap().1, Verdict::Quiet);
+    }
+
+    /// R15: after a question and a sound without words the listening goes on here: what is said
+    /// next is a reflex as without the sound, whichever the sound and however late.
+    #[test]
+    fn r15_words_after_a_sound_without_words() {
+        let grammar = grammar();
+        for sound in [(1.0, 1.3), (0.1, 1.0), (0.1, 0.7)] {
+            for start in [2.3, 3.2] {
+                for (answering, text) in [
+                    (true, "sì"),
+                    (true, "no"),
+                    (true, "annulla"),
+                    (true, "basta"),
+                    (false, "no"),
+                    (false, "annulla"),
+                    (false, "basta"),
+                    (false, "ripeti"),
+                ] {
+                    let (_, v, why) = asked(answering, &[sound, (start, start + 0.4)], &["", text]);
+                    assert_eq!(
+                        v,
+                        Verdict::Act(grammar.command(text).unwrap()),
+                        "{sound:?}, {text} at {start} ({answering}): {why}"
+                    );
+                }
+            }
+        }
+        // Two noises, and a word later than the longest utterance.
+        let speech = [(1.0, 1.3), (3.5, 3.8), (6.0, 6.3), (8.6, 9.0)];
+        let (_, v, _) = asked(true, &speech, &["", "", "", "basta"]);
+        assert_eq!(v, Verdict::Act(Command::Silence));
+        // A noise that never stops is not listened to for ever, nor sent; words in it are.
+        let speech = [(1.0, 1.3), (3.0, 25.0)];
+        let (at, v, why) = asked(true, &speech, &[""]);
+        assert_eq!(v, Verdict::Quiet, "{why}");
+        assert!((at - 11.0).abs() < 0.05, "{at}");
+        let mut s = Sim::new(DEFAULT_RULE, &speech[1..]);
+        (s.asked, s.answering) = (true, true);
+        assert_eq!(s.run_to(5.0), None);
+        let (text, audio_s) = ("[unk]", s.t);
+        s.ev(Event::Partial { text, audio_s });
+        assert_eq!(s.run_to(30.0).unwrap().1, Verdict::Release { live: true });
+    }
+
+    /// R16: only the listening cue's echo: nobody spoke.
+    #[test]
+    fn r16_the_cue_alone_is_nobody() {
+        for echo in [(0.1, 0.7), (0.1, 1.0), (0.2, 0.6), (0.4, 1.15)] {
+            let (at, v, _) = asked(true, &[echo], &[""]);
+            assert_eq!(v, Verdict::Quiet, "{echo:?}");
+            assert!((at - echo.1 - 5.0).abs() < 0.05, "{echo:?}: {at}");
+        }
+        // Not with the cue, or well after it.
+        for sound in [(0.6, 0.9), (0.1, 1.4)] {
+            let (_, v, _) = asked(true, &[sound], &[""]);
+            assert_eq!(v, Verdict::Release { live: false }, "{sound:?}");
+        }
+        // Nobody at all.
+        assert_eq!(asked(true, &[(0.0, 0.1)], &[""]).1, Verdict::Quiet);
+    }
+
+    /// A helper that is late, or hung, after a question: as if it had found no words, until it says
+    /// something else.
+    #[test]
+    fn r17_a_late_helper_after_a_question() {
+        let late = |speech: &[(f32, f32)]| {
+            let mut s = Sim::new(DEFAULT_RULE, speech);
+            (s.asked, s.answering) = (true, true);
+            assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+            s
+        };
+        let mut s = late(&[(1.0, 1.3)]);
+        assert_eq!(s.run_to(3.9), None);
+        let words = [w("sì", 1.0, 1.0, 1.3)];
+        assert_eq!(s.fin("sì", &words, false), Verdict::Act(Command::Yes));
+        // It never answers: sent when the listening closes, unless it was the cue.
+        let (at, v) = late(&[(1.0, 1.3)]).run_to(9.0).unwrap();
+        assert_eq!(v, Verdict::Release { live: false });
+        assert!((at - 4.3).abs() < 0.05, "{at}");
+        assert_eq!(late(&[(0.1, 0.7)]).run_to(9.0).unwrap().1, Verdict::Quiet);
+        // It had words: sent at once, as ever.
+        let mut s = late(&[(1.0, 1.3)]);
+        let (text, audio_s) = ("sì", s.t);
+        s.ev(Event::Partial { text, audio_s });
+        let (at, v) = s.run_to(9.0).unwrap();
+        assert_eq!(v, Verdict::Release { live: false });
+        assert!((at - 3.5).abs() < 0.05, "{at}");
+    }
+
+    /// Whether the helper found words: `[unk]` is one, an empty result takes the partials back.
+    #[test]
+    fn heard_words() {
+        let mut s = Sim::new(DEFAULT_RULE, &[(1.0, 1.3), (3.0, 3.4)]);
+        s.asked = true;
+        assert_eq!(s.run_to(1.8), None);
+        assert!(!s.st.heard_words());
+        let partial = |s: &mut Sim, text: &str| {
+            let audio_s = s.t;
+            assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
+            assert!(s.st.heard_words());
+        };
+        partial(&mut s, "[unk]");
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Hold);
+        assert!(!s.st.heard_words());
+        // Nor do they send it on by themselves.
+        assert_eq!(s.run_to(3.3), None);
+        partial(&mut s, "basta");
     }
 
     /// Vosk's own end of speech under rule A waits for the detector; under B and C it decides.
