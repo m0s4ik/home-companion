@@ -552,7 +552,7 @@ impl Brain {
                     .collect(),
             };
             let c = self.command(&g, timing, &room);
-            let made = fresh.and_then(|g| self.make(ha, &c, &g, pass, now));
+            let made = fresh.and_then(|g| self.make(ha, &c, &g, pass, now.clone()?));
             if let Err(e) = made {
                 log::warn!(event = "brain_later", why = e.why.code(); "{}: not made: {}", c.id, e.text);
                 self.broadcast(&[crate::events::later(Change::NotSet {
@@ -804,7 +804,7 @@ impl Brain {
         let mut board = Board {
             admin: user["is_admin"] == true,
             running,
-            now: self.their_clock(ha),
+            now: self.their_clock(ha)?,
             items: Vec::new(),
             mine,
         };
@@ -1067,12 +1067,13 @@ impl Brain {
         sanitize(name.strip_prefix(own.as_str()).unwrap_or(name), 120)
     }
 
-    /// Home Assistant's clock: the one that starts the automations.
-    fn their_clock(&self, ha: &Ha) -> i64 {
+    /// Home Assistant's clock: the one that starts the automations. Never this device's in its
+    /// place: if that is wrong, a command that is to come looks missed, and is deleted.
+    fn their_clock(&self, ha: &Ha) -> Result<i64, Trouble> {
         ha.rest("GET", "/api/", None, ASK)
-            .ok()
-            .and_then(|r| r.date)
-            .unwrap_or(self.now_ms() / 1000)
+            .map_err(unreachable)?
+            .date
+            .ok_or_else(|| unreachable("Home Assistant did not say what time it is"))
     }
 
     /// The offset of Home Assistant's time zone at `at`. For a repeating command also half a year

@@ -81,7 +81,7 @@ impl L {
         L::in_house(name, language, house())
     }
 
-    /// Another device (or the same after a restart, with the same `name`) in a house.
+    /// Another device in a house.
     fn in_house(name: &str, language: &str, f: Fake) -> L {
         static ROME: Once = Once::new();
         // SAFETY: once, before any test of this process reads the time zone.
@@ -90,6 +90,7 @@ impl L {
         cfg.language = language.into();
         cfg.jobs.satellite_entity = "assist_satellite.kids".into();
         let clock = Arc::new(ManualClock::new(NOW * 1000));
+        f.clocks.lock().unwrap().push(clock.clone());
         let b = Arc::new(Brain::with_clock(cfg, clock.clone()).unwrap());
         let hub = Arc::new(Hub::default());
         b.set_hub(hub.clone());
@@ -122,6 +123,15 @@ impl L {
 
     fn call(&self, tool: &str, args: Value) -> Value {
         self.b.mcp_call(tool, &args).0
+    }
+
+    /// What Home Assistant heard (`answers`: a question's id).
+    fn turn(&self, id: i64, text: &str, answers: Option<i64>, follows: bool) {
+        let r = self.request(
+            json!({"cmd": "turn", "id": id, "text": text, "answers": answers,
+            "follows": follows}),
+        );
+        assert_eq!(r, json!({"ok": true}));
     }
 
     /// `home_later` as the model calls it.
@@ -828,20 +838,62 @@ fn it_is_home_assistants_clock_that_counts() {
     assert_eq!(l.ids(), [id]);
 }
 
+/// The device's clock is wrong and Home Assistant does not say the time: nothing is judged by
+/// the wrong one.
+#[test]
+fn without_home_assistants_clock_nothing_is_said_or_done() {
+    let mut l = L::new("no-clock");
+    // Nine days ahead: "tomorrow at eight" is well past here.
+    let theirs = NOW - 9 * DAY;
+    l.f.now.store(theirs, Ordering::SeqCst);
+    let id = l.set("light.kids", "turn_off", "2026-10-31T08:00:00+01:00");
+    let q = l.later("cover.kids", "close_cover", "2026-10-31T08:00:00+01:00");
+    let q = q["asked"]["id"].as_i64().unwrap();
+    l.told();
+    let made = l.written();
+    // The answer with the time is lost; or it comes without the time.
+    for lost in [true, false] {
+        let lose = |l: &L| {
+            if lost {
+                *l.f.lose.lock().unwrap() = Some("GET");
+            } else {
+                l.f.now.store(NO_DATE, Ordering::SeqCst);
+            }
+        };
+        lose(&l);
+        let r = l.request(json!({"cmd": "later.list"}));
+        assert_eq!(r["code"], "unreachable", "{r}");
+        lose(&l);
+        l.no("light.kids", "turn_on", "2026-10-31T09:00:00+01:00");
+        lose(&l);
+        assert_eq!(l.cancel(&id, "screen")["code"], "unreachable");
+        l.f.now.store(theirs, Ordering::SeqCst);
+        assert_eq!(l.written(), made, "nothing made, nothing deleted");
+        assert_eq!(l.told(), Vec::<String>::new());
+        assert_eq!(l.list()[0]["status"], "waiting");
+    }
+    // A yes: whether its time is past, nobody knows.
+    *l.f.lose.lock().unwrap() = Some("GET");
+    l.answer(q, true, "screen");
+    let ev = l.ev.drain();
+    assert_eq!(
+        (&ev[0]["change"], &ev[0]["why"]),
+        (&json!("not_set"), &json!("unreachable"))
+    );
+    assert_eq!(l.ids(), [id]);
+}
+
 #[test]
 fn only_when_the_user_said_a_time() {
     let l = L::new("said");
-    let turn = |id: i64, text: &str, follows: bool| {
-        l.request(json!({"cmd": "turn", "id": id, "text": text, "follows": follows}));
-    };
-    turn(1, "Turn off the lamp", false);
+    l.turn(1, "Turn off the lamp", None, false);
     let e = l.no("light.kids", "turn_off", EIGHT);
     assert!(e.contains("home_control"), "{e}");
     // The time comes in the answer to "when?".
     l.request(json!({"cmd": "turn.end", "id": 1, "said": "When?"}));
-    turn(2, "Tomorrow at eight", true);
+    l.turn(2, "Tomorrow at eight", None, true);
     l.set("light.kids", "turn_off", EIGHT);
-    turn(3, "Turn it off at eleven", false);
+    l.turn(3, "Turn it off at eleven", None, false);
     l.set("light.kids", "turn_off", "2026-11-08T23:00:00+01:00");
 }
 

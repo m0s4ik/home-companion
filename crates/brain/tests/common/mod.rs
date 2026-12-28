@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use brain::agent::Brain;
+use brain::clock::{Clock, ManualClock, SystemClock};
 use brain::config::Config;
 use serde_json::{Value, json};
 
@@ -105,12 +106,34 @@ pub struct Fake {
     pub lose: Arc<Mutex<Option<&'static str>>>,
     /// Its time zone as `+0100`; None: the device's.
     pub zone: Arc<Mutex<Option<&'static str>>>,
-    /// The clock in its HTTP answers (seconds; 0: no `Date`).
+    /// After its next answer to a request with this method, it is down.
+    pub falls_after: Arc<Mutex<Option<&'static str>>>,
+    /// Methods it answers with an error of its own (500), and does nothing.
+    pub broken: Arc<Mutex<Vec<&'static str>>>,
+    /// The clock in its HTTP answers (seconds; 0: right, as `clocks` say; [`NO_DATE`]: none).
     pub now: Arc<AtomicI64>,
+    /// The clocks of the devices of this house (none: the real one). Moved one at a time by the
+    /// tests: the right time is the latest.
+    pub clocks: Arc<Mutex<Vec<Arc<ManualClock>>>>,
     pub logbook: Arc<Mutex<Vec<Value>>>,
 }
 
+/// [`Fake::now`]: its answers do not say what time it is.
+pub const NO_DATE: i64 = -1;
+
 impl Fake {
+    fn date(&self) -> Option<i64> {
+        match self.now.load(Ordering::SeqCst) {
+            NO_DATE => None,
+            0 => {
+                let clocks = self.clocks.lock().unwrap();
+                let latest = clocks.iter().map(|c| c.now_ms()).max();
+                Some(latest.unwrap_or_else(|| SystemClock.now_ms()) / 1000)
+            }
+            t => Some(t),
+        }
+    }
+
     /// Takes an entity out of the ones exposed to the voice assistant.
     pub fn unexpose(&self, entity_id: &str) {
         self.exposed.lock().unwrap().retain(|e| e.0 != entity_id);
@@ -434,6 +457,9 @@ fn rest(f: &Fake, method: &str, path: &str, body: &str) -> (u16, String) {
     if f.not_admin.load(Ordering::SeqCst) {
         return (401, "401: Unauthorized".into());
     }
+    if f.broken.lock().unwrap().contains(&method) {
+        return (500, "500: Internal Server Error".into());
+    }
     let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if path == "/api/template" {
         // `{{ 1794150000 | timestamp_custom('%z', true) }}`, one or more.
@@ -503,16 +529,19 @@ fn serve_rest(f: &Fake, s: &mut TcpStream, head: &str, mut body: Vec<u8>) {
     if f.lose.lock().unwrap().take_if(|m| *m == method).is_some() {
         return;
     }
-    let date = match f.now.load(Ordering::SeqCst) {
-        0 => String::new(),
-        t => format!("Date: {}\r\n", http_date(t)),
-    };
+    let date = f
+        .date()
+        .map_or(String::new(), |t| format!("Date: {}\r\n", http_date(t)));
     let _ = write!(
         s,
         "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
          {date}\r\n{text}",
         text.len()
     );
+    let falls = f.falls_after.lock().unwrap().take_if(|m| *m == method);
+    if falls.is_some() {
+        f.set_down(true);
+    }
 }
 
 /// "Sun, 08 Nov 2026 15:00:00 GMT" (the day of the week is not looked at).
