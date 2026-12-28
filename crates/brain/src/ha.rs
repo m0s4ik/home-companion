@@ -403,8 +403,9 @@ impl Ha {
     }
 
     /// The entities exposed to Assist (Home Assistant's own choice, Settings → Voice
-    /// assistants → Expose), with name, area, state and the attributes a command needs.
-    pub fn exposed(&self, timeout: Duration) -> Result<Vec<Entity>, String> {
+    /// assistants → Expose), with name, area, state and the attributes a command needs; and the
+    /// rooms of the house.
+    pub fn home(&self, timeout: Duration) -> Result<Home, String> {
         let mut r = self
             .call_many(
                 vec![
@@ -413,6 +414,7 @@ impl Ha {
                     json!({"type": "config/entity_registry/list_for_display"}),
                     json!({"type": "config/device_registry/list"}),
                     json!({"type": "config/area_registry/list"}),
+                    json!({"type": "config/floor_registry/list"}),
                 ],
                 timeout,
             )?
@@ -423,9 +425,12 @@ impl Ha {
         let registry = next().unwrap_or(Value::Null);
         let devices = next().unwrap_or(Value::Null);
         let areas = next().unwrap_or(Value::Null);
-        Ok(entities_from(
-            &exposed, &states, &registry, &devices, &areas,
-        ))
+        let floors = next().unwrap_or(Value::Null);
+        Ok(Home {
+            entities: entities_from(&exposed, &states, &registry, &devices, &areas),
+            rooms: rooms_from(&areas, &floors),
+            satellites: satellites_from(&registry, &devices),
+        })
     }
 
     /// The house's voice satellites with the rooms they are in; `own`: this device's.
@@ -497,6 +502,79 @@ impl Ha {
         .map(|_| ())
     }
 }
+
+/// The house as the voice reaches it.
+#[derive(Debug, Clone, Default)]
+pub struct Home {
+    /// Exposed to Assist.
+    pub entities: Vec<Entity>,
+    /// Every area, with or without something exposed in it.
+    pub rooms: Vec<Room>,
+    /// The voice satellites with an area: (entity id, area id).
+    pub satellites: Vec<(String, String)>,
+}
+
+/// A Home Assistant area and what people call it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Room {
+    pub id: String,
+    /// Its name, then its aliases.
+    pub names: Vec<String>,
+    /// The name of its floor and the floor's aliases (none without a floor).
+    pub floor: Vec<String>,
+}
+
+/// The areas (pure, for tests). A floor called like the house ("Casa", "Home") is not one: the
+/// word says no room.
+pub fn rooms_from(areas: &Value, floors: &Value) -> Vec<Room> {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let names = |v: &Value| -> Vec<String> {
+        std::iter::once(&v["name"])
+            .chain(v["aliases"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let floors = list(floors);
+    let mut out: Vec<Room> = Vec::new();
+    for a in list(areas) {
+        let Some(id) = a["area_id"].as_str() else {
+            continue;
+        };
+        if out.iter().any(|r| r.id == id) {
+            continue;
+        }
+        let floor = floors
+            .iter()
+            .find(|f| f["floor_id"].is_string() && f["floor_id"] == a["floor_id"]);
+        let floor = floor.map(names).unwrap_or_default();
+        out.push(Room {
+            id: id.to_string(),
+            names: names(&a),
+            floor: floor
+                .into_iter()
+                .filter(|n| !crate::intercom::everyone(n))
+                .collect(),
+        });
+    }
+    out
+}
+
+fn satellites_from(registry: &Value, devices: &Value) -> Vec<(String, String)> {
+    registry["entities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e["ei"].as_str())
+        .filter(|id| id.starts_with("assist_satellite."))
+        .filter_map(|id| Some((id.to_string(), area_id_of(id, registry, devices)?)))
+        .collect()
+}
+
+/// What the scenes of the brain's own snapshots are called ([`crate::agent`]): Home Assistant
+/// exposes them like any new scene, and they are nobody's to play.
+pub const UNDO_SCENES: &str = "home_companion_undo_";
 
 /// An entity exposed to Assist, as the house tools show it.
 #[derive(Debug, Clone, PartialEq)]
@@ -748,7 +826,8 @@ pub fn entities_from(
         .flatten()
         .filter_map(|s| {
             let id = s.get("entity_id")?.as_str()?;
-            if !is_exposed(id) {
+            let ours = id.strip_prefix("scene.").unwrap_or("");
+            if !is_exposed(id) || ours.starts_with(UNDO_SCENES) {
                 return None;
             }
             let attrs = s.get("attributes").cloned().unwrap_or(Value::Null);
@@ -856,6 +935,29 @@ mod tests {
         for wrong in ["", "Fri, 01 anF 2027 00:00:00 GMT", "Fri, 01 Jan 2027"] {
             assert_eq!(http_date(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn rooms_with_all_their_names() {
+        let areas = json!([
+            {"area_id": "kitchen", "name": "Kitchen", "aliases": ["Galley", " "], "floor_id": "ground"},
+            {"area_id": "attic", "name": "Attic", "floor_id": "home"},
+            {"area_id": "shed", "name": "Shed", "floor_id": null}, {"name": "?"}]);
+        let floors = json!([
+            {"floor_id": "ground", "name": "Ground floor", "aliases": ["Downstairs"]},
+            {"floor_id": "home", "name": "Home", "aliases": []}]);
+        let r = rooms_from(&areas, &floors);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].names, ["Kitchen", "Galley"]);
+        assert_eq!(r[0].floor, ["Ground floor", "Downstairs"]);
+        // "The lights at home" is no floor.
+        assert_eq!(r[1].floor, Vec::<String>::new());
+        assert_eq!(r[2].floor, Vec::<String>::new());
+        assert_eq!(rooms_from(&Value::Null, &Value::Null), []);
+        assert_eq!(
+            rooms_from(&areas, &Value::Null)[0].floor,
+            Vec::<String>::new()
+        );
     }
 
     #[test]

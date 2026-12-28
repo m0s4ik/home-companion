@@ -433,7 +433,7 @@ fn scenes_scripts_and_buttons_always_the_pin() {
         assert_eq!(r.services(), [service]);
         r.drain();
     }
-    // The scenes of the Undo too, were they ever exposed.
+    // The scenes of the Undo not even with it, exposed or not: they are nobody's to play.
     r.f.exposed.lock().unwrap().push((
         "scene.home_companion_undo_3".into(),
         "Undo 3".into(),
@@ -442,7 +442,10 @@ fn scenes_scripts_and_buttons_always_the_pin() {
     r.advance(60_000);
     r.control(off("light.kids"));
     r.services();
-    r.needs_pin(on("scene.home_companion_undo_3"));
+    r.drain();
+    let a = r.control(on("scene.home_companion_undo_3"));
+    assert!(a["error"].is_string(), "{a}");
+    r.nothing_but(&[]);
 }
 
 /// Never is never, in the room or out of it, with the PIN or without.

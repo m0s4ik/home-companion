@@ -13,6 +13,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::aim::Aim;
 use crate::ha::Entity;
 use crate::later::{Days, Timing, Zone};
 
@@ -263,12 +264,13 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 /// `home_control`'s arguments → the actions to gate: `entity_id` and/or `entity_ids` (names
-/// instead of ids are resolved), else `area` (+ `domain`, default light). A group whose members
-/// are all in the list goes (its lights are done one by one); duplicates go. Every target must
-/// take the service, or nothing is done; except the ones `never` says are never controlled by
-/// voice (a lock has no services here): they come back as they are, to be named as refused.
+/// instead of ids are resolved), else `area` (+ `domain`, default light); which devices those
+/// are, [`Aim`] says. A group whose members are all in the list goes (its lights are done one by
+/// one); duplicates go. Every target must take the service, or nothing is done; except the ones
+/// `never` says are never controlled by voice (a lock has no services here): they come back as
+/// they are, to be named as refused.
 pub fn plan(
-    exposed: &[Entity],
+    aim: &Aim,
     args: &Value,
     never: &dyn Fn(&Entity) -> bool,
 ) -> Result<Vec<Action>, String> {
@@ -280,37 +282,37 @@ pub fn plan(
     let mut ids = strings(args.get("entity_id"));
     ids.extend(strings(args.get("entity_ids")));
     let mut targets: Vec<Entity> = Vec::new();
-    if !ids.is_empty() {
+    let can = |e: &Entity| canonical(e.domain(), service).is_ok();
+    let named = |id: &String| aim.device(id, get("area"), &can);
+    let in_room = |domain: &str| aim.area(get("area"), domain, &|e| never(e) || can(e));
+    // "light" for "turn on the light" is a kind, not a device.
+    let kind = match ids.as_slice() {
+        [one] if aim.said.is_some() => Some(one.trim_end_matches('.')).filter(|d| row(d).is_some()),
+        _ => None,
+    };
+    if let Some(domain) = kind {
+        targets = match in_room(domain) {
+            Ok(there) => there,
+            // The one fan of the house, for "the fan" where there is none.
+            Err(e) if get("area").is_empty() && !aim.says_where() => {
+                vec![named(&ids[0]).map_err(|_| e)?]
+            }
+            Err(e) => return Err(e),
+        };
+    } else if !ids.is_empty() {
         for id in &ids {
-            targets.push(crate::agent::resolve_entity(exposed, id)?.clone());
+            targets.push(named(id)?);
         }
     } else {
-        let area = get("area").to_lowercase();
-        if area.is_empty() {
-            return Err("entity_id, entity_ids or area: which devices?".into());
-        }
-        let domain = match get("domain").trim_end_matches('.') {
-            "" => "light".to_string(),
-            d => d.to_lowercase(),
+        let domain = get("domain").trim_end_matches('.').to_lowercase();
+        // Without one: lights, or the first kind that takes the service ("close_cover").
+        let takes = |d: &str| canonical(d, service).is_ok();
+        let first = SERVICES.iter().map(|(d, _)| *d).find(|d| takes(d));
+        let domain = match domain.as_str() {
+            "" => first.unwrap_or("light"),
+            d => d,
         };
-        targets = exposed
-            .iter()
-            .filter(|e| e.area.trim().to_lowercase() == area && e.domain() == domain)
-            .cloned()
-            .collect();
-        if targets.is_empty() {
-            let mut areas: Vec<&str> = exposed
-                .iter()
-                .map(|e| e.area.as_str())
-                .filter(|a| !a.is_empty())
-                .collect();
-            areas.sort_unstable();
-            areas.dedup();
-            return Err(format!(
-                "no exposed {domain} in area {area:?}; areas: {}",
-                areas.join(", ")
-            ));
-        }
+        targets = in_room(domain)?;
     }
     let mut seen: Vec<String> = Vec::new();
     targets.retain(|e| {
@@ -939,7 +941,26 @@ mod tests {
     use super::*;
 
     fn plan2(h: &[Entity], args: &Value) -> Result<Vec<Action>, String> {
-        plan(h, args, &|_| false)
+        plan3(h, args, &|_| false)
+    }
+
+    /// Without a sentence.
+    fn plan3(
+        h: &[Entity],
+        args: &Value,
+        never: &dyn Fn(&Entity) -> bool,
+    ) -> Result<Vec<Action>, String> {
+        let mut rooms: Vec<crate::ha::Room> = Vec::new();
+        for e in h.iter().filter(|e| !e.area.is_empty()) {
+            if !rooms.iter().any(|r| r.id == e.area_id) {
+                rooms.push(crate::ha::Room {
+                    id: e.area_id.clone(),
+                    names: vec![e.area.clone()],
+                    floor: Vec::new(),
+                });
+            }
+        }
+        plan(&Aim::unheard(h, &rooms), args, never)
     }
 
     fn ent(id: &str, name: &str, area: &str) -> Entity {
@@ -1077,7 +1098,7 @@ mod tests {
         let mut h = h;
         h.push(ent("lock.front", "Front door", ""));
         let never = |e: &Entity| e.domain() == "lock";
-        let p = plan(
+        let p = plan3(
             &h,
             &json!({"entity_ids": ["light.kitchen", "lock.front"], "service": "turn_off"}),
             &never,
@@ -1088,7 +1109,7 @@ mod tests {
             [("light.kitchen", "turn_off"), ("lock.front", "turn_off")]
         );
         assert!(
-            plan(
+            plan3(
                 &h,
                 &json!({"entity_id": "lock.front", "service": "unlock"}),
                 &|_: &Entity| false

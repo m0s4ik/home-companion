@@ -4,6 +4,7 @@
 //! `home-companion-brain`: the on-device conversational brain.
 
 pub mod agent;
+pub mod aim;
 pub mod allow;
 pub mod calendar;
 pub mod clock;

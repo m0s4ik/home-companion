@@ -86,7 +86,7 @@ pub struct Satellites {
 }
 
 /// Lower case, no accents, words only.
-fn words(s: &str) -> Vec<String> {
+pub(crate) fn words(s: &str) -> Vec<String> {
     let folded: String = s
         .to_lowercase()
         .chars()
@@ -107,7 +107,7 @@ fn words(s: &str) -> Vec<String> {
 
 /// Articles and prepositions before a room's name, in the languages of the screen ("in the
 /// kitchen", "allo studio", "nella camera", "im Büro", "de keuken").
-const SMALL: &[&str] = &[
+pub(crate) const SMALL: &[&str] = &[
     "the", "in", "to", "at", "my", "il", "lo", "la", "i", "gli", "le", "l", "al", "allo", "alla",
     "ai", "agli", "alle", "all", "nel", "nello", "nella", "nei", "nelle", "nell", "del", "dello",
     "della", "dell", "di", "a", "im", "der", "die", "das", "den", "dem", "ins", "de", "het",
@@ -126,7 +126,7 @@ fn room_words(s: &str) -> Vec<String> {
 }
 
 /// Words that mean every room ("tell everyone", "avvisa casa").
-fn everyone(s: &str) -> bool {
+pub(crate) fn everyone(s: &str) -> bool {
     let w = room_words(s);
     !w.is_empty()
         && w.iter().all(|w| {
@@ -412,7 +412,7 @@ impl Satellites {
 }
 
 /// The same room written two ways (accents, case, an article).
-fn rank_same(a: &str, b: &str) -> bool {
+pub(crate) fn rank_same(a: &str, b: &str) -> bool {
     !b.is_empty() && room_words(a) == room_words(b)
 }
 
