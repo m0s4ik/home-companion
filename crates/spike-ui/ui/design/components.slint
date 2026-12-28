@@ -1005,7 +1005,8 @@ export component Row inherits Rectangle {
     }
     Text {
         x: root.icon.width > 0 ? 72px : 28px;
-        width: parent.width - self.x - 140px;
+        // A choice has nothing but its check at the end: long names (a model's) keep the rest.
+        width: parent.width - self.x - (root.kind == "check" && root.value == "" ? 72px : 140px);
         height: parent.height;
         text: root.label;
         font-size: Fit.text(28px);

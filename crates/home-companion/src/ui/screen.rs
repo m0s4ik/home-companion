@@ -397,7 +397,7 @@ fn usage_view(v: &crate::usage::View, text: impl Fn(&str) -> String) -> super::U
 }
 
 /// The choice rows of the Home Assistant page: (kind, label, the one in use) for each kind with
-/// something to choose between (two options or more); "—" when none is in use (the voice: the
+/// something to choose between (two options or more; the model always); "—" when none is in use (the voice: the
 /// engine's own default).
 fn ha_picks(
     c: &crate::ha::setup::Choices,
@@ -405,7 +405,12 @@ fn ha_picks(
 ) -> Vec<(String, String, String)> {
     crate::ha::setup::CHOICES
         .iter()
-        .filter(|k| c.of(k).len() >= if **k == "room" { 1 } else { 2 })
+        .filter(|k| match **k {
+            // Also with nothing to choose: which one is in use.
+            "model" => c.model.is_some(),
+            "room" => !c.of(k).is_empty(),
+            _ => c.of(k).len() >= 2,
+        })
         .map(|k| {
             let now = c.current_name(k);
             (
@@ -413,6 +418,7 @@ fn ha_picks(
                 text(&format!("ha_choice_{k}")),
                 match (now.is_empty(), *k) {
                     (true, "voice") => text("ha_choice_voice_default"),
+                    (true, "model") => text("ha_choice_model_recommended"),
                     (true, _) => "—".into(),
                     _ => now,
                 },
@@ -687,7 +693,8 @@ pub struct Demo {
     pub mic_hud: Option<bool>,
     /// `--state thinking-answer`: Home Assistant's written answer is in, its voice not yet.
     pub answer_early: bool,
-    /// `--state ha-pick` / `ha-pick-voice`: what the choice page lists ("ai", "voice").
+    /// `--state ha-pick` / `ha-pick-voice` / `ha-pick-model…`: what the choice page lists ("ai",
+    /// "voice", "model"; "model-free": without a list).
     pub pick: &'static str,
     /// `--state widget*`: the home's widget on sample data, on this page.
     pub widget: Option<WidgetKind>,
@@ -738,7 +745,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 228] = [
+pub const DEMO_STATES: [&str; 231] = [
     "home",
     "cards",
     "cards-setup",
@@ -772,6 +779,9 @@ pub const DEMO_STATES: [&str; 228] = [
     "ha-fix",
     "ha-left",
     "ha-pick",
+    "ha-pick-model",
+    "ha-pick-model-free",
+    "ha-model-refused",
     "memories",
     "shopping",
     "reminders",
@@ -1743,6 +1753,20 @@ impl Demo {
             "ha-pick-voice" => Demo {
                 pick: "voice",
                 ..page("ha-pick")
+            },
+            "ha-pick-model" => Demo {
+                pick: "model",
+                ..page("ha-pick")
+            },
+            // An AI whose form takes the model as text.
+            "ha-pick-model-free" => Demo {
+                pick: "model-free",
+                ..page("ha-pick")
+            },
+            // Not a golden one: the pop-up of a model refused.
+            "ha-model-refused" => Demo {
+                ha: 6,
+                ..page("ha")
             },
             "usage" => page("usage"),
             "usage-precise" => Demo {
@@ -5587,6 +5611,26 @@ impl<S: Screen> Ui<S> {
                     ("echo", "Echo"),
                     ("onyx", "Onyx"),
                 ]),
+                // Sample names: no list of an AI's is in the program.
+                model: Some(Box::new(crate::ha::setup::model::Model {
+                    now: "example-small".into(),
+                    recommended: Some("example-large".into()),
+                    offered: if d.pick == "model-free" {
+                        Vec::new()
+                    } else {
+                        picks(&[
+                            ("example-large", "Example Large"),
+                            ("example-medium", "Example Medium"),
+                            ("example-small", "Example Small"),
+                            ("example-small-fast", "Example Small Fast"),
+                            (
+                                "example-long",
+                                "Example with a long name, preview of December 2026",
+                            ),
+                        ])
+                    },
+                    ..Default::default()
+                })),
                 current: crate::ha::setup::Choice {
                     ai: "openai".into(),
                     stt: "stt.openai_stt".into(),
@@ -5597,7 +5641,11 @@ impl<S: Screen> Ui<S> {
                 ..Default::default()
             };
             if d.page == "ha-pick" {
-                p.picking = d.pick.into();
+                p.picking = d.pick.trim_end_matches("-free").into();
+            }
+            if d.ha == 6 {
+                p.status = word(&l, "ha_failed_model", &self.character.name)
+                    .replace("{error}", "model_not_supported");
             }
             if d.ha == 1 {
                 p.busy = true;
@@ -10452,6 +10500,111 @@ mod tests {
         w.invoke_home_assistant_clicked();
         assert_ne!(w.get_page(), "board");
         drop(rx);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Another model for the agent: its list asked when it is behind the switch, the choice sent, a
+    /// refusal in its pop-up and nothing "left to fix".
+    #[test]
+    fn the_model_is_chosen_on_the_home_assistant_page() {
+        use crate::ha::setup::model::{Model, RECOMMENDED};
+        use crate::ha::setup::{Choices, Level, Pick, Row, Setup, SetupCmd, SetupEvent};
+        use slint::Model as _;
+        let (ui, dir, rx) = headless_ui_rx("ha-model");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let tell = |evs: Vec<SetupEvent>| {
+            for e in evs {
+                events.send(e).unwrap();
+            }
+            ui.poll_ha();
+        };
+        let model = |m: Model| {
+            SetupEvent::Choices(Choices {
+                model: Some(Box::new(m)),
+                ..Default::default()
+            })
+        };
+        let ok = || {
+            SetupEvent::Rows(vec![Row {
+                id: "agent".into(),
+                level: Level::Ok,
+                key: "ha_agent_ok".into(),
+                args: Vec::new(),
+                repair: false,
+            }])
+        };
+        let hidden = || Model {
+            recommended: Some(String::new()),
+            unread: true,
+            ..Default::default()
+        };
+        w.set_page("ha".into());
+        tell(vec![ok(), model(hidden()), SetupEvent::Busy(false)]);
+        let row = w.get_ha_picks().row_data(0).unwrap();
+        assert_eq!(
+            (row.label.as_str(), row.value.as_str()),
+            ("Model", "Recommended by Home Assistant")
+        );
+        let _ = asked();
+        w.invoke_ha_pick("model".into());
+        assert_eq!(w.get_page(), "ha-pick");
+        assert_eq!(asked(), [SetupCmd::Models]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        let pick = |id: &str| Pick {
+            id: id.into(),
+            name: id.to_uppercase(),
+        };
+        let read = Model {
+            now: "best".into(),
+            recommended: Some("best".into()),
+            offered: vec![pick("best"), pick("new")],
+            ..Default::default()
+        };
+        tell(vec![
+            SetupEvent::Busy(true),
+            model(read),
+            SetupEvent::Busy(false),
+        ]);
+        assert_eq!(w.get_ha_pick_rows().row_count(), 2);
+        // A check meanwhile does not take the list away.
+        tell(vec![model(hidden())]);
+        assert_eq!(w.get_ha_pick_rows().row_count(), 2);
+
+        // The one in use: nothing to do.
+        w.invoke_ha_picked(RECOMMENDED.into());
+        assert_eq!(asked(), []);
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [], "the list is there");
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_picked("new".into());
+        assert_eq!(asked(), [SetupCmd::Choose("model".into(), "new".into())]);
+        assert!(w.get_ha_popup() && w.get_ha_step().contains("NEW"));
+        let _ = rx.try_iter().count();
+        tell(vec![
+            SetupEvent::Failed("ha_failed_model\u{1f}model_not_supported".into()),
+            ok(),
+            SetupEvent::Busy(false),
+        ]);
+        assert!(w.get_ha_line().contains("model_not_supported"));
+        assert!(!w.get_ha_busy() && !w.get_ha_done());
+        assert!(!ui.ha_page.borrow().tried);
+        let said = |e| matches!(e, CoreEvent::Ui(UiEvent::Say(_)));
+        assert!(!rx.try_iter().any(said));
+
+        // Done: as after any other choice.
+        w.invoke_ha_dismiss();
+        w.invoke_ha_pick("model".into());
+        w.set_page("ha".into());
+        w.invoke_ha_picked("new".into());
+        tell(vec![ok(), SetupEvent::Busy(false)]);
+        assert!(w.get_ha_done());
         let _ = std::fs::remove_dir_all(dir);
     }
 
