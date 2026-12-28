@@ -210,9 +210,12 @@ room it was asked in, and what went wrong if something did.
 - **In Home Assistant** they are automations named "Alfred: …", yours to change or delete
   ([more](automations.md#the-commands-for-later)). One you changed there stays on the list, and is cancelled there.
 - **A single one goes away once it has run.** If Home Assistant was off at that time it is not done late: a card says so.
+  (If you keep the automations out of Home Assistant's logbook, and it crashes right after running one, the card can be
+  wrong: the logbook is where Alfred checks.)
 
 What it takes: the device linked to Home Assistant as an **administrator** (only they can make automations; the page
-says so when it is not), and the same time zone on both.
+says so when it is not), and the same time zone on both. If you write `automations.yaml` by hand, read
+[what happens to it](automations.md#the-commands-for-later) first.
 
 What it does not do: more than 20 at a time, a year ahead or more, "when I come home" or "if it rains" (an automation of
 yours does that), a step up or down ("a bit brighter"), and never locks, alarms, doors and gates. An hour that does not

@@ -213,6 +213,16 @@ missing in `configuration.yaml`:
 automation: !include automations.yaml
 ```
 
+Each time Alfred makes one or deletes one, also by itself once it has run, Home Assistant writes the whole
+`automations.yaml` again, as it does when you save an automation from its pages: your automations stay, the **comments
+and the layout you gave that file by hand do not**. If you care about them, keep your own automations in another file
+beside it:
+
+```yaml
+automation: !include automations.yaml
+automation mine: !include my_automations.yaml
+```
+
 ## The intercom's signals
 
 Two companions tell each other about their messages and calls with the event `home_companion_intercom` on Home

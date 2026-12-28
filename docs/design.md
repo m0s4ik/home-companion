@@ -129,16 +129,25 @@ other covers and valves only after a spoken yes the satellite heard).
     `POST`/`DELETE /api/config/automation/config/<id>`), `configuration.yaml` must load `automations.yaml` as a normal
     installation does, and the two clocks must be in the same time zone. Each is checked when a command is asked for and
     said in words. The first over the WebSocket, since Home Assistant counts every REST request refused as a failed
-    login; the second by looking, after the "ok", for an automation that is on (none: it is deleted again); the third
-    with a template, for a repeating command also half a year on.
+    login; the second by looking, after the "ok", for an automation that is on (none: it is deleted again, and looked
+    for every minute until it is gone); the third with a template, for a repeating command also half a year on. The
+    price: Home Assistant writes the **whole** `automations.yaml` again each time one is made or deleted, by itself
+    too once it has run, so that comments and a layout of the user's own in that file are lost (as when an automation
+    is saved from its pages).
   - *Times*: "eight" is eight on the wall. Already past today, it is tomorrow (just past: asked again); a day in the
     past, one a year away and an hour that the change of the clocks skips are refused. A repeating one does not run on
-    the day its hour is skipped. At most 20 wait in the whole house, and the same command asked for twice is one.
+    the day its hour is skipped. At most 20 wait in the whole house, counted again after a yes, and the same command
+    asked for twice is one. The clock that counts is Home Assistant's: when it does not answer nothing is made,
+    deleted or said to be missed.
+  - *Only what was asked*: a command for later wants a time in the user's sentence and cancelling one wants a word for
+    it (that sentence or the ones it goes on from, in the four languages). They are brakes on the model, loose on
+    purpose, not guarantees.
   - *After*: a single one that ran is deleted by the first device that sees it: the one that made it looks a minute
     after its time, all of them hourly and whenever the list is read; nothing is polled in between. One that did not
     run (Home Assistant was off, or refused it) is never made up for: a card without a sound on the device that made
     it, and a week in the list. Before saying so the brain reads Home Assistant's logbook, since after a crash its
-    states are up to a quarter of an hour old.
+    states are up to a quarter of an hour old. In a logbook that leaves the automations out there is nothing to read,
+    as when it did not run: that one is told as missed.
 - **Memory is kept on the device, one store of facts**: SQLite with FTS5 (no embeddings) in the brain's state
   directory. A fact is *active* (the agent knows it), a *candidate* (heard once: shown on the screen under "To
   confirm", not told to the agent) or *rejected* (deleted by the user, kept a while so it is not learned again).
