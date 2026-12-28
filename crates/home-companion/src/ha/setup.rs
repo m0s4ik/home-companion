@@ -2532,7 +2532,8 @@ const OPENAI_STT_DEFAULT: &str =
 
 /// `text` is one of the transcription's prompts above, whole, in any language (the pipeline's may
 /// not be the device's) and whatever its capitals and punctuation: on a noise OpenAI's models may
-/// write it back. A part of one is not enough: it could have been said.
+/// write it back, or only its last sentence, the longer one (28/12). Any other part of one is not
+/// enough: it could have been said.
 pub fn is_speech_hint(text: &str) -> bool {
     fn words(s: &str) -> impl Iterator<Item = String> {
         s.split(|c: char| !c.is_alphanumeric())
@@ -2543,6 +2544,8 @@ pub fn is_speech_hint(text: &str) -> bool {
     hints
         .map(|(_, stt)| stt)
         .chain([OPENAI_STT_DEFAULT])
+        .flat_map(|h| [Some(h), h.split_once(". ").map(|(_, last)| last)])
+        .flatten()
         .any(|h| words(h).eq(words(text)))
 }
 
@@ -3591,6 +3594,14 @@ mod tests {
         assert!(is_speech_hint(
             " trascrivi in italiano, comandi per un assistente di casa in italiano\n"
         ));
+        // Its last sentence alone, as it came back on 28/12.
+        for hint in [
+            "Comandi per un assistente di casa in italiano.",
+            "Opdrachten voor een huisassistent in het Nederlands",
+            "Befehle für einen Hausassistenten auf Deutsch.",
+        ] {
+            assert!(is_speech_hint(hint), "{hint}");
+        }
         for said in [
             "",
             "...",
@@ -3598,6 +3609,7 @@ mod tests {
             "Trascrivi in italiano la lista della spesa.",
             "Comandi per un assistente di casa",
             "Schreibe auf Deutsch.",
+            "Comandi per un assistente di casa in italiano, elencameli.",
             "Trascrivi in italiano. Comandi per un assistente di casa in italiano. Accendi la luce.",
         ] {
             assert!(!is_speech_hint(said), "{said}");

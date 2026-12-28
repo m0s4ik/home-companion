@@ -34,6 +34,19 @@ fn hear(text: &str, min_ms: u64) -> Vec<Step> {
     ]
 }
 
+/// The same, the end of the command judged by Home Assistant on the sound it gets, with at least
+/// `speech_ms` of it.
+fn hear_command(text: &str, speech_ms: u64) -> Vec<Step> {
+    vec![
+        Step::WaitDetection { timeout_ms: 9000 },
+        Step::CollectCommand {
+            speech_ms,
+            max_ms: 12000,
+        },
+        Step::SendTranscript { text: text.into() },
+    ]
+}
+
 /// Home Assistant's answer: its words, its voice, and the satellite's `played`.
 fn answer(text: &str) -> Vec<Step> {
     vec![
@@ -2090,14 +2103,16 @@ fn c32_a_calm_answer_after_a_noise_stays_a_reflex() {
 
 #[test]
 fn c32_a_calm_sentence_after_a_noise_is_sent_whole() {
-    each([(1.0, 1.3), (0.1, 1.0)], |sound| {
+    // The first may be a "sì" the reflexes did not understand: all of it goes. The second is the
+    // listening cue's echo: nobody's, and Home Assistant would take it for the command.
+    let cases = [
+        ((1.0, 1.3), hear("quella dello studio", 4500)),
+        ((0.1, 1.0), hear_command("quella dello studio", 1200)),
+    ];
+    each(cases, |(sound, hear)| {
         let r = asked_back(
             Utt::after_a_sound(sound, "[unk]", (3.2, 4.5)),
-            cat(vec![
-                hear("quella dello studio", 4500),
-                answer("Va bene."),
-                bye(500),
-            ]),
+            cat(vec![hear, answer("Va bene."), bye(500)]),
         );
         assert_clean(&r);
         assert_eq!(r.outcomes()[1], pair("follow_up", "played"), "{sound:?}");
@@ -2590,4 +2605,36 @@ fn c32_a_short_sound_nobody_was_asked_for_stays_here() {
     assert_closed_silently(&r, "a breath");
     assert!(r.record.run_pipelines.is_empty());
     assert_eq!(r.cues("not_understood"), 1, "{:?}", r.summary.cues);
+}
+
+/// Who waits for the listening cue and then speaks: Home Assistant takes the end of the name, the
+/// cue and the pause for a command already over, and would transcribe those alone.
+#[test]
+fn c33_words_after_the_cue_and_a_pause_are_the_command() {
+    let cue = (0.0, 1.2);
+    let unk = |at: (f32, f32)| Utt::after_a_sound(cue, "[unk]", at);
+    let cases = [
+        // Released while still speaking, by a partial.
+        ("live", unk((2.6, 4.4)).partials(&[(3.0, "[unk]")])),
+        // Released when the speech is over.
+        ("over", unk((2.6, 4.4))),
+        // The voice comes back before the empty result does.
+        ("soon", unk((1.95, 3.75)).partials(&[(2.6, "[unk]")])),
+    ];
+    each(cases, |(why, utt)| {
+        let steps = cat(vec![
+            hello(),
+            hear_command("alle dieci spegni la luce", 1700),
+            answer("Va bene."),
+            bye(500),
+        ]);
+        let r = run_setup(Setup::new(sc(steps), vec![]).utts(vec![utt]).wake());
+        assert!(
+            r.record.failures.is_empty(),
+            "{why}: {:?}",
+            r.record.failures
+        );
+        assert_eq!(r.outcomes(), vec![pair("wake", "played")], "{why}");
+        assert_eq!(r.port("turn")[0]["text"], "alle dieci spegni la luce");
+    });
 }

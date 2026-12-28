@@ -347,7 +347,13 @@ poses, colours, phrases and sounds at run time.
 
   After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
   dropped if nothing follows.
-- **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given. For
+- **Words after a pause**: who waits for the listening cue and then speaks leaves the end of the name, the cue and a
+  pause before the words. Home Assistant gets it all in one burst and ends a command by its own rule (0.3 s of sound,
+  then 0.7 s of silence), so it would close there, before the words. When the helper found nothing in that first sound
+  the audio is sent from 0.3 s before the pause's end (`GateState::said_from_s`). All of it is sent when the sound may
+  have been somebody's words: a partial had some, or it may be the answer to a question.
+- **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
+  last sentence. For
   the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,
   so the brain gets a turn in which nobody asked for anything ("…", `nobodys_turn`), open as long as the run is: its
   check that the user asked refuses to write, whatever was asked for a moment before, and the house does not move

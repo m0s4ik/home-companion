@@ -90,6 +90,13 @@ pub enum Step {
         min_ms: u64,
         max_ms: u64,
     },
+    /// The same, ended by Home Assistant's own rule on the sound in the audio ([`CommandEnd`]) as
+    /// on its clock, however fast the audio comes; fail if that command had less than `speech_ms`
+    /// of sound (it closed before the words).
+    CollectCommand {
+        speech_ms: u64,
+        max_ms: u64,
+    },
     SendTranscript {
         text: String,
     },
@@ -314,6 +321,42 @@ fn sent(st: &mut State, m: &Message) {
     if !matches!(m, Message::AudioChunk { .. }) {
         let t = st.t0.elapsed().as_secs_f64();
         st.record.sent.push((t, m.kind().to_string()));
+    }
+}
+
+/// When Home Assistant takes a command for finished (`VoiceCommandSegmenter` in its
+/// `assist_pipeline/vad.py`): 0.3 s of sound begin it, 0.7 s of silence end it once it has lasted
+/// 1 s. It counts the audio, not the time: a burst is judged as fast as it comes. Sound here is a
+/// level, there a probability of speech.
+#[derive(Default)]
+struct CommandEnd {
+    heard_ms: u64,
+    sound_ms: u64,
+    command_ms: u64,
+    silence_ms: u64,
+}
+
+impl CommandEnd {
+    /// About -50 dBFS.
+    const SOUND_RMS: f64 = 100.0;
+
+    /// One chunk (16-bit little-endian samples); true: the command is over.
+    fn push(&mut self, audio: &[u8], ms: u64) -> bool {
+        let energy: f64 = audio
+            .chunks_exact(2)
+            .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2))
+            .sum();
+        self.heard_ms += ms;
+        if (energy / (audio.len() / 2).max(1) as f64).sqrt() > Self::SOUND_RMS {
+            self.sound_ms += ms;
+            self.silence_ms = 0;
+        } else {
+            self.silence_ms += ms;
+        }
+        if self.sound_ms >= 300 {
+            self.command_ms += ms;
+        }
+        self.command_ms >= 700 && self.silence_ms >= 700
     }
 }
 
@@ -542,6 +585,45 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
                         _ => {}
                     }
                     Ok(None)
+                },
+            )
+        }
+        Step::CollectCommand { speech_ms, max_ms } => {
+            let l = need_live(live, state, "collect-command")?;
+            let mut end = CommandEnd::default();
+            let mut first = true;
+            let (speech_ms, writer) = (*speech_ms, l.writer.clone());
+            wait_for(
+                l,
+                state,
+                Duration::from_millis(*max_ms),
+                "collect-command",
+                |_, m| {
+                    let over = match m {
+                        Message::AudioChunk { format, audio, .. } => {
+                            if std::mem::take(&mut first) {
+                                let language = Some("en".into());
+                                write(&writer, &Message::Transcribe { language })
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            end.push(audio, format.millis(audio.len()).max(0) as u64)
+                        }
+                        Message::AudioStop { .. } => true,
+                        _ => false,
+                    };
+                    if !over {
+                        return Ok(None);
+                    }
+                    if end.sound_ms < speech_ms {
+                        return Err(format!(
+                            "the command ended after {} ms of audio, {} ms of sound in it",
+                            end.heard_ms, end.sound_ms
+                        ));
+                    }
+                    let timestamp = Some(end.heard_ms as i64);
+                    write(&writer, &Message::VoiceStopped { timestamp })
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(()))
                 },
             )
         }

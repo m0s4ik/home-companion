@@ -2596,7 +2596,8 @@ impl Core {
     }
 
     /// The pipeline starts, the buffered audio follows in one burst, then `audio-stop` (`over`)
-    /// or the live stream (still speaking).
+    /// or the live stream (still speaking). Not the sound without words before what was said
+    /// ([`rv::GateState::said_from_s`]).
     fn send_release(&mut self, g: Gate, over: bool, why: &str) {
         let wordless = self.conv.as_ref().is_some_and(|c| c.wordless);
         if wordless && (!self.ha_ready() || self.voice_off()) {
@@ -2620,10 +2621,13 @@ impl Core {
             self.ui(UiCommand::View(Phase::Offline));
             return;
         }
+        let from_s = g.st.as_ref().map_or(0.0, rv::GateState::said_from_s);
+        let from = (from_s * audio::CAPTURE_RATE as f32) as usize / reflex::vad::FRAME;
+        let said = &g.buf[(from * reflex::vad::FRAME).min(g.buf.len())..];
         let t = Instant::now();
         let mut ok = self.open_pipeline();
         let mut frames = 0u64;
-        for (i, chunk) in g.buf.chunks(reflex::vad::FRAME).enumerate() {
+        for (i, chunk) in said.chunks(reflex::vad::FRAME).enumerate() {
             if !ok {
                 break;
             }
@@ -2641,7 +2645,7 @@ impl Core {
         }
         if let Some(c) = &mut self.conv {
             if !c.no_retry {
-                c.sent.extend_from_slice(&g.buf);
+                c.sent.extend_from_slice(said);
             }
             c.frames_sent += frames;
             c.no_words = why == rv::WHY_NO_WORDS;
@@ -2651,9 +2655,9 @@ impl Core {
             c.live_offset = frames;
         }
         log::info!(
-            event = "reflex_release", why = why, audio_s = g.buf.len() as f64 / 16_000.0, over = over, live = !over, burst_ms = t.elapsed().as_secs_f64() * 1000.0;
+            event = "reflex_release", why = why, audio_s = said.len() as f64 / 16_000.0, wordless_s = from_s as f64, over = over, live = !over, burst_ms = t.elapsed().as_secs_f64() * 1000.0;
             "to Home Assistant ({why}): {:.1} s of audio in {:.0} ms{}",
-            g.buf.len() as f64 / 16_000.0,
+            said.len() as f64 / 16_000.0,
             t.elapsed().as_secs_f64() * 1000.0,
             if over { ", speech over" } else { ", then live" }
         );

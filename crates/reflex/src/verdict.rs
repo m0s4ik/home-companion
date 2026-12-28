@@ -215,6 +215,10 @@ pub struct GateState {
     emptied: bool,
     /// The helper found words, and no empty result took them back.
     words: bool,
+    /// The partials had words since the last empty result, taken back or not.
+    partial_words: bool,
+    /// The end of speech (elapsed seconds) up to which an empty result found no words.
+    wordless_until: Option<f32>,
     /// When (elapsed) the detector last heard nobody speaking.
     over_at: f32,
     /// The verdict was given (anything but Hold/Flush).
@@ -242,6 +246,19 @@ impl GateState {
         self.words
     }
 
+    /// Where what was said begins, in seconds: with words only after a sound without any (the end
+    /// of the name and the listening cue, before a pause), a little before the end of speech that
+    /// closed that sound; otherwise 0.
+    ///
+    /// Home Assistant gets a held utterance in one go and ends it by its own rule, 0.3 s of sound
+    /// and then 0.7 s of silence: with that sound in it, it closes before the words.
+    pub fn said_from_s(&self) -> f32 {
+        match self.wordless_until {
+            Some(t) if self.words => (t - SAID_MARGIN_S).max(0.0),
+            _ => 0.0,
+        }
+    }
+
     /// Whether the last release came from a partial (the early release).
     pub fn released_by_partial(&self) -> bool {
         self.why == WHY_PARTIAL
@@ -253,6 +270,10 @@ const WHY_PARTIAL: &str = "the partial is not a reflex";
 pub const WHY_LOST: &str = "the helper stopped";
 /// [`GateState::why`] of a release in which the detector heard speech and the helper no words.
 pub const WHY_NO_WORDS: &str = "no words yet";
+
+/// Kept before the words that follow a sound without any ([`GateState::said_from_s`]): their soft
+/// beginning, well inside the [`Vad::END_SILENCE_MS`] of silence that closed the sound.
+const SAID_MARGIN_S: f32 = 0.3;
 
 /// Sound that starts with the listening cue and ends before this may be only the cue coming back
 /// from the speaker: it lasts 0.72 s, leaves the speaker a little late and rings in the room for
@@ -308,12 +329,15 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
             words,
             endpoint,
         } => {
-            if !endpoint {
-                st.end_sent_s = None;
-            }
+            let ended_at = if endpoint { None } else { st.end_sent_s.take() };
             st.words = !text.trim().is_empty();
             if !st.words {
                 st.emptied = true;
+                // Not a sound that may be an answer ("sì"), nor one a partial had words in.
+                let partial_words = std::mem::take(&mut st.partial_words);
+                if ended_at.is_some() && !partial_words && !(ctx.asked && may_answer(ctx.vad)) {
+                    st.wordless_until = ended_at;
+                }
                 if ctx.asked {
                     // What the partials had was no words after all.
                     st.offending_since = None;
@@ -397,6 +421,7 @@ fn partial(st: &mut GateState, ctx: &Ctx, text: &str, audio_s: f32) -> Option<Ve
     let words: Vec<&str> = text.split_whitespace().collect();
     if !words.is_empty() {
         st.words = true;
+        st.partial_words = true;
         st.no_words = None;
     }
     // While a question waits, the partials come from the answers' grammar: they never release
@@ -1150,6 +1175,63 @@ mod tests {
         let (at, v) = s.run_to(9.0).unwrap();
         assert_eq!(v, Verdict::Release { live: false });
         assert!((at - 3.5).abs() < 0.05, "{at}");
+    }
+
+    /// R18: Home Assistant gets what was said from a little before the pause that followed a sound
+    /// without words, and all of it when that sound may have been somebody's words.
+    #[test]
+    fn r18_where_what_was_said_begins() {
+        // `sound`, its empty result (after `late` more seconds), then the sentence.
+        let after = |sound, at: (f32, f32), asked, late: f32| {
+            let mut s = Sim::new(DEFAULT_RULE, &[sound, at]);
+            s.asked = asked;
+            let (end, v) = s.run_to(3.0).unwrap();
+            assert_eq!(v, Verdict::Flush);
+            s.run_to(end + late);
+            assert_eq!(s.fin("", &[], false), Verdict::Hold);
+            assert_eq!(s.st.said_from_s(), 0.0, "no words yet");
+            s.run_to(at.0 + 0.4);
+            let (text, audio_s) = ("[unk]", s.t);
+            assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
+            let v = s.run_to(9.0).unwrap().1;
+            assert_eq!(v, Verdict::Release { live: true });
+            s.st.said_from_s()
+        };
+        for (sound, at, late) in [
+            ((0.0, 1.26), (3.0, 4.5), 0.02),
+            ((0.0, 0.5), (3.0, 4.5), 0.02),
+            // The voice is back before the result comes.
+            ((0.0, 1.26), (2.05, 3.5), 0.3),
+        ] {
+            let from = after(sound, at, false, late);
+            let want = sound.1 + 0.7 - SAID_MARGIN_S;
+            assert!((from - want).abs() < 0.05, "{sound:?}: {from}");
+        }
+        // After a question: the cue's echo as well, but not what may be a "sì".
+        assert!(after((0.1, 1.0), (3.0, 4.5), true, 0.02) > 1.3);
+        assert_eq!(after((1.0, 1.3), (3.0, 4.5), true, 0.02), 0.0);
+
+        // Words a partial had, taken back by the result.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 1.2), (2.6, 4.0)]);
+        s.run_to(1.0);
+        let (text, audio_s) = ("che", s.t);
+        assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Hold);
+        assert_eq!(s.run_to(6.0).unwrap().1, Verdict::Flush);
+        let words = [w("[unk]", 1.0, 2.6, 4.0)];
+        let v = s.fin("[unk]", &words, false);
+        assert_eq!(v, Verdict::Release { live: false });
+        assert_eq!(s.st.said_from_s(), 0.0);
+
+        // No words at all: Home Assistant has to find them, in all of it.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.8), (2.0, 3.4)]);
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Hold);
+        assert_eq!(s.run_to(6.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Release { live: true });
+        assert_eq!(s.st.why(), WHY_NO_WORDS);
+        assert_eq!(s.st.said_from_s(), 0.0);
     }
 
     /// Whether the helper found words: `[unk]` is one, an empty result takes the partials back.
