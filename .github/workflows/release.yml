@@ -86,9 +86,33 @@ jobs:
     if: needs.version.outputs.build == 'true'
     uses: ./.github/workflows/ci.yml
 
-  bundle:
+  # The bundle's programs, all from this commit and in the same container, each part on its own machine: one after the
+  # other they take a quarter of an hour. From nothing every time, no cache: what is released comes from the sources.
+  programs:
     needs: version
     if: needs.version.outputs.build == 'true'
+    strategy:
+      matrix:
+        part: [software, gpu, helpers]
+    runs-on: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - name: build in Debian 13
+        run: docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh "$VERSION" "$PART"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs-${{ matrix.part }}
+          path: out/programs/
+          if-no-files-found: error
+
+  bundle:
+    needs: [version, programs]
     runs-on: ubuntu-24.04-arm
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -97,8 +121,14 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.commit }}
           persist-credentials: false
-      - name: build in Debian 13
-        run: docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh "$VERSION"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: programs-*
+          merge-multiple: true
+          path: out/programs
+      # It refuses programs of another commit, version or rustc
+      - name: the rest and the bundle, in Debian 13
+        run: docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh "$VERSION" pack
       - uses: actions/upload-artifact@v7
         with:
           name: release

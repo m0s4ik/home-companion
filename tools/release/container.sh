@@ -8,10 +8,17 @@
 #
 #   docker run --rm -v "$PWD:/src" debian:13 /src/tools/release/container.sh <version>     # -> out/release/
 #
+# In steps, as the workflow does to build the programs on three machines at once:
+#
+#   container.sh <version> software|gpu|helpers     # some of the programs -> out/programs/
+#   container.sh <version> pack                     # the rest, and the bundle with the programs of out/programs/
+#
 # target/ and out/ are root's afterwards.
 set -eu
 
-VERSION=${1:?usage: container.sh <version>}
+VERSION=${1:?usage: container.sh <version> [software|gpu|helpers|pack]}
+STEP=${2:-all}
+case "$STEP" in all | software | gpu | helpers | pack) ;; *) echo "no step \"$STEP\"" >&2; exit 2 ;; esac
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 [ "$(id -u)" = 0 ] || { echo "run it as root in a container" >&2; exit 2; }
 { [ -e /.dockerenv ] || [ -e /run/.containerenv ]; } || { echo "only in a container: it changes the system" >&2; exit 2; }
@@ -31,11 +38,15 @@ apt-get install -y -q --no-install-recommends ca-certificates curl git unzip fil
 git config --global --add safe.directory "$SRC"
 
 echo "== parts"
-tools/release/fetch-parts.sh "$PARTS" mdi wpe wpe-dev
-apt-get install -y -q --no-install-recommends "$PARTS/libwpewebkit.deb" >/dev/null
-# Unpacked, not installed: it asks for Debian's own build of the library, and ours has another revision
-dpkg -x "$PARTS/libwpewebkit-dev.deb" /
-crates/wakeword/tools/fetch-tflm.sh
+case "$STEP" in
+all | pack)
+    tools/release/fetch-parts.sh "$PARTS" mdi wpe wpe-dev
+    apt-get install -y -q --no-install-recommends "$PARTS/libwpewebkit.deb" >/dev/null
+    # Unpacked, not installed: it asks for Debian's own build of the library, and ours has another revision
+    dpkg -x "$PARTS/libwpewebkit-dev.deb" /
+    ;;
+esac
+case "$STEP" in all | software | gpu) crates/wakeword/tools/fetch-tflm.sh ;; esac
 
 echo "== Rust (stable, as in the CI)"
 RUSTUP=1.29.4
@@ -47,5 +58,14 @@ chmod +x "$PARTS/rustup-init"
 "$PARTS/rustup-init" -q -y --profile minimal --default-toolchain stable --no-modify-path
 "$HOME/.cargo/bin/rustc" -V
 
-MDI_JS=$PARTS/mdi.js JOBS=$(nproc) tools/release/build-bundle.sh "$VERSION"
+JOBS=$(nproc)
+export JOBS
+case "$STEP" in
+software | gpu | helpers)
+    ONLY=$STEP tools/release/build-bundle.sh "$VERSION"
+    exit 0
+    ;;
+pack) export PROGRAMS="$SRC/out/programs" ;;
+esac
+MDI_JS=$PARTS/mdi.js tools/release/build-bundle.sh "$VERSION"
 cat "out/release/home-companion-$VERSION-arm64/VERSION"
