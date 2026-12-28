@@ -16,7 +16,8 @@
 //!   name and never touched.
 //! - Home Assistant's "ok" to a new automation proves nothing (it answers so also when it does
 //!   not load `automations.yaml`): it is made when it is among the states, switched on. Until
-//!   then its id is kept as half made, and whatever is left of it is deleted.
+//!   then its id is kept as half made, and whatever is left of it is deleted: the user was told
+//!   that it was not set, so that it is looked for every minute until it is gone.
 //! - A single command that ran is deleted by the first device that sees it: the one that made it
 //!   looks right after its time ([`Brain::later_pass`]), any other when it reads the list. One
 //!   that did not run stays in the list for a week, and the device that made it says so once.
@@ -43,7 +44,8 @@ pub const MAX_WAITING: usize = 20;
 const KEPT: i64 = 7 * 86_400;
 /// With nothing due, the automations are looked at this often (s): one connection.
 const LOOK_EVERY: i64 = 3600;
-/// After a failed look, and after the due time of a command (it needs `later::GRACE`).
+/// After a look at a Home Assistant that is away or still starting, and after the due time of a
+/// command (it needs `later::GRACE`).
 const LOOK_AGAIN: i64 = 300;
 const LOOK_AFTER: i64 = later::GRACE + 10;
 /// A new automation is among the states within this (Home Assistant 2026.12.3: about 40 ms).
@@ -222,7 +224,7 @@ struct Board {
     /// Home Assistant's clock.
     now: i64,
     items: Vec<Planned>,
-    /// The ids this device had made before this was read.
+    /// The ids this device had made, all of them loaded, before this was read.
     mine: Vec<String>,
 }
 
@@ -464,9 +466,14 @@ impl Brain {
                 "when": timing.next(board.now, &zone).map(local_time_text)})
         };
         // The same command twice (the model calls again, or somebody else asked for it): one.
+        // Not one that is about to be deleted.
+        let half = self.half_made();
         let mut scheduled = Vec::new();
         let mut new = |g: &Vec<Action>| {
-            let there = board.items.iter().find(|p| p.is(g, &timing, board.now));
+            let there = board
+                .items
+                .iter()
+                .find(|p| p.is(g, &timing, board.now) && !half.contains(&p.id));
             if let Some(p) = there {
                 let mut e = entry(&p.id, &p.name);
                 e["already"] = json!("it was set before: nothing new was made");
@@ -737,9 +744,10 @@ impl Brain {
     }
 
     /// Looks at the commands for later when it is time to: just after one was due, else once an
-    /// hour, and soon after the body (re)connects. Finished ones are deleted, the ones this device
-    /// made that did not run are told (`later` events). Called once a minute from main; nothing
-    /// is asked of Home Assistant in between.
+    /// hour, and soon after the body (re)connects; every minute while there is one half made to
+    /// delete. Finished ones are deleted, the ones this device made that did not run are told
+    /// (`later` events). Called once a minute from main; nothing is asked of Home Assistant in
+    /// between.
     pub fn later_pass(&self) {
         let Some(ha) = self.ha().filter(|h| h.has_token()) else {
             return;
@@ -753,10 +761,16 @@ impl Brain {
             }
             *next = at + LOOK_EVERY;
         }
-        if let Err(e) = self.look(ha)
-            && e.why == Why::Unreachable
-        {
-            log::debug!("commands for later: {}", e.text);
+        let soon = match self.look(ha) {
+            Ok(b) => !b.running,
+            Err(e) => {
+                log::debug!("commands for later: {}", e.text);
+                e.why == Why::Unreachable
+            }
+        };
+        if !self.half_made().is_empty() {
+            self.look_before(at);
+        } else if soon {
             self.look_before(at + LOOK_AGAIN);
         }
     }
@@ -779,7 +793,13 @@ impl Brain {
     }
 
     fn read(&self, ha: &Ha) -> Result<Board, Trouble> {
-        let mine = self.mine(|m| m.keys().cloned().collect());
+        // Not the one that is being made now: it may be ready before this is over.
+        let mine = self.mine(|m| {
+            m.iter()
+                .filter(|(_, v)| v["half"] != true)
+                .map(|(id, _)| id.clone())
+                .collect()
+        });
         let mut r = ha
             .call_many(
                 vec![
@@ -952,17 +972,16 @@ impl Brain {
         }
         // Nobody is making one right now: what is half made will not be finished.
         if let Ok(_making) = self.later_making.try_lock() {
-            let half: Vec<String> = self.mine(|m| {
-                m.iter()
-                    .filter(|(_, v)| v["half"] == true)
-                    .map(|(id, _)| id.clone())
-                    .collect()
-            });
-            for id in half {
-                if self.delete(ha, &id).is_ok() {
-                    log::info!(event = "brain_later"; "{id}: never confirmed, deleted");
-                    self.mine(|m| m.remove(&id));
-                    b.items.retain(|p| p.id != id);
+            for id in self.half_made() {
+                match self.delete(ha, &id) {
+                    Ok(_) => {
+                        log::info!(event = "brain_later"; "{id}: never confirmed, deleted");
+                        self.mine(|m| m.remove(&id));
+                        b.items.retain(|p| p.id != id);
+                    }
+                    Err(e) => {
+                        log::warn!(event = "brain_later", why = e.why.code(); "{id}: never confirmed, not deleted: {}", e.text);
+                    }
                 }
             }
         }
@@ -991,9 +1010,7 @@ impl Brain {
             .collect();
         self.mine(|m| {
             for id in gone {
-                if m.get(id).is_some_and(|v| v["half"] != true) {
-                    m.remove(id);
-                }
+                m.remove(id);
             }
         });
         for p in &b.items {
@@ -1043,6 +1060,16 @@ impl Brain {
             log::warn!(event = "brain_later"; "the commands for later made here were not saved: {e}");
         }
         r
+    }
+
+    /// The ids of the ones that were never seen loaded, or that are being made now.
+    fn half_made(&self) -> Vec<String> {
+        self.mine(|m| {
+            m.iter()
+                .filter(|(_, v)| v["half"] == true)
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
     }
 
     /// The command of one group, under a new id.

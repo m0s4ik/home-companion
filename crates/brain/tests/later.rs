@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use brain::agent::Brain;
 use brain::clock::ManualClock;
+use brain::config::Config;
 use brain::control::Hub;
 use brain::question::{CONFIRM_DELAY_MS, SAY_NOTHING};
 use common::*;
@@ -35,6 +36,7 @@ struct L {
     clock: Arc<ManualClock>,
     hub: Arc<Hub>,
     ev: Events,
+    cfg: Config,
     dir: PathBuf,
 }
 
@@ -91,7 +93,7 @@ impl L {
         cfg.jobs.satellite_entity = "assist_satellite.kids".into();
         let clock = Arc::new(ManualClock::new(NOW * 1000));
         f.clocks.lock().unwrap().push(clock.clone());
-        let b = Arc::new(Brain::with_clock(cfg, clock.clone()).unwrap());
+        let b = Arc::new(Brain::with_clock(cfg.clone(), clock.clone()).unwrap());
         let hub = Arc::new(Hub::default());
         b.set_hub(hub.clone());
         let ev = Events::join(&hub);
@@ -101,8 +103,15 @@ impl L {
             clock,
             hub,
             ev,
+            cfg,
             dir,
         }
+    }
+
+    /// Its brain starts again, with what it had written down.
+    fn restart(&mut self) {
+        self.b = Arc::new(Brain::with_clock(self.cfg.clone(), self.clock.clone()).unwrap());
+        self.b.set_hub(self.hub.clone());
     }
 
     /// The same, keeping to the kids' room.
@@ -1033,6 +1042,64 @@ fn a_lost_answer_makes_no_double_and_leaves_nothing_behind() {
         // The one that read it back was faster than the switch.
         assert!(told.contains(&"later set".to_string()), "{told:?}");
     }
+}
+
+/// Home Assistant takes the automation and goes away before anybody sees it: the user is told
+/// that it was not set, so that it must not run. Its id.
+fn half_made(l: &mut L) -> String {
+    let r = l.later("cover.kids", "close_cover", "2026-11-08T16:30:00+01:00");
+    l.told();
+    *l.f.falls_after.lock().unwrap() = Some("POST");
+    l.answer(r["asked"]["id"].as_i64().unwrap(), true, "screen");
+    // (The first POST is the question about the time zone, before the yes.)
+    assert_eq!(l.told(), ["later not_set", "confirm_done"]);
+    let ids = l.ids();
+    assert_eq!(ids.len(), 1);
+    ids[0].clone()
+}
+
+#[test]
+fn half_made_is_looked_for_every_minute_until_it_is_gone() {
+    // Home Assistant is back, and still starting when the brain looks.
+    let mut l = L::new("half-starting");
+    let id = half_made(&mut l);
+    l.f.set_down(false);
+    l.f.starting.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        l.pass(60);
+        assert_eq!(l.ids(), std::slice::from_ref(&id));
+    }
+    l.f.starting.store(false, Ordering::SeqCst);
+    l.pass(60);
+    assert_eq!(l.ids(), Vec::<String>::new());
+    // Nothing left to look for: once an hour again.
+    let looks = l.f.calls.lock().unwrap().len();
+    l.pass(60);
+    assert_eq!(l.f.calls.lock().unwrap().len(), looks);
+
+    // It is up, and does not manage to delete it; the brain starts again meanwhile.
+    let mut l = L::new("half-broken");
+    let id = half_made(&mut l);
+    l.f.set_down(false);
+    l.f.broken.lock().unwrap().push("DELETE");
+    l.pass(60);
+    assert_eq!(l.ids(), std::slice::from_ref(&id));
+    // The same command again is a new one: this one will be deleted.
+    let new = l.after(
+        "screen",
+        "cover.kids",
+        "close_cover",
+        "2026-11-08T16:30:00+01:00",
+    );
+    l.restart();
+    for _ in 0..3 {
+        l.pass(60);
+        assert_eq!(l.ids().len(), 2);
+    }
+    l.f.broken.lock().unwrap().clear();
+    l.pass(60);
+    assert_eq!(l.ids(), [new]);
+    l.nothing_moved();
 }
 
 #[test]
