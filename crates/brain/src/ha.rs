@@ -572,6 +572,10 @@ fn satellites_from(registry: &Value, devices: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the scenes of the brain's own snapshots are called ([`crate::agent`]): Home Assistant
+/// exposes them like any new scene, and they are nobody's to play.
+pub const UNDO_SCENES: &str = "home_companion_undo_";
+
 /// An entity exposed to Assist, as the house tools show it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
@@ -822,7 +826,8 @@ pub fn entities_from(
         .flatten()
         .filter_map(|s| {
             let id = s.get("entity_id")?.as_str()?;
-            if !is_exposed(id) {
+            let ours = id.strip_prefix("scene.").unwrap_or("");
+            if !is_exposed(id) || ours.starts_with(UNDO_SCENES) {
                 return None;
             }
             let attrs = s.get("attributes").cloned().unwrap_or(Value::Null);

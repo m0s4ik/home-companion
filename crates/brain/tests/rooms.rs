@@ -243,6 +243,12 @@ impl H {
                 ("cover.here", w.blinds[0], "shutter"),
                 ("cover.second", w.blinds[1], "shutter"),
                 ("lock.door", "Safe", ""),
+                ("scene.home_companion_undo_3", "home_companion_undo_3", ""),
+                (
+                    "scene.home_companion_undo_attic_4",
+                    "home_companion_undo_attic_4",
+                    "",
+                ),
             ]),
             areas: vec![
                 (HERE[0], here),
@@ -718,6 +724,29 @@ fn a_repeat_that_is_not_what_was_said() {
         h.say(said, false);
         let (r, _) = h.plans(json!({"entity_id": NAMED, "repeat": repeat}));
         assert_eq!(r["scheduled"][0]["repeat"], repeat, "{said}: {r}");
+    }
+}
+
+/// The scenes that hold what an Undo puts back are nobody's to see or to play.
+#[test]
+fn the_undo_scenes_are_not_shown() {
+    let h = H::new("scenes", &WORDS[0]);
+    let r = h.b.mcp_call("home_entities", &json!({})).0.to_string();
+    assert!(
+        r.contains("light.named") && !r.contains("home_companion_undo"),
+        "{r}"
+    );
+    // "Attic" is in the name of one of them.
+    for asked in [
+        "attic",
+        "scene.home_companion_undo_3",
+        "home companion undo 3",
+    ] {
+        let r = h
+            .control(json!({"entity_id": asked, "service": "turn_on"}))
+            .to_string();
+        assert!(!r.contains("scene.home_companion_undo_a"), "{asked}: {r}");
+        assert!(!r.contains("done"), "{asked}: {r}");
     }
 }
 

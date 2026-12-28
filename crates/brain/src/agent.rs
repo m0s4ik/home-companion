@@ -233,8 +233,8 @@ struct DoneControl {
 fn undo_scene(id: i64, room: Option<&str>) -> String {
     let slot = id.rem_euclid(UNDO_KEPT as i64);
     match room {
-        None => format!("home_companion_undo_{slot}"),
-        Some(r) => format!("home_companion_undo_{r}_{slot}"),
+        None => format!("{}{slot}", crate::ha::UNDO_SCENES),
+        Some(r) => format!("{}{r}_{slot}", crate::ha::UNDO_SCENES),
     }
 }
 
