@@ -82,6 +82,9 @@ def decode(path):
 
 
 def compare(golden, new):
+    with open(golden, "rb") as g, open(new, "rb") as n:
+        if g.read() == n.read():  # the same file has the same pixels: no need to decode it (one second each)
+            return None
     gw, gh, gp = decode(golden)
     nw, nh, np = decode(new)
     if (gw, gh) != (nw, nh):
