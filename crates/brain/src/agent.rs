@@ -194,7 +194,8 @@ const LEGACY_TURN: u64 = 1 << 62;
 
 /// `area` of the house tools.
 const AREA_SAID: &str = "every device of this room (with domain), or of the 'whole house': only what the user \
-     said, in their words. Leave it out when they said no room";
+     said, in their words. Leave it out when they said no room. What they leave out ('all but the \
+     kitchen') is kept out by itself";
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
      the user's choice): tell the user to use the Home Assistant app";

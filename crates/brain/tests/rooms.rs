@@ -557,7 +557,7 @@ fn a_room_that_is_not_there() {
         }
         let r = h.control(json!({"area": w.rooms[1], "service": "turn_off"}));
         let e = r["error"].as_str().unwrap();
-        assert!(e.contains("without area") && e.contains(w.rooms[0]), "{e}");
+        assert!(e.contains(w.rooms[0]) && !e.contains("without area"), "{e}");
         let (_, ids) = {
             h.say(&format!("{} 20:30", w.unknown), false);
             h.plans(json!({"area": w.rooms[1]}))
@@ -795,8 +795,14 @@ fn the_only_one_of_its_kind() {
     let mut h = H::with("only", &WORDS[0], house);
     let fan = json!({"entity_id": "fan", "service": "turn_on"});
     h.say("Turn on the fan", false);
-    let r = h.control(fan.clone());
-    assert_eq!(r["done"], json!(["Ceiling fan"]), "{r}");
+    // By its kind, or by the room it is in.
+    for args in [
+        fan.clone(),
+        json!({"domain": "fan", "area": "Kitchen", "service": "turn_on"}),
+    ] {
+        let r = h.control(args);
+        assert_eq!(r["done"], json!(["Ceiling fan"]), "{r}");
+    }
     for said in [
         "Turn on the fan in the attic",
         "Turn on the fan in the cellar",
@@ -819,4 +825,686 @@ fn two_commands_in_a_sentence() {
     h.say("Accendi la luce faro e spegni la luce tavolo", false);
     h.turns_on(json!({"area": "Soffitta"}), &[]);
     h.turns_on(json!({"entity_id": "luce faro"}), &[NAMED]);
+}
+
+// ---- a sentence with more than one place, or a place in another way ------------------------
+
+const THIRD: [&str; 2] = ["light.named", "light.third"];
+const NONE: [&str; 0] = [];
+/// The whole house, as a model says it.
+const WHOLE: [&str; 4] = ["whole house", "tutta la casa", "ganzes Haus", "hele huis"];
+
+/// The lights of every room but the second, and of every room.
+fn lights(second: bool) -> Vec<&'static str> {
+    let mut all = [&HERE[..], &THIRD].concat();
+    if second {
+        all.extend(SECOND);
+    }
+    all.sort_unstable();
+    all
+}
+
+/// The home of [`WORDS`] with other rooms and lights.
+fn home(i: usize, rooms: [&'static str; 3], lights: [&'static str; 6]) -> &'static Words {
+    Box::leak(Box::new(Words {
+        rooms,
+        lights,
+        ..WORDS[i]
+    }))
+}
+
+fn add(f: &mut Fake, id: &'static str, name: &str, area: &'static str) {
+    let mut e = f.exposed.lock().unwrap();
+    e.push((id.into(), name.into(), String::new()));
+    if !area.is_empty() {
+        f.areas.push((id, area));
+    }
+}
+
+impl H {
+    /// For each sentence, a command for `domain` with this `area` goes to these devices.
+    fn all(&mut self, cases: &[(&str, &str, &[&str])]) {
+        for (said, area, devices) in cases {
+            self.say(said, false);
+            self.turns_on(json!({"area": area}), devices);
+        }
+    }
+}
+
+/// "All but the kitchen": what is left out is never what the command is for.
+#[test]
+fn what_is_left_out_stays_as_it_is() {
+    let (rest, second) = (lights(false), &SECOND[..]);
+    for (i, said) in [
+        (0, "Turn off all the lights except in the kitchen"),
+        (0, "Turn off all the lights but not the kitchen"),
+        (0, "Turn off all the lights and leave the kitchen on"),
+        (1, "Spegni tutte le luci tranne quelle della cucina"),
+        (1, "Tranne la cucina, spegni tutte le luci"),
+        (1, "Spegni tutte le luci, cucina esclusa"),
+        (1, "Spegni tutte le luci ma lascia accesa la cucina"),
+        (2, "Mach alle Lichter aus außer in der Küche"),
+        (2, "Schalte alle Lichter bis auf die Küche aus"),
+        (3, "Doe alle lampen uit behalve in de keuken"),
+        (3, "Doe alle lampen uit, maar niet in de keuken"),
+    ] {
+        let w = &WORDS[i];
+        // A group of lights of both: not as a whole.
+        let mut h = H::with("except", w, |f| {
+            add(f, "light.group", "Everything", "");
+            f.groups = vec![("light.group", vec![HERE[0], SECOND[0]])];
+        });
+        h.all(&[
+            (said, "", &rest),
+            (said, WHOLE[i], &rest),
+            (said, w.rooms[0], &HERE),
+            (said, w.rooms[2], &THIRD),
+            (said, w.rooms[1], &NONE),
+        ]);
+        h.turns_on(json!({"entity_ids": [HERE[0], SECOND[0]]}), &[]);
+        h.turns_on(json!({"entity_ids": rest}), &rest);
+    }
+    let mut h = H::new("except-one", &WORDS[1]);
+    let no_named = [HERE[0], HERE[1], SECOND[0], SECOND[1], "light.third"];
+    let faro = "Spegni tutte le luci tranne la luce faro";
+    h.all(&[
+        (faro, "", &no_named),
+        (faro, "Sala giochi", &HERE),
+        (faro, "Soffitta", &["light.third"]),
+        ("Spegni tutte le luci tranne qui", "Sala giochi", &NONE),
+        // Not known what is left out, or of what: asked.
+        ("Spegni tutte le luci tranne in cantina", "", &NONE),
+        ("Spegni le luci tranne in cucina", "", &NONE),
+        ("Spegni le luci tranne in cucina", "tutta la casa", &rest),
+        // Two commands: the second is for what the first leaves out.
+        (
+            "Spegni tutte le luci in cucina tranne la luce tavolo",
+            "",
+            &["light.second_1"],
+        ),
+        // Nothing left out.
+        ("Accendi la luce senza svegliare i bambini", "", &HERE),
+        ("Accendi la luce in cucina, non in soffitta", "", second),
+    ]);
+    h.say(
+        "Spegni tutte le luci tranne la luce faro e accendi la luce faro",
+        false,
+    );
+    h.turns_on(json!({"entity_id": "luce faro"}), &[NAMED]);
+}
+
+/// "Here" beside another room: a place the user goes to, or the one of another command.
+#[test]
+fn here_and_another_room() {
+    for (i, going, two) in [
+        (
+            0,
+            "I'm going to the kitchen, turn off the light here",
+            "Turn off the light here and turn it on in the kitchen",
+        ),
+        (
+            1,
+            "Vado in cucina, spegni la luce qui",
+            "Spegni la luce qui e accendila in cucina",
+        ),
+        (
+            2,
+            "Ich gehe in die Küche, mach das Licht hier aus",
+            "Mach das Licht hier aus und in der Küche an",
+        ),
+        (
+            3,
+            "Ik ga naar de keuken, doe het licht hier uit",
+            "Doe het licht hier uit en in de keuken aan",
+        ),
+    ] {
+        let [here, second, third] = WORDS[i].rooms;
+        let mut h = H::new("here-there", &WORDS[i]);
+        h.all(&[
+            (going, "", &HERE),
+            (going, here, &HERE),
+            (two, "", &HERE),
+            (two, here, &HERE),
+            (two, second, &SECOND),
+            (two, third, &NONE),
+        ]);
+    }
+    // Without "here": this room if the model says it, else it has to say which.
+    for (i, said) in [
+        (0, "Turn off the light, I'm going to the kitchen"),
+        (0, "Turn off the light and turn on the one in the kitchen"),
+        (1, "Vado in cucina, spegni la luce"),
+        (1, "Spegni la luce e accendila in cucina"),
+        (2, "Ich gehe in die Küche, mach das Licht aus"),
+        (2, "Mach das Licht aus und in der Küche an"),
+        (3, "Ik ga naar de keuken, doe het licht uit"),
+        (3, "Doe het licht uit en in de keuken aan"),
+    ] {
+        let [here, second, third] = WORDS[i].rooms;
+        let mut h = H::new("goes-there", &WORDS[i]);
+        h.all(&[
+            (said, here, &HERE),
+            (said, second, &SECOND),
+            (said, "", &NONE),
+            (said, third, &NONE),
+        ]);
+    }
+    // One place for both commands, or for the only one.
+    let mut h = H::new("same-place", &WORDS[0]);
+    for said in [
+        "Turn on the light in the kitchen and set it to 20%",
+        "Please make sure to turn on the light in the kitchen",
+        "I'm in the kitchen, turn on the light",
+    ] {
+        h.all(&[(said, "", &SECOND), (said, "Playroom", &SECOND)]);
+    }
+    h.all(&[(
+        "I'm going to bed, turn off all the lights",
+        "",
+        &lights(true),
+    )]);
+}
+
+/// "The children's bedroom" is not the "Bedroom", when there is a "Kids room".
+#[test]
+fn a_room_inside_a_longer_name() {
+    for (i, rooms, said) in [
+        (
+            0,
+            ["Playroom", "Bedroom", "Kids room"],
+            "Turn on the light in the kids bedroom",
+        ),
+        (
+            1,
+            ["Sala giochi", "Camera", "Cameretta"],
+            "Spegni la luce nella camera dei bambini",
+        ),
+        (
+            1,
+            ["Sala giochi", "Bagno", "Bagno piccolo"],
+            "Spegni la luce del bagno di servizio",
+        ),
+        (
+            2,
+            ["Spielzimmer", "Bad", "Gäste-WC"],
+            "Mach das Licht im Bad für Gäste aus",
+        ),
+        (
+            3,
+            ["Speelkamer", "Slaapkamer", "Kinderkamer"],
+            "Doe het licht in de slaapkamer van de kinderen uit",
+        ),
+    ] {
+        let mut h = H::new("longer", home(i, rooms, WORDS[i].lights));
+        h.all(&[(said, rooms[2], &THIRD), (said, rooms[1], &SECOND)]);
+        if i != 2 {
+            // Which one? Never the shorter by itself.
+            h.all(&[(said, "", &NONE), (said, rooms[0], &NONE)]);
+        }
+    }
+    // What follows a room's name is not always a part of it.
+    let mut h = H::new("not-longer", &WORDS[0]);
+    let dinner = "Turn on the light in the kitchen for dinner";
+    h.all(&[(dinner, "", &SECOND), (dinner, "Attic", &SECOND)]);
+}
+
+/// Two rooms with the same word in their names: the other word tells, or it is asked.
+#[test]
+fn rooms_with_a_word_in_common() {
+    let parents = "Turn off the light in the parents bedroom";
+    let doppia = "Spegni la luce nella camera matrimoniale";
+    for (i, rooms, said) in [
+        (0, ["Guest bedroom", "Main bedroom", "Attic"], parents),
+        (1, ["Camera ospiti", "Camera da letto", "Soffitta"], doppia),
+    ] {
+        let mut h = H::new("common", home(i, rooms, WORDS[i].lights));
+        h.all(&[(said, rooms[1], &SECOND), (said, "", &NONE)]);
+    }
+    let guests = home(
+        0,
+        ["Guest bedroom", "Main bedroom", "Attic"],
+        WORDS[0].lights,
+    );
+    let mut h = H::new("common-here", guests);
+    let any = "Turn off the light in the bedroom";
+    h.all(&[(any, "", &HERE), (any, "Main bedroom", &HERE)]);
+    // "One" after a name is its number.
+    for (i, rooms, said) in [
+        (
+            0,
+            ["Bedroom 2", "Bedroom 1", "Attic"],
+            "Turn off the light in bedroom one",
+        ),
+        (
+            1,
+            ["Bagno 2", "Bagno 1", "Soffitta"],
+            "Spegni la luce del bagno uno",
+        ),
+        (
+            2,
+            ["Bad 2", "Bad 1", "Dachboden"],
+            "Mach das Licht im Bad eins aus",
+        ),
+        (
+            3,
+            ["Badkamer 2", "Badkamer 1", "Zolder"],
+            "Doe het licht in badkamer één uit",
+        ),
+    ] {
+        let mut h = H::new("one", home(i, rooms, WORDS[i].lights));
+        h.all(&[
+            (said, rooms[1], &SECOND),
+            (said, "", &SECOND),
+            (said, rooms[0], &SECOND),
+        ]);
+    }
+}
+
+/// A place nobody has here, or "the other room": never this room instead.
+#[test]
+fn an_unknown_place_is_not_this_room() {
+    for w in &WORDS {
+        let mut h = H::new("no-such-place", w);
+        h.all(&[(w.unknown, "", &NONE)]);
+        let e = h.control(json!({"service": "turn_off"}))["error"].to_string();
+        assert!(!e.contains("without area"), "{e}");
+    }
+    for (i, said) in [
+        (0, "Turn off the light in the other room"),
+        (0, "Turn off the lights upstairs"),
+        (0, "Turn off the cellar light"),
+        (0, "Turn off the stove"),
+        (1, "Spegni la luce nell'altra stanza"),
+        (1, "Spegni la luce di là"),
+        (2, "Mach das Licht im anderen Zimmer aus"),
+        (2, "Mach oben das Licht aus"),
+        (3, "Doe het licht in de andere kamer uit"),
+    ] {
+        H::new("other-place", &WORDS[i]).all(&[(said, "", &NONE)]);
+    }
+    // No place: how, when, or something else that is said.
+    for (i, said) in [
+        (0, "Turn on the light, it's dark outside"),
+        (0, "Turn the light on darling"),
+        (1, "Accendi la luce al massimo"),
+        (1, "Accendi subito la luce nella stanza"),
+        (1, "Accendi la luce velocemente"),
+        (2, "Mach das Licht auf volle Helligkeit"),
+        (3, "Zet het licht op rood"),
+    ] {
+        H::new("no-place", &WORDS[i]).all(&[(said, "", &HERE)]);
+    }
+}
+
+/// A room by a word that means the same.
+#[test]
+fn a_room_by_a_synonym() {
+    for (i, room, said) in [
+        (0, "Living room", "Turn off the light in the lounge"),
+        (1, "Soggiorno", "Spegni la luce del salone"),
+        (2, "Wohnzimmer", "Mach das Licht in der Stube aus"),
+        (3, "Woonkamer", "Doe het licht in de huiskamer uit"),
+    ] {
+        let [here, _, third] = WORDS[i].rooms;
+        let mut h = H::new("synonym", home(i, [here, room, third], WORDS[i].lights));
+        h.all(&[(said, room, &SECOND), (said, "", &SECOND)]);
+    }
+}
+
+/// Two commands, and only one of them for a device by its name.
+#[test]
+fn the_light_and_another_device() {
+    for (i, name, said) in [
+        (
+            0,
+            "Coffee maker",
+            "Turn off the light and turn off the coffee maker",
+        ),
+        (0, "Coffee maker", "Turn on the light and the coffee maker"),
+        (1, "Stufa", "Accendi la luce e la stufa"),
+        (1, "Stufa", "Spegni la luce e accendi la stufa"),
+        (
+            2,
+            "Kaffeemaschine",
+            "Mach das Licht aus und die Kaffeemaschine an",
+        ),
+        (
+            3,
+            "Koffiezetapparaat",
+            "Doe het licht uit en het koffiezetapparaat aan",
+        ),
+    ] {
+        let w = &WORDS[i];
+        let mut h = H::with("and", w, |f| add(f, "switch.coffee", name, w.rooms[1]));
+        let done = |h: &H| {
+            let all = services(&h.f);
+            all.iter().filter(|s| s.contains("switch.coffee")).count()
+        };
+        h.all(&[(said, "", &HERE), (said, w.rooms[0], &HERE)]);
+        assert_eq!(done(&h), 0, "{said}");
+        h.control(json!({"domain": "switch", "service": "turn_on"}));
+        h.control(json!({"entity_id": name, "service": "turn_on"}));
+        assert_eq!(done(&h), 2, "{said}");
+        // A lamp on a switch: its name is the only light that was said.
+        let mut h = H::with("on-a-switch", w, |f| {
+            add(f, "switch.coffee", w.lights[5], w.rooms[1]);
+            f.exposed.lock().unwrap().retain(|e| e.0 != NAMED);
+        });
+        h.say(w.later_named, false);
+        h.control(json!({"domain": "light", "service": "turn_off"}));
+        assert_eq!(done(&h), 1, "{}", w.lang);
+    }
+}
+
+/// "All the lights" with something else said beside.
+#[test]
+fn all_the_lights_and_good_night() {
+    let every = lights(true);
+    for (i, said) in [
+        (0, "Turn off all the lights, goodnight"),
+        (0, "Turn off all the lights, I'm going to bed"),
+        (0, "Turn off all the lights that are on"),
+        (0, "Turn all the lights blue"),
+        (1, "Spegni tutte le luci, buonanotte"),
+        (1, "Spegni tutte le luci buonanotte"),
+        (1, "Spegni tutte le luci, vado a letto"),
+        (1, "Spegni tutte le luci rimaste accese"),
+        (1, "Metti tutte le luci rosse"),
+        (2, "Mach alle Lichter aus, gute Nacht"),
+        (3, "Doe alle lampen uit, welterusten"),
+        (3, "Alle lampen uit, ik ga slapen"),
+    ] {
+        let w = &WORDS[i];
+        H::new("all-and", w).all(&[
+            (said, "", &every),
+            (said, WHOLE[i], &every),
+            (said, w.rooms[1], &SECOND),
+        ]);
+    }
+    // Some of them only: which?
+    let mut h = H::new("all-some", &WORDS[1]);
+    let some = "Spegni tutte le luci esterne";
+    h.all(&[(some, "", &NONE), (some, "tutta la casa", &every)]);
+    let cellar = "Spegni tutte le luci della cantina";
+    for area in ["", "Cucina", "tutta la casa"] {
+        h.all(&[(cellar, area, &NONE)]);
+    }
+}
+
+/// What a sentence that goes on from another has of its own is a colour, not a place.
+#[test]
+fn a_colour_is_not_a_place() {
+    for (i, said) in [
+        (0, "Make the light blue"),
+        (0, "Set it to warm white"),
+        (1, "Mettila rossa"),
+        (1, "Impostala su rosso"),
+        (1, "Falla diventare blu"),
+        (2, "Mach das Licht wärmer"),
+        (2, "Mach es gemütlich"),
+        (3, "Maak het blauw"),
+        (3, "Zet hem op rood"),
+        (3, "Doe hem maar zachter"),
+    ] {
+        let w = &WORDS[i];
+        let mut h = H::new("colour", w);
+        h.say(w.on_second, false);
+        h.answers("OK.");
+        h.say(said, true);
+        h.turns_on(json!({"data": {"brightness_pct": 40}}), &SECOND);
+    }
+}
+
+/// The same name in every room: the one of the room that was said, else of this one.
+#[test]
+fn one_name_in_every_room() {
+    for (i, name, said) in [
+        (0, "Ceiling light", "Turn off the ceiling light"),
+        (1, "Lampadario", "Spegni il lampadario"),
+        (2, "Deckenlampe", "Mach die Deckenlampe aus"),
+        (3, "Plafondlamp", "Doe de plafondlamp uit"),
+    ] {
+        let l = WORDS[i].lights;
+        let w = home(i, WORDS[i].rooms, [name, l[1], name, l[3], name, l[5]]);
+        let mut h = H::new("same-name", w);
+        let there = format!("{said}, {}", w.rooms[1]);
+        h.all(&[
+            (said, "", &["light.here_1"]),
+            (said, w.rooms[0], &["light.here_1"]),
+            (&there, "", &["light.second_1"]),
+            (&there, w.rooms[1], &["light.second_1"]),
+        ]);
+        h.turns_on(json!({"entity_id": name}), &["light.second_1"]);
+        h.say(said, false);
+        h.turns_on(json!({"entity_id": name}), &["light.here_1"]);
+        // Nothing heard: the list says where each one is.
+        h.answers("OK.");
+        let e = h.control(json!({"entity_id": name, "service": "turn_on"}));
+        assert!(e["error"].as_str().unwrap().contains(w.rooms[2]), "{e}");
+    }
+}
+
+/// The only device that fits the name (or the id) the model gives, and it is not where it was said.
+#[test]
+fn a_device_that_is_not_where_it_was_said() {
+    for (i, said, name) in [
+        (0, "Turn off the lamp in the kitchen", "lamp"),
+        (1, "Spegni la lampada in cucina", "lampada"),
+        (2, "Mach die Lampe in der Küche aus", "Lampe"),
+        (3, "Doe de lamp in de keuken uit", "lamp."),
+    ] {
+        let mut h = H::new("not-there", &WORDS[i]);
+        h.say(said, false);
+        h.turns_on(
+            json!({"entity_id": format!("light.{}", name.trim_end_matches('.'))}),
+            &[],
+        );
+        h.turns_on(json!({"entity_id": SECOND[0]}), &SECOND[..1]);
+    }
+    for w in &WORDS {
+        // "The light", and an id of a room that nobody said.
+        let mut h = H::new("id-elsewhere", w);
+        h.say(w.on, false);
+        h.turns_on(json!({"entity_id": SECOND[0]}), &[]);
+        h.turns_on(json!({"entity_ids": SECOND}), &[]);
+        h.turns_on(json!({"entity_id": HERE[1]}), &HERE[1..]);
+        // Said a moment ago, by either: it may be meant.
+        h.answers(w.asks.0);
+        h.say(w.on, true);
+        h.turns_on(json!({"entity_id": SECOND[0]}), &SECOND[..1]);
+    }
+    // By a word of its name.
+    let mut h = H::new("id-word", &WORDS[0]);
+    h.say("Turn on the light over the sink", false);
+    h.turns_on(json!({"entity_id": SECOND[0]}), &SECOND[..1]);
+}
+
+/// Said in a question before the wake word: "the light" is this room's again.
+#[test]
+fn a_question_is_not_a_place_for_the_next_command() {
+    let mut h = H::new("question", &WORDS[0]);
+    h.say("How warm is it in the kitchen?", false);
+    h.answers("It is 21 degrees in the kitchen.");
+    h.say("Turn on the light", false);
+    h.turns_on(json!({"area": "Kitchen"}), &HERE);
+    h.answers("OK.");
+    h.say("Turn it off", false);
+    h.turns_on(json!({"area": "Kitchen"}), &SECOND);
+}
+
+/// A room and its floor in one sentence; words that only look like a name.
+#[test]
+fn a_room_and_its_floor() {
+    let mut h = H::with("floor", &WORDS[1], |f| {
+        f.floors = vec![("Cucina", "Piano terra"), ("Soffitta", "Piano terra")];
+    });
+    let said = "Spegni la luce in cucina al piano terra";
+    h.all(&[
+        (said, "", &SECOND),
+        (said, "Cucina", &SECOND),
+        (said, "Piano terra", &SECOND),
+    ]);
+    let night = home(
+        0,
+        WORDS[0].rooms,
+        [
+            "Lamp",
+            "Shelf",
+            "Night light",
+            "Table light",
+            "Beam",
+            "Spot",
+        ],
+    );
+    H::new("night", night).all(&[
+        ("Turn off the light at night", "", &HERE),
+        ("Turn off the night light", "", &SECOND[..1]),
+    ]);
+}
+
+/// What people say every day, word for word.
+#[test]
+fn everyday_sentences() {
+    let (every, rest) = (lights(true), lights(false));
+    let mut no_shelf = lights(true);
+    no_shelf.retain(|l| *l != HERE[1]);
+    H::new("everyday", &WORDS[1]).all(&[
+        ("Accendi la luce", "", &HERE),
+        ("Accendi un po' la luce", "", &HERE),
+        ("Accendi la luce al cinquanta per cento", "", &HERE),
+        ("Mi accendi la luce per cortesia", "", &HERE),
+        ("Accendi la luce che non ci vedo", "", &HERE),
+        ("Potresti spegnere la luce?", "", &HERE),
+        ("Spegni la luce che andiamo a dormire", "", &HERE),
+        ("Spegni le luci della stanza", "", &HERE),
+        ("Accendi la luce in questa stanza", "Cucina", &HERE),
+        ("Accendi le luci in cucina e in soffitta", "", &NONE),
+        ("Accendi le luci in cucina e in soffitta", "Cucina", &SECOND),
+        (
+            "Accendi la luce in cucina e spegni quella in soffitta",
+            "Soffitta",
+            &THIRD,
+        ),
+        ("Accendi la luce della cucina, grazie", "", &SECOND),
+        ("In cucina accendi la luce", "", &SECOND),
+        ("Accendi la luce cucina", "", &SECOND),
+        ("Sono in cucina, accendi la luce", "", &SECOND),
+        (
+            "Accendi la luce in cucina che devo preparare la cena",
+            "",
+            &SECOND,
+        ),
+        (
+            "Accendi la luce della cucina al trenta per cento",
+            "",
+            &SECOND,
+        ),
+        (
+            "Accendi in cucina la luce del tavolo",
+            "",
+            &["light.second_2"],
+        ),
+        ("Accendi la luce del tavolo", "", &["light.second_2"]),
+        ("Spegni tutto", "", &HERE),
+        ("Spegni tutto in cucina", "", &SECOND),
+        ("Spegni tutte le luci di casa", "", &every),
+        ("Spegni tutte le luci in casa", "", &every),
+        ("Spegni la luce in tutte le stanze", "", &every),
+        ("Spegni tutte le luci tranne la mia", "", &NONE),
+        ("Esco di casa, spegni la luce", "", &HERE),
+        ("Esco di casa, spegni tutte le luci", "", &every),
+        ("Alfred, accendi la luce", "", &HERE),
+        ("Accendi la luce Alfred", "", &HERE),
+        ("Accendi di nuovo la luce", "", &HERE),
+        ("Accendi la luce per favore Alfred, è buio", "", &HERE),
+        ("Accendi la luce dal lato sinistro", "", &NONE),
+        (
+            "Non spegnere la luce in cucina, spegni quella in soffitta",
+            "Soffitta",
+            &THIRD,
+        ),
+        ("Abbassa la luce al minimo", "", &HERE),
+        ("Metti la luce sul rosso", "", &HERE),
+        ("Accendi la luce nella sala giochi", "", &HERE),
+        ("Spegni la luce del bagno", "", &NONE),
+        ("Accendi la luce prima di cena", "", &HERE),
+        ("Spegni la luce, sto guardando un film", "", &HERE),
+        ("Spegni la luce, guardo la tv in salotto", "", &NONE),
+        ("Spegni la luce senza fare rumore", "", &HERE),
+        (
+            "Accendi tutte le luci tranne quelle della cucina e della soffitta",
+            "",
+            &HERE,
+        ),
+        (
+            "Spegni tutte le luci escluse la cucina e la mensola",
+            "",
+            &["light.here_1", "light.named", "light.third"],
+        ),
+        ("Accendi la luce ma non troppo forte", "", &HERE),
+        ("Accendi la luce in cucina ma non troppo forte", "", &SECOND),
+    ]);
+    H::new("everyday", &WORDS[0]).all(&[
+        ("Lights on", "", &HERE),
+        ("Lights off please", "", &HERE),
+        ("Could you turn the lights off in here", "", &HERE),
+        ("Turn on the light in this room", "", &HERE),
+        ("Kitchen lights off", "", &SECOND),
+        ("Turn off the kitchen lights", "", &SECOND),
+        ("Turn the kitchen light on", "Kitchen", &SECOND),
+        ("Kill the lights", "", &HERE),
+        ("Turn on the lights at fifty percent", "", &HERE),
+        ("Turn on the light for the kids", "", &HERE),
+        ("Turn on the light in five minutes", "", &HERE),
+        ("Turn off every light in the house", "", &every),
+        ("Turn off all lights", "", &every),
+        ("Turn everything off", "", &HERE),
+        ("Turn off all of the lights in the kitchen", "", &SECOND),
+        ("Turn off all lights except the shelf", "", &no_shelf),
+        (
+            "Turn off all the lights apart from the ones in the kitchen",
+            "",
+            &rest,
+        ),
+        ("Turn on the light but not too bright", "", &HERE),
+        (
+            "Turn off the lights when you're done in the kitchen",
+            "Kitchen",
+            &SECOND,
+        ),
+        ("Make it brighter in here", "", &HERE),
+        ("Turn on the bathroom light", "", &NONE),
+        ("I'm leaving the house, turn off all the lights", "", &every),
+        ("I'm coming home, turn on the light", "", &HERE),
+        ("Turn on the ceiling light", "", &NONE),
+        ("Turn on the light and leave it on", "", &HERE),
+        ("Turn on the lights in the kitchen and attic", "", &NONE),
+    ]);
+    H::new("everyday", &WORDS[2]).all(&[
+        ("Mach das Licht an", "", &HERE),
+        ("Licht aus", "", &HERE),
+        ("Mach mal das Licht heller", "", &HERE),
+        ("Schalte das Küchenlicht aus", "", &NONE),
+        ("Licht in der Küche an", "", &SECOND),
+        ("Kannst du bitte das Licht ausschalten", "", &HERE),
+        ("Mach alle Lichter in der Küche aus", "", &SECOND),
+        ("Mach überall das Licht aus", "", &every),
+        ("Mach das Licht im Zimmer an", "", &HERE),
+        ("Mach alle Lichter an, nur nicht in der Küche", "", &rest),
+        ("Mach das Licht ein bisschen dunkler", "", &HERE),
+        ("Mach das Licht im Bad an", "", &NONE),
+        ("Mach das Licht auf 50 Prozent", "", &HERE),
+    ]);
+    H::new("everyday", &WORDS[3]).all(&[
+        ("Doe het licht aan", "", &HERE),
+        ("Licht uit", "", &HERE),
+        ("Doe de lampen in de keuken uit", "", &SECOND),
+        ("Doe het keukenlicht uit", "", &NONE),
+        ("Kun je het licht uitdoen", "", &HERE),
+        ("Zet het licht op vijftig procent", "", &HERE),
+        ("Doe alle lampen in huis uit", "", &every),
+        ("Doe het licht een beetje zachter", "", &HERE),
+        ("Doe het licht in de badkamer aan", "", &NONE),
+        ("Doe alle lampen uit, behalve de plank", "", &no_shelf),
+    ]);
 }

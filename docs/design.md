@@ -105,7 +105,9 @@ other covers and valves only after a spoken yes the satellite heard).
 - **Which devices** (`crates/brain/src/aim.rs`): models leave the room out, make one up, or give a name that fits
   several devices, so the sentence Home Assistant transcribed is weighed against the exposed devices and the areas (names,
   aliases, floors). What it names wins over what the model says; with no room in it, it is this device's room; a room
-  that only the model says is refused, with what to do instead, never tried. A follow-up ("and in the kitchen?", "yes,
+  that only the model says, or a place not known here ("the cellar"), is refused, with what to do instead, never tried.
+  What the sentence leaves out ("all the lights but the kitchen") is never touched, and a room that is only where the
+  user is going, or the place of another command, is not taken for this one's. A follow-up ("and in the kitchen?", "yes,
   that one") is read with the last two minutes of talk. Without a sentence (Home Assistant's text chat) the model is
   taken at its word. The same sentence corrects `repeat` ("every weekday" is not `daily`). All of it comes **before**
   the gates, which judge the devices chosen.
