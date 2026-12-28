@@ -1974,7 +1974,7 @@ pub(super) mod tests {
     }
 
     /// Home Assistant's view itself, without a helper (its own page says so).
-    fn view_of(ui: &Screen, dir: &Path) -> Rc<Casa<CompanionWindow>> {
+    pub(in crate::ui::screen) fn view_of(ui: &Screen, dir: &Path) -> Rc<Casa<CompanionWindow>> {
         Casa::new(
             ui.clone(),
             WebOptions {
@@ -2481,53 +2481,135 @@ pub(super) mod tests {
         done(&dir);
     }
 
-    /// A finger on the keys, as drawn: 2, 5, 8, 0 on the pad over the settings.
-    #[test]
-    fn the_pad_by_touch() {
+    /// A finger on the screen, 1280 x 800, at (x, y). Over Home Assistant's view it is the page's
+    /// unless [`Ui::house_overlay`] says otherwise, as on the device.
+    pub(in crate::ui::screen) fn tap(ui: &Screen, x: f32, y: f32) {
         use slint::ComponentHandle;
         use slint::platform::{PointerEventButton, WindowEvent};
-        let (ui, dir, _rx) = locked("lock-touch");
-        let w = &ui.screen;
-        open(&ui, "settings");
-        let (width, height) = (1280.0, 800.0);
-        w.window().dispatch_event(WindowEvent::Resized {
-            size: slint::LogicalSize::new(width, height),
-        });
-        // A tile of More as a finger opens it: the layout's own page change, with its handlers.
-        w.invoke_pin_key("cancel".into());
-        open(&ui, "altro");
+        let w = ui.screen.window();
+        let size = slint::LogicalSize::new(1280.0, 800.0);
+        w.dispatch_event(WindowEvent::Resized { size });
+        if visible() && !ui.house_overlay(x, y) {
+            return;
+        }
         let button = PointerEventButton::Left;
-        let tap = |x: f32, y: f32| {
-            let position = slint::LogicalPosition::new(x, y);
-            w.window()
-                .dispatch_event(WindowEvent::PointerPressed { position, button });
-            w.window()
-                .dispatch_event(WindowEvent::PointerReleased { position, button });
-            for _ in 0..3 {
-                slint::platform::update_timers_and_animations();
-            }
-        };
-        tap(1036.0, 556.0);
-        assert_eq!(
-            (w.get_page(), w.get_desk_page(), w.get_dialog()),
-            ("altro".into(), "altro".into(), "pin".into())
-        );
-        let mut found = Vec::new();
-        // The middle column of keys: where each is, its dots tell.
-        let mut y = 200.0;
-        while y < height - 20.0 && found.len() < 4 {
+        let position = slint::LogicalPosition::new(x, y);
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+        }
+    }
+
+    /// Touches down the column at `x`, from `y`, until the dialog on screen changes: a button
+    /// found where it is drawn. False: no touch reached one.
+    pub(in crate::ui::screen) fn tap_down(ui: &Screen, x: f32, mut y: f32) -> bool {
+        let before = ui.screen.get_dialog();
+        while y < 790.0 && ui.screen.get_dialog() == before {
+            tap(ui, x, y);
+            y += 20.0;
+        }
+        ui.screen.get_dialog() != before
+    }
+
+    /// 2, 5, 8, 0 with a finger: the middle column of the pad drawn around `cx`, its keys found
+    /// by the dots. How many took their touch.
+    pub(in crate::ui::screen) fn pin_by_touch(ui: &Screen, cx: f32) -> usize {
+        let w = &ui.screen;
+        let dialog = w.get_dialog();
+        let (mut found, mut y) = (0, 200.0);
+        while y < 780.0 && found < 4 {
             let before = w.get_pin_dots();
-            tap(828.0, y);
-            if w.get_pin_dots() != before || w.get_page() == "settings" {
-                found.push(y);
+            tap(ui, cx, y);
+            if w.get_pin_dots() != before || w.get_dialog() != dialog {
+                found += 1;
                 // Past this key (84 high): one touch each.
                 y += 90.0;
             } else {
                 y += 10.0;
             }
         }
-        assert_eq!(found.len(), 4, "{found:?}");
+        found
+    }
+
+    /// The board opened, and slid to its place (400 ms).
+    pub(in crate::ui::screen) fn open_board(ui: &Screen) {
+        open(ui, "board");
+        slint::platform::update_timers_and_animations();
+        std::thread::sleep(Duration::from_millis(450));
+        slint::platform::update_timers_and_animations();
+    }
+
+    /// A finger on the keys, as drawn: on the pad over the settings.
+    #[test]
+    fn the_pad_by_touch() {
+        let (ui, dir, _rx) = locked("lock-touch");
+        let w = &ui.screen;
+        // A tile of More as a finger opens it: the layout's own page change, with its handlers.
+        open(&ui, "altro");
+        tap(&ui, 1036.0, 556.0);
+        assert_eq!(
+            (w.get_page(), w.get_desk_page(), w.get_dialog()),
+            ("altro".into(), "altro".into(), "pin".into())
+        );
+        assert_eq!(pin_by_touch(&ui, 828.0), 4);
         assert_eq!(w.get_page(), "settings");
+        done(&dir);
+    }
+
+    /// The empty board's "Open Access from the browser": the pad is over the board, not under it.
+    #[test]
+    fn the_pad_by_touch_from_the_empty_board() {
+        let (ui, dir, _rx) = locked("lock-touch-board");
+        let w = &ui.screen;
+        open_board(&ui);
+        assert_eq!(w.get_dialog(), "board-intro");
+        assert!(tap_down(&ui, 860.0, 400.0));
+        assert_eq!(
+            (w.get_page(), w.get_dialog()),
+            ("board".into(), "pin".into())
+        );
+        assert_eq!(pin_by_touch(&ui, 640.0), 4);
+        assert_eq!((w.get_page(), w.get_dialog()), ("panel".into(), "".into()));
+        done(&dir);
+    }
+
+    /// A view asked by voice while the board is on screen.
+    #[test]
+    fn the_pad_by_touch_for_a_view_over_the_board() {
+        let (ui, dir, _rx) = locked("lock-touch-view");
+        ui.show_demo_board(1);
+        open_board(&ui);
+        ui.view_by_voice(View::Path("/lovelace/0".into()));
+        ui.view.set(Phase::Home);
+        ui.tick_room_lock(Instant::now(), false);
+        assert_eq!(ui.screen.get_dialog(), "pin");
+        assert_eq!(pin_by_touch(&ui, 640.0), 4);
+        assert_eq!(ui.screen.get_dialog(), "");
+        assert!(ui.view_allowed());
+        done(&dir);
+    }
+
+    /// Someone rings from another room while the pad is open: their window is over it.
+    #[test]
+    fn a_call_is_answered_over_the_pad() {
+        use crate::intercom::{Shown, View};
+        let (ui, dir, rx) = locked("lock-touch-call");
+        open(&ui, "settings");
+        assert_eq!(ui.screen.get_dialog(), "pin");
+        ui.show_intercom(Some(&View {
+            shown: Shown::Incoming,
+            name: "Kitchen".into(),
+        }));
+        sent(&rx);
+        for y in (400..700).step_by(20) {
+            tap(&ui, 980.0, y as f32);
+        }
+        let calls = sent(&rx);
+        assert!(
+            calls.iter().any(|e| matches!(e, UiEvent::Intercom(_))),
+            "{calls:?}"
+        );
         done(&dir);
     }
 }

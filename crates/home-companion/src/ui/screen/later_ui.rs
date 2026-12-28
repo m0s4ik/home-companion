@@ -295,7 +295,9 @@ impl<S: Screen> Ui<S> {
 #[cfg(test)]
 mod tests {
     use super::super::room_lock_ui::house;
-    use super::super::room_lock_ui::tests::{open, sent, turned_on, type_pin};
+    use super::super::room_lock_ui::tests::{
+        open, open_board, pin_by_touch, sent, tap_down, turned_on, type_pin, view_of,
+    };
     use super::super::tests::{headless_ui_rx, headless_ui_with};
     use super::*;
     use crate::timers::now_unix;
@@ -419,6 +421,48 @@ mod tests {
         assert!(w.get_done_shown());
         ui.later_event(Later::Cancelled { id: "c".into() });
         assert!(!w.get_done_shown());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The card of a command whose cancelling takes the PIN, over a full view: its Cancel, then
+    /// the pad, with a finger.
+    fn cancel_by_touch(ui: &Screen) {
+        listed(ui, &[("a", "Living room light", true)]);
+        ui.later_event(set("a", "Living room light", true));
+        assert!(tap_down(ui, 640.0, 400.0), "the card's Cancel");
+        assert_eq!(ui.screen.get_dialog(), "pin");
+        assert_eq!(pin_by_touch(ui, 640.0), 4);
+        assert_eq!(ui.screen.get_dialog(), "");
+        assert_eq!(rows(ui)[0].2, "busy", "its cancelling is on its way");
+    }
+
+    #[test]
+    fn the_cards_cancel_by_touch_over_the_board() {
+        let (ui, dir, _rx) = headless_ui_rx("later-pin-board");
+        ui.end_loading();
+        turned_on(&ui);
+        ui.show_demo_board(1);
+        open_board(&ui);
+        cancel_by_touch(&ui);
+        assert_eq!(ui.screen.get_page(), "board");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_cards_cancel_by_touch_over_home_assistants_view() {
+        let (ui, dir, _rx) = headless_ui_rx("later-pin-view");
+        ui.end_loading();
+        turned_on(&ui);
+        ui.view.set(crate::core::Phase::Home);
+        let casa = view_of(&ui, &dir);
+        casa.open();
+        type_pin(&ui, "2580");
+        casa.open();
+        assert!(crate::ui::webview::visible());
+        cancel_by_touch(&ui);
+        assert!(crate::ui::webview::visible());
+        // The page has its touches again.
+        assert!(!ui.house_overlay(640.0, 400.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

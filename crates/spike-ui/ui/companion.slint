@@ -6332,22 +6332,6 @@ export component CompanionWindow inherits Window {
             root.pin-key(k);
         }
     }
-    // Something behind the PIN was touched: the pad, over the page it was touched on.
-    if root.dialog == "pin": PinDialog {
-        title: root.pin-why-title != "" ? root.pin-why-title : root.t.room_lock;
-        text: root.pin-why-title != "" ? root.pin-why-text : root.t.room_lock_pin_page;
-        dots: root.pin-dots;
-        message: root.pin-message;
-        message-bad: root.pin-message-bad;
-        closed: root.pin-closed;
-        closed-big: root.pin-closed-big;
-        closed-text: root.pin-closed-text;
-        cancel: root.t.cancel;
-        centre-x: root.dialog-cx;
-        key(k) => {
-            root.pin-key(k);
-        }
-    }
     // A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
     if root.dialog == "remote-ask": Dialog {
         icon: Icons.monitor-cellphone-48;
@@ -7368,6 +7352,25 @@ export component CompanionWindow inherits Window {
         undo-label: root.done-undo ? root.done-back : "";
         undo => {
             root.done-undo-clicked();
+        }
+    }
+
+    // ---- Dialogs that may open over a full view too (the board, Home Assistant's view): drawn over
+    // it, not with the desk's dialogs, which it covers. Under a done pop-up, a call and a question.
+    // Something behind the PIN was touched: the pad, over the page it was touched on.
+    if root.dialog == "pin": PinDialog {
+        title: root.pin-why-title != "" ? root.pin-why-title : root.t.room_lock;
+        text: root.pin-why-title != "" ? root.pin-why-text : root.t.room_lock_pin_page;
+        dots: root.pin-dots;
+        message: root.pin-message;
+        message-bad: root.pin-message-bad;
+        closed: root.pin-closed;
+        closed-big: root.pin-closed-big;
+        closed-text: root.pin-closed-text;
+        cancel: root.t.cancel;
+        centre-x: root.dialog-cx;
+        key(k) => {
+            root.pin-key(k);
         }
     }
 

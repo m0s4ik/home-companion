@@ -9894,14 +9894,15 @@ impl<S: Screen> Ui<S> {
     }
 
     /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
-    /// question, its done pop-up, the intercom's window and the notice of a restart take every touch (a tap around one
-    /// that only tells closes it); the done strip its own.
+    /// question, its done pop-up, the intercom's window, the PIN's pad and the notice of a restart
+    /// take every touch (a tap around one that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
         if self.restart.borrow().is_some()
             || h.ask.is_some()
             || h.popup()
             || self.intercom_window.get()
+            || self.screen.get_dialog() == "pin"
         {
             return true;
         }
