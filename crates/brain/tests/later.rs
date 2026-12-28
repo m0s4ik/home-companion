@@ -833,6 +833,33 @@ fn the_time_zones_must_be_the_same() {
     assert_eq!(l.call("home_later", daily)["failed"], json!([]));
 }
 
+/// The user sets the time zone right, as told, and says the same thing again.
+#[test]
+fn another_time_zone_is_seen_at_once() {
+    let l = L::new("zone-changed");
+    for repeat in ["once", "daily"] {
+        let ask = || {
+            l.call(
+                "home_later",
+                json!({"entity_id": "light.kids", "service": "turn_off", "when": EIGHT,
+                    "repeat": repeat}),
+            )
+        };
+        *l.f.zone.lock().unwrap() = Some("+0000");
+        let r = ask();
+        assert!(r["error"].as_str().unwrap().contains("time zone"), "{r}");
+        *l.f.zone.lock().unwrap() = None;
+        let r = ask();
+        let id = r["scheduled"][0]["id"].as_str().expect(repeat).to_string();
+        l.cancel(&id, "screen");
+        // And the other way round: what was right before is not taken for right.
+        *l.f.zone.lock().unwrap() = Some("-0500");
+        let r = ask();
+        assert!(r["error"].as_str().unwrap().contains("-05:00"), "{r}");
+        assert_eq!(l.ids(), Vec::<String>::new());
+    }
+}
+
 #[test]
 fn when_in_words_and_in_the_automation() {
     let l = L::new("when");

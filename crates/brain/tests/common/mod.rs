@@ -8,6 +8,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
@@ -106,6 +107,8 @@ pub struct Fake {
     pub lose: Arc<Mutex<Option<&'static str>>>,
     /// Its time zone as `+0100`; None: the device's.
     pub zone: Arc<Mutex<Option<&'static str>>>,
+    /// What it worked out when it first read a template: (template, where in it) and the text.
+    pub folded: Arc<Mutex<HashMap<(String, usize), String>>>,
     /// After its next answer to a request with this method, it is down.
     pub falls_after: Arc<Mutex<Option<&'static str>>>,
     /// Methods it answers with an error of its own (500), and does nothing.
@@ -447,6 +450,42 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
     )
 }
 
+/// A template of `{% set t = 1794150000 %}` and `{{ t | timestamp_custom('%z', true) }}`, the
+/// moment also written in place of `t`. As in the real one, an expression of constants only is
+/// worked out when the template is first read, and a template read once is remembered: asked again
+/// it says the same, also in another time zone.
+fn render(f: &Fake, template: &str) -> String {
+    let zone = *f.zone.lock().unwrap();
+    let offset = |at: &str| {
+        let ours = brain::clock::local(at.parse().unwrap()).offset;
+        let ours = brain::clock::offset_text(ours).replace(':', "");
+        zone.map_or(ours, str::to_string)
+    };
+    let (mut out, mut t, mut rest) = (String::new(), None, template);
+    while let Some(c) = rest.chars().next() {
+        if let Some(set) = rest.strip_prefix("{% set t = ") {
+            let (at, after) = set.split_once(" %}").unwrap();
+            (t, rest) = (Some(at), after);
+        } else if let Some(expression) = rest.strip_prefix("{{ ") {
+            let (expression, after) = expression.split_once(" }}").unwrap();
+            let (at, filter) = expression.split_once(" | ").unwrap();
+            assert_eq!(filter, "timestamp_custom('%z', true)");
+            if at == "t" {
+                out += &offset(t.expect("t is set"));
+            } else {
+                let mut folded = f.folded.lock().unwrap();
+                let here = (template.to_string(), rest.len());
+                out += folded.entry(here).or_insert_with(|| offset(at));
+            }
+            rest = after;
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
 /// The REST API: (status, body).
 fn rest(f: &Fake, method: &str, path: &str, body: &str) -> (u16, String) {
     f.rest.lock().unwrap().push(format!("{method} {path}"));
@@ -462,21 +501,7 @@ fn rest(f: &Fake, method: &str, path: &str, body: &str) -> (u16, String) {
     }
     let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if path == "/api/template" {
-        // `{{ 1794150000 | timestamp_custom('%z', true) }}`, one or more.
-        let asked = body["template"].as_str().unwrap();
-        let zone = *f.zone.lock().unwrap();
-        let answers: Vec<String> = asked
-            .split("{{ ")
-            .skip(1)
-            .map(|t| {
-                let (at, rest) = t.split_once(' ').unwrap();
-                assert_eq!(rest.trim_end(), "| timestamp_custom('%z', true) }}");
-                let ours = brain::clock::local(at.parse().unwrap()).offset;
-                let ours = brain::clock::offset_text(ours).replace(':', "");
-                zone.map_or(ours, str::to_string)
-            })
-            .collect();
-        return (200, answers.join(" "));
+        return (200, render(f, body["template"].as_str().unwrap()));
     }
     let Some(id) = path.strip_prefix("/api/config/automation/config/") else {
         return (404, "404: Not Found".into());

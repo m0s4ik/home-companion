@@ -263,9 +263,11 @@ pub type Zone<'a> = &'a dyn Fn(i64) -> i64;
 
 /// What to ask Home Assistant before making a command for the moment `at`: a template (POST to
 /// `/api/template`) whose answer [`zone_answer`] reads. At that moment, not now: until then the
-/// clocks may change, and two zones may agree today only.
+/// clocks may change, and two zones may agree today only. The moment goes through a variable: an
+/// expression of constants only Home Assistant works out once, and gives the same answer again
+/// after its time zone was changed.
 pub fn zone_question(at: i64) -> String {
-    format!("{{{{ {at} | timestamp_custom('%z', true) }}}}")
+    format!("{{% set t = {at} %}}{{{{ t | timestamp_custom('%z', true) }}}}")
 }
 
 /// `+0100` as seconds east of UTC. None: not an answer to the question, make nothing.
@@ -1317,7 +1319,7 @@ mod tests {
     fn asking_home_assistant_for_its_zone() {
         assert_eq!(
             zone_question(1_800_000_000),
-            "{{ 1800000000 | timestamp_custom('%z', true) }}"
+            "{% set t = 1800000000 %}{{ t | timestamp_custom('%z', true) }}"
         );
         for (s, o) in [
             ("+0100", HOUR),
