@@ -268,6 +268,35 @@ fn c03_cancel_goes_to_home_assistant_when_that_is_the_question() {
     assert_eq!(r.port("turn").len(), 1);
 }
 
+/// The listening cue's echo, a pause, then the answer: Home Assistant would take the echo for the
+/// whole command, so it gets the words alone, and all of them ("annulla l'altra" is no yes).
+#[test]
+fn c03_a_cancel_answered_after_the_cue_and_a_pause_reaches_home_assistant() {
+    // What Vosk hears, what was said. A plain yes so long after a sound is judged there too.
+    let cases = [("annulla", "Annulla l'altra."), ("sì", "Sì.")];
+    each(cases, |(word, said)| {
+        let utt = Utt::after_a_sound((0.1, 1.0), word, (3.0, 4.3));
+        let heard = cat(vec![hear_command(said, 1200), answer("Va bene."), bye(500)]);
+        let r = run_setup(
+            Setup::new(
+                asking(600, late_question(), heard),
+                vec![
+                    TALK_AT_HOME,
+                    press(When::Port("turn", 1), 300, || cancel_question(false)),
+                ],
+            )
+            .utts(vec![chiudi(), utt]),
+        );
+        assert_clean(&r);
+        assert!(r.port("confirm.answer").is_empty(), "{said}: {:?}", r.port);
+        let turn = &r.port("turn")[1];
+        assert_eq!(
+            (&turn["text"], &turn["answers"]),
+            (&json!(said), &json!(42))
+        );
+    });
+}
+
 /// What could not be done while a question waits is said after its answer, not over it.
 #[test]
 fn c03_what_went_wrong_waits_for_the_question() {
