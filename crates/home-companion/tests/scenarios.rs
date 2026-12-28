@@ -1902,3 +1902,121 @@ fn c28_another_failure_without_words_is_still_an_error() {
     let code = "stt-provider-unsupported-metadata";
     assert_failed(&woken_then(sound_without_words(), code), code);
 }
+
+/// An answer too short for the body's recognizer: its detector hears it, its text is empty.
+fn short_yes() -> Utt {
+    Utt::says("").speech(&[(1.0, 1.3)])
+}
+
+/// "Chiudi la tapparella", answered with a question of Alfred's (not the brain's Yes/No one),
+/// then `utt` in the listening it opens and `rest`.
+fn asked_back(utt: Utt, rest: Vec<Step>) -> Run {
+    run_setup(
+        Setup::new(
+            sc(cat(vec![
+                hello(),
+                hear("chiudi la tapparella", 800),
+                answer("Intendeva la tapparella dello studio?"),
+                rest,
+            ])),
+            vec![TALK_AT_HOME],
+        )
+        .utts(vec![chiudi(), utt]),
+    )
+}
+
+#[test]
+fn c32_a_short_yes_to_a_question_goes_to_home_assistant() {
+    // Said right after the cue; and while it still plays: that may be only its echo, so it goes
+    // when the listening closes.
+    for utt in [short_yes(), Utt::says("").speech(&[(0.2, 0.6)])] {
+        let why = format!("{:?}", utt.speech);
+        let r = asked_back(
+            utt,
+            cat(vec![hear("sì", 800), answer("Va bene."), bye(500)]),
+        );
+        assert_clean(&r);
+        assert_eq!(
+            r.outcomes(),
+            vec![pair("talk", "played"), pair("follow_up", "played")],
+            "{why}"
+        );
+        assert_eq!(r.port("turn")[1]["text"], json!("sì"), "{why}");
+    }
+}
+
+#[test]
+fn c32_a_cough_after_a_question_closes_silently() {
+    for code in ["stt-no-text-recognized", "stt-stream-failed"] {
+        let r = asked_back(short_yes(), cat(vec![not_transcribed(code), bye(1500)]));
+        assert_clean(&r);
+        assert_eq!(
+            r.outcomes(),
+            vec![pair("talk", "played"), pair("follow_up", "no speech")],
+            "{code}"
+        );
+        assert_eq!(r.record.run_pipelines.len(), 2, "{code}");
+        assert_eq!(r.cues("error"), 0, "{code}: {:?}", r.summary.cues);
+        assert_eq!(r.cues("not_understood"), 0, "{code}");
+        assert!(!r.views.contains(&Phase::Error), "{code}: {:?}", r.views);
+    }
+}
+
+#[test]
+fn c32_silence_after_a_question_asks_home_assistant_nothing() {
+    let r = asked_back(Utt::silent(), bye(4500));
+    assert_clean(&r);
+    assert_eq!(
+        r.outcomes(),
+        vec![pair("talk", "played"), pair("follow_up", "no speech")]
+    );
+    assert_eq!(r.record.run_pipelines.len(), 1);
+}
+
+#[test]
+fn c32_a_short_yes_to_the_brains_question_reaches_it() {
+    // The recognizer of the answers may miss it too: Home Assistant's words answer then.
+    let r = run_setup(
+        Setup::new(
+            asking(
+                1500,
+                late_question(),
+                cat(vec![hear("sì", 800), answer("Fatto."), bye(500)]),
+            ),
+            asking_presses(&[]),
+        )
+        .utts(vec![chiudi(), short_yes()]),
+    );
+    assert_clean(&r);
+    assert_eq!(
+        r.port("turn")[1],
+        json!({"cmd": "turn", "id": 2, "text": "sì", "answers": 42})
+    );
+}
+
+#[test]
+fn c32_a_short_sound_nobody_was_asked_for_stays_here() {
+    // A conversation mode window, opened by no question: a cough or the television in it is
+    // not sent.
+    let r = run_setup(
+        conversing_setup(
+            "Sono le cinque.",
+            || UiEvent::ConversationMax(3),
+            bye(5500),
+            &[],
+        )
+        .utts(vec![chiudi(), short_yes()]),
+    );
+    assert_window_closed_quietly(&r);
+    assert_eq!(r.record.run_pipelines.len(), 1);
+
+    // The wake word, a breath and nothing else: the two soft notes, as with silence.
+    let r = run_setup(
+        Setup::new(sc(cat(vec![hello(), bye(5500)])), vec![])
+            .utts(vec![short_yes()])
+            .wake(),
+    );
+    assert_closed_silently(&r, "a breath");
+    assert!(r.record.run_pipelines.is_empty());
+    assert_eq!(r.cues("not_understood"), 1, "{:?}", r.summary.cues);
+}

@@ -2320,6 +2320,11 @@ impl Core {
     /// verdict and why.
     fn judge(&mut self, seen: Seen) -> (Verdict, &'static str) {
         let answering = self.conv.as_ref().is_some_and(|c| c.answering.is_some());
+        // The microphone opened by itself, and not for a conversation mode window: a question.
+        let asked = self
+            .conv
+            .as_ref()
+            .is_some_and(|c| c.trigger == Trigger::FollowUp && !c.window);
         let Some(g) = self.gate.as_mut().filter(|g| g.want.is_none()) else {
             return (Verdict::Hold, "");
         };
@@ -2345,6 +2350,7 @@ impl Core {
             },
             vad: &g.vad,
             answering,
+            asked,
             // The utterance's audio: the helper's and the detector's clock.
             elapsed_s: g.buf.len() as f32 / 16_000.0,
         };
@@ -2557,7 +2563,7 @@ impl Core {
                 c.sent.extend_from_slice(&g.buf);
             }
             c.frames_sent += frames;
-            c.no_words = why == "no words yet";
+            c.no_words = why == rv::WHY_NO_WORDS;
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).
             c.first_frame = None;

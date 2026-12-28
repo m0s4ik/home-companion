@@ -48,6 +48,7 @@
 //! | | accepted, `Yes`, no question open | `Release { live: !over }` |
 //! | | empty, not over | `Hold` (the helper goes on) |
 //! | | empty, over, less speech than [`Vad::MIN_SPEECH_MS`] | `Quiet` |
+//! | | empty, over, speech after the cue ([`CUE_ECHO_S`]) and a question asked ([`Ctx::asked`]) | `Release { live: true }` |
 //! | | empty, over, before `no_words_wait_s` | `Hold` (the helper goes on: no restart) |
 //! | | empty, over, later | `Release { live: true }` |
 //! | | rejected, ends on an open word ([`unfinished`]) | `Release { live: true }` |
@@ -55,7 +56,7 @@
 //! | any | over (first time since speech), no result yet, no `E` pending | `Flush`: the body sends `E` |
 //! | any | `E` sent `helper_wait_s` ago, no result | `Release { live: false }` |
 //! | any | the partial has been offending for `stability_s` | `Release { live: true }` |
-//! | any | after sound without words, `no_words_silence_s` of silence | `Quiet` |
+//! | any | after sound without words, `no_words_silence_s` of silence | `Quiet`; a question asked: `Release { live: false }` |
 //! | any | `max_listen_s` reached, no `E` pending | `Release { live: true }` |
 //! | `HelperLost` | | `Release { live: no E pending }` |
 //! | otherwise | | `Hold` |
@@ -179,6 +180,9 @@ pub struct Ctx<'a> {
     pub vad: &'a Vad,
     /// A Yes/No question is open for this utterance ("sì" is a reflex only then).
     pub answering: bool,
+    /// The character has just asked something, that question or any other: a short answer ("sì")
+    /// may have no words for the helper, so speech without words is not dropped.
+    pub asked: bool,
     /// Seconds since the utterance started.
     pub elapsed_s: f32,
 }
@@ -223,6 +227,12 @@ impl GateState {
 }
 
 const WHY_PARTIAL: &str = "the partial is not a reflex";
+/// [`GateState::why`] of a release in which the detector heard speech and the helper no words.
+pub const WHY_NO_WORDS: &str = "no words yet";
+
+/// Speech that ends before this may be only the listening cue coming back from the speaker (it
+/// lasts 0.72 s, and leaves the speaker a little late).
+pub const CUE_ECHO_S: f32 = 0.9;
 
 fn over(vad: &Vad) -> bool {
     vad.ended() || vad.nobody_spoke()
@@ -309,6 +319,11 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
         && st.end_sent_s.is_none()
         && ctx.vad.silence_ms() as f32 / 1000.0 >= ctx.limits.no_words_silence_s
     {
+        if ctx.asked && ctx.vad.speech_ms() >= Vad::MIN_SPEECH_MS {
+            // Perhaps only the cue, perhaps an answer said over it: never lost.
+            st.why = WHY_NO_WORDS;
+            return Verdict::Release { live: false };
+        }
         st.why = "no speech after sound without words";
         return Verdict::Quiet;
     }
@@ -445,12 +460,14 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
             } else if ctx.vad.speech_ms() < Vad::MIN_SPEECH_MS {
                 st.why = "no speech";
                 Verdict::Quiet
-            } else if ctx.elapsed_s < ctx.limits.no_words_wait_s {
+            } else if ctx.elapsed_s < ctx.limits.no_words_wait_s
+                && !(ctx.asked && ctx.vad.span().is_some_and(|(_, end)| end > CUE_ECHO_S))
+            {
                 st.no_words.get_or_insert(ctx.vad.speech_ms());
                 st.why = "no words yet, listening on";
                 Verdict::Hold
             } else {
-                st.why = "no words yet";
+                st.why = WHY_NO_WORDS;
                 Verdict::Release { live: true }
             }
         }
@@ -524,6 +541,7 @@ mod tests {
         t: f32,
         rule: Rule,
         answering: bool,
+        asked: bool,
         limits: Limits,
         speech: Vec<(f32, f32)>,
         seed: u32,
@@ -537,6 +555,7 @@ mod tests {
                 t: 0.0,
                 rule,
                 answering: false,
+                asked: false,
                 limits: Limits::default(),
                 speech: speech.to_vec(),
                 seed: 12345,
@@ -551,6 +570,7 @@ mod tests {
                 limits: self.limits,
                 vad: &self.vad,
                 answering: self.answering,
+                asked: self.asked,
                 elapsed_s: self.t,
             }
         }
@@ -632,6 +652,7 @@ mod tests {
         for rule in [DEFAULT_RULE, C1] {
             let mut s = Sim::new(rule, &[(0.0, 0.4), (1.95, 2.3)]);
             s.answering = true;
+            s.asked = true;
             let (at, v) = s.run_to(2.0).unwrap();
             assert_eq!(v, Verdict::Flush, "{at}");
             assert!(s.st.end_sent());
@@ -932,6 +953,43 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// R14: a "sì" too short for the helper, after a question: Home Assistant's at its end. Not
+    /// asked anything (the wake word, a conversation mode window), it is waited on as before.
+    #[test]
+    fn r14_short_answer_without_words() {
+        for (answering, asked) in [(false, true), (true, true), (false, false)] {
+            // The cue's echo, then the answer.
+            let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.4), (1.0, 1.3)]);
+            (s.answering, s.asked) = (answering, asked);
+            assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+            let v = s.fin("", &[], false);
+            if asked {
+                assert_eq!(v, Verdict::Release { live: true });
+                assert_eq!(s.st.why(), WHY_NO_WORDS);
+            } else {
+                assert_eq!(v, Verdict::Hold);
+                assert_eq!(s.run_to(8.0).unwrap().1, Verdict::Quiet);
+            }
+        }
+
+        // Within the cue: it may be only its echo, so the listening goes on; Home Assistant's
+        // when it closes.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.1, 0.7)]);
+        s.asked = true;
+        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Hold);
+        let (at, v) = s.run_to(8.0).unwrap();
+        assert_eq!(v, Verdict::Release { live: false });
+        assert_eq!(s.st.why(), WHY_NO_WORDS);
+        assert!((at - 5.7).abs() < 0.05, "{at}");
+
+        // Nobody answered.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.1)]);
+        s.asked = true;
+        assert_eq!(s.run_to(6.0).unwrap().1, Verdict::Flush);
+        assert_eq!(s.fin("", &[], false), Verdict::Quiet);
     }
 
     /// Vosk's own end of speech under rule A waits for the detector; under B and C it decides.

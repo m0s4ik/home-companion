@@ -303,6 +303,10 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **Speech without words**: a "sì" may be too short for Vosk, which then gives an empty text. After a question of
+  Alfred's (the brain's Yes/No one included) that audio goes to Home Assistant, and if it finds no words either (a
+  cough) the listening closes without an error. After the wake word, and in a conversation mode window, nobody was
+  asked anything: a short sound is waited on, and dropped if nothing follows.
 - **Isolation**: Vosk runs in a **helper process** (`home-companion-reflex`) started by the body, so a crash in its
   C++ code cannot take the screen down; the body restarts it with a growing pause and never waits for it. About
   140 MB with a language model loaded.
