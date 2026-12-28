@@ -102,6 +102,13 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
+- **Which devices** (`crates/brain/src/aim.rs`): models leave the room out, make one up, or give a name that fits
+  several devices, so the sentence Home Assistant transcribed is weighed against the exposed devices and the areas (names,
+  aliases, floors). What it names wins over what the model says; with no room in it, it is this device's room; a room
+  that only the model says is refused, with what to do instead, never tried. A follow-up ("and in the kitchen?", "yes,
+  that one") is read with the last two minutes of talk. Without a sentence (Home Assistant's text chat) the model is
+  taken at its word. All of it comes **before** the
+  gates, which judge the devices chosen.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body

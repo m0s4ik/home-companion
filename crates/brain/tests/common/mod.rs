@@ -77,6 +77,10 @@ pub struct Fake {
     pub calendar: Arc<Mutex<Value>>,
     /// Areas of exposed entities: (entity_id, area name).
     pub areas: Vec<(&'static str, &'static str)>,
+    /// Other names of an area: (area name, alias).
+    pub aliases: Vec<(&'static str, &'static str)>,
+    /// The floors of the areas: (area name, floor name).
+    pub floors: Vec<(&'static str, &'static str)>,
     /// Entities moved while a test runs: (entity_id, the name of its area now, "" = none).
     pub moved: Arc<Mutex<Vec<(String, String)>>>,
     /// Command types Home Assistant refuses (`success: false`).
@@ -404,13 +408,31 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
             f.placed().iter().map(|(id, a)| if a.is_empty() { json!({"ei": id}) } else {
                 json!({"ei": id, "ai": a.to_lowercase().replace(' ', "_")}) }).collect::<Vec<_>>()}),
             (Some("config/area_registry/list"), _, _) => {
-                json!(
-                    f.areas
-                        .iter()
-                        .map(|(_, a)| json!({"area_id": a.to_lowercase().replace(' ', "_"), "name": a}))
-                        .collect::<Vec<_>>()
-                )
+                let id = |name: &str| name.to_lowercase().replace(' ', "_");
+                let aliases = |area: &str| -> Vec<&str> {
+                    let of = f.aliases.iter().filter(|(a, _)| *a == area);
+                    of.map(|(_, alias)| *alias).collect()
+                };
+                let floor = |area: &str| {
+                    let on = f.floors.iter().find(|(a, _)| *a == area);
+                    on.map(|(_, floor)| id(floor))
+                };
+                f.areas
+                    .iter()
+                    .map(|(_, a)| {
+                        json!({"area_id": id(a), "name": a, "aliases": aliases(a),
+                            "floor_id": floor(a)})
+                    })
+                    .collect()
             }
+            (Some("config/floor_registry/list"), _, _) => f
+                .floors
+                .iter()
+                .map(|(_, name)| {
+                    json!({"floor_id": name.to_lowercase().replace(' ', "_"), "name": name,
+                        "aliases": []})
+                })
+                .collect(),
             (Some("config/device_registry/list"), _, _) => json!([]),
             (Some("lovelace/dashboards/list"), _, _) => {
                 json!([{"url_path": "dashboard-casa", "title": "Casa"}])

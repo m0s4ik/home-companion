@@ -26,6 +26,7 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod planned;
+pub(crate) use planned::{TIMES, is_number};
 
 pub struct Brain {
     cfg: Config,
@@ -66,7 +67,7 @@ pub struct Brain {
     /// database, so a brain that starts is limited before the body says anything.
     room_lock: Mutex<Option<String>>,
     /// The exposed entities, kept a minute (every house command needs them).
-    entities: Mutex<Option<(Instant, Vec<crate::ha::Entity>)>>,
+    entities: Mutex<Option<(Instant, crate::ha::Home)>>,
     /// The body's subscriptions (the control socket): timers go to the device this way.
     hub: std::sync::OnceLock<Arc<crate::control::Hub>>,
     /// The `todo.*` lists and `calendar.*` entities chosen on the body's screen (empty = all).
@@ -117,6 +118,12 @@ struct Turn {
     text: String,
     /// What the user said just before, when this turn goes on from there (newest first).
     before: Vec<String>,
+    /// What was said within [`TURN_MS`] before it, whether this turn goes on from there or not:
+    /// (by the assistant, the words), newest first.
+    talk: Vec<(bool, String)>,
+    follows: bool,
+    /// The assistant's answer, once there is one.
+    answer: String,
     /// The question this turn answers, as the body knows it.
     answers: Option<i64>,
     at_ms: i64,
@@ -184,6 +191,10 @@ fn asked_json(question: &str, id: i64, needs: Needs) -> Value {
 
 /// The ids `heard` gives its turns (the body never uses this bit).
 const LEGACY_TURN: u64 = 1 << 62;
+
+/// `area` of the house tools.
+const AREA_SAID: &str = "every device of this room (with domain), or of the 'whole house': only what the user \
+     said, in their words. Leave it out when they said no room";
 
 const NEVER_NOTE: &str = "never controlled by voice (locks, alarms, doors, gates, garage doors, or \
      the user's choice): tell the user to use the Home Assistant app";
@@ -571,8 +582,24 @@ pub fn resolve_entity<'a>(
     exposed: &'a [crate::ha::Entity],
     asked: &str,
 ) -> Result<&'a crate::ha::Entity, String> {
+    match candidates(exposed, asked).as_slice() {
+        [one] => Ok(one),
+        [] => Err(format!(
+            "{asked} is not an entity id among the ones exposed to the voice assistant (made up, or not exposed). \
+             Use an entity_id exactly as home_entities lists it. This is not a permission problem: if nothing \
+             matches, tell the user you could not find that device"
+        )),
+        many => Err(crate::aim::ambiguous(asked, many)),
+    }
+}
+
+/// Every exposed entity that `asked` may be ([`resolve_entity`]).
+pub(crate) fn candidates<'a>(
+    exposed: &'a [crate::ha::Entity],
+    asked: &str,
+) -> Vec<&'a crate::ha::Entity> {
     if let Some(e) = exposed.iter().find(|e| e.entity_id == asked) {
-        return Ok(e);
+        return vec![e];
     }
     let (domain, object) = asked.split_once('.').unwrap_or(("", asked));
     let key = name_key(object);
@@ -587,7 +614,7 @@ pub fn resolve_entity<'a>(
     // one of the name's words: "tapparella di prova" is "Tapparella prova", "tapparella sinistra
     // salone" is "Tapparella salone sinistra". Every asked word must belong to the device; among
     // several, the ones whose own name is all in what was asked win.
-    let same = if same.is_empty() {
+    if same.is_empty() {
         let asked_w = name_words(object);
         let cands: Vec<&crate::ha::Entity> = exposed
             .iter()
@@ -609,21 +636,6 @@ pub fn resolve_entity<'a>(
         if exact.is_empty() { cands } else { exact }
     } else {
         same
-    };
-    match same.as_slice() {
-        [one] => Ok(one),
-        [] => Err(format!(
-            "{asked} is not an entity id among the ones exposed to the voice assistant (made up, or not exposed). \
-             Use an entity_id exactly as home_entities lists it. This is not a permission problem: if nothing \
-             matches, tell the user you could not find that device"
-        )),
-        many => Err(format!(
-            "{asked} is ambiguous, these match its name: {}. Call home_control with one of these entity_id",
-            many.iter()
-                .map(|e| format!("{} ({})", e.entity_id, e.full_name()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
     }
 }
 
@@ -2378,7 +2390,9 @@ impl Brain {
                               several devices ('spegni le luci del soggiorno', 'turn off the kitchen \
                               lights') give area (and domain) or entity_ids instead of entity_id: one \
                               call does every device that may be done at once, and says which ones; \
-                              never pick just one of them.",
+                              never pick just one of them. If the user said no room ('accendi la luce', \
+                              'close the blind'), leave area and entity_id out and give domain: this \
+                              device's room is meant. Never guess a room.",
                 parameters: obj(
                     json!({
                         "entity_id": {"type": "string"},
@@ -2394,8 +2408,8 @@ impl Brain {
                                 "volume_level": {"type": "number"}
                             }},
                         "confirm_id": {"type": "integer", "description": "ignored"},
-                        "area": {"type": "string", "description": "every device of this area (with domain)"},
-                        "domain": {"type": "string", "description": "with area: light, switch, cover… (default light)"},
+                        "area": {"type": "string", "description": AREA_SAID},
+                        "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
                         "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"}
                     }),
                     &["service"],
@@ -2502,11 +2516,24 @@ impl Brain {
                     .collect(),
                 _ => Vec::new(),
             };
+            let talk = match &t.last {
+                Some(l) if at_ms - l.at_ms < TURN_MS => [(true, &l.answer), (false, &l.text)]
+                    .into_iter()
+                    .filter(|(_, s)| !s.is_empty())
+                    .map(|(his, s)| (his, s.clone()))
+                    .chain(l.talk.iter().cloned())
+                    .take(2 * TURNS_BEFORE)
+                    .collect(),
+                _ => Vec::new(),
+            };
             let turn = Turn {
                 seq: t.seq,
                 id,
                 text: text.clone(),
                 before,
+                talk,
+                follows,
+                answer: String::new(),
                 answers,
                 at_ms,
                 tools: Vec::new(),
@@ -2545,6 +2572,13 @@ impl Brain {
         };
         let Some(turn) = turn else { return };
         let answer = sanitize(said, 1000);
+        if let Some(last) = lock(&self.turns)
+            .last
+            .as_mut()
+            .filter(|l| l.seq == turn.seq)
+        {
+            last.answer = answer.clone();
+        }
         if answer.is_empty() || turn.text.is_empty() || self.now_ms() - turn.at_ms > TURN_MS {
             return;
         }
@@ -2618,6 +2652,40 @@ impl Brain {
     }
 
     fn exposed(&self, fresh: bool) -> Result<Vec<crate::ha::Entity>, String> {
+        self.home(fresh).map(|h| h.entities)
+    }
+
+    /// The open turn, while it is what the user just said.
+    fn heard_now(&self) -> Option<Turn> {
+        self.open_turn()
+            .filter(|t| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS)
+    }
+
+    /// The actions of `home_control`'s arguments, aimed by what the user said (aim.rs), before
+    /// any gate.
+    fn aimed(&self, home: &crate::ha::Home, args: &Value) -> Result<Vec<Action>, String> {
+        let own = self.satellite();
+        let here = home.satellites.iter().find(|(id, _)| *id == own);
+        let aim = crate::aim::Aim {
+            exposed: &home.entities,
+            rooms: &home.rooms,
+            here: here.map_or("", |(_, area)| area),
+            said: self.heard_now().map(|t| crate::aim::Said {
+                text: t.text,
+                talk: t.talk,
+                follows: t.follows,
+            }),
+            lang: self
+                .has_words()
+                .then(|| crate::house::Lang::of(&self.language())),
+            name: &self.name,
+        };
+        crate::house::plan(&aim, args, &|e| self.gate_of(e) == Gate::Never)
+    }
+
+    /// The house as Home Assistant has it (up to a minute old, unless `fresh`), the rooms with
+    /// brain.toml's nicknames too.
+    fn home(&self, fresh: bool) -> Result<crate::ha::Home, String> {
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
         let mut cache = self.entities.lock().unwrap_or_else(|e| e.into_inner());
         if !fresh
@@ -2626,7 +2694,17 @@ impl Brain {
         {
             return Ok(v.clone());
         }
-        let v = ha.exposed(Duration::from_secs(10))?;
+        let mut v = ha.home(Duration::from_secs(10))?;
+        for r in &mut v.rooms {
+            let nick = self.cfg.intercom.names.iter();
+            let nick = nick.filter(|(room, _)| {
+                r.names
+                    .first()
+                    .is_some_and(|n| crate::intercom::rank_same(room, n))
+            });
+            let more: Vec<String> = nick.flat_map(|(_, more)| more.clone()).collect();
+            r.names.extend(more);
+        }
         *cache = Some((Instant::now(), v.clone()));
         Ok(v)
     }
@@ -2774,8 +2852,8 @@ impl Brain {
     fn home_control(&self, args: &Value) -> Result<Value, String> {
         // With the room lock on, what is in the room now: a list a minute old may have a device
         // moved since, or a group that was not up yet and did not say what is in it.
-        let exposed = self.exposed(self.room_lock().is_some())?;
-        let actions = crate::house::plan(&exposed, args, &|e| self.gate_of(e) == Gate::Never)?;
+        let home = self.home(self.room_lock().is_some())?;
+        let actions = self.aimed(&home, args)?;
         let Sorted {
             allow,
             confirm,

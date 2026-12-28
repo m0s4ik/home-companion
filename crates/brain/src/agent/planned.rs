@@ -305,7 +305,8 @@ pub(super) fn spec() -> ToolSpec {
         description: "Do something on a device of the house LATER, at a time or after a while, once \
                       or repeating: 'alle 8 metti la tapparella della camera al 20%', 'tra mezz'ora \
                       spegni la luce', 'every weekday at 7 open the blinds', 'turn the heating to 18 \
-                      at eleven tonight'. Same arguments as home_control, plus when and repeat. Home \
+                      at eleven tonight'. Same arguments as home_control, plus when and repeat: leave \
+                      area out if the user did not say a room. Home \
                       Assistant runs it at that time, also with this device off. NOT for now \
                       (home_control), NOT to be reminded of something (schedule), NOT to ring (timer, \
                       alarm). It cannot wait for something to happen (sunset, somebody coming home, a \
@@ -319,8 +320,8 @@ pub(super) fn spec() -> ToolSpec {
         parameters: json!({"type": "object", "properties": {
             "entity_id": {"type": "string", "description": "the device's name as the user said it, or its entity id"},
             "entity_ids": {"type": "array", "items": {"type": "string"}, "description": "several devices at once"},
-            "area": {"type": "string", "description": "every device of this area (with domain)"},
-            "domain": {"type": "string", "description": "with area: light, switch, cover… (default light)"},
+            "area": {"type": "string", "description": super::AREA_SAID},
+            "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
             "service": {"type": "string", "description": "as in home_control: turn_off, open_cover, set_cover_position…"},
             "data": {"type": "object", "description": "the service's fields, only those needed",
                 "properties": {
@@ -340,7 +341,7 @@ pub(super) fn spec() -> ToolSpec {
 }
 
 /// Words that say a time or a while by themselves.
-const TIMES: [&str; 4] = [
+pub(crate) const TIMES: [&str; 4] = [
     // Italian
     "domani dopodomani domattina oggi stasera stanotte stamattina stamani stamane mattina mattino \
      pomeriggio serata mezzogiorno mezzanotte mezzora mezzoretta oretta ore minuto minuti secondi \
@@ -426,7 +427,7 @@ fn names_a_time(text: &str) -> bool {
 }
 
 /// 0 to 59, in digits or in words, but for "one", which is also an article.
-fn is_number(w: &str) -> bool {
+pub(crate) fn is_number(w: &str) -> bool {
     use reflex::slots::{de_number, en_number, it_number, nl_number};
     w.bytes().all(|b| b.is_ascii_digit())
         || (2..=59).any(|n| {
@@ -506,7 +507,7 @@ impl Brain {
     }
 
     /// The language spoken here has its words above: in another there is nothing to judge by.
-    fn has_words(&self) -> bool {
+    pub(super) fn has_words(&self) -> bool {
         let code = self.language();
         ["it", "en", "nl", "de"].contains(&code.split(['-', '_']).next().unwrap_or(""))
     }
@@ -536,11 +537,8 @@ impl Brain {
         let ha = self
             .ha()
             .ok_or_else(|| unreachable("Home Assistant is not configured"))?;
-        let exposed = self
-            .exposed(true)
-            .map_err(|e| self.why_not_exposed(ha, e))?;
-        let actions =
-            crate::house::plan(&exposed, args, &|e| self.gate_of(e) == Gate::Never).map_err(bad)?;
+        let home = self.home(true).map_err(|e| self.why_not_exposed(ha, e))?;
+        let actions = self.aimed(&home, args).map_err(bad)?;
         let Sorted {
             allow,
             confirm,
