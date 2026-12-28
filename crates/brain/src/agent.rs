@@ -1737,6 +1737,7 @@ impl Brain {
             "list_add" if !self.asked_going_on(ASK_ADD) => Err(NOT_ASKED.into()),
             "list_done" | "list_remove" if !self.asked(ASK_REMOVE) => Err(NOT_ASKED.into()),
             "schedule" if !self.asked_going_on(ASK_REMIND) => Err(NOT_ASKED.into()),
+            "home_control" | "home_later" if self.nobody_spoke() => Err(NOBODY_SPOKE.into()),
             "home_later" if !self.asked_for_later() => Err(planned::NO_TIME_SAID.into()),
             "list_add" | "list_read" | "list_done" | "list_remove" => match self.ha() {
                 Some(ha) => self.pick_list(&s("list")).and_then(|(entity, name)| {
@@ -2484,6 +2485,12 @@ impl Brain {
         self.asked_in_turn(|t| {
             asked_in(&t.text, words) || t.before.iter().any(|s| asked_in(s, words))
         })
+    }
+
+    /// The turn is the one in which nobody said a thing ("…": the transcription wrote its own
+    /// prompt back). No sentence names a room there, so that this one would be meant.
+    fn nobody_spoke(&self) -> bool {
+        !self.asked_in_turn(|t| t.text.chars().any(char::is_alphanumeric))
     }
 
     fn asked_in_turn(&self, test: impl Fn(&Turn) -> bool) -> bool {
@@ -4016,6 +4023,9 @@ fn external(s: &str, max: usize) -> String {
 /// What a writing tool says when the user did not ask for it.
 const NOT_ASKED: &str = "the user did not ask for this: nothing was written. Answer the question itself \
      (say plainly when you cannot know, e.g. no web search)";
+/// What a house command says in a turn without words.
+const NOBODY_SPOKE: &str = "nobody said anything, the user did not ask for this: nothing was done. Do not \
+     call it again";
 /// Words of a request to put something on a list (Italian, English, Dutch and German, lower case;
 /// a word's start is enough: "aggiung" for aggiungi, aggiungere).
 const ASK_ADD: &[&str] = &[

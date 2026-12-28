@@ -1108,3 +1108,48 @@ fn b36_nobodys_words_ask_for_nothing() {
     let r = s.call("schedule", json!({"when": when, "text": "chiamare Anna"}));
     assert!(r.get("error").is_none(), "{r}");
 }
+
+/// The same turn, and the house: without a room a command would be for this one, and nobody asked
+/// for it. Refused with any arguments and in a language without its words here, also when the
+/// agent calls late; the next sentence is heard as ever.
+#[test]
+fn b37_nobodys_words_move_nothing() {
+    let refused_all = |s: &mut S, why: &str| {
+        let on = json!({"service": "turn_on", "domain": "light", "place_words": ""});
+        let named = json!({"service": "turn_on", "entity_id": "light.kitchen", "place_words": "…"});
+        let house = json!({"service": "turn_off", "area": "whole house", "place_words": "…"});
+        let blind = close("cover.office");
+        for args in [on, named, house, blind] {
+            for tool in ["home_control", "home_later"] {
+                let mut args = args.clone();
+                if tool == "home_later" {
+                    args["when"] = json!(rfc3339(brain::memory::now() + 86400));
+                    args["repeat"] = json!("once");
+                }
+                let r = s.call(tool, args);
+                let e = r["error"].as_str().unwrap_or_default();
+                assert!(e.contains("nobody said anything"), "{why}, {tool}: {r}");
+            }
+        }
+        s.expect(&[], &[]);
+    };
+    for language in ["it", "fr"] {
+        let mut s = S::with(&format!("b37-{language}"), |c| c.language = language.into());
+        s.turn(1, "…", None);
+        refused_all(&mut s, "first");
+        s.turn_end(1, "");
+        refused_all(&mut s, "ended");
+    }
+    let mut s = S::new("b37-after");
+    s.turn(1, "Accendi la luce tra un'ora", None);
+    s.turn_end(1, "Va bene.");
+    s.turn(2, "…", None);
+    refused_all(&mut s, "after a request");
+    s.turn_end(2, "");
+    // The next words are heard as ever.
+    s.turn(3, "Spegni la luce in cucina", None);
+    let off =
+        json!({"service": "turn_off", "entity_id": "light.kitchen", "place_words": "in cucina"});
+    let r = s.call("home_control", off);
+    assert_eq!(r["done"], json!(["Kitchen light"]), "{r}");
+}
