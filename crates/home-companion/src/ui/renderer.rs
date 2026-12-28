@@ -319,6 +319,7 @@ pub fn prepare_gpu(rotation: u32) -> Result<Prepared<super::gpu::CompanionWindow
         .map_err(|e| format!("linuxkms + femtovg: {e}"))?;
     let screen = <super::gpu::CompanionWindow as Screen>::create()
         .map_err(|e| format!("linuxkms + femtovg window: {e}"))?;
+    slint::ComponentHandle::global::<super::gpu::Motion>(&screen).set_every_frame(true);
     let size = screen.window().size();
     log::info!(
         "gpu output {}x{} (rotation {rotation})",

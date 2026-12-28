@@ -33,6 +33,8 @@ pub mod restart;
 pub mod screen;
 pub mod sensors;
 pub mod sounds_view;
+#[cfg(test)]
+mod spinner_tests;
 mod stage;
 pub mod touch;
 pub mod weather;
@@ -879,11 +881,37 @@ macro_rules! model {
     };
 }
 
+/// Writes `rows` over the ones the screen has, only where they changed. A new model (returned to
+/// be set) only when they are more or fewer: with it every row is made again, drawn again, and
+/// what moved in it starts over.
+fn rewrite<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
+    if shown.row_count() != rows.len() {
+        return Some(model!(rows));
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if shown.row_data(i).as_ref() != Some(&row) {
+            shown.set_row_data(i, row);
+        }
+    }
+    None
+}
+
+/// How far into a turn of `turn` milliseconds Slint's clock is (0 to 1): `Motion.part` of
+/// design/tokens.slint. Not `animation-tick()`: asking for it makes the loop of platform_fb.rs
+/// wait a whole frame, late for the timers.
+fn part_of_turn(turn: i64) -> f32 {
+    use i_slint_core::{animations::current_tick, properties::evaluate_no_tracking};
+    let turn = turn.max(1) as u64;
+    (evaluate_no_tracking(current_tick).as_millis() % turn) as f32 / turn as f32
+}
+
 macro_rules! impl_screen {
     ($m:ident) => {
         impl Screen for $m::CompanionWindow {
             fn create() -> Result<Self, slint::PlatformError> {
-                $m::CompanionWindow::new()
+                let ui = $m::CompanionWindow::new()?;
+                ui.global::<$m::Motion>().on_part(part_of_turn);
+                Ok(ui)
             }
             fn window(&self) -> &slint::Window {
                 ComponentHandle::window(self)
@@ -1583,6 +1611,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_starting(self, starting)
             }
             fn set_still(&self, still: bool) {
+                self.global::<$m::Motion>().set_still(still);
                 $m::CompanionWindow::set_still(self, still)
             }
             fn set_night(&self, on: bool, line: &str, alarm: bool) {
@@ -1924,7 +1953,10 @@ macro_rules! impl_screen {
                         state: s.state.into(),
                     })
                     .collect();
-                $m::CompanionWindow::set_update_steps(self, model!(steps));
+                let shown = $m::CompanionWindow::get_update_steps(self);
+                if let Some(new) = rewrite(&shown, steps) {
+                    $m::CompanionWindow::set_update_steps(self, new);
+                }
                 $m::CompanionWindow::set_update_progress(self, u.progress);
                 $m::CompanionWindow::set_update_switch_shown(self, u.prerelease.is_some());
                 $m::CompanionWindow::set_update_prerelease(self, u.prerelease.unwrap_or(false));

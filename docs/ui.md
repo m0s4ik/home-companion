@@ -594,7 +594,10 @@ mirrored screen coming in and going out (the same 400 ms curve, up from the bott
 it, the video growing its last tenth), the "Okay Alfred" bar over it (down from the top, 180 ms), the timer ring
 (1 Hz), the ringing ring (alpha, 1.6 s), the start-up line, the widget's new page fading in (180 ms, once a
 turn: about ten frames every 20 s; nothing moves between two turns), the board's page coming in (translate,
-180 ms) and a tile's icon dimming once after a tap (180 ms). Not allowed: blur, shadows, full-screen alpha animations
+180 ms), a tile's icon dimming once after a tap (180 ms) and the sign of something under way (`Spinner`: the two sync
+arrows, a turn in 1.4 s, its angle from the clock so that a row made anew goes on from where it was; every frame with
+the GPU, every 33 ms with the software renderer, where a step is about a pixel and draws only the sign's box, 17 x 18
+pixels in a row of the Echo Show 5). Not allowed: blur, shadows, full-screen alpha animations
 (a static scrim behind a dialog is fine), animated font sizes, anything moving on the idle home but the character
 (and the widget's fade, once a turn).
 The night pose is dimmed once in Rust (no opacity layer).
