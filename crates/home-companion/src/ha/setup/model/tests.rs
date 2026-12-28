@@ -590,6 +590,15 @@ fn the_tools_of_a_server_that_is_away_are_not_lost() {
     assert_eq!(ha.ours()["llm_hass_api"], json!(["mcp-one"]));
 }
 
+/// The list asked for did not come: it is not said that there is none.
+#[test]
+fn a_list_that_could_not_be_read() {
+    let mut ha = Ha::new(Shape::Again, json!({"recommended": true}));
+    ha.broken = Some(1);
+    assert!(ha.read(true).unwrap().unread);
+    ha.tidy();
+}
+
 #[test]
 fn a_flow_that_is_over_is_not_closed() {
     let mut ha = Ha::new(

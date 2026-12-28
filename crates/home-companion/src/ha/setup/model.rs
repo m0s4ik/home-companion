@@ -377,8 +377,9 @@ pub(super) fn read(
         Ok(Place::Behind) => untold(true),
         Ok(Place::Nowhere) => untold(false),
         Err(e) => {
+            // Only a list that was asked for can fail: it still has to be read.
             log::info!(event = "ha_setup"; "the agent's model: {}", e.why);
-            untold(false)
+            untold(ask)
         }
     };
     Ok((Value::Object(settings), model))

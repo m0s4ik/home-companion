@@ -2847,6 +2847,9 @@ pub enum SetupCmd {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SetupEvent {
+    /// What the run that starts is for (then `Busy(true)`, and all it has to say up to
+    /// `Busy(false)`).
+    Started(SetupCmd),
     /// Working (true) or done (false).
     Busy(bool),
     Rows(Vec<Row>),
@@ -3110,6 +3113,7 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
             }
             continue;
         }
+        let _ = ev.send(SetupEvent::Started(cmd.clone()));
         if ev.send(SetupEvent::Busy(true)).is_err() {
             return;
         }
@@ -3130,6 +3134,9 @@ fn run(cfg: SetupConfig, cmds: Receiver<SetupCmd>, ev: Sender<SetupEvent>, stop:
                 Err(e) if cmd != SetupCmd::Unlink && e != "not_admin" => {
                     log::warn!(event = "ha_setup"; "{cmd:?}: {e}");
                     conclude(&cfg, &mut st, &mut unsaved, Seal::default());
+                    if matches!(&cmd, SetupCmd::Choose(kind, _) if kind == "model") {
+                        let _ = ev.send(SetupEvent::Failed(format!("ha_failed_model\u{1f}{e}")));
+                    }
                     let _ = ev.send(SetupEvent::Rows(unreachable_rows(e)));
                     return Ok(());
                 }
@@ -6617,6 +6624,28 @@ mod tests {
                 _ => None,
             });
             assert_eq!(rows, locked.then_some(Level::Bad), "{told:?}");
+        }
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// A model chosen while Home Assistant does not answer was not changed, and that is said; each
+    /// run says what it is for.
+    #[test]
+    fn a_model_chosen_with_home_assistant_away() {
+        let file = tmp("model-away");
+        let setup = thread_on("http://127.0.0.1:1", &file, &Presence::default());
+        let choose = SetupCmd::Choose("model".into(), "m-new".into());
+        for (cmd, fails) in [(SetupCmd::Check, false), (choose, true)] {
+            setup.tx.send(cmd.clone()).unwrap();
+            let mut told = Vec::new();
+            while told.last() != Some(&SetupEvent::Busy(false)) {
+                told.push(setup.rx.recv_timeout(LONG).unwrap());
+            }
+            assert_eq!(told[0], SetupEvent::Started(cmd));
+            let failed = told.iter().any(
+                |e| matches!(e, SetupEvent::Failed(why) if why.starts_with("ha_failed_model\u{1f}")),
+            );
+            assert_eq!(failed, fails, "{told:?}");
         }
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
