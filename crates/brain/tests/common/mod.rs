@@ -290,10 +290,11 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
             let starting = f.starting.load(Ordering::SeqCst);
             return Ok(json!({"state": if starting { "STARTING" } else { "RUNNING" }}));
         }
+        // For administrators only.
+        (Some("homeassistant/expose_entity/list" | "automation/config"), _) if !user => {
+            return Err("Unauthorized".into());
+        }
         (Some("automation/config"), _) => {
-            if !user {
-                return Err("Unauthorized".into());
-            }
             return f
                 .automations()
                 .into_iter()

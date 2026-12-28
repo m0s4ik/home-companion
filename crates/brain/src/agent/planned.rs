@@ -536,7 +536,9 @@ impl Brain {
         let ha = self
             .ha()
             .ok_or_else(|| unreachable("Home Assistant is not configured"))?;
-        let exposed = self.exposed(true).map_err(unreachable)?;
+        let exposed = self
+            .exposed(true)
+            .map_err(|e| self.why_not_exposed(ha, e))?;
         let actions =
             crate::house::plan(&exposed, args, &|e| self.gate_of(e) == Gate::Never).map_err(bad)?;
         let Sorted {
@@ -641,6 +643,15 @@ impl Brain {
         Ok(r)
     }
 
+    /// Why the exposed devices could not be read: Home Assistant tells them to administrators
+    /// only, and to anybody else says no more than "Unauthorized".
+    fn why_not_exposed(&self, ha: &Ha, e: String) -> Trouble {
+        match ha.call(json!({"type": "auth/current_user"}), ASK) {
+            Ok(user) if user["is_admin"] == false => not_admin(),
+            _ => unreachable(e),
+        }
+    }
+
     /// The question of a command for later was answered yes (or with its PIN): it is made, if
     /// it still may be and there is still room. The names of the devices whose command was not; why, the body hears in a
     /// `later` event.
@@ -665,7 +676,8 @@ impl Brain {
         for g in groups {
             // Its devices as they are now: exposed, not "never", in the room or with the PIN.
             let fresh: Result<Vec<Action>, Trouble> = match &exposed {
-                Err(e) => Err(unreachable(e)),
+                // Not an administrator any more: `ready` says it better.
+                Err(e) => Err((ready.as_ref().err().cloned()).unwrap_or_else(|| unreachable(e))),
                 Ok(all) => g
                     .iter()
                     .map(|a| {
