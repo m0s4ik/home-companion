@@ -216,13 +216,32 @@ no = ["nein", "nein danke", "lieber nicht", "abbrechen", "vergiss es", "nichts",
 # The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
 # to cancel is a yes.
 cancel_yes = [
-    "lösch", "lösche", "löschen", "lösch es", "lösch ihn", "lösch sie", "lösch alles", "lösche es", "lösche ihn",
-    "lösche sie", "lösche alles", "alles löschen", "bitte löschen", "storniere", "storniere es", "storniere ihn",
-    "storniere sie", "stornieren", "entferne es", "entferne ihn", "entferne sie", "entfernen", "nimm es weg",
+    "lösch", "lösch es", "lösch ihn", "lösch sie", "lösch das", "lösch den", "lösch die", "lösch es bitte",
+    "lösch ihn bitte", "lösch sie bitte", "lösch alle", "lösch sie alle", "lösch alles",
+    "lösche", "lösche es", "lösche ihn", "lösche sie", "lösche das", "lösche den", "lösche die", "lösche es bitte",
+    "lösche ihn bitte", "lösche sie bitte", "lösche alle", "lösche sie alle", "lösche alles",
+    "löschen", "bitte löschen", "alle löschen", "alles löschen",
+    "storniere", "storniere es", "storniere ihn", "storniere sie", "storniere das", "storniere den", "storniere die",
+    "stornieren",
+    "entferne es", "entferne ihn", "entferne sie", "entferne das", "entferne den", "entferne die", "entfernen",
+    "nimm es weg", "nimm ihn weg", "nimm sie weg", "ja abbrechen", "ja den", "ja die", "ja das", "ja alle",
+    "richtig", "stimmt", "natürlich", "in ordnung", "ok", "okay",
 ]
 cancel_no = [
-    "behalten", "behalte es", "behalte ihn", "behalte sie", "lass ihn", "lass sie", "lass es so", "nicht löschen",
-    "nicht stornieren", "nicht entfernen",
+    "behalten", "behalte es", "behalte ihn", "behalte sie",
+    "lass ihn", "lass sie", "lass das", "lass es so", "lass ihn so", "lass sie so", "lass es drin", "lass ihn drin",
+    "lass sie drin",
+    "nicht löschen", "bitte nicht löschen", "nicht stornieren", "bitte nicht stornieren", "nicht entfernen",
+    "bitte nicht entfernen", "nicht abbrechen", "bitte nicht",
+    "lösch es nicht", "lösch ihn nicht", "lösch sie nicht", "lösch das nicht", "lösch den nicht", "lösch die nicht",
+    "lösche es nicht", "lösche ihn nicht", "lösche sie nicht", "lösche das nicht", "lösche den nicht",
+    "lösche die nicht",
+    "storniere es nicht", "storniere ihn nicht", "storniere sie nicht", "storniere das nicht", "storniere den nicht",
+    "storniere die nicht",
+    "entferne es nicht", "entferne ihn nicht", "entferne sie nicht", "entferne das nicht", "entferne den nicht",
+    "entferne die nicht",
+    "mach das nicht", "mach es nicht", "das nicht", "den nicht", "die nicht", "nicht das", "nicht den", "nicht die",
+    "doch nicht", "warte",
 ]
 repeat = [
     "wiederhole",

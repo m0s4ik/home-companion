@@ -598,7 +598,7 @@ impl Grammar {
     }
 
     /// [`plain_yes`]; when the question `cancels` something, also its own words for it
-    /// ("annulla", "sì, toglila").
+    /// ("annulla", "sì, toglila"), but not only an "ok".
     pub fn clear_yes(&self, sentence: &str, cancels: bool) -> bool {
         if !cancels {
             return plain_yes(sentence);
@@ -606,7 +606,7 @@ impl Grammar {
         let s = fold(sentence);
         let mut yes = self.cancel.yes.clone();
         yes.extend(PLAIN_YES.map(String::from));
-        !s.is_empty() && covers(&s.split(' ').collect::<Vec<_>>(), &yes)
+        !s.split(' ').all(|w| NOISE.contains(&w)) && covers(&s.split(' ').collect::<Vec<_>>(), &yes)
     }
 
     pub fn decide(&self, text: &str, words: &[Word], threshold: f32) -> Decision {
@@ -785,6 +785,9 @@ pub fn plain_yes(sentence: &str) -> bool {
 }
 
 const PLAIN_YES: [&str; 3] = ["si", "yes", "ja"];
+
+/// Of the words in `cancel_yes`, those that a transcription makes up too ("" = no words at all).
+const NOISE: [&str; 5] = ["", "ok", "okay", "oke", "yeah"];
 
 /// Whether `words` is a sequence of whole phrases of `phrases`.
 fn covers(words: &[&str], phrases: &[String]) -> bool {
@@ -1264,27 +1267,38 @@ Uova = { bare = "uova" }
         for (lang, yes, no, neither) in [
             (
                 "it",
-                "annulla|sì annulla|annullala|sì annullala|toglila|sì toglila|togli|sì|sì sì|va bene|cancellala",
-                "no|lascia|lasciala|tienila|no tienila|lascia stare|no lascia|non annullare|no grazie",
-                "no annulla|sì no|annulla quella delle sette|[unk] annulla|",
+                "annulla|sì annulla|annullala|sì annullala|toglila|sì toglila|togli|sì|sì sì|va bene|cancellala|\
+                 annullala pure|sì annulla pure|togli pure|sì per favore|sì quella|ok|ok annulla|annullale tutte|\
+                 sì tutte|rimuovila",
+                "no|lascia|lasciala|tienila|no tienila|lascia stare|no lascia|non annullare|no grazie|\
+                 non cancellarla|no non toglierle|no aspetta|non va bene|va bene così|no va bene così|non quella|\
+                 no quella no|lasciala stare",
+                "no annulla|sì no|annulla quella delle sette|no quella delle dieci|no va bene|no ok|[unk] annulla|",
             ),
             (
                 "en",
-                "cancel|cancel it|yes cancel|yes cancel it|remove it|yes|delete it",
-                "no|keep it|leave it|no keep it|don't cancel it|never mind|do not cancel",
-                "no cancel|cancel the lamp",
+                "cancel|cancel it|yes cancel|yes cancel it|remove it|yes|delete it|yes cancel it please|please cancel it|\
+                 yes that one|yeah|yeah cancel it|okay|cancel them all|yes all of them",
+                "no|keep it|leave it|no keep it|don't cancel it|never mind|do not cancel|don't delete it|\
+                 do not remove it|no wait|no not that one|please don't|don't do it|leave it alone",
+                "no cancel|cancel the lamp|no the one at ten|no do it",
             ),
             (
                 "nl",
-                "annuleer|annuleren|ja annuleer|ja annuleren|verwijder|ja verwijderen|ja",
-                "nee|laat staan|nee laat staan|niet annuleren|niet verwijderen|laat maar",
-                "nee annuleer",
+                "annuleer|annuleren|ja annuleer|ja annuleren|verwijder|ja verwijderen|ja|ja verwijder maar|\
+                 annuleer maar|oké|haal het weg|ja die|annuleer ze allemaal",
+                "nee|laat staan|nee laat staan|niet annuleren|niet verwijderen|laat maar|annuleer het niet|\
+                 nee verwijder hem niet|haal het niet weg|doe maar niet|nee die niet|nee wacht|liever niet",
+                "nee annuleer|nee die van tien uur|nee doe maar",
             ),
             (
                 "de",
-                "lösch|löschen|ja löschen|ja lösch ihn|storniere|ja",
-                "nein|behalten|nein behalten|nicht löschen|lass es|abbrechen",
-                "nein löschen",
+                "lösch|löschen|ja löschen|ja lösch ihn|storniere|ja|ja lösch den|ja lösch das|ja abbrechen|okay|\
+                 alle löschen|ja den|lösch ihn bitte",
+                "nein|behalten|nein behalten|nicht löschen|lass es|abbrechen|bitte nicht löschen|\
+                 nein bitte nicht löschen|lösch ihn nicht|lösche das nicht|bitte nicht|den nicht|nein warte|\
+                 mach das nicht",
+                "nein löschen|nein den um zehn|nein mach das",
             ),
         ] {
             let (g, w) = of(lang);
@@ -1328,9 +1342,18 @@ Uova = { bare = "uova" }
         assert!(it.clear_yes("Sì, annullala.", true) && it.clear_yes("Annulla", true));
         assert!(!it.clear_yes("Annulla", false) && it.clear_yes("Sì.", false));
         // What a transcription makes up for a noise is still no yes.
-        for noise in ["Va bene.", "Grazie.", "", "Sì, grazie."] {
+        for noise in [
+            "Va bene.",
+            "Grazie.",
+            "",
+            "Sì, grazie.",
+            "Ok.",
+            "Okay, okay.",
+        ] {
             assert!(!it.clear_yes(noise, true), "{noise}");
         }
+        assert!(it.clear_yes("Ok, annullala pure.", true));
+        assert!(!alfred("en").clear_yes("Yeah.", true));
     }
 
     #[test]

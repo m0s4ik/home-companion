@@ -144,15 +144,31 @@ no = ["no", "no grazie", "annulla", "lascia stare", "non importa", "niente", "ni
 # The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
 # to cancel is a yes.
 cancel_yes = [
-    "annulla", "annullala", "annullalo", "annullale", "annullali", "annulla tutto",
-    "togli", "toglila", "toglilo", "toglile", "toglili", "togli tutto",
-    "cancella", "cancellala", "cancellalo", "cancellale", "cancellali", "cancella tutto",
-    "elimina", "eliminala", "eliminalo", "eliminale", "eliminali",
+    "annulla", "annullala", "annullalo", "annullale", "annullali", "annulla pure", "annullala pure",
+    "annullalo pure", "annullale pure", "annullali pure", "annulla tutto", "annullale tutte", "annullali tutti",
+    "togli", "toglila", "toglilo", "toglile", "toglili", "togli pure", "toglila pure", "toglilo pure",
+    "toglile pure", "toglili pure", "togli tutto", "toglile tutte", "toglili tutti",
+    "cancella", "cancellala", "cancellalo", "cancellale", "cancellali", "cancella pure", "cancellala pure",
+    "cancellalo pure", "cancellale pure", "cancellali pure", "cancella tutto", "cancellale tutte",
+    "cancellali tutti",
+    "elimina", "eliminala", "eliminalo", "eliminale", "eliminali", "elimina pure", "eliminala pure",
+    "eliminalo pure", "eliminale pure", "eliminali pure", "elimina tutto", "eliminale tutte", "eliminali tutti",
+    "rimuovi", "rimuovila", "rimuovilo", "rimuovile", "rimuovili", "rimuovi pure", "rimuovila pure",
+    "rimuovilo pure", "rimuovile pure", "rimuovili pure", "rimuovi tutto", "rimuovile tutte", "rimuovili tutti",
+    "annulla per favore", "annullala per favore", "annullalo per favore", "sì per favore", "sì quella", "sì quello",
+    "sì tutto", "sì tutte", "sì tutti", "ok", "okay", "esatto", "giusto", "d'accordo",
 ]
 cancel_no = [
-    "lascia", "lasciala", "lascialo", "lasciale", "lasciali", "tieni", "tienila", "tienilo", "tienile", "tienili",
-    "lascia perdere",
-    "non annullare", "non annullarla", "non annullarlo", "non togliere", "non toglierla", "non toglierlo",
+    "lascia", "lasciala", "lascialo", "lasciale", "lasciali", "lasciala stare", "lascialo stare", "lasciale stare",
+    "lasciali stare", "lascia perdere", "lascia così",
+    "tieni", "tienila", "tienilo", "tienile", "tienili",
+    "non annullare", "non annullarla", "non annullarlo", "non annullarle", "non annullarli",
+    "non togliere", "non toglierla", "non toglierlo", "non toglierle", "non toglierli",
+    "non cancellare", "non cancellarla", "non cancellarlo", "non cancellarle", "non cancellarli",
+    "non eliminare", "non eliminarla", "non eliminarlo", "non eliminarle", "non eliminarli",
+    "non rimuovere", "non rimuoverla", "non rimuoverlo", "non rimuoverle", "non rimuoverli",
+    "non farlo", "non quella", "non quello", "quella no", "quello no", "aspetta", "fermo", "basta", "va bene così",
+    "non va bene",
 ]
 repeat = ["ripeti", "puoi ripetere", "ripeti per favore", "cosa hai detto", "che cosa hai detto", "come hai detto", "ripetilo"]
 # The intercom: the call that rings, or the last message; the call that is on.

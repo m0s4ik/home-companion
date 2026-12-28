@@ -60,12 +60,25 @@ no = ["no", "no thanks", "no thank you", "cancel", "never mind", "nothing"]
 # The answers to "shall I take it off the list?" (a house command for later) only, besides the ones above: there
 # to cancel is a yes.
 cancel_yes = [
-    "cancel", "cancel it", "cancel them", "cancel that", "cancel everything", "remove", "remove it", "remove them",
-    "remove that", "delete it", "delete them", "take it away",
+    "cancel", "cancel it", "cancel them", "cancel that", "cancel it please", "cancel them please", "please cancel",
+    "please cancel it", "please cancel them", "cancel them all", "cancel all of them", "cancel everything",
+    "remove", "remove it", "remove them", "remove that", "remove it please", "remove them please", "please remove",
+    "please remove it", "please remove them", "remove them all", "remove all of them", "remove everything",
+    "delete", "delete it", "delete them", "delete that", "delete it please", "delete them please", "please delete",
+    "please delete it", "please delete them", "delete them all", "delete all of them", "delete everything",
+    "take it away", "get rid of it", "yes that one", "yes that's the one", "that's right",
+    "yes all of them", "yeah", "yep", "ok", "okay",
 ]
 cancel_no = [
-    "keep it", "keep them", "leave it", "leave them", "don't", "don't cancel", "don't cancel it", "don't cancel them",
-    "do not cancel", "do not cancel it", "don't remove it",
+    "keep it", "keep them", "keep that", "keep that one",
+    "leave it", "leave them", "leave that", "leave it alone", "leave it as it is",
+    "don't", "don't cancel", "don't cancel it", "don't cancel them", "don't cancel that", "don't remove",
+    "don't remove it", "don't remove them", "don't remove that", "don't delete", "don't delete it",
+    "don't delete them", "don't delete that", "don't do it", "please don't", "please don't cancel it",
+    "do not cancel", "do not cancel it", "do not cancel them", "do not cancel that", "do not remove",
+    "do not remove it", "do not remove them", "do not remove that", "do not delete", "do not delete it",
+    "do not delete them", "do not delete that", "do not do it",
+    "not that one", "wait", "forget it", "not now", "nope",
 ]
 repeat = ["repeat", "repeat that", "can you repeat that", "say that again", "what did you say", "come again"]
 # The intercom: the call that rings, or the last message; the call that is on.

@@ -508,7 +508,12 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
     } else {
         ctx.vad.span()
     };
-    match accept_in(ctx, text, words, span) {
+    let decision = match accept_in(ctx, text, words, span) {
+        // The rule drops the first words of an utterance, which may be the "no" of "no, va bene".
+        Decision::Accept(_) if ctx.cancels => Decision::Reject("not an answer"),
+        d => d,
+    };
+    match decision {
         Decision::Accept(Command::Yes) if !ctx.answering => {
             st.why = "yes without a question";
             Verdict::Release { live: speaking }
@@ -1136,6 +1141,33 @@ mod tests {
                 })
                 .collect();
             assert_eq!(s.fin(text, &words, false), Verdict::Act(answer), "{text}");
+        }
+    }
+
+    /// The first word, said as soon as the microphone opens, is part of the answer: without it
+    /// "non va bene" would be a yes, and "sì, annulla" the no it is to any other question.
+    #[test]
+    fn what_is_no_answer_to_a_cancel_is_never_cut_down_to_one() {
+        let to_ha = Verdict::Release { live: false };
+        for (cancels, text, first_conf, want) in [
+            (true, "non va bene", 1.0, Verdict::Act(Command::No)),
+            (true, "no va bene", 1.0, to_ha.clone()),
+            (true, "[unk] va bene", 1.0, to_ha.clone()),
+            (true, "[unk] annulla", 1.0, to_ha.clone()),
+            (true, "sì annulla", 0.6, to_ha),
+            (true, "sì annulla", 1.0, Verdict::Act(Command::Yes)),
+            (true, "ok annulla", 1.0, Verdict::Act(Command::Yes)),
+            // Any other question, as ever.
+            (false, "[unk] annulla", 1.0, Verdict::Act(Command::No)),
+        ] {
+            let mut s = Sim::new(DEFAULT_RULE, &[(0.1, 1.4)]);
+            (s.asked, s.answering, s.cancels) = (true, true, cancels);
+            let _ = s.run_to(4.0);
+            let (first, rest) = text.split_once(' ').unwrap();
+            let mut words = vec![w(first, first_conf, 0.1, 0.4)];
+            words.extend(spread(rest, 1.0, 0.4, 1.4));
+            let got = s.fin(text, &words, false);
+            assert_eq!(got, want, "{cancels} {text} {first_conf}");
         }
     }
 
