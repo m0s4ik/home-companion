@@ -412,11 +412,12 @@ fn the_board_by_touch_from_the_right_edge() {
             let case = format!("edge {edge}, compact {compact}");
             w.set_page("home");
             settle();
-            // A swipe in from the right edge, even one starting on its outer half.
+            // A swipe in from the right edge, even one starting on its outer half. Past a quarter
+            // of the screen: a shorter one counts only when quick, and a busy machine is not.
             for x in [1260.0, 1275.0] {
                 w.set_page("home");
                 settle();
-                drag((x, 400.0), (1000.0, 400.0));
+                drag((x, 400.0), (900.0, 400.0));
                 assert_eq!(w.get_page(), "board", "{case}, from {x}");
             }
             settle();
@@ -432,9 +433,11 @@ fn the_board_by_touch_from_the_right_edge() {
                 "{case}: level"
             );
             // A swipe to the right on the first page: back home.
-            drag((500.0, 700.0), (800.0, 700.0));
+            drag((500.0, 700.0), (900.0, 700.0));
             assert_eq!(w.get_page(), "home", "{case}: back");
-            // A tap on the edge strip opens nothing.
+            // A tap on the edge strip opens nothing (once the board is gone: a tap while it
+            // slides away is still on its tiles).
+            settle();
             drag((1260.0, 500.0), (1260.0, 500.0));
             assert_eq!(w.get_page(), "home", "{case}: tap");
         }

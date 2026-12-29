@@ -602,14 +602,16 @@ fn reflex_run_with(
         let amp = if (15..65).contains(&i) { 0.05 } else { 0.0005 };
         core_tx.send(frame(i, amp)).unwrap();
     }
-    std::thread::sleep(Duration::from_millis(200));
-    let id = sent
-        .lock()
-        .unwrap()
-        .iter()
-        .find_map(|r| match r {
+    let started = || {
+        sent.lock().unwrap().iter().find_map(|r| match r {
             reflex::proto::Request::Start(id) => Some(*id),
             _ => None,
+        })
+    };
+    let id = (0..500)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            started()
         })
         .expect("held back for the reflexes");
     let words: Vec<reflex::Word> = text
