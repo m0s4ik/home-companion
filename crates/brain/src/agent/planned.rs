@@ -516,7 +516,7 @@ fn asks_to_cancel(text: &str) -> bool {
 
 /// A number that differs between two commands made in the same millisecond, here or on another
 /// device: the standard library's own random keys.
-fn salt() -> u32 {
+fn any_number() -> u32 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new()
         .build_hasher()
@@ -1446,7 +1446,7 @@ impl Brain {
         let lang = Lang::of(&self.language());
         let first = group.first();
         Later {
-            id: later::new_id(self.now_ms(), salt()),
+            id: later::new_id(self.now_ms(), any_number()),
             // As Home Assistant's own list shows it, among the user's automations.
             name: format!("{}: {}", self.name(), crate::house::title(group, lang)),
             entity_ids: group.iter().map(|a| a.entity.entity_id.clone()).collect(),
@@ -1823,6 +1823,6 @@ mod tests {
 
     #[test]
     fn two_salts_differ() {
-        assert_ne!((salt(), salt()), (salt(), salt()));
+        assert_ne!((any_number(), any_number()), (any_number(), any_number()));
     }
 }

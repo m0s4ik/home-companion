@@ -208,6 +208,8 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - name: arm64 packages
+        # Usually a minute or two; once it hung for 35.
+        timeout-minutes: 10
         run: |
           sudo dpkg --add-architecture arm64
           # The default Ubuntu mirrors carry amd64 only: arm64 comes from ports.

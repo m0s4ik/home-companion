@@ -632,9 +632,13 @@ mod tests {
         let make = |entity: &str| {
             // In two hours, on the minute.
             let when = (now_unix() as i64 + 7200) / 60 * 60;
+            // The hour of the clock where the test runs, as the agent gives it.
+            let offset = brain::clock::local(when).offset;
+            let when =
+                house::rfc3339(when + offset).replace('Z', &brain::clock::offset_text(offset));
             let r = b.mcp_call(
                 "home_later",
-                &json!({"entity_id": entity, "service": "turn_off", "when": house::rfc3339(when)}),
+                &json!({"entity_id": entity, "service": "turn_off", "when": when}),
             );
             assert_eq!(r.0["scheduled"].as_array().map(Vec::len), Some(1), "{r:?}");
         };

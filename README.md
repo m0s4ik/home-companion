@@ -14,7 +14,7 @@
 <a href="#what-it-does">What it does</a> ·
 <a href="#supported-devices">Devices</a> ·
 <a href="#install">Install</a> ·
-<a href="#new-in-06">New in 0.6</a> ·
+<a href="#new-in-07">New in 0.7</a> ·
 <a href="#on-the-screen">On the screen</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#read-more">Read more</a>
@@ -99,15 +99,15 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 ```
 
 What you need, every step and the options: **[docs/install.md](docs/install.md)**. Later versions install from the
-screen: Settings → Info.
+screen: Settings → About.
 
-## New in 0.6
+## New in 0.7
 
-- **The intercom** between the rooms, in your own voice.
-- **The Amazon Echo Show 5** (1st generation).
-- **One command** installs on both devices.
-- **A lamp** over Alfred when the microphone is off.
-- **A room for each device**, so that two in a house do not get mixed up.
+- **[Only its own room](docs/features.md#-only-its-own-room)**, for a child's room: the rest of the house waits for a PIN.
+- **[The house, later](docs/features.md#-the-house-later)**: "at eight set the blind to 20%", done by Home Assistant.
+- **The AI model** Alfred thinks with is chosen on the screen.
+- **A room you did not say** is left alone.
+- **The Echo Show 5** (1st generation) is no longer a preview.
 
 Everything, version by version: [Releases](https://github.com/m0s4ik/home-companion/releases).
 
