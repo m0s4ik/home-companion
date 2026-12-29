@@ -2853,6 +2853,64 @@ fn c33_a_sentence_the_helper_does_not_get_after_the_cue_is_the_command() {
     assert!(sent < 5.2, "{sent} s");
 }
 
+/// A sentence as it is said: words, and a little silence between them.
+fn words_at(from: f32) -> Vec<(f32, f32)> {
+    let words = [(0.0, 0.4), (0.52, 0.8), (0.92, 1.3), (1.42, 1.8)];
+    words.map(|(a, b)| (from + a, from + b)).to_vec()
+}
+
+/// Home Assistant finds no words in what it takes for the command; then the rest.
+fn no_words_then(code: &str, then: Vec<Step>) -> Vec<Step> {
+    let closed = vec![
+        Step::WaitDetection { timeout_ms: 9000 },
+        Step::CollectCommand {
+            speech_ms: 0,
+            max_ms: 12000,
+        },
+        Step::SendError {
+            text: "speech-to-text failed".into(),
+            code: code.into(),
+        },
+    ];
+    cat(vec![hello(), closed, then])
+}
+
+/// The journal of a device, 29/12: the sound with the cue lasted too long to be only that, so it
+/// was sent with the sentence after the pause. Home Assistant adds the silences up, closed the
+/// command before the sentence was over and found no words: it gets the sentence alone.
+#[test]
+fn c33_no_words_up_to_a_pause_sends_what_followed_alone() {
+    each(["stt-stream-failed", "stt-no-text-recognized"], |code| {
+        let mut utt = Utt::says("").speech(&[(0.0, 1.8)]);
+        utt.speech.extend(words_at(4.2));
+        let heard = hear_command("accendi la luce prova", 1300);
+        let steps = no_words_then(code, cat(vec![heard, answer("Va bene."), bye(500)]));
+        let setup = Setup::new(sc(steps), vec![]).utts(vec![utt]);
+        let r = run_setup(setup.checked_wake());
+        assert_clean(&r);
+        assert_eq!(r.outcomes(), vec![pair("wake", "played")], "{code}");
+        assert_eq!(r.record.run_pipelines.len(), 2, "{code}");
+        assert_eq!(r.cues("error"), 0, "{code}: {:?}", r.summary.cues);
+        assert_eq!(r.port("turn").len(), 1, "{code}");
+        assert_eq!(r.port("turn")[0]["text"], "accendi la luce prova");
+    });
+}
+
+/// Two noises: what followed the first is tried once, then nobody spoke, without an error.
+#[test]
+fn c33_no_words_after_the_pause_either_is_nobody() {
+    let code = "stt-stream-failed";
+    let mut utt = Utt::says("").speech(&[(0.0, 1.8)]);
+    utt.speech.extend(words_at(4.2));
+    let again = no_words_then(code, bye(1500)).split_off(hello().len());
+    let setup = Setup::new(sc(no_words_then(code, again)), vec![]).utts(vec![utt]);
+    let r = run_setup(setup.checked_wake());
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("wake", "no speech")]);
+    assert_eq!(r.record.run_pipelines.len(), 2);
+    assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
+}
+
 /// What is not the cue may be somebody's words, whatever the helper makes of it: Home Assistant
 /// gets it with what follows the pause, as one command.
 #[test]

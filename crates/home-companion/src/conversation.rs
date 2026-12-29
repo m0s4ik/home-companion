@@ -110,6 +110,10 @@ pub struct Conversation {
     /// The body's own recognizer found no words in what was sent to Home Assistant (the
     /// reflexes let it go as "no words yet").
     pub no_words: bool,
+    /// What was sent, but for its first sound and the pause after it: sent once more, alone, if
+    /// Home Assistant finds no words, having closed the command at that sound. None: no such
+    /// pause, or sent already.
+    pub after_pause: Option<Vec<i16>>,
     /// Heard after a question of the character's and sent to Home Assistant though the body's own
     /// recognizer found no words in it: a "sì" too short for it, or a cough. Whatever goes wrong
     /// with it is not shown nor heard, and to the brain's question it is a yes only if it is a
@@ -178,6 +182,7 @@ impl Conversation {
             sent: Vec::new(),
             no_retry: false,
             no_words: false,
+            after_pause: None,
             wordless: false,
             retry_at: None,
             message: false,

@@ -280,15 +280,18 @@ impl GateState {
     /// The utterance in `audio` (16 kHz) as Home Assistant gets it: all of it but the listening
     /// cue and what is too long in the pauses.
     pub fn said(&self, audio: &[i16]) -> Vec<i16> {
-        let at = |s: f32| ((s * 1000.0) as usize / FRAME_MS as usize * FRAME).min(audio.len());
-        let mut said = Vec::with_capacity(audio.len());
-        let mut from = 0;
-        for (a, b) in self.left_out() {
-            said.extend_from_slice(&audio[from..at(a).max(from)]);
-            from = at(b).max(from);
-        }
-        said.extend_from_slice(&audio[from..]);
-        said
+        without(audio, &self.left_out())
+    }
+
+    /// The same without the first sound of [`Self::said`] too, when a pause follows it: for when
+    /// Home Assistant took that sound for the whole command and found no words in it. The silences
+    /// of a command add up there, those between its words as well, so no pause is short enough to
+    /// be sure of the rest.
+    pub fn said_after_a_pause(&self, audio: &[i16]) -> Option<Vec<i16>> {
+        let mut out = self.left_out();
+        let first = usize::from(self.cue_until.is_some());
+        out.get_mut(first)?.0 = 0.0;
+        Some(without(audio, &out[first..]))
     }
 
     /// Keeps the pause between the last sound and the one that begins now, if it was long.
@@ -307,6 +310,19 @@ impl GateState {
     pub fn released_by_partial(&self) -> bool {
         self.why == WHY_PARTIAL
     }
+}
+
+/// `audio` (16 kHz) without the parts in `out` (seconds, in order), in whole frames.
+fn without(audio: &[i16], out: &[(f32, f32)]) -> Vec<i16> {
+    let at = |s: f32| ((s * 1000.0) as usize / FRAME_MS as usize * FRAME).min(audio.len());
+    let mut kept = Vec::with_capacity(audio.len());
+    let mut from = 0;
+    for &(a, b) in out {
+        kept.extend_from_slice(&audio[from..at(a).max(from)]);
+        from = at(b).max(from);
+    }
+    kept.extend_from_slice(&audio[from..]);
+    kept
 }
 
 const WHY_PARTIAL: &str = "the partial is not a reflex";
@@ -1481,6 +1497,13 @@ mod tests {
         assert_eq!(cuts.len(), 1, "{cuts:?}");
         assert!(near(cuts[0].0, 154) && near(cuts[0].1, 240), "{cuts:?}");
         assert_eq!(said.len() % FRAME, 0);
+        // Without its first sound as well: from a little before the second.
+        let rest = st.said_after_a_pause(&audio).unwrap();
+        assert!(near(rest[0], 240), "{}", rest[0]);
+        assert!(audio.ends_with(&rest));
+        st.pauses.clear();
+        assert_eq!(st.said_after_a_pause(&audio), None, "the cue alone");
+        st.pauses = vec![(0.6, 2.0), (3.0, 5.0)];
         // Shorter than what it says to leave out: nothing left, no panic.
         assert!(st.said(&audio[..FRAME * 10]).is_empty());
     }

@@ -394,6 +394,10 @@ poses, colours, phrases and sounds at run time.
   - **The middle of every pause** between two other sounds that is longer than 0.7 s: 0.3 s of it are kept. A sound that
     is not the cue may be words the helper did not get ("non", a pause, the rest): it goes with what follows, as one
     command.
+  - **If it finds no words** all the same, what followed the first of those pauses is sent once more, alone
+    (`pipeline_after_pause` in the journal). Home Assistant adds up the silences of a command, those between its words
+    too, and starts again only after a whole second of sound: with a sound that is not known to be the cue in front, no
+    pause is short enough to be sure of the rest. Not when it wrote some words for that sound.
 
   Lost with the cue is only a word said over it that the helper does not get. After the wake word, a sound without words
   over later than 3 s into the audio is sent at once, live: there Home Assistant ends the command by itself, as ever.

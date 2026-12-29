@@ -324,21 +324,42 @@ fn sent(st: &mut State, m: &Message) {
     }
 }
 
-/// When Home Assistant takes a command for finished (`VoiceCommandSegmenter` in its
-/// `assist_pipeline/vad.py`): 0.3 s of sound begin it, 0.7 s of silence end it once it has lasted
-/// 1 s. It counts the audio, not the time: a burst is judged as fast as it comes. Sound here is a
-/// level, there a probability of speech.
-#[derive(Default)]
+/// When Home Assistant takes a command for finished: its `VoiceCommandSegmenter`
+/// (`assist_pipeline/vad.py`), rule by rule. 0.3 s of sound begin it, 0.7 s of silence end it once
+/// it has lasted 1 s. The silences add up, those between the words too: only a whole second of
+/// sound without any starts their count again. It counts the audio, not the time: a burst is
+/// judged as fast as it comes. Sound here is a level, there a probability of speech.
 struct CommandEnd {
     heard_ms: u64,
     sound_ms: u64,
-    command_ms: u64,
-    silence_ms: u64,
+    in_command: bool,
+    speech_left: i64,
+    command_left: i64,
+    silence_left: i64,
+    reset_left: i64,
+}
+
+impl Default for CommandEnd {
+    fn default() -> Self {
+        CommandEnd {
+            heard_ms: 0,
+            sound_ms: 0,
+            in_command: false,
+            speech_left: Self::SPEECH_MS,
+            command_left: Self::COMMAND_MS - Self::SPEECH_MS,
+            silence_left: Self::SILENCE_MS,
+            reset_left: Self::RESET_MS,
+        }
+    }
 }
 
 impl CommandEnd {
     /// About -50 dBFS.
     const SOUND_RMS: f64 = 100.0;
+    const SPEECH_MS: i64 = 300;
+    const COMMAND_MS: i64 = 1000;
+    const SILENCE_MS: i64 = 700;
+    const RESET_MS: i64 = 1000;
 
     /// One chunk (16-bit little-endian samples); true: the command is over.
     fn push(&mut self, audio: &[u8], ms: u64) -> bool {
@@ -346,17 +367,45 @@ impl CommandEnd {
             .chunks_exact(2)
             .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2))
             .sum();
+        let sound = (energy / (audio.len() / 2).max(1) as f64).sqrt() > Self::SOUND_RMS;
+        self.heard(sound, ms)
+    }
+
+    fn heard(&mut self, sound: bool, ms: u64) -> bool {
         self.heard_ms += ms;
-        if (energy / (audio.len() / 2).max(1) as f64).sqrt() > Self::SOUND_RMS {
+        if sound {
             self.sound_ms += ms;
-            self.silence_ms = 0;
-        } else {
-            self.silence_ms += ms;
         }
-        if self.sound_ms >= 300 {
-            self.command_ms += ms;
+        let ms = ms as i64;
+        match (self.in_command, sound) {
+            (false, true) => {
+                self.reset_left = Self::RESET_MS;
+                self.speech_left -= ms;
+                self.in_command = self.speech_left <= 0;
+            }
+            (false, false) => {
+                self.reset_left -= ms;
+                if self.reset_left <= 0 {
+                    self.speech_left = Self::SPEECH_MS;
+                    self.reset_left = Self::RESET_MS;
+                }
+            }
+            (true, false) => {
+                self.reset_left = Self::RESET_MS;
+                self.silence_left -= ms;
+                self.command_left -= ms;
+                return self.silence_left <= 0 && self.command_left <= 0;
+            }
+            (true, true) => {
+                self.reset_left -= ms;
+                self.command_left -= ms;
+                if self.reset_left <= 0 {
+                    self.silence_left = Self::SILENCE_MS;
+                    self.reset_left = Self::RESET_MS;
+                }
+            }
         }
-        self.command_ms >= 700 && self.silence_ms >= 700
+        false
     }
 }
 
@@ -1177,4 +1226,48 @@ pub fn load_scenario(path: &Path) -> Result<Scenario, String> {
         }
     }
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The silences of a command add up: the same sounds give the same ends in Home Assistant's
+    /// own code.
+    #[test]
+    fn a_command_ends_at_the_sum_of_its_silences() {
+        let ends = |parts: &[(bool, u64)]| {
+            let mut end = CommandEnd::default();
+            for &(sound, ms) in parts {
+                for _ in 0..ms / 10 {
+                    if end.heard(sound, 10) {
+                        return Some(end.heard_ms);
+                    }
+                }
+            }
+            None
+        };
+        // Four words and what is between them, alone and after a sound and a pause.
+        let words = [
+            (true, 400),
+            (false, 100),
+            (true, 250),
+            (false, 100),
+            (true, 400),
+            (false, 100),
+            (true, 400),
+        ];
+        let after = |sound: u64, pause: u64| {
+            let mut parts = vec![(true, sound), (false, pause)];
+            parts.extend(words);
+            ends(&parts)
+        };
+        assert_eq!(ends(&words), None);
+        assert_eq!(after(700, 300), None);
+        assert_eq!(after(700, 400), Some(2450));
+        assert_eq!(after(700, 700), Some(1400));
+        // A second of sound in one go starts the count again.
+        let long = [(true, 400), (false, 600), (true, 1000), (false, 600)];
+        assert_eq!(ends(&long), None);
+    }
 }

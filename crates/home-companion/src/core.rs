@@ -1800,8 +1800,8 @@ impl Core {
         self.set_phase(Phase::Speaking);
     }
 
-    /// The run that failed with `stt-provider-missing`, once more: the pipeline again, the audio
-    /// so far in one burst, then `audio-stop` if the speech is over or the live stream.
+    /// The run that failed, once more (`stt-provider-missing`, or no words up to a pause): the
+    /// pipeline again, the audio kept for it in one burst, then `audio-stop` if the speech is over or the live stream.
     fn retry_run(&mut self) {
         let Some(c) = self.conv.as_mut() else { return };
         c.retry_at = None;
@@ -2298,6 +2298,11 @@ impl Core {
             return;
         }
         let Some(c) = &mut self.conv else { return };
+        if let Some(rest) = &mut c.after_pause
+            && rest.len() < RETRY_KEEP_MAX
+        {
+            rest.extend_from_slice(&f.samples);
+        }
         // Waiting to try the run again (`stt-provider-missing`): kept, sent with the retry.
         let waiting = c.retry_at.is_some();
         if waiting || !c.no_retry {
@@ -2757,6 +2762,10 @@ impl Core {
             return;
         }
         let held = g.buf.len();
+        // A sound without words over a question is sent once, whatever comes of it.
+        let after_pause = (g.st.as_ref())
+            .filter(|_| why == rv::WHY_NO_WORDS && !wordless)
+            .and_then(|st| st.said_after_a_pause(&g.buf));
         let said = match &g.st {
             Some(st) => st.said(&g.buf),
             None => g.buf,
@@ -2787,6 +2796,7 @@ impl Core {
             }
             c.frames_sent += frames;
             c.no_words = why == rv::WHY_NO_WORDS;
+            c.after_pause = after_pause;
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).
             c.first_frame = None;
@@ -4043,6 +4053,20 @@ impl Core {
                 // spoke in, not as a failed request.
                 log::info!(event = "follow_up_window_closed", heard = true; "conversation mode: no words in what was heard, back to the wake word");
                 self.nobody_spoke();
+            }
+            Some(c)
+                if c.after_pause.is_some()
+                    && (code == NO_TEXT_RECOGNIZED || code == STT_STREAM_FAILED)
+                    && matches!(self.phase, Phase::Listening | Phase::Thinking) =>
+            {
+                // Two sounds with a pause between them, and no words: Home Assistant may have
+                // closed the command at the first (the cue, a noise). What followed, alone.
+                log::info!(event = "pipeline_after_pause", code = code.as_str(); "no words up to a pause: what was said after it, alone");
+                if let Some(c) = &mut self.conv {
+                    c.no_retry = true;
+                    c.sent = c.after_pause.take().unwrap_or_default();
+                    c.retry_at = Some(Instant::now());
+                }
             }
             Some(c)
                 if c.no_words
