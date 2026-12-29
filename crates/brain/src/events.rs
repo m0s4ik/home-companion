@@ -14,9 +14,10 @@
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
 //! | `alarm` | `hour`, `minute`, `days` | a local alarm (days: bit 0 = Monday; 0 = once) |
 //! | `changed` | `id`, `entity_id`, `name`, `service`, `state` (or null), `undo` | a card "done" for a house command, with "Undo" when `undo` |
-//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it) |
+//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes), `later` (true; absent = false), `cancels` (true; absent = false) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere. `later`: it is about a command for later, whose yes may take Home Assistant up to 30 s before its `confirm_done`. `cancels`: it is whether to take commands for later away: "cancel" said to it is a yes |
 //! | `confirm_pending` | `id`, `until_ms` (unix ms) | a spoken yes was heard: the commands run at `until_ms` unless a no (or the stop word) comes first |
-//! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
+//! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
+//! | `later` | `change`: `set` (`id`, `name`, `when`, `repeat`, `pin`), `cancelled` (`id`, `name`), `missed` and `failed` (`id`, `name`, `when`, `repeat`), `not_set` and `not_cancelled` (`name`, `why`), `not_asked` (`name`) | a house command for later (agent/planned.rs). `set`: a card with its time and "Cancel" (`later.cancel`; it asks the PIN when `pin`). `cancelled`: that card, and the row of the list, go. `missed`, `failed`: a card without a sound: at `when` it did not run (Home Assistant was off), or Home Assistant refused it; told once, by the device that made it. `not_set`: after a yes, it was not made; `why` is one of the `code`s of `later.list` and `later.cancel` (control.rs), and the `confirm_done` that follows names its devices in `failed`. `not_cancelled`: the same for one that was to be taken away. `not_asked`: a question (`name`: its words) that was never asked, because another one was waiting for its answer: the user is told to ask again. With any of them, a list that is open is read again (`later.list`). What other devices make or cancel is not told |
 //! | `show_view` | `path` (a Home Assistant path) or `camera` (a `camera.*` entity) | opens Home Assistant's view there |
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
@@ -26,6 +27,9 @@
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
 
 use serde_json::{Value, json};
+
+use crate::later::Repeat;
+use crate::question::{Needs, Then};
 
 /// A timer of `seconds`, with what it is for ("pasta") when the user said it.
 pub fn timer(seconds: i64, name: Option<&str>) -> Value {
@@ -64,9 +68,27 @@ pub fn changed(
            "service": service, "state": state, "undo": undo})
 }
 
-/// House commands wait for a yes: the question as the screen shows it, the devices' names.
-pub fn confirm(id: i64, text: &str, names: &[String], expires_at: i64) -> Value {
-    json!({"event": "confirm", "id": id, "text": text, "names": names, "expires_at": expires_at})
+/// House commands wait for a yes, or for the PIN: the question as the screen shows it, the
+/// devices' names; `then`: what the yes does.
+pub fn confirm(
+    id: i64,
+    text: &str,
+    names: &[String],
+    expires_at: i64,
+    needs: Needs,
+    then: &Then,
+) -> Value {
+    let mut v = json!({"event": "confirm", "id": id, "text": text, "names": names, "expires_at": expires_at});
+    if let Some(n) = needs.name() {
+        v["needs"] = json!(n);
+    }
+    if then.for_later() {
+        v["later"] = json!(true);
+    }
+    if then.cancels() {
+        v["cancels"] = json!(true);
+    }
+    v
 }
 
 /// A spoken yes to question `id`: the commands run at `until_ms` unless a no comes first.
@@ -79,6 +101,77 @@ pub fn confirm_pending(id: i64, until_ms: i64) -> Value {
 /// not do it after a yes.
 pub fn confirm_done(id: i64, yes: Option<bool>, via: &str, failed: &[String]) -> Value {
     json!({"event": "confirm_done", "id": id, "yes": yes, "via": via, "failed": failed})
+}
+
+/// What happened to a house command for later.
+pub enum Change<'a> {
+    /// Made: `when` it runs (first), and whether cancelling it takes the PIN.
+    Set {
+        id: &'a str,
+        name: &'a str,
+        when: i64,
+        repeat: Repeat,
+        pin: bool,
+    },
+    Cancelled {
+        id: &'a str,
+        name: &'a str,
+    },
+    /// It should have run at `when`: Home Assistant was off, or refused it (`failed`).
+    DidNotRun {
+        id: &'a str,
+        name: &'a str,
+        failed: bool,
+        when: i64,
+        repeat: Repeat,
+    },
+    /// Not made, after a yes: `why` as in agent/planned.rs.
+    NotSet {
+        name: &'a str,
+        why: &'a str,
+    },
+    /// Not taken away: the same.
+    NotCancelled {
+        name: &'a str,
+        why: &'a str,
+    },
+    /// A question that would have taken the place of another one, by its words.
+    NotAsked {
+        question: &'a str,
+    },
+}
+
+pub fn later(change: Change) -> Value {
+    match change {
+        Change::Set {
+            id,
+            name,
+            when,
+            repeat,
+            pin,
+        } => json!({"event": "later", "change": "set", "id": id, "name": name, "when": when,
+            "repeat": repeat.name(), "pin": pin}),
+        Change::Cancelled { id, name } => {
+            json!({"event": "later", "change": "cancelled", "id": id, "name": name})
+        }
+        Change::DidNotRun {
+            id,
+            name,
+            failed,
+            when,
+            repeat,
+        } => json!({"event": "later", "change": if failed { "failed" } else { "missed" },
+            "id": id, "name": name, "when": when, "repeat": repeat.name()}),
+        Change::NotSet { name, why } => {
+            json!({"event": "later", "change": "not_set", "name": name, "why": why})
+        }
+        Change::NotCancelled { name, why } => {
+            json!({"event": "later", "change": "not_cancelled", "name": name, "why": why})
+        }
+        Change::NotAsked { question } => {
+            json!({"event": "later", "change": "not_asked", "name": question})
+        }
+    }
 }
 
 /// What to open in Home Assistant's view.
@@ -166,6 +259,8 @@ mod tests {
                 "Close Living room blind?",
                 &["Living room blind".to_string()],
                 1_794_150_000,
+                Needs::Yes,
+                &Then::Do,
             ),
             confirm_pending(42, 1_794_150_001_000),
             confirm_done(42, Some(true), "voice_reflex", &[]),
@@ -207,6 +302,69 @@ mod tests {
             intercom(14, "call", &["assist_satellite.kitchen".into()], "Kitchen"),
             intercom(15, "hang_up", &[], ""),
             intercom_rooms(),
+            confirm(
+                45,
+                "To turn off Living room light, the PIN is needed.",
+                &["Living room light".to_string()],
+                1_794_150_060,
+                Needs::Pin,
+                &Then::Do,
+            ),
+            confirm(
+                46,
+                "Tomorrow at 8:00, open Living room blind?",
+                &["Living room blind".to_string()],
+                1_794_150_030,
+                Needs::Yes,
+                &Then::Schedule(crate::later::Timing::Once {
+                    at: 1_794_211_200,
+                    offset: 0,
+                }),
+            ),
+            later(Change::Set {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                when: 1_794_211_200,
+                repeat: Repeat::Once,
+                pin: false,
+            }),
+            later(Change::Cancelled {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+            }),
+            later(Change::DidNotRun {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                failed: false,
+                when: 1_794_211_200,
+                repeat: Repeat::Weekdays,
+            }),
+            later(Change::DidNotRun {
+                id: "home_companion_later_1794150000000_0a1b2c3d",
+                name: "Living room blind to 20%",
+                failed: true,
+                when: 1_794_211_200,
+                repeat: Repeat::Once,
+            }),
+            later(Change::NotSet {
+                name: "Living room blind to 20%",
+                why: "not_loaded",
+            }),
+            confirm(
+                47,
+                "Remove Living room blind to 20%, tomorrow at 8:00?",
+                &["Living room blind to 20% (tomorrow at 8:00)".to_string()],
+                1_794_150_030,
+                Needs::Yes,
+                &Then::Cancel(Vec::new()),
+            ),
+            later(Change::NotCancelled {
+                name: "Living room blind to 20%",
+                why: "gone",
+            }),
+            later(Change::NotAsked {
+                question: "Remove Living room blind to 20%, tomorrow at 8:00",
+            }),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

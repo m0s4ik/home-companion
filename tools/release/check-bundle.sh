@@ -47,6 +47,16 @@ case "$C" in '' | *+dirty) die "commit \"$C\": not built from a clean checkout" 
 [ -z "$COMMIT" ] || case "$COMMIT" in "$C"*) ;; *) die "built from $C, not from $COMMIT" ;; esac
 ok "version $VERSION, commit $C"
 
+# The licences of what the programs contain: each program, and every crate whose files one of them names
+grep -aohE 'registry/src/[^/]+/[A-Za-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+[^/]*/' "$B"/opt/home-companion* | cut -d/ -f4 |
+    sed 's/-\([0-9]*\.[0-9]*\.[0-9].*\)$/ v\1/' | sort -u >"$T/crates"
+[ -s "$T/crates" ] || die "no crate read in the programs"
+for c in home-companion brain panel reflex; do echo "$c v$VERSION"; done >>"$T/crates"
+sed -n 's/^- \([^ |]* v[^ |]*\)|..*/\1/p' "$B/THIRD-PARTY.md" | LC_ALL=C sort -u >"$T/listed"
+LC_ALL=C sort -u "$T/crates" | LC_ALL=C comm -23 - "$T/listed" >"$T/missing"
+[ ! -s "$T/missing" ] || die "not in THIRD-PARTY.md, or without a licence: $(tr '\n' ',' <"$T/missing")"
+ok "THIRD-PARTY.md ($(wc -l <"$T/listed") crates)"
+
 echo "== packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q >/dev/null

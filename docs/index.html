@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion 0.6</title>
-<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.6: the intercom between rooms.">
-<meta property="og:title" content="Alfred · home-companion 0.6">
-<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.6: the intercom between rooms.">
+<title>Alfred · home-companion 0.7</title>
+<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.7: commands for later, and a device kept to its own room.">
+<meta property="og:title" content="Alfred · home-companion 0.7">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.7: commands for later, and a device kept to its own room.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/og-devices.jpg">
 <meta property="og:image:width" content="1200">
@@ -142,7 +142,7 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .slip p { color: var(--ink-2); font-size: 16.5px; line-height: 1.5; min-height: 3em; }
 .slip p q { color: var(--ink); font-style: italic; quotes: "\201C" "\201D"; }
 
-/* ── new in 0.6, and the music room ─────────────────────────────── */
+/* ── new in 0.7, the rooms, and the music room ─────────────────────────────── */
 .night { margin-top: clamp(64px, 9vw, 120px); background: var(--night); color: var(--night-text); padding-block: clamp(64px, 8vw, 110px); position: relative; }
 .night::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: repeating-linear-gradient(90deg, var(--brass) 0 18px, transparent 18px 26px); opacity: .5; }
 .night section { padding-top: 0; }
@@ -316,7 +316,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
     <nav aria-label="Sections">
       <a href="#ring">Ring for him</a>
-      <a href="#new">New in 0.6</a>
+      <a href="#new">New in 0.7</a>
       <a href="#how">How it works</a>
       <a class="keep" href="#install">Install</a>
     </nav>
@@ -334,7 +334,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
           <a class="btn" href="https://github.com/m0s4ik/home-companion">Read the source</a>
         </div>
-        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and a preview on the Echo Show 5. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
+        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and runs on the Echo Show 5 too. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
       </div>
       <figure>
         <img src="images/devices-hero.webp" width="1411" height="626" alt="A white Echo Show 5 in front of a larger, black ThinkSmart View, each with Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather; the Radio widget on the first, a laundry reminder, an egg timer and AirPlay music on the second">
@@ -391,8 +391,36 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <section class="wrap" aria-labelledby="new-h">
       <div class="head">
         <div>
-          <h2 id="new-h">New in 0.6: from room to room.</h2>
-          <p>The devices in the house talk to each other, in your own voice. And Alfred now serves on a second device.</p>
+          <h2 id="new-h">New in 0.7: at its hour, in its room.</h2>
+          <p>Alfred takes commands for later, and in a child's room he can be kept to that room.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>The house, <i>later</i></h3>
+          <p>Once, or every weekday. <b>Home Assistant does it</b>, also with the device off. A blind asks for its yes when you ask, not at eight.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/scheduled.png" width="1280" height="800" alt="Scheduled: two house commands, each with when it runs and Cancel, and a reminder under them"><figcaption><b>Scheduled.</b> What is to come, and Cancel.</figcaption></figure>
+          </div>
+          <p class="saying">“At eight set the living room blind to 20%.”<span>Also “turn the light off in half an hour” and “what is planned?”.</span></p>
+          <p class="small-print">The device must be linked to Home Assistant as an administrator.</p>
+        </article>
+        <article class="room">
+          <h3>Only its <i>own room</i></h3>
+          <p>By voice, Alfred moves only what is in the room he is in. <b>The rest of the house waits for a PIN</b> typed on the screen, and so do the settings.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/room-lock.png" width="1280" height="800" alt="Only its own room: what it does, the room of the device and Turn on"><figcaption><b>For a child's room.</b> Off until you turn it on.</figcaption></figure>
+          </div>
+          <p class="saying">A spoken “yes” does nothing.<span>The PIN is never taken by voice.</span></p>
+          <p class="small-print">Locks, alarms, doors and gates stay out of reach, PIN or not.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap music" aria-labelledby="rooms-h">
+      <div class="head">
+        <div>
+          <h2 id="rooms-h">From room to room.</h2>
+          <p>The devices in the house talk to each other, in your own voice. And Alfred serves on two of them.</p>
         </div>
       </div>
       <div class="duo">
@@ -407,7 +435,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
         </article>
         <article class="room">
           <h3>The <i>Echo Show 5</i></h3>
-          <p>A preview on Amazon's first-generation Echo Show 5, on its own Debian, with a layout for its smaller screen. Voice, screen, touch and buttons work; AirPlay is for music only.</p>
+          <p>Amazon's first-generation Echo Show 5 too, on its own Debian, with a layout for its smaller screen. Voice, screen, touch and buttons work; AirPlay is for music only.</p>
           <div class="plates">
             <figure class="plate cutout"><img loading="lazy" src="images/echo-show-5.webp" width="574" height="340" alt="A white Echo Show 5 with Alfred's home screen: the clock, the weather and the Radio widget with a station on air"><figcaption><b>The home.</b> On the Echo Show 5, with the Radio widget.</figcaption></figure>
           </div>
@@ -570,7 +598,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
       <div class="cmd-bar"><span>On the device, over ssh</span><button class="copy-btn" type="button">Copy</button></div>
       <pre class="wrap-line">curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packaging/get.sh <span class="keep">| sh</span></pre>
     </div>
-    <p class="after">Later versions install from the screen: Settings → Info says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
+    <p class="after">Later versions install from the screen: Settings → About says when one is out, and Install fetches it. If the new version does not start, the one before comes back.</p>
   </section>
 </main>
 

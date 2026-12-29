@@ -452,6 +452,59 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
 pub struct Grammar {
     pub language: String,
     pub(crate) phrases: BTreeMap<String, Command>,
+    cancel: CancelAnswers,
+}
+
+/// The answers to the question before something is cancelled ("Tolgo la tapparella, domani alle
+/// 7:00?"), besides those of any question: there "annulla" is a yes.
+const CANCEL_YES: &str = "cancel_yes";
+const CANCEL_NO: &str = "cancel_no";
+/// How the words for cancelling begin.
+const CANCEL_WORDS: &str = "cancel_words";
+
+/// What the reflexes need for that question. They decide only the answers without a word for
+/// cancelling: of "annulla l'altra" Vosk may hear "annulla" alone, and it is no yes. The others are
+/// for Home Assistant, whose transcript is judged whole ([`answer_words`]).
+#[derive(Debug, Clone)]
+struct CancelAnswers {
+    /// The answers the reflexes decide: the yes of any question, every no.
+    reflex: AnswerWords,
+    /// Every answer as the grammar writes it (Vosk knows no other spelling), also those not
+    /// decided here: without its word "toglila" comes out as "tienila", and "annulla" as nothing.
+    phrases: Vec<String>,
+    /// The yes of this question alone, in a transcript.
+    yes: Vec<String>,
+    /// How the words for cancelling begin.
+    words: Vec<String>,
+}
+
+impl CancelAnswers {
+    fn of(f: &File) -> CancelAnswers {
+        let words = f.list(CANCEL_WORDS);
+        let AnswerWords { mut yes, mut no } = f.answers();
+        no.extend(f.list(CANCEL_NO));
+        for list in [&mut yes, &mut no] {
+            list.retain(|p| !names_any(p, &words));
+        }
+        CancelAnswers {
+            reflex: AnswerWords { yes, no },
+            phrases: ["yes", "no", CANCEL_YES, CANCEL_NO]
+                .iter()
+                .filter_map(|k| f.commands.get(*k))
+                .flatten()
+                .map(|p| normalize(p))
+                .collect(),
+            yes: f.list(CANCEL_YES),
+            words,
+        }
+    }
+}
+
+/// A word of `text` begins as one of `words` (folded).
+fn names_any(text: &str, words: &[String]) -> bool {
+    fold(text)
+        .split(' ')
+        .any(|w| words.iter().any(|k| w.starts_with(k.as_str())))
 }
 
 impl Grammar {
@@ -469,6 +522,9 @@ impl Grammar {
             .ok_or_else(|| format!("no reflex vocabulary for language {:?}", f.language))?;
         let mut phrases: BTreeMap<String, Command> = BTreeMap::new();
         for (name, templates) in &f.commands {
+            if [CANCEL_YES, CANCEL_NO, CANCEL_WORDS].contains(&name.as_str()) {
+                continue;
+            }
             for t in templates {
                 for (p, b) in expand(t, &slots, &f.timer_names, &f.sound_names)
                     .map_err(|e| format!("{name}: {e}"))?
@@ -491,6 +547,7 @@ impl Grammar {
             return Err("no phrases".into());
         }
         Ok(Grammar {
+            cancel: CancelAnswers::of(&f),
             language: f.language,
             phrases,
         })
@@ -532,16 +589,26 @@ impl Grammar {
 
     /// Vosk's grammar while a Yes/No question waits for its answer: only the answers plus
     /// "[unk]". Against the whole grammar (thousands of phrases) a short "no" often comes out as
-    /// nothing at all; against these few it is heard (device trial 13/11).
-    pub fn answer_vosk_json(&self) -> String {
-        let mut list: Vec<&str> = self.answer_phrases().map(|(p, _)| p).collect();
+    /// nothing at all; against these few it is heard (device trial 13/11). `cancels`: the question
+    /// before something is cancelled, which has answers of its own.
+    pub fn answer_vosk_json(&self, cancels: bool) -> String {
+        let mut list: Vec<&str> = match cancels {
+            true => self.cancel.phrases.iter().map(String::as_str).collect(),
+            false => self.answer_phrases().map(|(p, _)| p).collect(),
+        };
         list.push("[unk]");
         serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
     }
 
     /// An answer heard while a question waits: one answer phrase, possibly said more than once
-    /// ("no no", "sì sì"); anything else (other words, "[unk]", "no sì") is not an answer.
-    pub fn answer_of(&self, text: &str) -> Option<Command> {
+    /// ("no no", "sì sì"); anything else (other words, "[unk]", "no sì") is not an answer. When
+    /// the question `cancels` something, also several that mean the same ("no, tienila"), and none
+    /// with a word for cancelling.
+    pub fn answer_of(&self, text: &str, cancels: bool) -> Option<Command> {
+        if cancels {
+            let yes = self.cancel.reflex.classify(text)?;
+            return Some(if yes { Command::Yes } else { Command::No });
+        }
         let words: Vec<&str> = text.split_whitespace().collect();
         if words.is_empty() || words.contains(&"[unk]") {
             return None;
@@ -550,6 +617,24 @@ impl Grammar {
             let n = p.split_whitespace().count();
             (words.len() % n == 0 && words.chunks(n).all(|ch| ch.join(" ") == p)).then(|| c.clone())
         })
+    }
+
+    /// `text` has a word for cancelling ("annulla"): to the question before something is
+    /// cancelled it is for Home Assistant.
+    pub fn names_cancel(&self, text: &str) -> bool {
+        names_any(text, &self.cancel.words)
+    }
+
+    /// [`plain_yes`]; when the question `cancels` something, also its own words for it
+    /// ("annulla", "sì, toglila"), but not only an "ok".
+    pub fn clear_yes(&self, sentence: &str, cancels: bool) -> bool {
+        if !cancels {
+            return plain_yes(sentence);
+        }
+        let s = fold(sentence);
+        let mut yes = self.cancel.yes.clone();
+        yes.extend(PLAIN_YES.map(String::from));
+        !s.split(' ').all(|w| NOISE.contains(&w)) && covers(&s.split(' ').collect::<Vec<_>>(), &yes)
     }
 
     pub fn decide(&self, text: &str, words: &[Word], threshold: f32) -> Decision {
@@ -583,6 +668,17 @@ impl Grammar {
         threshold: f32,
         vad: &crate::vad::Vad,
     ) -> Decision {
+        self.decide_spoken(text, words, threshold, vad.span())
+    }
+
+    /// [`Grammar::decide_covered`] for the speech in `span` (seconds, as [`crate::Vad::span`]).
+    pub fn decide_spoken(
+        &self,
+        text: &str,
+        words: &[Word],
+        threshold: f32,
+        span: Option<(f32, f32)>,
+    ) -> Decision {
         let mut d = self.decide(text, words, threshold);
         let mut words = words;
         // Words that end inside the wake tail (the end of "Okay Alfred" heard as "e", "fred",
@@ -611,7 +707,7 @@ impl Grammar {
             Decision::Accept(c) => {
                 let first = words.first().map_or(0.0, |w| w.start);
                 let last = words.last().map_or(0.0, |w| w.end);
-                if vad.covered_by(first, last, COVER_SLACK_S) {
+                if crate::vad::covered(span, first, last, COVER_SLACK_S) {
                     Decision::Accept(c)
                 } else {
                     Decision::Reject("speech outside the words")
@@ -639,21 +735,41 @@ pub struct AnswerWords {
     pub no: Vec<String>,
 }
 
-/// The `yes` and `no` lists of a grammar file, normalised (no slot expansion).
-pub fn answer_words(grammar_toml: &str) -> Result<AnswerWords, String> {
-    let f: File = toml::from_str(grammar_toml).map_err(|e| e.to_string())?;
-    let list = |k: &str| -> Vec<String> {
-        f.commands
-            .get(k)
+impl File {
+    /// The phrases of a command, folded (no slot expansion).
+    fn list(&self, command: &str) -> Vec<String> {
+        self.commands
+            .get(command)
             .into_iter()
             .flatten()
             .map(|p| fold(p))
             .filter(|p| !p.is_empty())
             .collect()
-    };
-    let w = AnswerWords {
-        yes: list("yes"),
-        no: list("no"),
+    }
+
+    fn answers(&self) -> AnswerWords {
+        AnswerWords {
+            yes: self.list("yes"),
+            no: self.list("no"),
+        }
+    }
+
+    fn cancel_answers(&self) -> AnswerWords {
+        let mut w = self.answers();
+        w.yes.extend(self.list(CANCEL_YES));
+        w.no.extend(self.list(CANCEL_NO));
+        w.no.retain(|p| !w.yes.contains(p));
+        w
+    }
+}
+
+/// The `yes` and `no` lists of a grammar file, normalised (no slot expansion). `cancels`: for the
+/// question before something is cancelled, with the lists `cancel_yes` and `cancel_no` too.
+pub fn answer_words(grammar_toml: &str, cancels: bool) -> Result<AnswerWords, String> {
+    let f: File = toml::from_str(grammar_toml).map_err(|e| e.to_string())?;
+    let w = match cancels {
+        true => f.cancel_answers(),
+        false => f.answers(),
     };
     if w.yes.is_empty() || w.no.is_empty() {
         return Err("the grammar has no yes or no phrases".into());
@@ -688,6 +804,18 @@ impl AnswerWords {
         }
     }
 }
+
+/// The whole sentence is one plain yes, "sì", "yes" or "ja", however written ("Sì.", "si",
+/// "YES!"): what counts as a yes when nothing else says that somebody spoke. "Va bene", "ok" and
+/// "grazie" are what a transcription makes up for a noise, so they are none, nor is "sì, grazie".
+pub fn plain_yes(sentence: &str) -> bool {
+    PLAIN_YES.contains(&fold(sentence).as_str())
+}
+
+const PLAIN_YES: [&str; 3] = ["si", "yes", "ja"];
+
+/// Of the words in `cancel_yes`, those that a transcription makes up too ("" = no words at all).
+const NOISE: [&str; 5] = ["", "ok", "okay", "oke", "yeah"];
 
 /// Whether `words` is a sequence of whole phrases of `phrases`.
 fn covers(words: &[&str], phrases: &[String]) -> bool {
@@ -744,15 +872,15 @@ mod tests {
             "/../../characters/alfred/grammar/it.toml"
         )))
         .unwrap();
-        assert_eq!(g.answer_of("no"), Some(Command::No));
-        assert_eq!(g.answer_of("no no"), Some(Command::No));
-        assert_eq!(g.answer_of("sì"), Some(Command::Yes));
-        assert_eq!(g.answer_of("sì sì"), Some(Command::Yes));
-        assert_eq!(g.answer_of("no grazie"), Some(Command::No));
-        assert_eq!(g.answer_of("no sì"), None);
-        assert_eq!(g.answer_of("no [unk]"), None);
-        assert_eq!(g.answer_of(""), None);
-        let j: Vec<String> = serde_json::from_str(&g.answer_vosk_json()).unwrap();
+        assert_eq!(g.answer_of("no", false), Some(Command::No));
+        assert_eq!(g.answer_of("no no", false), Some(Command::No));
+        assert_eq!(g.answer_of("sì", false), Some(Command::Yes));
+        assert_eq!(g.answer_of("sì sì", false), Some(Command::Yes));
+        assert_eq!(g.answer_of("no grazie", false), Some(Command::No));
+        assert_eq!(g.answer_of("no sì", false), None);
+        assert_eq!(g.answer_of("no [unk]", false), None);
+        assert_eq!(g.answer_of("", false), None);
+        let j: Vec<String> = serde_json::from_str(&g.answer_vosk_json(false)).unwrap();
         assert!(j.contains(&"no".to_string()) && j.contains(&"sì".to_string()));
         assert!(j.contains(&"[unk]".to_string()) && j.len() < 40, "{j:?}");
     }
@@ -1103,7 +1231,11 @@ Uova = { bare = "uova" }
 
     #[test]
     fn whole_sentences_as_answers() {
-        let w = answer_words(include_str!("../../../characters/alfred/grammar/it.toml")).unwrap();
+        let w = answer_words(
+            include_str!("../../../characters/alfred/grammar/it.toml"),
+            false,
+        )
+        .unwrap();
         for y in [
             "Sì.",
             "sì sì",
@@ -1128,14 +1260,186 @@ Uova = { bare = "uova" }
         ] {
             assert_eq!(w.classify(x), None, "{x}");
         }
-        let en = answer_words(include_str!("../../../characters/alfred/grammar/en.toml")).unwrap();
+        let en = answer_words(
+            include_str!("../../../characters/alfred/grammar/en.toml"),
+            false,
+        )
+        .unwrap();
         assert_eq!(en.classify("Yes, go ahead."), Some(true));
         assert_eq!(en.classify("No thanks."), Some(false));
         assert_eq!(en.classify("yes but wait"), None);
         assert_eq!(AnswerWords::minimum().classify("Sì!"), Some(true));
         assert!(
-            answer_words("format = 1\nlanguage = \"it\"\n[commands]\ntime = [\"ora\"]").is_err()
+            answer_words(
+                "format = 1\nlanguage = \"it\"\n[commands]\ntime = [\"ora\"]",
+                false
+            )
+            .is_err()
         );
+    }
+
+    /// The question before something is cancelled, in all the languages. A transcript is judged
+    /// whole, and there "annulla" is a yes; the reflexes decide only what has no word for
+    /// cancelling: of "annulla l'altra" Vosk may hear the first word alone.
+    #[test]
+    fn to_cancel_is_a_yes_when_that_is_the_question() {
+        let (yes, no) = (Some(Command::Yes), Some(Command::No));
+        for (lang, reflex_yes, only_yes, reflex_no, only_no, neither, verbs) in [
+            (
+                "it",
+                "sì|sì sì|va bene|sì certo|certo|sì va bene|vai pure",
+                "annulla|sì annulla|annullala|sì annullala|toglila|sì toglila|togli|cancellala|annullala pure|\
+                 sì annulla pure|togli pure|sì per favore|sì quella|ok|ok annulla|annullale tutte|sì tutte|\
+                 rimuovila|annulla tutto",
+                "no|no no|lascia|lasciala|tienila|no tienila|lascia stare|no lascia|no grazie|no aspetta|\
+                 non va bene|va bene così|no va bene così|non quella|no quella no|lasciala stare|non farlo",
+                "non annullare|non cancellarla|no non toglierle|no non annullarla",
+                "no annulla|sì no|annulla quella delle sette|no quella delle dieci|no va bene|no ok|[unk] sì||\
+                 annulla l'altra|annulla solo la luce|annulla tutto tranne la luce|togli l'altra|\
+                 togli i piedi dal divano|sì annulla l'altra|annulla solo la prima|annulla la luce non la tapparella",
+                "annulla annullala annullare annullarla togli toglila togliere cancella cancellarla elimina \
+                 eliminarla rimuovi rimuoverla",
+            ),
+            (
+                "en",
+                "yes|yes yes|yes please|sure|go ahead|do it",
+                "cancel|cancel it|yes cancel|yes cancel it|remove it|delete it|yes cancel it please|please cancel it|\
+                 yes that one|yeah|yeah cancel it|okay|cancel them all|yes all of them|take it away|get rid of it",
+                "no|keep it|leave it|no keep it|never mind|no wait|no not that one|please don't|don't do it|\
+                 leave it alone",
+                "don't cancel it|do not cancel|don't delete it|do not remove it|no don't cancel it",
+                "no cancel|cancel the lamp|no the one at ten|no do it|cancel the other one|cancel only the lamp|\
+                 cancel everything but the lamp|cancel everything except the lamp|take your feet off the sofa|\
+                 yes cancel the other one|cancel just the first one",
+                "cancel remove delete away rid",
+            ),
+            (
+                "nl",
+                "ja|ja ja|ja graag|prima|doe maar|ja prima",
+                "annuleer|annuleren|ja annuleer|ja annuleren|verwijder|ja verwijderen|ja verwijder maar|\
+                 annuleer maar|oké|haal het weg|ja die|annuleer ze allemaal|annuleer alles",
+                "nee|laat staan|nee laat staan|laat maar|doe maar niet|nee die niet|nee wacht|liever niet",
+                "niet annuleren|niet verwijderen|annuleer het niet|nee verwijder hem niet|haal het niet weg",
+                "nee annuleer|nee die van tien uur|nee doe maar|annuleer de andere|annuleer alleen de lamp|\
+                 annuleer alles behalve de lamp|haal je voeten van de bank|ja annuleer de andere|\
+                 annuleer het rolluik niet",
+                "annuleer annuleren verwijder verwijderen weg",
+            ),
+            (
+                "de",
+                "ja|ja ja|ja bitte|klar|genau|mach das",
+                "lösch|löschen|ja löschen|ja lösch ihn|storniere|ja lösch den|ja lösch das|ja abbrechen|okay|\
+                 alle löschen|ja den|lösch ihn bitte|lösch alles|nimm es weg|entferne sie",
+                "nein|behalten|nein behalten|lass es|bitte nicht|den nicht|nein warte|mach das nicht",
+                "abbrechen|nicht löschen|bitte nicht löschen|nein bitte nicht löschen|lösch ihn nicht|\
+                 lösche das nicht|nicht abbrechen",
+                "nein löschen|nein den um zehn|nein mach das|lösch den anderen|lösch die andere|lösch nur die lampe|\
+                 lösch alles außer der lampe|nimm die füße vom sofa|ja lösch den anderen|lösch den rollladen nicht",
+                "lösch lösche löschen storniere stornieren entferne entfernen weg abbrechen",
+            ),
+        ] {
+            let path = format!(
+                "{}/../../characters/alfred/grammar/{lang}.toml",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let g = alfred(lang);
+            let w = answer_words(&std::fs::read_to_string(path).unwrap(), true).unwrap();
+            let known: Vec<String> = serde_json::from_str(&g.answer_vosk_json(true)).unwrap();
+            let in_vosk = |w: &str| known.iter().any(|p| p.split(' ').any(|k| k == w));
+            for (texts, reflex, whole) in [
+                (reflex_yes, &yes, &yes),
+                (only_yes, &None, &yes),
+                (reflex_no, &no, &no),
+                (only_no, &None, &no),
+                (neither, &None, &None),
+            ] {
+                for text in texts.split('|') {
+                    assert_eq!(g.answer_of(text, true), *reflex, "{lang}: {text}");
+                    let heard = w
+                        .classify(text)
+                        .map(|y| if y { Command::Yes } else { Command::No });
+                    assert_eq!(heard, *whole, "{lang}: {text}");
+                    assert!(
+                        *whole == yes || !g.clear_yes(text, true),
+                        "{lang}: {text}: a clear yes"
+                    );
+                    assert!(
+                        whole.is_none() || text.split(' ').all(in_vosk),
+                        "{lang}: {text}: Vosk has no word for it"
+                    );
+                }
+            }
+            // Heard for what they are, not as the nearest no, and never decided here.
+            for verb in verbs.split(' ') {
+                assert!(in_vosk(verb) && g.names_cancel(verb), "{lang}: {verb}");
+                assert_eq!(g.answer_of(verb, true), None, "{lang}: {verb}");
+            }
+            // Vosk's phrases are spelled as its model has them.
+            assert!(
+                known
+                    .iter()
+                    .all(|p| p == "[unk]" || !p.contains(['{', '[']))
+            );
+            // Any other question.
+            let first = only_yes.split('|').next().unwrap();
+            assert_ne!(g.answer_of(first, false), yes, "{lang}: {first}");
+            assert_ne!(g.command(first), yes, "{lang}: {first}");
+        }
+        let it = alfred("it");
+        assert!(it.clear_yes("Sì, annullala.", true) && it.clear_yes("Annulla", true));
+        assert!(!it.clear_yes("Annulla", false) && it.clear_yes("Sì.", false));
+        // What a transcription makes up for a noise is still no yes.
+        for noise in [
+            "Va bene.",
+            "Grazie.",
+            "",
+            "Sì, grazie.",
+            "Ok.",
+            "Okay, okay.",
+        ] {
+            assert!(!it.clear_yes(noise, true), "{noise}");
+        }
+        assert!(it.clear_yes("Ok, annullala pure.", true));
+        assert!(!alfred("en").clear_yes("Yeah.", true));
+    }
+
+    #[test]
+    fn a_plain_yes_is_one_word() {
+        for yes in [
+            "sì",
+            "Sì.",
+            "si",
+            "SÌ!",
+            "sí",
+            "si\u{300}",
+            " Sì… ",
+            "Yes.",
+            "yes",
+            "Ja",
+            "ja!",
+        ] {
+            assert!(plain_yes(yes), "{yes:?}");
+        }
+        for no in [
+            "",
+            ".",
+            "Va bene.",
+            "ok",
+            "Okay.",
+            "Grazie.",
+            "Sì, grazie.",
+            "sì sì",
+            "certo",
+            "confermo",
+            "No.",
+            "Sia",
+            "sure",
+            "yes please",
+            "Jawel",
+            "S. I.",
+        ] {
+            assert!(!plain_yes(no), "{no:?}");
+        }
     }
 
     #[test]
@@ -1241,8 +1545,11 @@ Uova = { bare = "uova" }
         assert_eq!(c("maak een foto"), Some(Command::TakePhoto));
         assert_eq!(c("maak een foto van mij"), Some(Command::TakePhoto));
         assert_eq!(c("doe de lampen aan"), None);
-        let words = super::answer_words(include_str!("../../../characters/alfred/grammar/nl.toml"))
-            .unwrap();
+        let words = super::answer_words(
+            include_str!("../../../characters/alfred/grammar/nl.toml"),
+            false,
+        )
+        .unwrap();
         assert_eq!(words.classify("Ja, graag."), Some(true));
         assert_eq!(words.classify("nee"), Some(false));
     }
@@ -1325,8 +1632,11 @@ Uova = { bare = "uova" }
         assert_eq!(c("nein danke"), Some(Command::No));
         assert_eq!(c("vielen dank"), Some(Command::Silence));
         assert_eq!(c("mach das licht an"), None);
-        let words = super::answer_words(include_str!("../../../characters/alfred/grammar/de.toml"))
-            .unwrap();
+        let words = super::answer_words(
+            include_str!("../../../characters/alfred/grammar/de.toml"),
+            false,
+        )
+        .unwrap();
         assert_eq!(words.classify("Ja, bitte."), Some(true));
         assert_eq!(words.classify("nein"), Some(false));
     }

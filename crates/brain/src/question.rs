@@ -10,24 +10,100 @@
 //! carries. A spoken yes waits a second before anything moves (a "no" or the stop word inside
 //! that second wins); a yes on the screen is carried out at once. This module is the pure state
 //! machine: time comes in, no Home Assistant, no threads.
+//!
+//! On a device that keeps to its room (`room_lock.set`) a command on anything else is a question
+//! that needs the PIN ([`Needs::Pin`]): only the PIN, checked by the body on its screen, is a yes
+//! to it ([`Via::Pin`]). A yes by voice or on the screen changes nothing; a no from anywhere
+//! closes it.
+//!
+//! The same question comes before a command for a later time ([`Then::Schedule`]): the yes makes
+//! it, nothing is asked when its time comes. Taking some away ([`Then::Cancel`]) always asks: the
+//! model picks them and may pick the wrong one, the question says which they are, and to it
+//! "cancel" is a yes.
 
 use crate::house::Action;
+use crate::later::{Later, Timing};
 
 /// How long a question waits for an answer (ms).
 pub const ASK_MS: i64 = 30_000;
+/// The same for a question that needs the PIN: someone who knows it has to come and type it.
+pub const PIN_MS: i64 = 60_000;
 /// How long a spoken yes waits before the command runs, so a "no" can still win (ms): two
 /// seconds, a person needs about 1.4 s to see it and touch No (measured on the device).
 pub const CONFIRM_DELAY_MS: i64 = 2_000;
+/// How far back the clock may go under a question (ms): further, it was set to another time
+/// (the device started with a wrong one) and the wait no longer means anything.
+pub const CLOCK_STEP_MS: i64 = 5_000;
 
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
      you will not see the answer and nothing is pending for you. Every later request, even the same \
-     one, is a new call to home_control";
+     one, is a new call to home_control (or home_later, cancel_job)";
+
+/// What a question takes for a yes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    /// A yes, by voice or on the screen.
+    Yes,
+    /// The PIN of the room lock, typed on the screen and checked by the body.
+    Pin,
+}
+
+impl Needs {
+    /// `needs` on the wire (`confirm`, `home_control`'s `asked`): absent for a plain yes.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Needs::Yes => None,
+            Needs::Pin => Some("pin"),
+        }
+    }
+
+    /// How long the question waits for its answer (ms).
+    pub fn wait_ms(self) -> i64 {
+        match self {
+            Needs::Yes => ASK_MS,
+            Needs::Pin => PIN_MS,
+        }
+    }
+}
+
+/// What the yes does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Then {
+    /// The commands, now.
+    Do,
+    /// The commands at this time: an automation in Home Assistant (agent/planned.rs).
+    Schedule(Timing),
+    /// These commands for later are taken away, if they are still what the question said.
+    Cancel(Vec<Later>),
+}
+
+impl Then {
+    /// About a command for later: made or cancelled in Home Assistant, which takes its time.
+    pub fn for_later(&self) -> bool {
+        matches!(self, Then::Schedule(_) | Then::Cancel(_))
+    }
+
+    /// Whether to cancel something: its answers are not those of the other questions.
+    pub fn cancels(&self) -> bool {
+        matches!(self, Then::Cancel(_))
+    }
+
+    /// The same, give or take the few minutes of [`Timing::near`].
+    pub fn near(&self, other: &Then) -> bool {
+        match (self, other) {
+            (Then::Schedule(a), Then::Schedule(b)) => a.near(b),
+            _ => self == other,
+        }
+    }
+}
 
 /// Where an answer came from (or why the question closed without one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     Screen,
+    /// The right PIN, typed on the body's screen.
+    Pin,
     VoiceReflex,
     VoiceHa,
     Stop,
@@ -40,6 +116,7 @@ impl Via {
     pub fn name(self) -> &'static str {
         match self {
             Via::Screen => "screen",
+            Via::Pin => "pin",
             Via::VoiceReflex => "voice_reflex",
             Via::VoiceHa => "voice_ha",
             Via::Stop => "stop",
@@ -53,6 +130,7 @@ impl Via {
     pub fn parse(s: &str) -> Option<Via> {
         Some(match s {
             "screen" => Via::Screen,
+            "pin" => Via::Pin,
             "voice_reflex" => Via::VoiceReflex,
             "stop" => Via::Stop,
             _ => return None,
@@ -140,7 +218,7 @@ pub enum Effect {
     Ignored,
     /// A spoken yes: it runs at `until_ms` (`confirm_pending`).
     Pending { until_ms: i64 },
-    /// A yes on the screen: run it now.
+    /// A yes on the screen, or the PIN of a question that needs it: run it now.
     Execute,
     /// A no: closed (`confirm_done` with yes false).
     No,
@@ -151,12 +229,15 @@ pub struct Question {
     pub id: i64,
     pub key: Vec<(String, String, String)>,
     pub actions: Vec<Action>,
+    pub then: Then,
     pub text: String,
-    /// The full name of each action's device.
+    /// The full name of each action's device; for [`Then::Cancel`] each command and when it runs.
     pub names: Vec<String>,
     pub asked_ms: i64,
     /// The brain's sequence number of the turn that asked (None: no turn was open).
     pub turn: Option<u64>,
+    /// What it takes for a yes.
+    pub needs: Needs,
     pub state: State,
 }
 
@@ -167,34 +248,49 @@ impl Question {
         text: String,
         asked_ms: i64,
         turn: Option<u64>,
+        needs: Needs,
     ) -> Self {
         Question {
             id,
             key: crate::house::key_of(&actions),
             names: actions.iter().map(|a| a.entity.full_name()).collect(),
             actions,
+            then: Then::Do,
             text,
             asked_ms,
             turn,
+            needs,
             state: State::Open,
         }
     }
 
+    /// The same question, about something else than doing its commands now.
+    pub fn then(mut self, then: Then) -> Self {
+        self.then = then;
+        self
+    }
+
     /// When the question closes unanswered (unix s), as the screen shows it.
     pub fn expires_at(&self) -> i64 {
-        (self.asked_ms + ASK_MS) / 1000
+        (self.asked_ms + self.needs.wait_ms()) / 1000
     }
 
     /// The one door for answers. Open: a no closes, a yes on the screen runs at once, a spoken
     /// yes waits [`CONFIRM_DELAY_MS`]. Confirming: a no still wins, a yes on the screen runs at
-    /// once, another spoken yes changes nothing. Anything else: ignored.
+    /// once, another spoken yes changes nothing. Anything else: ignored. With [`Needs::Pin`] the
+    /// only yes is the PIN's, carried out at once; the PIN answers no other question.
     pub fn answer(&mut self, yes: bool, via: Via, now_ms: i64) -> Effect {
+        if yes && (self.needs == Needs::Pin) != (via == Via::Pin) {
+            return Effect::Ignored;
+        }
         match (&self.state, yes) {
             (State::Open | State::Confirming { .. }, false) => {
                 self.state = State::No { via };
                 Effect::No
             }
-            (State::Open | State::Confirming { .. }, true) if via == Via::Screen => {
+            (State::Open | State::Confirming { .. }, true)
+                if matches!(via, Via::Screen | Via::Pin) =>
+            {
                 self.state = State::Executing { via };
                 Effect::Execute
             }
@@ -207,9 +303,27 @@ impl Question {
         }
     }
 
-    /// Unanswered for too long: closed.
+    /// It was answered with the PIN it needed: its commands may reach outside the room.
+    pub fn unlocked(&self) -> bool {
+        self.needs == Needs::Pin
+            && matches!(
+                self.state,
+                State::Executing { via: Via::Pin } | State::Yes { via: Via::Pin, .. }
+            )
+    }
+
+    /// Unanswered for too long: closed. So is one whose clock was set back ([`CLOCK_STEP_MS`]),
+    /// open or waiting out a spoken yes: it would last until the clock is there again.
     pub fn expired(&self, now_ms: i64) -> bool {
-        self.state == State::Open && now_ms - self.asked_ms > ASK_MS
+        match self.state {
+            State::Open => {
+                !(-CLOCK_STEP_MS..=self.needs.wait_ms()).contains(&(now_ms - self.asked_ms))
+            }
+            State::Confirming { until_ms, .. } => {
+                now_ms < until_ms - CONFIRM_DELAY_MS - CLOCK_STEP_MS
+            }
+            _ => false,
+        }
     }
 
     /// A spoken yes whose second has passed: it becomes final.
@@ -226,7 +340,7 @@ impl Question {
     /// The next moment this question needs the clock (ms).
     pub fn deadline(&self) -> Option<i64> {
         match self.state {
-            State::Open => Some(self.asked_ms + ASK_MS + 1),
+            State::Open => Some(self.asked_ms + self.needs.wait_ms() + 1),
             State::Confirming { until_ms, .. } => Some(until_ms),
             _ => None,
         }
@@ -238,7 +352,95 @@ mod tests {
     use super::*;
 
     fn q() -> Question {
-        Question::new(1, Vec::new(), "Chiudo X?".into(), 1_000, Some(3))
+        Question::new(
+            1,
+            Vec::new(),
+            "Chiudo X?".into(),
+            1_000,
+            Some(3),
+            Needs::Yes,
+        )
+    }
+
+    fn pin() -> Question {
+        Question {
+            needs: Needs::Pin,
+            ..q()
+        }
+    }
+
+    #[test]
+    fn only_the_pin_answers_a_question_that_needs_it() {
+        for via in [
+            Via::Screen,
+            Via::VoiceReflex,
+            Via::VoiceHa,
+            Via::Stop,
+            Via::Timeout,
+            Via::Replaced,
+        ] {
+            let mut a = pin();
+            assert_eq!(a.answer(true, via, 2_000), Effect::Ignored, "{via:?}");
+            assert_eq!(a.state, State::Open, "{via:?}");
+            assert!(!a.confirm_due(60_000) && !a.unlocked(), "{via:?}");
+            // Still open for the PIN.
+            assert_eq!(a.answer(true, Via::Pin, 3_000), Effect::Execute);
+            assert_eq!(a.state, State::Executing { via: Via::Pin });
+            assert!(a.unlocked());
+            assert_eq!(a.answer(true, Via::Pin, 3_001), Effect::Ignored);
+        }
+        // A no closes it, from anywhere, and the PIN comes too late.
+        for via in [
+            Via::Screen,
+            Via::Pin,
+            Via::VoiceReflex,
+            Via::VoiceHa,
+            Via::Stop,
+        ] {
+            let mut a = pin();
+            assert_eq!(a.answer(false, via, 2_000), Effect::No, "{via:?}");
+            assert_eq!(a.answer(true, Via::Pin, 2_001), Effect::Ignored);
+            assert!(!a.unlocked());
+        }
+        // The PIN is no yes to a plain question, and a plain yes unlocks nothing.
+        let mut b = q();
+        assert_eq!(b.answer(true, Via::Pin, 2_000), Effect::Ignored);
+        assert_eq!(b.answer(true, Via::Screen, 2_000), Effect::Execute);
+        assert!(!b.unlocked());
+    }
+
+    #[test]
+    fn a_question_with_the_pin_waits_a_minute() {
+        let a = pin();
+        assert_eq!(a.expires_at(), 61);
+        assert!(!a.expired(61_000));
+        assert!(a.expired(61_001));
+        assert_eq!(a.deadline(), Some(61_001));
+    }
+
+    /// The device starts with a wrong time and gets the right one while a question is open.
+    #[test]
+    fn a_clock_set_back_keeps_no_question_alive() {
+        const HOUR: i64 = 3_600_000;
+        let ask = |needs| Question {
+            asked_ms: 2 * HOUR,
+            needs,
+            ..q()
+        };
+        for needs in [Needs::Yes, Needs::Pin] {
+            let a = ask(needs);
+            assert!(a.expired(HOUR), "{needs:?}");
+            // A small correction, or a time read just before the question was asked, is not that.
+            assert!(!a.expired(2 * HOUR - 1), "{needs:?}");
+            assert!(!a.expired(2 * HOUR - CLOCK_STEP_MS), "{needs:?}");
+            assert!(a.expired(2 * HOUR - CLOCK_STEP_MS - 1), "{needs:?}");
+        }
+        // Nor a spoken yes, which would move the blind an hour later.
+        let mut b = ask(Needs::Yes);
+        b.answer(true, Via::VoiceReflex, 2 * HOUR);
+        assert!(!b.expired(2 * HOUR));
+        assert!(!b.expired(2 * HOUR + HOUR), "late: it is due, not expired");
+        assert!(b.expired(HOUR));
     }
 
     #[test]
@@ -288,7 +490,7 @@ mod tests {
 
     #[test]
     fn only_the_body_answers_names() {
-        for v in [Via::Screen, Via::VoiceReflex, Via::Stop] {
+        for v in [Via::Screen, Via::Pin, Via::VoiceReflex, Via::Stop] {
             assert_eq!(Via::parse(v.name()), Some(v));
         }
         assert_eq!(Via::parse("voice_ha"), None);

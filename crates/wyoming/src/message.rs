@@ -97,6 +97,15 @@ impl RunPipeline {
             wake_word_name: None,
         }
     }
+
+    /// Speech-to-text only: the `transcript` (or an `error`) and nothing after it. Home
+    /// Assistant's agent never sees the words.
+    pub fn asr_only() -> RunPipeline {
+        RunPipeline {
+            end_stage: Stage::Asr,
+            ..RunPipeline::asr_to_tts()
+        }
+    }
 }
 
 /// `detection`: a wake word was detected.

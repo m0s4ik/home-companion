@@ -15,7 +15,9 @@
 //! an `audio-stop` sent by us that was not answered yet ("played before audio-stop"); the
 //! satellite must not close the live connection; a `run-pipeline` only once the previous run is
 //! over, as Home Assistant runs one pipeline per satellite: its final message (the answer's
-//! `audio-stop` or an `error`) sent, or the run given up with [`Step::ForgetRun`].
+//! `audio-stop` or an `error`) sent, or the run given up with [`Step::ForgetRun`]. A run that
+//! ends at speech-to-text (`asr` -> `asr`) is over with its `transcript`: a scenario that sends an
+//! answer to it is wrong, and fails.
 
 use std::io::BufReader;
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -77,7 +79,7 @@ pub enum Step {
     Sleep {
         ms: u64,
     },
-    /// Expect, in order, `detection` with a name, `run-pipeline` asr -> tts, `audio-start`
+    /// Expect, in order, `detection` with a name, `run-pipeline` asr -> tts or asr, `audio-start`
     /// 16000/2/1.
     WaitDetection {
         timeout_ms: u64,
@@ -86,6 +88,13 @@ pub enum Step {
     /// `voice-started` after 300 ms of audio, `voice-stopped` at `min_ms`); fail after `max_ms`.
     CollectAudio {
         min_ms: u64,
+        max_ms: u64,
+    },
+    /// The same, ended by Home Assistant's own rule on the sound in the audio ([`CommandEnd`]) as
+    /// on its clock, however fast the audio comes; fail if that command had less than `speech_ms`
+    /// of sound (it closed before the words).
+    CollectCommand {
+        speech_ms: u64,
         max_ms: u64,
     },
     SendTranscript {
@@ -172,6 +181,8 @@ struct State {
     closing: bool,
     /// A pipeline run is open: `run-pipeline` received, its final message not sent yet.
     run_open: bool,
+    /// The last run ends at speech-to-text.
+    asr_only: bool,
 }
 
 impl State {
@@ -238,6 +249,7 @@ pub fn run(addr: SocketAddr, scenario: &Scenario) -> Result<Record, Error> {
         audio_bytes: 0,
         closing: false,
         run_open: false,
+        asr_only: false,
     }));
     let mut live: Option<Live> = None;
     let mut result = Ok(());
@@ -300,12 +312,51 @@ fn send(live: &Live, state: &Shared, m: &Message) -> StepResult {
 
 /// Records a message sent; an `error` ends the run.
 fn sent(st: &mut State, m: &Message) {
-    if matches!(m, Message::Error { .. }) {
+    if matches!(m, Message::Error { .. }) || (st.asr_only && matches!(m, Message::Transcript(_))) {
         st.run_open = false;
+    }
+    if st.asr_only && matches!(m, Message::Synthesize(_)) {
+        st.fail("synthesize in a run that ends at speech-to-text".into());
     }
     if !matches!(m, Message::AudioChunk { .. }) {
         let t = st.t0.elapsed().as_secs_f64();
         st.record.sent.push((t, m.kind().to_string()));
+    }
+}
+
+/// When Home Assistant takes a command for finished (`VoiceCommandSegmenter` in its
+/// `assist_pipeline/vad.py`): 0.3 s of sound begin it, 0.7 s of silence end it once it has lasted
+/// 1 s. It counts the audio, not the time: a burst is judged as fast as it comes. Sound here is a
+/// level, there a probability of speech.
+#[derive(Default)]
+struct CommandEnd {
+    heard_ms: u64,
+    sound_ms: u64,
+    command_ms: u64,
+    silence_ms: u64,
+}
+
+impl CommandEnd {
+    /// About -50 dBFS.
+    const SOUND_RMS: f64 = 100.0;
+
+    /// One chunk (16-bit little-endian samples); true: the command is over.
+    fn push(&mut self, audio: &[u8], ms: u64) -> bool {
+        let energy: f64 = audio
+            .chunks_exact(2)
+            .map(|b| f64::from(i16::from_le_bytes([b[0], b[1]])).powi(2))
+            .sum();
+        self.heard_ms += ms;
+        if (energy / (audio.len() / 2).max(1) as f64).sqrt() > Self::SOUND_RMS {
+            self.sound_ms += ms;
+            self.silence_ms = 0;
+        } else {
+            self.silence_ms += ms;
+        }
+        if self.sound_ms >= 300 {
+            self.command_ms += ms;
+        }
+        self.command_ms >= 700 && self.silence_ms >= 700
     }
 }
 
@@ -449,9 +500,11 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
                             stage = 1;
                         }
                         (1, Message::RunPipeline(p)) => {
-                            if p.start_stage != Stage::Asr || p.end_stage != Stage::Tts {
+                            if p.start_stage != Stage::Asr
+                                || !matches!(p.end_stage, Stage::Asr | Stage::Tts)
+                            {
                                 return Err(format!(
-                                    "run-pipeline {:?} -> {:?}, expected asr -> tts",
+                                    "run-pipeline {:?} -> {:?}, expected asr -> tts or asr",
                                     p.start_stage, p.end_stage
                                 ));
                             }
@@ -532,6 +585,45 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
                         _ => {}
                     }
                     Ok(None)
+                },
+            )
+        }
+        Step::CollectCommand { speech_ms, max_ms } => {
+            let l = need_live(live, state, "collect-command")?;
+            let mut end = CommandEnd::default();
+            let mut first = true;
+            let (speech_ms, writer) = (*speech_ms, l.writer.clone());
+            wait_for(
+                l,
+                state,
+                Duration::from_millis(*max_ms),
+                "collect-command",
+                |_, m| {
+                    let over = match m {
+                        Message::AudioChunk { format, audio, .. } => {
+                            if std::mem::take(&mut first) {
+                                let language = Some("en".into());
+                                write(&writer, &Message::Transcribe { language })
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            end.push(audio, format.millis(audio.len()).max(0) as u64)
+                        }
+                        Message::AudioStop { .. } => true,
+                        _ => false,
+                    };
+                    if !over {
+                        return Ok(None);
+                    }
+                    if end.sound_ms < speech_ms {
+                        return Err(format!(
+                            "the command ended after {} ms of audio, {} ms of sound in it",
+                            end.heard_ms, end.sound_ms
+                        ));
+                    }
+                    let timestamp = Some(end.heard_ms as i64);
+                    write(&writer, &Message::VoiceStopped { timestamp })
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(()))
                 },
             )
         }
@@ -864,11 +956,12 @@ fn check_message(st: &mut State, at: Instant, m: &Message, reply: &mut Option<Me
             }
         }
         Message::Detection(_) => st.detection_at = Some(at),
-        Message::RunPipeline(_) => {
+        Message::RunPipeline(p) => {
             if st.run_open {
                 st.fail("run-pipeline before the previous run's final message".into());
             }
             st.run_open = true;
+            st.asr_only = p.end_stage == Stage::Asr;
             let t = at.duration_since(st.t0).as_secs_f64();
             st.record.run_pipelines.push(t);
         }

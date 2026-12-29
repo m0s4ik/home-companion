@@ -30,8 +30,12 @@
 //! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
 //! | `{"cmd":"heard","text":…}` / `{"cmd":"said","text":…}` | `{"ok":true}`: **deprecated**: `heard` = a `turn` with an id of the brain's own that answers nothing, `said` = the `turn.end` of the open turn |
-//! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
-//! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id` |
+//! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `pin` (the right PIN was typed, checked by the body), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A question with `needs` = `pin` takes only `pin` for a yes, carried out at once: any other yes changes nothing. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
+//! | `{"cmd":"control.undo","id":N}` | `{"ok":true}`: the screen's "Undo" on the `changed` event `id`; an error when it is too late, and with the room lock on for a device that is not in the room any more |
+//! | `{"cmd":"room_lock.set","area_id":"kids_room"}` | `{"ok":true}`: the room lock on: a command on anything not wholly in that area (its own or its device's; a group with all its members) and on every scene, script and button is a question with `needs` = `pin`. `area_id` null = off; without the key: an error. Kept in the database: a brain that starts is limited at once. The same again changes nothing; a change closes the question still open (`confirm_done`, `replaced`) and forgets the undos |
+//! | `{"cmd":"room_lock.here"}` | `{"ok":true,"area_id":"kids_room","room":"Kids room"}`: the area this device's satellite is in now; an error when it has none (then with `"code":"no_area"`), when the satellite is not known yet, or Home Assistant does not answer |
+//! | `{"cmd":"later.list"}` | `{"ok":true,"items":[{"id":"home_companion_later_…","name":"Living room blind to 20%","when":1794211200,"last":null,"repeat":"once","status":"waiting","edited":false,"pin":false,"room":"Kitchen","missing":[]}]}`: the house commands for later, of the whole house and from any device (agent/planned.rs), the next one first. `when`: when it runs next, `last`: when it was last due (unix s, or null); `repeat`: `once`, `daily`, `weekly`, `weekdays`, `weekend`; `status`: `waiting`, `running`, `done` (rare: a single one that ran is deleted at this very request), `missed` (it did not run at `last`: Home Assistant was off), `failed` (Home Assistant refused it), `switched_off` (by hand, there), `unknown`; `edited`: changed by hand in Home Assistant into something else: only its name is known (`repeat`, `room`, `when`, `last` null) and it cannot be cancelled from here; `pin`: cancelling it takes the PIN; `room`: where it was asked, null = unknown; `missing`: the entity ids that Home Assistant does not have any more. Errors have a `code`: see `later.cancel` |
+//! | `{"cmd":"later.cancel","id":"home_companion_later_…","via":V}` | `{"ok":true}`: deleted in Home Assistant (also a `later` event, `cancelled`). `via` = `screen` (default), or `pin` (the right PIN was typed, checked by the body). Errors, with `"code"`: `pin` (with the room lock on, it is not wholly about this room: again with `via` = `pin`), `gone` (it ran, or somebody cancelled it: read the list again), `edited`, `not_admin` (the Home Assistant user of this device is not an administrator), `refused`, `unreachable` (Home Assistant does not answer). Both requests wait for Home Assistant: a second as a rule, up to 30 when it does not answer |
 //!
 //! The examples both sides test against: `contract/requests.jsonl` and `contract/events.jsonl`.
 //!
@@ -79,12 +83,19 @@ impl Hub {
         if events.is_empty() {
             return;
         }
+        // One write for a line: in pieces, a few events fill the socket of a body busy elsewhere.
+        let lines: Vec<(&str, String)> = events
+            .iter()
+            .map(|e| {
+                let name = e.get("event").and_then(Value::as_str).unwrap_or("");
+                (name, format!("{e}\n"))
+            })
+            .collect();
         let mut subs = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain_mut(|s| {
-            events.iter().all(|e| {
-                let name = e.get("event").and_then(Value::as_str).unwrap_or("");
-                !s.wants(name) || writeln!(s.stream, "{e}").is_ok()
-            })
+            lines
+                .iter()
+                .all(|(name, line)| !s.wants(name) || s.stream.write_all(line.as_bytes()).is_ok())
         });
     }
 
@@ -241,12 +252,49 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                     .answer(id, yes, via)
                     .map_or_else(err, |state| json!({"ok": true, "state": state})),
                 (None, _) => err("yes: true or false is required".into()),
-                (_, None) => err("via: screen, voice_reflex or stop".into()),
+                (_, None) => err("via: screen, pin, voice_reflex or stop".into()),
             }
         }
         "control.undo" => brain
             .undo_control(id)
             .map_or_else(err, |_| json!({"ok": true})),
+        // Off only when it says so: a request without `area_id` (or with something else in it)
+        // must not turn the lock off.
+        "room_lock.set" => match req.get("area_id") {
+            Some(Value::Null) => brain.set_room_lock(None),
+            Some(Value::String(area)) => brain.set_room_lock(Some(area)),
+            _ => Err("area_id: an area's id, or null to turn the room lock off".into()),
+        }
+        .map_or_else(err, |_| json!({"ok": true})),
+        "room_lock.here" => match brain.room_lock_here() {
+            Ok(Some((area, room))) => json!({"ok": true, "area_id": area, "room": room}),
+            // The one the user can do something about: told apart by its code, not its words.
+            Ok(None) => json!({"ok": false, "code": "no_area",
+                "error": "this device has no area in Home Assistant"}),
+            Err(e) => err(e),
+        },
+        "later.list" => match brain.later_list() {
+            Ok(items) => {
+                let items: Vec<Value> = items.iter().map(|p| p.to_json()).collect();
+                json!({"ok": true, "items": items})
+            }
+            Err(e) => json!({"ok": false, "code": e.why.code(), "error": e.text}),
+        },
+        "later.cancel" => {
+            let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+            match req.get("via").and_then(Value::as_str) {
+                None | Some("screen") => Some(false),
+                Some("pin") => Some(true),
+                Some(_) => None,
+            }
+            .map_or_else(
+                || err("via: screen or pin".into()),
+                |pin| match brain.later_cancel(id, pin) {
+                    Ok(()) => json!({"ok": true}),
+                    Err(e) => json!({"ok": false, "code": e.why.code(), "error": e.text}),
+                },
+            )
+        }
         "notes.list" => json!({"ok": true, "notes": brain.notes_list()}),
         "notes.add" | "notes.edit" | "notes.delete" => {
             let text = req.get("text").and_then(Value::as_str).unwrap_or("");
@@ -408,7 +456,13 @@ mod tests {
             assert!(!error.starts_with("unknown command"), "{line}: {a}");
             if matches!(
                 req["cmd"].as_str(),
-                Some("ha.token" | "radio.result" | "sounds.result" | "intercom.result")
+                Some(
+                    "ha.token"
+                        | "radio.result"
+                        | "sounds.result"
+                        | "intercom.result"
+                        | "room_lock.set"
+                )
             ) {
                 assert_eq!(a["ok"], true, "{a}");
             }

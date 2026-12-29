@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The body's side of home-companion-brain's control socket (crates/brain/src/control.rs): one JSON line
-//! per request and answer. Two threads, never the UI thread: one sends the requests the UI
-//! queues (a fresh connection each, 5 s at most), one keeps a `subscribe` connection open for
+//! per request and answer. Threads of its own, never the UI thread: one sends the requests the UI
+//! queues (a fresh connection each, 5 s at most), one those about the commands for later, that
+//! wait for Home Assistant ([`LATER_WAIT`]), one keeps a `subscribe` connection open for
 //! the reminder cards (`notify` events), reconnecting every 10 s while the brain is away. The UI
 //! reads what came back with [`BrainLink::try_recv`] from its own loop. What must reach the brain
 //! in order (the turns of a conversation, the answers to a question) goes through [`Ordered`].
@@ -39,12 +40,18 @@ pub enum BrainMsg {
     /// A house command went through (`changed`): a "done" card, with "Undo" when `undo`.
     Changed(Changed),
     /// House commands wait for a yes (`confirm`): a Yes/No card until `expires_at` (unix s);
-    /// `names` = the full name of each device.
+    /// `names` = the full name of each device. `needs_pin`: outside the room the device is held
+    /// to ([`crate::room_lock`]): only the PIN typed on the screen is a yes. `later`: about a
+    /// command for later, whose yes takes many seconds.
     Confirm {
         id: i64,
         text: String,
         names: Vec<String>,
         expires_at: i64,
+        needs_pin: bool,
+        later: bool,
+        /// Whether to cancel commands for later: "cancel" said to it is a yes.
+        cancels: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -58,6 +65,11 @@ pub enum BrainMsg {
         via: String,
         failed: Vec<String>,
     },
+    /// What happened to a house command for later (`later`).
+    Later(Later),
+    /// The answer to a request about them ([`BrainLink::send_later`]), with the request itself;
+    /// `None` = the brain did not answer.
+    LaterReply { req: Value, answer: Option<Value> },
     /// Open Home Assistant's view there (`show_view`).
     ShowView(View),
     /// The camera page with its countdown (`take_photo`).
@@ -80,6 +92,43 @@ pub struct Changed {
     /// The entity's state afterwards, when Home Assistant had it already.
     pub state: Option<String>,
     pub undo: bool,
+}
+
+/// A house command for later was made, cancelled, not carried out or not made (BrainMsg::Later).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Later {
+    /// Made: it runs at `when` (unix s); cancelling it takes the PIN when `pin`.
+    Set {
+        id: String,
+        name: String,
+        when: i64,
+        repeat: String,
+        pin: bool,
+    },
+    Cancelled {
+        id: String,
+    },
+    /// It did not run at `when`: Home Assistant refused it (`failed`) or was off.
+    DidNotRun {
+        id: String,
+        name: String,
+        when: i64,
+        failed: bool,
+    },
+    /// After a yes, it was not made; `why` as the `code`s of `later.cancel`.
+    NotSet {
+        name: String,
+        why: String,
+    },
+    /// One that was to be cancelled is still there: the same.
+    NotCancelled {
+        name: String,
+        why: String,
+    },
+    /// This question was not asked: another one waited for its answer.
+    NotAsked {
+        question: String,
+    },
 }
 
 /// Where to open Home Assistant's view (BrainMsg::ShowView).
@@ -118,6 +167,8 @@ pub enum Via {
     VoiceReflex,
     /// "Sì" / "no" in Home Assistant's transcript (the brain names it itself, see `turn`).
     VoiceHa,
+    /// The PIN typed on the screen, checked by the body (only ever a yes).
+    Pin,
     /// The stop word (always a no).
     Stop,
     /// Nobody answered in time (the brain names it itself).
@@ -130,6 +181,7 @@ impl Via {
             Via::Screen => "screen",
             Via::VoiceReflex => "voice_reflex",
             Via::VoiceHa => "voice_ha",
+            Via::Pin => "pin",
             Via::Stop => "stop",
             Via::Timeout => "timeout",
         }
@@ -139,6 +191,44 @@ impl Via {
 /// A Yes or No on the brain's question `id` (send it in order, [`Ordered`]).
 pub fn confirm_answer(id: i64, yes: bool, via: Via) -> Value {
     json!({"cmd": "confirm.answer", "id": id, "yes": yes, "via": via.as_str()})
+}
+
+/// The room the device is held to (None: the mode is off). The brain keeps it across its own
+/// restarts; the body says it again at every new connection ([`crate::room_lock`]).
+pub fn room_lock_set(area_id: Option<&str>) -> Value {
+    json!({"cmd": "room_lock.set", "area_id": area_id})
+}
+
+/// Which room is the device in now, for Home Assistant.
+pub fn room_lock_here() -> Value {
+    json!({"cmd": "room_lock.here"})
+}
+
+/// The answer to [`room_lock_here`]: (area_id, its name). None: none ([`no_area`]), or not known.
+pub fn room_of(answer: &Value) -> Option<(String, String)> {
+    if answer.get("ok") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let area = answer.get("area_id")?.as_str().filter(|a| !a.is_empty())?;
+    let room = answer
+        .get("room")
+        .and_then(Value::as_str)
+        .filter(|r| !r.is_empty())
+        .unwrap_or(area);
+    Some((area.into(), room.into()))
+}
+
+/// An answer to [`room_lock_here`] says that the device has no area in Home Assistant. Any other
+/// error: the brain cannot tell now.
+pub fn no_area(answer: &Value) -> bool {
+    answer["code"] == "no_area"
+}
+
+/// The brain's answer to a request it does not know: an older version.
+pub fn unknown_command(answer: &Value) -> bool {
+    answer["error"]
+        .as_str()
+        .is_some_and(|e| e.starts_with("unknown command"))
 }
 
 /// Home Assistant's transcript of the body's conversation `id`; `answers` = the id of the
@@ -153,6 +243,15 @@ pub fn turn(id: u64, text: &str, answers: Option<i64>, follows: bool) -> Value {
     v
 }
 
+/// The turn of the conversation `id` in which nobody said a thing, though Home Assistant's agent has
+/// words to act on (the transcription's own prompt): it asks for nothing, so that the brain's
+/// tools refuse what only the user may ask for, answers no question and goes on from nothing.
+/// Its text is not the prompt, whose words may be a request's ("trascrivi" has "scrivi" in it), nor
+/// empty, which the brain takes for a call it has nothing to judge by.
+pub fn nobodys_turn(id: u64) -> Value {
+    turn(id, "…", None, false)
+}
+
 /// Home Assistant's answer to the conversation `id`: the turn is over.
 pub fn turn_end(id: u64, said: &str) -> Value {
     json!({"cmd": "turn.end", "id": id, "said": said})
@@ -161,6 +260,17 @@ pub fn turn_end(id: u64, said: &str) -> Value {
 /// The screen's "Undo" on the house command `id`.
 pub fn undo(id: i64) -> Value {
     json!({"cmd": "control.undo", "id": id})
+}
+
+/// The house commands for later, of the whole house ([`BrainLink::send_later`]).
+pub fn later_list() -> Value {
+    json!({"cmd": "later.list"})
+}
+
+/// "Cancel" on the command for later `id`, `via` the screen or the PIN typed on it
+/// ([`BrainLink::send_later`]).
+pub fn later_cancel(id: &str, via: Via) -> Value {
+    json!({"cmd": "later.cancel", "id": id, "via": via.as_str()})
 }
 
 /// The board: write a note, change one, remove one (the answers carry the whole list, and a
@@ -230,6 +340,10 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             text: str_of(&v, "text")?,
             names: strs_of(&v, "names"),
             expires_at: int_of(&v, "expires_at").unwrap_or(0),
+            // Anything it needs that is not known here (a newer brain) is more than a tap.
+            needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
+            later: v.get("later").and_then(Value::as_bool).unwrap_or(false),
+            cancels: v.get("cancels").and_then(Value::as_bool).unwrap_or(false),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -241,6 +355,38 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             via: str_of(&v, "via").unwrap_or_default(),
             failed: strs_of(&v, "failed"),
         },
+        "later" => {
+            let name = str_of(&v, "name").unwrap_or_default();
+            BrainMsg::Later(match v.get("change").and_then(Value::as_str)? {
+                "set" => Later::Set {
+                    id: str_of(&v, "id")?,
+                    name,
+                    when: int_of(&v, "when")?,
+                    repeat: str_of(&v, "repeat").unwrap_or_default(),
+                    // Not said (it always is): asking for a PIN not needed is the lesser harm.
+                    pin: v.get("pin").and_then(Value::as_bool).unwrap_or(true),
+                },
+                "cancelled" => Later::Cancelled {
+                    id: str_of(&v, "id")?,
+                },
+                change @ ("missed" | "failed") => Later::DidNotRun {
+                    id: str_of(&v, "id")?,
+                    name,
+                    when: int_of(&v, "when")?,
+                    failed: change == "failed",
+                },
+                "not_set" => Later::NotSet {
+                    name,
+                    why: str_of(&v, "why").unwrap_or_default(),
+                },
+                "not_cancelled" => Later::NotCancelled {
+                    name,
+                    why: str_of(&v, "why").unwrap_or_default(),
+                },
+                "not_asked" => Later::NotAsked { question: name },
+                _ => return None,
+            })
+        }
         "show_view" => match (str_of(&v, "path"), str_of(&v, "camera")) {
             (Some(p), _) if p.starts_with('/') => BrainMsg::ShowView(View::Path(p)),
             (_, Some(c)) if c.starts_with("camera.") => BrainMsg::ShowView(View::Camera(c)),
@@ -282,8 +428,14 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
 
 pub struct BrainLink {
     requests: Sender<Value>,
+    later: Sender<Value>,
     incoming: Receiver<BrainMsg>,
 }
+
+/// The requests about the commands for later wait for Home Assistant: a second as a rule, up to
+/// 30 when it does not answer (control.rs). They have a thread of their own, so that nothing else
+/// (an undo, the room lock) waits behind them.
+const LATER_WAIT: Duration = Duration::from_secs(40);
 
 /// The socket: `HOME_COMPANION_BRAIN_SOCKET` (tests, the simulator) or [`SOCKET`].
 pub fn socket_path() -> PathBuf {
@@ -309,10 +461,6 @@ pub fn request_within(path: &std::path::Path, req: &Value, wait: Duration) -> Op
 }
 
 impl BrainLink {
-    pub fn start() -> BrainLink {
-        Self::start_at(socket_path())
-    }
-
     pub fn start_at(path: PathBuf) -> BrainLink {
         let (req_tx, req_rx) = channel::<Value>();
         let (tx, rx) = channel::<BrainMsg>();
@@ -333,12 +481,26 @@ impl BrainLink {
                 }
             })
             .ok();
+        let (later_tx, later_rx) = channel::<Value>();
+        let (p, t) = (path.clone(), tx.clone());
+        std::thread::Builder::new()
+            .name("brain-later".into())
+            .spawn(move || {
+                for req in later_rx {
+                    let answer = request_within(&p, &req, LATER_WAIT);
+                    if t.send(BrainMsg::LaterReply { req, answer }).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
         std::thread::Builder::new()
             .name("brain-sub".into())
             .spawn(move || subscribe_loop(&path, &tx))
             .ok();
         BrainLink {
             requests: req_tx,
+            later: later_tx,
             incoming: rx,
         }
     }
@@ -349,6 +511,12 @@ impl BrainLink {
 
     pub fn ask(&self, cmd: &str) {
         self.send(json!({"cmd": cmd}));
+    }
+
+    /// A request about the commands for later ([`later_list`], [`later_cancel`]): its answer is a
+    /// [`BrainMsg::LaterReply`].
+    pub fn send_later(&self, req: Value) {
+        let _ = self.later.send(req);
     }
 
     pub fn try_recv(&self) -> Option<BrainMsg> {
@@ -674,6 +842,8 @@ mod tests {
 
     const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
 
+    const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
+
     /// The brain's examples (crates/brain/contract) parse into what the screen expects.
     #[test]
     fn contract_events_parse() {
@@ -700,6 +870,9 @@ mod tests {
                     text: "Close Living room blind?".into(),
                     names: vec!["Living room blind".into()],
                     expires_at: 1_794_150_000,
+                    needs_pin: false,
+                    later: false,
+                    cancels: false,
                 },
                 BrainMsg::ConfirmPending {
                     id: 42,
@@ -754,8 +927,72 @@ mod tests {
                         created: 1_794_153_600,
                     },
                 ]),
+                BrainMsg::Confirm {
+                    id: 45,
+                    text: "To turn off Living room light, the PIN is needed.".into(),
+                    names: vec!["Living room light".into()],
+                    expires_at: 1_794_150_060,
+                    needs_pin: true,
+                    later: false,
+                    cancels: false,
+                },
+                BrainMsg::Confirm {
+                    id: 46,
+                    text: "Tomorrow at 8:00, open Living room blind?".into(),
+                    names: vec!["Living room blind".into()],
+                    expires_at: 1_794_150_030,
+                    needs_pin: false,
+                    later: true,
+                    cancels: false,
+                },
+                BrainMsg::Later(Later::Set {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    repeat: "once".into(),
+                    pin: false,
+                }),
+                BrainMsg::Later(Later::Cancelled { id: LATER.into() }),
+                BrainMsg::Later(Later::DidNotRun {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    failed: false,
+                }),
+                BrainMsg::Later(Later::DidNotRun {
+                    id: LATER.into(),
+                    name: "Living room blind to 20%".into(),
+                    when: 1_794_211_200,
+                    failed: true,
+                }),
+                BrainMsg::Later(Later::NotSet {
+                    name: "Living room blind to 20%".into(),
+                    why: "not_loaded".into(),
+                }),
+                BrainMsg::Confirm {
+                    id: 47,
+                    text: "Remove Living room blind to 20%, tomorrow at 8:00?".into(),
+                    names: vec!["Living room blind to 20% (tomorrow at 8:00)".into()],
+                    expires_at: 1_794_150_030,
+                    needs_pin: false,
+                    later: true,
+                    cancels: true,
+                },
+                BrainMsg::Later(Later::NotCancelled {
+                    name: "Living room blind to 20%".into(),
+                    why: "gone".into(),
+                }),
+                BrainMsg::Later(Later::NotAsked {
+                    question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
+                }),
             ]
         );
+        for unknown in [
+            json!({"event": "later", "change": "new_in_v9", "id": LATER}),
+            json!({"event": "later", "change": "set", "name": "no id", "when": 1}),
+        ] {
+            assert_eq!(parse_event(unknown), None);
+        }
         assert_eq!(
             parse_event(json!({"event": "show_view", "path": "lovelace"})),
             None
@@ -765,6 +1002,36 @@ mod tests {
             None
         );
         assert_eq!(parse_event(json!({"event": "new_in_v9"})), None);
+    }
+
+    #[test]
+    fn the_room_of_the_device() {
+        assert_eq!(
+            room_of(&json!({"ok": true, "area_id": "kids_room", "room": "Kids room"})),
+            Some(("kids_room".into(), "Kids room".into()))
+        );
+        assert_eq!(
+            room_of(&json!({"ok": true, "area_id": "kids_room"})),
+            Some(("kids_room".into(), "kids_room".into()))
+        );
+        for none in [
+            json!({"ok": false, "code": "no_area", "error": "no area"}),
+            json!({"ok": true, "area_id": null}),
+            json!({"ok": true, "area_id": ""}),
+            json!(null),
+        ] {
+            assert_eq!(room_of(&none), None, "{none}");
+        }
+        assert!(no_area(
+            &json!({"ok": false, "code": "no_area", "error": "none"})
+        ));
+        for unknown in [
+            json!({"ok": false, "error": "Home Assistant is not configured"}),
+            json!({"ok": false}),
+            json!(null),
+        ] {
+            assert!(!no_area(&unknown), "{unknown}");
+        }
     }
 
     #[test]
@@ -787,7 +1054,72 @@ mod tests {
         assert_eq!(req[16]["cmd"], "intercom.result");
         assert_eq!(req[17]["cmd"], "intercom.signal");
         assert_eq!(turn(9, "Tomorrow at nine", None, true), req[18]);
-        assert_eq!(req.len(), 19);
+        assert_eq!(room_lock_set(Some("kids_room")), req[19]);
+        assert_eq!(room_lock_set(None), req[20]);
+        assert_eq!(room_lock_here(), req[21]);
+        assert_eq!(confirm_answer(45, true, Via::Pin), req[22]);
+        assert_eq!(later_list(), req[23]);
+        assert_eq!(later_cancel(LATER, Via::Screen), req[24]);
+        assert_eq!(later_cancel(LATER, Via::Pin), req[25]);
+        assert_eq!(req.len(), 26);
+    }
+
+    /// Home Assistant slow to answer about the commands for later holds up nothing else.
+    #[test]
+    fn a_slow_list_does_not_hold_up_the_rest() {
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-brain-later-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("brain.sock");
+        let _ = std::fs::remove_file(&path);
+        let l = UnixListener::bind(&path).unwrap();
+        let (go_tx, go) = channel::<()>();
+        std::thread::spawn(move || {
+            let mut go = Some(go);
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut line = String::new();
+                BufReader::new(c.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                let v: Value = serde_json::from_str(&line).unwrap();
+                match v["cmd"].as_str().unwrap() {
+                    "subscribe" => {}
+                    "later.list" => {
+                        let go = go.take().unwrap();
+                        std::thread::spawn(move || {
+                            let _ = go.recv();
+                            let _ = writeln!(c, "{}", json!({"ok": true, "items": []}));
+                        });
+                    }
+                    _ => writeln!(c, "{}", json!({"ok": true})).unwrap(),
+                }
+            }
+        });
+        let link = BrainLink::start_at(path);
+        link.send_later(later_list());
+        link.send(undo(41));
+        let next = || {
+            for _ in 0..500 {
+                match link.try_recv() {
+                    Some(BrainMsg::Present(_)) | None => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    Some(m) => return m,
+                }
+            }
+            panic!("no answer")
+        };
+        assert!(matches!(next(), BrainMsg::Reply { cmd, .. } if cmd == "control.undo"));
+        go_tx.send(()).unwrap();
+        assert_eq!(
+            next(),
+            BrainMsg::LaterReply {
+                req: later_list(),
+                answer: Some(json!({"ok": true, "items": []})),
+            }
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Requests reach the brain in the order they were made, even when it answers slowly.

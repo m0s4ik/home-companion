@@ -16,7 +16,7 @@ use audio::CaptureFrame;
 use crate::core::{CoreEvent, MicControl, MicMode};
 
 /// Frames of audio from before a detection sent with the utterance (8 x 20 ms).
-const PRE_ROLL_FRAMES: usize = 8;
+pub const PRE_ROLL_FRAMES: usize = 8;
 
 /// Samples before a detection handed to the core for the wake check (reflex::wake_check).
 const CHECK_SAMPLES: usize = (reflex::wake_check::AUDIO_S * audio::CAPTURE_RATE as f32) as usize;

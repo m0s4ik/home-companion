@@ -243,6 +243,7 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         panel: a.state.is_none().then(|| cfg.panel.clone()),
         radio: cfg.radio.enabled,
         sounds: cfg.sounds.enabled,
+        brain: home_companion::brain_link::socket_path(),
         link: (a.state.is_none() && !cfg.home_assistant.url.is_empty()).then(|| {
             home_companion::ha::link::LinkSetup {
                 hass_url: cfg.home_assistant.url.clone(),
@@ -619,6 +620,7 @@ fn go<S: Screen>(
             home_companion::core::WakeCheckCfg {
                 phrase: model.manifest.wake_word.clone(),
                 timeout: Duration::from_millis(cfg.wake_word.verify_timeout_ms as u64),
+                retry: home_companion::core::WAKE_RETRY,
             }
         }),
         bell_repeats: cfg.timers.bell_repeats,
@@ -629,6 +631,8 @@ fn go<S: Screen>(
         sounds_dir: Some(std::path::Path::new(&cfg.character.dir).join("sounds")),
         usage_prices: cfg.usage,
         follow_up_window: cfg.conversation.follow_up_window(),
+        locales_dir: cfg.paths.locales_dir.clone().into(),
+        language: opts.language.clone(),
         ..Default::default()
     };
     // Local reflexes: the helper starts now (its model loads in a few seconds) and the core holds
@@ -652,7 +656,6 @@ fn go<S: Screen>(
             Box::new(link),
             &cfg.reflexes,
             grammar_dir,
-            cfg.paths.locales_dir.clone().into(),
             &reflex_language,
         )
     });

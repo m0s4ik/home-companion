@@ -9,7 +9,8 @@
 //!   home-companion-reflex --model DIR --grammar FILE
 //!   home-companion-reflex --model DIR --grammar FILE --wav F.wav...   (decode files, print one result each)
 //!   home-companion-reflex --model DIR --grammar FILE --verify "okay alfred" --wav F.wav...
-//!       (the wake check of each file's last reflex::wake_check::AUDIO_S seconds, one `verify` each)
+//!       (the wake check of each file's last reflex::wake_check::AUDIO_S seconds, one `verify` each,
+//!       and one more for the louder audio of a file without the name, as the body asks for it)
 //!   home-companion-reflex --model DIR --grammar FILE --eval LIST.tsv [--thresholds 0.8,0.9,...]
 //!   home-companion-reflex --model DIR --grammar FILE --bench LIST.tsv [--threshold 0.8] [--out DIR]
 //!
@@ -160,9 +161,11 @@ fn run(model_dir: &str, grammar_path: &str, wavs: &[String]) -> Result<(), Strin
     let mut current: Option<u64> = None;
     let mut done = true;
     let mut samples = 0usize;
-    // The answers' recognizer, for an utterance that answers a Yes/No question (`Q`).
+    // The answers' recognizer, for an utterance that answers a Yes/No question (`Q`), made again
+    // for the one whether to cancel something (`C`), and back.
     let mut answers =
-        vosk::Recognizer::with_grammar(&model, 16_000.0, &grammar.answer_vosk_json())?;
+        vosk::Recognizer::with_grammar(&model, 16_000.0, &grammar.answer_vosk_json(false))?;
+    let mut answers_cancel = false;
     // Samples given to each recognizer since its creation (its word times count from there).
     let mut fed = [0usize; 2];
     // Which one decodes this utterance: 0 the whole grammar, 1 the answers.
@@ -180,9 +183,15 @@ fn run(model_dir: &str, grammar_path: &str, wavs: &[String]) -> Result<(), Strin
             Err(e) => return Err(format!("reading the body: {e}")),
         };
         match req {
-            Request::Start(id) | Request::StartAnswer(id) => {
-                cur = usize::from(matches!(req, Request::StartAnswer(_)));
-                if cur == 1 {
+            Request::Start(id) | Request::StartAnswer(id) | Request::StartCancelAnswer(id) => {
+                cur = usize::from(!matches!(req, Request::Start(_)));
+                let cancels = matches!(req, Request::StartCancelAnswer(_));
+                if cur == 1 && cancels != answers_cancel {
+                    let json = grammar.answer_vosk_json(cancels);
+                    answers = vosk::Recognizer::with_grammar(&model, 16_000.0, &json)?;
+                    answers_cancel = cancels;
+                    fed[1] = 0;
+                } else if cur == 1 {
                     answers.reset();
                 } else {
                     rec.reset();
@@ -297,28 +306,31 @@ fn verify_files(model_dir: &str, phrase: &str, wavs: &[String]) -> Result<(), St
     for (i, w) in wavs.iter().enumerate() {
         let samples = read_wav(w)?;
         let tail = &samples[samples.len().saturating_sub(keep)..];
-        let t = Instant::now();
-        rec.reset();
-        rec.accept(tail);
-        let v: VoskResult = serde_json::from_str(&rec.final_result()).unwrap_or_default();
-        let ms = t.elapsed().as_secs_f64() * 1000.0;
-        eprintln!(
-            "{w}: {:?} {}",
-            v.text,
-            if wake_check::heard_name(phrase, &v.text) {
-                "kept"
-            } else {
-                "dropped"
+        let mut check = |audio: &[i16]| -> Result<String, String> {
+            let t = Instant::now();
+            rec.reset();
+            rec.accept(audio);
+            let v: VoskResult = serde_json::from_str(&rec.final_result()).unwrap_or_default();
+            Reply::Verify {
+                id: i as u64,
+                text: v.text.clone(),
+                known,
+                ms: t.elapsed().as_secs_f64() * 1000.0,
             }
-        );
-        Reply::Verify {
-            id: i as u64,
-            text: v.text,
-            known,
-            ms,
+            .write(&mut out)
+            .map_err(|e| e.to_string())?;
+            Ok(v.text)
+        };
+        let text = check(tail)?;
+        let mut kept = wake_check::heard_name(phrase, &text);
+        let mut louder = String::new();
+        if !kept && let Some(l) = wake_check::louder(phrase, tail) {
+            let t = check(&l)?;
+            kept = wake_check::heard_phrase(phrase, &t);
+            louder = format!(", louder {t:?}");
         }
-        .write(&mut out)
-        .map_err(|e| e.to_string())?;
+        let kept = if kept { "kept" } else { "dropped" };
+        eprintln!("{w}: {text:?}{louder} {kept}");
     }
     Ok(())
 }
@@ -693,6 +705,9 @@ fn replay(
             limits,
             vad: &vad,
             answering: false,
+            cancels: false,
+            asked: false,
+            cue_s: 0.0,
             elapsed_s: pos,
         };
         let mut v = Verdict::Hold;

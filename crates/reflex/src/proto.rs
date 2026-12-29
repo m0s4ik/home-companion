@@ -4,7 +4,8 @@
 //! The body ↔ `home-companion-reflex` protocol, over the helper's standard input and output.
 //!
 //! Body → helper (stdin, binary, little endian): `S` + u64 utterance id (a new utterance: the
-//! recognizer starts over), `A` + u32 sample count + that many s16 samples at 16 kHz, `E` + u64
+//! recognizer starts over; `Q` in its place when it answers a Yes/No question, `C` when that
+//! question is whether to cancel something), `A` + u32 sample count + that many s16 samples at 16 kHz, `E` + u64
 //! id (the utterance is over: flush the final result unless an endpoint was already reported),
 //! `W` + u64 id + u16 byte length + the wake phrase (UTF-8) + u32 sample count + that many s16
 //! samples (the audio that woke the character: is the phrase in it? Answered with `verify`, on a
@@ -33,6 +34,8 @@ pub enum Request {
     Start(u64),
     /// An utterance that answers a Yes/No question: decoded against the answers only.
     StartAnswer(u64),
+    /// The same when the question is whether to cancel something: it has answers of its own.
+    StartCancelAnswer(u64),
     Audio(Vec<i16>),
     End(u64),
     /// The audio before a wake word detection, to check that the wake phrase is in it.
@@ -75,6 +78,7 @@ impl Request {
         match self {
             Request::Start(id) => [&b"S"[..], &id.to_le_bytes()].concat(),
             Request::StartAnswer(id) => [&b"Q"[..], &id.to_le_bytes()].concat(),
+            Request::StartCancelAnswer(id) => [&b"C"[..], &id.to_le_bytes()].concat(),
             Request::End(id) => [&b"E"[..], &id.to_le_bytes()].concat(),
             Request::Audio(s) => {
                 let mut v = Vec::with_capacity(5 + s.len() * 2);
@@ -110,12 +114,13 @@ impl Request {
         }
         let mut u64b = [0u8; 8];
         match tag[0] {
-            b'S' | b'E' | b'Q' => {
+            b'S' | b'E' | b'Q' | b'C' => {
                 r.read_exact(&mut u64b)?;
                 let id = u64::from_le_bytes(u64b);
                 Ok(Some(match tag[0] {
                     b'S' => Request::Start(id),
                     b'Q' => Request::StartAnswer(id),
+                    b'C' => Request::StartCancelAnswer(id),
                     _ => Request::End(id),
                 }))
             }
@@ -204,6 +209,7 @@ mod tests {
         let all = [
             Request::Start(7),
             Request::StartAnswer(8),
+            Request::StartCancelAnswer(10),
             Request::Audio(vec![0, -1, 32767, -32768]),
             Request::End(7),
             Request::Verify {

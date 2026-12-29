@@ -60,7 +60,7 @@ case "$VERSION" in
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/v$VERSION/packaging/get.sh | sh -s -- --release v$VERSION
 \`\`\`
 
-or from the phone, in the system's Wi-Fi setup: tick home-companion and, under *advanced*, *also offer release candidates*. On a device that already has home-companion: *More → Settings → Information → Updates*, with *Release candidates too* on.
+or from the phone, in the system's Wi-Fi setup: tick home-companion and, under *advanced*, *also offer release candidates*. On a device that already has home-companion: *More → Settings → About → Updates*, with *Release candidates too* on.
 END
     ;;
 *)
@@ -68,7 +68,7 @@ END
 curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/v$VERSION/packaging/get.sh | sh
 \`\`\`
 
-or from the phone, in the system's Wi-Fi setup: tick home-companion. On a device that already has home-companion: *More → Settings → Information → Updates*.
+or from the phone, in the system's Wi-Fi setup: tick home-companion. On a device that already has home-companion: *More → Settings → About → Updates*.
 END
     ;;
 esac

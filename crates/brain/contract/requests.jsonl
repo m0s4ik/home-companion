@@ -17,3 +17,10 @@
 {"cmd":"intercom.result","id":14,"result":{"to":"Kitchen"}}
 {"cmd":"intercom.signal","kind":"ring","call":"1a2b","to":["assist_satellite.kitchen"]}
 {"cmd":"turn","id":9,"text":"Tomorrow at nine","answers":null,"follows":true}
+{"cmd":"room_lock.set","area_id":"kids_room"}
+{"cmd":"room_lock.set","area_id":null}
+{"cmd":"room_lock.here"}
+{"cmd":"confirm.answer","id":45,"yes":true,"via":"pin"}
+{"cmd":"later.list"}
+{"cmd":"later.cancel","id":"home_companion_later_1794150000000_0a1b2c3d","via":"screen"}
+{"cmd":"later.cancel","id":"home_companion_later_1794150000000_0a1b2c3d","via":"pin"}

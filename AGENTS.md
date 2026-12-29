@@ -61,8 +61,8 @@ and never move or delete a tag of a published one.
    `gh workflow run release.yml --ref <branch> -f version=0.6.0`, which takes the branch's head (the tag is then made by
    GitHub when the draft is published). It refuses a version that is not the one in Cargo.toml
    at that commit, one already published (also when its tag is moved), and a tag that is on another commit.
-3. It runs the whole CI on that commit, builds the bundle in a Debian 13 arm64 container
-   ([tools/release/container.sh](tools/release/container.sh)), tries it
+3. It runs the whole CI on that commit, builds the bundle in Debian 13 arm64 containers
+   ([tools/release/container.sh](tools/release/container.sh): the programs on three machines at once, then the bundle), tries it
    ([check-bundle.sh](tools/release/check-bundle.sh), [packaging/tests/install.sh](packaging/tests/install.sh)) and
    leaves a draft with `home-companion-<version>-arm64.tar.gz` and `SHA256SUMS`, a pre-release when the version has
    `-rc`. Run again before publishing, it replaces the draft's files and keeps its notes.

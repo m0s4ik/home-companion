@@ -7,7 +7,7 @@
 // Icons are SVG images (drawn at their exact size), never vector paths.
 // Every touch target is at least 64 x 64.
 
-import { Theme, Grid, Type, Fit } from "tokens.slint";
+import { Theme, Grid, Type, Fit, Motion } from "tokens.slint";
 import { Icons } from "icons.slint";
 
 // An icon: an SVG from icons.slint drawn at exactly its size (the size is in its name), tinted.
@@ -112,34 +112,49 @@ export component BareButton inherits Rectangle {
     }
 }
 
-// Something is under way: three quarters of a ring, turning. A path and not a turned icon: Slint's
-// software renderer (the Echo Show) turns no picture, there the arrows stood still. Sixteen steps a
-// second from a timer: animation-tick() would draw every frame.
+// Something is under way: two arrows that chase each other around a ring (the sync icon, turning
+// clockwise as the refresh one points). A path and not a turned icon: Slint's software renderer (the
+// Echo Show) turns no picture. The angle comes from the clock, not from a count of its own: a sign
+// made anew (a list whose rows are written again) goes on from where it was, never from the start.
 export component Spinner inherits Rectangle {
     in property <color> ink: Theme.accent;
     in property <bool> running: true;
-    property <int> step: 0;
-    property <angle> from: self.step * 15deg;
-    property <angle> to: self.from + 270deg;
+    property <bool> turning: root.running && !Motion.still;
+    // How far into a turn: at the last step, or at this frame with the GPU.
+    property <float> step;
+    property <angle> turned: !root.turning ? 0deg
+        : (Motion.every-frame ? mod(animation-tick() / 1ms, 1400) / 1400 : root.step) * 360deg;
+    // A point of the ring, from its centre and clockwise from the top.
+    pure function at(radius: float, angle: angle) -> string {
+        return radius * sin(root.turned + angle) + " " + -radius * cos(root.turned + angle) + " ";
+    }
+    // An arrow, its tail 118 degrees behind its head. Counter-clockwise and back to its first point:
+    // Slint tells femtovg what is solid from the sum of the points written, without the closing side.
+    pure function arrow(head: angle) -> string {
+        return "M " + root.at(8, head) + "A 8 8 0 0 0 " + root.at(8, head - 122deg)
+            + "L " + root.at(6, head - 118deg) + "A 6 6 0 0 1 " + root.at(6, head) + "L " + root.at(3, head)
+            + "L " + root.at(8.06, head + 30deg) + "L " + root.at(11, head) + "L " + root.at(8, head) + "Z ";
+    }
+    init => {
+        root.step = Motion.part(1400ms);
+    }
     Timer {
-        interval: 60ms;
-        running: root.running;
+        interval: 33ms;
+        running: root.turning && !Motion.every-frame;
         triggered => {
-            root.step = mod(root.step + 1, 24);
+            root.step = Motion.part(1400ms);
         }
     }
     Path {
         width: root.width;
         height: root.height;
-        viewbox-x: 0;
-        viewbox-y: 0;
+        viewbox-x: -12;
+        viewbox-y: -12;
         viewbox-width: 24;
         viewbox-height: 24;
-        fill: transparent;
-        stroke: root.ink;
-        stroke-width: max(2px, root.width / 11);
-        commands: "M " + (12 + 9 * sin(root.from)) + " " + (12 - 9 * cos(root.from)) + " A 9 9 0 1 1 "
-            + (12 + 9 * sin(root.to)) + " " + (12 - 9 * cos(root.to));
+        fill: root.ink;
+        stroke-width: 0;
+        commands: root.arrow(0deg) + root.arrow(180deg);
     }
 }
 
@@ -990,7 +1005,8 @@ export component Row inherits Rectangle {
     }
     Text {
         x: root.icon.width > 0 ? 72px : 28px;
-        width: parent.width - self.x - 140px;
+        // A choice has nothing but its check at the end: long names (a model's) keep the rest.
+        width: parent.width - self.x - (root.kind == "check" && root.value == "" ? 72px : 140px);
         height: parent.height;
         text: root.label;
         font-size: Fit.text(28px);
@@ -1354,6 +1370,7 @@ export component Step inherits Rectangle {
 // floating card, the desk column's width, a gold hairline so it reads over a page.
 export component DoneCard inherits Rectangle {
     in property <string> line;
+    in property <image> icon: Icons.check-circle-32;
     // "" = no Undo.
     in property <string> undo-label;
     callback undo();
@@ -1369,7 +1386,7 @@ export component DoneCard inherits Rectangle {
         y: 28px;
         width: 32px;
         height: 32px;
-        source: Icons.check-circle-32;
+        source: root.icon;
         color: Theme.accent;
     }
     Text {

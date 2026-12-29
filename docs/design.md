@@ -61,8 +61,9 @@ the next sound would lose about half a second. So (`crates/audio`, its README ha
 - **Volume**: a percentage put on the card's amplifier control (on the ThinkSmart View 'Speaker Amp Master', 2 dB
   per 5 % step, 100 % = 0 dB, the ceiling), or on the software gain of the mix where there is no such control
   (`crates/home-companion/src/volume.rs`). Kept in `<state_dir>/settings.toml`.
-- **Microphone switch**: in the control centre; off, the wake word is not listened for (Talk on the screen still
-  works).
+- **Microphone switch**: in the control centre; off, the wake word is not listened for and nothing opens the microphone
+  by itself, not even a question of the brain's (Talk on the screen still works). Switched off, or with Stop, while a
+  detection is being checked (section 5), that detection is dropped.
 
 ## 3. Home Assistant does the thinking
 
@@ -85,6 +86,16 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
+**"Only its own room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
+rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
+Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
+through the brain (the agent has the body's tools and no others, its pipeline and its satellite are on it). With the
+mode on and that not so, or not known, the body sends no speech to Home Assistant: it says that it takes a grown-up,
+the reflexes stay, and Settings → Home Assistant shows the reason in red. The same while the brain itself has not said
+that it holds the device to its room ([Only its own room](#only-its-own-room)). There a repair puts all of it back, the user's
+own choices included. A change made in Home Assistant is seen at the next check: at start, once a day, when Home
+Assistant connects again, when the page is opened.
+
 ### home-companion-brain
 
 A small Rust process on the device (`crates/brain`, its own user and systemd unit) that lends Home Assistant's agent
@@ -92,6 +103,88 @@ A small Rust process on the device (`crates/brain`, its own user and systemd uni
 the shopping list, and the house **with safety gates** (locks, alarms, door, gate and garage covers never by voice;
 other covers and valves only after a spoken yes the satellite heard).
 
+- **Which devices** (`crates/brain/src/aim.rs`): models sometimes make up a room nobody said. The model understands the
+  sentence, the brain only checks facts. With the target the model quotes the user's own words for it (`place_words`),
+  and they must be in the sentence Home Assistant transcribed, or, in a follow-up ("and in the kitchen?", "yes, that
+  one"), in the last two minutes of talk. No words, or words that name nothing (the verb, a courtesy, a time, "the
+  light", "here"): this device's room, and a call for any other place is refused, unless it is for the only fan, heating
+  or TV of the house. Words that were said: the call is done **as it is**, unless they are the very name of another room
+  or device; a name that devices of several rooms share, their room's own name left out ("Kitchen chandelier"), is this
+  room's, or it is asked. Words that were said and no target with them (models forget `entity_id`): only when they are,
+  but for articles and prepositions, exactly the whole name of one device of the kind, or of a room, that is the target.
+  The rest of the sentence may only be the command: its verb, courtesies, an hour, a value. Any word the brain does not
+  know there ("the big desk lamp", "apart from", "next to"), a number by itself ("desk lamp two") or "all" may mean
+  another device, or all but this one. All the rest is refused with the names they
+  may be, also a name cut short ("the blind" of "close the test blind"): the model calls again by itself, so a refusal
+  costs little and the wrong lamp a lot.
+  The brain never swaps one target for another: it does what it was given, or refuses with what
+  to do instead. The whole house needs words that say all of it ("all the lights"), or something left out in the
+  sentence, which is a parameter (`except`), and no room, nor "here", in the same command. A repeat has its own words
+  (`repeat_words`), which must say how often (the Italian "alle otto di sera" is an hour, "alle Tage" is every day),
+  and `daily` is refused when they were "every weekday", "on Mondays" or "every morning from Monday to Friday".
+  Without `place_words` (older instructions) the name of the room or of the device must be in the sentence. Without a
+  sentence (Home Assistant's text chat) the model is taken at its word. There the whole name of one device in
+  `place_words` stands for its `entity_id`, and nothing else is guessed. All of it comes **before** the gates, which
+  judge the devices chosen.
+- **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
+  is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
+  scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
+  owns the lock and the PIN, typed on its screen and checked there; the brain is told the area (`room_lock.set`) and
+  "the PIN was right" (`confirm.answer`, `via` `pin`), never the PIN. A yes by voice or a touch is ignored, a no closes
+  the question. One rule decides (`Brain::needs_pin`), when a command is asked for, again right before it runs and at
+  its Undo. The area is kept in the brain's database, so a brain that restarts is limited before the body connects;
+  what cannot be told (no area, the registry not read) needs the PIN. Never stays never, also with it.
+- **Commands for later** ("at eight set the blind to 20%", also daily, weekly, on weekdays or at the weekend) are
+  **automations of Home Assistant**, made by the brain (`home_later`; `crates/brain/src/later.rs` what they look like,
+  `agent/planned.rs` making and reading them). Home Assistant runs them because it is on when a device is not, knows
+  its own clock and leaves a trace, and because the list is then one for all the devices in the house.
+  - *Everything is decided when it is asked*, by the gates above with the real entity and service: what is never moved
+    by voice is refused, a cover asks for its yes and what is outside a locked room for its PIN **before** the
+    automation is made, in a question that says the day and the time. Nothing is asked at that time. A permission
+    given holds if the room lock comes later. Only absolute results (no toggle, no "30% more"), and only what
+    `home_control` could do now.
+  - *What is made*: one automation for each kind of command, `home_companion_later_<ms>_<random>` (an id is never
+    used twice: Home Assistant remembers the state of a deleted one), named "Alfred: Kitchen blind to 20%", with a
+    `time` trigger, a condition on the date and its offset from UTC (or the days of the week) and the action; a single
+    one then turns itself off. It is an ordinary automation: the user sees it, changes it, deletes it. One changed into
+    something the brain would not have made is listed by name and never touched. Home Assistant does not expose new
+    automations to its voice assistant, and the brain never does.
+  - *What it takes*: the device's Home Assistant user must be an **administrator** (only they may make automations,
+    `POST`/`DELETE /api/config/automation/config/<id>`), `configuration.yaml` must load `automations.yaml` as a normal
+    installation does, and the two clocks must be in the same time zone. Each is checked when a command is asked for and
+    said in words. The first over the WebSocket, since Home Assistant counts every REST request refused as a failed
+    login; the second by looking, after the "ok", for an automation that is on (none: it is deleted again, and looked
+    for every minute until it is gone); the third with a template, for a repeating command also half a year on. The
+    price: Home Assistant writes the **whole** `automations.yaml` again each time one is made or deleted, by itself
+    too once it has run, so that comments and a layout of the user's own in that file are lost (as when an automation
+    is saved from its pages).
+  - *Times*: "eight" is eight on the wall. Already past today, it is tomorrow (just past: asked again); a day in the
+    past, one a year away and an hour that the change of the clocks skips are refused. A repeating one does not run on
+    the day its hour is skipped. At most 20 wait in the whole house, counted again after a yes, and the same command
+    asked for twice is one. The clock that counts is Home Assistant's: when it does not answer nothing is made,
+    deleted or said to be missed.
+  - *Only what was asked*: a command for later wants a time in the user's sentence and cancelling one wants a word for
+    it (that sentence or the ones it goes on from, in the four languages). They are brakes on the model, loose on
+    purpose, not guarantees.
+  - *Cancelling always asks* (`cancel_job`): the model picks the commands, and for "the blind at ten" it once took the
+    one at seven, the only one there was. Nothing compares its choice with the sentence (words, times and names are said
+    in too many ways): one question of the device says which they are and when ("Remove Kitchen blind to 20%, every day
+    at 7:00?"), all of them up to three, else how many and the first two, with the others on the screen (at most seven
+    in all, three when the PIN's keys take the screen: of more nothing is asked, the model says so); only a yes
+    removes them, and only those still as the question said. To that question alone "cancel it" and "remove it" are a
+    yes (`cancel_yes`, `cancel_no` in the character's grammar), said or touched. An answer with a word for cancelling
+    (`cancel_words`) is judged on Home Assistant's transcript, whole, never by the reflexes: Vosk may stop at "cancel" of
+    "cancel the other one". They take a no, and a plain yes when nothing else was said. With the room lock on, one that
+    is not wholly in the room makes it the question with the PIN. A question is never replaced by, nor replaces, one of
+    the same request ("move it to nine"): the second is not asked, the model gets an error and the user is told once
+    the first is answered. Home Assistant's text chat has nobody to ask: nothing is cancelled there. A reminder goes at
+    once, and is said with its time; the page on the screen cancels as ever, touching twice.
+  - *After*: a single one that ran is deleted by the first device that sees it: the one that made it looks a minute
+    after its time, all of them hourly and whenever the list is read; nothing is polled in between. One that did not
+    run (Home Assistant was off, or refused it) is never made up for: a card without a sound on the device that made
+    it, and a week in the list. Before saying so the brain reads Home Assistant's logbook, since after a crash its
+    states are up to a quarter of an hour old. In a logbook that leaves the automations out there is nothing to read,
+    as when it did not run: that one is told as missed.
 - **Memory is kept on the device, one store of facts**: SQLite with FTS5 (no embeddings) in the brain's state
   directory. A fact is *active* (the agent knows it), a *candidate* (heard once: shown on the screen under "To
   confirm", not told to the agent) or *rejected* (deleted by the user, kept a while so it is not learned again).
@@ -124,6 +217,40 @@ same way. "Times in a row" (1-10, 3 at first) bounds how many windows follow one
 among them, before the wake word is needed again: the count starts over only with the wake word or a touch, so a
 television cannot keep it going. No window opens over a ringing timer, a reminder on the screen, playing music or
 with the microphone off.
+
+### Only its own room
+
+For a device in a child's room. Settings → Only its own room holds the voice to the Home Assistant area the device is
+in; anything else asks for a 4-digit PIN **typed on the screen**, never taken by voice nor from a browser. Off, nothing
+changes. This is the body's half; which command is outside the room is the brain's.
+
+- **State** (`crates/home-companion/src/room_lock.rs`): `<state_dir>/room-lock.json`, readable only by the body: the
+  area, a salted SHA-256 of the PIN, the wrong tries. The mode is on if and only if the file is there. A file that
+  cannot be read is the mode on with no PIN that opens; removing the file from a terminal is the way back in.
+- **Wrong PINs**: after the fifth in a row a wait of 1 minute, then 5, 15 and 60, 60 again for each further one. The
+  count is on disk before the answer, and a clock set back shortens nothing, nor does a disk that cannot be written:
+  the body goes on from its own count, until it starts again.
+- **A question that needs the PIN** (the brain's `confirm` with `"needs":"pin"`): Alfred says it and the microphone does
+  not open. The PIN sends `confirm.answer` with `"via":"pin"`; Cancel, the stop word (it is listened for as long as the
+  question waits on the screen) or a "no" after the wake word is a No.
+- **Pages** (`ui/screen/room_lock_ui.rs`): `LOCK_PAGES` says of every page whether it is free, and a page missing from it
+  asks for the PIN and fails a test. The layout draws nothing of a page behind the PIN, and the page starts nothing,
+  until it is typed. The pages lock again as soon as a free one is on screen (the home, More), when Home Assistant's
+  view closes, with the screen off, when a phone mirrors its screen, and after two minutes without a touch (ten while the
+  work is elsewhere: Home Assistant linked from a phone, the setup repairing it, its outcome left to read). Home
+  Assistant's view, "Repair" on the home and a browser's request to be let in are behind the same PIN. Turning the mode
+  off and changing the PIN ask for it once more, on their own page: whoever finds that open does neither. A page the
+  device would open by itself stays shut.
+- **Turning it on** also needs the voice to reach the house only through the brain, which the setup's check says
+  (`seal_from_setup`, the one place where the page asks it): with something missing the page says what and offers
+  "Repair", and an answer that never comes counts as missing.
+- **The brain** is told the area (`room_lock.set`) at every connection and at every change, and again each minute until
+  it takes it. The body is the source, the brain keeps the last one across its restarts. The voice waits for its answer
+  (`Presence::held`): on every new connection, with a brain that refuses it or does not know the mode, and with a file
+  that cannot be read (which room it was is not known then), no speech goes to Home Assistant.
+
+What it is not: a way to keep out someone with a terminal, Home Assistant's own app or the network. Four digits hold a
+curious finger because of the waits, not because of the hash.
 
 ### The intercom
 
@@ -200,7 +327,29 @@ poses, colours, phrases and sounds at run time.
 ## 5. Local reflexes
 
 - **The wake word** ("Okay Alfred") is a microWakeWord model run by TensorFlow Lite Micro inside the body's process
-  (`crates/wakeword`, with ESPHome's front end and detection rules).
+  (`crates/wakeword`, with ESPHome's front end and detection rules). It also fires on ordinary speech, so the helper
+  decodes the 2 s before a detection against the phrase alone and drops one without the name (`wake_check.rs`).
+  - **Once more, louder**: said softly or from afar, the name often decodes to nothing at all. So an audio without it is
+    decoded again with its loudest 0.1 s brought to -15 dBFS, and stands only with the whole phrase in it. This takes one
+    more decoding (about 0.4 s on the ThinkSmart View), only for a detection that would be dropped. Measured on
+    28/12/2026 with the wake word model and `home-companion-reflex --verify`, on conditions not used to choose the rule:
+
+    | Detections | How many | Kept before | Kept now |
+    |---|---|---|---|
+    | "Okay Alfred", 12 recordings of one person, varied in speed, level, noise and room | 784 | 570 | 706 |
+    | the same with the three synthetic voices of `crates/wakeword/fixtures` | 288 | 258 | 267 |
+    | false ones, in read Italian speech (Multilingual LibriSpeech) | 926 | 105 | 105 |
+    | the same, softer or from afar | 926 | 46 | 52 |
+
+    The 706 holds for the levels tried (3 to 21 dB down, in equal parts), not for a house: the louder check helps the soft
+    calls, and of those dropped in an earlier test it recovered 55 of 71 below -35 dBFS but 1 of 33 above -25 dBFS.
+
+    Checking the audio up to 0.4 s after the detection was tried instead: it recovered fewer of that person's calls
+    (32 of 187 dropped ones, the louder check 90) but more of the synthetic voices' (21 of 44, against 3), and let
+    through 1 to 4 % of the false ones dropped.
+  - **Called again**: a second detection within 8 s of a dropped one stands (`WAKE_RETRY`): who is not heard calls again
+    at once. What limits this is those 8 s. Other words heard by the check (`[unk]`) exclude it too, but often there are
+    none in a false detection: two of them within 8 s can open the listening.
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.
@@ -213,6 +362,47 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **Sound without words**: a "sì" may be too short for Vosk, which then gives an empty text, as a cough does. After a
+  question of Alfred's (the brain's Yes/No one included) the listening goes on here: what is said next is judged on its
+  own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the
+  last sound for 3 s does the audio go to Home Assistant (`Limits::asked_silence_s`: an answer said 2.2 s after a noise
+  still finds the listening open, and a short "sì" does not wait longer than that). A noise that goes on and on, with
+  never such a silence, is not sent. If the helper dies meanwhile, nobody can say any more that there were no words:
+  the audio goes at once and live, as any request without the reflexes, and none of what follows applies. Otherwise:
+  - **Not the cue's echo**: a sound that starts with the listening cue and ends within 1.2 s (`CUE_ECHO_S`; the cue
+    lasts 0.72 s) is nobody speaking, and nothing is sent. A short "sì" said over the cue is lost with it.
+  - **Never an error**: whatever Home Assistant answers, or if it does not, the listening closes without a sound.
+  - **To the brain's Yes/No question** the pipeline ends at speech-to-text (`run-pipeline` asr → asr), so no model
+    hears what a transcription makes up for a noise. Only one plain word is a yes: "sì", "yes" or "ja", however written
+    (`plain_yes`); it goes to the brain as the reflex would have. Anything else, a "no" too, answers nothing: the
+    question stays on the screen with its buttons. One that needs the PIN is not touched by any of this.
+  - **Once in a row**: if the next listening has no words either, nothing is sent and the wake word is needed again,
+    so that noise and made-up words cannot keep a conversation going. The brain's Yes/No question is not counted: two
+    short "sì", to Alfred's question and then to the brain's, both arrive. It cannot go round either, as only the
+    transcript comes back: the model asks nothing more and the microphone does not open again.
+
+  After the wake word, and in a conversation mode window, nobody was asked anything: a short sound is waited on, and
+  dropped if nothing follows.
+- **Words after a pause**: who waits for the listening cue and then speaks leaves the end of the name, the cue and a
+  pause before the words. Home Assistant gets it all in one burst and ends a command by its own rule (0.3 s of sound,
+  then 0.7 s of silence), so it would close there, before the words. Two things are left out of what is sent
+  (`GateState::said`):
+  - **The cue**, up to 0.3 s before the pause's end: the first sound, if it is 0.3 s or longer, the helper found nothing in it and it was
+    over within 0.9 s of the cue's start (`CUE_ALONE_S`; the body knows where in the audio the cue began). Measured on a
+    device, the cue was over 0.56 to 0.74 s after it began, and quick answers to a question 0.8 to 1.15 s after it.
+    Whether the helper finds words in what follows does not matter: it gives an empty text for whole sentences too.
+  - **The middle of every pause** between two other sounds that is longer than 0.7 s: 0.3 s of it are kept. A sound that
+    is not the cue may be words the helper did not get ("non", a pause, the rest): it goes with what follows, as one
+    command.
+
+  Lost with the cue is only a word said over it that the helper does not get. After the wake word, a sound without words
+  over later than 3 s into the audio is sent at once, live: there Home Assistant ends the command by itself, as ever.
+- **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
+  last sentence. For
+  the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,
+  so the brain gets a turn in which nobody asked for anything ("…", `nobodys_turn`), open as long as the run is: its
+  check that the user asked refuses to write, whatever was asked for a moment before, and the house does not move
+  (`home_control`, `home_later`).
 - **Isolation**: Vosk runs in a **helper process** (`home-companion-reflex`) started by the body, so a crash in its
   C++ code cannot take the screen down; the body restarts it with a growing pause and never waits for it. About
   140 MB with a language model loaded.
@@ -348,7 +538,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   brain's MCP server).
 - **The body** decides (`crates/home-companion/src/panel/`): every request becomes one line on its Unix socket
   (`panel.sock`), from a closed list (`protocol.rs`). A new browser is let in only after comparing a code on the
-  device's screen (`sessions.rs`, at most five, each revocable there); what the panel shows (the widget's preview,
+  device's screen (`sessions.rs`, at most five, each revocable there; with the PIN, where the device is held to its
+  room); what the panel shows (the widget's preview,
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop

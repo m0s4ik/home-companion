@@ -24,6 +24,7 @@ use super::backlight::{Awake, Backlight, Fade, Levels, WakeSource};
 use super::cards::{self, Alive, CardWords};
 use super::house::{self, Dnd, HouseCards};
 use super::lamp::{Hand, LampArt};
+use super::later::{self, Scheduled};
 use super::light::{Auto, Curve};
 use super::lists::{self, Choice, ShopList};
 use super::next;
@@ -48,9 +49,11 @@ use crate::settings_model::{self as model, Change};
 mod board_ui;
 mod ha_ui;
 mod intercom_ui;
+mod later_ui;
 mod panel_ui;
 mod radio_ui;
 mod remote_ui;
+mod room_lock_ui;
 pub mod samples;
 mod sounds_ui;
 use crate::timers::{TimerView, now_unix};
@@ -394,7 +397,7 @@ fn usage_view(v: &crate::usage::View, text: impl Fn(&str) -> String) -> super::U
 }
 
 /// The choice rows of the Home Assistant page: (kind, label, the one in use) for each kind with
-/// something to choose between (two options or more); "—" when none is in use (the voice: the
+/// something to choose between (two options or more; the model always); "—" when none is in use (the voice: the
 /// engine's own default).
 fn ha_picks(
     c: &crate::ha::setup::Choices,
@@ -402,7 +405,12 @@ fn ha_picks(
 ) -> Vec<(String, String, String)> {
     crate::ha::setup::CHOICES
         .iter()
-        .filter(|k| c.of(k).len() >= if **k == "room" { 1 } else { 2 })
+        .filter(|k| match **k {
+            // Also with nothing to choose: which one is in use.
+            "model" => c.model.is_some(),
+            "room" => !c.of(k).is_empty(),
+            _ => c.of(k).len() >= 2,
+        })
         .map(|k| {
             let now = c.current_name(k);
             (
@@ -410,6 +418,7 @@ fn ha_picks(
                 text(&format!("ha_choice_{k}")),
                 match (now.is_empty(), *k) {
                     (true, "voice") => text("ha_choice_voice_default"),
+                    (true, "model") => text("ha_choice_model_recommended"),
                     (true, _) => "—".into(),
                     _ => now,
                 },
@@ -674,6 +683,8 @@ pub struct Demo {
     pub house_group: bool,
     /// The question's window after a spoken yes: "Doing it…", Cancel only.
     pub house_pending: bool,
+    /// "Only its own room" (room_lock_ui.rs), its pictures by name: `pin-page`, `room-lock-on`…
+    pub room_lock: &'static str,
     /// `--state house-done-asked`: the done going on in the question's window.
     pub house_from_ask: bool,
     /// `--state mic-*`: the microphone off by the switch (line and tile); `mic_hud` = the
@@ -682,7 +693,8 @@ pub struct Demo {
     pub mic_hud: Option<bool>,
     /// `--state thinking-answer`: Home Assistant's written answer is in, its voice not yet.
     pub answer_early: bool,
-    /// `--state ha-pick` / `ha-pick-voice`: what the choice page lists ("ai", "voice").
+    /// `--state ha-pick` / `ha-pick-voice` / `ha-pick-model…`: what the choice page lists ("ai",
+    /// "voice", "model"; "model-free": without a list).
     pub pick: &'static str,
     /// `--state widget*`: the home's widget on sample data, on this page.
     pub widget: Option<WidgetKind>,
@@ -724,10 +736,16 @@ pub struct Demo {
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
     pub sounds: bool,
+    /// `--state scheduled-…`: the house commands for later on their page, by name
+    /// ([`later::demo`]; "end": the page scrolled to its end).
+    pub scheduled: &'static str,
+    /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
+    /// one that did not run.
+    pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 207] = [
+pub const DEMO_STATES: [&str; 232] = [
     "home",
     "cards",
     "cards-setup",
@@ -761,9 +779,19 @@ pub const DEMO_STATES: [&str; 207] = [
     "ha-fix",
     "ha-left",
     "ha-pick",
+    "ha-pick-model",
+    "ha-pick-model-free",
+    "ha-model-refused",
     "memories",
     "shopping",
     "reminders",
+    "scheduled",
+    "scheduled-all",
+    "scheduled-end",
+    "scheduled-sure",
+    "scheduled-empty",
+    "scheduled-offline",
+    "scheduled-not-admin",
     "night",
     "starting",
     "suspend",
@@ -788,7 +816,21 @@ pub const DEMO_STATES: [&str; 207] = [
     "house-done-speaking",
     "house-ask",
     "house-ask-pending",
+    "house-ask-pin",
+    "pin-page",
+    "pin-wait",
+    "pin-broken",
+    "pin-scheduled",
+    "panel-ask-pin",
+    "room-lock",
+    "room-lock-no-room",
+    "room-lock-repair",
+    "room-lock-on",
+    "room-lock-new",
     "house-done-asked",
+    "later-set",
+    "later-set-card",
+    "later-missed",
     "dnd",
     "control-dnd",
     "mic-switch-off",
@@ -840,6 +882,7 @@ pub const DEMO_STATES: [&str; 207] = [
     "what",
     "update",
     "update-confirm",
+    "updating",
     "widget",
     "widget-weather",
     "widget-weather-compact",
@@ -1070,6 +1113,46 @@ impl Demo {
                 v02: "events",
                 ..page("reminders")
             },
+            "later-set" => Demo {
+                house: 1,
+                later: true,
+                cards: true,
+                ..home.clone()
+            },
+            "later-set-card" => Demo {
+                house: 1,
+                later: true,
+                cards: true,
+                house_card_only: true,
+                ..home.clone()
+            },
+            "later-missed" => Demo {
+                later: true,
+                cards: true,
+                ..home.clone()
+            },
+            // Not golden ones: "scheduled-busy", "scheduled-refused", "scheduled-reading".
+            s if s == "scheduled" || s.starts_with("scheduled-") => Demo {
+                scheduled: match s.strip_prefix("scheduled").unwrap_or_default() {
+                    "" => "few",
+                    "-all" => "all",
+                    "-end" => "end",
+                    "-sure" => "sure",
+                    "-busy" => "busy",
+                    "-refused" => "refused",
+                    "-empty" => "empty",
+                    "-reading" => "reading",
+                    "-offline" => "offline",
+                    "-not-admin" => "not-admin",
+                    _ => return None,
+                },
+                ..page("reminders")
+            },
+            "pin-scheduled" => Demo {
+                room_lock: "cancel",
+                scheduled: "few",
+                ..page("reminders")
+            },
             "house-done" => Demo {
                 house: 1,
                 cards: true,
@@ -1107,6 +1190,48 @@ impl Demo {
             "house-ask" => Demo {
                 house: 2,
                 ..home.clone()
+            },
+            "house-ask-pin" => Demo {
+                house: 2,
+                room_lock: "ask",
+                ..home.clone()
+            },
+            "pin-page" => Demo {
+                room_lock: "door",
+                ..page("altro")
+            },
+            "pin-wait" => Demo {
+                room_lock: "wait",
+                ..page("altro")
+            },
+            "pin-broken" => Demo {
+                room_lock: "broken",
+                ..page("altro")
+            },
+            "panel-ask-pin" => Demo {
+                panel: 2,
+                room_lock: "browser",
+                ..home.clone()
+            },
+            "room-lock" => Demo {
+                room_lock: "off",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-no-room" => Demo {
+                room_lock: "no-room",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-repair" => Demo {
+                room_lock: "repair",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-on" => Demo {
+                room_lock: "on",
+                ..page(room_lock_ui::PAGE)
+            },
+            "room-lock-new" => Demo {
+                room_lock: "again",
+                ..page(room_lock_ui::PAGE)
             },
             "house-done-asked" => Demo {
                 house: 1,
@@ -1320,6 +1445,7 @@ impl Demo {
                 page(DEMO_STATES.into_iter().find(|x| *x == s)?)
             }
             "update" => page("update"),
+            "updating" => page(UPDATING),
             "poses" => page("poses"),
             // No station at all: none on, no last one, no favourite.
             "radio-empty" => page("radio"),
@@ -1630,6 +1756,20 @@ impl Demo {
                 pick: "voice",
                 ..page("ha-pick")
             },
+            "ha-pick-model" => Demo {
+                pick: "model",
+                ..page("ha-pick")
+            },
+            // An AI whose form takes the model as text.
+            "ha-pick-model-free" => Demo {
+                pick: "model-free",
+                ..page("ha-pick")
+            },
+            // Not a golden one: the pop-up of a model refused.
+            "ha-model-refused" => Demo {
+                ha: 6,
+                ..page("ha")
+            },
             "usage" => page("usage"),
             "usage-precise" => Demo {
                 usage_precise: true,
@@ -1762,6 +1902,8 @@ pub struct UiOptions {
     /// `[sounds] enabled`: off, the background sounds are never offered (every command is
     /// refused with `Refusal::Disabled`).
     pub sounds: bool,
+    /// The brain's socket ([`brain_link::socket_path`]; never opened by `--state`).
+    pub brain: PathBuf,
 }
 
 /// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
@@ -1856,8 +1998,20 @@ const LAZY_CLIPS: [&[&str]; 5] = [
     &LINK_CLIPS,
     &SATISFIED_CLIPS,
 ];
+/// The install under way on a device held to its room: the Updates page's steps, with none of its
+/// buttons, so it needs no PIN. It is there only while they go on ([`Ui::watch_update`]).
+const UPDATING: &str = "updating";
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 6] = ["settings", "language", "screen", "panel", "update", "poses"];
+const SETTINGS_PAGES: [&str; 8] = [
+    "settings",
+    "language",
+    "screen",
+    "panel",
+    "update",
+    UPDATING,
+    "poses",
+    room_lock_ui::PAGE,
+];
 /// One of [`LAZY_CLIPS`].
 fn lazy_clip(name: &str) -> bool {
     LAZY_CLIPS.iter().any(|g| g.contains(&name))
@@ -2123,12 +2277,16 @@ pub struct Ui<S: Screen> {
     /// Its Yes button blinks (a spoken yes in its confirming second), as last drawn.
     /// The countdown's length last put on screen (it is set again when it moved enough).
     ask_left: Cell<f32>,
+    /// The house commands for later (later_ui.rs), as the brain last said.
+    scheduled: RefCell<Scheduled>,
     /// Do not disturb (UiCommand::DoNotDisturb).
     dnd: Cell<Dnd>,
     /// The browser panel (panel_ui.rs): who is let in, and what the screen shows of it. Apart:
     /// the sessions are borrowed while a request is answered, the rest is drawn meanwhile.
     panel_sessions: RefCell<crate::panel::sessions::Sessions>,
     panel: RefCell<panel_ui::PanelUi>,
+    /// "Only its own room" (room_lock_ui.rs): the PIN, what is open, the pad.
+    room_lock: RefCell<room_lock_ui::LockUi>,
     /// The remote screen (remote_ui.rs): the switch, the sign, the capture.
     remote: RefCell<remote_ui::RemoteUi>,
     /// Settings applied but not written yet, and the timer that writes them (settings_model).
@@ -2365,7 +2523,7 @@ fn event_rows(events: &[Upcoming], l: &Locale, now: i64) -> Vec<(String, String)
         .collect()
 }
 
-fn short_date(l: &Locale, ts: i64) -> String {
+pub(super) fn short_date(l: &Locale, ts: i64) -> String {
     let t = ts as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes into `tm` only.
@@ -2695,14 +2853,19 @@ fn local_offset(t: i64) -> i64 {
 /// A house event of the brain, gathered while its messages are read (BrainMsg).
 enum HouseEvent {
     Done(i64, String, bool),
-    /// A question: id, text, the devices' names, expires_at.
-    Ask(i64, String, Vec<String>, i64),
+    /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
+    /// a yes, whether it is about a command for later, whether to cancel it.
+    Ask(i64, String, Vec<String>, i64, bool, bool, bool),
     /// A spoken yes received: id, until_ms.
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
     AskOver(i64, Option<bool>, String, Vec<String>),
+    /// Something about a command for later (later_ui.rs).
+    Later(brain_link::Later),
     /// A new subscription: the question on screen is forgotten (the brain replays it).
     Resubscribed,
+    /// The brain went away: what it was carrying out will not be heard of.
+    BrainGone,
     View(brain_link::View),
     Photo,
 }
@@ -2749,6 +2912,7 @@ impl<S: Screen> Ui<S> {
         screen.set_notifications_hidden(false);
         let now = Instant::now();
         let demo = opts.demo.is_some();
+        let brain = opts.brain.clone();
         let animated = opts.screen.animations && !demo;
         // The loading animation first, then what the home needs, then the states (loaded below).
         let mut wanted: Vec<Animation> = Vec::new();
@@ -2920,7 +3084,7 @@ impl<S: Screen> Ui<S> {
             link: RefCell::new(None),
             link_done: Cell::new(None),
             wifi_name: RefCell::new(None),
-            brain: (!demo).then(BrainLink::start),
+            brain: (!demo).then(|| BrainLink::start_at(brain)),
             hub_tx: RefCell::new(None),
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
@@ -2964,7 +3128,11 @@ impl<S: Screen> Ui<S> {
             house: RefCell::new(HouseCards::default()),
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
+            scheduled: RefCell::new(Scheduled::default()),
             dnd: Cell::new(Dnd::default()),
+            room_lock: RefCell::new(room_lock_ui::LockUi::new(
+                opts_state_dir.as_deref().filter(|_| !demo),
+            )),
             panel_sessions: panel_ui::load_sessions(opts_state_dir.as_deref()),
             panel: RefCell::new(panel_ui::PanelUi::new(opts_panel, panel_on)),
             remote: RefCell::new(remote_ui::RemoteUi {
@@ -3025,17 +3193,11 @@ impl<S: Screen> Ui<S> {
             }
         });
         // Back after an update's restart: its page again, to see the end (Andrea, 2026-11-15).
-        if let Some(dir) = ui.opts.state_dir.clone().filter(|_| ui.updater.is_some()) {
+        if ui.updater.is_some() && ui.opts.state_dir.is_some() {
             let w = Rc::downgrade(&ui);
             Timer::single_shot(Duration::from_secs(2), move || {
-                let going = crate::update::status(&dir).is_some_and(|s| {
-                    matches!(s.phase.as_str(), "installing" | "waiting")
-                        && now_unix() as i64 - s.at < 600
-                });
-                if going && let Some(ui) = w.upgrade() {
-                    log::info!(event = "update"; "update: back after the restart, its page");
-                    ui.screen.set_page("update");
-                    ui.on_page("update");
+                if let Some(ui) = w.upgrade() {
+                    ui.back_after_update();
                 }
             });
         }
@@ -3051,6 +3213,8 @@ impl<S: Screen> Ui<S> {
         ui.set_welcome();
         ui.wire();
         ui.wire_panel();
+        ui.wire_room_lock();
+        ui.wire_later();
         ui.wire_remote();
         ui.wire_board();
         ui.load_board();
@@ -3290,6 +3454,8 @@ impl<S: Screen> Ui<S> {
             let Some(ui) = ui.upgrade() else { return };
             ui.wake(WakeSource::Touch);
             match key.as_str() {
+                // The install under way keeps its page.
+                "camera" | "ha" if ui.update_holds() => {}
                 "airplay" | "mic" => {
                     let _ = tx.send(CoreEvent::Ui(UiEvent::ControlTile(key)));
                 }
@@ -3411,13 +3577,7 @@ impl<S: Screen> Ui<S> {
                     ui.board_answer(yes, "screen");
                     return;
                 }
-                // The core sends it to the brain; the card stays until the brain closes it.
-                let id = ui.house.borrow_mut().answer(ui.now(), yes);
-                if let Some(id) = id {
-                    log::info!(event = "house_answer", id = id, yes = yes; "house: {} to {id}", if yes { "yes" } else { "no" });
-                    ui.send(UiEvent::QuestionAnswer { id, yes });
-                    ui.render_house();
-                }
+                ui.house_answered(yes);
             }
         });
         let ui = Rc::downgrade(self);
@@ -4314,6 +4474,7 @@ impl<S: Screen> Ui<S> {
         log::info!(event = "screen_sleep"; "screen: to sleep (Vol+ and Vol- together)");
         // Put to sleep on purpose: no access dialog lights it up (the browser waits).
         self.panel.borrow_mut().keys_asleep = true;
+        self.lock_away("to sleep");
         self.motion.borrow_mut().awake.sleep(Instant::now());
         self.step();
     }
@@ -4324,6 +4485,7 @@ impl<S: Screen> Ui<S> {
         self.poll_link();
         self.poll_find();
         self.poll_brain();
+        self.poll_later();
         self.poll_ha();
         if self.tick_restart(Instant::now()) {
             crate::signals::request_restart();
@@ -5092,6 +5254,9 @@ impl<S: Screen> Ui<S> {
                 self.demo_remote(d.panel);
             }
         }
+        if !d.room_lock.is_empty() {
+            self.demo_room_lock(d.room_lock);
+        }
         if let Some((w, h)) = d.mirror {
             let info = MirrorInfo {
                 source: l.sample("mirror_source").to_string(),
@@ -5191,6 +5356,10 @@ impl<S: Screen> Ui<S> {
             let name = &self.character.name;
             // house-done-card(s): the "done" card first in the band, after its pop-up.
             let done = (d.house == 1 && d.house_card_only).then(|| {
+                if d.later {
+                    let (name, when) = later_sample(&l);
+                    return (name, when, true);
+                }
                 let first = if d.house_group {
                     // The first of the sample lights, in the screen's language.
                     let lights = l.sample("house_lights");
@@ -5203,6 +5372,19 @@ impl<S: Screen> Ui<S> {
                 };
                 (first, l.text("house_state_off").to_string(), true)
             });
+            // A command for later that did not run.
+            let missed: Vec<(String, String)> = (d.later && d.house == 0)
+                .then(|| {
+                    let now = DEMO_NOW as i64;
+                    // Yesterday at eight: the longest of the words for a day.
+                    let eight = now - now % 86_400 - 16 * 3600;
+                    (
+                        l.sample("later_blind").to_string(),
+                        later::not_run(&l, eight, false, now),
+                    )
+                })
+                .into_iter()
+                .collect();
             let alive = Alive {
                 done,
                 setup: d.setup_card.then(|| {
@@ -5211,7 +5393,7 @@ impl<S: Screen> Ui<S> {
                         word(&l, "setup_card_complete_text", name),
                     )
                 }),
-                messages: &msgs,
+                messages: if missed.is_empty() { &msgs } else { &missed },
                 timers: &timers,
                 music: Some((
                     m.title.clone(),
@@ -5314,11 +5496,15 @@ impl<S: Screen> Ui<S> {
                     date: "13 nov".into(),
                     dim: false,
                 }],
-                jobs: vec![(
-                    3,
-                    format!("{} 18:00", w("today")),
-                    l.sample("reminder_text").into(),
-                )],
+                jobs: if d.scheduled == "empty" {
+                    Vec::new()
+                } else {
+                    vec![(
+                        3,
+                        format!("{} 18:00", w("today")),
+                        l.sample("reminder_text").into(),
+                    )]
+                },
                 events: if d.v02 == "events" {
                     event_rows(&demo_events(&l), &l, DEMO_NOW as i64)
                 } else {
@@ -5337,6 +5523,12 @@ impl<S: Screen> Ui<S> {
                 &l.text("tile_shopping")
                     .replace("{n}", &items.len().to_string()),
             );
+        }
+        if !d.scheduled.is_empty() {
+            let s = later::demo(&l, d.scheduled, DEMO_NOW as i64);
+            let v = s.view(&l, &self.character.name, DEMO_NOW as i64);
+            self.screen.set_later(&v);
+            self.screen.set_scheduled_at_end(d.scheduled == "end");
         }
         if matches!(d.page, "poses" | "settings") {
             self.render_poses_demo();
@@ -5417,6 +5609,26 @@ impl<S: Screen> Ui<S> {
                     ("echo", "Echo"),
                     ("onyx", "Onyx"),
                 ]),
+                // Sample names: no list of an AI's is in the program.
+                model: Some(Box::new(crate::ha::setup::model::Model {
+                    now: "example-small".into(),
+                    recommended: Some("example-large".into()),
+                    offered: if d.pick == "model-free" {
+                        Vec::new()
+                    } else {
+                        picks(&[
+                            ("example-large", "Example Large"),
+                            ("example-medium", "Example Medium"),
+                            ("example-small", "Example Small"),
+                            ("example-small-fast", "Example Small Fast"),
+                            (
+                                "example-long",
+                                "Example with a long name, preview of December 2026",
+                            ),
+                        ])
+                    },
+                    ..Default::default()
+                })),
                 current: crate::ha::setup::Choice {
                     ai: "openai".into(),
                     stt: "stt.openai_stt".into(),
@@ -5427,7 +5639,11 @@ impl<S: Screen> Ui<S> {
                 ..Default::default()
             };
             if d.page == "ha-pick" {
-                p.picking = d.pick.into();
+                p.picking = d.pick.trim_end_matches("-free").into();
+            }
+            if d.ha == 6 {
+                p.status = word(&l, "ha_failed_model", &self.character.name)
+                    .replace("{error}", "model_not_supported");
             }
             if d.ha == 1 {
                 p.busy = true;
@@ -5533,6 +5749,30 @@ impl<S: Screen> Ui<S> {
                 prerelease: Some(false),
             });
         }
+        // Back from the restart, held to its room: the check that the new version stays up.
+        if d.page == UPDATING {
+            let now = crate::update::Status {
+                phase: "waiting".into(),
+                version: "1.2.3".into(),
+                left: 38,
+                ..Default::default()
+            };
+            let (steps, progress) = self.update_steps(&l, Some(&now), &now.version);
+            self.screen.set_update(&UpdateView {
+                facts: l
+                    .text("update_facts")
+                    .replace("{v}", &now.version)
+                    .replace("{repo}", crate::update::DEFAULT_REPO)
+                    .replace("{when}", &l.text("update_today").replace("{t}", "14:25")),
+                state: l.text("update_progress").replace("{v}", &now.version),
+                busy: true,
+                steps,
+                progress,
+                prerelease: Some(false),
+                ..Default::default()
+            });
+            self.screen.set_update_held(true);
+        }
         // Sample use for the Home Assistant page's row and the use page.
         if matches!(d.page, "ha" | "usage") {
             let mut u = crate::usage::Usage::default();
@@ -5603,7 +5843,11 @@ impl<S: Screen> Ui<S> {
                 };
                 let mut cards = house::HouseCards::default();
                 let t0 = Instant::now();
-                for (i, n) in names.iter().enumerate() {
+                if d.later {
+                    let (name, when) = later_sample(&l);
+                    cards.scheduled(String::new(), format!("{name}: {when}"), false, t0);
+                }
+                for (i, n) in names.iter().enumerate().filter(|_| !d.later) {
                     let line = if d.house_from_ask {
                         house::done_line(n, Some("closed"), "close_cover", &word)
                     } else {
@@ -5615,13 +5859,17 @@ impl<S: Screen> Ui<S> {
                 let (line, name, state) =
                     card.texts(l.text("house_and_more"), l.text("house_others"));
                 self.screen.set_done(true, &line, true);
+                self.screen.set_done_later(d.later);
                 self.screen.set_done_parts(&name, &state);
                 self.screen.set_done_popup(!d.house_card_only, 0.62);
                 self.screen.set_done_from_ask(d.house_from_ask);
             }
             2 => {
-                self.screen
-                    .set_ask(true, l.sample("house_question"), "", 0.62);
+                let question = match d.room_lock {
+                    "" => "house_question",
+                    _ => "house_pin_question",
+                };
+                self.screen.set_ask(true, l.sample(question), "", 0.62);
                 self.screen
                     .set_ask_working(d.house_pending, l.sample("house_blind"), false);
             }
@@ -5851,6 +6099,7 @@ impl<S: Screen> Ui<S> {
             }
             UiCommand::Suspending => {
                 self.remote_suspended(true);
+                self.lock_away("suspended");
                 self.screen.set_settings_open(false);
                 self.motion.borrow_mut().awake.sleep(Instant::now());
                 self.step();
@@ -5959,6 +6208,10 @@ impl<S: Screen> Ui<S> {
     /// opens over what was on screen (Home Assistant's view and the control center close), and
     /// closes back to it at the end; while the user is home a card brings it back.
     fn set_mirror(&self, m: Option<MirrorInfo>) {
+        if m.is_some() && self.desk.borrow().mirror.is_none() {
+            // What was behind the PIN is not under it, nor what its end comes back to.
+            self.lock_away("mirroring");
+        }
         let page = self.screen.get_page();
         let was = self.desk.borrow().mirror.is_some();
         let back = self.desk.borrow().mirror_back.clone();
@@ -6087,6 +6340,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_night_line();
             self.refresh_tiles();
         }
+        self.tick_room_lock(now, new_minute);
         // A page left alone goes home (not the setup page, not with a question open, not the
         // music page while there is music, not the board: like Home Assistant's view, it is
         // what the screen is for then).
@@ -6101,6 +6355,7 @@ impl<S: Screen> Ui<S> {
             && page != super::mirror::PAGE
             && page != "board"
             && !(page == "update" && self.update_going())
+            && page != UPDATING
             && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))
             && self.screen.get_dialog().is_empty()
             && touched.is_none_or(|t| now.duration_since(t) >= PAGE_IDLE)
@@ -6302,6 +6557,7 @@ impl<S: Screen> Ui<S> {
         }
         let v = self.update_view();
         self.screen.set_update(&v);
+        self.screen.set_update_held(self.update_to_watch());
     }
 
     fn update_view(&self) -> UpdateView {
@@ -6493,6 +6749,65 @@ impl<S: Screen> Ui<S> {
                     "downloading" | "checking" | "installing" | "waiting"
                 ) && now_unix() as i64 - s.at < 3_600
             })
+    }
+
+    /// The body started again in the middle of an install: its page, to see the end. Nobody touched
+    /// anything: with the pages behind the PIN it is [`UPDATING`], and no pad.
+    fn back_after_update(self: &Rc<Self>) {
+        if !self.update_to_watch() {
+            return;
+        }
+        let page = if self.page_allowed("update") {
+            "update"
+        } else {
+            UPDATING
+        };
+        log::info!(event = "update", page; "update: back after the restart, its page");
+        self.screen.set_page(page);
+        self.on_page(page);
+    }
+
+    /// The new version is being put in or checked: [`UPDATING`] has something to show, and the
+    /// Updates page has no way out by touch.
+    fn update_to_watch(&self) -> bool {
+        let dir = self.opts.state_dir.as_deref();
+        let status = dir.and_then(crate::update::status);
+        status.is_some_and(|s| crate::update::under_way(&s, now_unix() as i64))
+    }
+
+    /// The page on screen is the one of an install under way: no touch, key or remote leaves it.
+    /// The voice, the intercom and whatever comes over it do as ever.
+    fn update_holds(&self) -> bool {
+        matches!(self.screen.get_page().as_str(), "update" | UPDATING) && self.update_to_watch()
+    }
+
+    /// Leaving a mirrored phone's page, the one of an install under way that it covers: its Home
+    /// button goes back there, not past it.
+    fn update_under_mirror(&self) -> Option<&'static str> {
+        if self.room_lock.borrow().page_seen != super::mirror::PAGE {
+            return None;
+        }
+        let back = match self.desk.borrow().mirror_back.as_str() {
+            "update" => "update",
+            UPDATING => UPDATING,
+            _ => return None,
+        };
+        self.update_to_watch().then_some(back)
+    }
+
+    /// [`UPDATING`] open, and every second after: what the install does; once it is over how it
+    /// ended, on the home.
+    fn watch_update(self: &Rc<Self>) {
+        if self.opts.demo.is_some() {
+            return;
+        }
+        if self.update_to_watch() {
+            self.refresh_update();
+            return;
+        }
+        self.screen.set_page("home");
+        self.on_page("home");
+        self.update_result_check();
     }
 
     /// The installer is about to restart the body: the notice, on whatever page (the Updates
@@ -7032,7 +7347,7 @@ impl<S: Screen> Ui<S> {
     /// chosen, then Home Assistant never found (until "Più tardi"), then the QR link (until
     /// "Più tardi" or linked).
     fn first_page(&self) -> Option<&'static str> {
-        if !self.opts.setup_at_start {
+        if !self.opts.setup_at_start || self.room_locked() {
             return None;
         }
         if self.language_pending.get() {
@@ -7209,6 +7524,7 @@ impl<S: Screen> Ui<S> {
                     true,
                 );
                 drop(l);
+                self.pass_view();
                 super::webview::request_open();
             }
         }
@@ -7241,6 +7557,17 @@ impl<S: Screen> Ui<S> {
     }
 
     fn on_page(self: &Rc<Self>, page: &str) {
+        if page == "home"
+            && let Some(under) = self.update_under_mirror()
+        {
+            self.screen.set_page(under);
+            self.on_page(under);
+            return;
+        }
+        // Behind the PIN: nothing of it starts before that is typed.
+        if !self.page_passes(page) {
+            return;
+        }
         // Before anything is drawn: the remote screen's capture learns what may be sent.
         self.sync_remote();
         // No scene of a Home Assistant that is away on the pages that set it up, and back to it
@@ -7300,6 +7627,23 @@ impl<S: Screen> Ui<S> {
             // The row's count of installed poses.
             self.render_poses();
         }
+        if page == UPDATING {
+            let ui = Rc::downgrade(self);
+            self.update_timer
+                .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+                    if let Some(ui) = ui.upgrade() {
+                        if ui.screen.get_page() == UPDATING {
+                            ui.watch_update();
+                        } else {
+                            ui.update_timer.stop();
+                        }
+                    }
+                });
+            self.watch_update();
+            if self.screen.get_page() != UPDATING {
+                return;
+            }
+        }
         if page == "update" {
             self.refresh_update();
             let ui = Rc::downgrade(self);
@@ -7327,10 +7671,15 @@ impl<S: Screen> Ui<S> {
             "chat" => self.refresh_chat(),
             "timers" => self.refresh_timers(),
             "settings" | "screen" | "widgets" | "panel" | "language" => self.refresh_settings(),
-            "altro" => self.refresh_tiles(),
+            "altro" => {
+                self.refresh_tiles();
+                self.later_for_tile();
+            }
+            later_ui::PAGE => self.scheduled_opened(),
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),
+            room_lock_ui::PAGE => self.room_lock_opened(),
             "memories" => self.refresh_memories(),
             "what" => self.refresh_what(),
             "ha" => {
@@ -8252,6 +8601,7 @@ impl<S: Screen> Ui<S> {
                 // The brain's texts ("6 memories", the reminders' tile) are written when its
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
+                self.show_later();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {
@@ -8398,7 +8748,6 @@ impl<S: Screen> Ui<S> {
                 l.text("widget_notes"),
                 l.text("notes_hint"),
                 l.text("notes_empty"),
-                l.text("reminders"),
             ],
         );
         drop(l);
@@ -9170,6 +9519,9 @@ impl<S: Screen> Ui<S> {
         let mut dnd: Option<Option<u64>> = None;
         let mut alarms: Vec<(u8, u8, u8)> = Vec::new();
         let mut house_cards: Vec<HouseEvent> = Vec::new();
+        let mut lock_present: Option<bool> = None;
+        let mut lock_replies: Vec<(String, Option<serde_json::Value>)> = Vec::new();
+        let mut later_replies: Vec<(serde_json::Value, Option<serde_json::Value>)> = Vec::new();
         while let Some(m) = b.try_recv() {
             let l = self.locale.borrow();
             let name = self.character.name.clone();
@@ -9177,9 +9529,12 @@ impl<S: Screen> Ui<S> {
             let mv = &mut d.memories;
             match m {
                 BrainMsg::Present(p) => {
-                    if p {
-                        house_cards.push(HouseEvent::Resubscribed);
-                    }
+                    house_cards.push(if p {
+                        HouseEvent::Resubscribed
+                    } else {
+                        HouseEvent::BrainGone
+                    });
+                    lock_present = Some(p);
                     mv.present = p;
                     if !p {
                         mv.status = word(&l, "brain_off", &name);
@@ -9189,6 +9544,9 @@ impl<S: Screen> Ui<S> {
                     if p {
                         b.ask("status");
                     }
+                }
+                BrainMsg::Reply { cmd, answer } if cmd.starts_with("room_lock.") => {
+                    lock_replies.push((cmd, answer));
                 }
                 BrainMsg::Reply { answer: None, .. } => {
                     mv.status = word(&l, "brain_off", &name);
@@ -9245,10 +9603,11 @@ impl<S: Screen> Ui<S> {
                                 .collect();
                             up.sort_by_key(|(at, _)| *at);
                             upcoming_seen = Some(up);
-                            mv.reminders_tile = match a["jobs"].as_array().map_or(0, Vec::len) {
-                                0 => l.text("tile_reminders_none").to_string(),
-                                n => l.text("tile_reminders").replace("{n}", &n.to_string()),
-                            };
+                            mv.reminders_tile = scheduled_tile(
+                                &l,
+                                a["jobs"].as_array().map_or(0, Vec::len)
+                                    + self.scheduled.borrow().coming(),
+                            );
                             mv.jobs = a["jobs"]
                                 .as_array()
                                 .into_iter()
@@ -9318,9 +9677,14 @@ impl<S: Screen> Ui<S> {
                     text,
                     names,
                     expires_at,
+                    needs_pin,
+                    later,
+                    cancels,
                 } => {
-                    log::info!(event = "house_confirm", id = id; "house: asks {text:?}");
-                    house_cards.push(HouseEvent::Ask(id, text, names, expires_at));
+                    log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks {text:?}");
+                    house_cards.push(HouseEvent::Ask(
+                        id, text, names, expires_at, needs_pin, later, cancels,
+                    ));
                 }
                 BrainMsg::ConfirmPending { id, until_ms } => {
                     log::info!(event = "house_confirm_pending", id = id; "house: yes to {id} received");
@@ -9339,6 +9703,8 @@ impl<S: Screen> Ui<S> {
                         .collect();
                     house_cards.push(HouseEvent::AskOver(id, yes, via, failed));
                 }
+                BrainMsg::Later(e) => house_cards.push(HouseEvent::Later(e)),
+                BrainMsg::LaterReply { req, answer } => later_replies.push((req, answer)),
                 BrainMsg::ShowView(v) => house_cards.push(HouseEvent::View(v)),
                 BrainMsg::TakePhoto => house_cards.push(HouseEvent::Photo),
                 BrainMsg::Notes(notes) => {
@@ -9391,6 +9757,13 @@ impl<S: Screen> Ui<S> {
             let mv = self.desk.borrow().memories.clone();
             self.screen.set_memories(&mv);
         }
+        for (cmd, answer) in lock_replies {
+            self.room_lock_reply(&cmd, answer.as_ref());
+        }
+        if let Some(p) = lock_present {
+            self.room_lock_brain(p);
+            self.later_brain(p);
+        }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));
         }
@@ -9414,6 +9787,9 @@ impl<S: Screen> Ui<S> {
         }
         for e in house_cards {
             self.house_event(e);
+        }
+        for (req, answer) in later_replies {
+            self.later_reply(&req, answer.as_ref());
         }
         if let Some(up) = upcoming_seen {
             let differs = self.desk.borrow().upcoming != up;
@@ -9454,14 +9830,23 @@ impl<S: Screen> Ui<S> {
                 // just before, nor the night's, that the touch is for).
                 self.wake(WakeSource::Conversation);
             }
-            HouseEvent::Ask(id, text, names, expires_at) => {
-                if !self
-                    .house
-                    .borrow_mut()
-                    .confirm(id, text, names, expires_at, self.now())
-                {
+            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later, cancels) => {
+                if !self.house.borrow_mut().confirm(
+                    id,
+                    text,
+                    names,
+                    expires_at,
+                    needs_pin,
+                    self.now(),
+                ) {
                     log::info!(event = "house_confirm", id = id; "house: question {id} over already");
                     return;
+                }
+                if later {
+                    self.house.borrow_mut().takes_long(id);
+                }
+                if cancels {
+                    self.house.borrow_mut().cancels(id);
                 }
                 // The question needs the screen, whatever it was doing.
                 self.motion.borrow_mut().awake.end_sleep();
@@ -9478,7 +9863,12 @@ impl<S: Screen> Ui<S> {
                     .borrow_mut()
                     .confirm_done(id, yes, &via, failed, now);
             }
+            HouseEvent::Later(e) => {
+                self.later_event(e);
+                return;
+            }
             HouseEvent::Resubscribed => self.house.borrow_mut().clear_question(),
+            HouseEvent::BrainGone => self.house.borrow_mut().brain_gone(),
             HouseEvent::View(v) => {
                 self.show_view(v);
                 return;
@@ -9506,7 +9896,7 @@ impl<S: Screen> Ui<S> {
         log::info!(event = "show_view", shown = true; "brain: open the view {v:?}");
         self.wake(WakeSource::Conversation);
         self.screen.set_control_open(false);
-        super::webview::request_view(v);
+        self.view_by_voice(v);
     }
 
     /// The cards' time (every poll): the done card goes, the question expires, the countdown
@@ -9570,7 +9960,17 @@ impl<S: Screen> Ui<S> {
             }
             self.asking.set(open);
             if let Some(a) = h.ask.as_ref() {
-                self.send(UiEvent::Question(a.id, a.text.clone()));
+                self.send(if a.cancels {
+                    UiEvent::CancelQuestion {
+                        id: a.id,
+                        text: a.text.clone(),
+                        pin: a.needs_pin,
+                    }
+                } else if a.needs_pin {
+                    UiEvent::PinQuestion(a.id, a.text.clone())
+                } else {
+                    UiEvent::Question(a.id, a.text.clone())
+                });
             }
         }
         match &h.done {
@@ -9580,6 +9980,7 @@ impl<S: Screen> Ui<S> {
                     d.texts(l.text("house_and_more"), l.text("house_others"))
                 };
                 self.screen.set_done(true, &line, d.undo);
+                self.screen.set_done_later(d.for_later());
                 self.screen.set_done_parts(&name, &state);
             }
             None => self.screen.set_done(false, "", false),
@@ -9595,11 +9996,22 @@ impl<S: Screen> Ui<S> {
         if h.ask.is_some() {
             self.board_question_yields();
         }
+        self.screen
+            .set_ask_needs_pin(h.ask.as_ref().is_some_and(|a| a.needs_pin));
         match (&h.ask, self.board_question(Instant::now())) {
             (Some(a), _) => {
                 self.screen.set_ask_icon("");
-                self.screen.set_ask(true, &a.text, &a.names_line(), left);
-                let title = a.working_title(self.locale.borrow().text("house_others"));
+                let l = self.locale.borrow();
+                let others = l.text("house_others");
+                let names = if a.cancels {
+                    a.names_rest(others)
+                } else if a.needs_pin {
+                    a.names_short(others)
+                } else {
+                    a.names_line()
+                };
+                self.screen.set_ask(true, &a.text, &names, left);
+                let title = a.working_title(others);
                 self.screen
                     .set_ask_working(a.working(), &title, a.undo_wanted());
             }
@@ -9615,29 +10027,49 @@ impl<S: Screen> Ui<S> {
             }
         }
         self.screen.set_done_from_ask(h.popup_from_ask());
+        self.render_pin();
+    }
+
+    /// Yes or No touched on the brain's question: the core sends it to the brain; the card stays
+    /// until the brain closes it.
+    fn house_answered(&self, yes: bool) {
+        let id = self.house.borrow_mut().answer(self.now(), yes);
+        if let Some(id) = id {
+            log::info!(event = "house_answer", id = id, yes = yes; "house: {} to {id}", if yes { "yes" } else { "no" });
+            self.send(UiEvent::QuestionAnswer { id, yes });
+            self.render_house();
+        }
     }
 
     /// The done card's Undo (or Cancel in the question's window once it is done): newest first,
     /// as an undo goes: a later snapshot (a group's, taken after its lights went off) must not
     /// be put back over the earlier ones.
     fn undo_done(&self) {
-        let ids = self.house.borrow_mut().undo();
-        for id in ids.unwrap_or_default().into_iter().rev() {
-            log::info!(event = "house_undo", id = id; "house: undo {id}");
-            self.brain_do(brain_link::undo(id));
+        let card = self.house.borrow().done.clone();
+        if let Some(card) = card.filter(|d| d.undo && d.for_later()) {
+            self.cancel_card(&card);
+            return;
+        }
+        let commands = self.house.borrow_mut().undo();
+        for c in commands.unwrap_or_default().into_iter().rev() {
+            if let house::Command::Ran(id) = c {
+                log::info!(event = "house_undo", id = id; "house: undo {id}");
+                self.brain_do(brain_link::undo(id));
+            }
         }
         self.render_house();
     }
 
     /// A touch at (x, y) is for a window over Home Assistant's view: the house's Yes/No
-    /// question, its done pop-up, the intercom's window and the notice of a restart take every touch (a tap around one
-    /// that only tells closes it); the done strip its own.
+    /// question, its done pop-up, the intercom's window, [`OVER_THE_VIEW`] and the notice of a
+    /// restart take every touch (a tap around one that only tells closes it); the done strip its own.
     pub fn house_overlay(&self, x: f32, y: f32) -> bool {
         let h = self.house.borrow();
         if self.restart.borrow().is_some()
             || h.ask.is_some()
             || h.popup()
             || self.intercom_window.get()
+            || OVER_THE_VIEW.contains(&self.screen.get_dialog().as_str())
         {
             return true;
         }
@@ -9667,6 +10099,7 @@ impl<S: Screen> Ui<S> {
             super::webview::request_home();
         }
         self.screen.set_control_open(false);
+        self.lock_away("screen off");
         log::info!(event = "screen_sleep", by; "screen: off (asked by {by})");
         self.motion.borrow_mut().awake.sleep(Instant::now());
         self.step();
@@ -9772,6 +10205,8 @@ impl<S: Screen> Ui<S> {
 pub(crate) const BAR_ANSWER: usize = 70;
 /// Who answers (one brain for now: Home Assistant's Assist pipeline).
 const BRAIN: &str = "Home Assistant";
+/// The dialogs companion.slint draws over Home Assistant's view and the board, not under them.
+const OVER_THE_VIEW: [&str; 3] = ["pin", "panel-ask", "remote-ask"];
 /// How the id of a missed alarm's card starts (its time follows): the body's own card among
 /// Home Assistant's.
 const MISSED_ALARM: &str = "home-companion-missed-alarm-";
@@ -9927,6 +10362,24 @@ fn load_cover(path: &std::path::Path) -> Option<Image> {
     let (w, h) = rgba.dimensions();
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
     Some(Image::from_rgba8(buf))
+}
+
+/// The sample command for later of the "done" card: its name, and when it runs.
+fn later_sample(l: &Locale) -> (String, String) {
+    let now = DEMO_NOW as i64;
+    let eight = now - now % 86_400 + 86_400 + 8 * 3600;
+    (
+        l.sample("later_blind").to_string(),
+        later::when_line(l, eight, "weekdays", now),
+    )
+}
+
+/// The "Scheduled" tile in More: how many reminders and commands for later are to come.
+fn scheduled_tile(l: &Locale, n: usize) -> String {
+    match n {
+        0 => l.text("tile_reminders_none").to_string(),
+        n => l.text("tile_reminders").replace("{n}", &n.to_string()),
+    }
 }
 
 /// The memories tile in Altro: what waits to be confirmed comes first (the page is where it is
@@ -10169,6 +10622,247 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Another model for the agent: its list asked when it is behind the switch, the choice sent, a
+    /// refusal in its pop-up and nothing "left to fix".
+    #[test]
+    fn the_model_is_chosen_on_the_home_assistant_page() {
+        use crate::ha::setup::model::{Model, RECOMMENDED};
+        use crate::ha::setup::{Choices, Level, Pick, Row, Setup, SetupCmd, SetupEvent};
+        use slint::Model as _;
+        let (ui, dir, rx) = headless_ui_rx("ha-model");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let tell = |evs: Vec<SetupEvent>| {
+            for e in evs {
+                events.send(e).unwrap();
+            }
+            ui.poll_ha();
+        };
+        let model = |m: Model| {
+            SetupEvent::Choices(Choices {
+                model: Some(Box::new(m)),
+                ..Default::default()
+            })
+        };
+        let ok = || {
+            SetupEvent::Rows(vec![Row {
+                id: "agent".into(),
+                level: Level::Ok,
+                key: "ha_agent_ok".into(),
+                args: Vec::new(),
+                repair: false,
+            }])
+        };
+        let hidden = || Model {
+            recommended: Some(String::new()),
+            unread: true,
+            ..Default::default()
+        };
+        w.set_page("ha".into());
+        tell(vec![ok(), model(hidden()), SetupEvent::Busy(false)]);
+        let row = w.get_ha_picks().row_data(0).unwrap();
+        assert_eq!(
+            (row.label.as_str(), row.value.as_str()),
+            ("Model", "Recommended by Home Assistant")
+        );
+        let _ = asked();
+        w.invoke_ha_pick("model".into());
+        assert_eq!(w.get_page(), "ha-pick");
+        assert_eq!(asked(), [SetupCmd::Models]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        let pick = |id: &str| Pick {
+            id: id.into(),
+            name: id.to_uppercase(),
+        };
+        let read = Model {
+            now: "best".into(),
+            recommended: Some("best".into()),
+            offered: vec![pick("best"), pick("new")],
+            ..Default::default()
+        };
+        tell(vec![
+            SetupEvent::Busy(true),
+            model(read),
+            SetupEvent::Busy(false),
+        ]);
+        assert_eq!(w.get_ha_pick_rows().row_count(), 2);
+        // A check meanwhile does not take the list away.
+        tell(vec![model(hidden())]);
+        assert_eq!(w.get_ha_pick_rows().row_count(), 2);
+
+        // The one in use: nothing to do.
+        w.invoke_ha_picked(RECOMMENDED.into());
+        assert_eq!(asked(), []);
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [], "the list is there");
+        w.set_page("ha".into());
+        let _ = asked();
+        w.invoke_ha_picked("new".into());
+        assert_eq!(asked(), [SetupCmd::Choose("model".into(), "new".into())]);
+        assert!(w.get_ha_popup() && w.get_ha_step().contains("NEW"));
+        let _ = rx.try_iter().count();
+        tell(vec![
+            SetupEvent::Failed("ha_failed_model\u{1f}model_not_supported".into()),
+            ok(),
+            SetupEvent::Busy(false),
+        ]);
+        assert!(w.get_ha_line().contains("model_not_supported"));
+        assert!(!w.get_ha_busy() && !w.get_ha_done());
+        assert!(!ui.ha_page.borrow().tried);
+        let said = |e| matches!(e, CoreEvent::Ui(UiEvent::Say(_)));
+        assert!(!rx.try_iter().any(said));
+
+        // Done: as after any other choice.
+        w.invoke_ha_dismiss();
+        w.invoke_ha_pick("model".into());
+        w.set_page("ha".into());
+        w.invoke_ha_picked("new".into());
+        tell(vec![ok(), SetupEvent::Busy(false)]);
+        assert!(w.get_ha_done());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A model picked while the page's own check is at work: the outcome is said once the model was
+    /// tried, not at the end of a check; and what is left to fix is not taken for a refusal.
+    #[test]
+    fn the_outcome_of_a_model_is_its_own() {
+        use crate::ha::setup::model::Model;
+        use crate::ha::setup::{Choices, Level, Pick, Row, Setup, SetupCmd, SetupEvent};
+        let (ui, dir, rx) = headless_ui_rx("ha-model-run");
+        let w = &ui.screen;
+        ui.end_loading();
+        ui.ha_linked.set(true);
+        let (setup, cmds, events) = Setup::by_hand();
+        ui.set_ha_setup(setup);
+        let asked =
+            || -> Vec<SetupCmd> { cmds.try_iter().filter(|c| *c != SetupCmd::Usage).collect() };
+        let tell = |evs: Vec<SetupEvent>| {
+            for e in evs {
+                events.send(e).unwrap();
+            }
+            ui.poll_ha();
+        };
+        // What the setup's thread says of one run.
+        let run = |cmd: &SetupCmd, said: Vec<SetupEvent>| {
+            tell(vec![
+                SetupEvent::Started(cmd.clone()),
+                SetupEvent::Busy(true),
+            ]);
+            tell(said);
+            tell(vec![SetupEvent::Busy(false)]);
+        };
+        let row = |level, key: &str| {
+            SetupEvent::Rows(vec![Row {
+                id: "agent".into(),
+                level,
+                key: key.into(),
+                args: Vec::new(),
+                repair: false,
+            }])
+        };
+        let model = |unread| {
+            let pick = |id: &str| Pick {
+                id: id.into(),
+                name: id.to_uppercase(),
+            };
+            SetupEvent::Choices(Choices {
+                model: Some(Box::new(Model {
+                    now: if unread { "" } else { "old" }.into(),
+                    recommended: Some(if unread { "" } else { "old" }.into()),
+                    offered: if unread {
+                        Vec::new()
+                    } else {
+                        vec![pick("old"), pick("new")]
+                    },
+                    unread,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })
+        };
+        let words = || -> Vec<String> {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    CoreEvent::Ui(UiEvent::Say(s)) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        };
+        let check = SetupCmd::Check;
+        let choose = SetupCmd::Choose("model".into(), "new".into());
+        let pick = || {
+            w.invoke_ha_pick("model".into());
+            w.invoke_ha_picked("new".into());
+        };
+        let refused = || SetupEvent::Failed("ha_failed_model\u{1f}not_supported".into());
+
+        w.set_page("ha".into());
+        run(&check, vec![row(Level::Ok, "ha_agent_ok"), model(false)]);
+        let _ = (asked(), words());
+        // The check of the page, still at work when the model is picked.
+        ui.ha_page_opened();
+        tell(vec![
+            SetupEvent::Started(check.clone()),
+            SetupEvent::Busy(true),
+        ]);
+        pick();
+        w.set_page("ha".into());
+        ui.ha_page_opened();
+        tell(vec![SetupEvent::Busy(false)]);
+        let sent = asked();
+        assert_eq!(sent.last(), Some(&choose), "{sent:?}");
+        // Another check that was on its way before the choice.
+        run(&check, vec![row(Level::Ok, "ha_agent_ok")]);
+        assert!(!w.get_ha_done() && w.get_ha_popup(), "not tried yet");
+        assert_eq!(words(), Vec::<String>::new());
+        run(&choose, vec![refused(), row(Level::Ok, "ha_agent_ok")]);
+        assert!(w.get_ha_line().contains("not_supported"));
+        assert!(!w.get_ha_done() && !w.get_ha_busy());
+        assert_eq!(words(), Vec::<String>::new());
+        w.invoke_ha_dismiss();
+
+        // A failed check before it is not its failure.
+        pick();
+        run(
+            &check,
+            vec![SetupEvent::Failed("ha_failed\u{1f}gone".into())],
+        );
+        run(&choose, vec![row(Level::Ok, "ha_agent_ok")]);
+        assert!(w.get_ha_done() && w.get_ha_line().is_empty());
+        assert_eq!(words(), ["All set."]);
+
+        // Changed, with something else to fix as before: said, and it is not "all set".
+        w.invoke_ha_dismiss();
+        pick();
+        run(&choose, vec![row(Level::Bad, "ha_mcp_missing")]);
+        assert!(!w.get_ha_done() && !w.get_ha_busy());
+        assert!(words()[0].starts_with("The model is changed"));
+
+        // The list of the models: awaited until its own run is over, and then said not to have come.
+        tell(vec![SetupEvent::Choices(Choices::default())]);
+        run(&check, vec![model(true)]);
+        let _ = asked();
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [SetupCmd::Models]);
+        run(&check, vec![model(true)]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        run(&SetupCmd::Models, Vec::new());
+        let hint = w.get_ha_pick_hint();
+        assert!(hint.contains("did not give the list"), "{hint}");
+        // Opened again, asked again.
+        w.invoke_ha_pick("model".into());
+        assert_eq!(asked(), [SetupCmd::Models]);
+        assert!(w.get_ha_pick_hint().starts_with("Asking"));
+        run(&SetupCmd::Models, vec![model(false)]);
+        assert_eq!(slint::Model::row_count(&w.get_ha_pick_rows()), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The first setup: the room is asked once by itself after the link, again if nobody answered,
     /// and the name it gives keeps the page busy until the body starts again.
     #[test]
@@ -10293,7 +10987,7 @@ mod tests {
     fn the_setup_goes_on_after_the_restart() {
         use crate::ha::setup::{Choice, Choices, Pick, Setup, SetupCmd, SetupEvent};
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, |d| {
+        let (ui, dir, _rx) = headless_ui_of("ha-resume", alfred, true, true, None, |d| {
             Settings::in_dir(d).save_ha_resume(true)
         });
         let w = &ui.screen;
@@ -10484,6 +11178,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let w = &ui.screen;
@@ -11052,6 +11747,7 @@ mod tests {
             "Open the valve?".into(),
             Vec::new(),
             now_unix() as i64 + 30,
+            false,
             ui.now(),
         );
         ui.render_house();
@@ -11188,7 +11884,7 @@ mod tests {
         // The same question's window once it is done (a shutter after its yes).
         ui.house
             .borrow_mut()
-            .confirm(2, "Close?".into(), Vec::new(), 100, 0.0);
+            .confirm(2, "Close?".into(), Vec::new(), 100, false, 0.0);
         ui.house.borrow_mut().pending(2, 0);
         ui.house
             .borrow_mut()
@@ -11364,13 +12060,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
+    pub(super) fn headless_ui(name: &str) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
         let (ui, dir, _rx) = headless_ui_rx(name);
         (ui, dir)
     }
 
     /// [`headless_ui`] with what it sends to the core.
-    fn headless_ui_rx(
+    pub(super) fn headless_ui_rx(
         name: &str,
     ) -> (
         Rc<Ui<super::super::sw::CompanionWindow>>,
@@ -11382,7 +12078,7 @@ mod tests {
 
     /// The same with the radio on or off, `before` given the state directory first (settings
     /// written before the screen starts).
-    fn headless_ui_with(
+    pub(super) fn headless_ui_with(
         name: &str,
         radio: bool,
         before: impl FnOnce(&Path),
@@ -11392,15 +12088,28 @@ mod tests {
         std::sync::mpsc::Receiver<CoreEvent>,
     ) {
         let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
-        headless_ui_of(name, alfred, false, radio, before)
+        headless_ui_of(name, alfred, false, radio, None, before)
     }
 
-    /// The same with any character, its animations on or off.
+    /// The picture `--state` makes ([`Demo::parse`]).
+    pub(super) fn headless_demo(
+        state: &str,
+    ) -> (Rc<Ui<super::super::sw::CompanionWindow>>, PathBuf) {
+        let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+        let demo = Demo::parse(state);
+        assert!(demo.is_some(), "{state}");
+        let (ui, dir, _rx) =
+            headless_ui_of(&format!("demo-{state}"), alfred, false, true, demo, |_| {});
+        (ui, dir)
+    }
+
+    /// The same with any character, its animations on or off, or a picture.
     fn headless_ui_of(
         name: &str,
         character: Character,
         animations: bool,
         radio: bool,
+        demo: Option<Demo>,
         before: impl FnOnce(&Path),
     ) -> (
         Rc<Ui<super::super::sw::CompanionWindow>>,
@@ -11412,6 +12121,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         before(&dir);
+        // Asked by `before`: the updates' page as on a device, with no check of its own.
+        let update = crate::update::dir(&dir)
+            .exists()
+            .then(|| crate::update::UpdateCfg {
+                check: false,
+                ..Default::default()
+            });
         let prepared = super::super::renderer::prepare_fb(
             super::super::renderer::Kind::Headless,
             Path::new(""),
@@ -11424,7 +12140,7 @@ mod tests {
             locales: locale::repo_locales(),
             language: "en".into(),
             sample_weather: false,
-            demo: None,
+            demo,
             screen: ScreenOptions {
                 animations,
                 ..Default::default()
@@ -11440,10 +12156,11 @@ mod tests {
                 pick: true,
             },
             link: None,
-            update: None,
+            update,
             panel: None,
             radio,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         (
             Ui::new(prepared.screen, character, opts, tx).unwrap(),
@@ -11559,7 +12276,7 @@ mod tests {
     fn a_character_without_a_lamp() {
         let mut c = character::load(&character::repo_characters().join("alfred")).unwrap();
         c.lamp = None;
-        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("no-lamp", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
@@ -11576,7 +12293,7 @@ mod tests {
     fn the_cord_is_pulled_on_the_home_only() {
         let c = character::load(&character::repo_characters().join("alfred")).unwrap();
         let pull = c.lamp.as_ref().unwrap().pull;
-        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, |_| {});
+        let (ui, dir, _rx) = headless_ui_of("cord", c, true, true, None, |_| {});
         let w = &ui.screen;
         ui.end_loading();
         ui.show(Phase::Home);
@@ -12767,6 +13484,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A browser asks to come in, then for the screen, while the board is on it: both questions
+    /// are over the board and answered with a finger; with the device held to its room too.
+    #[test]
+    fn a_browsers_questions_by_touch_over_the_board() {
+        use room_lock_ui::tests::{open_board, pin_by_touch, tap_down, turned_on};
+        let (ui, dir) = headless_ui("ask-board");
+        let w = &ui.screen;
+        ui.end_loading();
+        crate::settings_model::commit(&*ui, Change::Panel(true));
+        crate::settings_model::commit(&*ui, Change::PanelScreen(true));
+        ui.show_demo_board(1);
+        open_board(&ui);
+        let ask_in = || {
+            ui.panel_sessions.borrow_mut().skip_pause();
+            let r = ui.panel_call(&json!({"op": "pair.request", "peer": "192.0.2.24",
+                "agent": {"browser": "Chrome", "os": "macOS"}}));
+            assert_eq!(w.get_dialog(), "panel-ask", "{r}");
+            assert!(ui.house_overlay(640.0, 400.0));
+            r["id"].clone()
+        };
+        let status =
+            |id: &serde_json::Value| ui.panel_call(&json!({"op": "pair.status", "id": id}));
+        // Allow is the button on the right, once the question takes touches.
+        let id = ask_in();
+        w.set_panel_ask_ready(true);
+        assert!(tap_down(&ui, 800.0, 400.0), "Allow of the access");
+        let r = status(&id);
+        assert_eq!(r["status"], "allowed");
+        let token = r["token"].as_str().unwrap().to_string();
+
+        let start = json!({"op": "screen.start", "token": token, "peer": "192.0.2.24"});
+        assert_eq!(ui.panel_call(&start)["waiting"], true);
+        assert_eq!(w.get_dialog(), "remote-ask");
+        w.set_remote_ask_ready(true);
+        assert!(tap_down(&ui, 800.0, 400.0), "Allow of the screen");
+        assert_eq!(w.get_remote_sign(), "Controlled by Chrome on macOS");
+        ui.remote_end(crate::panel::remote::End::Screen);
+
+        turned_on(&ui);
+        let id = ask_in();
+        ui.render_pin();
+        std::thread::sleep(panel_ui::ASK_READY_AFTER);
+        assert_eq!(pin_by_touch(&ui, 640.0), 4);
+        assert_eq!(status(&id)["status"], "allowed");
+        assert_eq!(w.get_page(), "board");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The remote screen: its switch on the panel's page, the sign while a device is in
     /// control, Stop on the screen, touches back into the loop, private pages never sent.
     #[test]
@@ -12923,6 +13688,7 @@ mod tests {
             "Close the shutter?".into(),
             Vec::new(),
             now_unix() as i64 + 30,
+            false,
             ui.now(),
         );
         ui.render_house();
@@ -13398,6 +14164,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let status = |ui: &Ui<_>| ui.card_kinds.borrow().contains(&"status");
@@ -13489,6 +14256,7 @@ mod tests {
             panel: None,
             radio: true,
             sounds: true,
+            brain: dir.join("brain.sock"),
         };
         let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
         let (hub, fired) = std::sync::mpsc::channel();

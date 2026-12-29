@@ -4,7 +4,7 @@
 [package]
 name = "home-companion"
 description = "home-companion: the body (Wyoming satellite for Home Assistant, wake word, companion screen)"
-version = "0.6.1"
+version = "0.7.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -72,6 +72,9 @@ alsa = "0.12"
 
 [dev-dependencies]
 hound = "3.5"
+# The brain itself, for the tests that need both sides of its socket (tests/room_lock.rs): in this
+# workspace already, no other crate comes with it and nothing of it is in the body's binary.
+brain = { path = "../brain" }
 
 [build-dependencies]
 slint-build = "1.18"

@@ -28,10 +28,17 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NEW_CRATES: -p wyoming -p audio -p wakeword -p home-companion -p httpd -p panel
+  # Every crate but the spikes, for the builds and the tests on x86_64: a new one is there without being named
+  CRATES: --workspace --exclude spike-native --exclude spike-audio --exclude spike-ui
   # What the x86_64 build links or reads headers of
   X86_LIBS: >-
     libasound2-dev libudev-dev libinput-dev libxkbcommon-dev libwayland-dev libgbm-dev libegl1-mesa-dev
     libgles2-mesa-dev libdrm-dev libfontconfig-dev libfreetype-dev
+  # TensorFlow Lite Micro takes two minutes of g++ in every job, the same objects every time: ccache keeps them (some
+  # MB). The jobs name it in CC and CXX; the release's bundle is built without it (release.yml). What another compiler
+  # made is of no use to it, and a cache is never saved again under the same key: so the compiler is in the key.
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 200M
 
 # main's branch protection asks for check, test-x86 and cross-aarch64 by name: renaming one blocks every pull request
 jobs:
@@ -39,6 +46,9 @@ jobs:
   # without it
   check:
     runs-on: ubuntu-24.04
+    env: # as in every x86 job: CC and CXX are in the key of the cache they share
+      CC: ccache gcc
+      CXX: ccache g++
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -55,13 +65,20 @@ jobs:
       - name: system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y $X86_LIBS
-      # test-x86's cache, only read: it has the build scripts and the macros compiled, the slow part of the
+          sudo apt-get install -y ccache $X86_LIBS
+      # x86-programs' cache, only read: it has the build scripts and the macros compiled, the slow part of the
       # dependencies. Checking the others takes half a minute, less than a second cache is worth (10 GB in all).
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: x86
           save-if: false
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
+      - name: ccache's cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -72,18 +89,65 @@ jobs:
       - name: clippy
         run: cargo clippy --release $NEW_CRATES --all-targets -- -D warnings
 
-  test-x86:
+  # The body's library is most of what is compiled here, and it is compiled twice: with its unit tests inside, and as the
+  # programs and the tests in tests/ have it. Each time takes about five minutes and 7 to 8 GB, too much for two at once
+  # on one machine (16 GB): so two jobs, each with its own. Between them they run what one plain `cargo test` runs.
+  x86-units:
     runs-on: ubuntu-24.04
+    env: # as in every x86 job: CC and CXX are in the key of the cache they share
+      CC: ccache gcc
+      CXX: ccache g++
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y $X86_LIBS libxkbcommon-x11-0 xvfb xauth
+          sudo apt-get install -y ccache $X86_LIBS
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: x86 # check reads it too
+          shared-key: x86 # x86-programs writes it
+          save-if: false
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
+      - name: ccache's cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
+      - name: TFLite Micro cache
+        uses: actions/cache@v6
+        with:
+          path: crates/wakeword/third_party
+          key: tflm-${{ hashFiles('crates/wakeword/tools/fetch-tflm.sh') }}
+      - name: fetch TFLite Micro (pinned)
+        run: crates/wakeword/tools/fetch-tflm.sh
+      # One per core, as always: some measure short times
+      - name: unit tests of the libraries
+        run: cargo test --release $CRATES --lib
+
+  x86-programs:
+    runs-on: ubuntu-24.04
+    env: # as in every x86 job: CC and CXX are in the key of the cache they share
+      CC: ccache gcc
+      CXX: ccache g++
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ccache $X86_LIBS libxkbcommon-x11-0 xvfb xauth
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: x86 # check and x86-units read it too
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v gcc)" "$(command -v g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
+      - name: ccache's cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-x86-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:
@@ -92,10 +156,12 @@ jobs:
       - name: fetch TFLite Micro (pinned)
         run: crates/wakeword/tools/fetch-tflm.sh
       - name: build
-        run: cargo build --workspace --release --exclude spike-native --exclude spike-audio --exclude spike-ui
-      - name: test
-        # Every crate but the spikes, as the build above: a new one is tested without being named here
-        run: cargo test --workspace --release --exclude spike-native --exclude spike-audio --exclude spike-ui
+        run: cargo build --release $CRATES --lib --bins --examples
+      # They mostly wait for a clock or a connection: more of them at once than cores
+      - name: tests of the programs and in tests/
+        run: cargo test --release $CRATES --bins --test '*' -- --test-threads=16
+      - name: documentation tests
+        run: cargo test --release $CRATES --doc
       - name: end to end (home-companion <-> fake Home Assistant)
         run: crates/home-companion/tools/run-e2e.sh
       - name: golden screenshots
@@ -112,9 +178,25 @@ jobs:
             crates/home-companion/out/golden/
           if-no-files-found: ignore
 
+  # The name main's protection knows. It must run also when one of the two fails: GitHub takes a skipped job as passed.
+  test-x86:
+    needs: [x86-units, x86-programs]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: both passed
+        env:
+          UNITS: ${{ needs.x86-units.result }}
+          PROGRAMS: ${{ needs.x86-programs.result }}
+        run: |
+          echo "x86-units: $UNITS, x86-programs: $PROGRAMS"
+          [ "$UNITS" = success ] && [ "$PROGRAMS" = success ]
+
   cross-aarch64:
     runs-on: ubuntu-24.04
     env:
+      CC_aarch64_unknown_linux_gnu: ccache aarch64-linux-gnu-gcc
+      CXX_aarch64_unknown_linux_gnu: ccache aarch64-linux-gnu-g++
       PKG_CONFIG_SYSROOT_DIR: /
       PKG_CONFIG_PATH: /usr/lib/aarch64-linux-gnu/pkgconfig
       PKG_CONFIG_ALLOW_CROSS: 1
@@ -126,6 +208,8 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - name: arm64 packages
+        # Usually a minute or two; once it hung for 35.
+        timeout-minutes: 10
         run: |
           sudo dpkg --add-architecture arm64
           # The default Ubuntu mirrors carry amd64 only: arm64 comes from ports.
@@ -136,7 +220,7 @@ jobs:
             'Architectures: arm64' 'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
             | sudo tee /etc/apt/sources.list.d/arm64.sources
           sudo apt-get update
-          sudo apt-get install -y crossbuild-essential-arm64 libasound2-dev:arm64 libudev-dev:arm64 \
+          sudo apt-get install -y ccache crossbuild-essential-arm64 libasound2-dev:arm64 libudev-dev:arm64 \
             libinput10:arm64 libxkbcommon-dev:arm64 libgbm-dev:arm64 libegl1-mesa-dev:arm64 \
             libgles2-mesa-dev:arm64 libdrm-dev:arm64 libfontconfig-dev:arm64 libfreetype-dev:arm64
           # libinput-dev:arm64 pulls libglib2.0-dev:arm64, whose tools clash with the runner's amd64 ones;
@@ -145,6 +229,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: aarch64
+      - name: the compiler, for ccache's key
+        run: echo "GCC_SUM=$(cat "$(command -v aarch64-linux-gnu-gcc)" "$(command -v aarch64-linux-gnu-g++)" | sha256sum | cut -c 1-16)" >>"$GITHUB_ENV"
+      - name: ccache's cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-aarch64-${{ env.GCC_SUM }}-${{ hashFiles('crates/wakeword/build.rs', 'crates/wakeword/src/mww_shim.*', 'crates/wakeword/tools/fetch-tflm.sh') }}
       - name: TFLite Micro cache
         uses: actions/cache@v6
         with:

@@ -209,7 +209,7 @@ impl Core {
         now: Instant,
     ) -> (Result<String, &'static str>, Vec<Act>) {
         let needs_mic = matches!(action, Action::Record | Action::Call | Action::Reply);
-        if needs_mic && (self.mic_muted || self.mic_switch_off) {
+        if needs_mic && self.mic_off() {
             return (Err("mic_off"), vec![]);
         }
         let voice = (action == Action::Message)
@@ -780,7 +780,7 @@ impl Core {
 
     /// The microphone opens for the intercom once the device is free.
     fn intercom_mic_open(&mut self) {
-        if self.mic_muted || self.mic_switch_off {
+        if self.mic_off() {
             log::info!(event = "intercom_mic_off"; "intercom: the microphone is off");
             self.ui(UiCommand::MicSwitch(false));
             let acts = self.intercom.hang_up(Instant::now()).1;

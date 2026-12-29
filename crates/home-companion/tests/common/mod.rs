@@ -11,9 +11,10 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use home_companion::brain_link::BrainPort;
 use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, MicMode, Phase, Summary, UiCommand, UiEvent,
 };
@@ -73,15 +74,26 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The brain's side of the port: every request, in order, with when it came.
+/// The brain's side of the port: every request, in order, with when it came, and handed on to
+/// the real brain if the test has one ([`Setup::brain`]).
 #[derive(Clone, Default)]
-pub struct FakeBrain(pub Arc<Mutex<Vec<(Instant, Value)>>>);
+pub struct FakeBrain(
+    pub Arc<Mutex<Vec<(Instant, Value)>>>,
+    Arc<OnceLock<Box<dyn BrainPort>>>,
+);
 
-impl home_companion::brain_link::BrainPort for FakeBrain {
+impl BrainPort for FakeBrain {
     fn send(&self, req: Value) {
-        self.0.lock().unwrap().push((Instant::now(), req));
+        self.0.lock().unwrap().push((Instant::now(), req.clone()));
+        if let Some(real) = self.1.get() {
+            real.send(req);
+        }
     }
 }
+
+/// A real brain behind the core's port: given the way to the core (what the screen forwards of
+/// the brain's events), where the core's requests go.
+pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort>>;
 
 impl FakeBrain {
     pub fn all(&self) -> Vec<Value> {
@@ -100,6 +112,16 @@ impl FakeBrain {
     }
 }
 
+/// Home Assistant's voice: what it is asked to say, in order (it never comes: the sounds play).
+#[derive(Clone, Default)]
+pub struct FakeVoice(pub Arc<Mutex<Vec<String>>>);
+
+impl home_companion::voice::VoiceLink for FakeVoice {
+    fn say(&self, _: u64, text: &str, _: bool) {
+        self.0.lock().unwrap().push(text.into());
+    }
+}
+
 /// The way to the other rooms: signals and recordings go in the brain's record (a recording as
 /// `intercom.send` with its number of samples), and a recording is played there at once.
 pub struct FakeRooms {
@@ -115,18 +137,18 @@ impl home_companion::intercom::Link for FakeRooms {
         HERE.into()
     }
     fn signal(&self, req: Value) {
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn ask_rooms(&self, _now: bool) {
         let req = serde_json::json!({"cmd": "intercom.rooms"});
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
     }
     fn send(&self, mut req: Value, pcm: Vec<i16>) {
         let call = req["call"].as_str().unwrap_or("").to_string();
         let id = req["id"].as_u64().unwrap_or(0);
         req["cmd"] = "intercom.send".into();
         req["samples"] = pcm.len().into();
-        home_companion::brain_link::BrainPort::send(&self.brain, req);
+        BrainPort::send(&self.brain, req);
         let done = home_companion::intercom::Cmd::Sent { call, id, ok: true };
         let _ = self
             .tx
@@ -145,6 +167,9 @@ pub struct Utt {
     pub partials: Vec<(f32, &'static str)>,
     /// The result at `E` (None: none), its words sure at `conf`, over the first speech span.
     pub final_text: Option<&'static str>,
+    /// The results at the `E`s after the first, each over its own speech span (none left:
+    /// `final_text` again).
+    pub then: Vec<&'static str>,
     pub conf: f32,
     /// The helper dies once it got this much audio.
     pub lost_at: Option<f32>,
@@ -157,6 +182,7 @@ impl Utt {
             speech: vec![(0.3, 1.3)],
             partials: Vec::new(),
             final_text: Some(text),
+            then: Vec::new(),
             conf: 1.0,
             lost_at: None,
         }
@@ -167,8 +193,16 @@ impl Utt {
             speech: Vec::new(),
             partials: Vec::new(),
             final_text: Some(""),
+            then: Vec::new(),
             conf: 1.0,
             lost_at: None,
+        }
+    }
+    /// A sound without words, then `text`, said over `at`.
+    pub fn after_a_sound(sound: (f32, f32), text: &'static str, at: (f32, f32)) -> Utt {
+        Utt {
+            then: vec![text],
+            ..Utt::says("").speech(&[sound, at])
         }
     }
     pub fn conf(mut self, c: f32) -> Utt {
@@ -206,6 +240,7 @@ struct ScriptState {
     id: u64,
     samples: usize,
     partials_sent: usize,
+    ends: usize,
     lost: bool,
 }
 
@@ -230,10 +265,11 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
             let _ = self.tx.lock().unwrap().send(e);
         };
         match r {
-            Request::Start(id) | Request::StartAnswer(id) => {
+            Request::Start(id) | Request::StartAnswer(id) | Request::StartCancelAnswer(id) => {
                 st.id = id;
                 st.samples = 0;
                 st.partials_sent = 0;
+                st.ends = 0;
                 st.n += 1;
             }
             Request::Audio(s) => {
@@ -259,8 +295,12 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
             }
             Request::End(id) => {
                 let u = self.utt(st.n - 1);
-                if let Some(text) = u.final_text {
-                    let (a, b) = u.speech.first().copied().unwrap_or((0.0, 0.0));
+                let nth = st.ends;
+                st.ends += 1;
+                let then = nth.checked_sub(1).and_then(|i| u.then.get(i));
+                if let Some(text) = then.copied().or(u.final_text) {
+                    let span = then.map_or(0, |_| nth);
+                    let (a, b) = u.speech.get(span).copied().unwrap_or((0.0, 0.0));
                     let t: Vec<&str> = text.split_whitespace().collect();
                     let d = (b - a) / t.len().max(1) as f32;
                     let words = t
@@ -282,12 +322,26 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
                     }));
                 }
             }
-            Request::Verify { .. } => {}
+            Request::Verify { id, .. } => {
+                let tx = self.tx.lock().unwrap().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(CHECK_TAKES);
+                    let _ = tx.send(CoreEvent::Reflex(ReflexEvent::Verify {
+                        id,
+                        text: "alfred".into(),
+                        known: true,
+                        ms: 3.0,
+                    }));
+                });
+            }
         }
         true
     }
     fn set_language(&self, _: &str) {}
 }
+
+/// How long [`ScriptReflex`]'s wake check takes: about 0.5 s of [`pump_mic`]'s audio.
+const CHECK_TAKES: Duration = Duration::from_millis(270);
 
 /// A helper that answers `text` (every word sure, covering 0-6 s) to each `E`.
 pub struct AnsweringReflex {
@@ -376,6 +430,9 @@ pub struct Setup {
     pub music: bool,
     /// The wake word is detected once, at the first home view.
     pub wake: bool,
+    /// That detection is checked first ([`ScriptReflex`] hears the name): the audio heard
+    /// meanwhile is in the utterance, before the listening cue.
+    pub checked: bool,
     /// An alarm set once for this very minute.
     pub alarm: bool,
     /// An alarm set once for this minute (seconds since the epoch).
@@ -384,6 +441,18 @@ pub struct Setup {
     pub alarm_ring: Option<Duration>,
     /// The timers kept in this file (None: in memory).
     pub timers: Option<std::path::PathBuf>,
+    /// The body's state directory (None: no settings).
+    pub state_dir: Option<std::path::PathBuf>,
+    /// The setup found that the voice goes only through the brain.
+    pub sealed: bool,
+    /// The brain said that it holds the device to its room.
+    pub held: bool,
+    /// The stop word is said once, as soon as it is listened for.
+    pub stop_word: bool,
+    /// The brain itself (None: only what it is sent is recorded).
+    pub brain: Option<Wire>,
+    /// There is a voice: what it says is in [`Run::said`].
+    pub voice: bool,
 }
 
 impl Setup {
@@ -398,10 +467,17 @@ impl Setup {
             listen_timeout: None,
             music: false,
             wake: false,
+            checked: false,
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
             timers: None,
+            state_dir: None,
+            sealed: false,
+            held: false,
+            stop_word: false,
+            brain: None,
+            voice: false,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -413,6 +489,11 @@ impl Setup {
     pub fn wake(mut self) -> Setup {
         self.wake = true;
         self
+    }
+    /// The same, with the wake check.
+    pub fn checked_wake(mut self) -> Setup {
+        self.checked = true;
+        self.wake()
     }
     /// The reflexes play `utts`, and the microphone speaks them.
     pub fn utts(mut self, utts: Vec<Utt>) -> Setup {
@@ -438,6 +519,8 @@ pub struct Run {
     /// started (its own clock starts a little later: an instant of the fake's `sent` is never
     /// later than the same instant here).
     pub port_at: Vec<(f64, Value)>,
+    /// What the voice was asked to say ([`Setup::voice`]).
+    pub said: Vec<String>,
 }
 
 impl Run {
@@ -519,6 +602,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let mic = Arc::new(MicControl::default());
+    let checked = setup.checked.then(|| mic.clone());
     let tx = core_tx.clone();
     let acfg = audio::AudioConfig {
         backend: audio::Backend::Null,
@@ -535,7 +619,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let player = audio.player();
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
-    let (wake, pump) = match setup.scripted_mic.clone() {
+    let (wake_thread, pump) = match setup.scripted_mic.clone() {
         None => (
             Some(
                 home_companion::wake_thread::spawn(
@@ -593,11 +677,14 @@ pub fn run_setup(setup: Setup) -> Run {
             link,
             &home_companion::config::ReflexesCfg::default(),
             repo.join("characters/alfred/grammar"),
-            repo.join("locales"),
             "it",
         )
     });
+    let said = FakeVoice::default();
     let brain = FakeBrain::default();
+    if let Some(wire) = setup.brain {
+        let _ = brain.1.set(wire(core_tx.clone()));
+    }
     let mut alarms = home_companion::alarms::Alarms::in_memory();
     if setup.alarm {
         // Not in a minute's last seconds: the core must see the same one.
@@ -612,8 +699,28 @@ pub fn run_setup(setup: Setup) -> Run {
         let at = home_companion::alarms::Now::at(t);
         alarms.add(at.hour as u8, at.minute as u8, 0);
     }
+    let presence = home_companion::ha::presence::Presence::default();
+    presence.set_sealed(setup.sealed);
+    presence.set_held(setup.held);
+    if setup.stop_word {
+        let (mic, tx, stop) = (mic.clone(), core_tx.clone(), pump_stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if mic.stop_listening() {
+                    let _ = tx.send(CoreEvent::StopWord(wakeword::Detection {
+                        name: "stop_alfred".into(),
+                        probability: 0.98,
+                        at_samples: 32_000,
+                        at: Duration::from_secs(2),
+                    }));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+    }
     let deps = Deps {
-        presence: Default::default(),
+        presence,
         sender: server.sender(),
         player,
         recorder: None,
@@ -629,7 +736,7 @@ pub fn run_setup(setup: Setup) -> Run {
             None => Timers::in_memory(),
         },
         alarms,
-        settings: None,
+        settings: (setup.state_dir.as_deref()).map(home_companion::settings::Settings::in_dir),
         volume: None,
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,
@@ -637,7 +744,9 @@ pub fn run_setup(setup: Setup) -> Run {
         music: None,
         radio: None,
         sounds: None,
-        voice: None,
+        voice: setup
+            .voice
+            .then(|| Box::new(said.clone()) as Box<dyn home_companion::voice::VoiceLink>),
         brain: Some(Box::new(brain.clone())),
         intercom: Some(Box::new(FakeRooms {
             brain: brain.clone(),
@@ -645,6 +754,8 @@ pub fn run_setup(setup: Setup) -> Run {
         })),
     };
     let mut core_cfg = CoreConfig {
+        locales_dir: repo.join("locales"),
+        language: "it".into(),
         bell_repeats: 2,
         bell_gap: Duration::from_millis(200),
         ..Default::default()
@@ -660,6 +771,13 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     if let Some(t) = setup.listen_timeout {
         core_cfg.listen_timeout = t;
+    }
+    if setup.checked {
+        core_cfg.wake_check = Some(home_companion::core::WakeCheckCfg {
+            phrase: "okay alfred".into(),
+            timeout: Duration::from_secs(3),
+            retry: Duration::from_secs(8),
+        });
     }
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
@@ -682,14 +800,15 @@ pub fn run_setup(setup: Setup) -> Run {
     let scenario = setup.scenario;
     let t0 = Instant::now();
     let ha = std::thread::spawn(move || fake_ha::run(addr, &scenario).unwrap());
-    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, setup.wake, &ha, &brain);
+    let wake = setup.wake.then_some(checked);
+    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, wake, &ha, &brain);
     let record = ha.join().unwrap();
     // Let the last events settle (a bell ending, a phase change).
     std::thread::sleep(Duration::from_millis(300));
     core_tx.send(CoreEvent::Quit).unwrap();
     let summary = core.join().unwrap();
     pump_stop.store(true, Ordering::SeqCst);
-    if let Some(w) = wake {
+    if let Some(w) = wake_thread {
         w.join().unwrap();
     }
     if let Some(p) = pump {
@@ -714,6 +833,7 @@ pub fn run_setup(setup: Setup) -> Run {
             .into_iter()
             .map(|(at, r)| (at.saturating_duration_since(t0).as_secs_f64(), r))
             .collect(),
+        said: said.0.lock().unwrap().clone(),
     }
 }
 
@@ -744,8 +864,8 @@ fn pump_mic(mic: &MicControl, tx: &Sender<CoreEvent>, stop: &AtomicBool, utts: V
     }
 }
 
-/// The wake thread's detection, with no audio before it (no wake check).
-fn wake_word() -> CoreEvent {
+/// The wake thread's detection, with the `audio` before it (none: no wake check).
+fn wake_word(audio: Vec<i16>) -> CoreEvent {
     CoreEvent::WakeWord(
         wakeword::Detection {
             name: "okay_alfred".into(),
@@ -753,16 +873,18 @@ fn wake_word() -> CoreEvent {
             at_samples: 32_000,
             at: Duration::from_secs(2),
         },
-        Vec::new(),
+        audio,
     )
 }
 
-/// Watches the screen commands and injects the events; returns every command seen.
+/// Watches the screen commands and injects the events; returns every command seen. `wake`: the
+/// wake word at the first home view, checked if with the microphone (which streams from then on,
+/// as the wake thread has it).
 fn drive(
     ui: &Receiver<UiCommand>,
     core: &Sender<CoreEvent>,
     presses: &[Press],
-    mut wake: bool,
+    mut wake: Option<Option<Arc<MicControl>>>,
     ha: &std::thread::JoinHandle<Record>,
     brain: &FakeBrain,
 ) -> Vec<UiCommand> {
@@ -775,10 +897,15 @@ fn drive(
         if let Some(c) = &got {
             seen.push(c.clone());
         }
-        if wake && got == Some(UiCommand::View(Phase::Home)) {
-            wake = false;
+        if got == Some(UiCommand::View(Phase::Home))
+            && let Some(checked) = wake.take()
+        {
             std::thread::sleep(Duration::from_millis(100));
-            core.send(wake_word()).unwrap();
+            let audio = checked.as_ref().map_or(0, |_| 16_000);
+            core.send(wake_word(vec![0; audio])).unwrap();
+            if let Some(mic) = checked {
+                mic.set(MicMode::Stream);
+            }
         }
         let Some(p) = presses.get(next) else {
             continue;
@@ -803,6 +930,9 @@ fn drive(
             .filter(|c| matches!(c, UiCommand::View(_)))
             .collect::<Vec<_>>()
     );
-    assert!(!wake, "no home view: the wake word was not injected");
+    assert!(
+        wake.is_none(),
+        "no home view: the wake word was not injected"
+    );
     seen
 }

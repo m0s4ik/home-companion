@@ -20,6 +20,8 @@
   changes made: [sounds/ambient/CREDITS.md](../sounds/ambient/CREDITS.md). White and pink noise are generated.
 - Wake word "Okay Alfred": [Tater Totterson](https://github.com/TaterTotterson/Tater-Wake-Words) (MIT); "stop":
   ESPHome's (Apache-2.0).
+- The house commands for later: the time of grace and the states of a command follow the idea of
+  [ha-at](https://github.com/wonderslug/ha-at) by Brian Towles (MIT); no code of it is used.
 - ⚠️ The stop words **"basta" and "stop_alfred"** were trained here on synthetic speech that includes some
   [Piper](https://github.com/rhasspy/piper) voices whose datasets allow **non-commercial use only**. Fine for a
   personal device; if you build something commercial, retrain them (see

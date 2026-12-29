@@ -23,13 +23,23 @@
 #   MDI_JS=<file>      @mdi/js 7.4.47's mdi.js, for the board's icons (opt/icons/mdi.json, made by
 #                      tools/make-board-icons.py); without it npm is needed: `npm pack @mdi/js@7.4.47` fetches it
 #   JOBS=<n>           cargo's jobs (default 6)
+#   ONLY=<part>        builds only a part of the programs, into out-dir (default out/programs): software (the body
+#                      without the GPU), gpu (the other one) or helpers (brain, panel, reflex)
+#   PROGRAMS=<dir>     the programs of the three parts, built with ONLY from this commit and with this rustc: taken
+#                      from there. The release workflow builds the parts at the same time, each on its own machine
 # The Vosk language models are not in the bundle (~50-90 MB each): install.sh downloads them.
 set -eu
 umask 022 # the bundle's permissions, whoever builds it
 
 VERSION=${1:?usage: build-bundle.sh <version> [out-dir]}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=$(mkdir -p "${2:-$ROOT/out/release}" && cd "${2:-$ROOT/out/release}" && pwd)
+ONLY=${ONLY:-}
+case "$ONLY" in
+'') DIR=${2:-$ROOT/out/release} ;;
+software | gpu | helpers) DIR=${2:-$ROOT/out/programs} ;;
+*) echo "ONLY: software, gpu or helpers" >&2; exit 2 ;;
+esac
+OUT=$(mkdir -p "$DIR" && cd "$DIR" && pwd)
 NAME=home-companion-$VERSION-arm64
 STAGE=$OUT/$NAME
 TARGET=aarch64-unknown-linux-gnu
@@ -45,7 +55,9 @@ CRATE=$(sed -n 's/^version *= *"\(.*\)"/\1/p' crates/home-companion/Cargo.toml |
 check_mdi() {
     head -n 1 "$1" | grep -q 'Material Design Icons v7.4.47' || { echo "$1: not @mdi/js 7.4.47" >&2; exit 1; }
 }
-if [ -n "${MDI_JS:-}" ]; then
+if [ -n "$ONLY" ]; then
+    : # no icons in the programs
+elif [ -n "${MDI_JS:-}" ]; then
     { [ -f "$MDI_JS" ] && [ -r "$MDI_JS" ]; } || { echo "MDI_JS=$MDI_JS: not a readable file" >&2; exit 1; }
     check_mdi "$MDI_JS"
 elif ! command -v npm >/dev/null 2>&1; then
@@ -60,23 +72,72 @@ if git status --porcelain --untracked-files=no | grep -q .; then DIRTY=+dirty; f
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_BUILD_JOBS="${JOBS:-6}"
 export PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PKG_CONFIG_ALLOW_CROSS=1
 
-echo "== binaries ($TARGET)"
-[ -f crates/spike-native/third_party/vosk/aarch64/libvosk.so ] || crates/spike-native/tools/fetch-vosk.sh
-rm -rf "$STAGE" "$OUT/$NAME.tar.gz" "$OUT/SHA256SUMS"
-mkdir -p "$STAGE/opt/lib" "$STAGE/opt/airplay" "$STAGE/packaging" "$STAGE/tools" "$STAGE/licenses" "$STAGE/source"
-# The two bodies have the same path in target/: the first is taken before the second is built
-cargo build -q --release --target $TARGET -p home-companion --no-default-features --features fbdev
-$STRIP -o "$STAGE/opt/home-companion-software" "$REL/home-companion"
-cargo build -q --release --target $TARGET -p home-companion --no-default-features --features fbdev,gpu
-cargo build -q --release --target $TARGET -p brain
-cargo build -q --release --target $TARGET -p panel
-cargo build -q --release --target $TARGET -p reflex --features vosk --bin home-companion-reflex
-git checkout -q Cargo.lock 2>/dev/null || true
+VOSK=crates/spike-native/third_party/vosk/aarch64/libvosk.so
+# build PART DIR: the part's programs, stripped, in DIR
+build() {
+    case "$1" in
+    software)
+        cargo build -q --release --target $TARGET -p home-companion --no-default-features --features fbdev
+        $STRIP -o "$2/home-companion-software" "$REL/home-companion"
+        ;;
+    gpu)
+        cargo build -q --release --target $TARGET -p home-companion --no-default-features --features fbdev,gpu
+        $STRIP -o "$2/home-companion" "$REL/home-companion"
+        ;;
+    helpers)
+        cargo build -q --release --target $TARGET -p brain
+        cargo build -q --release --target $TARGET -p panel
+        cargo build -q --release --target $TARGET -p reflex --features vosk --bin home-companion-reflex
+        for b in home-companion-brain home-companion-panel home-companion-reflex; do
+            $STRIP -o "$2/$b" "$REL/$b"
+        done
+        ;;
+    esac
+    git checkout -q Cargo.lock 2>/dev/null || true
+}
+# What a part was built from: the three and the bundle must say the same
+from() { echo "home-companion $VERSION, commit $COMMIT$DIRTY, $(rustc -V)"; }
 
-for b in home-companion home-companion-brain home-companion-reflex home-companion-panel; do
-    $STRIP -o "$STAGE/opt/$b" "$REL/$b"
+case "$ONLY" in
+'' | helpers) [ -f "$VOSK" ] || crates/spike-native/tools/fetch-vosk.sh ;;
+esac
+if [ -n "$ONLY" ]; then
+    echo "== $ONLY ($TARGET)"
+    rm -f "$OUT/$ONLY.from"
+    build "$ONLY" "$OUT"
+    from >"$OUT/$ONLY.from"
+    ls -l "$OUT"
+    exit 0
+fi
+
+rm -rf "$STAGE" "$OUT/$NAME.tar.gz" "$OUT/SHA256SUMS"
+echo "== the crates in the programs"
+# For THIRD-PARTY.md, before anything else: with PROGRAMS nothing has fetched the crates yet, and a network that fails
+# must stop the build, not shorten the list
+cargo fetch -q --locked --target $TARGET
+CRATES=$(mktemp)
+trap 'rm -f "$CRATES"' EXIT
+for spec in "home-companion --no-default-features --features fbdev,gpu" "brain" "panel" "reflex --features vosk"; do
+    # shellcheck disable=SC2086
+    cargo tree -q --locked -p $spec --target $TARGET -e normal --prefix none -f '{p}|{l}' >>"$CRATES"
 done
-install -m 0755 crates/spike-native/third_party/vosk/aarch64/libvosk.so "$STAGE/opt/lib/libvosk.so"
+[ -s "$CRATES" ] || { echo "cargo tree: no crates" >&2; exit 1; }
+
+echo "== binaries ($TARGET)"
+mkdir -p "$STAGE/opt/lib" "$STAGE/opt/airplay" "$STAGE/packaging" "$STAGE/tools" "$STAGE/licenses" "$STAGE/source"
+if [ -n "${PROGRAMS:-}" ]; then
+    for part in software gpu helpers; do
+        [ "$(cat "$PROGRAMS/$part.from")" = "$(from)" ] ||
+            { echo "$PROGRAMS: $part is from \"$(cat "$PROGRAMS/$part.from")\", not from \"$(from)\"" >&2; exit 1; }
+    done
+    for b in home-companion home-companion-software home-companion-brain home-companion-reflex home-companion-panel; do
+        install -m 0755 "$PROGRAMS/$b" "$STAGE/opt/$b"
+    done
+else
+    # The two bodies have the same path in target/: the first is taken before the second is built
+    for part in software gpu helpers; do build "$part" "$STAGE/opt"; done
+fi
+install -m 0755 "$VOSK" "$STAGE/opt/lib/libvosk.so"
 # The libraries the two bodies ask for (the same check as in .github/workflows/ci.yml): a new one would stop
 # the program before it starts on a device that does not have it
 check_needed() {
@@ -182,10 +243,7 @@ cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.s
     echo
     echo "## Rust crates compiled into the binaries (name version | licence)"
     echo
-    for spec in "home-companion --no-default-features --features fbdev,gpu" "brain" "reflex --features vosk"; do
-        # shellcheck disable=SC2086
-        cargo tree -p $spec --target $TARGET -e normal --prefix none -f '{p}|{l}' 2>/dev/null
-    done | sed -e 's/ (\*)$//' -e 's/ (\/[^)]*)//' -e 's/ (proc-macro)//' | sort -u | sed 's/^/- /'
+    sed -e 's/ (\*)$//' -e 's/ (\/[^)]*)//' -e 's/ (proc-macro)//' "$CRATES" | sort -u | sed 's/^/- /'
 } >"$STAGE/THIRD-PARTY.md"
 printf 'version=%s\ncommit=%s%s\nbuilt=%s\nweb_helper=%s\n' "$VERSION" "$COMMIT" "$DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$WEB_FROM" | sed "s|$ROOT/||; s|$HOME|~|" >"$STAGE/VERSION"

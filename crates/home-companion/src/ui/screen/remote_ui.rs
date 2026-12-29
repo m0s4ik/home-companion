@@ -246,6 +246,11 @@ impl<S: Screen> Ui<S> {
     /// `screen.home` from the remote: the home, when remote::home_allowed says so (the access
     /// dialog stays: it is for whoever is in front of the screen).
     pub(super) fn remote_home_now(&self) -> Result<(), crate::panel::remote::Refusal> {
+        // An install under way keeps its page; what is over it closes.
+        let held = self.update_holds();
+        if held && !crate::ui::webview::visible() {
+            return Err(crate::panel::remote::Refusal::HomeHere);
+        }
         let now = std::time::Instant::now();
         {
             let mut r = self.remote.borrow_mut();
@@ -260,7 +265,7 @@ impl<S: Screen> Ui<S> {
         if crate::ui::webview::visible() {
             crate::ui::webview::request_home();
         }
-        if self.screen.get_dialog() != "panel-ask" {
+        if !held && self.screen.get_dialog() != "panel-ask" {
             self.screen.set_page("home");
         }
         Ok(())
@@ -504,6 +509,8 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     // screen's own switches) and Home Assistant's linking QR code.
     ("panel", Some("code")),
     ("setup", Some("code")),
+    // Only its own room: a PIN is typed there.
+    ("room-lock", Some("code")),
     // Home Assistant's link (Configure, Repair, Unlink) and its choices: in front of it.
     ("ha", Some("ha_setup")),
     ("ha-pick", Some("ha_setup")),
@@ -512,6 +519,7 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("find-ha", Some("setup")),
     // What runs on the device is chosen in front of it.
     ("update", Some("update")),
+    ("updating", Some("update")),
     ("mirror", Some("mirror")),
 ];
 
@@ -525,11 +533,11 @@ pub(crate) fn remote_page(page: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Every page companion.slint draws, by the names it compares the page with.
-    fn slint_pages() -> std::collections::BTreeSet<String> {
+    pub(in crate::ui::screen) fn slint_pages() -> std::collections::BTreeSet<String> {
         let src = include_str!("../../../../spike-ui/ui/companion.slint");
         let mut pages = std::collections::BTreeSet::new();
         for pat in ["page == \"", "page = \""] {

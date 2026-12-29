@@ -12,7 +12,7 @@
 //!   next turn, executed by the brain itself, not by the model. The command is free text, so the
 //!   domains are recognised by their words (Italian and English).
 
-pub use ::safety::{Gate, SafetyCfg};
+pub use ::safety::{Gate, SafetyCfg, acts_anywhere};
 
 fn invisible(c: char) -> bool {
     matches!(c,

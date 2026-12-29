@@ -13,7 +13,9 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::aim::{Aim, Call};
 use crate::ha::Entity;
+use crate::later::{Days, Timing, Zone};
 
 /// One thing to do: a canonical service with its checked data, on one exposed entity.
 #[derive(Debug, Clone, PartialEq)]
@@ -262,12 +264,13 @@ fn strings(v: Option<&Value>) -> Vec<String> {
 }
 
 /// `home_control`'s arguments → the actions to gate: `entity_id` and/or `entity_ids` (names
-/// instead of ids are resolved), else `area` (+ `domain`, default light). A group whose members
-/// are all in the list goes (its lights are done one by one); duplicates go. Every target must
-/// take the service, or nothing is done; except the ones `never` says are never controlled by
-/// voice (a lock has no services here): they come back as they are, to be named as refused.
+/// instead of ids are resolved), else `area` (+ `domain`, default light); which devices those
+/// are, [`Aim`] says. A group whose members are all in the list goes (its lights are done one by
+/// one); duplicates go. Every target must take the service, or nothing is done; except the ones
+/// `never` says are never controlled by voice (a lock has no services here): they come back as
+/// they are, to be named as refused.
 pub fn plan(
-    exposed: &[Entity],
+    aim: &Aim,
     args: &Value,
     never: &dyn Fn(&Entity) -> bool,
 ) -> Result<Vec<Action>, String> {
@@ -278,39 +281,32 @@ pub fn plan(
     }
     let mut ids = strings(args.get("entity_id"));
     ids.extend(strings(args.get("entity_ids")));
-    let mut targets: Vec<Entity> = Vec::new();
-    if !ids.is_empty() {
-        for id in &ids {
-            targets.push(crate::agent::resolve_entity(exposed, id)?.clone());
-        }
-    } else {
-        let area = get("area").to_lowercase();
-        if area.is_empty() {
-            return Err("entity_id, entity_ids or area: which devices?".into());
-        }
-        let domain = match get("domain").trim_end_matches('.') {
-            "" => "light".to_string(),
-            d => d.to_lowercase(),
-        };
-        targets = exposed
-            .iter()
-            .filter(|e| e.area.trim().to_lowercase() == area && e.domain() == domain)
-            .cloned()
-            .collect();
-        if targets.is_empty() {
-            let mut areas: Vec<&str> = exposed
-                .iter()
-                .map(|e| e.area.as_str())
-                .filter(|a| !a.is_empty())
-                .collect();
-            areas.sort_unstable();
-            areas.dedup();
-            return Err(format!(
-                "no exposed {domain} in area {area:?}; areas: {}",
-                areas.join(", ")
-            ));
+    let mut domain = get("domain").trim_end_matches('.').to_lowercase();
+    let area = get("area");
+    let heard = aim.said.is_some();
+    // "light" for "turn on the light" is a kind, not a device.
+    if let [one] = ids.as_slice() {
+        let kind = one.trim_end_matches('.').to_lowercase();
+        if heard && row(&kind).is_some() && aim.is_kind(&kind, area) {
+            domain = kind;
+            ids.clear();
         }
     }
+    let can = |domain: &str| canonical(domain, service).is_ok();
+    if domain.is_empty() {
+        // Lights, or the first kind that takes the service ("close_cover").
+        let first = SERVICES.iter().map(|(d, _)| *d).find(|d| can(d));
+        domain = first.filter(|_| heard).unwrap_or("light").into();
+    }
+    let words = args.get("place_words").filter(|w| !w.is_null());
+    let call = Call {
+        ids,
+        area,
+        domain: &domain,
+        words: words.map(|w| strings(Some(w)).join(" ")),
+        except: strings(args.get("except")),
+    };
+    let mut targets = aim.targets(&call, &|e| can(e.domain()))?;
     let mut seen: Vec<String> = Vec::new();
     targets.retain(|e| {
         let new = !seen.contains(&e.entity_id);
@@ -438,27 +434,21 @@ fn kind_plural(e: &Entity, lang: Lang) -> &'static str {
     lang.pick(it, en, nl, de)
 }
 
-/// The question for several actions: one service on up to three devices names them ("Chiudo
-/// A, B e C?"), on more counts them by kind and room ("Chiudo 5 tapparelle in Salone?"); mixed services: "Confermo 3
-/// comandi?".
-pub fn question_text(actions: &[Action], lang: Lang) -> String {
+/// All the actions do the same thing: one service with the same data.
+fn one_service(actions: &[Action]) -> bool {
+    actions
+        .iter()
+        .all(|a| a.service == actions[0].service && a.data == actions[0].data)
+}
+
+/// The devices of the actions in words: up to three by name ("A, B e C"), more by kind and room
+/// ("5 tapparelle in Salone").
+fn devices_text(actions: &[Action], lang: Lang) -> String {
     let Some(first) = actions.first() else {
         return String::new();
     };
-    let same = actions
-        .iter()
-        .all(|a| a.service == first.service && a.data == first.data);
-    if !same {
-        let n = actions.len();
-        return match lang {
-            Lang::It => format!("Confermo {n} comandi?"),
-            Lang::En => format!("Confirm {n} commands?"),
-            Lang::Nl => format!("{n} opdrachten bevestigen?"),
-            Lang::De => format!("{n} Befehle bestätigen?"),
-        };
-    }
     let names: Vec<String> = actions.iter().map(|a| a.entity.full_name()).collect();
-    let who = match names.as_slice() {
+    match names.as_slice() {
         [one] => one.clone(),
         many if many.len() <= 3 => {
             let (last, rest) = many.split_last().unwrap_or((&many[0], &[]));
@@ -486,8 +476,560 @@ pub fn question_text(actions: &[Action], lang: Lang) -> String {
                 format!("{} {noun}", many.len())
             }
         }
+    }
+}
+
+/// The question for several actions: one service on up to three devices names them ("Chiudo
+/// A, B e C?"), on more counts them by kind and room ("Chiudo 5 tapparelle in Salone?"); mixed services: "Confermo 3
+/// comandi?".
+pub fn question_text(actions: &[Action], lang: Lang) -> String {
+    let Some(first) = actions.first() else {
+        return String::new();
     };
+    if !one_service(actions) {
+        let n = actions.len();
+        return match lang {
+            Lang::It => format!("Confermo {n} comandi?"),
+            Lang::En => format!("Confirm {n} commands?"),
+            Lang::Nl => format!("{n} opdrachten bevestigen?"),
+            Lang::De => format!("{n} Befehle bestätigen?"),
+        };
+    }
+    let who = devices_text(actions, lang);
     confirm_question(&who, &first.service, &first.data, lang)
+}
+
+/// What a command does to `who`, as the sentence of [`pin_text`] needs it ("spegnere Luce
+/// salone", "turn off Living room light", "Lamp uit te zetten", "Lampe auszuschalten"); None for
+/// a service without a verb here.
+fn doing(who: &str, action: &Action, lang: Lang) -> Option<String> {
+    let number = |k: &str| action.data.get(k).and_then(Value::as_f64);
+    // Around the device's name: (before, after) in each language.
+    let around = |it: &str, en: &str, nl: &str, de: &str| match lang {
+        Lang::It => format!("{it} {who}"),
+        Lang::En => format!("{en} {who}"),
+        Lang::Nl => format!("{who} {nl}"),
+        Lang::De => format!("{who} {de}"),
+    };
+    let position = number("position");
+    Some(match (action.service.as_str(), action.entity.domain()) {
+        ("turn_on", "scene") => around("attivare", "activate", "te activeren", "zu aktivieren"),
+        ("turn_on", "script") => around("avviare", "run", "te starten", "zu starten"),
+        ("turn_on", _) => around("accendere", "turn on", "aan te zetten", "einzuschalten"),
+        ("turn_off", _) => around("spegnere", "turn off", "uit te zetten", "auszuschalten"),
+        ("open_cover" | "open_valve", _) => around("aprire", "open", "te openen", "zu öffnen"),
+        ("close_cover" | "close_valve", _) => {
+            around("chiudere", "close", "te sluiten", "zu schließen")
+        }
+        ("stop_cover" | "stop_valve", _) => around("fermare", "stop", "te stoppen", "zu stoppen"),
+        ("set_cover_position" | "set_valve_position", _) => match position? {
+            0.0 => around("chiudere", "close", "te sluiten", "zu schließen"),
+            100.0 => around("aprire", "open", "te openen", "zu öffnen"),
+            p => match lang {
+                Lang::It => format!("spostare {who} al {p}%"),
+                Lang::En => format!("move {who} to {p}%"),
+                Lang::Nl => format!("{who} naar {p}% te zetten"),
+                Lang::De => format!("{who} auf {p}% zu stellen"),
+            },
+        },
+        ("set_temperature", _) => {
+            let t = number("temperature")?.to_string();
+            match lang {
+                Lang::It => format!("portare {who} a {}°", t.replace('.', ",")),
+                Lang::En => format!("set {who} to {t}°"),
+                Lang::Nl => format!("{who} op {}° te zetten", t.replace('.', ",")),
+                Lang::De => format!("{who} auf {}° zu stellen", t.replace('.', ",")),
+            }
+        }
+        ("press", _) => match lang {
+            Lang::It => format!("premere {who}"),
+            Lang::En => format!("press {who}"),
+            Lang::Nl => format!("op {who} te drukken"),
+            Lang::De => format!("{who} zu drücken"),
+        },
+        _ => return None,
+    })
+}
+
+/// What a question that needs the PIN says ([`crate::question::Needs::Pin`]): what would be done
+/// and to what, so that whoever types the PIN knows what for ("Per spegnere Luce salone serve il
+/// PIN."); without a verb for it, or with mixed services, the devices alone ("Per Radio salone
+/// serve il PIN."). A statement, not a question: a yes is no answer to it.
+pub fn pin_text(actions: &[Action], lang: Lang) -> String {
+    let Some(first) = actions.first() else {
+        return String::new();
+    };
+    let who = devices_text(actions, lang);
+    let what = one_service(actions)
+        .then(|| doing(&who, first, lang))
+        .flatten();
+    match (what, lang) {
+        (Some(w), Lang::It) => format!("Per {w} serve il PIN."),
+        (Some(w), Lang::En) => format!("To {w}, the PIN is needed."),
+        (Some(w), Lang::Nl) => format!("Om {w} is de pincode nodig."),
+        (Some(w), Lang::De) => format!("Um {w}, ist die PIN nötig."),
+        (None, Lang::It) => format!("Per {who} serve il PIN."),
+        (None, Lang::En) => format!("For {who}, the PIN is needed."),
+        (None, Lang::Nl) => format!("Voor {who} is de pincode nodig."),
+        (None, Lang::De) => format!("Für {who} ist die PIN nötig."),
+    }
+}
+
+// ------------------------------------------------------------ commands for later: their words
+
+/// What a command does, as the name of its row in the list and in Home Assistant ("Chiudi
+/// Tapparella salone", "Living room blind to 20%", "Lampe ausschalten"); a service without a verb
+/// here keeps its own words.
+pub fn title(actions: &[Action], lang: Lang) -> String {
+    let Some(first) = actions.first() else {
+        return String::new();
+    };
+    let who = devices_text(actions, lang);
+    let number = |k: &str| first.data.get(k).and_then(Value::as_f64);
+    let to = |it: &str, en: &str, nl: &str, de: &str, what: String| {
+        format!("{who} {} {what}", lang.pick(it, en, nl, de))
+    };
+    let verb = match (first.service.as_str(), first.entity.domain()) {
+        ("turn_on", "scene") => ("Attiva", "Activate", "activeren", "aktivieren"),
+        ("turn_on", "script") => ("Avvia", "Run", "starten", "starten"),
+        ("turn_on", _) => ("Accendi", "Turn on", "aanzetten", "einschalten"),
+        ("turn_off", _) => ("Spegni", "Turn off", "uitzetten", "ausschalten"),
+        ("open_cover" | "open_valve", _) => ("Apri", "Open", "openen", "öffnen"),
+        ("close_cover" | "close_valve", _) => ("Chiudi", "Close", "sluiten", "schließen"),
+        ("stop_cover" | "stop_valve", _) => ("Ferma", "Stop", "stoppen", "stoppen"),
+        ("press", _) => ("Premi", "Press", "indrukken", "drücken"),
+        ("set_cover_position" | "set_valve_position", _) => match number("position") {
+            Some(0.0) => ("Chiudi", "Close", "sluiten", "schließen"),
+            Some(100.0) => ("Apri", "Open", "openen", "öffnen"),
+            p => return to("al", "to", "naar", "auf", format!("{}%", p.unwrap_or(0.0))),
+        },
+        ("set_temperature", _) if number("temperature").is_some() => {
+            let t = number("temperature").unwrap_or(0.0).to_string();
+            let t = lang.pick(
+                t.replace('.', ","),
+                t.clone(),
+                t.replace('.', ","),
+                t.replace('.', ","),
+            );
+            return to("a", "to", "op", "auf", format!("{t}°"));
+        }
+        (service, _) => return format!("{who}: {}", service.replace('_', " ")),
+    };
+    // "Accendi Luce cucina al 30%".
+    let level = match (first.service.as_str(), number("brightness_pct")) {
+        ("turn_on", Some(p)) => {
+            format!(" {} {p}%", lang.pick("al", "at", "op", "auf"))
+        }
+        _ => String::new(),
+    };
+    match lang {
+        Lang::It => format!("{} {who}{level}", verb.0),
+        Lang::En => format!("{} {who}{level}", verb.1),
+        Lang::Nl => format!("{who} {}{level}", verb.2),
+        Lang::De => format!("{who}{level} {}", verb.3),
+    }
+}
+
+const DAY: i64 = 86_400;
+const IT_DAYS: [&str; 7] = [
+    "lunedì",
+    "martedì",
+    "mercoledì",
+    "giovedì",
+    "venerdì",
+    "sabato",
+    "domenica",
+];
+const EN_DAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
+const NL_DAYS: [&str; 7] = [
+    "maandag",
+    "dinsdag",
+    "woensdag",
+    "donderdag",
+    "vrijdag",
+    "zaterdag",
+    "zondag",
+];
+const DE_DAYS: [&str; 7] = [
+    "Montag",
+    "Dienstag",
+    "Mittwoch",
+    "Donnerstag",
+    "Freitag",
+    "Samstag",
+    "Sonntag",
+];
+const IT_MONTHS: [&str; 12] = [
+    "gennaio",
+    "febbraio",
+    "marzo",
+    "aprile",
+    "maggio",
+    "giugno",
+    "luglio",
+    "agosto",
+    "settembre",
+    "ottobre",
+    "novembre",
+    "dicembre",
+];
+const EN_MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const NL_MONTHS: [&str; 12] = [
+    "januari",
+    "februari",
+    "maart",
+    "april",
+    "mei",
+    "juni",
+    "juli",
+    "augustus",
+    "september",
+    "oktober",
+    "november",
+    "december",
+];
+const DE_MONTHS: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+
+/// The name of a day of the week (0 = Monday).
+fn weekday_name(d: i64, lang: Lang) -> &'static str {
+    lang.pick(IT_DAYS, EN_DAYS, NL_DAYS, DE_DAYS)[d.rem_euclid(7) as usize]
+}
+
+/// A date without its preposition: "3 gennaio", "January 3", "3 januari", "3. Januar", with the
+/// year when it is not the one of `today` (days since 1970-01-01).
+fn date_text(day: i64, today: i64, lang: Lang) -> String {
+    let text = crate::later::date(day);
+    let part = |r: std::ops::Range<usize>| text.get(r).and_then(|s| s.parse::<usize>().ok());
+    let month = part(5..7).unwrap_or(1).clamp(1, 12) - 1;
+    let d = part(8..10).unwrap_or(1);
+    let year = match text.get(..4) {
+        Some(y) if crate::later::date(today).get(..4) != Some(y) => {
+            format!("{}{y}", if lang == Lang::En { ", " } else { " " })
+        }
+        _ => String::new(),
+    };
+    match lang {
+        Lang::It if d == 1 => format!("1° {}{year}", IT_MONTHS[month]),
+        Lang::It => format!("{d} {}{year}", IT_MONTHS[month]),
+        Lang::En => format!("{} {d}{year}", EN_MONTHS[month]),
+        Lang::Nl => format!("{d} {}{year}", NL_MONTHS[month]),
+        Lang::De => format!("{d}. {}{year}", DE_MONTHS[month]),
+    }
+}
+
+/// `date_text` with "the": "il 3 gennaio", "l'8 gennaio".
+fn it_date(prefix: (&str, &str), date: &str) -> String {
+    let vowel = date.starts_with("8 ") || date.starts_with("11 ");
+    if vowel {
+        format!("{}{date}", prefix.1)
+    } else {
+        format!("{} {date}", prefix.0)
+    }
+}
+
+/// When a command runs, to begin a sentence with: "Domani alle 8:00", "On Monday at 8:00", "Dal
+/// lunedì al venerdì alle 7:30". A repeating one that begins later than its next natural time
+/// says from when.
+pub fn when_text(timing: &Timing, now: i64, zone: Zone, lang: Lang) -> String {
+    let local = |t: i64| t + zone(t);
+    let today = local(now).div_euclid(DAY);
+    let (second, days) = match *timing {
+        Timing::Once { at, offset } => ((at + offset).rem_euclid(DAY), None),
+        Timing::Every { days, second, .. } => (second as i64, Some(days)),
+    };
+    let hour = second / 3600;
+    let clock = format!("{hour}:{:02}", second % 3600 / 60);
+    let at = match lang {
+        Lang::It if hour == 1 => format!("all'{clock}"),
+        Lang::It => format!("alle {clock}"),
+        Lang::En => format!("at {clock}"),
+        Lang::Nl => format!("om {clock}"),
+        Lang::De => format!("um {clock} Uhr"),
+    };
+    let day = match (days, *timing) {
+        (None, Timing::Once { at, offset }) => {
+            let day = (at + offset).div_euclid(DAY);
+            match day - today {
+                0 => lang.pick("Oggi", "Today", "Vandaag", "Heute").to_string(),
+                1 => lang
+                    .pick("Domani", "Tomorrow", "Morgen", "Morgen")
+                    .to_string(),
+                2..=6 => {
+                    let d = weekday_name(day + 3, lang);
+                    match lang {
+                        Lang::En => format!("On {d}"),
+                        Lang::De => format!("Am {d}"),
+                        _ => capital(d),
+                    }
+                }
+                _ => {
+                    let d = date_text(day, today, lang);
+                    match lang {
+                        Lang::It => it_date(("Il", "L'"), &d),
+                        Lang::En => format!("On {d}"),
+                        Lang::Nl => format!("Op {d}"),
+                        Lang::De => format!("Am {d}"),
+                    }
+                }
+            }
+        }
+        (Some(Days::All), _) => lang
+            .pick("Ogni giorno", "Every day", "Elke dag", "Jeden Tag")
+            .to_string(),
+        (Some(Days::Weekdays), _) => lang
+            .pick(
+                "Dal lunedì al venerdì",
+                "Monday to Friday",
+                "Maandag tot en met vrijdag",
+                "Montag bis Freitag",
+            )
+            .to_string(),
+        (Some(Days::Weekend), _) => lang
+            .pick(
+                "Sabato e domenica",
+                "Saturday and Sunday",
+                "Zaterdag en zondag",
+                "Samstag und Sonntag",
+            )
+            .to_string(),
+        (Some(Days::One(d)), _) => {
+            let d = weekday_name(d as i64, lang);
+            match lang {
+                Lang::It => format!("Ogni {d}"),
+                Lang::En => format!("Every {d}"),
+                Lang::Nl => format!("Elke {d}"),
+                Lang::De => format!("Jeden {d}"),
+            }
+        }
+        (None, Timing::Every { .. }) => String::new(),
+    };
+    // "Every day at 8:00" that begins next month is not every day.
+    let from = match *timing {
+        Timing::Every { days, second, .. } => {
+            let soon = Timing::Every {
+                days,
+                from: today,
+                second,
+            };
+            let first = timing.next(now, zone);
+            first.filter(|_| first != soon.next(now, zone))
+        }
+        Timing::Once { .. } => None,
+    };
+    let from = from.map_or(String::new(), |t| {
+        let d = date_text(local(t).div_euclid(DAY), today, lang);
+        match lang {
+            Lang::It => format!(" {}", it_date(("dal", "dall'"), &d)),
+            Lang::En => format!(" from {d}"),
+            Lang::Nl => format!(" vanaf {d}"),
+            Lang::De => format!(" ab dem {d}"),
+        }
+    });
+    format!("{day} {at}{from}")
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+fn small(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or(String::new(), |f| f.to_lowercase().chain(c).collect())
+}
+
+/// The question before a command for later: what [`question_text`] asks, with the day and the
+/// time in front ("Domani alle 8:00 chiudo Tapparella salone?", "Tomorrow at 8:00, close Living
+/// room blind?"). Without the question mark it is what is about to be set.
+pub fn later_question(actions: &[Action], when: &str, lang: Lang) -> String {
+    let q = question_text(actions, lang);
+    // The verb comes first in Italian and English; a device's name keeps its capital.
+    let named = actions
+        .first()
+        .is_some_and(|a| q.starts_with(&a.entity.full_name()));
+    match lang {
+        Lang::It if !named => format!("{when} {}", small(&q)),
+        Lang::En if !named => format!("{when}, {}", small(&q)),
+        Lang::En => format!("{when}, {q}"),
+        _ => format!("{when} {q}"),
+    }
+}
+
+/// The same for a command that needs the PIN ([`pin_text`]): "Domani alle 8:00: per spegnere Luce
+/// salone serve il PIN."
+pub fn later_pin_text(actions: &[Action], when: &str, lang: Lang) -> String {
+    let t = pin_text(actions, lang);
+    match lang {
+        Lang::De => format!("{when}: {t}"),
+        _ => format!("{when}: {}", small(&t)),
+    }
+}
+
+/// Up to these many are all named in a question; of more, the first [`FEW`] - 1.
+const FEW: usize = 3;
+/// The others that the body's screen names under a question whether to cancel (`names_rest`).
+const ON_SCREEN: usize = 5;
+
+/// The most commands of one question whether to cancel: all of them named, said or on the screen,
+/// where the PIN's keys leave no room for more than the question.
+pub fn most_to_cancel(pin: bool) -> usize {
+    if pin { FEW } else { FEW - 1 + ON_SCREEN }
+}
+
+/// The names of `items`, and how many more there are.
+fn first_few<T>(items: &[T]) -> (&[T], usize) {
+    match items.len() {
+        n if n > FEW => (&items[..FEW - 1], n - (FEW - 1)),
+        _ => (items, 0),
+    }
+}
+
+/// The question before commands for later are taken away: which they are (name, when it runs, ""
+/// = not known), so that who said "the blind at ten" hears that it is the one at seven ("Tolgo
+/// Apri Tapparella salone, dal lunedì al venerdì alle 7:00?"). Its verb is none of the words that
+/// say no to a question.
+pub fn cancel_question(items: &[(String, String)], lang: Lang) -> String {
+    let n = items.len();
+    let list = cancel_list(items, lang);
+    match (lang, n > FEW) {
+        (Lang::It, false) => format!("Tolgo {list}?"),
+        (Lang::It, true) => format!("Tolgo {n} comandi: {list}?"),
+        (Lang::En, false) => format!("Remove {list}?"),
+        (Lang::En, true) => format!("Remove {n} commands: {list}?"),
+        (Lang::Nl, false) => format!("Verwijderen: {list}?"),
+        (Lang::Nl, true) => format!("{n} opdrachten verwijderen: {list}?"),
+        (Lang::De, false) => format!("Löschen: {list}?"),
+        (Lang::De, true) => format!("{n} Befehle löschen: {list}?"),
+    }
+}
+
+/// "A, tomorrow at 8:00; B, every day at 9:00; and 3 more".
+fn cancel_list(items: &[(String, String)], lang: Lang) -> String {
+    let (named, more) = first_few(items);
+    let mut parts: Vec<String> = named
+        .iter()
+        .map(|(name, when)| match when.is_empty() {
+            true => name.clone(),
+            false => format!("{name}, {}", small_when(when, lang)),
+        })
+        .collect();
+    if more > 0 {
+        parts.push(match lang {
+            Lang::It => format!("altri {more}"),
+            Lang::En => format!("{more} more"),
+            Lang::Nl => format!("nog {more}"),
+            Lang::De => format!("{more} weitere"),
+        });
+    }
+    match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("{}; {} {last}", rest.join("; "), and(lang))
+        }
+        _ => parts.concat(),
+    }
+}
+
+fn and(lang: Lang) -> &'static str {
+    lang.pick("e", "and", "en", "und")
+}
+
+/// "X (tomorrow at 8:00)": one of them on the screen.
+pub fn cancel_name(name: &str, when: &str, lang: Lang) -> String {
+    match when.is_empty() {
+        true => name.into(),
+        false => format!("{name} ({})", small_when(when, lang)),
+    }
+}
+
+fn quoted(name: &str, lang: Lang) -> String {
+    match lang {
+        Lang::It => format!("«{name}»"),
+        Lang::De => format!("\u{201e}{name}\u{201c}"),
+        _ => format!("\u{201c}{name}\u{201d}"),
+    }
+}
+
+/// The same when one of them needs the PIN ([`most_to_cancel`]: all of them named).
+pub fn cancel_pin_text(items: &[(String, String)], lang: Lang) -> String {
+    let names: Vec<String> = items
+        .iter()
+        .map(|(name, when)| cancel_name(&quoted(name, lang), when, lang))
+        .collect();
+    let which = match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("{} {} {last}", rest.join(", "), and(lang))
+        }
+        _ => names.concat(),
+    };
+    match lang {
+        Lang::It => format!("Per annullare {which} serve il PIN."),
+        Lang::En => format!("To cancel {which}, the PIN is needed."),
+        Lang::Nl => format!("Om {which} te annuleren is de pincode nodig."),
+        Lang::De => format!("Um {which} abzubrechen, ist die PIN nötig."),
+    }
+}
+
+/// The reminders that just went, before a question about the rest: what the model would say is
+/// not heard then.
+pub fn reminders_gone(items: &[(String, String)], lang: Lang) -> String {
+    let list: Vec<String> = items
+        .iter()
+        .map(|(text, when)| format!("{}, {}", quoted(text, lang), small_when(when, lang)))
+        .collect();
+    let list = list.join("; ");
+    match lang {
+        Lang::It => format!("Promemoria tolto: {list}."),
+        Lang::En => format!("Reminder removed: {list}."),
+        Lang::Nl => format!("Geheugensteuntje verwijderd: {list}."),
+        Lang::De => format!("Erinnerung gelöscht: {list}."),
+    }
+}
+
+/// [`when_text`] inside a sentence: the names of the days keep their capital in English and
+/// German.
+fn small_when(when: &str, lang: Lang) -> String {
+    let keeps = match lang {
+        Lang::En => EN_DAYS.iter().any(|d| when.starts_with(d)),
+        Lang::De => DE_DAYS.iter().any(|d| when.starts_with(d)),
+        _ => false,
+    };
+    if keeps { when.into() } else { small(when) }
 }
 
 #[cfg(test)]
@@ -495,7 +1037,32 @@ mod tests {
     use super::*;
 
     fn plan2(h: &[Entity], args: &Value) -> Result<Vec<Action>, String> {
-        plan(h, args, &|_| false)
+        plan3(h, args, &|_| false)
+    }
+
+    /// Without a sentence.
+    fn plan3(
+        h: &[Entity],
+        args: &Value,
+        never: &dyn Fn(&Entity) -> bool,
+    ) -> Result<Vec<Action>, String> {
+        let mut rooms: Vec<crate::ha::Room> = Vec::new();
+        for e in h.iter().filter(|e| !e.area.is_empty()) {
+            if !rooms.iter().any(|r| r.id == e.area_id) {
+                rooms.push(crate::ha::Room {
+                    id: e.area_id.clone(),
+                    names: vec![e.area.clone()],
+                    floor: Vec::new(),
+                });
+            }
+        }
+        let aim = Aim {
+            exposed: h,
+            rooms: &rooms,
+            here: "",
+            said: None,
+        };
+        plan(&aim, args, never)
     }
 
     fn ent(id: &str, name: &str, area: &str) -> Entity {
@@ -504,10 +1071,12 @@ mod tests {
             name: name.into(),
             device: String::new(),
             area: area.into(),
+            area_id: area.to_lowercase().replace(' ', "_"),
             state: "on".into(),
             device_class: String::new(),
             attributes: json!({}),
             members: Vec::new(),
+            reach: Vec::new(),
         }
     }
 
@@ -631,7 +1200,7 @@ mod tests {
         let mut h = h;
         h.push(ent("lock.front", "Front door", ""));
         let never = |e: &Entity| e.domain() == "lock";
-        let p = plan(
+        let p = plan3(
             &h,
             &json!({"entity_ids": ["light.kitchen", "lock.front"], "service": "turn_off"}),
             &never,
@@ -642,7 +1211,7 @@ mod tests {
             [("light.kitchen", "turn_off"), ("lock.front", "turn_off")]
         );
         assert!(
-            plan(
+            plan3(
                 &h,
                 &json!({"entity_id": "lock.front", "service": "unlock"}),
                 &|_: &Entity| false
@@ -803,6 +1372,430 @@ mod tests {
         assert_eq!(question_text(&mixed, Lang::De), "2 Befehle bestätigen?");
         assert_eq!(Lang::of("de-DE"), Lang::De);
         assert_eq!(Lang::of("fr"), Lang::En);
+    }
+
+    #[test]
+    fn the_pin_says_what_it_is_for() {
+        let one = |id: &str, name: &str, service: &str, data: Value| {
+            vec![Action {
+                entity: ent(id, name, "Living room"),
+                service: service.into(),
+                data,
+            }]
+        };
+        let light = one(
+            "light.living",
+            "Living room light",
+            "turn_off",
+            json!({"transition": 2}),
+        );
+        for (lang, text) in [
+            (Lang::It, "Per spegnere Living room light serve il PIN."),
+            (
+                Lang::En,
+                "To turn off Living room light, the PIN is needed.",
+            ),
+            (
+                Lang::Nl,
+                "Om Living room light uit te zetten is de pincode nodig.",
+            ),
+            (
+                Lang::De,
+                "Um Living room light auszuschalten, ist die PIN nötig.",
+            ),
+        ] {
+            assert_eq!(pin_text(&light, lang), text);
+        }
+        let it = |a: &[Action]| pin_text(a, Lang::It);
+        let at = |p: i64| {
+            one(
+                "cover.x",
+                "Tenda",
+                "set_cover_position",
+                json!({"position": p}),
+            )
+        };
+        assert_eq!(it(&at(0)), "Per chiudere Tenda serve il PIN.");
+        assert_eq!(it(&at(100)), "Per aprire Tenda serve il PIN.");
+        assert_eq!(it(&at(30)), "Per spostare Tenda al 30% serve il PIN.");
+        let warm = one(
+            "climate.x",
+            "Termostato",
+            "set_temperature",
+            json!({"temperature": 21.5}),
+        );
+        assert_eq!(it(&warm), "Per portare Termostato a 21,5° serve il PIN.");
+        assert_eq!(
+            pin_text(&warm, Lang::En),
+            "To set Termostato to 21.5°, the PIN is needed."
+        );
+        for (id, service, text) in [
+            ("scene.x", "turn_on", "Per attivare X serve il PIN."),
+            ("script.x", "turn_on", "Per avviare X serve il PIN."),
+            ("button.x", "press", "Per premere X serve il PIN."),
+            ("valve.x", "open_valve", "Per aprire X serve il PIN."),
+            // No verb for it: the device alone.
+            ("media_player.x", "volume_up", "Per X serve il PIN."),
+            // No position, no temperature to say.
+            ("cover.x", "set_cover_position", "Per X serve il PIN."),
+            ("climate.x", "set_temperature", "Per X serve il PIN."),
+        ] {
+            assert_eq!(it(&one(id, "X", service, json!({}))), text);
+        }
+        // Several: by name up to three, then by kind and room; mixed services: only the devices.
+        let mut two = light.clone();
+        two.extend(one("switch.tv", "TV", "turn_off", json!({"transition": 2})));
+        assert_eq!(
+            it(&two),
+            "Per spegnere Living room light e TV serve il PIN."
+        );
+        two[1].service = "toggle".into();
+        for (lang, text) in [
+            (Lang::It, "Per Living room light e TV serve il PIN."),
+            (Lang::En, "For Living room light and TV, the PIN is needed."),
+            (
+                Lang::Nl,
+                "Voor Living room light en TV is de pincode nodig.",
+            ),
+            (Lang::De, "Für Living room light und TV ist die PIN nötig."),
+        ] {
+            assert_eq!(pin_text(&two, lang), text);
+        }
+        let four = vec![light[0].clone(); 4];
+        assert_eq!(
+            it(&four),
+            "Per spegnere 4 luci in Living room serve il PIN."
+        );
+        assert_eq!(it(&[]), "");
+    }
+
+    #[test]
+    fn a_command_for_later_has_a_name() {
+        let named = |id: &str, service: &str, data: Value| {
+            let a = [Action {
+                entity: ent(id, "X", "Study"),
+                service: service.into(),
+                data,
+            }];
+            [Lang::It, Lang::En, Lang::Nl, Lang::De].map(|l| title(&a, l))
+        };
+        for (id, service, data, texts) in [
+            (
+                "light.x",
+                "turn_off",
+                json!({"transition": 2}),
+                ["Spegni X", "Turn off X", "X uitzetten", "X ausschalten"],
+            ),
+            (
+                "light.x",
+                "turn_on",
+                json!({"brightness_pct": 30}),
+                [
+                    "Accendi X al 30%",
+                    "Turn on X at 30%",
+                    "X aanzetten op 30%",
+                    "X auf 30% einschalten",
+                ],
+            ),
+            (
+                "cover.x",
+                "set_cover_position",
+                json!({"position": 20}),
+                ["X al 20%", "X to 20%", "X naar 20%", "X auf 20%"],
+            ),
+            (
+                "valve.x",
+                "set_valve_position",
+                json!({"position": 0}),
+                ["Chiudi X", "Close X", "X sluiten", "X schließen"],
+            ),
+            (
+                "climate.x",
+                "set_temperature",
+                json!({"temperature": 20.5}),
+                ["X a 20,5°", "X to 20.5°", "X op 20,5°", "X auf 20,5°"],
+            ),
+            (
+                "script.x",
+                "turn_on",
+                json!({}),
+                ["Avvia X", "Run X", "X starten", "X starten"],
+            ),
+            (
+                "media_player.x",
+                "media_pause",
+                json!({}),
+                [
+                    "X: media pause",
+                    "X: media pause",
+                    "X: media pause",
+                    "X: media pause",
+                ],
+            ),
+        ] {
+            assert_eq!(named(id, service, data), texts);
+        }
+        assert_eq!(title(&[], Lang::It), "");
+    }
+
+    #[test]
+    fn when_it_runs_in_words() {
+        use crate::later::Repeat;
+        let ts = |s: &str| crate::clock::parse_rfc3339(s).unwrap();
+        let zone = |_: i64| 3600;
+        // Thursday 31 December 2026.
+        let now = ts("2026-12-31T21:00:00+01:00");
+        let when = |at: &str, repeat| {
+            let t = Timing::new(ts(at), repeat, now, &zone, 3600).unwrap();
+            [Lang::It, Lang::En, Lang::Nl, Lang::De].map(|l| when_text(&t, now, &zone, l))
+        };
+        for (at, repeat, texts) in [
+            (
+                "2026-12-31T21:30:00+01:00",
+                Repeat::Once,
+                [
+                    "Oggi alle 21:30",
+                    "Today at 21:30",
+                    "Vandaag om 21:30",
+                    "Heute um 21:30 Uhr",
+                ],
+            ),
+            (
+                "2027-01-01T01:05:00+01:00",
+                Repeat::Once,
+                [
+                    "Domani all'1:05",
+                    "Tomorrow at 1:05",
+                    "Morgen om 1:05",
+                    "Morgen um 1:05 Uhr",
+                ],
+            ),
+            (
+                "2027-01-04T08:00:00+01:00",
+                Repeat::Once,
+                [
+                    "Lunedì alle 8:00",
+                    "On Monday at 8:00",
+                    "Maandag om 8:00",
+                    "Am Montag um 8:00 Uhr",
+                ],
+            ),
+            (
+                "2027-01-08T08:00:00+01:00",
+                Repeat::Once,
+                [
+                    "L'8 gennaio 2027 alle 8:00",
+                    "On January 8, 2027 at 8:00",
+                    "Op 8 januari 2027 om 8:00",
+                    "Am 8. Januar 2027 um 8:00 Uhr",
+                ],
+            ),
+            (
+                "2027-01-01T08:00:00+01:00",
+                Repeat::Daily,
+                [
+                    "Ogni giorno alle 8:00",
+                    "Every day at 8:00",
+                    "Elke dag om 8:00",
+                    "Jeden Tag um 8:00 Uhr",
+                ],
+            ),
+            (
+                "2027-02-01T08:00:00+01:00",
+                Repeat::Daily,
+                [
+                    "Ogni giorno alle 8:00 dal 1° febbraio 2027",
+                    "Every day at 8:00 from February 1, 2027",
+                    "Elke dag om 8:00 vanaf 1 februari 2027",
+                    "Jeden Tag um 8:00 Uhr ab dem 1. Februar 2027",
+                ],
+            ),
+            (
+                "2027-01-04T08:00:00+01:00",
+                Repeat::Weekly,
+                [
+                    "Ogni lunedì alle 8:00",
+                    "Every Monday at 8:00",
+                    "Elke maandag om 8:00",
+                    "Jeden Montag um 8:00 Uhr",
+                ],
+            ),
+            (
+                "2027-01-01T07:30:00+01:00",
+                Repeat::Weekdays,
+                [
+                    "Dal lunedì al venerdì alle 7:30",
+                    "Monday to Friday at 7:30",
+                    "Maandag tot en met vrijdag om 7:30",
+                    "Montag bis Freitag um 7:30 Uhr",
+                ],
+            ),
+            (
+                "2027-01-11T09:00:00+01:00",
+                Repeat::Weekend,
+                [
+                    "Sabato e domenica alle 9:00 dal 16 gennaio 2027",
+                    "Saturday and Sunday at 9:00 from January 16, 2027",
+                    "Zaterdag en zondag om 9:00 vanaf 16 januari 2027",
+                    "Samstag und Sonntag um 9:00 Uhr ab dem 16. Januar 2027",
+                ],
+            ),
+        ] {
+            assert_eq!(when(at, repeat), texts);
+        }
+        // This year has no year; the first Saturday to come is not "from".
+        let june = ts("2027-06-01T12:00:00+01:00");
+        let t = Timing::new(
+            ts("2027-06-11T08:00:00+01:00"),
+            Repeat::Once,
+            june,
+            &zone,
+            3600,
+        );
+        assert_eq!(
+            when_text(&t.unwrap(), june, &zone, Lang::It),
+            "L'11 giugno alle 8:00"
+        );
+        let t = Timing::new(
+            ts("2027-06-02T08:00:00+01:00"),
+            Repeat::Weekend,
+            june,
+            &zone,
+            3600,
+        );
+        assert_eq!(
+            when_text(&t.unwrap(), june, &zone, Lang::En),
+            "Saturday and Sunday at 8:00"
+        );
+    }
+
+    #[test]
+    fn the_question_says_when() {
+        let a = |service: &str, data: Value| {
+            vec![Action {
+                entity: ent("cover.x", "Blind", "Study"),
+                service: service.into(),
+                data,
+            }]
+        };
+        let close = a("close_cover", json!({}));
+        for (lang, when, question, pin) in [
+            (
+                Lang::It,
+                "Domani alle 8:00",
+                "Domani alle 8:00 chiudo Blind?",
+                "Domani alle 8:00: per chiudere Blind serve il PIN.",
+            ),
+            (
+                Lang::En,
+                "Tomorrow at 8:00",
+                "Tomorrow at 8:00, close Blind?",
+                "Tomorrow at 8:00: to close Blind, the PIN is needed.",
+            ),
+            (
+                Lang::Nl,
+                "Morgen om 8:00",
+                "Morgen om 8:00 Blind sluiten?",
+                "Morgen om 8:00: om Blind te sluiten is de pincode nodig.",
+            ),
+            (
+                Lang::De,
+                "Morgen um 8:00 Uhr",
+                "Morgen um 8:00 Uhr Blind schließen?",
+                "Morgen um 8:00 Uhr: Um Blind zu schließen, ist die PIN nötig.",
+            ),
+        ] {
+            assert_eq!(later_question(&close, when, lang), question);
+            assert_eq!(later_pin_text(&close, when, lang), pin);
+        }
+        // A service without a verb: the device's name keeps its capital.
+        let other = a("fan_only", json!({}));
+        assert_eq!(
+            later_question(&other, "Domani alle 8:00", Lang::It),
+            "Domani alle 8:00 Blind (fan only): confermi?"
+        );
+        for (lang, when, text) in [
+            (
+                Lang::It,
+                "Domani alle 8:00",
+                "Per annullare «Chiudi X» (domani alle 8:00) serve il PIN.",
+            ),
+            (Lang::It, "", "Per annullare «Chiudi X» serve il PIN."),
+            (
+                Lang::En,
+                "Monday to Friday at 8:00",
+                "To cancel “Chiudi X” (Monday to Friday at 8:00), the PIN is needed.",
+            ),
+            (
+                Lang::En,
+                "On Monday at 8:00",
+                "To cancel “Chiudi X” (on Monday at 8:00), the PIN is needed.",
+            ),
+            (
+                Lang::De,
+                "Montag bis Freitag um 8:00 Uhr",
+                "Um „Chiudi X“ (Montag bis Freitag um 8:00 Uhr) abzubrechen, ist die PIN nötig.",
+            ),
+        ] {
+            assert_eq!(
+                cancel_pin_text(&[("Chiudi X".into(), when.into())], lang),
+                text
+            );
+        }
+    }
+
+    #[test]
+    fn taking_away_says_which_and_when() {
+        let items = |n: usize, when: &str| -> Vec<(String, String)> {
+            (["A", "B", "C", "D", "E"][..n].iter())
+                .map(|x| (x.to_string(), when.to_string()))
+                .collect()
+        };
+        for (lang, when, one, two, five) in [
+            (
+                Lang::It,
+                "Dal lunedì al venerdì alle 7:00",
+                "Tolgo A, dal lunedì al venerdì alle 7:00?",
+                "Tolgo A, dal lunedì al venerdì alle 7:00; e B, dal lunedì al venerdì alle 7:00?",
+                "Tolgo 5 comandi: A, dal lunedì al venerdì alle 7:00; B, dal lunedì al venerdì \
+                 alle 7:00; e altri 3?",
+            ),
+            (
+                Lang::En,
+                "Every day at 7:00",
+                "Remove A, every day at 7:00?",
+                "Remove A, every day at 7:00; and B, every day at 7:00?",
+                "Remove 5 commands: A, every day at 7:00; B, every day at 7:00; and 3 more?",
+            ),
+            (
+                Lang::Nl,
+                "Morgen om 7:00",
+                "Verwijderen: A, morgen om 7:00?",
+                "Verwijderen: A, morgen om 7:00; en B, morgen om 7:00?",
+                "5 opdrachten verwijderen: A, morgen om 7:00; B, morgen om 7:00; en nog 3?",
+            ),
+            (
+                Lang::De,
+                "Jeden Tag um 7:00 Uhr",
+                "Löschen: A, jeden Tag um 7:00 Uhr?",
+                "Löschen: A, jeden Tag um 7:00 Uhr; und B, jeden Tag um 7:00 Uhr?",
+                "5 Befehle löschen: A, jeden Tag um 7:00 Uhr; B, jeden Tag um 7:00 Uhr; und 3 \
+                 weitere?",
+            ),
+        ] {
+            assert_eq!(cancel_question(&items(1, when), lang), one);
+            assert_eq!(cancel_question(&items(2, when), lang), two);
+            assert_eq!(cancel_question(&items(5, when), lang), five);
+        }
+        assert_eq!(cancel_question(&items(1, ""), Lang::It), "Tolgo A?");
+        assert_eq!(
+            cancel_pin_text(&items(3, ""), Lang::It),
+            "Per annullare «A», «B» e «C» serve il PIN."
+        );
+        assert_eq!(
+            reminders_gone(&items(1, "Domani alle 8:00"), Lang::It),
+            "Promemoria tolto: «A», domani alle 8:00."
+        );
     }
 
     #[test]

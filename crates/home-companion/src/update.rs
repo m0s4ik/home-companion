@@ -634,6 +634,19 @@ pub fn steps(status: Option<&Status>) -> [StepState; 5] {
     out
 }
 
+/// The new version is being put in, or checked to stay up: said by the service a short while ago,
+/// and not by a status an install that died left behind, whatever the clock did since. "waiting"
+/// is written every two seconds, except while the version before is put back: its two minutes
+/// cover a body that takes systemd's 90 s to stop.
+pub fn under_way(s: &Status, now: i64) -> bool {
+    let silent = match s.phase.as_str() {
+        "installing" => 600,
+        "waiting" => 120,
+        _ => return false,
+    };
+    (-60..silent).contains(&(now - s.at))
+}
+
 /// How long until the installer restarts the body, once it says so: install.sh writes `left`
 /// while still "installing", then waits that long. None before it, and once it is past.
 pub fn restart_in(s: &Status, now: i64) -> Option<std::time::Duration> {

@@ -18,6 +18,7 @@ pub mod house;
 pub mod intercom_view;
 pub mod keycombo;
 pub mod lamp;
+pub mod later;
 pub mod light;
 pub mod lists;
 pub mod mirror;
@@ -32,6 +33,8 @@ pub mod restart;
 pub mod screen;
 pub mod sensors;
 pub mod sounds_view;
+#[cfg(test)]
+mod spinner_tests;
 mod stage;
 pub mod touch;
 pub mod weather;
@@ -142,6 +145,36 @@ pub struct HaLine {
     /// 0 ok, 1 warn, 2 bad, 3 skipped, 4 not checked.
     pub level: i32,
     pub repair: bool,
+}
+
+/// The PIN pad as the screen draws it: how many digits are in, never which.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PinView {
+    pub dots: usize,
+    /// The line under the dots, and whether it says something went wrong.
+    pub message: String,
+    pub bad: bool,
+    /// It takes no digit: (the time left or "", why).
+    pub closed: Option<(String, String)>,
+    /// Over a page, for something else than opening one: its title and text ("" the usual ones).
+    pub why: (String, String),
+}
+
+/// Settings → Only its own room as the screen draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RoomLockView {
+    /// "off", "on", "new" (the PIN the first time), "again".
+    pub view: &'static str,
+    pub room: String,
+    /// What is in the way ("" nothing), in red or only a notice.
+    pub trouble: String,
+    pub trouble_bad: bool,
+    pub can_turn_on: bool,
+    pub can_repair: bool,
+    pub can_retry: bool,
+    pub pin_title: String,
+    /// The Settings row's value.
+    pub summary: String,
 }
 
 /// The intercom's window as the screen draws it.
@@ -392,6 +425,19 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
+    /// "Only its own room" (screen/room_lock_ui.rs): the pages behind the PIN are locked now, and
+    /// the browsers' requests need the PIN; the only list of the free pages is Rust's.
+    fn set_room_lock(&self, pages_locked: bool, pin_for_browsers: bool);
+    fn on_page_free(&self, f: impl Fn(String) -> bool + 'static);
+    /// The brain's question on screen needs the PIN.
+    fn set_ask_needs_pin(&self, on: bool);
+    /// The PIN pad, wherever it is open, and its keys ("0".."9", "delete", "cancel").
+    fn set_pin(&self, p: &PinView);
+    fn on_pin_key(&self, f: impl Fn(String) + 'static);
+    /// Settings → Only its own room, its Settings row, and its buttons ("on", "off", "change",
+    /// "repair", "check").
+    fn set_room_lock_page(&self, p: &RoomLockView);
+    fn on_room_lock_action(&self, f: impl Fn(String) + 'static);
     fn on_panel_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_panel_revoke(&self, f: impl Fn(String) + 'static);
     fn on_panel_revoke_all(&self, f: impl Fn() + 'static);
@@ -429,7 +475,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_undo(&self, text: &str);
     /// The board's page: its notes (id, text, date), its words (title, hint, empty, the
     /// reminders' chip).
-    fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]);
+    fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 3]);
     /// The To check page: (name, "open"), (name, "12 %").
     fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]);
     /// The Intercom page: every other room, the last message.
@@ -494,6 +540,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_photo_thumbs(&self, thumbs: Vec<Image>);
     /// Settings → Info: the page of updates.
     fn set_update(&self, u: &UpdateView);
+    /// The install under way keeps its page: no arrow.
+    fn set_update_held(&self, held: bool);
     fn on_update_check(&self, f: impl Fn() + 'static);
     /// Settings → Poses: a row per pose of the catalogue.
     fn set_pose_rows(&self, rows: &[PoseRowData]);
@@ -601,6 +649,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The "Ricordi" page (home-companion-brain): present, the tile/row status, the page's first line,
     /// profile, notes, facts (id, text, date), reminders (id, when, text).
     fn set_memories(&self, m: &MemoriesView);
+    /// The house commands for later on the page "Scheduled" (later.rs), and touches on them.
+    fn set_later(&self, v: &later::LaterView);
+    fn on_later_touched(&self, f: impl Fn(String) + 'static);
+    fn on_later_again(&self, f: impl Fn() + 'static);
+    /// The page scrolled to its end (demo).
+    fn set_scheduled_at_end(&self, on: bool);
     /// The shopping list: configured, open items (uid, text), the tile's line.
     /// The shopping list's rows: (uid, text, ticked and waiting a few seconds).
     fn set_shopping(&self, on: bool, items: &[(String, String, bool)], tile: &str);
@@ -631,6 +685,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ha_dismiss(&self, f: impl Fn() + 'static);
     /// v0.2: a house command went through (the "done" card: shown, its line, with Undo).
     fn set_done(&self, shown: bool, line: &str, undo: bool);
+    /// It is of a command for later: its Undo is a "Cancel".
+    fn set_done_later(&self, on: bool);
     /// The big Undo pop-up (before the card): up, its time left (1..0).
     fn set_done_popup(&self, popup: bool, left: f32);
     /// The pop-up's two lines: the thing and its state.
@@ -827,11 +883,37 @@ macro_rules! model {
     };
 }
 
+/// Writes `rows` over the ones the screen has, only where they changed. A new model (returned to
+/// be set) only when they are more or fewer: with it every row is made again, drawn again, and
+/// what moved in it starts over.
+fn rewrite<T: Clone + PartialEq + 'static>(shown: &ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
+    if shown.row_count() != rows.len() {
+        return Some(model!(rows));
+    }
+    for (i, row) in rows.into_iter().enumerate() {
+        if shown.row_data(i).as_ref() != Some(&row) {
+            shown.set_row_data(i, row);
+        }
+    }
+    None
+}
+
+/// How far into a turn of `turn` milliseconds Slint's clock is (0 to 1): `Motion.part` of
+/// design/tokens.slint. Not `animation-tick()`: asking for it makes the loop of platform_fb.rs
+/// wait a whole frame, late for the timers.
+fn part_of_turn(turn: i64) -> f32 {
+    use i_slint_core::{animations::current_tick, properties::evaluate_no_tracking};
+    let turn = turn.max(1) as u64;
+    (evaluate_no_tracking(current_tick).as_millis() % turn) as f32 / turn as f32
+}
+
 macro_rules! impl_screen {
     ($m:ident) => {
         impl Screen for $m::CompanionWindow {
             fn create() -> Result<Self, slint::PlatformError> {
-                $m::CompanionWindow::new()
+                let ui = $m::CompanionWindow::new()?;
+                ui.global::<$m::Motion>().on_part(part_of_turn);
+                Ok(ui)
             }
             fn window(&self) -> &slint::Window {
                 ComponentHandle::window(self)
@@ -1044,6 +1126,15 @@ macro_rules! impl_screen {
                     panel_ask_text,
                     panel_allow,
                     panel_refuse,
+                    room_lock,
+                    room_lock_intro,
+                    room_lock_room,
+                    room_lock_turn_on,
+                    room_lock_turn_off,
+                    room_lock_change_pin,
+                    room_lock_retry,
+                    room_lock_pin_page,
+                    room_lock_pin_browser,
                     panel_screen,
                     panel_screen_hint,
                     panel_screen_confirm,
@@ -1079,8 +1170,11 @@ macro_rules! impl_screen {
                     memories_wrong,
                     memories_empty,
                     reminders_section,
-                    reminders,
-                    reminders_empty,
+                    scheduled,
+                    scheduled_empty,
+                    later_section,
+                    later_cancel,
+                    later_cancel_sure,
                     delete_question,
                     forget_all,
                     forget_question,
@@ -1325,6 +1419,44 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_panel_ask_line(self, line.into());
                 $m::CompanionWindow::set_panel_ask_code(self, code.into());
             }
+            fn set_room_lock(&self, pages_locked: bool, pin_for_browsers: bool) {
+                $m::CompanionWindow::set_pages_locked(self, pages_locked);
+                $m::CompanionWindow::set_panel_ask_pin(self, pin_for_browsers);
+            }
+            fn on_page_free(&self, f: impl Fn(String) -> bool + 'static) {
+                $m::CompanionWindow::on_page_free(self, move |p| f(p.into()))
+            }
+            fn set_ask_needs_pin(&self, on: bool) {
+                $m::CompanionWindow::set_ask_needs_pin(self, on);
+            }
+            fn set_pin(&self, p: &PinView) {
+                $m::CompanionWindow::set_pin_dots(self, p.dots as i32);
+                $m::CompanionWindow::set_pin_message(self, p.message.as_str().into());
+                $m::CompanionWindow::set_pin_message_bad(self, p.bad);
+                $m::CompanionWindow::set_pin_closed(self, p.closed.is_some());
+                let (big, text) = p.closed.clone().unwrap_or_default();
+                $m::CompanionWindow::set_pin_closed_big(self, big.into());
+                $m::CompanionWindow::set_pin_closed_text(self, text.into());
+                $m::CompanionWindow::set_pin_why_title(self, p.why.0.as_str().into());
+                $m::CompanionWindow::set_pin_why_text(self, p.why.1.as_str().into());
+            }
+            fn on_pin_key(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_pin_key(self, move |k| f(k.into()))
+            }
+            fn set_room_lock_page(&self, p: &RoomLockView) {
+                $m::CompanionWindow::set_room_lock_view(self, p.view.into());
+                $m::CompanionWindow::set_room_lock_name(self, p.room.as_str().into());
+                $m::CompanionWindow::set_room_lock_trouble(self, p.trouble.as_str().into());
+                $m::CompanionWindow::set_room_lock_trouble_bad(self, p.trouble_bad);
+                $m::CompanionWindow::set_room_lock_can_turn_on(self, p.can_turn_on);
+                $m::CompanionWindow::set_room_lock_can_repair(self, p.can_repair);
+                $m::CompanionWindow::set_room_lock_can_retry(self, p.can_retry);
+                $m::CompanionWindow::set_room_lock_pin_title(self, p.pin_title.as_str().into());
+                $m::CompanionWindow::set_room_lock_summary(self, p.summary.as_str().into());
+            }
+            fn on_room_lock_action(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_room_lock_action(self, move |a| f(a.into()))
+            }
             fn on_panel_toggled(&self, f: impl Fn(bool) + 'static) {
                 $m::CompanionWindow::on_panel_toggled(self, f)
             }
@@ -1481,6 +1613,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_starting(self, starting)
             }
             fn set_still(&self, still: bool) {
+                self.global::<$m::Motion>().set_still(still);
                 $m::CompanionWindow::set_still(self, still)
             }
             fn set_night(&self, on: bool, line: &str, alarm: bool) {
@@ -1566,7 +1699,7 @@ macro_rules! impl_screen {
             fn set_undo(&self, text: &str) {
                 $m::CompanionWindow::set_undo_text(self, text.into())
             }
-            fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 4]) {
+            fn set_notes(&self, rows: &[(i64, String, String)], words: [&str; 3]) {
                 let v: Vec<$m::JobRow> = rows
                     .iter()
                     .map(|(id, t, w)| $m::JobRow {
@@ -1579,7 +1712,6 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_notes_title(self, words[0].into());
                 $m::CompanionWindow::set_notes_hint(self, words[1].into());
                 $m::CompanionWindow::set_notes_empty(self, words[2].into());
-                $m::CompanionWindow::set_reminders_chip(self, words[3].into());
             }
             fn set_to_check(&self, openings: &[(String, String)], batteries: &[(String, String)]) {
                 let rows = |v: &[(String, String)]| -> Vec<$m::WidgetRow> {
@@ -1823,10 +1955,16 @@ macro_rules! impl_screen {
                         state: s.state.into(),
                     })
                     .collect();
-                $m::CompanionWindow::set_update_steps(self, model!(steps));
+                let shown = $m::CompanionWindow::get_update_steps(self);
+                if let Some(new) = rewrite(&shown, steps) {
+                    $m::CompanionWindow::set_update_steps(self, new);
+                }
                 $m::CompanionWindow::set_update_progress(self, u.progress);
                 $m::CompanionWindow::set_update_switch_shown(self, u.prerelease.is_some());
                 $m::CompanionWindow::set_update_prerelease(self, u.prerelease.unwrap_or(false));
+            }
+            fn set_update_held(&self, held: bool) {
+                $m::CompanionWindow::set_update_held(self, held)
             }
             fn on_update_check(&self, f: impl Fn() + 'static) {
                 $m::CompanionWindow::on_update_check(self, f)
@@ -2075,6 +2213,34 @@ macro_rules! impl_screen {
                     f(on, a.rem_euclid(24) as u32, b.rem_euclid(24) as u32)
                 })
             }
+            fn set_later(&self, v: &later::LaterView) {
+                let rows: Vec<$m::LaterRow> = v
+                    .rows
+                    .iter()
+                    .map(|r| $m::LaterRow {
+                        id: r.id.as_str().into(),
+                        name: r.name.as_str().into(),
+                        detail: r.detail.as_str().into(),
+                        note: r.note.as_str().into(),
+                        bad: r.bad,
+                        button: r.button.into(),
+                    })
+                    .collect();
+                $m::CompanionWindow::set_later_rows(self, model!(rows));
+                $m::CompanionWindow::set_later_note(self, v.note.as_str().into());
+                $m::CompanionWindow::set_later_reading(self, v.reading);
+                $m::CompanionWindow::set_later_retry(self, v.retry);
+                $m::CompanionWindow::set_later_none(self, v.none);
+            }
+            fn on_later_touched(&self, f: impl Fn(String) + 'static) {
+                $m::CompanionWindow::on_later_touched(self, move |id| f(id.into()))
+            }
+            fn on_later_again(&self, f: impl Fn() + 'static) {
+                $m::CompanionWindow::on_later_again(self, f)
+            }
+            fn set_scheduled_at_end(&self, on: bool) {
+                $m::CompanionWindow::set_scheduled_at_end(self, on)
+            }
             fn set_memories(&self, m: &MemoriesView) {
                 $m::CompanionWindow::set_brain_present(self, m.present);
                 $m::CompanionWindow::set_tile_memories(self, m.tile.as_str().into());
@@ -2265,6 +2431,9 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_done_line(self, line.into());
                 $m::CompanionWindow::set_done_undo(self, undo);
                 $m::CompanionWindow::set_done_shown(self, shown);
+            }
+            fn set_done_later(&self, on: bool) {
+                $m::CompanionWindow::set_done_later(self, on)
             }
             fn set_done_popup(&self, popup: bool, left: f32) {
                 $m::CompanionWindow::set_done_left(self, left);
