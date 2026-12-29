@@ -20,7 +20,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 
 | Crate | What |
 |---|---|
-| `crates/home-companion` | the body: state machine (`core.rs`), Wyoming satellite, reflexes, timers, the screen (`ui/`: `screen.rs` controller, `cards.rs`, `board.rs` the board's tiles, renderers fbdev/GPU/window/headless, `webview/` for the Home Assistant view), `ha/` (setup, the WebSocket hub), `panel/` (the browser panel's requests, the remote screen), `feeds/` (the widget's markets and other cities, through `curl`) |
+| `crates/home-companion` | the body: state machine (`core.rs`, `core/`), Wyoming satellite, reflexes, timers, the screen (`ui/`: `screen.rs` controller with a file per part in `screen/`, `cards.rs`, `board.rs` the board's tiles, renderers fbdev/GPU/window/headless, `webview/` for the Home Assistant view), `ha/` (setup, the WebSocket hub), `panel/` (the browser panel's requests, the remote screen), `feeds/` (the widget's markets and other cities, through `curl`) |
 | `crates/home-companion/ui` | the screen layout (Slint), its fonts and icons |
 | `crates/audio` | one owner of speaker and microphone (ALSA on Linux, `cpal` elsewhere) |
 | `crates/wakeword` | microWakeWord models on TensorFlow Lite Micro |

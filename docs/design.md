@@ -268,7 +268,7 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   when Home Assistant is back, once more a minute after either (the other devices may come back later), when the page
   opens and every ten minutes (a device switched off changes no registry). It waits until the brain knows which
   satellite is this device's own: before, it would be one of the other rooms. Renamed in Home Assistant, the setup
-  finds its new name by the Wyoming entry (`ha/setup.rs`, `follow_satellite`). A room nobody has, two that fit, or
+  finds its new name by the Wyoming entry (`ha/setup/check.rs`, `follow_satellite`). A room nobody has, two that fit, or
   this device's own: the agent gets the reason and the names, and asks.
 - **Who does what**: Home Assistant's agent understands the sentence and calls the tool `intercom` (message, record,
   call, reply, hang_up); the brain finds the room and hands it to the body, which has the microphone, the speaker and
