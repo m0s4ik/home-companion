@@ -76,7 +76,7 @@ pub const TAIL_SLACKS_S: [f32; 4] = [0.6, 0.8, 1.0, 1.5];
 pub const STABILITY_MS: [u32; 3] = [0, 200, 400];
 
 use crate::grammar::{Command, Decision, Grammar, Word};
-use crate::vad::{Vad, WAKE_TAIL_S};
+use crate::vad::{FRAME, FRAME_MS, Vad, WAKE_TAIL_S};
 
 /// What the body does with the utterance now.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +197,9 @@ pub struct Ctx<'a> {
     /// The character has just asked something, that question or any other: a short answer ("sì")
     /// may have no words for the helper, so sound without words is not dropped.
     pub asked: bool,
+    /// Where the listening cue began, in seconds of the utterance: after the wake word its audio
+    /// begins before the cue.
+    pub cue_s: f32,
     /// Seconds since the utterance started.
     pub elapsed_s: f32,
 }
@@ -206,8 +209,9 @@ pub struct Ctx<'a> {
 pub struct GateState {
     /// When `E` was sent (elapsed seconds); cleared by an empty result (the helper goes on).
     end_sent_s: Option<f32>,
-    /// The speech heard by then, in milliseconds.
+    /// The speech heard by then, in milliseconds, and where it ended, in seconds.
     end_speech_ms: u32,
+    end_sound_s: f32,
     /// The detector's current end of speech was handled (reset when speech comes back).
     end_handled: bool,
     /// A result kept for the detector's end of speech (rule A).
@@ -222,9 +226,13 @@ pub struct GateState {
     words: bool,
     /// The partials had words since the last empty result, taken back or not.
     partial_words: bool,
-    /// The end of speech (elapsed seconds) up to which an empty result found no words, in sound
-    /// enough for Home Assistant to take it for a command ([`COMMAND_SPEECH_MS`]).
-    wordless_until: Option<f32>,
+    /// Where the last sound heard ended (seconds), once [`Vad::END_SILENCE_MS`] have followed it.
+    sound_end: Option<f32>,
+    /// The pauses that long between two sounds: from the end of one to the start of the next.
+    pauses: Vec<(f32, f32)>,
+    /// The end of speech (elapsed seconds) after the listening cue, in which an empty result found
+    /// no words.
+    cue_until: Option<f32>,
     /// When (elapsed) the detector last heard nobody speaking.
     over_at: f32,
     /// The verdict was given (anything but Hold/Flush).
@@ -252,17 +260,46 @@ impl GateState {
         self.words
     }
 
-    /// Where what was said begins, in seconds: with words only after a sound without any (the end
-    /// of the name and the listening cue, before a pause), a little before the end of speech that
-    /// closed that sound; otherwise 0.
+    /// The parts of the utterance Home Assistant does not get, in seconds: the listening cue (with
+    /// the end of the name before it), up to a little before the end of speech that closed it, and
+    /// the middle of every pause after it.
     ///
     /// Home Assistant gets a held utterance in one go and ends it by its own rule, 0.3 s of sound
-    /// and then 0.7 s of silence: with that sound in it, it closes before the words. A shorter one
-    /// does not close anything and stays: it may be a word the helper did not get ("non").
-    pub fn said_from_s(&self) -> f32 {
-        match self.wordless_until {
-            Some(t) if self.words => (t - SAID_MARGIN_S).max(0.0),
-            _ => 0.0,
+    /// and then 0.7 s of silence: with the cue in it, or a word and a pause, it closes before the
+    /// rest. Only the cue is left out, known by when it played: the helper finds no words in whole
+    /// sentences too, so its empty results do not tell what is nobody's.
+    fn left_out(&self) -> Vec<(f32, f32)> {
+        let cue = self.cue_until.map(|t| (0.0, (t - SAID_MARGIN_S).max(0.0)));
+        let from = cue.map_or(0.0, |c| c.1);
+        let after = self.pauses.iter().filter(|p| p.0 >= from);
+        cue.into_iter()
+            .chain(after.map(|&(a, b)| (a + PAUSE_KEPT_S.0, b - PAUSE_KEPT_S.1)))
+            .collect()
+    }
+
+    /// The utterance in `audio` (16 kHz) as Home Assistant gets it: all of it but the listening
+    /// cue and what is too long in the pauses.
+    pub fn said(&self, audio: &[i16]) -> Vec<i16> {
+        let at = |s: f32| ((s * 1000.0) as usize / FRAME_MS as usize * FRAME).min(audio.len());
+        let mut said = Vec::with_capacity(audio.len());
+        let mut from = 0;
+        for (a, b) in self.left_out() {
+            said.extend_from_slice(&audio[from..at(a).max(from)]);
+            from = at(b).max(from);
+        }
+        said.extend_from_slice(&audio[from..]);
+        said
+    }
+
+    /// Keeps the pause between the last sound and the one that begins now, if it was long.
+    fn pause(&mut self, vad: &Vad) {
+        if vad.silence_ms() >= Vad::END_SILENCE_MS {
+            self.sound_end = vad.span().map(|(_, b)| b);
+        } else if let (Some(end), Some((start, _))) = (self.sound_end, vad.last_sound())
+            && start > end
+        {
+            self.pauses.push((end, start));
+            self.sound_end = None;
         }
     }
 
@@ -278,12 +315,22 @@ pub const WHY_LOST: &str = "the helper stopped";
 /// [`GateState::why`] of a release in which the detector heard speech and the helper no words.
 pub const WHY_NO_WORDS: &str = "no words yet";
 
-/// Kept before the words that follow a sound without any ([`GateState::said_from_s`]): their soft
-/// beginning, well inside the [`Vad::END_SILENCE_MS`] of silence that closed the sound.
+/// Kept before the end of speech that closed the listening cue: the soft beginning of the words
+/// that follow it, well inside the [`Vad::END_SILENCE_MS`] of silence.
 const SAID_MARGIN_S: f32 = 0.3;
 
-/// The sound with which a command begins for Home Assistant; less of it ends nothing there.
+/// What is kept of a long pause, after a sound and before the next one: their soft ends, in less
+/// silence than ends a command for Home Assistant (0.7 s).
+const PAUSE_KEPT_S: (f32, f32) = (0.1, 0.2);
+
+/// The sound with which a command begins for Home Assistant. Less of it ends nothing there, and may
+/// be a short word ("non") with the cue unheard.
 const COMMAND_SPEECH_MS: u32 = 300;
+
+/// A sound over this soon after the listening cue began is only the cue: it lasts 0.72 s, and was
+/// over 0.56 to 0.74 s after it began in the journals of a device (28 and 29/12/2026). Tighter than
+/// [`CUE_ECHO_S`]: quick answers to a question were over 0.8 to 1.15 s after it.
+const CUE_ALONE_S: f32 = 0.9;
 
 /// Sound that starts with the listening cue and ends before this may be only the cue coming back
 /// from the speaker: it lasts 0.72 s, leaves the speaker a little late and rings in the room for
@@ -322,6 +369,7 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
     } else {
         st.end_handled = false;
     }
+    st.pause(ctx.vad);
     match ev {
         Event::HelperLost => {
             st.why = WHY_LOST;
@@ -347,10 +395,11 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
                 let partial_words = std::mem::take(&mut st.partial_words);
                 if ended_at.is_some()
                     && st.end_speech_ms >= COMMAND_SPEECH_MS
+                    && st.end_sound_s <= ctx.cue_s + CUE_ALONE_S
                     && !partial_words
                     && !(ctx.asked && may_answer(ctx.vad))
                 {
-                    st.wordless_until = ended_at;
+                    st.cue_until = ended_at;
                 }
                 if ctx.asked {
                     // What the partials had was no words after all.
@@ -381,6 +430,7 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
         if st.end_sent_s.is_none() {
             st.end_sent_s = Some(now);
             st.end_speech_ms = ctx.vad.speech_ms();
+            st.end_sound_s = ctx.vad.span().map_or(0.0, |(_, b)| b);
             st.why = "end of speech";
             return Verdict::Flush;
         }
@@ -660,6 +710,7 @@ mod tests {
         answering: bool,
         cancels: bool,
         asked: bool,
+        cue_s: f32,
         limits: Limits,
         speech: Vec<(f32, f32)>,
         seed: u32,
@@ -675,6 +726,7 @@ mod tests {
                 answering: false,
                 cancels: false,
                 asked: false,
+                cue_s: 0.0,
                 limits: Limits::default(),
                 speech: speech.to_vec(),
                 seed: 12345,
@@ -691,6 +743,7 @@ mod tests {
                 answering: self.answering,
                 cancels: self.cancels,
                 asked: self.asked,
+                cue_s: self.cue_s,
                 elapsed_s: self.t,
             }
         }
@@ -1295,70 +1348,141 @@ mod tests {
         assert!((at - 3.5).abs() < 0.05, "{at}");
     }
 
-    /// R18: Home Assistant gets what was said from a little before the pause that followed a sound
-    /// without words, and all of it when that sound may have been somebody's words.
+    /// R18: Home Assistant gets what was said without the listening cue, and with the pauses short
+    /// enough to be one command: whatever the helper makes of the sounds.
     #[test]
-    fn r18_where_what_was_said_begins() {
-        // `sound`, its empty result (after `late` more seconds), then the sentence.
-        let after = |sound, at: (f32, f32), asked, late: f32| {
-            let mut s = Sim::new(DEFAULT_RULE, &[sound, at]);
-            s.asked = asked;
-            let (end, v) = s.run_to(3.0).unwrap();
-            assert_eq!(v, Verdict::Flush);
-            s.run_to(end + late);
-            assert_eq!(s.fin("", &[], false), Verdict::Hold);
-            assert_eq!(s.st.said_from_s(), 0.0, "no words yet");
-            s.run_to(at.0 + 0.4);
-            let (text, audio_s) = ("[unk]", s.t);
-            assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
-            let v = s.run_to(9.0).unwrap().1;
-            assert_eq!(v, Verdict::Release { live: true });
-            s.st.said_from_s()
+    fn r18_what_home_assistant_gets() {
+        // `sounds`, each with its empty result `late` seconds after its end was heard, the last one
+        // with `text`; then what is left out.
+        let left_out = |cue_s, asked, sounds: &[(f32, f32)], late: f32, text: &str| {
+            let mut s = Sim::new(DEFAULT_RULE, sounds);
+            (s.cue_s, s.asked) = (cue_s, asked);
+            for i in 0..sounds.len() {
+                let (end, v) = s.run_to(30.0).unwrap();
+                assert_eq!(v, Verdict::Flush, "{sounds:?}");
+                s.run_to(end + late);
+                let last = i + 1 == sounds.len();
+                let _ = s.fin(if last { text } else { "" }, &[], false);
+            }
+            s.st.left_out()
         };
-        for (sound, at, late) in [
-            ((0.0, 1.26), (3.0, 4.5), 0.02),
-            ((0.0, 0.5), (3.0, 4.5), 0.02),
-            // The voice is back before the result comes.
-            ((0.0, 1.26), (2.05, 3.5), 0.3),
-        ] {
-            let from = after(sound, at, false, late);
-            let want = sound.1 + 0.7 - SAID_MARGIN_S;
-            assert!((from - want).abs() < 0.05, "{sound:?}: {from}");
+        let about = |got: &[(f32, f32)], want: &[(f32, f32)], why: &str| {
+            let near = |a: f32, b: f32| (a - b).abs() < 0.05;
+            let same = |(g, w): (&(f32, f32), &(f32, f32))| near(g.0, w.0) && near(g.1, w.1);
+            assert!(
+                got.len() == want.len() && got.iter().zip(want).all(same),
+                "{why}: {got:?}, not {want:?}"
+            );
+        };
+        for text in ["", "[unk]"] {
+            for (why, cue_s, asked, sounds, late, want) in [
+                // The journal of 29/12: the cue 0.54 s into the audio.
+                (
+                    "the cue",
+                    0.54,
+                    false,
+                    &[(0.0, 1.17), (3.9, 5.58)][..],
+                    0.06,
+                    &[(0.0, 1.57)][..],
+                ),
+                // The voice is back before the result comes.
+                (
+                    "back soon",
+                    0.0,
+                    false,
+                    &[(0.0, 0.7), (1.5, 3.0)],
+                    0.3,
+                    &[(0.0, 1.1)],
+                ),
+                (
+                    "after a question",
+                    0.0,
+                    true,
+                    &[(0.1, 0.8), (3.0, 4.5)],
+                    0.02,
+                    &[(0.0, 1.2)],
+                ),
+                // Not with the cue, or over too late to be only that: it may be somebody.
+                (
+                    "a word",
+                    0.54,
+                    false,
+                    &[(1.5, 2.0), (4.0, 5.5)],
+                    0.06,
+                    &[(2.1, 3.8)],
+                ),
+                (
+                    "a word right after the cue",
+                    0.54,
+                    false,
+                    &[(0.0, 1.6), (4.0, 5.5)],
+                    0.06,
+                    &[(1.7, 3.8)],
+                ),
+                (
+                    "a short yes",
+                    0.0,
+                    true,
+                    &[(0.5, 0.8), (3.0, 4.5)],
+                    0.02,
+                    &[(0.9, 2.8)],
+                ),
+                (
+                    "a short word with the cue unheard",
+                    0.0,
+                    false,
+                    &[(0.6, 0.78), (3.0, 4.5)],
+                    0.06,
+                    &[(0.88, 2.8)],
+                ),
+                // The cue, then a sentence the helper does not get, then a noise.
+                (
+                    "three sounds",
+                    0.0,
+                    true,
+                    &[(0.0, 0.7), (2.0, 3.5), (5.0, 5.4)],
+                    0.02,
+                    &[(0.0, 1.1), (3.6, 4.8)],
+                ),
+            ] {
+                let got = left_out(cue_s, asked, sounds, late, text);
+                about(&got, want, &format!("{why}, {text:?}"));
+            }
         }
-        // Too short to begin a command there: a word the helper did not get, kept ("non", a pause,
-        // the rest), also when the voice is back before the result comes.
-        for (sound, at, late) in [
-            ((0.6, 0.78), (3.0, 4.5), 0.02),
-            ((0.6, 0.88), (3.0, 4.5), 0.02),
-            ((0.6, 0.88), (1.65, 3.5), 0.3),
-        ] {
-            assert_eq!(after(sound, at, false, late), 0.0, "{sound:?}");
-        }
-        // After a question: the cue's echo as well, but not what may be a "sì".
-        assert!(after((0.1, 1.0), (3.0, 4.5), true, 0.02) > 1.3);
-        assert_eq!(after((1.0, 1.3), (3.0, 4.5), true, 0.02), 0.0);
 
-        // Words a partial had, taken back by the result.
-        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 1.2), (2.6, 4.0)]);
-        s.run_to(1.0);
+        // Words a partial had over the cue, taken back by the result: kept.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.8), (2.6, 4.0)]);
+        s.run_to(0.7);
         let (text, audio_s) = ("che", s.t);
         assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
         assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
         assert_eq!(s.fin("", &[], false), Verdict::Hold);
-        assert_eq!(s.run_to(6.0).unwrap().1, Verdict::Flush);
-        let words = [w("[unk]", 1.0, 2.6, 4.0)];
-        let v = s.fin("[unk]", &words, false);
-        assert_eq!(v, Verdict::Release { live: false });
-        assert_eq!(s.st.said_from_s(), 0.0);
+        assert!(s.st.left_out().is_empty(), "still in the pause");
+        s.run_to(3.0);
+        about(&s.st.left_out(), &[(0.9, 2.4)], "a partial's words");
+    }
 
-        // No words at all: Home Assistant has to find them, in all of it.
-        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.8), (2.0, 3.4)]);
-        assert_eq!(s.run_to(3.0).unwrap().1, Verdict::Flush);
-        assert_eq!(s.fin("", &[], false), Verdict::Hold);
-        assert_eq!(s.run_to(6.0).unwrap().1, Verdict::Flush);
-        assert_eq!(s.fin("", &[], false), Verdict::Release { live: true });
-        assert_eq!(s.st.why(), WHY_NO_WORDS);
-        assert_eq!(s.st.said_from_s(), 0.0);
+    /// The audio without what is left out: whole frames, the rest as it was.
+    #[test]
+    fn said_leaves_out_the_cue_and_the_long_pauses() {
+        // Each sample is its frame's number.
+        let audio: Vec<i16> = (0..FRAME * 300).map(|i| (i / FRAME) as i16).collect();
+        let mut st = GateState::new();
+        assert_eq!(st.said(&audio), audio);
+        st.cue_until = Some(1.3);
+        st.pauses = vec![(0.6, 2.0), (3.0, 5.0)];
+        let said = st.said(&audio);
+        let frames: Vec<i16> = said.iter().step_by(FRAME).copied().collect();
+        let near = |a: i16, b: i16| (a - b).abs() <= 1;
+        assert!(near(frames[0], 50), "{}", frames[0]);
+        let cuts: Vec<(i16, i16)> = (frames.windows(2).map(|w| (w[0], w[1])))
+            .filter(|(a, b)| b - a != 1)
+            .collect();
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+        assert!(near(cuts[0].0, 154) && near(cuts[0].1, 240), "{cuts:?}");
+        assert_eq!(said.len() % FRAME, 0);
+        // Shorter than what it says to leave out: nothing left, no panic.
+        assert!(st.said(&audio[..FRAME * 10]).is_empty());
     }
 
     /// Whether the helper found words: `[unk]` is one, an empty result takes the partials back.

@@ -385,11 +385,18 @@ poses, colours, phrases and sounds at run time.
   dropped if nothing follows.
 - **Words after a pause**: who waits for the listening cue and then speaks leaves the end of the name, the cue and a
   pause before the words. Home Assistant gets it all in one burst and ends a command by its own rule (0.3 s of sound,
-  then 0.7 s of silence), so it would close there, before the words. When the helper found nothing in that first sound
-  the audio is sent from 0.3 s before the pause's end (`GateState::said_from_s`). All of it is sent when the sound is
-  shorter than 0.3 s, which closes nothing there and may be a word the helper did not get ("non"), when a partial had
-  words in it, or when it may be the answer to a question. A longer first word that the helper does not get is lost, and
-  so is one that a partial had if another sound without words follows it.
+  then 0.7 s of silence), so it would close there, before the words. Two things are left out of what is sent
+  (`GateState::said`):
+  - **The cue**, up to 0.3 s before the pause's end: the first sound, if it is 0.3 s or longer, the helper found nothing in it and it was
+    over within 0.9 s of the cue's start (`CUE_ALONE_S`; the body knows where in the audio the cue began). Measured on a
+    device, the cue was over 0.56 to 0.74 s after it began, and quick answers to a question 0.8 to 1.15 s after it.
+    Whether the helper finds words in what follows does not matter: it gives an empty text for whole sentences too.
+  - **The middle of every pause** between two other sounds that is longer than 0.7 s: 0.3 s of it are kept. A sound that
+    is not the cue may be words the helper did not get ("non", a pause, the rest): it goes with what follows, as one
+    command.
+
+  Lost with the cue is only a word said over it that the helper does not get. After the wake word, a sound without words
+  over later than 3 s into the audio is sent at once, live: there Home Assistant ends the command by itself, as ever.
 - **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
   last sentence. For
   the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,

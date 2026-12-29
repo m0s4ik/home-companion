@@ -275,7 +275,7 @@ fn c03_a_cancel_answered_after_the_cue_and_a_pause_reaches_home_assistant() {
     // What Vosk hears, what was said. A plain yes so long after a sound is judged there too.
     let cases = [("annulla", "Annulla l'altra."), ("sì", "Sì.")];
     each(cases, |(word, said)| {
-        let utt = Utt::after_a_sound((0.1, 1.0), word, (3.0, 4.3));
+        let utt = Utt::after_a_sound((0.1, 0.8), word, (3.0, 4.3));
         let heard = cat(vec![hear_command(said, 1200), answer("Va bene."), bye(500)]);
         let r = run_setup(
             Setup::new(
@@ -2270,11 +2270,12 @@ fn c32_a_calm_answer_after_a_noise_stays_a_reflex() {
 
 #[test]
 fn c32_a_calm_sentence_after_a_noise_is_sent_whole() {
-    // The first may be a "sì" the reflexes did not understand: all of it goes. The second is the
-    // listening cue's echo: nobody's, and Home Assistant would take it for the command.
+    // The first two may be a "sì" the reflexes did not understand: they go too, with a shorter
+    // pause. The third is the listening cue: nobody's.
     let cases = [
-        ((1.0, 1.3), hear("quella dello studio", 4500)),
-        ((0.1, 1.0), hear_command("quella dello studio", 1200)),
+        ((1.0, 1.3), hear_command("quella dello studio", 1500)),
+        ((0.1, 1.1), hear_command("quella dello studio", 2200)),
+        ((0.1, 0.8), hear_command("quella dello studio", 1200)),
     ];
     each(cases, |(sound, hear)| {
         let r = asked_back(
@@ -2778,7 +2779,7 @@ fn c32_a_short_sound_nobody_was_asked_for_stays_here() {
 /// cue and the pause for a command already over, and would transcribe those alone.
 #[test]
 fn c33_words_after_the_cue_and_a_pause_are_the_command() {
-    let cue = (0.0, 1.2);
+    let cue = (0.0, 0.8);
     let unk = |at: (f32, f32)| Utt::after_a_sound(cue, "[unk]", at);
     let cases = [
         // Released while still speaking, by a partial.
@@ -2786,7 +2787,7 @@ fn c33_words_after_the_cue_and_a_pause_are_the_command() {
         // Released when the speech is over.
         ("over", unk((2.6, 4.4))),
         // The voice comes back before the empty result does.
-        ("soon", unk((1.95, 3.75)).partials(&[(2.6, "[unk]")])),
+        ("soon", unk((1.55, 3.35)).partials(&[(2.2, "[unk]")])),
     ];
     each(cases, |(why, utt)| {
         let steps = cat(vec![
@@ -2818,6 +2819,52 @@ fn c33_a_short_first_word_before_a_pause_is_sent() {
         let failures = &r.record.failures;
         assert!(failures.is_empty(), "{long}: {failures:?}");
         let sent = r.summary.conversations[0].audio_seconds_sent;
-        assert!(sent > 4.0, "{long}: {sent} s");
+        // The 2.2 s before the rest, but for the middle of the pause.
+        assert!(sent > 3.2, "{long}: {sent} s");
+    });
+}
+
+/// What the wake word's listening hears: the end of the name and the cue, as measured on a device
+/// (the cue 0.5 s into the audio, the sound over 0.6 s after it).
+const NAME_AND_CUE: (f32, f32) = (0.0, 1.17);
+
+/// The wake word, checked, then `utt`; Home Assistant ends the command by itself and must have at
+/// least `speech_ms` of sound in it.
+fn checked_wake_then(utt: Utt, speech_ms: u64, why: &str) -> Run {
+    let heard = hear_command("accendi la luce prova", speech_ms);
+    let steps = cat(vec![hello(), heard, answer("Va bene."), bye(500)]);
+    let setup = Setup::new(sc(steps), vec![]).utts(vec![utt]);
+    let r = run_setup(setup.checked_wake());
+    let failures = &r.record.failures;
+    assert!(failures.is_empty(), "{why}: {failures:?}");
+    assert_eq!(r.outcomes(), vec![pair("wake", "played")], "{why}");
+    assert_eq!(r.port("turn")[0]["text"], "accendi la luce prova", "{why}");
+    r
+}
+
+/// The cue, a pause of some seconds, a sentence: the helper finds no words in the sentence either
+/// (29/12). Home Assistant gets the sentence, without the cue.
+#[test]
+fn c33_a_sentence_the_helper_does_not_get_after_the_cue_is_the_command() {
+    let utt = Utt::after_a_sound(NAME_AND_CUE, "", (3.9, 5.58));
+    let r = checked_wake_then(utt, 1600, "no words");
+    // 6.4 s were held: what was sent begins in the pause.
+    let sent = r.summary.conversations[0].audio_seconds_sent;
+    assert!(sent < 5.2, "{sent} s");
+}
+
+/// What is not the cue may be somebody's words, whatever the helper makes of it: Home Assistant
+/// gets it with what follows the pause, as one command.
+#[test]
+fn c33_nothing_said_before_a_pause_is_lost() {
+    let cases = [
+        // "Non", long, not understood; a pause; the rest, understood or not.
+        ("non, [unk]", (1.6, 2.1), "[unk]", (3.6, 5.0), 1800),
+        ("non, nothing", (1.6, 2.1), "", (3.6, 5.0), 1800),
+        // A whole sentence the helper does not get, then a noise.
+        ("a noise after", (0.9, 2.1), "", (3.2, 3.6), 1100),
+    ];
+    each(cases, |(why, first, text, then, speech_ms)| {
+        checked_wake_then(Utt::after_a_sound(first, text, then), speech_ms, why);
     });
 }

@@ -578,6 +578,8 @@ const ASK_VOICE_WAIT: Duration = Duration::from_millis(2500);
 struct Gate {
     id: u64,
     buf: Vec<i16>,
+    /// Where the listening cue began, in seconds of `buf` ([`Core::wake_accepted`]).
+    cue_s: f32,
     vad: Vad,
     /// The verdict's memory (None: no helper; waiting for the previous run, or for speech in a
     /// window).
@@ -596,6 +598,7 @@ impl Gate {
         Gate {
             id,
             buf: Vec::with_capacity(16_000 * 4),
+            cue_s: 0.0,
             vad: Vad::new(),
             st: helper.then(rv::GateState::new),
             want: None,
@@ -2263,6 +2266,12 @@ impl Core {
             self.d.mic.request_reset();
             return;
         }
+        // The cue plays from now: after these frames, or without a wake check after those the wake
+        // thread sends with the detection.
+        if let Some(g) = self.gate.as_mut().filter(|g| g.buf.is_empty()) {
+            let before = frames.len().max(crate::wake_thread::PRE_ROLL_FRAMES);
+            g.cue_s = (before * audio::FRAME_MS as usize) as f32 / 1000.0;
+        }
         for f in frames {
             self.on_mic(f);
         }
@@ -2512,6 +2521,7 @@ impl Core {
             answering,
             cancels,
             asked,
+            cue_s: g.cue_s,
             // The utterance's audio: the helper's and the detector's clock.
             elapsed_s: g.buf.len() as f32 / 16_000.0,
         };
@@ -2721,8 +2731,8 @@ impl Core {
     }
 
     /// The pipeline starts, the buffered audio follows in one burst, then `audio-stop` (`over`)
-    /// or the live stream (still speaking). Not the sound without words before what was said
-    /// ([`rv::GateState::said_from_s`]).
+    /// or the live stream (still speaking). Without the listening cue and with short pauses, or
+    /// Home Assistant would end the command there ([`rv::GateState::said`]).
     fn send_release(&mut self, g: Gate, over: bool, why: &str) {
         let wordless = self.conv.as_ref().is_some_and(|c| c.wordless);
         if wordless && (!self.ha_ready() || self.voice_off()) {
@@ -2746,9 +2756,12 @@ impl Core {
             self.ui(UiCommand::View(Phase::Offline));
             return;
         }
-        let from_s = g.st.as_ref().map_or(0.0, rv::GateState::said_from_s);
-        let from = (from_s * audio::CAPTURE_RATE as f32) as usize / reflex::vad::FRAME;
-        let said = &g.buf[(from * reflex::vad::FRAME).min(g.buf.len())..];
+        let held = g.buf.len();
+        let said = match &g.st {
+            Some(st) => st.said(&g.buf),
+            None => g.buf,
+        };
+        let left_out_s = (held - said.len()) as f64 / 16_000.0;
         let t = Instant::now();
         let mut ok = self.open_pipeline();
         let mut frames = 0u64;
@@ -2770,7 +2783,7 @@ impl Core {
         }
         if let Some(c) = &mut self.conv {
             if !c.no_retry {
-                c.sent.extend_from_slice(said);
+                c.sent.extend_from_slice(&said);
             }
             c.frames_sent += frames;
             c.no_words = why == rv::WHY_NO_WORDS;
@@ -2780,7 +2793,7 @@ impl Core {
             c.live_offset = frames;
         }
         log::info!(
-            event = "reflex_release", why = why, audio_s = said.len() as f64 / 16_000.0, wordless_s = from_s as f64, over = over, live = !over, burst_ms = t.elapsed().as_secs_f64() * 1000.0;
+            event = "reflex_release", why = why, audio_s = said.len() as f64 / 16_000.0, left_out_s = left_out_s, over = over, live = !over, burst_ms = t.elapsed().as_secs_f64() * 1000.0;
             "to Home Assistant ({why}): {:.1} s of audio in {:.0} ms{}",
             said.len() as f64 / 16_000.0,
             t.elapsed().as_secs_f64() * 1000.0,

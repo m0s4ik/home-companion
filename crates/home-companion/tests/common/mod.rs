@@ -322,12 +322,26 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
                     }));
                 }
             }
-            Request::Verify { .. } => {}
+            Request::Verify { id, .. } => {
+                let tx = self.tx.lock().unwrap().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(CHECK_TAKES);
+                    let _ = tx.send(CoreEvent::Reflex(ReflexEvent::Verify {
+                        id,
+                        text: "alfred".into(),
+                        known: true,
+                        ms: 3.0,
+                    }));
+                });
+            }
         }
         true
     }
     fn set_language(&self, _: &str) {}
 }
+
+/// How long [`ScriptReflex`]'s wake check takes: about 0.5 s of [`pump_mic`]'s audio.
+const CHECK_TAKES: Duration = Duration::from_millis(270);
 
 /// A helper that answers `text` (every word sure, covering 0-6 s) to each `E`.
 pub struct AnsweringReflex {
@@ -416,6 +430,9 @@ pub struct Setup {
     pub music: bool,
     /// The wake word is detected once, at the first home view.
     pub wake: bool,
+    /// That detection is checked first ([`ScriptReflex`] hears the name): the audio heard
+    /// meanwhile is in the utterance, before the listening cue.
+    pub checked: bool,
     /// An alarm set once for this very minute.
     pub alarm: bool,
     /// An alarm set once for this minute (seconds since the epoch).
@@ -450,6 +467,7 @@ impl Setup {
             listen_timeout: None,
             music: false,
             wake: false,
+            checked: false,
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
@@ -471,6 +489,11 @@ impl Setup {
     pub fn wake(mut self) -> Setup {
         self.wake = true;
         self
+    }
+    /// The same, with the wake check.
+    pub fn checked_wake(mut self) -> Setup {
+        self.checked = true;
+        self.wake()
     }
     /// The reflexes play `utts`, and the microphone speaks them.
     pub fn utts(mut self, utts: Vec<Utt>) -> Setup {
@@ -579,6 +602,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let mic = Arc::new(MicControl::default());
+    let checked = setup.checked.then(|| mic.clone());
     let tx = core_tx.clone();
     let acfg = audio::AudioConfig {
         backend: audio::Backend::Null,
@@ -595,7 +619,7 @@ pub fn run_setup(setup: Setup) -> Run {
     let player = audio.player();
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
-    let (wake, pump) = match setup.scripted_mic.clone() {
+    let (wake_thread, pump) = match setup.scripted_mic.clone() {
         None => (
             Some(
                 home_companion::wake_thread::spawn(
@@ -748,6 +772,13 @@ pub fn run_setup(setup: Setup) -> Run {
     if let Some(t) = setup.listen_timeout {
         core_cfg.listen_timeout = t;
     }
+    if setup.checked {
+        core_cfg.wake_check = Some(home_companion::core::WakeCheckCfg {
+            phrase: "okay alfred".into(),
+            timeout: Duration::from_secs(3),
+            retry: Duration::from_secs(8),
+        });
+    }
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {
@@ -769,14 +800,15 @@ pub fn run_setup(setup: Setup) -> Run {
     let scenario = setup.scenario;
     let t0 = Instant::now();
     let ha = std::thread::spawn(move || fake_ha::run(addr, &scenario).unwrap());
-    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, setup.wake, &ha, &brain);
+    let wake = setup.wake.then_some(checked);
+    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, wake, &ha, &brain);
     let record = ha.join().unwrap();
     // Let the last events settle (a bell ending, a phase change).
     std::thread::sleep(Duration::from_millis(300));
     core_tx.send(CoreEvent::Quit).unwrap();
     let summary = core.join().unwrap();
     pump_stop.store(true, Ordering::SeqCst);
-    if let Some(w) = wake {
+    if let Some(w) = wake_thread {
         w.join().unwrap();
     }
     if let Some(p) = pump {
@@ -832,8 +864,8 @@ fn pump_mic(mic: &MicControl, tx: &Sender<CoreEvent>, stop: &AtomicBool, utts: V
     }
 }
 
-/// The wake thread's detection, with no audio before it (no wake check).
-fn wake_word() -> CoreEvent {
+/// The wake thread's detection, with the `audio` before it (none: no wake check).
+fn wake_word(audio: Vec<i16>) -> CoreEvent {
     CoreEvent::WakeWord(
         wakeword::Detection {
             name: "okay_alfred".into(),
@@ -841,16 +873,18 @@ fn wake_word() -> CoreEvent {
             at_samples: 32_000,
             at: Duration::from_secs(2),
         },
-        Vec::new(),
+        audio,
     )
 }
 
-/// Watches the screen commands and injects the events; returns every command seen.
+/// Watches the screen commands and injects the events; returns every command seen. `wake`: the
+/// wake word at the first home view, checked if with the microphone (which streams from then on,
+/// as the wake thread has it).
 fn drive(
     ui: &Receiver<UiCommand>,
     core: &Sender<CoreEvent>,
     presses: &[Press],
-    mut wake: bool,
+    mut wake: Option<Option<Arc<MicControl>>>,
     ha: &std::thread::JoinHandle<Record>,
     brain: &FakeBrain,
 ) -> Vec<UiCommand> {
@@ -863,10 +897,15 @@ fn drive(
         if let Some(c) = &got {
             seen.push(c.clone());
         }
-        if wake && got == Some(UiCommand::View(Phase::Home)) {
-            wake = false;
+        if got == Some(UiCommand::View(Phase::Home))
+            && let Some(checked) = wake.take()
+        {
             std::thread::sleep(Duration::from_millis(100));
-            core.send(wake_word()).unwrap();
+            let audio = checked.as_ref().map_or(0, |_| 16_000);
+            core.send(wake_word(vec![0; audio])).unwrap();
+            if let Some(mic) = checked {
+                mic.set(MicMode::Stream);
+            }
         }
         let Some(p) = presses.get(next) else {
             continue;
@@ -891,6 +930,9 @@ fn drive(
             .filter(|c| matches!(c, UiCommand::View(_)))
             .collect::<Vec<_>>()
     );
-    assert!(!wake, "no home view: the wake word was not injected");
+    assert!(
+        wake.is_none(),
+        "no home view: the wake word was not injected"
+    );
     seen
 }
