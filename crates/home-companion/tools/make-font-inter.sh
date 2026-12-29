@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 #
-# Regenerates the Inter subsets used by ui/companion.slint (Light, Regular,
+# Regenerates the Inter subsets used by the screen (ui/) (Light, Regular,
 # Medium) from the static TTFs of Inter 4.1 (rsms/inter release zip,
 # extras/ttf/, SIL Open Font License 1.1) and copies the license next to them.
 # Latin-1, dashes and a few symbols; each subset is

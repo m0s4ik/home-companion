@@ -262,7 +262,7 @@ impl<S: Screen> Casa<S> {
         }
     }
 
-    /// The page from `from` to `to` px away (400 ms in casa.slint), then hidden if `hide`. The
+    /// The page from `from` to `to` px away (400 ms in pages/casa.slint), then hidden if `hide`. The
     /// start is set at once and the move a frame later, so Slint animates from it.
     fn slide(&self, from: f32, to: f32, hide: bool) {
         let generation = {

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The conversations.
+
+// A line of the conversations page: "sep" (a session: "Oggi · 14:02 · Home Assistant"),
+// "user" or "character".
+export struct ChatRow {
+    kind: string,
+    text: string,
+}
+
+export global ChatState {
+    // Conversations, timers and alarms (their pages).
+    in property <[ChatRow]> chat: [];
+    in property <bool> save-chat: true;
+    // Conversations: forget the context; delete the history.
+    callback chat-new();
+    callback chat-clear();
+    callback save-chat-toggled(bool);
+}

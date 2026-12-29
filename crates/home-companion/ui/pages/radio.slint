@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The radio and its stations.
+
+import { Feedback, Icon, PillButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { MusicBar } from "../design/levels.slint";
+import { PageHeader, ScrollFade, Separator } from "../design/page.slint";
+import { StationCell, StationTile } from "../design/stations.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+import { RadioState } from "../state/radio.slint";
+
+// Radio: the station on (or the one the button would start), large; the first six
+// favourites; the bar of the Music page. One page for the radio: while it is what plays,
+// More's Music tile, the home's card and a tap on the widget land here (the Music page is
+// AirPlay's).
+export component RadioPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.radio;
+        clock: AppState.clock;
+        back => {
+            AppState.page = RadioState.radio-back;
+        }
+    }
+    if !RadioState.radio-empty: Rectangle {
+        StationTile {
+            x: Grid.col-x + 24px;
+            y: 116px;
+            size: 176px;
+            initials: RadioState.radio-now.initials;
+        }
+        Text {
+            x: Grid.col-x + 24px + 176px + 28px;
+            y: 128px;
+            width: Grid.col-width - 48px - 176px - 28px;
+            text: RadioState.radio-now.name;
+            font-size: Fit.text(48px);
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            x: Grid.col-x + 24px + 176px + 28px;
+            y: 190px;
+            width: Grid.col-width - 48px - 176px - 28px;
+            text: RadioState.radio-subtitle;
+            font-size: Fit.text(28px);
+            color: RadioState.radio-state == "failed" ? Theme.danger : Theme.text-2;
+            overflow: elide;
+        }
+        Text {
+            x: Grid.col-x + 24px + 176px + 28px;
+            y: RadioState.radio-subtitle != "" ? 236px : 196px;
+            width: Grid.col-width - 48px - 176px - 28px;
+            text: RadioState.radio-detail;
+            font-size: Fit.text(20px);
+            color: Theme.text-3;
+            overflow: elide;
+        }
+    }
+    if RadioState.radio-empty: Text {
+        x: Grid.col-x + 24px;
+        y: 140px;
+        width: Grid.col-width - 48px;
+        text: AppState.t.radio-none;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+    }
+    if RadioState.radio-empty: Text {
+        x: Grid.col-x + 24px;
+        y: 196px;
+        width: Grid.col-width - 48px;
+        text: AppState.t.radio-none-text;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    // The favourites' label and the way to every station.
+    Text {
+        x: Grid.col-x + 24px;
+        y: 314px;
+        height: 40px;
+        text: RadioState.radio-favourites.length > 0 ? AppState.t.radio-favourites : "";
+        font-size: Fit.text(22px);
+        color: Theme.text-3;
+        vertical-alignment: center;
+    }
+    all-key := Rectangle {
+        x: Grid.col-x + Grid.col-width - 24px - self.width + 12px;
+        y: 306px;
+        width: all-text.preferred-width + 24px + 28px;
+        height: 56px;
+        border-radius: 28px;
+        background: all-touch.pressed ? Theme.surface-2 : transparent;
+        all-text := Text {
+            x: 12px;
+            height: parent.height;
+            text: AppState.t.radio-all-stations;
+            font-size: Fit.text(22px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        Icon {
+            x: parent.width - 12px - 24px;
+            y: 16px;
+            width: 24px;
+            height: 24px;
+            source: Icons.chevron-right-28;
+            color: Theme.text-2;
+        }
+        all-touch := TouchArea {
+            clicked => {
+                Feedback.tap();
+                RadioState.stations-back = "radio";
+                AppState.page = "stations";
+            }
+        }
+    }
+    // The favourites, two a row, share the room down to the bar however few they are; an odd
+    // one has the place for one more beside it, none leaves the whole row to it.
+    favs := Rectangle {
+        property <int> n: RadioState.radio-favourites.length;
+        property <int> lines: max(1, ceil(self.n / 2));
+        property <length> th: (self.height - (self.lines - 1) * 12px) / self.lines;
+        property <length> tw: (self.width - 12px) / 2;
+        x: Grid.col-x + 24px;
+        y: 356px;
+        width: Grid.col-width - 48px;
+        height: 276px;
+        for f[i] in RadioState.radio-favourites: StationCell {
+            x: mod(i, 2) * (favs.tw + 12px);
+            y: floor(i / 2) * (favs.th + 12px);
+            width: favs.tw;
+            height: favs.th;
+            border-radius: 20px;
+            background: f.playing ? Theme.accent-deep : fav-touch.pressed ? Theme.surface-2 : Theme.surface;
+            border-width: max(1px, 1phx);
+            border-color: f.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
+            pad: 16px;
+            badge: favs.lines > 2 ? 52px : 76px;
+            name-weight: 500;
+            name-size: favs.lines > 2 ? 24px : 28px;
+            initials: f.initials;
+            name: f.name;
+            detail: f.detail;
+            playing: f.playing;
+            fav-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    RadioState.radio-action("play", f.key);
+                }
+            }
+        }
+        if favs.n == 0 || mod(favs.n, 2) == 1: StationCell {
+            x: favs.n == 0 ? 0px : favs.tw + 12px;
+            y: (favs.lines - 1) * (favs.th + 12px);
+            width: favs.n == 0 ? favs.width : favs.tw;
+            height: favs.th;
+            border-radius: 20px;
+            background: more-touch.pressed ? Theme.surface-2 : transparent;
+            border-width: max(1px, 1phx);
+            border-color: Theme.line;
+            pad: 16px;
+            badge: favs.lines > 2 ? 52px : 76px;
+            name-weight: 500;
+            name-size: favs.lines > 2 ? 24px : 28px;
+            add: true;
+            name: AppState.t.radio-add;
+            more-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    RadioState.radio-action("add", "");
+                    RadioState.stations-back = "radio";
+                    AppState.page = "stations";
+                }
+            }
+        }
+    }
+    if !RadioState.radio-empty: MusicBar {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.band-y + (Grid.slot-height - self.height) / 2;
+        source: RadioState.radio-bar;
+        icon: Icons.radio-28;
+        paused: !RadioState.radio-sounding;
+        // Off for good (the toggle only pauses): shown while the radio is on.
+        stoppable: RadioState.radio-on;
+        // The device volume, as the control centre's bar (the station's name is above).
+        volume-shown: true;
+        volume: ControlState.volume;
+        volume-changed(v) => {
+            ControlState.control-volume(v);
+        }
+        stop => {
+            RadioState.radio-action("stop", "");
+        }
+        previous => {
+            RadioState.radio-action("previous", "");
+        }
+        toggle => {
+            RadioState.radio-action("toggle", "");
+        }
+        next => {
+            RadioState.radio-action("next", "");
+        }
+    }
+}
+
+// Stations: lists ready to choose from (no keyboard): the favourites, the device's
+// country, the genres; a tap plays a station, the heart keeps it. The rows scroll.
+export component StationsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.radio-stations;
+        clock: AppState.clock;
+        back => {
+            AppState.page = RadioState.stations-back;
+        }
+    }
+    // The chips, to the screen's edge, scrolled sideways.
+    chips-flick := Flickable {
+        x: Grid.col-x + 24px;
+        y: 112px;
+        width: Grid.screen-width - self.x;
+        height: 60px;
+        viewport-width: max(self.width, chips-row.preferred-width + 24px);
+        chips-row := HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            for c[i] in RadioState.stations-chips: chip := Rectangle {
+                width: chip-text.preferred-width + 48px;
+                height: 52px;
+                y: 4px;
+                border-radius: 26px;
+                background: i == RadioState.stations-chosen ? Theme.accent-deep
+                    : chip-touch.pressed ? Theme.line : Theme.surface-2;
+                border-width: i == RadioState.stations-chosen ? max(1px, 1phx) : 0px;
+                border-color: Theme.accent.with-alpha(0.35);
+                chip-text := Text {
+                    x: 24px;
+                    height: parent.height;
+                    text: c;
+                    font-size: Fit.text(22px);
+                    color: i == RadioState.stations-chosen ? Theme.accent : Theme.text-2;
+                    vertical-alignment: center;
+                }
+                chip-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        RadioState.radio-action("chip", i);
+                    }
+                }
+            }
+        }
+    }
+    // What the list says when it has no rows.
+    property <string> said: RadioState.stations-state == "loading" ? AppState.t.radio-loading
+        : RadioState.stations-state == "empty" ? AppState.t.radio-empty
+        : RadioState.stations-state == "empty-favourites" ? AppState.t.radio-empty-favourites
+        : RadioState.stations-state == "offline" ? AppState.t.radio-offline
+        : RadioState.stations-state == "failed" ? AppState.t.radio-failed : "";
+    if self.said != "": Text {
+        x: Grid.col-x + 24px;
+        y: 220px;
+        width: Grid.col-width - 48px;
+        text: parent.said;
+        font-size: Fit.text(28px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": Text {
+        x: Grid.col-x + 24px;
+        y: 268px;
+        width: Grid.col-width - 48px;
+        text: AppState.t.radio-offline-text;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    if RadioState.stations-state == "offline" || RadioState.stations-state == "failed": PillButton {
+        x: Grid.col-x + 24px;
+        y: 324px;
+        width: 220px;
+        label: AppState.t.radio-retry;
+        primary: true;
+        clicked => {
+            RadioState.radio-action("retry", "");
+        }
+    }
+    if RadioState.stations-state == "ready": stations-flick := Flickable {
+        x: Grid.col-x + 24px;
+        y: 184px;
+        width: Grid.col-width - 48px;
+        height: Grid.screen-height - self.y;
+        viewport-height: max(self.height, RadioState.stations-rows.length * 92px + 48px);
+        for r[i] in RadioState.stations-rows: Rectangle {
+            y: i * 92px;
+            width: parent.width;
+            height: 92px;
+            background: row-touch.pressed ? Theme.surface-2 : transparent;
+            row-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    RadioState.radio-action("row", i);
+                }
+            }
+            StationTile {
+                x: 0;
+                y: 20px;
+                size: 52px;
+                initials: r.initials;
+            }
+            Text {
+                x: 72px;
+                y: 14px;
+                width: parent.width - 72px - 80px;
+                text: r.name;
+                font-size: Fit.text(28px);
+                color: r.playing ? Theme.accent : Theme.text;
+                overflow: elide;
+            }
+            Text {
+                x: 72px;
+                y: 52px;
+                width: parent.width - 72px - 80px;
+                text: r.detail;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                overflow: elide;
+            }
+            heart := Rectangle {
+                x: parent.width - 72px + 8px;
+                y: 10px;
+                width: 72px;
+                height: 72px;
+                border-radius: 36px;
+                background: heart-touch.pressed ? Theme.surface-2 : transparent;
+                Icon {
+                    x: 18px;
+                    y: 18px;
+                    width: 36px;
+                    height: 36px;
+                    source: r.favourite ? Icons.heart-36 : Icons.heart-plus-36;
+                    color: r.favourite ? Theme.accent : Theme.text-3;
+                }
+                heart-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        RadioState.radio-action("heart", i);
+                    }
+                }
+            }
+            Separator {
+                x: 0;
+                y: parent.height - self.height;
+                width: parent.width;
+            }
+        }
+    }
+    if RadioState.stations-state == "ready": ScrollFade {
+        x: Grid.col-x + 24px;
+        y: Grid.screen-height - self.height;
+        width: Grid.col-width - 48px;
+        more: RadioState.stations-rows.length * 92px > Grid.screen-height - 184px;
+    }
+    if RadioState.radio-notice != "": Rectangle {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.screen-height - 112px;
+        width: notice-text.preferred-width + 56px;
+        height: 64px;
+        border-radius: 32px;
+        background: Theme.surface-2;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        notice-text := Text {
+            x: 28px;
+            height: parent.height;
+            text: RadioState.radio-notice;
+            font-size: Fit.text(22px);
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}

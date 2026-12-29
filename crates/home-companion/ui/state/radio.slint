@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The radio and its stations.
+
+// A station as the Radio and the Stations pages draw it (ui/radio_view.rs: StationView).
+export struct RadioStation {
+    key: string,
+    initials: string,
+    name: string,
+    detail: string,
+    playing: bool,
+    favourite: bool,
+}
+
+export global RadioState {
+    // ---- The radio (ui/radio_view.rs). `radio-on`: it is what plays (paused too): the music's
+    // ways (More's tile, the home's card) open the Radio page instead of the Music page.
+    in property <bool> radio-on: false;
+    // Nothing to show on the Radio page (no station on, none played, no favourite).
+    in property <bool> radio-empty: true;
+    in property <RadioStation> radio-now;
+    in property <string> radio-subtitle;
+    in property <string> radio-detail;
+    // "playing", "paused", "connecting", "failed", "off".
+    in property <string> radio-state: "off";
+    in property <bool> radio-sounding: false;
+    in property <[RadioStation]> radio-favourites;
+    in property <string> radio-bar;
+    // Where the Radio and the Stations pages go back to.
+    in-out property <string> radio-back: "home";
+    in-out property <string> stations-back: "radio";
+    in property <[string]> stations-chips;
+    in property <int> stations-chosen: 0;
+    // "ready", "loading", "empty", "empty-favourites", "offline", "failed".
+    in property <string> stations-state: "ready";
+    in property <[RadioStation]> stations-rows;
+    // A short line over the Stations page (24 favourites at most), "" none.
+    in property <string> radio-notice;
+    // What the radio's controls ask: ("play", key) ("toggle", "") ("next", "") ("previous", "")
+    // anywhere; on the Stations page ("chip", i) ("row", i) ("heart", i) ("retry", "").
+    callback radio-action(string, string);
+}

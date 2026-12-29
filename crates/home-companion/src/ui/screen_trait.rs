@@ -176,7 +176,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_settings_at_end(&self, end: bool);
     /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
     fn set_suspend_shown(&self, shown: bool);
-    /// The radio's controls, anywhere: (action, key or index), see companion.slint.
+    /// The radio's controls, anywhere: (action, key or index), see ui/state/radio.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
     /// The Sounds page (sounds_view.rs): every sound with its level, the bar, the timer lit.
     fn set_sounds(&self, p: &sounds_view::SoundsPage);

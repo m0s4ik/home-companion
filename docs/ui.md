@@ -4,7 +4,8 @@
 # The body's screen: the quiet desk
 
 The visual system of the companion screen and the specification of what is built:
-`crates/home-companion/ui/companion.slint` (the screens), `crates/home-companion/ui/casa.slint` (Home Assistant's view),
+`crates/home-companion/ui/companion.slint` (the window), `crates/home-companion/ui/pages/` (the pages and the dialogs, by
+subject; `casa.slint` is Home Assistant's view), `crates/home-companion/ui/state/` (what Rust gives them),
 `crates/home-companion/ui/design/` (tokens, components, icons) and `crates/home-companion/src/ui/` (the data). Golden
 screenshots of every screen: `crates/home-companion/fixtures/golden/` (`home-companion --simulator --state <name>`,
 the names are in `crates/home-companion/tools/shoot-golden.sh`). The rest of the design is in [design.md](design.md).
@@ -93,7 +94,7 @@ favourite and a station to keep (filled glyphs only: no outline heart), `widgets
 `Path` stays only for shapes that are data (the timer ring, the curves) and for the board's tiles, whose icons are
 the user's choice among the whole set (§7): drawn from their path data at their size.
 
-## 5. Components (`design/components.slint`)
+## 5. Components (`design/`)
 
 `Icon`, `BareButton`, `PrimaryButton` (96 px disc; `stop` draws the square; Stop takes the state colour),
 `PillButton` (64 px; gold only in dialogs), `RingButton`, `GlyphButton`, `Toggle`, `TimerRing` (empties clockwise from
@@ -105,7 +106,7 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
-The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
+The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/mod.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
 A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
 its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
@@ -313,7 +314,7 @@ its ring and the gold fill) and No stays a target that wins.
   `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
   "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
   itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
-- **Only its own room** (Settings, `room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
+- **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not
   taken it, turned on or off. Only on the screen, not in the browser panel nor sent to the remote screen.
@@ -425,7 +426,7 @@ its ring and the gold fill) and No stays a target that wins.
   (brightness "Auto" while it follows the light sensor).
 - **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
   character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in
-  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
+  `design/lamp.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
   changes by itself (`Sequencer::set_lamp`, `ui/anim.rs`). Either way its light comes in 6 frames and goes in 5, the
   glow later and sooner; out, nothing of it is drawn. `ui/lamp.rs` puts its layers together (lamp, glow, cord) into one
   small picture, only when the light or the hand on the cord changes.
@@ -435,7 +436,7 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
-- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `later.slint`): what is still
+- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `pages/later.slint`): what is still
   to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
   them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
   three lines at most; when, how often and the room it was asked in, 20 `text-3`; what went wrong, 20 in `danger`) with

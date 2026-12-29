@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The lines of the timers, the alarms and the conversations.
+
+import { Feedback, GlyphButton, Icon, RingButton, Toggle } from "buttons.slint";
+import { TimerRing } from "cards.slint";
+import { Icons } from "icons.slint";
+import { Separator } from "page.slint";
+import { Fit, Theme } from "tokens.slint";
+
+// A timer in the timers page: ring, name and when it ends, time left, pause/resume, cancel. 96 px;
+// 24 px between pause and cancel (a cancel has a 5 s "Annulla" chip, no question).
+export component TimerLine inherits Rectangle {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> left;
+    in property <float> remaining;
+    in property <bool> paused: false;
+    in property <bool> first: false;
+    callback pause-resume();
+    callback cancel();
+    height: 96px;
+    if !root.first: Separator {
+        y: 0;
+        width: parent.width - 72px;
+    }
+    TimerRing {
+        x: 16px;
+        y: 24px;
+        remaining: root.remaining;
+        paused: root.paused;
+    }
+    Text {
+        x: 84px;
+        y: 12px;
+        width: parent.width - 84px - 360px;
+        text: root.name;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    Text {
+        x: 84px;
+        y: 52px;
+        width: parent.width - 84px - 360px;
+        text: root.detail;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 184px - self.width;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.left;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(40px);
+        color: root.paused ? Theme.text-2 : Theme.text;
+        vertical-alignment: center;
+    }
+    RingButton {
+        x: parent.width - 168px;
+        y: 16px;
+        icon: root.paused ? Icons.play-28 : Icons.pause-28;
+        clicked => {
+            Feedback.tap();
+            root.pause-resume();
+        }
+    }
+    GlyphButton {
+        x: parent.width - 80px;
+        y: 16px;
+        icon: Icons.close-36;
+        clicked => {
+            Feedback.tap();
+            root.cancel();
+        }
+    }
+}
+
+// An alarm: the time large, the days, on/off, delete. 88 px.
+export component AlarmLine inherits Rectangle {
+    in property <string> time;
+    in property <string> days;
+    in property <bool> on;
+    in property <bool> first: false;
+    callback toggled(bool);
+    callback delete();
+    height: 88px;
+    if !root.first: Separator {
+        y: 0;
+        width: parent.width - 72px;
+    }
+    Icon {
+        x: 26px;
+        y: 30px;
+        width: 28px;
+        height: 28px;
+        source: Icons.alarm-28;
+        color: root.on ? Theme.accent : Theme.text-3;
+    }
+    time-text := Text {
+        x: 72px;
+        height: parent.height;
+        text: root.time;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(40px);
+        color: root.on ? Theme.text : Theme.text-2;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 72px + time-text.preferred-width + 24px;
+        width: parent.width - self.x - 200px;
+        height: parent.height;
+        text: root.days;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Toggle {
+        x: parent.width - 192px;
+        y: 12px;
+        on: root.on;
+        toggled(v) => {
+            root.toggled(v);
+        }
+    }
+    GlyphButton {
+        x: parent.width - 80px;
+        y: 12px;
+        icon: Icons.close-36;
+        clicked => {
+            Feedback.tap();
+            root.delete();
+        }
+    }
+}
+
+// What the user said: a bubble on the right (towards the user's side of the desk), as wide as
+// its text (at most 512 px), as tall as its lines.
+export component ChatUser inherits Rectangle {
+    in property <string> text;
+    property <length> max-text: 468px;
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: Fit.text(24px);
+    }
+    property <length> text-width: min(root.max-text, measure.preferred-width + 1px);
+    height: body.preferred-height + 28px;
+    Rectangle {
+        x: parent.width - root.text-width - 44px;
+        width: root.text-width + 44px;
+        height: parent.height;
+        background: Theme.surface-2;
+        border-top-left-radius: 22px;
+        border-top-right-radius: 22px;
+        border-bottom-left-radius: 22px;
+        border-bottom-right-radius: 6px;
+        body := Text {
+            x: 22px;
+            y: 14px;
+            width: root.text-width;
+            text: root.text;
+            font-size: Fit.text(24px);
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// What the character answered: plain text on the left (towards the character), a gold rule.
+export component ChatCharacter inherits Rectangle {
+    in property <string> text;
+    height: body.preferred-height + 8px;
+    Rectangle {
+        x: 0;
+        y: 4px;
+        width: 3px;
+        height: parent.height - 8px;
+        border-radius: 1.5px;
+        background: Theme.accent.with-alpha(0.7);
+    }
+    body := Text {
+        x: 24px;
+        y: 4px;
+        width: parent.width - 96px;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+}
+
+// A session separator: "Oggi · 14:02 · Home Assistant".
+export component ChatSeparator inherits Text {
+    height: 40px;
+    font-size: Fit.text(20px);
+    font-weight: 500;
+    letter-spacing: 0.5px;
+    color: Theme.text-3;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}

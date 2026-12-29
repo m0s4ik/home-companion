@@ -6,9 +6,9 @@
 // browser asking to be let in, the page that turns the mode on. The digits never come here: a
 // key says its name to Rust (`key`: "0".."9", "delete", "cancel") and Rust says how many are in.
 
-import { Theme, Grid, Fit } from "tokens.slint";
+import { Feedback, Icon, PillButton } from "buttons.slint";
 import { Icons } from "icons.slint";
-import { Feedback, Icon, PillButton } from "components.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
 
 component PinKey inherits Rectangle {
     in property <string> label;

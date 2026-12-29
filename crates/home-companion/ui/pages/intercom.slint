@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The intercom: its page and the window of a call.
+
+import { PrimaryButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { IntercomPage } from "../design/intercom.slint";
+import { PageHeader, ScrollFade } from "../design/page.slint";
+import { Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { IntercomState } from "../state/intercom.slint";
+
+// The intercom (from the widget's one line): the widget's full size, every room on it.
+export component IntercomRoomsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: IntercomState.intercom-page-title;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    intercom-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, intercom-panel.height);
+        intercom-panel := IntercomPage {
+            y: 0;
+            width: intercom-flick.width;
+            height: self.roomy-height;
+            border-radius: Grid.card-radius;
+            background: Theme.surface;
+            border-width: max(1px, 1phx);
+            border-color: Theme.line;
+            rows: IntercomState.intercom-rooms;
+            last: IntercomState.intercom-last;
+            last-shown: IntercomState.intercom-last-shown;
+            tell-all: AppState.t.intercom-tell-all;
+            ring: AppState.t.intercom-ring;
+            leave: AppState.t.intercom-leave;
+            listen: AppState.t.intercom-listen;
+            reply: AppState.t.intercom-reply;
+            action(a, k) => {
+                IntercomState.intercom-action(a, k);
+            }
+        }
+    }
+    ScrollFade {
+        x: intercom-flick.x;
+        y: intercom-flick.y + intercom-flick.height - self.height;
+        width: intercom-flick.width;
+        more: intercom-flick.content-height > intercom-flick.height + 1px
+            && intercom-flick.content-y > intercom-flick.height - intercom-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// The intercom: a call that rings or is on, a message on its way or received. Under the
+// house's question, over the rest (Home Assistant's view included); no veil: the character
+// listening and speaking stays in sight, and a tap outside closes only what only tells.
+export component IntercomDialog inherits Dialog {
+    in property <length> dialog-cx;
+    scrim: false;
+    closable: IntercomState.intercom-closable;
+    icon-path: IntercomState.intercom-icon-path;
+    title: IntercomState.intercom-title;
+    text: IntercomState.intercom-text;
+    cancel: IntercomState.intercom-no;
+    cancel-small: IntercomState.intercom-small-no;
+    confirm: IntercomState.intercom-yes;
+    busy-bar: IntercomState.intercom-busy;
+    still: AppState.still;
+    centre-x: root.dialog-cx;
+    answered(yes) => {
+        IntercomState.intercom-answered(yes);
+    }
+    closed => {
+        if (IntercomState.intercom-closable) {
+            IntercomState.intercom-closed();
+        }
+    }
+}

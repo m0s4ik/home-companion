@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What was done, and the questions with a yes and a no.
+
+import { AppState } from "app.slint";
+
+export global AskState {
+    // A question, or a browser's request, that only the PIN allows.
+    in property <bool> ask-needs-pin: false;
+    // ---- v0.2: what the brain's house commands show (crates/home-companion/src/ui/house.rs).
+    // A command went through: its line ("Kitchen light: off") and Undo, for 8 s.
+    in property <bool> done-shown: false;
+    in property <string> done-line: "";
+    in property <bool> done-undo: false;
+    // It is a command for later: its Undo is a "Cancel".
+    in property <bool> done-later: false;
+    out property <string> done-back: root.done-later ? AppState.t.later-cancel : AppState.t.undo;
+    // The big Undo pop-up first (5 s), its time left (1..0); OK closes it, the card stays.
+    in property <bool> done-popup: false;
+    in property <float> done-left: 1;
+    in property <string> done-name: "";
+    in property <string> done-state: "";
+    callback done-undo-clicked();
+    callback done-ok-clicked();
+    // A command waits for a yes: the question, the time left (1 = just asked, 0 = over).
+    in property <bool> ask-shown: false;
+    in property <string> ask-text: "";
+    // The devices' names under the question (several), or "".
+    in property <string> ask-names: "";
+    // A yes came (spoken or touched): the same window says "Doing it…" under the devices'
+    // names, Cancel only (gone once touched: `ask-cancelled`), until its done goes on in it.
+    in property <bool> ask-working: false;
+    in property <string> ask-working-title: "";
+    in property <bool> ask-cancelled: false;
+    in property <float> ask-left: 1;
+    callback ask-answered(bool);
+    callback ask-cancel();
+    // A tile's question (the body's own, ui/screen/board_ui.rs): the tile's icon as MDI path
+    // data in the question's window ("" = the brain's question, with its question mark).
+    in property <string> ask-icon-path: "";
+    // The done pop-up goes on from the question's window (its size and place, no new window).
+    in property <bool> done-from-ask: false;
+    // ---- A house command waits for a yes (covers, valves): the question, No and Yes, the time
+    // left as a thin line. Over everything but the volume (Home Assistant's view and a mirrored
+    // screen included: then centred on the screen); it wakes the screen.
+    // After the yes the SAME window goes on: "Doing it…" with a turning icon and Cancel (a no
+    // within a spoken yes's seconds, else an undo as soon as it is done), then the done ("Closed",
+    // Cancel = Undo, its time left), then it closes. One window, one Cancel in one place.
+    out property <bool> ask-done: !root.ask-shown && root.done-shown && root.done-popup && root.done-from-ask;
+    // One about something outside the room the device is held to: the pad under the question, its
+    // Cancel is the No; after the PIN the same window goes on as after a yes.
+    out property <bool> ask-pin-open: root.ask-shown && root.ask-needs-pin && !root.ask-working;
+}

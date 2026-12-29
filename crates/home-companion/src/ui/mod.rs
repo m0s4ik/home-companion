@@ -9,7 +9,7 @@
 pub mod anim;
 pub mod backlight;
 pub mod board;
-mod bridge;
+pub(crate) mod bridge;
 pub mod camera;
 pub mod capture;
 pub mod cards;

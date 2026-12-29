@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// A phone's screen mirrored.
+
+import { Disc, Feedback, GlyphButton, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { CharacterLamp } from "../design/lamp.slint";
+import { LevelBar, MusicBar } from "../design/levels.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { CasaBridge } from "casa.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+import { MirrorState } from "../state/mirror.slint";
+import { MusicState } from "../state/music.slint";
+import { StageState } from "../state/stage.slint";
+
+// The way home over the mirrored screen: Home Assistant's view's home button (gold ring, deep
+// fill, white house), a size smaller (72 px against 96).
+component MirrorHomeButton inherits Disc {
+    callback clicked;
+    in property <bool> enabled-touch: true;
+    width: 72px;
+    height: 72px;
+    fill: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    ring: Theme.accent.with-alpha(0.9);
+    Icon {
+        x: 19px;
+        y: 19px;
+        width: 34px;
+        height: 34px;
+        source: Icons.home-44;
+        color: Theme.text;
+    }
+    home-touch := TouchArea {
+        enabled: root.enabled-touch;
+        clicked => {
+            Feedback.back();
+            root.clicked();
+        }
+    }
+}
+
+// Screen mirroring: the sender's screen centred on the character's background, as large
+// as it fits (no plate around his pose). With wide bands at the sides (a portrait sender) the character keeps a stage in the left one
+// (his state, small, while the wake word is answered) and the controls stay in the right
+// one; over a video that fills the screen nothing is on top at rest, a tap brings up a bar
+// of controls at the bottom for 4 s and a conversation comes as Home Assistant's bar.
+export component MirrorPage inherits Rectangle {
+    in property <float> mirror-t;
+    // It moves the way the swipe that closes it goes, as Home Assistant's view: in from the
+    // side away from the home button's edge, out towards it (edge right: out to the left).
+    property <length> off-w: round((1 - root.mirror-t) * Grid.screen-width / 1px) * 1px;
+    property <length> off-h: round((1 - root.mirror-t) * Grid.screen-height / 1px) * 1px;
+    x: CasaBridge.edge == "right" ? -self.off-w : CasaBridge.edge == "left" ? self.off-w : 0;
+    y: CasaBridge.edge == "bottom" ? -self.off-h : CasaBridge.edge == "top" ? self.off-h : 0;
+    width: Grid.screen-width;
+    height: Grid.screen-height;
+    background: AppState.character-background;
+    // A tap on the picture: with the bar shown it goes, otherwise it comes up.
+    TouchArea {
+        clicked => {
+            if (MirrorState.mirror-chrome && !MirrorState.mirror-sides) {
+                MirrorState.mirror-chrome = false;
+            } else {
+                MirrorState.mirror-poked();
+            }
+        }
+    }
+    // The video grows the last tenth of its size while the page comes in.
+    Rectangle {
+        property <float> grow: 0.9 + 0.1 * root.mirror-t;
+        width: MirrorState.mirror-w * self.grow;
+        height: MirrorState.mirror-h * self.grow;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.bg;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: MirrorState.mirror-frame;
+            image-fit: fill;
+        }
+        // Before the first picture: the sender's name and a sliding line.
+        if MirrorState.mirror-frame.width == 0: Rectangle {
+            Text {
+                x: 24px;
+                y: parent.height / 2 - 72px;
+                width: parent.width - 48px;
+                text: MirrorState.mirror-source;
+                font-size: Fit.text(28px);
+                color: Theme.text;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 24px;
+                y: parent.height / 2 - 28px;
+                width: parent.width - 48px;
+                text: AppState.t.mirror-waiting;
+                font-size: Fit.text(24px);
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height / 2 + 48px;
+                width: min(240px, parent.width - 48px);
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.line;
+                clip: true;
+                Rectangle {
+                    x: AppState.still ? 80px : (mod(animation-tick() / 1ms, 1400) / 1400) * (parent.width + self.width) - self.width;
+                    width: 80px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+
+    // -- The left band: the character, his state while the wake word is answered.
+    if MirrorState.mirror-sides: Rectangle {
+        x: 0;
+        width: MirrorState.mirror-band;
+        height: Grid.screen-height;
+        // At rest the character and his invitation are centred in the height; a
+        // conversation lifts him to make room for the phrase and Ferma under him, never
+        // into the home button's corner (top 24 + 72 px + a gap): he is a little smaller.
+        property <length> pose-max: AppState.conversation ? 400px : 480px;
+        property <length> pose-h: StageState.pose.width > 0
+            ? min(self.pose-max, (self.width - 48px) * StageState.pose.height / StageState.pose.width) : self.pose-max;
+        animate pose-h { duration: 250ms; easing: ease-in-out; }
+        property <length> pose-y: AppState.conversation ? 520px - self.pose-h
+            : (self.height - (self.pose-h + 62px)) / 2;
+        animate pose-y { duration: 250ms; easing: ease-in-out; }
+        Image {
+            x: (parent.width - self.width) / 2;
+            y: parent.pose-y;
+            height: Fit.snap(parent.pose-h);
+            width: StageState.pose.height > 0 ? Fit.snap(self.height * StageState.pose.width / StageState.pose.height) : 0px;
+            // Not kept: many sizes on the way from one height to the other.
+            source: Fit.shown(StageState.pose, self.width, self.height, 0px, false);
+            image-fit: fill;
+        }
+        CharacterLamp {
+            cx: parent.width / 2;
+            top: parent.pose-y;
+            tall: parent.pose-h;
+        }
+        // Nothing going on: the invitation, quiet.
+        if !AppState.conversation: Text {
+            x: 24px;
+            y: parent.pose-y + parent.pose-h + 32px;
+            width: parent.width - 48px;
+            text: AppState.phrase-idle;
+            font-size: Fit.text(24px);
+            color: Theme.text-3;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        // A conversation: a small wave in the state's colour, the phrase or the answer,
+        // Ferma (in error the phrase alone: "Okay Alfred" still works).
+        if AppState.conversation: Rectangle {
+            for v[i] in AppState.wave: Rectangle {
+                visible: mod(i, 3) == 0;
+                x: (parent.width - 24 * 9px) / 2 + floor(i / 3) * 9px;
+                y: 548px - self.height / 2;
+                width: 4px;
+                height: 4px + v * 40px;
+                border-radius: 2px;
+                background: AppState.state-color.with-alpha(0.35 + 0.65 * min(1, v * 1.6));
+            }
+            Text {
+                x: 24px;
+                y: 576px;
+                width: parent.width - 48px;
+                height: 60px;
+                text: AppState.state == "speaking" ? AppState.answer
+                    : AppState.state == "listening" ? AppState.phrase-listening
+                    : AppState.state == "thinking" ? (AppState.answer != "" ? AppState.answer : AppState.heard != "" ? "«" + AppState.heard + "»" : AppState.phrase-thinking)
+                    : AppState.state == "error" ? AppState.phrase-error : AppState.answer;
+                font-size: Fit.text(AppState.state == "speaking" || (AppState.state == "thinking" && (AppState.heard != "" || AppState.answer != "")) ? 24px : 28px);
+                color: Theme.text;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            if AppState.state != "error": PrimaryButton {
+                x: (parent.width - self.width) / 2;
+                y: Grid.band-y + 16px;
+                stop: true;
+                label: "";
+                tint: AppState.state-color;
+                fill: Theme.bg.mix(AppState.state-color, 0.82);
+                clicked => {
+                    AppState.stop-clicked();
+                }
+            }
+        }
+        // Home, top left (the same button as over a sideways video), drawn last: nothing
+        // of the band ever covers it.
+        MirrorHomeButton {
+            x: 24px;
+            y: 24px;
+            clicked => {
+                AppState.page = "home";
+            }
+        }
+    }
+
+    // -- The right band: the time, who mirrors, the sender's transport, the volume, home.
+    if MirrorState.mirror-sides: Rectangle {
+        x: Grid.screen-width - MirrorState.mirror-band;
+        width: MirrorState.mirror-band;
+        height: Grid.screen-height;
+        property <length> cx: self.width / 2;
+        Text {
+            x: 0;
+            y: 40px;
+            width: parent.width;
+            text: AppState.clock;
+            font-family: "Inter Tnum";
+            font-size: Fit.text(96px);
+            font-weight: 300;
+            letter-spacing: -1px;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        // The date under the time, as on the home.
+        Text {
+            x: 24px;
+            y: 176px;
+            width: parent.width - 48px;
+            height: 40px;
+            text: AppState.date;
+            font-size: Fit.text(28px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Who mirrors, at the bottom, level with "Okay Alfred" (it is stopped from the home's card).
+        HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            y: Grid.band-y + 12px;
+            width: min(self.preferred-width, parent.width - 48px);
+            height: 40px;
+            spacing: 12px;
+            accessible-role: text;
+            accessible-label: AppState.t.mirror + " · " + MirrorState.mirror-source;
+            Rectangle {
+                width: 28px;
+                Icon {
+                    y: 6px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.cast-connected-28;
+                    color: Theme.accent;
+                }
+            }
+            Text {
+                text: MirrorState.mirror-source;
+                font-size: Fit.text(24px);
+                color: Theme.text-2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        GlyphButton {
+            x: parent.cx - 144px;
+            y: 344px;
+            icon: Icons.skip-previous-36;
+            clicked => {
+                MusicState.music-previous();
+            }
+        }
+        PrimaryButton {
+            x: parent.cx - self.width / 2;
+            y: 328px;
+            icon: MusicState.music-paused ? Icons.play-44 : Icons.pause-44;
+            label: "";
+            clicked => {
+                MusicState.music-toggle();
+            }
+        }
+        GlyphButton {
+            x: parent.cx + 80px;
+            y: 344px;
+            icon: Icons.skip-next-36;
+            clicked => {
+                MusicState.music-next();
+            }
+        }
+        LevelBar {
+            x: 32px;
+            y: 488px;
+            width: parent.width - 64px;
+            icon: ControlState.volume == 0 ? Icons.volume-off-28
+                : ControlState.volume >= 67 ? Icons.volume-high-28
+                : ControlState.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+            level: ControlState.volume;
+            value: ControlState.volume + "%";
+            changed(v) => {
+                ControlState.control-volume(v);
+            }
+        }
+    }
+
+    // -- Over a video that fills the width: home (left) and the time (right) above, shown
+    // and hidden with the bar below (a tap). In the band above the video when there is one
+    // (a sideways phone leaves ~104 px), else over the picture on a veil.
+    if !MirrorState.mirror-sides: mirror-top := Rectangle {
+        property <length> band: (Grid.screen-height - MirrorState.mirror-h) / 2;
+        property <bool> fits: self.band >= 56px;
+        x: 0;
+        y: 0;
+        width: Grid.screen-width;
+        height: max(104px, self.band);
+        opacity: MirrorState.mirror-chrome ? 1 : 0;
+        animate opacity { duration: 180ms; }
+        background: self.fits ? transparent : Theme.bg.with-alpha(0.55);
+        MirrorHomeButton {
+            x: 24px;
+            y: max(16px, (parent.height - self.height) / 2);
+            enabled-touch: mirror-top.opacity > 0.5;
+            clicked => {
+                AppState.page = "home";
+            }
+        }
+        Text {
+            x: parent.width - 24px - self.width;
+            y: (parent.height - self.height) / 2;
+            text: AppState.clock;
+            font-size: Fit.text(40px);
+            font-weight: 300;
+            color: Theme.text;
+        }
+    }
+
+    // -- Over a video that fills the screen: the bar of controls, up from the bottom edge
+    // on a tap (in the bottom band of a sideways phone), away 4 s after the last touch.
+    if !MirrorState.mirror-sides: MusicBar {
+        x: (parent.width - self.width) / 2;
+        // Centred in the band below the video when it has room (a sideways phone), else
+        // 16 px off the bottom edge, over the picture.
+        property <length> vband: (Grid.screen-height - MirrorState.mirror-h) / 2;
+        y: !MirrorState.mirror-chrome ? parent.height + 8px
+            : self.vband >= self.height + 8px ? parent.height - self.vband + (self.vband - self.height) / 2
+            : parent.height - 16px - self.height;
+        animate y {
+            duration: 180ms;
+            easing: ease-out;
+        }
+        source: MirrorState.mirror-source;
+        paused: MusicState.music-paused;
+        poked => {
+            MirrorState.mirror-poked();
+        }
+        previous => {
+            MirrorState.mirror-poked();
+            MusicState.music-previous();
+        }
+        toggle => {
+            MirrorState.mirror-poked();
+            MusicState.music-toggle();
+        }
+        next => {
+            MirrorState.mirror-poked();
+            MusicState.music-next();
+        }
+    }
+}

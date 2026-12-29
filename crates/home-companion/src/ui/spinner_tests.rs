@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The sign of something under way (`Spinner`, design/components.slint), looked at on the pixels: it
+//! The sign of something under way (`Spinner`, design/buttons.slint), looked at on the pixels: it
 //! turns evenly and all the way round, on the page that needs it longest (an update being
 //! installed, written again every second) and on the panel where it is hardest (the Echo Show 5:
 //! the software renderer, the layout at 0.6, the panel turned).

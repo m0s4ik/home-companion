@@ -7,7 +7,7 @@
 //! frame as a dma-buf over a Unix socket (web/PROTOCOL.md). Here, on the UI thread:
 //!
 //! - the frames become GL textures of Slint's own context (gl.rs) and are drawn by
-//!   crates/home-companion/ui/casa.slint over the companion screen; `presented` and `release` go
+//!   crates/home-companion/ui/pages/casa.slint over the companion screen; `presented` and `release` go
 //!   back as the test viewer (crates/webview-viewer) does them, `presented` once the frame
 //!   that used the texture has been rendered;
 //! - touches on the page go to the helper (view pixels = the screen's logical pixels), except

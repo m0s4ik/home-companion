@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// A conversation: on the desk, or as a bar over a full view.
+
+import { BareButton, Disc, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { CasaBridge } from "casa.slint";
+import { AppState } from "../state/app.slint";
+import { StageState } from "../state/stage.slint";
+
+// A conversation: the wave in the character's colour of the state, the words, "Ferma"
+// (in error the gold "Parla" stays, to try again).
+export component ConversationPage inherits Rectangle {
+    for v[i] in AppState.wave: Rectangle {
+        x: Grid.col-cx - 300px + i * (600px / AppState.wave.length) + (600px / AppState.wave.length - self.width) / 2;
+        y: 240px - self.height / 2;
+        width: Fit.snap(4px);
+        height: 6px + v * 168px;
+        border-radius: 2px;
+        background: AppState.state-color.with-alpha(0.35 + 0.65 * min(1, v * 1.6));
+    }
+    if AppState.state != "speaking" && !AppState.answer-early: Text {
+        x: Grid.col-x;
+        y: AppState.state == "thinking" && AppState.heard != "" ? 356px : 376px;
+        width: Grid.col-width;
+        text: AppState.state == "listening" ? AppState.phrase-listening
+            : AppState.state == "thinking" ? AppState.phrase-thinking : AppState.phrase-error;
+        font-size: Fit.text(48px);
+        color: Theme.text;
+        horizontal-alignment: center;
+    }
+    if AppState.state == "thinking" && AppState.heard != "" && !AppState.answer-early: Text {
+        x: Grid.col-x + 24px;
+        y: 432px;
+        width: Grid.col-width - 48px;
+        height: 80px;
+        text: "«" + AppState.heard + "»";
+        font-size: Fit.text(28px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if AppState.state == "error": Text {
+        x: Grid.col-x + 24px;
+        y: 448px;
+        width: Grid.col-width - 48px;
+        text: AppState.t.error-hint;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if (AppState.state == "speaking" || AppState.answer-early) && AppState.heard != "": Text {
+        x: Grid.col-x;
+        y: 348px;
+        width: Grid.col-width;
+        text: "«" + AppState.heard + "»";
+        font-size: Fit.text(20px);
+        color: Theme.text-3;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    if AppState.state == "speaking" || AppState.answer-early: Text {
+        x: Grid.col-x;
+        y: 392px;
+        width: Grid.col-width;
+        height: 212px;
+        text: AppState.answer;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    if AppState.state != "error": PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        stop: true;
+        label: AppState.t.stop;
+        tint: AppState.state-color;
+        fill: Theme.bg.mix(AppState.state-color, 0.82);
+        clicked => {
+            AppState.stop-clicked();
+        }
+    }
+    // It woke by itself: stop, and keep what it heard as a mistake.
+    if AppState.state == "listening" || AppState.state == "thinking": BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.ear-hearing-off-48;
+        label: AppState.t.false-wake;
+        clicked => {
+            AppState.false-wake-clicked();
+        }
+    }
+    if AppState.state == "error": PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// "Okay Alfred" with Home Assistant's view open: a bar over its toolbar instead of leaving
+// the dashboard (you see the switch flip while he answers). Two lines at most; a longer
+// answer goes to Alfred's layout and comes back (Rust closes and reopens the view).
+// It slides down from the top edge when the conversation starts and back up when it ends
+// (translate only); out of the way above the screen otherwise.
+export component ConversationBar inherits Rectangle {
+    in property <float> board-cover;
+    in property <float> mirror-t;
+    property <length> bar-height: clamp(bar-text.preferred-height + 32px, 80px, 128px);
+    // Over the board: next to the face in its header (ringed in the state's colour), over
+    // the page's name; without a face of its own.
+    property <bool> on-board: root.board-cover > 0.999 && !CasaBridge.visible && root.mirror-t < 0.001;
+    x: self.on-board ? 140px : (Grid.screen-width - self.width) / 2;
+    y: AppState.conversation ? (self.on-board ? 8px : 16px) : -self.height - 8px;
+    animate y {
+        duration: 180ms;
+        easing: ease-out;
+    }
+    width: 720px;
+    height: self.bar-height;
+    border-radius: 28px;
+    background: Theme.surface;
+    border-width: 2px;
+    border-color: AppState.state-color.with-alpha(0.6);
+    TouchArea { }
+    if !root.on-board: Rectangle {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: Theme.bg;
+        clip: true;
+        Image {
+            width: Fit.fill(parent.width);
+            height: Fit.fill(parent.height);
+            source: Fit.shown(CasaBridge.visible ? CasaBridge.face : StageState.face, self.width, self.height, 28px, true);
+            image-fit: cover;
+        }
+    }
+    bar-text := Text {
+        x: root.on-board ? 28px : 84px;
+        y: (parent.height - min(self.preferred-height, 68px)) / 2;
+        width: parent.width - self.x - 200px;
+        height: min(self.preferred-height, 68px);
+        text: AppState.state == "speaking" ? AppState.answer
+            : AppState.state == "listening" ? AppState.phrase-listening
+            : AppState.state == "thinking" ? (AppState.answer != "" ? AppState.answer : AppState.heard != "" ? "«" + AppState.heard + "»" : AppState.phrase-thinking)
+            : AppState.state == "error" ? AppState.phrase-error : AppState.answer;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    // A small wave: every third bar of the big one.
+    for v[i] in AppState.wave: Rectangle {
+        visible: mod(i, 3) == 0;
+        x: parent.width - 196px + floor(i / 3) * 5px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 4px + v * 40px;
+        border-radius: 1.5px;
+        background: AppState.state-color.with-alpha(0.35 + 0.65 * min(1, v * 1.6));
+    }
+    Rectangle {
+        x: parent.width - 76px;
+        y: (parent.height - self.height) / 2;
+        width: 64px;
+        height: 64px;
+        Disc {
+            x: 4px;
+            y: 4px;
+            width: 56px;
+            height: 56px;
+            fill: bar-stop.pressed ? Theme.surface-2 : Theme.bg.mix(AppState.state-color, 0.82);
+            ring: AppState.state-color.with-alpha(0.9);
+            Rectangle {
+                x: 19px;
+                y: 19px;
+                width: 18px;
+                height: 18px;
+                border-radius: 3px;
+                background: Theme.text;
+            }
+        }
+        bar-stop := TouchArea {
+            clicked => {
+                AppState.stop-clicked();
+            }
+        }
+    }
+}

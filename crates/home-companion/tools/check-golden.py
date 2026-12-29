@@ -8,7 +8,7 @@ usage: check-golden.py GOLDEN_DIR NEW_DIR [STATE...]
 
 Every GOLDEN_DIR/<state>.png must exist in NEW_DIR with identical pixels. On a difference it
 prints how many pixels differ and their bounding box. Regenerate the references with
-tools/update-golden.sh when companion.slint, a character or a locale changes on purpose.
+tools/update-golden.sh when the screen (ui/), a character or a locale changes on purpose.
 """
 import os
 import struct

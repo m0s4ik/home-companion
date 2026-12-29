@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The shopping list.
+
+import { Disc, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { PageHeader, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { ListsPage } from "ha-pages.slint";
+import { AppState } from "../state/app.slint";
+import { ListsState } from "../state/lists.slint";
+
+// An item of the shopping list: a tap ticks it; for a few seconds a second tap takes the tick
+// back (Andrea, 2026-11-16: a tap by mistake), then it is bought and goes.
+component ShopItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> ticked;
+    in property <string> undo-hint;
+    callback done();
+    height: max(76px, label.preferred-height + 28px);
+    border-radius: 16px;
+    background: touch.pressed ? Theme.surface-2 : Theme.surface;
+    Disc {
+        x: 24px;
+        y: (parent.height - 32px) / 2;
+        width: 32px;
+        height: 32px;
+        ring: root.ticked ? Theme.accent : Theme.text-2;
+        fill: root.ticked ? Theme.accent : transparent;
+        if root.ticked: Icon {
+            x: 4px;
+            y: 4px;
+            width: 24px;
+            height: 24px;
+            source: Icons.check-28;
+            color: Theme.bg;
+        }
+    }
+    label := Text {
+        x: 80px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 104px - (root.ticked ? hint.preferred-width + 16px : 0px);
+        text: root.text;
+        font-size: Fit.text(26px);
+        color: root.ticked ? Theme.text-3 : Theme.text;
+        wrap: word-wrap;
+    }
+    hint := Text {
+        x: parent.width - 24px - self.preferred-width;
+        y: (parent.height - self.preferred-height) / 2;
+        visible: root.ticked;
+        text: root.undo-hint;
+        font-size: Fit.text(18px);
+        color: Theme.text-3;
+    }
+    touch := TouchArea {
+        clicked => {
+            root.done();
+        }
+    }
+}
+
+// The shopping list (Home Assistant's `todo` entity): open items, a tap ticks one.
+export component ShoppingPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.shopping;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    if ListsState.shop-rows.length == 0: Text {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        text: AppState.t.shopping-empty;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, shop-col.preferred-height);
+        shop-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            for item in ListsState.shop-rows: VerticalLayout {
+                if item.uid == "": SectionTitle {
+                    text: item.text;
+                }
+                if item.uid != "": ShopItem {
+                    text: item.text;
+                    ticked: item.ticked;
+                    undo-hint: AppState.t.shop-undo-hint;
+                    done => {
+                        ListsState.shop-done(item.uid);
+                    }
+                }
+            }
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// Home Assistant → Lists and calendars: which ones the screen (and the brain) use.
+export component ChooseListsPage inherits Rectangle {
+    ListsPage {
+        title: AppState.t.lists-title;
+        clock: AppState.clock;
+        hint: AppState.t.lists-hint;
+        todo-title: AppState.t.lists-todo;
+        calendars-title: AppState.t.lists-calendars;
+        empty: AppState.t.lists-empty;
+        todo: ListsState.choice-todo;
+        calendars: ListsState.choice-calendars;
+        back => {
+            AppState.page = "ha";
+        }
+        toggled(id) => {
+            ListsState.choice-toggled(id);
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}

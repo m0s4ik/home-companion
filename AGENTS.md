@@ -20,8 +20,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 
 | Crate | What |
 |---|---|
-| `crates/home-companion` | the body: state machine (`core.rs`, `core/`), Wyoming satellite, reflexes, timers, the screen (`ui/`: `screen.rs` controller with a file per part in `screen/`, `cards.rs`, `board.rs` the board's tiles, renderers fbdev/GPU/window/headless, `webview/` for the Home Assistant view), `ha/` (setup, the WebSocket hub), `panel/` (the browser panel's requests, the remote screen), `feeds/` (the widget's markets and other cities, through `curl`) |
-| `crates/home-companion/ui` | the screen layout (Slint), its fonts and icons |
+| `crates/home-companion` | the body; see "Inside the body" below |
 | `crates/audio` | one owner of speaker and microphone (ALSA on Linux, `cpal` elsewhere) |
 | `crates/wakeword` | microWakeWord models on TensorFlow Lite Micro |
 | `crates/reflex` | the closed Vosk grammar (`characters/*/grammar/<lang>.toml`) and the `home-companion-reflex` helper |
@@ -32,6 +31,39 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `crates/httpd` | the small HTTP/1.1 server pieces (request limits, answers) of the QR link, the brain's MCP server and the panel |
 | `crates/character`, `crates/locale` | character packages (`characters/`), the body's words (`locales/`) |
 | `crates/webview-*` | the protocol and test tools of the Home Assistant view helper (`web/`, C) |
+
+## Inside the body
+
+`crates/home-companion/src/`:
+
+| Where | What |
+|---|---|
+| `main.rs`, `start.rs` | the order things start in; one function per part started |
+| `core.rs`, `core/` | the state machine: wake word, conversation, reflexes, ringing, media, the brain's questions, what the screen asks (`from_screen.rs`) |
+| `ha/` | Home Assistant: the setup after the QR link (`setup/`), the WebSocket hub (`hub.rs`), weather, voice, usage |
+| `ui/screen.rs`, `ui/screen/` | the screen's controller, one `*_ui.rs` per subject (`radio_ui.rs`, `board_ui.rs`…): its callbacks (`wire_*`) and what it shows |
+| `ui/*.rs` | what the screen shows, computed without a screen (`cards.rs`, `board.rs`, `widgets.rs`, `radio_view.rs`…), and the renderers |
+| `ui/screen_trait.rs`, `ui/bridge.rs`, `ui/bridge/` | the only door between Rust and Slint: the `Screen` trait and its implementation, one file per state group |
+| `ui/webview/` | the Home Assistant view |
+| `panel/` | the browser panel's requests (`*_ops.rs`), the remote screen |
+| `radio/`, `sounds/`, `intercom/`, `feeds/`, `settings/` | one subject each |
+
+`crates/home-companion/ui/` (the screen, Slint):
+
+| Where | What |
+|---|---|
+| `companion.slint` | the window only: what is drawn over what, and the movements between pages |
+| `pages/<subject>.slint` | the pages and dialogs of a subject |
+| `state/<subject>.slint` | what Rust gives a subject's pages and what they ask of it: one `global` (`RadioState`…) and its structs; `app.slint` has what every page uses |
+| `design/` | tokens, icons and the components pages are made of, one file per family |
+
+To add a page: its state in `state/`, exported by `companion.slint`; the page in `pages/`; one
+`if AppState.desk && AppState.desk-page == "name": NamePage { }` in `companion.slint`; its methods in
+`ui/screen_trait.rs` and `ui/bridge/`; its behaviour in `ui/screen/<name>_ui.rs`. Two tests then ask whether it may be
+seen from the browser (`REMOTE_PAGES`) and without the PIN (`LOCK_PAGES`).
+
+A file has one subject. Past 800 lines or so, look for the second one and split it; tests longer than 300 lines live in
+the module's own `tests.rs`.
 
 ## Commands
 

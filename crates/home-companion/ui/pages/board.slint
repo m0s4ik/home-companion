@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The board: the page of tiles over the whole screen, and its first-time dialog.
+
+import { BoardGrid } from "../design/board.slint";
+import { Disc, Feedback, Icon } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Status } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { BoardState } from "../state/board.slint";
+import { StageState } from "../state/stage.slint";
+
+// The board («Plancia», ui/board.rs): Home Assistant's tiles over the whole screen, 6 x 4
+// cells of 195 x 157, 12 apart (x 25, y 96), under a header with Alfred's face (ringed in the
+// state's colour while he listens, thinks or speaks; the words come in the bar at the top as
+// over Home Assistant's view), the page's name and the time; the pages' dots at the bottom.
+// It comes in from the right edge under the finger and leaves to the right from its first
+// page, or by a tap on the face (never by itself: like Home Assistant's view, it stays); the pages follow the
+// finger across. Only its x moves (nothing animates at rest).
+export component BoardPage inherits Rectangle {
+    in property <length> board-shift;
+    in property <length> board-x;
+    x: round(root.board-x / 1px) * 1px;
+    width: Grid.screen-width;
+    height: Grid.screen-height;
+    background: Theme.bg;
+    clip: true;
+    // Whatever no tile takes (the header, the margins): a drag across, as on the grid.
+    TouchArea {
+        property <bool> dragging: false;
+        // In the screen's coordinates: the page moves under the finger.
+        property <length> down-at: 0;
+        property <length> moved-by: self.absolute-position.x + self.mouse-x - self.down-at;
+        moved => {
+            if (self.pressed && (self.dragging || abs(self.moved-by) > 12px)) {
+                self.dragging = true;
+                BoardState.board-drag(self.moved-by);
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.dragging = false;
+                self.down-at = self.absolute-position.x + self.pressed-x;
+            } else if (self.dragging && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                self.dragging = false;
+                BoardState.board-drop(e.kind == PointerEventKind.up ? self.moved-by : 0);
+            }
+        }
+    }
+    // The header: the way back and the face (a tap: home), the page's name, the Wi-Fi and the
+    // time.
+    Rectangle {
+        x: 8px;
+        y: 16px;
+        width: 64px;
+        height: 64px;
+        border-radius: 32px;
+        background: board-back.pressed ? Theme.surface-2 : transparent;
+    }
+    Icon {
+        x: 16px;
+        y: 28px;
+        width: 40px;
+        height: 40px;
+        source: Icons.chevron-left-40;
+        color: Theme.text;
+    }
+    board-face := Rectangle {
+        x: 68px;
+        y: 20px;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: Theme.surface-2;
+        clip: true;
+        Image {
+            width: Fit.fill(parent.width);
+            height: Fit.fill(parent.height);
+            source: Fit.shown(StageState.portrait, self.width, self.height, 28px, true);
+            image-fit: cover;
+        }
+        // A thin edge: a badge, not a head cut out of the dark.
+        Disc {
+            ring-width: max(1.5px, 1phx);
+            ring: Theme.accent.with-alpha(0.45);
+        }
+    }
+    if AppState.conversation: Disc {
+        x: board-face.x - 5px;
+        y: board-face.y - 5px;
+        width: board-face.width + 10px;
+        height: board-face.height + 10px;
+        ring-width: 3px;
+        ring: AppState.state-color;
+    }
+    board-name := Text {
+        x: 144px;
+        y: 20px;
+        width: 856px;
+        height: 56px;
+        text: BoardState.board-title;
+        // Under the conversation's bar while Alfred talks.
+        visible: !AppState.conversation;
+        font-size: Fit.text(34px);
+        font-weight: 300;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    board-back := TouchArea {
+        x: 0;
+        y: 8px;
+        width: board-name.x + (AppState.conversation ? 0px : min(board-name.width, board-name.preferred-width));
+        height: 80px;
+        clicked => {
+            Feedback.back();
+            AppState.page = "home";
+        }
+    }
+    if Status.wifi-level >= 0: Icon {
+        x: board-clock.x - 12px - self.width;
+        y: 34px;
+        width: 28px;
+        height: 28px;
+        source: Status.wifi-icon(Status.wifi-level, false);
+        color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
+    }
+    board-clock := Text {
+        x: Grid.screen-width - 25px - self.width;
+        y: 20px;
+        width: self.preferred-width;
+        height: 56px;
+        text: AppState.clock;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(28px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+    // The pages: the one shown where the finger has it, its neighbours a screen's width
+    // beside it (drawn only while they come in).
+    Rectangle {
+        x: round(root.board-shift / 1px) * 1px;
+        y: 96px;
+        width: Grid.screen-width;
+        height: 664px;
+        BoardGrid {
+            x: 25px;
+            y: 0;
+            tiles: BoardState.board-tiles;
+            columns: 6;
+            cell-width: BoardState.board-cell;
+            // Nothing on it yet: three rows of places, under them two lines and an "i".
+            rows: BoardState.board-empty ? 3 : 4;
+            empty-cells: BoardState.board-empty;
+            tapped(id) => {
+                BoardState.board-tapped("page", id);
+            }
+            level-changed(id, v, done) => {
+                BoardState.board-level("page", id, v, done);
+            }
+            slide(dx) => {
+                BoardState.board-drag(dx);
+            }
+            slide-end(dx) => {
+                BoardState.board-drop(dx);
+            }
+        }
+        // Nothing here yet and how to begin; the "i" says it again as the first time.
+        if BoardState.board-empty && BoardState.board-hint != "": Rectangle {
+            x: (Grid.screen-width - self.width) / 2;
+            y: 3 * (157px + 12px) + 16px;
+            width: empty-row.preferred-width;
+            height: 108px;
+            empty-row := HorizontalLayout {
+                spacing: 24px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        width: 56px;
+                        height: 56px;
+                        source: Icons.information-28;
+                        color: empty-touch.pressed ? Theme.text : Theme.accent;
+                    }
+                }
+                Text {
+                    text: BoardState.board-hint;
+                    font-size: Fit.text(26px);
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+            }
+            empty-touch := TouchArea {
+                clicked => {
+                    AppState.dialog = "board-intro";
+                }
+            }
+        }
+        BoardGrid {
+            x: 25px - Grid.screen-width;
+            y: 0;
+            visible: root.board-shift > 0.5px && BoardState.board-index > 0;
+            tiles: BoardState.board-prev-tiles;
+            columns: 6;
+            cell-width: BoardState.board-cell;
+        }
+        BoardGrid {
+            x: 25px + Grid.screen-width;
+            y: 0;
+            visible: root.board-shift < -0.5px && BoardState.board-index < BoardState.board-count - 1;
+            tiles: BoardState.board-next-tiles;
+            columns: 6;
+            cell-width: BoardState.board-cell;
+        }
+    }
+    if BoardState.board-count > 1: Rectangle {
+        y: 776px;
+        width: Grid.screen-width;
+        height: 10px;
+        for i in BoardState.board-count: Rectangle {
+            x: (parent.width - BoardState.board-count * 16px + 10px) / 2 + i * 16px;
+            y: 2px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == BoardState.board-index ? Theme.accent : Theme.line;
+        }
+    }
+    // The home button over the tiles (Home Assistant's: gold ring, deep fill, a white
+    // house). Hidden it takes no touch: the tile under it does.
+    board-home := Disc {
+        property <bool> dragging: false;
+        property <length> drag-x: 0;
+        property <length> drag-y: 0;
+        property <length> start-x: 0;
+        property <length> start-y: 0;
+        property <length> down-x: 0;
+        property <length> down-y: 0;
+        x: self.dragging ? self.drag-x : BoardState.board-home-x;
+        y: self.dragging ? self.drag-y : BoardState.board-home-y;
+        width: Grid.primary-size;
+        height: Grid.primary-size;
+        fill: home-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+        ring: Theme.accent.with-alpha(0.9);
+        opacity: BoardState.board-home-shown || home-touch.pressed ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: 200ms; }
+        animate x, y {
+            duration: self.dragging ? 0ms : 160ms;
+            easing: ease-out;
+        }
+        Icon {
+            x: 26px;
+            y: 26px;
+            width: 44px;
+            height: 44px;
+            source: Icons.home-44;
+            color: Theme.text;
+        }
+        home-touch := TouchArea {
+            enabled: BoardState.board-home-shown;
+            // The finger in the screen's coordinates (the button moves under it).
+            property <length> fx: self.absolute-position.x + self.mouse-x;
+            property <length> fy: self.absolute-position.y + self.mouse-y;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    parent.dragging = false;
+                    parent.start-x = parent.x;
+                    parent.start-y = parent.y;
+                    parent.down-x = self.absolute-position.x + self.pressed-x;
+                    parent.down-y = self.absolute-position.y + self.pressed-y;
+                } else if (e.kind == PointerEventKind.up) {
+                    if (parent.dragging) {
+                        BoardState.board-home-moved(parent.drag-x, parent.drag-y);
+                        parent.dragging = false;
+                    } else {
+                        Feedback.back();
+                        AppState.page = "home";
+                    }
+                } else if (e.kind == PointerEventKind.cancel) {
+                    parent.dragging = false;
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    if (!parent.dragging && (abs(self.fx - parent.down-x) > 12px || abs(self.fy - parent.down-y) > 12px)) {
+                        parent.dragging = true;
+                    }
+                    if (parent.dragging) {
+                        parent.drag-x = clamp(parent.start-x + self.fx - parent.down-x, 0, Grid.screen-width - parent.width);
+                        parent.drag-y = clamp(parent.start-y + self.fy - parent.down-y, 0, Grid.screen-height - 20px - parent.height);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The empty board says what it is, the first time and from its "i": over the board, not
+// with the desk's dialogs, which it covers.
+export component BoardIntroDialog inherits Dialog {
+    icon: Icons.view-dashboard-48;
+    title: AppState.t.board-intro-title;
+    text: AppState.t.board-intro-text;
+    box-width: 880px;
+    centre-x: Grid.screen-width / 2;
+    cancel: AppState.t.close;
+    cancel-small: true;
+    confirm: AppState.t.board-intro-open;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            AppState.page = "panel";
+        }
+    }
+}

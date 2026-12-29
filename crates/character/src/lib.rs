@@ -444,7 +444,7 @@ impl RawAnimation {
 }
 
 /// Characters the screen fonts carry (characters/README.md, "Text").
-/// Keep in step with `glyphs` in crates/home-companion/ui/companion.slint.
+/// Keep in step with the subsets of crates/home-companion/tools/make-font-inter.sh.
 pub fn printable(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}' | '…' | '–' | '—' | '•')
 }

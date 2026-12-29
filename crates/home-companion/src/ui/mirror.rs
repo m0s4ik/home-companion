@@ -4,12 +4,12 @@
 //! The screen-mirroring page (AirPlay from a phone or a tablet): when a session starts the page opens over whatever was on screen, the user can go
 //! home while it goes on (a home card brings it back), and when it ends the page closes back to
 //! where it was. The layout (video centred and as large as it fits, controls in the side bands
-//! or on a tap) is companion.slint's; this is the page's navigation and the demos' picture.
+//! or on a tap) is ui/pages/mirror.slint's; this is the page's navigation and the demos' picture.
 
 use crate::core::MirrorInfo;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-/// The page's name in companion.slint.
+/// The page's name (`AppState.page`).
 pub const PAGE: &str = "mirror";
 
 /// The page to show after the session changed from `was` (a session was on) to `now`, with

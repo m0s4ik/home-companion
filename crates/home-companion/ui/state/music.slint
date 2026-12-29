@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The music playing.
+
+export global MusicState {
+    // Music (AirPlay later): nothing plays yet, so its tile, card and page stay hidden.
+    in property <bool> music-playing: false;
+    // The music page's spectrum: band levels and their falling peaks, 0..1, low bands first.
+    in property <[float]> music-bands: [];
+    // The spectrum on the music page (off: the picture larger instead).
+    in property <bool> music-spectrum-shown: false;
+    // Layouts of the music page: 0 the picture and the title centred under it, 1 the picture
+    // large, 2 (the one in use; it had a blurred copy of the picture behind, dropped 13/11:
+    // muddy and cut against the stage), 3 the title in the bar.
+    in property <int> music-layout: 2;
+    in property <[float]> music-peaks: [];
+    in property <string> music-title: "";
+    in property <string> music-artist: "";
+    in property <string> music-album: "";
+    in property <string> music-source: "";
+    // The cover (a sample drawing until something really plays).
+    in property <image> music-cover: @image-url("../design/cover-sample.png");
+    in property <bool> music-paused: false;
+    callback music-toggle();
+    callback music-next();
+    callback music-previous();
+}

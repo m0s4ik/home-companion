@@ -73,7 +73,7 @@ impl<S: Screen> Ui<S> {
                 ui.remote_end(End::Screen);
             }
         });
-        // Off only through the warning dialog (companion.slint), on at once.
+        // Off only through the warning dialog (`RemoteConfirmDialog`), on at once.
         let ui = std::rc::Rc::downgrade(self);
         self.screen.on_remote_confirm_toggled(move |on| {
             if let Some(ui) = ui.upgrade() {
@@ -536,9 +536,23 @@ pub(crate) fn remote_page(page: &str) -> Option<&'static str> {
 pub(super) mod tests {
     use super::*;
 
-    /// Every page companion.slint draws, by the names it compares the page with.
+    /// The screen's own source: the window and every page of it.
+    pub(in crate::ui::screen) fn slint_sources() -> String {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut files = vec![ui.join("companion.slint")];
+        for dir in ["pages", "state"] {
+            let read = std::fs::read_dir(ui.join(dir)).unwrap();
+            files.extend(read.map(|f| f.unwrap().path()));
+        }
+        files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap())
+            .collect()
+    }
+
+    /// Every page the screen draws, by the names it compares the page with.
     pub(in crate::ui::screen) fn slint_pages() -> std::collections::BTreeSet<String> {
-        let src = include_str!("../../../ui/companion.slint");
+        let src = slint_sources();
         let mut pages = std::collections::BTreeSet::new();
         for pat in ["page == \"", "page = \""] {
             for (i, _) in src.match_indices(pat) {

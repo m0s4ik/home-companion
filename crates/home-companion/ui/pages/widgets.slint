@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// More → Widgets, and the pages the widget opens: markets, sensors, cities.
+
+import { Chip, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, ScrollFade } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { WeatherPage } from "ha-pages.slint";
+import { AppState } from "../state/app.slint";
+import { HomeState } from "../state/home.slint";
+import { RadioState } from "../state/radio.slint";
+import { SoundsState } from "../state/sounds.slint";
+import { WidgetPagesState } from "../state/widget-pages.slint";
+
+// More → Widgets: the interval, then a switch per page of the home's widget in the
+// turn's order (what each shows is chosen from the browser: a line under it says so; the
+// radio's stations on the device: a tap on its row opens them); the list scrolls.
+export component WidgetsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.widgets;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "altro";
+        }
+    }
+    widgets-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.screen-height - Grid.page-y - 16px;
+        content-height: max(self.height, widgets-col.preferred-height + 32px);
+        widgets-col := VerticalLayout {
+            alignment: start;
+            padding-top: 16px;
+            spacing: 16px;
+            Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    label: AppState.t.widgets-every;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 6px;
+                    value-width: 160px;
+                    font-size: Fit.text(34px);
+                    value: HomeState.widget-every == 0 ? AppState.t.widgets-by-hand
+                        : HomeState.widget-every < 60 ? HomeState.widget-every + " s" : HomeState.widget-every / 60 + " min";
+                    step(d) => {
+                        HomeState.widget-every-stepped(d);
+                    }
+                }
+            }
+            Group {
+                height: widgets-rows.preferred-height;
+                widgets-rows := VerticalLayout {
+                    for p[i] in HomeState.widget-pages: Rectangle {
+                        height: p.hint != "" ? 76px + 28px : 76px;
+                        Row {
+                            y: 0;
+                            width: parent.width;
+                            first: i == 0;
+                            kind: p.key == "radio" || p.key == "sounds" ? "toggle-page" : "toggle";
+                            icon: p.key == "weather" ? Icons.weather-partly-cloudy-28
+                                : p.key == "radio" ? Icons.radio-28
+                                : p.key == "sounds" ? Icons.waveform-28
+                                : p.key == "intercom" ? Icons.phone-28
+                                : p.key == "shopping" ? Icons.cart-28
+                                : p.key == "quotes" ? Icons.chart-line-28
+                                : p.key == "cities" ? Icons.earth-28
+                                : p.key == "notes" ? Icons.note-text-28
+                                : p.key == "sensors" ? Icons.gauge-28
+                                : p.key == "check" ? Icons.door-open-28
+                                : p.key == "playing" ? Icons.music-note-28
+                                : p.key == "home" ? Icons.account-group-28
+                                : Icons.calendar-clock-28;
+                            label: p.label;
+                            on: p.on;
+                            toggled(v) => {
+                                HomeState.widget-toggled(p.key, v);
+                            }
+                            clicked => {
+                                if (p.key == "sounds") {
+                                    SoundsState.sounds-back = "widgets";
+                                    AppState.page = "sounds";
+                                } else {
+                                    RadioState.stations-back = "widgets";
+                                    AppState.page = "stations";
+                                }
+                            }
+                        }
+                        if p.hint != "": Text {
+                            x: 72px;
+                            y: 60px;
+                            width: parent.width - 72px - 28px;
+                            height: 32px;
+                            text: p.hint;
+                            font-size: Fit.text(20px);
+                            color: Theme.text-3;
+                            vertical-alignment: top;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            Text {
+                x: 8px;
+                text: AppState.t.widgets-hint;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: widgets-flick.x;
+        y: widgets-flick.y + widgets-flick.height - self.height;
+        width: widgets-flick.width;
+        more: widgets-flick.content-height > widgets-flick.height + 1px
+            && widgets-flick.content-y > widgets-flick.height - widgets-flick.content-height + 1px;
+    }
+}
+
+// The markets or the sensors chosen from the browser, one card each: name, value, the
+// change, the day's curve (520 x 96), its low and high; the sources' credit at the end.
+// Read only: they are chosen from the browser.
+export component TrendsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: WidgetPagesState.trends-title;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    trends-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, trends-col.preferred-height + 24px);
+        trends-col := VerticalLayout {
+            alignment: start;
+            spacing: 16px;
+            for r in WidgetPagesState.trend-rows: Rectangle {
+                height: 208px;
+                border-radius: Grid.card-radius;
+                background: Theme.surface;
+                border-width: max(1px, 1phx);
+                border-color: Theme.line;
+                property <color> change-color: WidgetPagesState.trends-kind != "quotes" || r.trend == 0 ? Theme.text-2
+                    : r.trend > 0 ? Theme.ok : Theme.danger;
+                Text {
+                    x: 24px;
+                    y: 16px;
+                    width: parent.width - 48px - 280px;
+                    height: 48px;
+                    text: r.name;
+                    font-size: Fit.text(28px);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width - 24px - self.width;
+                    y: 12px;
+                    width: 280px;
+                    height: 56px;
+                    text: r.value;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(40px);
+                    color: Theme.text;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: 24px;
+                    y: 64px;
+                    width: parent.width - 48px - 280px;
+                    height: 28px;
+                    text: r.detail;
+                    font-size: Fit.text(20px);
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    x: parent.width - 24px - self.width;
+                    y: 64px;
+                    width: 280px;
+                    height: 32px;
+                    text: r.change;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(26px);
+                    color: change-color;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                if r.curve != "": Path {
+                    x: 24px;
+                    y: 100px;
+                    width: Grid.col-width - 288px;
+                    height: 96px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: self.width / 1px;
+                    viewbox-height: 96;
+                    commands: r.curve;
+                    stroke: Theme.text-2;
+                    stroke-width: 2px;
+                }
+                Text {
+                    x: parent.width - 24px - self.width;
+                    y: 120px;
+                    width: 200px;
+                    height: 28px;
+                    text: r.high;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(20px);
+                    color: Theme.text-3;
+                    horizontal-alignment: right;
+                }
+                Text {
+                    x: parent.width - 24px - self.width;
+                    y: 156px;
+                    width: 200px;
+                    height: 28px;
+                    text: r.low;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(20px);
+                    color: Theme.text-3;
+                    horizontal-alignment: right;
+                }
+            }
+            if WidgetPagesState.trends-footer != "": Text {
+                text: WidgetPagesState.trends-footer;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: trends-flick.x;
+        y: trends-flick.y + trends-flick.height - self.height;
+        width: trends-flick.width;
+        more: trends-flick.content-height > trends-flick.height + 1px
+            && trends-flick.content-y > trends-flick.height - trends-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// Another city's weather: the cities as chips, the one chosen as the weather page (its
+// time there in the condition's line), the source's credit under the forecast.
+export component CityPage inherits Rectangle {
+    WeatherPage {
+        title: WidgetPagesState.city-title;
+        clock: AppState.clock;
+        icon: WidgetPagesState.city-icon;
+        temperature: WidgetPagesState.city-temperature;
+        condition: WidgetPagesState.city-condition;
+        high: WidgetPagesState.city-high;
+        low: WidgetPagesState.city-low;
+        forecast-title: AppState.t.weather-forecast;
+        empty: AppState.t.weather-no-forecast;
+        rows: WidgetPagesState.city-rows;
+        top: WidgetPagesState.city-names.length > 1 ? 80px : 0px;
+        footer: WidgetPagesState.city-footer;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    if WidgetPagesState.city-names.length > 1: HorizontalLayout {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: 64px;
+        spacing: 12px;
+        alignment: start;
+        for n[i] in WidgetPagesState.city-names: Chip {
+            width: min(240px, (Grid.col-width - (WidgetPagesState.city-names.length - 1) * 12px) / WidgetPagesState.city-names.length);
+            label: n;
+            chosen: i == WidgetPagesState.city-index;
+            clicked => {
+                WidgetPagesState.city-index = i;
+                WidgetPagesState.city-chosen(i);
+            }
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// The weather: the current condition and the daily forecast (Home Assistant).
+export component ForecastPage inherits Rectangle {
+    WeatherPage {
+        title: AppState.t.weather-title;
+        clock: AppState.clock;
+        icon: HomeState.weather-icon;
+        temperature: HomeState.temperature;
+        condition: HomeState.weather-condition;
+        high: HomeState.weather-high;
+        low: HomeState.weather-low;
+        forecast-title: AppState.t.weather-forecast;
+        empty: AppState.t.weather-no-forecast;
+        rows: HomeState.forecast-rows;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}

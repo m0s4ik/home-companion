@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The character on its stage: the pose, the frame of an animation, the props, how large.
+
+import { Grid } from "../design/tokens.slint";
+import { AppState } from "app.slint";
+
+export global StageState {
+    // From the character: the pose of the current state, already cropped (drawn 740 px tall, so
+    // every pose keeps the same scale; dimmed by Rust at night), colours, phrases.
+    in property <image> pose;
+    // The error pose (the notice when Home Assistant's view cannot open).
+    in property <image> error-pose;
+    // Do not disturb, on the home: a prop of the character at its feet (the character's
+    // `poses/dnd.png`, if it has one; Alfred's is a hand bell asleep on a velvet cushion).
+    in property <image> dnd-prop;
+    // Music playing (AirPlay): a prop of the character beside it (the character's
+    // `poses/music.png`; Alfred's is a brass gramophone on the floor), notes rising from it
+    // while the sound plays. A prop, not a pose: every pose and animation stays as it is.
+    in property <image> music-prop;
+    // An animation frame of the character, drawn instead of the pose while it is set (Rust
+    // places it where the animation's rect falls on the pose; only this box redraws).
+    in property <image> frame;
+    in property <length> frame-x;
+    in property <length> frame-y;
+    in property <float> pose-scale: 1;
+    in property <length> pose-dx: 0;
+    in property <length> pose-dy: 0;
+    in property <length> frame-width;
+    in property <length> frame-height;
+    // The mouth on screen (from the character's `mouth`, scaled like the pose).
+    in property <length> mouth-x: 270px;
+    in property <length> mouth-y: 138px;
+    in property <length> mouth-width: 72px;
+    in property <length> mouth-height: 43px;
+    // The character's face (the conversation bar over the mirrored video).
+    in property <image> face;
+    // The character's portrait, head and shoulders (the board's header badge).
+    in property <image> portrait;
+    // The stage's geometry (Rust reads it to place the mouth).
+    out property <length> character-cx: Grid.stage-width / 2;
+    out property <length> character-top: 30px;
+    out property <length> character-height: 740px;
+    // Where a scene wider than the stage may reach (Rust: stage::Room): beside the wide stage's
+    // column down to the end of the middle band, under it as far as the first action. On the
+    // compact home, whose bands end 16 px lower, the whole scene stands 16 px lower.
+    out property <length> scene-beside: Grid.wide-col-x - 8px;
+    out property <length> scene-split: 312px + 288px + 8px;
+    out property <length> scene-below: (Grid.wide-col-x + Grid.screen-width - 48px) / 2 - Grid.slot-dx - Grid.slot-width / 2 - 16px;
+    out property <length> scene-drop: Grid.wide-stage && Grid.compact ? 16px : 0px;
+    // The other pages use the column down to the bottom (lists, the music's bar): there the
+    // scene is as much smaller as to stay beside it (Rust), on its left and its floor.
+    in property <float> scene-page-scale: 1;
+    in property <length> scene-left;
+    in property <length> scene-floor;
+    out property <float> scene-k: Grid.wide-stage && AppState.desk-page != "home" ? root.scene-page-scale : 1;
+}

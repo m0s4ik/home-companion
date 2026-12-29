@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The control center: its tiles, the light, the volume, the microphone, do not disturb.
+
+// One tile of the control center: `key` picks its icon ("wifi", "bluetooth", "airplay", "mic",
+// "night", "ha"); the words come from the body (crates/home-companion/src/ui/control.rs).
+export struct ControlRow {
+    key: string,
+    label: string,
+    status: string,
+    on: bool,
+    enabled: bool,
+    tappable: bool,
+}
+
+export global ControlState {
+    // Do not disturb: on, and its line ("Do not disturb · until 07:00").
+    in property <bool> dnd: false;
+    in property <string> dnd-line: "";
+    // The microphone off (the switch on the device or the control center): its line over the
+    // clock, next to do not disturb's ("Microfono spento").
+    in property <bool> mic-off: false;
+    in property <string> mic-off-line: "";
+    // The microphone's switch was moved: a big card for a moment (Rust hides it), on or off.
+    in property <bool> mic-hud-shown: false;
+    in property <bool> mic-hud-on: true;
+    in property <string> mic-hud-text: "";
+    // The volume (percent) and whether its HUD is on screen (Rust hides it after 2 s).
+    in property <int> volume: 40;
+    in property <bool> volume-shown: false;
+    // ---- The control center (pulled down from the top of the desk).
+    in-out property <bool> control-open: false;
+    in property <[ControlRow]> control-tiles: [];
+    in property <int> brightness: 50;
+    in property <bool> brightness-auto: true;
+    in property <string> brightness-label: "Auto";
+    callback control-tile(string);
+    // Opened by the pull from the top (the body fills the tiles then).
+    callback control-opened();
+    callback control-volume(int);
+    callback control-brightness(int);
+    callback control-brightness-auto();
+    // Keys + and - in the simulator: the volume keys (+1 up, -1 down).
+    callback volume-key(int);
+}

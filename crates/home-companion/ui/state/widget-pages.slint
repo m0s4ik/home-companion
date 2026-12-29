@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The pages the widget opens: the markets, the sensors, the cities.
+
+import { ForecastRow } from "../pages/ha-pages.slint";
+
+// The markets' or the sensors' page: one number with its day.
+export struct TrendRow {
+    name: string,
+    // The symbol, or "data from 14:02".
+    detail: string,
+    value: string,
+    change: string,
+    trend: int,
+    // SVG path commands in a 520 x 96 box ("" none).
+    curve: string,
+    low: string,
+    high: string,
+}
+
+export global WidgetPagesState {
+    // The markets' and the sensors' page ("trends"): which, its title, its rows, the sources'
+    // credit under them.
+    in-out property <string> trends-kind: "quotes";
+    in property <string> trends-title: "";
+    in property <[TrendRow]> trend-rows: [];
+    in property <string> trends-footer: "";
+    // The other cities' page ("city"): the cities' names (chips), the one shown, its weather.
+    in property <[string]> city-names: [];
+    in-out property <int> city-index: 0;
+    in property <string> city-title: "";
+    in property <string> city-icon: "";
+    in property <string> city-temperature: "";
+    in property <string> city-condition: "";
+    in property <string> city-high: "";
+    in property <string> city-low: "";
+    in property <[ForecastRow]> city-rows: [];
+    in property <string> city-footer: "";
+    callback city-chosen(int);
+}

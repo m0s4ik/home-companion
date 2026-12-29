@@ -13,9 +13,11 @@
 // show up only for a few seconds after a touch (`controls-shown`), so a full-screen dashboard
 // has nothing on top at rest.
 
-import { Theme, Grid, Fit } from "design/tokens.slint";
-import { Icons } from "design/icons.slint";
-import { Icon, Disc, BareButton, PrimaryButton, PillButton, Dialog, CharacterLamp } from "design/components.slint";
+import { BareButton, Disc, Icon, PillButton, PrimaryButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { CharacterLamp } from "../design/lamp.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
 
 export struct CasaMenuRow {
     label: string,

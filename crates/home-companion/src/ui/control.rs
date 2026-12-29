@@ -5,7 +5,7 @@
 //! that can be on or off, what it is doing in one short line. Pure: the screen asks for the tiles
 //! with the current state and the words of the locale.
 
-/// One tile as the screen draws it (`ControlRow` in companion.slint).
+/// One tile as the screen draws it (`ControlRow` in ui/state/control.slint).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ControlTileView {
     /// Picks the icon: "wifi", "bluetooth", "airplay", "mic", "night", "dnd", "ha".

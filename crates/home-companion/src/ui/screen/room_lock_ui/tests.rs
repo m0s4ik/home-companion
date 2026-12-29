@@ -7,6 +7,7 @@ use super::*;
 use crate::core::CoreEvent;
 use crate::ha::setup::{Setup, SetupCmd};
 use crate::room_lock::FILE;
+use crate::ui::bridge::state::by_name::States;
 use crate::ui::sw::CompanionWindow;
 use crate::ui::webview::{Casa, WebCfg, WebOptions, visible};
 use serde_json::json;
@@ -42,13 +43,13 @@ pub(in crate::ui::screen) fn type_pin(ui: &Screen, pin: &str) {
         .unwrap_or_else(Instant::now);
     ui.room_lock.borrow_mut().pad_since = long_ago;
     for d in pin.chars() {
-        ui.screen.invoke_pin_key(d.to_string().into());
+        ui.screen.pin().invoke_pin_key(d.to_string().into());
     }
 }
 
 /// A finger opens `page`, as the layout does it: the page changes, then Rust hears of it.
 pub(in crate::ui::screen) fn open(ui: &Screen, page: &str) {
-    ui.screen.set_page(page.into());
+    ui.screen.app().set_page(page.into());
     ui.on_page(page);
 }
 
@@ -100,7 +101,7 @@ fn every_page_and_dialog_is_classified() {
     }
     // One nobody thought of asks for the PIN.
     assert!(!page_free("a-page-added-later"));
-    let src = include_str!("../../../../ui/companion.slint");
+    let src = super::super::remote_ui::tests::slint_sources();
     for pat in ["dialog == \"", "dialog = \""] {
         for (i, _) in src.match_indices(pat) {
             let name = src[i + pat.len()..].split('"').next().unwrap();
@@ -130,26 +131,32 @@ fn no_page_behind_the_pin_is_drawn_or_started_before_it() {
     let _ = cmds.try_iter().count();
     for from in ["home", "altro", "board"] {
         open(&ui, from);
-        assert_eq!(w.get_desk_page(), from);
+        assert_eq!(w.app().get_desk_page(), from);
         for page in protected() {
-            w.set_page(page.into());
-            assert_eq!(w.get_desk_page(), "", "{page} drawn before the PIN");
+            w.app().set_page(page.into());
+            assert_eq!(w.app().get_desk_page(), "", "{page} drawn before the PIN");
             ui.on_page(page);
-            assert_eq!((w.get_page(), w.get_dialog()), (from.into(), "pin".into()));
+            assert_eq!(
+                (w.app().get_page(), w.app().get_dialog()),
+                (from.into(), "pin".into())
+            );
             assert!(ui.link.borrow().is_none() && ui.find.borrow().is_none());
             assert!(!ui.update_timer.running(), "{page}");
             assert_eq!(cmds.try_iter().count(), 0, "{page} started something");
-            w.invoke_pin_key("cancel".into());
-            assert_eq!((w.get_page(), w.get_dialog()), (from.into(), "".into()));
+            w.pin().invoke_pin_key("cancel".into());
+            assert_eq!(
+                (w.app().get_page(), w.app().get_dialog()),
+                (from.into(), "".into())
+            );
         }
     }
     // Under a mirrored screen neither.
-    w.set_page("settings".into());
-    w.set_page("mirror".into());
-    assert_ne!(w.get_desk_page(), "settings");
+    w.app().set_page("settings".into());
+    w.app().set_page("mirror".into());
+    assert_ne!(w.app().get_desk_page(), "settings");
     for (page, _) in LOCK_PAGES.iter().filter(|(_, free)| *free) {
         open(&ui, page);
-        assert_eq!(w.get_dialog(), "", "{page} is free");
+        assert_eq!(w.app().get_dialog(), "", "{page} is free");
     }
     done(&dir);
 }
@@ -160,9 +167,9 @@ fn with_the_mode_off_nothing_asks() {
     ui.end_loading();
     for page in ["settings", "chat", "ha", PAGE] {
         open(&ui, page);
-        assert_eq!(ui.screen.get_page(), page);
-        assert_eq!(ui.screen.get_desk_page(), page);
-        assert_eq!(ui.screen.get_dialog(), "");
+        assert_eq!(ui.screen.app().get_page(), page);
+        assert_eq!(ui.screen.app().get_desk_page(), page);
+        assert_eq!(ui.screen.app().get_dialog(), "");
     }
     assert!(ui.view_may_open());
     assert!(!dir.join(FILE).exists());
@@ -178,38 +185,41 @@ fn the_pin_opens_the_pages_until_the_home_the_time_or_the_screen_off() {
         open(&ui, "settings");
         type_pin(&ui, "2580");
         assert_eq!(
-            (w.get_page(), w.get_dialog()),
+            (w.app().get_page(), w.app().get_dialog()),
             ("settings".into(), "".into())
         );
-        assert_eq!(w.get_desk_page(), "settings");
+        assert_eq!(w.app().get_desk_page(), "settings");
         // Open too: every page behind the PIN, without another one.
         open(&ui, "language");
-        assert_eq!(w.get_page(), "language");
+        assert_eq!(w.app().get_page(), "language");
     };
     enter();
     open(&ui, "home");
     open(&ui, "settings");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
 
     // Two minutes without a touch: home, and a dialog of those pages goes too.
     enter();
     open(&ui, "settings");
-    w.set_dialog("suspend".into());
+    w.app().set_dialog("suspend".into());
     let now = Instant::now();
     ui.tick_room_lock(now + UNLOCK_IDLE - Duration::from_secs(1), false);
-    assert_eq!(w.get_page(), "settings");
+    assert_eq!(w.app().get_page(), "settings");
     ui.tick_room_lock(now + UNLOCK_IDLE + Duration::from_secs(1), false);
-    assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+    assert_eq!(
+        (w.app().get_page(), w.app().get_dialog()),
+        ("home".into(), "".into())
+    );
     assert!(!ui.page_allowed("settings"));
 
     // The screen off, or a phone mirrored: nothing to come back to.
     enter();
     ui.lock_away("the screen is off");
-    assert_eq!(w.get_page(), "home");
+    assert_eq!(w.app().get_page(), "home");
     enter();
     ui.set_mirror(Some(crate::core::MirrorInfo {
         source: "Phone".into(),
@@ -218,8 +228,11 @@ fn the_pin_opens_the_pages_until_the_home_the_time_or_the_screen_off() {
     }));
     assert!(!ui.page_allowed("settings"));
     ui.set_mirror(None);
-    ui.on_page(&w.get_page());
-    assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+    ui.on_page(&w.app().get_page());
+    assert_eq!(
+        (w.app().get_page(), w.app().get_dialog()),
+        ("home".into(), "".into())
+    );
     done(&dir);
 }
 
@@ -233,16 +246,19 @@ fn a_free_page_locks_the_ones_behind_the_pin() {
         open(&ui, "altro");
         open(&ui, page);
         type_pin(&ui, "2580");
-        assert_eq!(w.get_page(), page);
+        assert_eq!(w.app().get_page(), page);
         open(&ui, "altro");
-        assert_eq!((w.get_page(), w.get_dialog()), ("altro".into(), "".into()));
+        assert_eq!(
+            (w.app().get_page(), w.app().get_dialog()),
+            ("altro".into(), "".into())
+        );
         open(&ui, "settings");
         assert_eq!(
-            (w.get_page(), w.get_dialog()),
+            (w.app().get_page(), w.app().get_dialog()),
             ("altro".into(), "pin".into()),
             "after {page}"
         );
-        w.invoke_pin_key("cancel".into());
+        w.pin().invoke_pin_key("cancel".into());
     }
     done(&dir);
 }
@@ -252,41 +268,41 @@ fn wrong_pins_then_a_wait_and_the_pad_left_alone_closes() {
     let (ui, dir, rx) = locked("lock-wrong");
     let w = &ui.screen;
     open(&ui, "settings");
-    w.invoke_pin_key("1".into());
-    w.invoke_pin_key("2".into());
-    assert_eq!(w.get_pin_dots(), 2);
-    w.invoke_pin_key("delete".into());
-    assert_eq!(w.get_pin_dots(), 1);
-    w.invoke_pin_key("delete".into());
+    w.pin().invoke_pin_key("1".into());
+    w.pin().invoke_pin_key("2".into());
+    assert_eq!(w.pin().get_pin_dots(), 2);
+    w.pin().invoke_pin_key("delete".into());
+    assert_eq!(w.pin().get_pin_dots(), 1);
+    w.pin().invoke_pin_key("delete".into());
     for left in [4, 3, 2, 1] {
         type_pin(&ui, "0000");
-        assert_eq!(w.get_pin_dots(), 0);
-        assert!(w.get_pin_message_bad());
-        assert!(w.get_pin_message().contains(&left.to_string()));
+        assert_eq!(w.pin().get_pin_dots(), 0);
+        assert!(w.pin().get_pin_message_bad());
+        assert!(w.pin().get_pin_message().contains(&left.to_string()));
     }
-    assert!(!w.get_pin_closed());
+    assert!(!w.pin().get_pin_closed());
     let _ = rx.try_iter().count();
     type_pin(&ui, "0000");
-    assert!(w.get_pin_closed());
-    assert!(["1:00", "0:59"].contains(&w.get_pin_closed_big().as_str()));
+    assert!(w.pin().get_pin_closed());
+    assert!(["1:00", "0:59"].contains(&w.pin().get_pin_closed_big().as_str()));
     assert!(matches!(sent(&rx)[..], [UiEvent::Failed]));
     // The right one now: not looked at.
     type_pin(&ui, "2580");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
     // Another door, another start of the body: the same wait.
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
     open(&ui, "chat");
-    assert!(w.get_pin_closed());
+    assert!(w.pin().get_pin_closed());
     assert!(
         RoomLock::load(&dir, Now::system())
             .wait_left(Now::system())
             .is_some()
     );
     ui.tick_room_lock(Instant::now() + PAD_IDLE, false);
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     done(&dir);
 }
 
@@ -299,22 +315,22 @@ fn the_repair_from_the_home_waits_for_the_pin() {
     ui.set_ha_setup(setup);
     ui.ha_linked.set(true);
     let _ = cmds.try_iter().count();
-    w.invoke_ha_fix();
+    w.ha().invoke_ha_fix();
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
     assert_eq!(cmds.try_iter().count(), 0);
     type_pin(&ui, "2580");
-    assert_eq!(w.get_page(), "ha");
+    assert_eq!(w.app().get_page(), "ha");
     assert!(cmds.try_iter().any(|c| c == SetupCmd::Repair));
     // The Home Assistant button with something to fix goes the same way.
     open(&ui, "home");
     ui.link_state.set(super::super::ha_ui::Link::Away);
     let _ = cmds.try_iter().count();
-    w.invoke_home_assistant_clicked();
+    w.app().invoke_home_assistant_clicked();
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
     assert_eq!(cmds.try_iter().count(), 0);
@@ -326,7 +342,7 @@ fn the_view_of_home_assistant_waits_for_the_pin_and_locks_when_it_closes() {
     let (ui, dir, _rx) = locked("lock-view");
     let w = &ui.screen;
     assert!(!ui.view_may_open());
-    assert_eq!(w.get_dialog(), "pin");
+    assert_eq!(w.app().get_dialog(), "pin");
     type_pin(&ui, "2580");
     assert!(ui.view_allowed());
     // The pages stay shut behind it.
@@ -336,17 +352,17 @@ fn the_view_of_home_assistant_waits_for_the_pin_and_locks_when_it_closes() {
 
     // Asked by voice: the pad once the conversation is over, and not a minute later.
     ui.view_by_voice(View::Path("/lovelace/0".into()));
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     ui.view.set(Phase::Speaking);
     ui.tick_room_lock(Instant::now(), false);
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     ui.view.set(Phase::Home);
     ui.tick_room_lock(Instant::now(), false);
-    assert_eq!(w.get_dialog(), "pin");
+    assert_eq!(w.app().get_dialog(), "pin");
     assert!(!ui.view_allowed());
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
     ui.tick_room_lock(Instant::now(), false);
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
 
     // From a page that is open the view opens, and stays when the home locks the pages.
     open(&ui, "settings");
@@ -372,28 +388,28 @@ fn a_browser_comes_in_with_the_pin_and_the_qr_code_only_from_its_page() {
     let status =
         |r: &Value| ui.panel_call(&json!({"op": "pair.status", "id": r["id"]}))["status"].clone();
     let r = ask();
-    assert_eq!(w.get_dialog(), "panel-ask");
-    assert!(w.get_panel_ask_pin());
+    assert_eq!(w.app().get_dialog(), "panel-ask");
+    assert!(w.panel().get_panel_ask_pin());
     // Just appeared: a key meant for what was there before.
-    w.invoke_pin_key("cancel".into());
-    assert_eq!(w.get_dialog(), "panel-ask");
+    w.pin().invoke_pin_key("cancel".into());
+    assert_eq!(w.app().get_dialog(), "panel-ask");
     // The plain Allow is no answer.
-    w.invoke_panel_answered(true);
+    w.panel().invoke_panel_answered(true);
     assert_eq!(status(&r), "waiting");
     type_pin(&ui, "0000");
     assert_eq!(status(&r), "waiting");
     type_pin(&ui, "2580");
     assert_eq!(status(&r), "allowed");
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     assert!(!ui.page_allowed("settings"), "the PIN was for the browser");
     let r = ask();
     type_pin(&ui, "");
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
     assert_eq!(status(&r), "refused");
 
     // The QR code's ticket: none while its page waits for the PIN, dead once it locks.
     let ticket = || ui.panel.borrow().ticket_shown.clone();
-    w.set_page("panel".into());
+    w.app().set_page("panel".into());
     ui.tick_panel();
     ui.refresh_panel();
     assert_eq!(ticket(), None);
@@ -423,14 +439,14 @@ fn a_question_with_the_pin_takes_only_the_pin() {
         ui.render_house();
     };
     ask(42);
-    assert!(w.get_ask_needs_pin());
+    assert!(w.ask().get_ask_needs_pin());
     assert!(
         sent(&rx)
             .iter()
             .any(|e| matches!(e, UiEvent::PinQuestion(42, _)))
     );
-    w.invoke_ask_answered(true);
-    assert!(!w.get_ask_working());
+    w.ask().invoke_ask_answered(true);
+    assert!(!w.ask().get_ask_working());
     type_pin(&ui, "0000");
     assert!(
         !sent(&rx)
@@ -438,7 +454,7 @@ fn a_question_with_the_pin_takes_only_the_pin() {
             .any(|e| matches!(e, UiEvent::PinAnswer(_) | UiEvent::QuestionAnswer { .. }))
     );
     type_pin(&ui, "2580");
-    assert!(w.get_ask_working());
+    assert!(w.ask().get_ask_working());
     assert!(
         sent(&rx)
             .iter()
@@ -451,8 +467,8 @@ fn a_question_with_the_pin_takes_only_the_pin() {
     type_pin(&ui, "25");
     ask(44);
     type_pin(&ui, "80");
-    assert_eq!(w.get_pin_dots(), 2);
-    w.invoke_pin_key("cancel".into());
+    assert_eq!(w.pin().get_pin_dots(), 2);
+    w.pin().invoke_pin_key("cancel".into());
     assert!(
         sent(&rx)
             .iter()
@@ -463,9 +479,9 @@ fn a_question_with_the_pin_takes_only_the_pin() {
         .borrow_mut()
         .confirm(45, "Close?".into(), vec![], i64::MAX, false, ui.now());
     ui.render_house();
-    assert!(!w.get_ask_needs_pin());
-    w.invoke_ask_answered(true);
-    assert!(w.get_ask_working());
+    assert!(!w.ask().get_ask_needs_pin());
+    w.ask().invoke_ask_answered(true);
+    assert!(w.ask().get_ask_working());
     done(&dir);
 }
 
@@ -476,21 +492,21 @@ fn the_file_removed_opens_and_an_unreadable_one_says_so() {
     std::fs::write(dir.join(FILE), "{").unwrap();
     open(&ui, "settings");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
-    assert!(w.get_pin_closed());
-    assert!(w.get_pin_closed_text().contains(FILE));
+    assert!(w.pin().get_pin_closed());
+    assert!(w.pin().get_pin_closed_text().contains(FILE));
     type_pin(&ui, "2580");
     assert!(!ui.page_allowed("settings"));
     // Reset from a terminal while the pad waits.
     std::fs::remove_file(dir.join(FILE)).unwrap();
     ui.tick_room_lock(Instant::now(), false);
     assert!(!ui.room_locked());
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
     open(&ui, "settings");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("settings".into(), "".into())
     );
     done(&dir);
@@ -507,8 +523,8 @@ fn what_the_device_opens_by_itself_stays_shut() {
     ui.set_ha_setup(setup);
     ui.ha_linked.set(true);
     ui.resume_ha();
-    assert_eq!(ui.screen.get_page(), "home");
-    assert_eq!(ui.screen.get_dialog(), "");
+    assert_eq!(ui.screen.app().get_page(), "home");
+    assert_eq!(ui.screen.app().get_dialog(), "");
     done(&dir);
 }
 
@@ -549,42 +565,49 @@ fn an_update_goes_on_in_sight_and_the_lock_holds() {
         open(&ui, "home");
         installing(&dir, phase, 1);
         ui.back_after_update();
-        assert_eq!(w.get_page(), "updating", "{phase}");
-        assert_eq!(w.get_desk_page(), "updating", "drawn");
-        assert_eq!(w.get_dialog(), "", "no pad");
-        assert_eq!(w.get_update_steps().row_count(), 5);
-        assert!(w.get_update_state().contains(env!("CARGO_PKG_VERSION")));
+        assert_eq!(w.app().get_page(), "updating", "{phase}");
+        assert_eq!(w.app().get_desk_page(), "updating", "drawn");
+        assert_eq!(w.app().get_dialog(), "", "no pad");
+        assert_eq!(w.update().get_update_steps().row_count(), 5);
+        assert!(
+            w.update()
+                .get_update_state()
+                .contains(env!("CARGO_PKG_VERSION"))
+        );
     }
     assert!(ui.room_locked() && !ui.page_allowed("update"));
     // Left alone it stays, and lets nothing else through.
     ui.desk.borrow_mut().touched = Instant::now().checked_sub(Duration::from_secs(3600));
     ui.tick_clock();
-    assert_eq!(w.get_page(), "updating");
+    assert_eq!(w.app().get_page(), "updating");
     for page in ["update", "settings"] {
         open(&ui, page);
         assert_eq!(
-            (w.get_page(), w.get_dialog()),
+            (w.app().get_page(), w.app().get_dialog()),
             ("updating".into(), "pin".into()),
             "{page}"
         );
-        w.invoke_pin_key("cancel".into());
+        w.pin().invoke_pin_key("cancel".into());
     }
     // The service's last word.
     installing(&dir, "done", 0);
     ui.watch_update();
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "update-result".into())
     );
     assert!(ui.room_locked());
-    w.invoke_update_result_seen();
-    w.set_dialog("".into());
+    w.update().invoke_update_result_seen();
+    w.app().set_dialog("".into());
     // Over: the page is not there for anybody, and the real one asks for the PIN.
     open(&ui, "updating");
-    assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+    assert_eq!(
+        (w.app().get_page(), w.app().get_dialog()),
+        ("home".into(), "".into())
+    );
     open(&ui, "update");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("home".into(), "pin".into())
     );
     done(&dir);
@@ -597,11 +620,13 @@ fn touched_all_over(ui: &Screen, page: &str) -> (u32, u32) {
     let w = &ui.screen;
     let calls = Rc::new(std::cell::Cell::new(0));
     let n = calls.clone();
-    w.on_update_check(move || n.set(n.get() + 1));
+    w.update().on_update_check(move || n.set(n.get() + 1));
     let n = calls.clone();
-    w.on_update_install_clicked(move || n.set(n.get() + 1));
+    w.update()
+        .on_update_install_clicked(move || n.set(n.get() + 1));
     let n = calls.clone();
-    w.on_update_prerelease_changed(move |_| n.set(n.get() + 1));
+    w.update()
+        .on_update_prerelease_changed(move |_| n.set(n.get() + 1));
     let window = slint::ComponentHandle::window(w);
     let mut left = 0;
     for y in (20..790).step_by(20) {
@@ -610,20 +635,20 @@ fn touched_all_over(ui: &Screen, page: &str) -> (u32, u32) {
             let button = PointerEventButton::Left;
             window.dispatch_event(WindowEvent::PointerPressed { position, button });
             window.dispatch_event(WindowEvent::PointerReleased { position, button });
-            if w.get_page() != page {
+            if w.app().get_page() != page {
                 left += 1;
-                let to = w.get_page();
+                let to = w.app().get_page();
                 assert!(
                     ["home", "settings"].contains(&to.as_str()),
                     "{to}: {x}, {y}"
                 );
-                w.set_page(page.into());
+                w.app().set_page(page.into());
             }
-            if w.get_dialog() == "update" {
+            if w.app().get_dialog() == "update" {
                 calls.set(calls.get() + 1);
             }
-            w.set_dialog("".into());
-            w.set_control_open(false);
+            w.app().set_dialog("".into());
+            w.control().set_control_open(false);
         }
     }
     (calls.get(), left)
@@ -662,7 +687,7 @@ fn arrow(ui: &Screen) -> String {
     let window = slint::ComponentHandle::window(&ui.screen);
     window.dispatch_event(WindowEvent::PointerPressed { position, button });
     window.dispatch_event(WindowEvent::PointerReleased { position, button });
-    ui.screen.get_page().into()
+    ui.screen.app().get_page().into()
 }
 
 /// The arrow goes while the new version is put in and checked, and is always back after:
@@ -710,7 +735,7 @@ fn mirrored(ui: &Screen) {
         width: 1280,
         height: 720,
     }));
-    assert_eq!(ui.screen.get_page(), "mirror");
+    assert_eq!(ui.screen.app().get_page(), "mirror");
     ui.on_page("mirror");
 }
 
@@ -723,28 +748,34 @@ fn keeps_its_page(name: &str, lock: bool, page: &str) {
     installing(&dir, "installing", 1);
     ui.back_after_update();
     for tile in ["ha", "camera"] {
-        w.set_control_open(true);
-        w.invoke_control_tile(tile.into());
-        assert_eq!((w.get_page(), w.get_dialog()), (page.into(), "".into()));
+        w.control().set_control_open(true);
+        w.control().invoke_control_tile(tile.into());
+        assert_eq!(
+            (w.app().get_page(), w.app().get_dialog()),
+            (page.into(), "".into())
+        );
     }
-    w.set_control_open(false);
+    w.control().set_control_open(false);
     assert_eq!(ui.remote_home_now(), Err(Refusal::HomeHere));
-    assert_eq!(w.get_page(), page);
+    assert_eq!(w.app().get_page(), page);
     // The mirrored phone comes over it as ever; its Home button goes back to the install.
     mirrored(&ui);
     open(&ui, "home");
-    assert_eq!((w.get_page(), w.get_dialog()), (page.into(), "".into()));
+    assert_eq!(
+        (w.app().get_page(), w.app().get_dialog()),
+        (page.into(), "".into())
+    );
     ui.set_mirror(None);
-    assert_eq!(w.get_page(), page);
+    assert_eq!(w.app().get_page(), page);
     // Over: everything leads where it did.
     mirrored(&ui);
     installing(&dir, "waiting", 121);
     open(&ui, "home");
-    assert_eq!(w.get_page(), "home");
+    assert_eq!(w.app().get_page(), "home");
     ui.set_mirror(None);
     open(&ui, "altro");
     assert_eq!(ui.remote_home_now(), Ok(()));
-    assert_eq!(w.get_page(), "home");
+    assert_eq!(w.app().get_page(), "home");
     done(&dir);
 }
 
@@ -768,11 +799,11 @@ fn an_update_left_under_the_mirror_does_not_call_back() {
     mirrored(&ui);
     for page in ["home", "timers"] {
         open(&ui, page);
-        assert_eq!(ui.screen.get_page(), page);
+        assert_eq!(ui.screen.app().get_page(), page);
     }
     installing(&dir, "installing", 1);
     open(&ui, "home");
-    assert_eq!(ui.screen.get_page(), "home");
+    assert_eq!(ui.screen.app().get_page(), "home");
     done(&dir);
 }
 
@@ -786,12 +817,12 @@ fn the_pages_lock_with_an_update_under_way() {
     type_pin(&ui, "2580");
     installing(&dir, "downloading", 1);
     open(&ui, "update");
-    assert_eq!(w.get_page(), "update");
+    assert_eq!(w.app().get_page(), "update");
     installing(&dir, "installing", 1);
     ui.refresh_update();
     ui.lock_away("screen off");
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("updating".into(), "".into())
     );
     assert!(ui.room_locked() && !ui.page_allowed("update"));
@@ -804,7 +835,12 @@ fn the_pages_lock_with_an_update_under_way() {
 fn an_old_update_is_not_in_sight() {
     let (ui, dir, _rx) = updated("lock-update-old", true);
     let w = &ui.screen;
-    let home = || assert_eq!((w.get_page(), w.get_dialog()), ("home".into(), "".into()));
+    let home = || {
+        assert_eq!(
+            (w.app().get_page(), w.app().get_dialog()),
+            ("home".into(), "".into())
+        )
+    };
     for (phase, ago) in [
         ("waiting", 121),
         ("installing", 601),
@@ -822,7 +858,7 @@ fn an_old_update_is_not_in_sight() {
     // It grows old with the page open: the service died.
     installing(&dir, "waiting", 1);
     ui.back_after_update();
-    assert_eq!(w.get_page(), "updating");
+    assert_eq!(w.app().get_page(), "updating");
     installing(&dir, "waiting", 121);
     ui.watch_update();
     home();
@@ -836,8 +872,8 @@ fn an_update_without_the_lock_is_on_its_page() {
     let (ui, dir, _rx) = updated("no-lock-update", false);
     installing(&dir, "waiting", 1);
     ui.back_after_update();
-    assert_eq!(ui.screen.get_page(), "update");
-    assert_eq!(ui.screen.get_dialog(), "");
+    assert_eq!(ui.screen.app().get_page(), "update");
+    assert_eq!(ui.screen.app().get_dialog(), "");
     done(&dir);
 }
 
@@ -849,8 +885,8 @@ fn an_update_after_the_pin_is_on_its_page() {
     type_pin(&ui, "2580");
     installing(&dir, "waiting", 1);
     ui.back_after_update();
-    assert_eq!(ui.screen.get_page(), "update");
-    assert_eq!(ui.screen.get_dialog(), "");
+    assert_eq!(ui.screen.app().get_page(), "update");
+    assert_eq!(ui.screen.app().get_dialog(), "");
     done(&dir);
 }
 
@@ -864,72 +900,76 @@ fn turned_on_and_off_from_its_page() {
     open(&ui, PAGE);
     answered(&ui, &cmds, false, &[]);
     // Until the brain says the room, and without a brain, it cannot be turned on.
-    assert!(!w.get_room_lock_can_turn_on());
+    assert!(!w.pin().get_room_lock_can_turn_on());
     ui.room_lock_reply("room_lock.here", None);
-    assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
-    w.invoke_room_lock_action("on".into());
-    assert_eq!(w.get_room_lock_view(), "off");
+    assert!(!w.pin().get_room_lock_can_turn_on() && w.pin().get_room_lock_can_retry());
+    w.pin().invoke_room_lock_action("on".into());
+    assert_eq!(w.pin().get_room_lock_view(), "off");
     ui.room_lock_reply(
         "room_lock.here",
         Some(&json!({"ok": false, "code": "no_area", "error": "none"})),
     );
-    assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
-    let no_room = w.get_room_lock_trouble();
+    assert!(!w.pin().get_room_lock_can_turn_on() && w.pin().get_room_lock_can_retry());
+    let no_room = w.pin().get_room_lock_trouble();
     assert!(no_room.contains("Choose it"), "{no_room}");
     // Not known now is not a room to choose.
     ui.room_lock_reply(
         "room_lock.here",
         Some(&json!({"ok": false, "error": "Home Assistant is not configured"})),
     );
-    assert!(!w.get_room_lock_can_turn_on() && w.get_room_lock_can_retry());
-    let unknown = w.get_room_lock_trouble();
+    assert!(!w.pin().get_room_lock_can_turn_on() && w.pin().get_room_lock_can_retry());
+    let unknown = w.pin().get_room_lock_trouble();
     assert!(!unknown.is_empty() && unknown != no_room, "{unknown}");
     ui.room_lock_reply(
         "room_lock.here",
         Some(&json!({"ok": false, "error": "unknown command room_lock.here"})),
     );
-    assert!(!w.get_room_lock_can_turn_on());
+    assert!(!w.pin().get_room_lock_can_turn_on());
     let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
     ui.room_lock_reply("room_lock.here", Some(&here));
-    assert_eq!(w.get_room_lock_name(), "Kids room");
-    assert!(w.get_room_lock_can_turn_on());
+    assert_eq!(w.pin().get_room_lock_name(), "Kids room");
+    assert!(w.pin().get_room_lock_can_turn_on());
 
     // The PIN twice; two that differ start again, and leaving forgets the first.
-    w.invoke_room_lock_action("on".into());
-    assert_eq!(w.get_room_lock_view(), "new");
+    w.pin().invoke_room_lock_action("on".into());
+    assert_eq!(w.pin().get_room_lock_view(), "new");
     type_pin(&ui, "2580");
-    assert_eq!(w.get_room_lock_view(), "again");
+    assert_eq!(w.pin().get_room_lock_view(), "again");
     type_pin(&ui, "2581");
-    assert_eq!(w.get_room_lock_view(), "new");
-    assert!(w.get_pin_message_bad());
+    assert_eq!(w.pin().get_room_lock_view(), "new");
+    assert!(w.pin().get_pin_message_bad());
     assert!(!ui.room_locked());
     type_pin(&ui, "2580");
     open(&ui, "settings");
     open(&ui, PAGE);
-    assert_eq!(w.get_room_lock_view(), "off");
+    assert_eq!(w.pin().get_room_lock_view(), "off");
     ui.room_lock_reply("room_lock.here", Some(&here));
     answered(&ui, &cmds, false, &[]);
-    w.invoke_room_lock_action("on".into());
+    w.pin().invoke_room_lock_action("on".into());
     type_pin(&ui, "2580");
     type_pin(&ui, "2580");
     assert!(ui.room_locked() && dir.join(FILE).exists());
-    assert_eq!(w.get_room_lock_view(), "on");
-    assert_eq!(w.get_room_lock_summary(), "Kids room");
-    assert_eq!(w.get_page(), PAGE, "whoever turned it on is still there");
+    assert_eq!(w.pin().get_room_lock_view(), "on");
+    assert_eq!(w.pin().get_room_lock_summary(), "Kids room");
+    assert_eq!(
+        w.app().get_page(),
+        PAGE,
+        "whoever turned it on is still there"
+    );
     // Checked again now that the mode is on: from here on the setup holds the voice to it.
     answered(&ui, &cmds, false, &[]);
     // Not in force by voice until the brain says so.
-    assert_ne!(w.get_room_lock_trouble(), "");
+    assert_ne!(w.pin().get_room_lock_trouble(), "");
     // The first answer is to what it was told at the start (off).
     let ok = json!({"ok": true});
     ui.room_lock_reply("room_lock.set", Some(&ok));
-    assert_ne!(w.get_room_lock_trouble(), "");
+    assert_ne!(w.pin().get_room_lock_trouble(), "");
     ui.room_lock_reply("room_lock.set", Some(&ok));
-    assert_eq!(w.get_room_lock_trouble(), "");
+    assert_eq!(w.pin().get_room_lock_trouble(), "");
 
     // Another PIN, then off, from the same page: each after the PIN in use, whoever is there.
-    let shown = || (w.get_room_lock_view(), w.get_dialog());
-    w.invoke_room_lock_action("change".into());
+    let shown = || (w.pin().get_room_lock_view(), w.app().get_dialog());
+    w.pin().invoke_room_lock_action("change".into());
     assert_eq!(shown(), ("on".into(), "pin".into()));
     type_pin(&ui, "1470");
     assert_eq!(shown(), ("on".into(), "pin".into()));
@@ -939,26 +979,26 @@ fn turned_on_and_off_from_its_page() {
     type_pin(&ui, "1470");
     open(&ui, "home");
     // Off the page its buttons do nothing.
-    w.invoke_room_lock_action("off".into());
+    w.pin().invoke_room_lock_action("off".into());
     assert!(ui.room_locked());
     open(&ui, PAGE);
     type_pin(&ui, "2580");
-    assert_eq!(w.get_page(), "home");
+    assert_eq!(w.app().get_page(), "home");
     type_pin(&ui, "1470");
-    assert_eq!(w.get_page(), PAGE);
-    w.invoke_room_lock_action("off".into());
+    assert_eq!(w.app().get_page(), PAGE);
+    w.pin().invoke_room_lock_action("off".into());
     assert_eq!(shown(), ("on".into(), "pin".into()));
     type_pin(&ui, "2580");
-    w.invoke_pin_key("cancel".into());
+    w.pin().invoke_pin_key("cancel".into());
     assert_eq!(shown(), ("on".into(), "".into()));
     assert!(ui.room_locked());
-    w.invoke_room_lock_action("off".into());
+    w.pin().invoke_room_lock_action("off".into());
     type_pin(&ui, "1470");
     assert!(!ui.room_locked() && !dir.join(FILE).exists());
-    assert_eq!(w.get_room_lock_view(), "off");
+    assert_eq!(w.pin().get_room_lock_view(), "off");
     open(&ui, "home");
     open(&ui, "settings");
-    assert_eq!(w.get_page(), "settings");
+    assert_eq!(w.app().get_page(), "settings");
     done(&dir);
 }
 
@@ -970,14 +1010,14 @@ fn the_pictures_of_the_page_differ() {
         std::thread::spawn(move || {
             let (ui, dir) = headless_demo(state);
             let w = &ui.screen;
-            assert_eq!(w.get_desk_page(), PAGE, "{state}");
+            assert_eq!(w.app().get_desk_page(), PAGE, "{state}");
             let v = (
-                w.get_room_lock_view().to_string(),
-                w.get_room_lock_name().to_string(),
-                w.get_room_lock_trouble().to_string(),
-                w.get_room_lock_can_turn_on(),
-                w.get_room_lock_can_retry(),
-                w.get_room_lock_can_repair(),
+                w.pin().get_room_lock_view().to_string(),
+                w.pin().get_room_lock_name().to_string(),
+                w.pin().get_room_lock_trouble().to_string(),
+                w.pin().get_room_lock_can_turn_on(),
+                w.pin().get_room_lock_can_retry(),
+                w.pin().get_room_lock_can_repair(),
             );
             done(&dir);
             v
@@ -995,7 +1035,7 @@ fn the_pictures_of_the_page_differ() {
     assert_eq!(shown("room-lock-on").0, "on");
     assert_eq!(shown("room-lock-new").0, "again");
     let (ui, dir) = headless_demo("settings-end");
-    assert_eq!(ui.screen.get_room_lock_summary(), "Off");
+    assert_eq!(ui.screen.pin().get_room_lock_summary(), "Off");
     done(&dir);
 }
 
@@ -1013,7 +1053,7 @@ fn a_pad_that_closed_leaves_no_digit() {
     };
     ask("192.0.2.24");
     type_pin(&ui, "258");
-    assert_eq!(w.get_pin_dots(), 3);
+    assert_eq!(w.pin().get_pin_dots(), 3);
     // Nobody finished: the request runs out.
     let now = Now::system();
     ui.panel_sessions.borrow_mut().expire(Now {
@@ -1021,11 +1061,14 @@ fn a_pad_that_closed_leaves_no_digit() {
         ..now
     });
     ui.tick_panel();
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     let r = ask("192.0.2.25");
-    assert_eq!((w.get_dialog(), w.get_pin_dots()), ("panel-ask".into(), 0));
-    w.invoke_pin_key("0".into());
-    assert_eq!(w.get_pin_dots(), 0, "it just appeared");
+    assert_eq!(
+        (w.app().get_dialog(), w.pin().get_pin_dots()),
+        ("panel-ask".into(), 0)
+    );
+    w.pin().invoke_pin_key("0".into());
+    assert_eq!(w.pin().get_pin_dots(), 0, "it just appeared");
     assert_eq!(
         ui.panel_call(&json!({"op": "pair.status", "id": r["id"]}))["status"],
         "waiting"
@@ -1045,9 +1088,9 @@ fn a_new_pin_left_halfway_leaves_no_digit() {
         open(&ui, PAGE);
         ui.room_lock_reply("room_lock.here", Some(&here));
         answered(&ui, &cmds, false, &[]);
-        w.invoke_room_lock_action("on".into());
+        w.pin().invoke_room_lock_action("on".into());
         assert_eq!(
-            (w.get_room_lock_view(), w.get_pin_dots()),
+            (w.pin().get_room_lock_view(), w.pin().get_pin_dots()),
             ("new".into(), 0)
         );
         type_pin(&ui, "258");
@@ -1084,7 +1127,7 @@ fn the_view_comes_back_after_a_timer_and_closes_when_locked() {
     ui.view.set(Phase::Home);
     casa.open();
     assert!(!visible());
-    assert_eq!(w.get_dialog(), "pin");
+    assert_eq!(w.app().get_dialog(), "pin");
     type_pin(&ui, "2580");
     casa.open();
     assert!(visible());
@@ -1097,7 +1140,7 @@ fn the_view_comes_back_after_a_timer_and_closes_when_locked() {
     ui.tick_room_lock(later, false);
     casa.housekeeping();
     assert!(visible(), "back after the timer, without the PIN again");
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
 
     // Nobody there for two minutes: it closes.
     ui.tick_room_lock(Instant::now() + UNLOCK_IDLE + Duration::from_secs(1), false);
@@ -1116,7 +1159,7 @@ fn the_view_comes_back_after_a_timer_and_closes_when_locked() {
     ui.view.set(Phase::Home);
     casa.housekeeping();
     assert!(!visible());
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     // Nor is a pass that nothing opened good for long.
     ui.pass_view();
     ui.tick_room_lock(later, false);
@@ -1134,9 +1177,9 @@ fn the_link_by_phone_has_time() {
     open(&ui, "setup");
     let now = Instant::now();
     ui.tick_room_lock(now + UNLOCK_IDLE + Duration::from_secs(1), false);
-    assert_eq!(w.get_page(), "setup");
+    assert_eq!(w.app().get_page(), "setup");
     ui.tick_room_lock(now + PAGE_HOLD + Duration::from_secs(1), false);
-    assert_eq!(w.get_page(), "home", "not for ever");
+    assert_eq!(w.app().get_page(), "home", "not for ever");
     assert!(!ui.page_allowed("settings"));
     done(&dir);
 }
@@ -1153,13 +1196,13 @@ fn the_remote_screen_is_hidden_while_a_question_needs_the_pin() {
         .borrow_mut()
         .confirm(42, "Turn it off?".into(), vec![], until, true, ui.now());
     ui.render_house();
-    assert!(ui.screen.get_ask_needs_pin());
+    assert!(ui.screen.ask().get_ask_needs_pin());
     assert_eq!(ui.remote_hidden_now(), Some("confirm"));
     ui.house.borrow_mut().clear_question();
     ui.render_house();
     assert_eq!(ui.remote_hidden_now(), None);
     open(&ui, "settings");
-    assert_eq!(ui.screen.get_dialog(), "pin");
+    assert_eq!(ui.screen.app().get_dialog(), "pin");
     assert_eq!(ui.remote_hidden_now(), Some("confirm"));
     done(&dir);
 }
@@ -1175,7 +1218,7 @@ fn a_question_about_many_devices_fits() {
         .confirm(42, "Turn them off?".into(), names, until, true, ui.now());
     ui.render_house();
     assert_eq!(
-        ui.screen.get_ask_names(),
+        ui.screen.ask().get_ask_names(),
         "Light number 1, Light number 2 and 38 more"
     );
     done(&dir);
@@ -1191,15 +1234,18 @@ fn it_turns_on_only_with_the_voice_sealed() {
     let l = locale::load(&locale::repo_locales(), "en").unwrap();
     let here = json!({"ok": true, "area_id": "kids_room", "room": "Kids room"});
     let refused = || {
-        assert!(!w.get_room_lock_can_turn_on());
-        w.invoke_room_lock_action("on".into());
-        assert_eq!(w.get_room_lock_view(), "off");
+        assert!(!w.pin().get_room_lock_can_turn_on());
+        w.pin().invoke_room_lock_action("on".into());
+        assert_eq!(w.pin().get_room_lock_view(), "off");
     };
     // No setup here (Home Assistant's address is not known): nobody can tell.
     open(&ui, PAGE);
     ui.room_lock_reply("room_lock.here", Some(&here));
     refused();
-    assert_eq!(w.get_room_lock_trouble(), l.text(Gap::Unchecked.key()));
+    assert_eq!(
+        w.pin().get_room_lock_trouble(),
+        l.text(Gap::Unchecked.key())
+    );
     open(&ui, "settings");
 
     let cmds = with_setup(&ui);
@@ -1207,33 +1253,33 @@ fn it_turns_on_only_with_the_voice_sealed() {
     ui.room_lock_reply("room_lock.here", Some(&here));
     // Asked, not answered yet: no "Repair" either.
     refused();
-    assert_ne!(w.get_room_lock_trouble(), "");
-    assert!(!w.get_room_lock_trouble_bad() && !w.get_room_lock_can_repair());
+    assert_ne!(w.pin().get_room_lock_trouble(), "");
+    assert!(!w.pin().get_room_lock_trouble_bad() && !w.pin().get_room_lock_can_repair());
     // Home Assistant's own tools next to the brain's: said in words, the first thing first.
     answered(&ui, &cmds, false, &[Gap::OtherTools, Gap::Satellite]);
     refused();
     assert_eq!(
-        w.get_room_lock_trouble(),
+        w.pin().get_room_lock_trouble(),
         l.text("seal_other_tools").replace("{name}", "Alfred")
     );
-    assert!(w.get_room_lock_trouble_bad() && w.get_room_lock_can_repair());
+    assert!(w.pin().get_room_lock_trouble_bad() && w.pin().get_room_lock_can_repair());
     // "Repair" is the one that leaves the brain's tools alone, not the setup's usual one. It
     // may not be enough (no AI in Home Assistant): no turning on.
-    w.invoke_room_lock_action("repair".into());
-    assert!(!w.get_room_lock_can_repair(), "one at a time");
+    w.pin().invoke_room_lock_action("repair".into());
+    assert!(!w.pin().get_room_lock_can_repair(), "one at a time");
     answered(&ui, &cmds, true, &[Gap::NoAi]);
     refused();
-    w.invoke_room_lock_action("repair".into());
+    w.pin().invoke_room_lock_action("repair".into());
     answered(&ui, &cmds, true, &[]);
-    assert_eq!(w.get_room_lock_trouble(), "");
-    assert!(w.get_room_lock_can_turn_on());
+    assert_eq!(w.pin().get_room_lock_trouble(), "");
+    assert!(w.pin().get_room_lock_can_turn_on());
     // The setup's thread gone without a word: not sealed.
     drop(cmds);
-    w.invoke_room_lock_action("check".into());
+    w.pin().invoke_room_lock_action("check".into());
     ui.room_lock_reply("room_lock.here", Some(&here));
     ui.tick_room_lock(Instant::now(), false);
     refused();
-    assert!(w.get_room_lock_can_repair());
+    assert!(w.pin().get_room_lock_can_repair());
     done(&dir);
 }
 
@@ -1247,16 +1293,16 @@ fn on_and_no_longer_sealed_the_page_says_why() {
     open(&ui, PAGE);
     assert_eq!(cmds.try_iter().count(), 0, "nothing before the PIN");
     type_pin(&ui, "2580");
-    assert_eq!(w.get_room_lock_view(), "on");
+    assert_eq!(w.pin().get_room_lock_view(), "on");
     answered(&ui, &cmds, false, &[Gap::LocalCommands]);
     let l = locale::load(&locale::repo_locales(), "en").unwrap();
     let why = l.text("seal_local_commands").replace("{name}", "Alfred");
-    assert_eq!(w.get_room_lock_trouble(), why);
-    assert!(w.get_room_lock_trouble_bad() && w.get_room_lock_can_repair());
-    w.invoke_room_lock_action("repair".into());
+    assert_eq!(w.pin().get_room_lock_trouble(), why);
+    assert!(w.pin().get_room_lock_trouble_bad() && w.pin().get_room_lock_can_repair());
+    w.pin().invoke_room_lock_action("repair".into());
     answered(&ui, &cmds, true, &[]);
-    assert_ne!(w.get_room_lock_trouble(), why);
-    assert!(!w.get_room_lock_can_repair());
+    assert_ne!(w.pin().get_room_lock_trouble(), why);
+    assert!(!w.pin().get_room_lock_can_repair());
     done(&dir);
 }
 
@@ -1310,12 +1356,12 @@ fn with_the_brain_from_the_page_to_the_pin() {
     let cmds = with_setup(&ui);
     open(&ui, PAGE);
     answered(&ui, &cmds, false, &[]);
-    until("its room", &|| w.get_room_lock_name() == "Kids room");
-    assert!(w.get_room_lock_can_turn_on());
-    w.invoke_room_lock_action("on".into());
+    until("its room", &|| w.pin().get_room_lock_name() == "Kids room");
+    assert!(w.pin().get_room_lock_can_turn_on());
+    w.pin().invoke_room_lock_action("on".into());
     type_pin(&ui, "2580");
     type_pin(&ui, "2580");
-    assert_eq!(w.get_room_lock_view(), "on");
+    assert_eq!(w.pin().get_room_lock_view(), "on");
     until("the brain held to it", &|| {
         b.room_lock().as_deref() == Some("kids_room")
     });
@@ -1359,10 +1405,10 @@ fn with_the_brain_from_the_page_to_the_pin() {
     until("the question over", &|| ui.asking.get().is_none());
 
     open(&ui, PAGE);
-    if w.get_dialog() == "pin" {
+    if w.app().get_dialog() == "pin" {
         type_pin(&ui, "2580");
     }
-    w.invoke_room_lock_action("off".into());
+    w.pin().invoke_room_lock_action("off".into());
     type_pin(&ui, "2580");
     until("the brain free", &|| b.room_lock().is_none());
     b.mcp_call(
@@ -1509,17 +1555,17 @@ fn off_and_the_brain_not_yet_the_page_says_so() {
     open(&ui, PAGE);
     type_pin(&ui, "2580");
     answered(&ui, &cmds, false, &[]);
-    assert_eq!(w.get_room_lock_trouble(), "");
-    w.invoke_room_lock_action("off".into());
+    assert_eq!(w.pin().get_room_lock_trouble(), "");
+    w.pin().invoke_room_lock_action("off".into());
     type_pin(&ui, "2580");
     ui.room_lock_reply("room_lock.here", Some(&here));
-    assert_eq!(w.get_room_lock_view(), "off");
-    assert_eq!(w.get_room_lock_trouble(), "", "on its way");
+    assert_eq!(w.pin().get_room_lock_view(), "off");
+    assert_eq!(w.pin().get_room_lock_trouble(), "", "on its way");
     ui.room_lock_reply("room_lock.set", Some(&full));
-    assert_ne!(w.get_room_lock_trouble(), "");
+    assert_ne!(w.pin().get_room_lock_trouble(), "");
     ui.tick_room_lock(Instant::now(), true);
     ui.room_lock_reply("room_lock.set", Some(&ok));
-    assert_eq!(w.get_room_lock_trouble(), "");
+    assert_eq!(w.pin().get_room_lock_trouble(), "");
     done(&dir);
 }
 
@@ -1587,24 +1633,24 @@ pub(in crate::ui::screen) fn tap(ui: &Screen, x: f32, y: f32) {
 /// Touches down the column at `x`, from `y`, until the dialog on screen changes: a button
 /// found where it is drawn. False: no touch reached one.
 pub(in crate::ui::screen) fn tap_down(ui: &Screen, x: f32, mut y: f32) -> bool {
-    let before = ui.screen.get_dialog();
-    while y < 790.0 && ui.screen.get_dialog() == before {
+    let before = ui.screen.app().get_dialog();
+    while y < 790.0 && ui.screen.app().get_dialog() == before {
         tap(ui, x, y);
         y += 20.0;
     }
-    ui.screen.get_dialog() != before
+    ui.screen.app().get_dialog() != before
 }
 
 /// 2, 5, 8, 0 with a finger: the middle column of the pad drawn around `cx`, its keys found
 /// by the dots. How many took their touch.
 pub(in crate::ui::screen) fn pin_by_touch(ui: &Screen, cx: f32) -> usize {
     let w = &ui.screen;
-    let dialog = w.get_dialog();
+    let dialog = w.app().get_dialog();
     let (mut found, mut y) = (0, 200.0);
     while y < 780.0 && found < 4 {
-        let before = w.get_pin_dots();
+        let before = w.pin().get_pin_dots();
         tap(ui, cx, y);
-        if w.get_pin_dots() != before || w.get_dialog() != dialog {
+        if w.pin().get_pin_dots() != before || w.app().get_dialog() != dialog {
             found += 1;
             // Past this key (84 high): one touch each.
             y += 90.0;
@@ -1632,11 +1678,15 @@ fn the_pad_by_touch() {
     open(&ui, "altro");
     tap(&ui, 1036.0, 556.0);
     assert_eq!(
-        (w.get_page(), w.get_desk_page(), w.get_dialog()),
+        (
+            w.app().get_page(),
+            w.app().get_desk_page(),
+            w.app().get_dialog()
+        ),
         ("altro".into(), "altro".into(), "pin".into())
     );
     assert_eq!(pin_by_touch(&ui, 828.0), 4);
-    assert_eq!(w.get_page(), "settings");
+    assert_eq!(w.app().get_page(), "settings");
     done(&dir);
 }
 
@@ -1646,14 +1696,17 @@ fn the_pad_by_touch_from_the_empty_board() {
     let (ui, dir, _rx) = locked("lock-touch-board");
     let w = &ui.screen;
     open_board(&ui);
-    assert_eq!(w.get_dialog(), "board-intro");
+    assert_eq!(w.app().get_dialog(), "board-intro");
     assert!(tap_down(&ui, 860.0, 400.0));
     assert_eq!(
-        (w.get_page(), w.get_dialog()),
+        (w.app().get_page(), w.app().get_dialog()),
         ("board".into(), "pin".into())
     );
     assert_eq!(pin_by_touch(&ui, 640.0), 4);
-    assert_eq!((w.get_page(), w.get_dialog()), ("panel".into(), "".into()));
+    assert_eq!(
+        (w.app().get_page(), w.app().get_dialog()),
+        ("panel".into(), "".into())
+    );
     done(&dir);
 }
 
@@ -1666,9 +1719,9 @@ fn the_pad_by_touch_for_a_view_over_the_board() {
     ui.view_by_voice(View::Path("/lovelace/0".into()));
     ui.view.set(Phase::Home);
     ui.tick_room_lock(Instant::now(), false);
-    assert_eq!(ui.screen.get_dialog(), "pin");
+    assert_eq!(ui.screen.app().get_dialog(), "pin");
     assert_eq!(pin_by_touch(&ui, 640.0), 4);
-    assert_eq!(ui.screen.get_dialog(), "");
+    assert_eq!(ui.screen.app().get_dialog(), "");
     assert!(ui.view_allowed());
     done(&dir);
 }
@@ -1679,7 +1732,7 @@ fn a_call_is_answered_over_the_pad() {
     use crate::intercom::{Shown, View};
     let (ui, dir, rx) = locked("lock-touch-call");
     open(&ui, "settings");
-    assert_eq!(ui.screen.get_dialog(), "pin");
+    assert_eq!(ui.screen.app().get_dialog(), "pin");
     ui.show_intercom(Some(&View {
         shown: Shown::Incoming,
         name: "Kitchen".into(),

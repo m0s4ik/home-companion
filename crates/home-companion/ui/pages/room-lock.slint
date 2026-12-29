@@ -4,10 +4,11 @@
 // Settings → Only its own room (home-companion's ui/screen/room_lock_ui.rs): what the mode does and
 // the room it holds the device to, the PIN chosen twice, then Change the PIN and Turn off.
 
-import { Theme, Grid, Fit } from "design/tokens.slint";
-import { Icons } from "design/icons.slint";
-import { PageHeader, Group, Row, PillButton, Icon } from "design/components.slint";
-import { PinEntry } from "design/pin.slint";
+import { Icon, PillButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row } from "../design/page.slint";
+import { PinEntry } from "../design/pin.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
 
 export struct RoomLockWords {
     title: string,

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The intercom.
+
+import { WidgetRow } from "../design/widget-data.slint";
+
+export global IntercomState {
+    // The intercom's page of the widget: ("call", room), ("message", room), ("all", ""),
+    // ("listen", ""), ("reply", "") (ui/intercom_view.rs).
+    callback intercom-action(string, string);
+    // The Intercom page (a tap on the widget's one line): the same as the widget's full size,
+    // with every room.
+    in property <[WidgetRow]> intercom-rooms: [];
+    in property <WidgetRow> intercom-last;
+    in property <bool> intercom-last-shown: false;
+    in property <string> intercom-page-title: "";
+    // The intercom's window (home-companion's intercom.rs): who, what is going on, up to two
+    // buttons ("" = none), its icon as MDI path data, a cross, a line that runs while waiting.
+    in property <bool> intercom-shown: false;
+    in property <string> intercom-title: "";
+    in property <string> intercom-text: "";
+    in property <string> intercom-icon-path: "";
+    in property <string> intercom-no: "";
+    in property <string> intercom-yes: "";
+    in property <bool> intercom-small-no: false;
+    in property <bool> intercom-closable: false;
+    in property <bool> intercom-busy: false;
+    callback intercom-answered(bool);
+    callback intercom-closed();
+}

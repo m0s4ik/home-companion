@@ -107,7 +107,7 @@ def main():
         "// The body's icons: Material Design Icons 7.4.47 (Pictogrammers, Apache-2.0; the SVG files",
         "// in icons/ carry that licence, see icons/LICENSE), filled glyphs, one SVG per size in",
         "// icons/<size>/<name>.svg. Written by tools/make-icons.py: do not edit by hand. Draw them",
-        "// with `Icon` (components.slint): an Image with `colorize`, at exactly the size in the name.",
+        "// with `Icon` (buttons.slint): an Image with `colorize`, at exactly the size in the name.",
         "",
         "export global Icons {",
     ]

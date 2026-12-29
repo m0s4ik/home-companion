@@ -12,7 +12,7 @@
 //!   runs only while something waits, to put it back when nothing came.
 //! - **A level** is sent when the finger lifts, and at most every [`LEVEL_EVERY`] while it drags.
 //! - **The question** (a cover, a valve, or a tile with "Ask first"): the body's own Yes/No, in
-//!   the brain's question window (`ask-*` of companion.slint, one state on screen: the brain's
+//!   the brain's question window (`AskState`, one state on screen: the brain's
 //!   question if there is one, else the tile's). The two never overlap: a tile's question is
 //!   refused (the error sound) while the brain's is open, and a brain's question that comes
 //!   while a tile's is open closes the tile's as a No. 30 s without an answer is a No. A touch

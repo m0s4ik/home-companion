@@ -807,7 +807,7 @@ impl<S: Screen> Ui<S> {
             return true;
         }
         // The card: 672 x 88 centred at the top, at the bottom during a conversation (its bar
-        // is at the top): companion.slint, DoneCard over a full view.
+        // is at the top): DoneCard, ui/pages/questions.slint, over a full view.
         let y0 = if self.view.get().in_conversation() {
             688.0
         } else {

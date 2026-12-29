@@ -74,7 +74,7 @@ impl Labels {
 /// One row of a native option menu: (label, enabled, group label, selected).
 pub type MenuRow = (String, bool, bool, bool);
 
-/// The parts of the generated window that "Casa" uses (casa.slint's `CasaBridge`).
+/// The parts of the generated window that "Casa" uses (`CasaBridge`, ui/pages/casa.slint).
 pub trait CasaScreen {
     fn casa_set_visible(&self, v: bool);
     fn casa_set_frame(&self, i: Image, has: bool);

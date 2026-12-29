@@ -6,9 +6,10 @@
 // calendars to show), and a line for a calendar event. Each page draws its header and its
 // content in the desk column; the action band (the gold Talk button) is companion.slint's.
 
-import { Theme, Grid, Fit } from "design/tokens.slint";
-import { Icons } from "design/icons.slint";
-import { Icon, PageHeader, SectionTitle, Group, Row } from "design/components.slint";
+import { Icon } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
 
 // A day of the forecast: "Tomorrow", Home Assistant's condition, its words, the temperatures
 // ("12°", "4°"), the rain ("60%", "2.5 mm"; empty = dry or unknown).

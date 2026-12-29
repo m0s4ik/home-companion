@@ -4,7 +4,8 @@
 # The body's design system
 
 The "quiet desk" layout of the companion screen: `tokens.slint` (colours, type
-scale, grid), `components.slint` (buttons, cards, rows, dialogs, the volume HUD), `icons.slint`
+scale, grid), one file per family of components (`buttons`, `cards`, `page`, `lines`, `levels`,
+`dialogs`, `board`, `stations`, `widget`…), `icons.slint`
 and `icons/<size>/<name>.svg` (written by `tools/make-icons.py`).
 
 Licences of the assets:

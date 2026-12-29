@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Home Assistant linked, checked and repaired, and what its services were used for.
+
+import { ChoiceRow, PickRow } from "../pages/ha-pages.slint";
+
+// A day of the cloud services' use: its label (every few days), the bar's height (0..1), the
+// amount.
+export struct UsageBar {
+    label: string,
+    height: float,
+    cost: string,
+}
+
+// A check of Settings → Home Assistant: level 0 ok, 1 warn, 2 bad, 3 skipped, 4 not checked;
+// `repair` = a "Repair" on the row (it puts back a choice changed in Home Assistant).
+export struct HaRow {
+    id: string,
+    label: string,
+    detail: string,
+    level: int,
+    repair: bool,
+}
+
+export global HaState {
+    // What the cloud services cost, roughly: the Home Assistant page's row ("Consumo IA",
+    // "oggi ~0.08 $ · mese ~1.4 $"; "" until there is something to count) and its page.
+    in property <string> usage-label: "";
+    in property <string> usage-line: "";
+    in property <string> usage-today-label: "";
+    in property <string> usage-today: "";
+    in property <string> usage-month: "";
+    in property <string> usage-detail: "";
+    in property <string> usage-chart-label: "";
+    in property <string> usage-max: "";
+    in property <string> usage-note: "";
+    in property <bool> usage-precise: false;
+    in property <[UsageBar]> usage-bars: [];
+    // Settings → Home Assistant: the checks, a status line, working, set up once.
+    in property <[HaRow]> ha-rows: [];
+    in property <[HaRow]> ha-urgent: [];
+    in property <string> ha-line: "";
+    // Where it stands, over the rows, and whether the button repairs or is an OK.
+    in property <int> ha-summary-level: 4;
+    in property <string> ha-summary-title: "";
+    in property <string> ha-summary-text: "";
+    in property <bool> ha-to-repair: false;
+    in property <bool> ha-busy: false;
+    // What the setup does right now (the pop-up while busy).
+    in property <string> ha-step: "";
+    in property <bool> ha-popup: false;
+    // The run asked on the screen ended well: "All set" and an OK to close it.
+    in property <bool> ha-done: false;
+    in property <bool> ha-configured: false;
+    in property <bool> ha-linked: false;
+    // The choices of the Home Assistant page (the AI, speech-to-text, voice) and the open one.
+    in property <[PickRow]> ha-picks: [];
+    in property <string> ha-pick-title: "";
+    in property <string> ha-pick-hint: "";
+    in property <[ChoiceRow]> ha-pick-rows: [];
+    in property <string> ha-status: "";
+    // Settings → Home Assistant: "Set up" / "Check and repair", a row's "Repair", "Unlink".
+    callback ha-check();
+    callback ha-repair(string);
+    callback ha-fix();
+    callback ha-unlink();
+    callback ha-ok();
+    // The failure's pop-up closed.
+    callback ha-dismiss();
+    // A choice of the Home Assistant page opened (its kind), one picked (its id).
+    callback ha-pick(string);
+    callback ha-picked(string);
+}

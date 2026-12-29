@@ -441,7 +441,7 @@ models, training the stop words).
 ## 7. Screen, UI and the simulator
 
 - **UI toolkit: Slint** (`.slint` markup, GPL-3.0). Screens are `.slint` files in the body
-  (`crates/home-companion/ui/`); Rust provides the data (time, transcript, timers, states) and the dynamic parts (the
+  (`crates/home-companion/ui/`: the window, `pages/`, `state/`, `design/`); Rust provides the data (time, transcript, timers, states) and the dynamic parts (the
   sound wave, the volume HUD). **The visual system is [ui.md](ui.md)**.
 - **Rendering: GPU first, software as fallback.** On a device with a GPU supported by Mesa the body uses Slint's
   linuxkms backend with the femtovg renderer (OpenGL ES through EGL/GBM, page flipping on vsync, feature `gpu`);

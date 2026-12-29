@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The settings and the tiles of the other page.
+
+// A language of the settings: its code, its name in itself, whether it is the one in use.
+export struct LanguageRow {
+    code: string,
+    name: string,
+    selected: bool,
+}
+
+// A group of "What to say" (Altro): its icon ("timer", "alarm", "calendar-clock", "cart",
+// "view-dashboard", "music-note", "screen"), title and example sentences.
+export struct WhatRow {
+    icon: string,
+    title: string,
+    examples: string,
+}
+
+export global SettingsState {
+    // The character's languages, each named in itself (Settings → Language).
+    in property <[LanguageRow]> languages: [
+        { code: "en", name: "English", selected: true },
+        { code: "it", name: "Italiano", selected: false },
+    ];
+    // Where Settings → Language goes back to: Settings, or the page that opened it (the link
+    // page, the first start's Home Assistant page).
+    in-out property <string> language-back: "settings";
+    // Altro: what is going on in each place.
+    in property <string> tile-chat: "";
+    in property <string> tile-timers: "";
+    in property <string> tile-settings: "";
+    // More opens scrolled to its end (the demo's more-nine only).
+    in property <bool> more-at-end;
+    in property <bool> settings-at-end;
+    // "Suspend" in Settings: hidden by the body on a device it may not put to sleep.
+    in property <bool> suspend-shown: true;
+    // More's Widgets tile: "5 on the home · Radio on air".
+    in property <string> tile-widgets: "";
+    in property <string> tile-shopping: "";
+    in property <string> tile-memories: "";
+    in property <string> tile-reminders: "";
+    // Settings.
+    in property <string> language-name: "English";
+    in property <string> brains: "Home Assistant";
+    in property <string> version: "";
+    in property <bool> night-on: true;
+    // Settings → how readily the character answers to his wake word: -1 less, 0 normal, 1 more.
+    in property <int> wake-step: 0;
+    // Settings → conversation mode: he listens again after every spoken answer.
+    in property <bool> conversation-mode: false;
+    // … and how many times in a row before the wake word is needed again.
+    in property <int> conversation-max: 3;
+    in property <int> night-start: 23;
+    in property <int> night-end: 7;
+    // "What to say" (Altro): the groups.
+    in property <[WhatRow]> what-rows: [];
+    callback language-chosen(string);
+    callback suspend-confirmed();
+    callback night-changed(bool, int, int);
+    callback wake-step-changed(int);
+    callback conversation-mode-changed(bool);
+    callback conversation-max-changed(int);
+}

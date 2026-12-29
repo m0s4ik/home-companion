@@ -8,6 +8,7 @@ use super::super::room_lock_ui::tests::{
 use super::super::tests::{headless_ui_rx, headless_ui_with};
 use super::*;
 use crate::timers::now_unix;
+use crate::ui::bridge::state::by_name::States;
 use crate::ui::sw::CompanionWindow;
 use serde_json::json;
 use slint::Model;
@@ -18,6 +19,7 @@ type Screen = Rc<Ui<CompanionWindow>>;
 /// The page's rows: (name, note, button).
 fn rows(ui: &Screen) -> Vec<(String, String, String)> {
     ui.screen
+        .brain()
         .get_later_rows()
         .iter()
         .map(|r| (r.name.into(), r.note.into(), r.button.into()))
@@ -61,17 +63,17 @@ fn the_card_of_a_command_for_later() {
     sent(&rx);
     ui.later_event(set("a", "Turn off Living room light", false));
     assert_eq!(sent(&rx), [UiEvent::LaterSet]);
-    assert!(w.get_done_shown() && w.get_done_popup() && w.get_done_undo());
-    assert!(w.get_done_later());
-    assert_eq!(w.get_done_name(), "Turn off Living room light");
-    assert!(w.get_done_state().contains("every day"));
+    assert!(w.ask().get_done_shown() && w.ask().get_done_popup() && w.ask().get_done_undo());
+    assert!(w.ask().get_done_later());
+    assert_eq!(w.ask().get_done_name(), "Turn off Living room light");
+    assert!(w.ask().get_done_state().contains("every day"));
     ui.later_event(set("b", "Living room blind to 20%", false));
     assert_eq!(sent(&rx), [], "one card, one sound");
     // Cancelled from somewhere else: the card says what is left, then goes.
     ui.later_event(Later::Cancelled { id: "a".into() });
-    assert_eq!(w.get_done_name(), "Living room blind to 20%");
+    assert_eq!(w.ask().get_done_name(), "Living room blind to 20%");
     ui.later_event(Later::Cancelled { id: "b".into() });
-    assert!(!w.get_done_shown());
+    assert!(!w.ask().get_done_shown());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -85,49 +87,52 @@ fn held_to_its_room_cancelling_takes_the_pin() {
     let w = &ui.screen;
     // The page itself is free.
     open(&ui, PAGE);
-    assert_eq!((w.get_page().as_str(), w.get_dialog().as_str()), (PAGE, ""));
+    assert_eq!(
+        (w.app().get_page().as_str(), w.app().get_dialog().as_str()),
+        (PAGE, "")
+    );
     listed(
         &ui,
         &[("a", "Kids lamp", false), ("b", "Living room blind", true)],
     );
-    w.invoke_later_touched("b".into());
-    assert_eq!(w.get_dialog(), "pin");
-    assert!(w.get_pin_why_title().contains("Living room blind"));
+    w.brain().invoke_later_touched("b".into());
+    assert_eq!(w.app().get_dialog(), "pin");
+    assert!(w.pin().get_pin_why_title().contains("Living room blind"));
     type_pin(&ui, "0000");
-    assert_eq!(w.get_dialog(), "pin");
+    assert_eq!(w.app().get_dialog(), "pin");
     assert_eq!(rows(&ui)[1].2, "cancel", "nothing left yet");
     type_pin(&ui, "2580");
-    assert_eq!(w.get_dialog(), "");
+    assert_eq!(w.app().get_dialog(), "");
     assert_eq!(rows(&ui)[1].2, "busy");
-    assert_eq!(w.get_page(), PAGE);
+    assert_eq!(w.app().get_page(), PAGE);
     // Not the PIN's pages: that one was for the blind.
     open(&ui, "settings");
-    assert_eq!(w.get_dialog(), "pin");
-    w.invoke_pin_key("cancel".into());
+    assert_eq!(w.app().get_dialog(), "pin");
+    w.pin().invoke_pin_key("cancel".into());
 
     // Its own room's: a second touch is enough.
     open(&ui, PAGE);
     listed(&ui, &[("a", "Kids lamp", false)]);
-    w.invoke_later_touched("a".into());
+    w.brain().invoke_later_touched("a".into());
     assert_eq!(
-        (w.get_dialog().as_str(), rows(&ui)[0].2.as_str()),
+        (w.app().get_dialog().as_str(), rows(&ui)[0].2.as_str()),
         ("", "sure")
     );
-    w.invoke_later_touched("a".into());
+    w.brain().invoke_later_touched("a".into());
     assert_eq!(rows(&ui)[0].2, "busy");
 
     // From the card: it stays until the command is gone.
     ui.later_event(set("c", "Living room light", true));
-    w.invoke_done_undo_clicked();
-    assert_eq!(w.get_dialog(), "pin");
-    assert!(w.get_done_shown() && !w.get_done_popup());
-    w.invoke_pin_key("cancel".into());
-    assert!(w.get_done_shown(), "given up: it still runs");
-    w.invoke_done_undo_clicked();
+    w.ask().invoke_done_undo_clicked();
+    assert_eq!(w.app().get_dialog(), "pin");
+    assert!(w.ask().get_done_shown() && !w.ask().get_done_popup());
+    w.pin().invoke_pin_key("cancel".into());
+    assert!(w.ask().get_done_shown(), "given up: it still runs");
+    w.ask().invoke_done_undo_clicked();
     type_pin(&ui, "2580");
-    assert!(w.get_done_shown());
+    assert!(w.ask().get_done_shown());
     ui.later_event(Later::Cancelled { id: "c".into() });
-    assert!(!w.get_done_shown());
+    assert!(!w.ask().get_done_shown());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -137,9 +142,9 @@ fn cancel_by_touch(ui: &Screen) {
     listed(ui, &[("a", "Living room light", true)]);
     ui.later_event(set("a", "Living room light", true));
     assert!(tap_down(ui, 640.0, 400.0), "the card's Cancel");
-    assert_eq!(ui.screen.get_dialog(), "pin");
+    assert_eq!(ui.screen.app().get_dialog(), "pin");
     assert_eq!(pin_by_touch(ui, 640.0), 4);
-    assert_eq!(ui.screen.get_dialog(), "");
+    assert_eq!(ui.screen.app().get_dialog(), "");
     assert_eq!(rows(ui)[0].2, "busy", "its cancelling is on its way");
 }
 
@@ -151,7 +156,7 @@ fn the_cards_cancel_by_touch_over_the_board() {
     ui.show_demo_board(1);
     open_board(&ui);
     cancel_by_touch(&ui);
-    assert_eq!(ui.screen.get_page(), "board");
+    assert_eq!(ui.screen.app().get_page(), "board");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -183,8 +188,8 @@ fn what_goes_wrong_is_said() {
     open(&ui, PAGE);
     listed(&ui, &[("a", "Kids lamp", false)]);
     let cancel = brain_link::later_cancel("a", Via::Screen);
-    w.invoke_later_touched("a".into());
-    w.invoke_later_touched("a".into());
+    w.brain().invoke_later_touched("a".into());
+    w.brain().invoke_later_touched("a".into());
     sent(&rx);
     ui.later_reply(&cancel, Some(&json!({"ok": false, "code": "refused"})));
     assert_eq!(sent(&rx), [UiEvent::Failed]);
@@ -254,25 +259,28 @@ fn a_page_without_its_list_says_why() {
     let said = |key: &str| l.text(key).replace("{name}", "Alfred");
     open(&ui, PAGE);
     listed(&ui, &[("a", "Kids lamp", false)]);
-    assert_eq!((rows(&ui).len(), w.get_later_note().as_str()), (1, ""));
+    assert_eq!(
+        (rows(&ui).len(), w.brain().get_later_note().as_str()),
+        (1, "")
+    );
     ui.later_reply(
         &brain_link::later_list(),
         Some(&json!({"ok": false, "code": "not_admin"})),
     );
-    assert_eq!(w.get_later_note(), said("later_not_admin"));
-    assert!(rows(&ui).is_empty() && !w.get_later_retry() && !w.get_later_none());
+    assert_eq!(w.brain().get_later_note(), said("later_not_admin"));
+    assert!(rows(&ui).is_empty() && !w.brain().get_later_retry() && !w.brain().get_later_none());
     ui.later_reply(&brain_link::later_list(), None);
-    assert_eq!(w.get_later_note(), said("later_unreachable"));
-    assert!(w.get_later_retry());
+    assert_eq!(w.brain().get_later_note(), said("later_unreachable"));
+    assert!(w.brain().get_later_retry());
     ui.later_brain(false);
     ui.later_reply(&brain_link::later_list(), None);
     assert_eq!(
-        w.get_later_note(),
+        w.brain().get_later_note(),
         said("brain_off"),
         "not Home Assistant's"
     );
     listed(&ui, &[]);
-    assert!(w.get_later_none() && w.get_later_note().is_empty());
+    assert!(w.brain().get_later_none() && w.brain().get_later_note().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -317,7 +325,11 @@ fn with_the_brain_from_the_voice_to_the_page() {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("never: {what}; {:?} {:?}", rows(&ui), w.get_later_note());
+        panic!(
+            "never: {what}; {:?} {:?}",
+            rows(&ui),
+            w.brain().get_later_note()
+        );
     };
     let make = |entity: &str| {
         // In two hours, on the minute.
@@ -335,19 +347,21 @@ fn with_the_brain_from_the_voice_to_the_page() {
 
     until("the brain", &|| ui.desk.borrow().memories.present);
     open(&ui, PAGE);
-    until("an empty list", &|| w.get_later_none());
+    until("an empty list", &|| w.brain().get_later_none());
     make("light.living");
-    until("its card", &|| w.get_done_shown() && w.get_done_later());
+    until("its card", &|| {
+        w.ask().get_done_shown() && w.ask().get_done_later()
+    });
     until("its row", &|| rows(&ui).len() == 1);
     assert_eq!(names(), ["Turn off Living room light"]);
     assert_eq!(home.automations().len(), 1);
     let id = home.automations()[0].id.clone();
-    w.invoke_later_touched(id.as_str().into());
+    w.brain().invoke_later_touched(id.as_str().into());
     assert_eq!(home.automations().len(), 1, "asked twice");
-    w.invoke_later_touched(id.as_str().into());
-    until("it is gone", &|| w.get_later_none());
+    w.brain().invoke_later_touched(id.as_str().into());
+    until("it is gone", &|| w.brain().get_later_none());
     assert!(home.automations().is_empty());
-    assert!(!w.get_done_shown(), "nor its card");
+    assert!(!w.ask().get_done_shown(), "nor its card");
 
     // Two more, then the device is held to its room.
     make("light.living");
@@ -368,8 +382,9 @@ fn with_the_brain_from_the_voice_to_the_page() {
             .find(|a| a.config["alias"].as_str().unwrap().contains(name));
         a.map(|a| a.id.clone()).unwrap_or_default()
     };
-    w.invoke_later_touched(id_of("Living room").as_str().into());
-    assert_eq!(w.get_dialog(), "pin");
+    w.brain()
+        .invoke_later_touched(id_of("Living room").as_str().into());
+    assert_eq!(w.app().get_dialog(), "pin");
     assert_eq!(home.automations().len(), 2);
     type_pin(&ui, "2580");
     until("only the room's", &|| {
