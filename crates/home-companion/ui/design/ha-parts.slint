@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// Pages that come from Home Assistant, kept apart from companion.slint: the weather page (current
+// What the pages made of Home Assistant's data are built from: the weather page (current
 // condition and the daily forecast), "Lists and calendars" (which `todo.*` lists and `calendar.*`
 // calendars to show), and a line for a calendar event. Each page draws its header and its
-// content in the desk column; the action band (the gold Talk button) is companion.slint's.
+// content in the desk column; the action band (the gold Talk button) is the page's.
 
-import { Icon } from "../design/buttons.slint";
-import { Icons } from "../design/icons.slint";
-import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
-import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Group, PageHeader, Row, SectionTitle } from "page.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
 
 // A day of the forecast: "Tomorrow", Home Assistant's condition, its words, the temperatures
 // ("12°", "4°"), the rain ("60%", "2.5 mm"; empty = dry or unknown).

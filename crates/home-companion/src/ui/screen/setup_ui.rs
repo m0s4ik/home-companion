@@ -5,8 +5,6 @@
 
 use super::*;
 
-/// The home's pose for the moment, the most lasting first: the link pages, a job under way, one
-/// gone well, a reflex's nod; else idle.
 /// The pages that set Home Assistant up: the first start's (language, where it is) and the QR
 /// link.
 pub(super) fn config_page(page: &str) -> bool {
@@ -306,7 +304,7 @@ impl<S: Screen> Ui<S> {
             self.wake(WakeSource::Setup);
         }
         // "Linked" stays on screen a moment, then "opening Home Assistant…" until its view is
-        // ready and slides in over this page (webview.rs).
+        // ready and slides in over this page (ui/webview/).
         if self
             .link_done
             .get()

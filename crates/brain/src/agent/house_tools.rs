@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The tools for Home Assistant's AI (MCP) and the turns they come in.
+//! `home_control` and `home_entities`: the devices of the house, what was said about them, what was done.
 
 use super::*;
 

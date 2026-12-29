@@ -198,7 +198,7 @@ weather_windy = "Windy"
 weather_windy_variant = "Windy and cloudy"
 weather_exceptional = "Exceptional"
 
-# "Casa": Home Assistant's own frontend (crates/home-companion/ui/casa.slint)
+# "Casa": Home Assistant's own frontend (crates/home-companion/ui/pages/casa.slint)
 casa_home = "Home"
 casa_page_error = "Home Assistant's page did not open."
 casa_page_timeout = "Home Assistant's page did not finish loading."

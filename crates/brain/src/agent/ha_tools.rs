@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Lists, views, announcements, calendars, the radio, the photos, the intercom.
+//! The other tools that go through Home Assistant or the body: lists, calendars, views, the radio, the photos.
 
 use super::*;
 

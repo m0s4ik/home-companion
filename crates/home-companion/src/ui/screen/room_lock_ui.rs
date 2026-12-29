@@ -79,7 +79,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     // when it starts, so its end opens nothing.
     ("mirror", true),
     // An install under way after its restart, to look at: no button on it, and it goes home by
-    // itself when there is none (screen.rs, `watch_update`). The Updates page asks for the PIN.
+    // itself when there is none (update_ui.rs, `watch_update`). The Updates page asks for the PIN.
     ("updating", true),
     ("settings", false),
     ("language", false),

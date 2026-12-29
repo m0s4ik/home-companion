@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Reminders, the nightly tidy-up, the control socket's requests.
+//! Reminders and what the brain does by itself: the jobs that are due, the nightly tidy-up.
 
 use super::*;
 

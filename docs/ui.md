@@ -106,7 +106,7 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
-The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/mod.rs` `IntercomWindow`): Alfred
+The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/views.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
 A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
 its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
@@ -436,7 +436,7 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
-- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `pages/later.slint`): what is still
+- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `design/later.slint`): what is still
   to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
   them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
   three lines at most; when, how often and the room it was asked in, 20 `text-3`; what went wrong, 20 in `danger`) with

@@ -18,7 +18,7 @@ use super::figure::home_look_of;
 use super::figure::{CORD_CLIPS, HomeMoment, home_state_of};
 use super::ha_ui::ha_picks;
 use super::home_ui::city_as_weather;
-use super::link_ui::cannot_link;
+use super::setup_ui::cannot_link;
 use crate::ui::bridge::state::by_name::States;
 
 #[test]

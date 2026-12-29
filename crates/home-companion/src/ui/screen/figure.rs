@@ -876,6 +876,8 @@ pub(super) struct HomeMoment {
     pub(super) nod: bool,
 }
 
+/// The home's pose for the moment, the most lasting first: the link pages, a job under way, one
+/// gone well, a reflex's nod; else idle.
 pub(super) fn home_state_of(m: HomeMoment) -> State {
     if m.linking {
         State::Link

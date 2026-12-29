@@ -57,12 +57,34 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `state/<subject>.slint` | what Rust gives a subject's pages and what they ask of it: one `global` (`RadioState`…) and its structs; `app.slint` has what every page uses |
 | `design/` | tokens, icons and the components pages are made of, one file per family |
 
-To add a page: its state in `state/`, exported by `companion.slint`; the page in `pages/`; one
-`if AppState.desk && AppState.desk-page == "name": NamePage { }` in `companion.slint`; its methods in
-`ui/screen_trait.rs` and `ui/bridge/`; its behaviour in `ui/screen/<name>_ui.rs`. Two tests then ask whether it may be
-seen from the browser (`REMOTE_PAGES`) and without the PIN (`LOCK_PAGES`).
+A subject has the same name everywhere: `pages/radio.slint`, `state/radio.slint`, `ui/bridge/state/radio.rs`,
+`ui/screen/radio_ui.rs`, `ui/screen/tests/radio.rs`. The exceptions: the timers, the alarms, the conversations and Undo
+are in `ui/screen/desk_ui.rs`; the questions (`ask`), the notes and the reminders in `ui/screen/brain_ui.rs`; the page
+More is `pages/more.slint` (`"altro"`), and `later_ui.rs` has the scheduled commands that `pages/brain.slint` draws.
 
-A file has one subject. Past 800 lines or so, look for the second one and split it; tests longer than 300 lines live in
+**To add a page**: its state in `state/`, exported by `companion.slint`; the page in `pages/`; one
+`if AppState.desk && AppState.desk-page == "name": NamePage { }` in `companion.slint`; its methods in
+`ui/screen_trait.rs` and `ui/bridge/state/`; its behaviour in `ui/screen/<name>_ui.rs`, its `wire_*` called from
+`ui/screen/wire.rs`. Two tests then ask whether it may be seen from the browser (`REMOTE_PAGES`) and without the PIN
+(`LOCK_PAGES`).
+
+**To add a word to the screen**: the field in `ui/state/words.slint`, its name in `set_words`
+(`ui/bridge/state/app.rs`), the text in `locales/*.toml` (English and Italian; the others fall back to English).
+
+## Inside the brain
+
+`crates/brain/src/`: `agent.rs` holds the brain, the first list of tools (`tools()`) and the call of one of them
+(`Brain::tool`). What the tools do is in `agent/`: the devices (`house_tools.rs`), commands for later (`planned.rs`),
+lists, calendars, views, radio, photos (`ha_tools.rs`), other rooms (`intercom_tools.rs`), memory (`recall.rs`),
+reminders (`upkeep.rs`), what waits for a yes (`asked.rs`), what the body asks (`control_ops.rs`). The files beside
+`agent.rs` do not know the tools: Home Assistant's API (`ha.rs`), the database (`memory.rs`), which devices a sentence
+means (`aim.rs`), what may never be done (`safety.rs`).
+
+**To add a tool**: its description in `mcp_tools` (`agent/mcp.rs`), its name in the match of `Brain::tool`
+(`agent.rs`), what it does in a file of `agent/`; if it acts, its name in `ACTION_TOOLS` (`collect.rs`); a word about it
+in `crates/home-companion/src/ha/agent-prompt.*.md` when the model does not find it by itself.
+
+A file has one subject. Past 1,000 lines or so, look for the second one and split it; tests longer than 300 lines live in
 the module's own `tests.rs`.
 
 ## Commands

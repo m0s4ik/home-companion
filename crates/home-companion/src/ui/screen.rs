@@ -59,7 +59,6 @@ mod hub_ui;
 mod intercom_ui;
 mod later_ui;
 mod light_ui;
-mod link_ui;
 mod lists_ui;
 mod mirror_ui;
 mod panel_ui;
@@ -69,8 +68,9 @@ mod remote_ui;
 mod room_lock_ui;
 pub mod samples;
 mod settings_ui;
+mod setup_ui;
 mod sounds_ui;
-mod updates;
+mod update_ui;
 mod wire;
 pub use brain_ui::{NOTICE_SNOOZE_MIN, UNDO};
 pub use camera_ui::{CAMERA_IDLE, COUNTDOWN, SHOT_SHOWN};
@@ -96,7 +96,7 @@ pub use lists_ui::SHOP_UNDO;
 use mirror_ui::load_cover;
 pub use mirror_ui::{MIRROR_CHROME, MIRROR_NO_FRAME, music_view};
 pub use settings_ui::set_language;
-use updates::{UPDATE_WATCH, UPDATING};
+use update_ui::{UPDATE_WATCH, UPDATING};
 
 use crate::timers::{TimerView, now_unix};
 use brain_ui::more_line;
@@ -104,9 +104,9 @@ pub use demo::{DEMO_STATES, Demo};
 pub use figure::load_pose;
 use figure::{Look, card_look_of, load_lamp, load_prop, pose_animation};
 use home_ui::widget_words;
-use link_ui::{config_page, manual_levels, qr_image, wifi_ssid};
-pub use link_ui::{find_view, parse_wifi_level, welcome_title};
 use serde_json::json;
+use setup_ui::{config_page, manual_levels, qr_image, wifi_ssid};
+pub use setup_ui::{find_view, parse_wifi_level, welcome_title};
 
 fn color(c: Rgb) -> Color {
     Color::from_rgb_u8(c.0, c.1, c.2)

@@ -30,13 +30,13 @@ import { CasaBridge, CasaScreen } from "pages/casa.slint";
 import { ChatPage, ClearChatDialog } from "pages/chat.slint";
 import { ControlCenter } from "pages/control.slint";
 import { ConversationBar, ConversationPage } from "pages/conversation.slint";
-import { FindPage, SetupPage, WelcomePage } from "pages/first-start.slint";
+import { FindPage, SetupPage, WelcomePage } from "pages/setup.slint";
 import {
     HaChoicePage, HaDoneDialog, HaFailedDialog, HaPage, UnlinkDialog, UsagePage,
-} from "pages/home-assistant.slint";
+} from "pages/ha.slint";
 import { HomePage, NightPage, QuietSigns, StartingPage } from "pages/home.slint";
 import { IntercomDialog, IntercomRoomsPage } from "pages/intercom.slint";
-import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/memories.slint";
+import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/brain.slint";
 import { MirrorPage } from "pages/mirror.slint";
 import { MorePage, WhatPage } from "pages/more.slint";
 import { MusicPage } from "pages/music.slint";
@@ -44,16 +44,16 @@ import {
     PanelAskDialog, PanelPage, PanelPinDialog, RemoteAskDialog, RemoteConfirmDialog, RevokeAllDialog,
 } from "pages/panel.slint";
 import { PosesPage } from "pages/poses.slint";
-import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pages/questions.slint";
+import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pages/ask.slint";
 import { RadioPage, StationsPage } from "pages/radio.slint";
 import { NoticePage, RingingPage } from "pages/ringing.slint";
 import { RoomLockPage } from "pages/room-lock.slint";
 import { LanguagePage, ScreenPage, SettingsPage, SuspendDialog } from "pages/settings.slint";
-import { ChooseListsPage, ShoppingPage } from "pages/shopping.slint";
+import { ChooseListsPage, ShoppingPage } from "pages/lists.slint";
 import { SoundsPage } from "pages/sounds.slint";
 import { Stage } from "pages/stage.slint";
 import { NewAlarmDialog, NewTimerDialog, TimersPage, UndoChip } from "pages/timers.slint";
-import { UpdateDialog, UpdatePage, UpdateResultDialog, UpdatingPage } from "pages/updates.slint";
+import { UpdateDialog, UpdatePage, UpdateResultDialog, UpdatingPage } from "pages/update.slint";
 import { CityPage, ForecastPage, TrendsPage, WidgetsPage } from "pages/widgets.slint";
 import { AppState } from "state/app.slint";
 import { AskState } from "state/ask.slint";
@@ -67,8 +67,8 @@ import { PinState } from "state/pin.slint";
 import { StageState } from "state/stage.slint";
 import { TimersState } from "state/timers.slint";
 import { UpdateState } from "state/update.slint";
-export { ForecastRow, ChoiceRow } from "pages/ha-pages.slint";
-export { LaterRow } from "pages/later.slint";
+export { ForecastRow, ChoiceRow } from "design/ha-parts.slint";
+export { LaterRow } from "design/later.slint";
 export { CasaBridge, CasaMenuRow } from "pages/casa.slint";
 export { Feedback } from "design/buttons.slint";
 export { Status } from "design/page.slint";
@@ -376,9 +376,6 @@ export component CompanionWindow inherits Window {
     if AppState.dialog == "clear": ClearChatDialog { }
     if AppState.dialog == "new-timer": NewTimerDialog { }
     if AppState.dialog == "new-alarm": NewAlarmDialog { }
-
-    // Home Assistant's own frontend, full screen over everything else (casa.slint). A ringing
-    // timer is drawn over it (below).
     }
 
     // The veil over the stepped-back home (one flat rectangle; only while the view is moving).
@@ -394,6 +391,8 @@ export component CompanionWindow inherits Window {
 
     if root.mirror-t > 0.001: MirrorPage { mirror-t: root.mirror-t; }
 
+    // Home Assistant's own frontend, full screen over everything else (pages/casa.slint). A ringing
+    // timer is drawn over it (below).
     CasaScreen {
         width: root.width;
         height: root.height;
