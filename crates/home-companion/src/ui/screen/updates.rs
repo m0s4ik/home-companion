@@ -6,6 +6,31 @@
 use super::*;
 
 impl<S: Screen> Ui<S> {
+    /// The updates by touch.
+    pub(super) fn wire_updates(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_update_check(move || {
+            if let Some(ui) = ui.upgrade() {
+                if let Some(u) = &ui.updater {
+                    u.check_now();
+                }
+                ui.refresh_update();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_update_prerelease(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::UpdatePrerelease(on));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_update_install(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.update_install();
+            }
+        });
+    }
+
     /// Settings → Info: what the check found and what the update service says.
     pub(super) fn refresh_update(&self) {
         // The demo's sample stays (`--state update`).
@@ -377,3 +402,13 @@ impl<S: Screen> Ui<S> {
         self.refresh_update();
     }
 }
+
+/// How often the installer's status is read, for how an install ends…
+pub(super) const UPDATE_WATCH: Duration = Duration::from_secs(3);
+
+/// … and while it installs: its restart is announced seconds before.
+const UPDATE_WATCH_INSTALLING: Duration = Duration::from_millis(500);
+
+/// The install under way on a device held to its room: the Updates page's steps, with none of its
+/// buttons, so it needs no PIN. It is there only while they go on ([`Ui::watch_update`]).
+pub(super) const UPDATING: &str = "updating";

@@ -523,6 +523,29 @@ pub fn handle(
     req: &Value,
     rng: Rng,
 ) -> Value {
+    match op {
+        "widgets.get" | "widgets.order" | "widgets.add" | "widgets.remove" | "widgets.name"
+        | "widgets.showing" | "widgets.samples" => page_op(host, book, who, op, req),
+        "search.start" | "search.status" => search_op(host, book, who, op, req, rng),
+        "quotes.add" | "cities.add" | "quotes.remove" | "quotes.move" | "cities.remove"
+        | "cities.move" | "sensors.add" | "sensors.remove" | "sensors.move" => {
+            list_op(host, book, who, op, req)
+        }
+        "player.set" | "people.set" => house_op(host, book, who, op, req),
+        "notes.list" | "notes.add" | "notes.edit" | "notes.remove" => note_op(host, op, req),
+        "undo" => undo_op(host, book, who),
+        _ => err("unknown_op"),
+    }
+}
+
+/// The pages of the widget: their order, one more, one less, a name, what is on the screen.
+fn page_op(
+    host: &dyn PanelHost,
+    book: &mut SearchBook,
+    who: &Caller,
+    op: &str,
+    req: &Value,
+) -> Value {
     let (me, lang, t) = (who.me, who.lang, who.now.mono);
     match op {
         "widgets.get" => state(host, lang),
@@ -593,6 +616,33 @@ pub fn handle(
             model::commit(host, Change::WidgetName(p, name));
             state(host, lang)
         }
+        // Only the page on the screen now: cheap enough to ask every few seconds.
+        "widgets.showing" => {
+            json!({"ok": true, "showing": host.widget_showing().map(|k| k.key())})
+        }
+        "widgets.samples" => {
+            let samples: Vec<Value> = host
+                .widget_samples(lang)
+                .iter()
+                .map(|v| json!({"kind": v.kind.key(), "model": model(v, true)}))
+                .collect();
+            json!({"ok": true, "samples": samples})
+        }
+        _ => err("unknown_op"),
+    }
+}
+
+/// A search, and how far it is.
+fn search_op(
+    host: &dyn PanelHost,
+    book: &mut SearchBook,
+    who: &Caller,
+    op: &str,
+    req: &Value,
+    rng: Rng,
+) -> Value {
+    let (me, lang, t) = (who.me, who.lang, who.now.mono);
+    match op {
         "search.start" => {
             let what = match str_of(req, "what") {
                 "quote" => What::Quote,
@@ -672,6 +722,20 @@ pub fn handle(
                 }
             }
         }
+        _ => err("unknown_op"),
+    }
+}
+
+/// The markets, the cities and the sensors of a page.
+fn list_op(
+    host: &dyn PanelHost,
+    book: &mut SearchBook,
+    who: &Caller,
+    op: &str,
+    req: &Value,
+) -> Value {
+    let (me, lang, t) = (who.me, who.lang, who.now.mono);
+    match op {
         "quotes.add" | "cities.add" => {
             let city = op == "cities.add";
             let what = if city { What::City } else { What::Quote };
@@ -780,6 +844,39 @@ pub fn handle(
             model::commit(host, Change::Sensors(p.n, list));
             state(host, lang)
         }
+        "sensors.remove" | "sensors.move" => {
+            let Some(p) = list_page(host, req, Kind::Sensors) else {
+                return err("invalid");
+            };
+            let mut list = host.widget_sensors().get(p.n).to_vec();
+            let Some(i) = list.iter().position(|x| x == str_of(req, "ref")) else {
+                return err("invalid");
+            };
+            if op == "sensors.remove" {
+                book.remember(me, Removed::Sensor(p.n, list.remove(i)), i, t);
+            } else {
+                match req.get("to").and_then(Value::as_u64) {
+                    Some(to) if (to as usize) < list.len() => list = moved(&list, i, to as usize),
+                    _ => return err("invalid"),
+                }
+            }
+            model::commit(host, Change::Sensors(p.n, list));
+            removed(state(host, lang), op)
+        }
+        _ => err("unknown_op"),
+    }
+}
+
+/// The player and the people of the house.
+fn house_op(
+    host: &dyn PanelHost,
+    book: &mut SearchBook,
+    who: &Caller,
+    op: &str,
+    req: &Value,
+) -> Value {
+    let (me, lang, t) = (who.me, who.lang, who.now.mono);
+    match op {
         "player.set" => {
             let what = What::Player;
             let mut ha = host.widget_ha();
@@ -809,25 +906,6 @@ pub fn handle(
                 st
             }
         }
-        "sensors.remove" | "sensors.move" => {
-            let Some(p) = list_page(host, req, Kind::Sensors) else {
-                return err("invalid");
-            };
-            let mut list = host.widget_sensors().get(p.n).to_vec();
-            let Some(i) = list.iter().position(|x| x == str_of(req, "ref")) else {
-                return err("invalid");
-            };
-            if op == "sensors.remove" {
-                book.remember(me, Removed::Sensor(p.n, list.remove(i)), i, t);
-            } else {
-                match req.get("to").and_then(Value::as_u64) {
-                    Some(to) if (to as usize) < list.len() => list = moved(&list, i, to as usize),
-                    _ => return err("invalid"),
-                }
-            }
-            model::commit(host, Change::Sensors(p.n, list));
-            removed(state(host, lang), op)
-        }
         "people.set" => {
             let Some(refs) = req.get("refs").and_then(Value::as_array) else {
                 return err("invalid");
@@ -851,6 +929,13 @@ pub fn handle(
             model::commit(host, Change::WidgetHa(ha));
             state(host, lang)
         }
+        _ => err("unknown_op"),
+    }
+}
+
+/// The notes, kept by the brain.
+fn note_op(host: &dyn PanelHost, op: &str, req: &Value) -> Value {
+    match op {
         "notes.list" => match host.notes() {
             Some(n) => {
                 json!({"ok": true, "notes": n.iter().map(|(id, text)| json!({"id": id, "text": text})).collect::<Vec<_>>()})
@@ -884,104 +969,95 @@ pub fn handle(
             }
             json!({"ok": true})
         }
-        // Only the page on the screen now: cheap enough to ask every few seconds.
-        "widgets.showing" => {
-            json!({"ok": true, "showing": host.widget_showing().map(|k| k.key())})
-        }
-        "widgets.samples" => {
-            let samples: Vec<Value> = host
-                .widget_samples(lang)
-                .iter()
-                .map(|v| json!({"kind": v.kind.key(), "model": model(v, true)}))
-                .collect();
-            json!({"ok": true, "samples": samples})
-        }
-        "undo" => {
-            let Some((what, at)) = book.take_removed(me, t) else {
-                return err("invalid");
-            };
-            // A list's item goes back only to a page still there.
-            let there = |kind: Kind, n: u8| {
-                host.widget_pages()
-                    .iter()
-                    .any(|(p, _)| *p == Page::new(kind, n))
-            };
-            match what {
-                Removed::Quote(n, q) => {
-                    if !there(Kind::Quotes, n) {
-                        return err("invalid");
-                    }
-                    let mut list = host.widget_quotes().get(n).to_vec();
-                    if !list.iter().any(|x| x.key() == q.key()) {
-                        if list.len() >= MAX_QUOTES {
-                            return err("list_full");
-                        }
-                        list.insert(at.min(list.len()), q);
-                        model::commit(host, Change::Quotes(n, list));
-                    }
-                }
-                Removed::City(n, c) => {
-                    if !there(Kind::Cities, n) {
-                        return err("invalid");
-                    }
-                    let mut list = host.widget_cities().get(n).to_vec();
-                    if !list.iter().any(|x| x.id == c.id) {
-                        if list.len() >= MAX_CITIES {
-                            return err("list_full");
-                        }
-                        list.insert(at.min(list.len()), c);
-                        model::commit(host, Change::Cities(n, list));
-                    }
-                }
-                Removed::Sensor(n, id) => {
-                    if !there(Kind::Sensors, n) {
-                        return err("invalid");
-                    }
-                    let mut list = host.widget_sensors().get(n).to_vec();
-                    if !list.contains(&id) {
-                        if list.len() >= crate::ha::widgets::MAX_SENSORS {
-                            return err("list_full");
-                        }
-                        list.insert(at.min(list.len()), id);
-                        model::commit(host, Change::Sensors(n, list));
-                    }
-                }
-                Removed::Player(id) => {
-                    let mut ha = host.widget_ha();
-                    ha.player = id;
-                    model::commit(host, Change::WidgetHa(ha));
-                }
-                Removed::Station(st) => {
-                    use crate::radio::Command;
-                    let list = host.radio_favourites();
-                    if !list.iter().any(|x| x.key() == st.key()) {
-                        if list.len() >= crate::radio::MAX_FAVOURITES {
-                            return err("list_full");
-                        }
-                        let key = st.key().to_string();
-                        host.radio_do(Command::AddFavourite(st));
-                        host.radio_do(Command::MoveFavourite { key, to: at });
-                    }
-                }
-                Removed::Page(p, on, name, items) => {
-                    if there(p.kind, p.n) {
-                        return err("invalid");
-                    }
-                    model::commit(host, Change::WidgetAdded(p, Some(at), on));
-                    match items {
-                        PageItems::Quotes(l) => model::commit(host, Change::Quotes(p.n, l)),
-                        PageItems::Cities(l) => model::commit(host, Change::Cities(p.n, l)),
-                        PageItems::Sensors(l) => model::commit(host, Change::Sensors(p.n, l)),
-                    }
-                    if !name.is_empty() {
-                        model::commit(host, Change::WidgetName(p, name));
-                    }
-                }
-            }
-            state(host, lang)
-        }
         _ => err("unknown_op"),
     }
+}
+
+/// What was removed last, put back.
+fn undo_op(host: &dyn PanelHost, book: &mut SearchBook, who: &Caller) -> Value {
+    let (me, lang, t) = (who.me, who.lang, who.now.mono);
+    let Some((what, at)) = book.take_removed(me, t) else {
+        return err("invalid");
+    };
+    // A list's item goes back only to a page still there.
+    let there = |kind: Kind, n: u8| {
+        host.widget_pages()
+            .iter()
+            .any(|(p, _)| *p == Page::new(kind, n))
+    };
+    match what {
+        Removed::Quote(n, q) => {
+            if !there(Kind::Quotes, n) {
+                return err("invalid");
+            }
+            let mut list = host.widget_quotes().get(n).to_vec();
+            if !list.iter().any(|x| x.key() == q.key()) {
+                if list.len() >= MAX_QUOTES {
+                    return err("list_full");
+                }
+                list.insert(at.min(list.len()), q);
+                model::commit(host, Change::Quotes(n, list));
+            }
+        }
+        Removed::City(n, c) => {
+            if !there(Kind::Cities, n) {
+                return err("invalid");
+            }
+            let mut list = host.widget_cities().get(n).to_vec();
+            if !list.iter().any(|x| x.id == c.id) {
+                if list.len() >= MAX_CITIES {
+                    return err("list_full");
+                }
+                list.insert(at.min(list.len()), c);
+                model::commit(host, Change::Cities(n, list));
+            }
+        }
+        Removed::Sensor(n, id) => {
+            if !there(Kind::Sensors, n) {
+                return err("invalid");
+            }
+            let mut list = host.widget_sensors().get(n).to_vec();
+            if !list.contains(&id) {
+                if list.len() >= crate::ha::widgets::MAX_SENSORS {
+                    return err("list_full");
+                }
+                list.insert(at.min(list.len()), id);
+                model::commit(host, Change::Sensors(n, list));
+            }
+        }
+        Removed::Player(id) => {
+            let mut ha = host.widget_ha();
+            ha.player = id;
+            model::commit(host, Change::WidgetHa(ha));
+        }
+        Removed::Station(st) => {
+            use crate::radio::Command;
+            let list = host.radio_favourites();
+            if !list.iter().any(|x| x.key() == st.key()) {
+                if list.len() >= crate::radio::MAX_FAVOURITES {
+                    return err("list_full");
+                }
+                let key = st.key().to_string();
+                host.radio_do(Command::AddFavourite(st));
+                host.radio_do(Command::MoveFavourite { key, to: at });
+            }
+        }
+        Removed::Page(p, on, name, items) => {
+            if there(p.kind, p.n) {
+                return err("invalid");
+            }
+            model::commit(host, Change::WidgetAdded(p, Some(at), on));
+            match items {
+                PageItems::Quotes(l) => model::commit(host, Change::Quotes(p.n, l)),
+                PageItems::Cities(l) => model::commit(host, Change::Cities(p.n, l)),
+                PageItems::Sensors(l) => model::commit(host, Change::Sensors(p.n, l)),
+            }
+            if !name.is_empty() {
+                model::commit(host, Change::WidgetName(p, name));
+            }
+        }
+    }
+    state(host, lang)
 }
 
 /// An answer to a removal: it can be put back (`undo`).

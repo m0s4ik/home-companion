@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
+use super::brain_ui::memory_answer;
 use super::brain_ui::{memories_tile, memory_lines};
 use super::control_ui::usage_view;
 use super::figure::home_look_of;
+use super::figure::{CORD_CLIPS, HomeMoment, home_state_of};
+use super::ha_ui::ha_picks;
+use super::home_ui::city_as_weather;
 use super::link_ui::cannot_link;
 
 #[test]
@@ -29,9 +33,9 @@ fn u1_the_memories_page_reads_the_brain() {
         (1, 0, 0, false)
     );
     // Right confirms, Wrong rejects.
-    assert_eq!(super::memory_answer(3, true)["cmd"], "memory.confirm");
-    assert_eq!(super::memory_answer(3, false)["cmd"], "memory.delete");
-    assert_eq!(super::memory_answer(3, false)["id"], 3);
+    assert_eq!(memory_answer(3, true)["cmd"], "memory.confirm");
+    assert_eq!(memory_answer(3, false)["cmd"], "memory.delete");
+    assert_eq!(memory_answer(3, false)["id"], 3);
 }
 
 use super::*;

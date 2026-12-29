@@ -1231,3 +1231,23 @@ pub(super) fn quiet_after_command(text: &str) -> bool {
 pub fn stop_is_a_false_wake(phase: Phase, trigger: Option<crate::conversation::Trigger>) -> bool {
     phase == Phase::Listening && trigger == Some(crate::conversation::Trigger::Wake)
 }
+
+/// What a radio reflex does: a command for the radio and the answer's key, or only an answer
+/// (with the station's name for `{station}`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RadioPlan {
+    Do(crate::radio::Command, &'static str, String),
+    Say(&'static str, String),
+}
+
+/// After a house command that went through, an answer this short only confirms it ("Fatto.",
+/// "Ho acceso la luce del soggiorno."): not spoken. A question or a longer answer (something
+/// failed, or the user also asked something) still is.
+const QUIET_MAX_WORDS: usize = 8;
+
+/// The morning do not disturb lasts until (local time).
+pub(super) const MORNING_HOUR: i64 = 7;
+
+/// The voice's pace when the length of a phrase is not known yet (Home Assistant's answer still
+/// arriving): characters a second.
+const VOICE_CHARS_PER_S: f32 = 14.0;

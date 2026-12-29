@@ -28,6 +28,9 @@ use home_companion::ui::renderer::{self, Kind, Prepared, UiContext};
 use home_companion::ui::screen::{Demo, ScreenOptions, UiOptions};
 use home_companion::{exit, logger, signals, subcommands, wake_thread};
 
+mod start;
+use start::*;
+
 fn main() -> ExitCode {
     let a = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -331,81 +334,8 @@ fn go<S: Screen>(
         mic.set_wake_sensitivity(sensitivity);
     }
 
-    // Touch (device only).
-    let touch = if matches!(prepared.kind, Kind::Gpu | Kind::Software) && !cfg.ui.touch.is_empty() {
-        let dev = if cfg.ui.touch == "auto" {
-            home_companion::ui::touch::find_device()
-        } else {
-            Some(cfg.ui.touch.clone().into())
-        };
-        match dev {
-            Some(d) => {
-                let (tx, rx) = mpsc::channel();
-                let size = prepared.logical_size();
-                match home_companion::ui::touch::spawn(&d, prepared.rotation, size, tx, || {}) {
-                    Ok(_) => Some(rx),
-                    Err(e) => {
-                        log::warn!("touch: {e}");
-                        None
-                    }
-                }
-            }
-            None => {
-                log::warn!("touch: no multi-touch device in /dev/input");
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    // Volume keys (volume and wake) and the accelerometer (wake), device only.
-    let wake_sources = if matches!(prepared.kind, Kind::Gpu | Kind::Software) {
-        let (tx, rx) = mpsc::channel();
-        if cfg.screen.keys {
-            home_companion::ui::sensors::spawn_keys(
-                &home_companion::ui::sensors::find_key_devices(),
-                &tx,
-                Some(core_tx.clone()),
-            );
-        }
-        // The light sensor, read by the motion thread every 2 s (automatic brightness).
-        let light = if cfg.screen.auto_brightness {
-            match home_companion::ui::light::find_bus() {
-                Some(bus) => match home_companion::ui::light::Als::open(&bus) {
-                    Ok(a) => Some(a),
-                    Err(e) => {
-                        log::warn!("light sensor: {e}: fixed brightness");
-                        None
-                    }
-                },
-                None => {
-                    log::info!("light sensor: none found (fixed brightness)");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        if cfg.screen.motion_threshold > 0.0 {
-            match home_companion::ui::sensors::find_accelerometer(&cfg.screen.accelerometer) {
-                Some(dir) => home_companion::ui::sensors::spawn_motion(
-                    dir,
-                    cfg.screen.motion_threshold,
-                    Duration::from_millis(500),
-                    tx,
-                    light,
-                ),
-                None if !cfg.screen.accelerometer.is_empty() => {
-                    log::info!("accelerometer: none found")
-                }
-                None => {}
-            }
-        }
-        Some(rx)
-    } else {
-        None
-    };
+    let touch = touch_input(cfg, &prepared);
+    let wake_sources = wake_sources(cfg, prepared.kind, &core_tx);
 
     // Audio.
     let audio_cfg = cfg.audio_config();
@@ -516,35 +446,7 @@ fn go<S: Screen>(
         detector.arena_size(),
         detector.stride()
     );
-    // The stop words ("basta", "stop"): optional; without them Stop is a touch only. Each model
-    // keeps its own cutoff and window from its manifest.
-    let mut stop_detectors = Vec::new();
-    if cfg.wake_word.stop_model != "off" {
-        for path in cfg
-            .wake_word
-            .stop_model
-            .split(',')
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            let loaded = wakeword::Model::load(std::path::Path::new(path))
-                .map_err(|e| e.to_string())
-                .and_then(|m| {
-                    let mut dc = cfg.detector_config();
-                    dc.cutoff = None;
-                    wakeword::Detector::new(&m, &dc)
-                        .map(|d| (m, d))
-                        .map_err(|e| e.to_string())
-                });
-            match loaded {
-                Ok((m, d)) => {
-                    log::info!(event = "stop_model", name = m.name.as_str(), arena_used = d.arena_used() as u64; "stop word {} \"{}\": arena {} of {} bytes, heard while thinking, speaking or ringing", m.name, m.phrase(), d.arena_used(), d.arena_size());
-                    stop_detectors.push(d);
-                }
-                Err(e) => log::warn!(event = "stop_model_error"; "stop word {path}: {e}: skipped"),
-            }
-        }
-    }
+    let stop_detectors = stop_words(cfg);
     let wake_stats = Arc::new(Mutex::new(None));
     let wake = match wake_thread::spawn(
         frames,
@@ -635,117 +537,20 @@ fn go<S: Screen>(
         language: opts.language.clone(),
         ..Default::default()
     };
-    // Local reflexes: the helper starts now (its model loads in a few seconds) and the core holds
-    // utterances back for it only once it is ready.
-    let reflex_language = opts.language.clone();
-    let reflexes = cfg.reflexes.enabled.then(|| {
-        let tx = core_tx.clone();
-        let grammar_dir = Path::new(&cfg.character.dir).join("grammar");
-        let link = home_companion::reflex::ReflexClient::start(
-            home_companion::reflex::HelperPaths {
-                helper: home_companion::reflex::helper_path(&cfg.reflexes.helper),
-                model_dir: cfg.reflexes.model_dir.clone().into(),
-                grammar_dir: grammar_dir.clone(),
-            },
-            &reflex_language,
-            move |e| {
-                let _ = tx.send(CoreEvent::Reflex(e));
-            },
-        );
-        home_companion::reflex::Reflexes::new(
-            Box::new(link),
-            &cfg.reflexes,
-            grammar_dir,
-            &reflex_language,
-        )
-    });
-    let music = if cfg.airplay.enabled {
-        let tx = core_tx.clone();
-        match home_companion::airplay::Music::start(
-            &cfg.airplay,
-            &cfg.satellite.name,
-            &cfg.state_dir(),
-            player.clone(),
-            move |e| {
-                let _ = tx.send(CoreEvent::Music(e));
-            },
-        ) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                log::warn!(event = "airplay_error"; "AirPlay: {e}: off");
-                None
-            }
-        }
-    } else {
-        None
-    };
-    // The internet radio: silent until asked (never on a demo screen).
-    let radio = (cfg.radio.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
-        let tx = core_tx.clone();
-        home_companion::radio::Radio::start(
-            &cfg.radio,
-            player.clone(),
-            Some(Settings::in_dir(&cfg.state_dir())),
-            move |e| {
-                let _ = tx.send(CoreEvent::Radio(e));
-            },
-        )
-    });
-    // The background sounds: silent until asked (never on a demo screen).
-    let sounds = (cfg.sounds.enabled && a.state.is_none() && opts.demo.is_none()).then(|| {
-        let tx = core_tx.clone();
-        home_companion::sounds::Sounds::start(
-            &cfg.sounds,
-            std::path::Path::new(&cfg.sounds.dir),
-            player.clone(),
-            Some(Settings::in_dir(&cfg.state_dir())),
-            move |e| {
-                let _ = tx.send(CoreEvent::Sounds(e));
-            },
-        )
-    });
-    // The brain's sounds tool: the body answers its `sounds` events (sounds/asks.rs); with the
-    // sounds off there is no subscription, and the brain does not offer the tool.
+    let reflexes = reflexes(cfg, &opts.language, &core_tx);
+    let music = airplay(cfg, &player, &core_tx);
+    // The radio and the sounds are silent until asked (never on a demo screen).
+    let real = a.state.is_none() && opts.demo.is_none();
+    let radio = real.then(|| radio(cfg, &player, &core_tx)).flatten();
+    let sounds = real.then(|| sounds(cfg, &player, &core_tx)).flatten();
     if let Some(s) = &sounds {
-        let tx = core_tx.clone();
-        home_companion::sounds::asks::start(
-            s.clone(),
-            move |c| {
-                let _ = tx.send(CoreEvent::Ui(UiEvent::Sounds(c)));
-            },
-            home_companion::brain_link::socket_path(),
-        );
+        answer_sounds(s, &core_tx);
     }
-    // The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
     if let Some(r) = &radio {
-        let tx = core_tx.clone();
-        home_companion::radio::asks::start(
-            r.clone(),
-            move |c| {
-                let _ = tx.send(CoreEvent::Ui(UiEvent::Radio(c)));
-            },
-            home_companion::brain_link::socket_path(),
-        );
+        answer_radio(r, &core_tx);
     }
-    // The reflexes' answers in the pipeline's voice (Home Assistant's TTS, cached on disk).
-    let voice = (a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty())
-        .then(|| {
-            let tx = core_tx.clone();
-            home_companion::voice::Voice::start(
-                home_companion::voice::VoiceConfig {
-                    url: cfg.home_assistant.url.clone(),
-                    auth: std::sync::Arc::new(cfg.ha_auth()),
-                    state_dir: cfg.state_dir(),
-                },
-                move |r| {
-                    let _ = tx.send(CoreEvent::Voice(r));
-                },
-            )
-            .map_err(|e| log::warn!("voice thread: {e}"))
-            .ok()
-        })
-        .flatten()
-        .map(|v| Box::new(v) as Box<dyn home_companion::voice::VoiceLink>);
+    let linked = real && !cfg.home_assistant.url.is_empty();
+    let voice = linked.then(|| voice(cfg, &core_tx)).flatten();
     let deps = Deps {
         presence: presence.clone(),
         sender,
@@ -772,18 +577,7 @@ fn go<S: Screen>(
             home_companion::brain_link::socket_path(),
         ))),
         // The other rooms, through the brain and Home Assistant.
-        intercom: (a.state.is_none() && opts.demo.is_none()).then(|| {
-            let tx = std::sync::Mutex::new(core_tx.clone());
-            Box::new(home_companion::intercom::BrainWay::start(
-                home_companion::brain_link::socket_path(),
-                cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
-                move |c| {
-                    if let Ok(tx) = tx.lock() {
-                        let _ = tx.send(CoreEvent::Ui(UiEvent::Intercom(c)));
-                    }
-                },
-            )) as Box<dyn home_companion::intercom::Link>
-        }),
+        intercom: real.then(|| other_rooms(cfg, &core_tx)),
     };
     let core = Core::new(core_cfg, deps);
     let core_thread = match std::thread::Builder::new()
@@ -819,87 +613,18 @@ fn go<S: Screen>(
     });
 
     // The brain (home-companion-brain) talks to Home Assistant with the body's tokens.
-    if a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty() {
-        home_companion::brain_link::feed_ha_token(
-            home_companion::brain_link::socket_path(),
-            std::sync::Arc::new(cfg.ha_auth()),
-            cfg.home_assistant.url.clone(),
-            cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
-            Settings::in_dir(&cfg.state_dir()),
-            cfg.character.language.clone(),
-            cfg.satellite.name.clone(),
-        );
-        // What the agent always knows, as a state in Home Assistant (ha/memory.rs).
-        home_companion::ha::memory::spawn(
-            home_companion::brain_link::socket_path(),
-            std::sync::Arc::new(cfg.ha_auth()),
-            cfg.home_assistant.url.clone(),
-            cfg.satellite.name.clone(),
-            cfg.state_dir().join(home_companion::ha::setup::STATE_FILE),
-        );
+    if linked {
+        feed_brain(cfg);
     }
 
-    // Cards and shopping lists from Home Assistant (one WebSocket connection, its own thread):
-    // the lists the user chose on the screen, else `[lists] shopping`, else every `todo.*`.
-    let settings_lists = Settings::in_dir(&cfg.state_dir()).lists();
-    let hub_lists = if !settings_lists.is_empty() {
-        settings_lists
-    } else if !cfg.lists.shopping.is_empty() {
-        vec![cfg.lists.shopping.clone()]
-    } else {
-        Vec::new()
-    };
     let hub = (a.state.is_none() && !cfg.home_assistant.url.is_empty())
-        .then(|| {
-            let hc = home_companion::ha::hub::HubConfig {
-                url: cfg.home_assistant.url.clone(),
-                auth: std::sync::Arc::new(cfg.ha_auth()),
-                // With its room in the name the device is told apart from the others.
-                device: match Settings::in_dir(&cfg.state_dir()).room() {
-                    Some(r) if !r.called.is_empty() => cfg.satellite.name.clone(),
-                    _ => character.name.clone(),
-                },
-                lists: hub_lists.clone(),
-            };
-            match home_companion::ha::hub::spawn(hc, signals::stop_requested) {
-                Ok((rx, tx, _)) => Some((rx, tx, hub_lists)),
-                Err(e) => {
-                    log::warn!("Home Assistant hub thread: {e}");
-                    None
-                }
-            }
-        })
+        .then(|| hub(cfg, &character))
         .flatten();
 
-    // Settings → Home Assistant: the setup after the QR link and its checks (own thread).
-    let ha_setup = (a.state.is_none() && opts.demo.is_none() && !cfg.home_assistant.url.is_empty())
-        .then(|| {
-            let mut sc = cfg
-                .setup_config(std::sync::Arc::new(cfg.ha_auth()))
-                .map_err(|e| log::warn!("Home Assistant setup: {e}"))
-                .ok()?;
-            sc.learned = Some(learned.clone());
-            sc.presence = presence.clone();
-            home_companion::ha::setup::spawn(sc, signals::stop_requested)
-                .map_err(|e| log::warn!("Home Assistant setup thread: {e}"))
-                .ok()
-        })
-        .flatten();
+    let ha_setup = linked.then(|| ha_setup(cfg, &learned, &presence)).flatten();
 
     // The screen, until quit.
-    // Without Home Assistant's address (the first start has not found it yet) the view waits.
-    let web =
-        (cfg.web.enabled && !cfg.home_assistant.url.is_empty() && opts.demo.is_none()).then(|| {
-            home_companion::ui::webview::WebOptions {
-                cfg: cfg.web.clone(),
-                locales: opts.locales.clone(),
-                language: opts.language.clone(),
-                state_dir: cfg.state_dir(),
-                gpu: false,
-                page: home_companion::ui::webview::page_url(&cfg.home_assistant.url, &cfg.web.path)
-                    .unwrap_or_default(),
-            }
-        });
+    let web = opts.demo.is_none().then(|| web_view(cfg, &opts)).flatten();
     let ctx = UiContext {
         character,
         opts,

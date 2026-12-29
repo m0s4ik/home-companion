@@ -6,6 +6,28 @@
 use super::*;
 
 impl<S: Screen> Ui<S> {
+    /// The camera and its photos by touch.
+    pub(super) fn wire_camera(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_photo_delete(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.photo_delete();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_camera_shoot(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.camera_countdown();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_photo_open(move |i| {
+            if let Some(ui) = ui.upgrade() {
+                ui.photo_open(i);
+            }
+        });
+    }
+
     /// The camera tile: a photo in a thread (about 2 s), then shown over everything for
     /// [`SHOT_SHOWN`] in the camera's frame and kept in `<state>/photos` (Andrea, 2026-11-15).
     fn take_photo(self: &Rc<Self>) {
@@ -342,3 +364,12 @@ fn photo_caption(stem: &str) -> String {
         _ => String::new(),
     }
 }
+
+/// The camera page goes home after this long without a touch or a photo.
+pub const CAMERA_IDLE: Duration = Duration::from_secs(120);
+
+/// The countdown before a photo (seconds).
+pub const COUNTDOWN: u64 = 3;
+
+/// How long the photo just taken stays in the camera's frame before the mirror comes back.
+pub const SHOT_SHOWN: Duration = Duration::from_secs(4);

@@ -17,7 +17,7 @@ use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::platform_fb::{Bgrx, Output, draw};
-use super::{Screen, UpdateStepView, UpdateView, fit, rewrite, sw};
+use super::{Screen, UpdateStepView, UpdateView, bridge::rewrite, fit, sw};
 
 /// The framebuffer's platform with a clock of the test's.
 struct TestPlatform {

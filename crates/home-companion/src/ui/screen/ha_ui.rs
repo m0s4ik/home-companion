@@ -827,6 +827,37 @@ impl<S: Screen> Ui<S> {
     }
 }
 
+/// The choice rows of the Home Assistant page: (kind, label, the one in use) for each kind with
+/// something to choose between (two options or more; the model always); "—" when none is in use (the voice: the
+/// engine's own default).
+pub(super) fn ha_picks(
+    c: &crate::ha::setup::Choices,
+    text: impl Fn(&str) -> String,
+) -> Vec<(String, String, String)> {
+    crate::ha::setup::CHOICES
+        .iter()
+        .filter(|k| match **k {
+            // Also with nothing to choose: which one is in use.
+            "model" => c.model.is_some(),
+            "room" => !c.of(k).is_empty(),
+            _ => c.of(k).len() >= 2,
+        })
+        .map(|k| {
+            let now = c.current_name(k);
+            (
+                k.to_string(),
+                text(&format!("ha_choice_{k}")),
+                match (now.is_empty(), *k) {
+                    (true, "voice") => text("ha_choice_voice_default"),
+                    (true, "model") => text("ha_choice_model_recommended"),
+                    (true, _) => "—".into(),
+                    _ => now,
+                },
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

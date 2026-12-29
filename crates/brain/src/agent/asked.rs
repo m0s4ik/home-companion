@@ -637,3 +637,122 @@ impl Brain {
         Ok(())
     }
 }
+
+/// Words of a request to put something on a list (Italian, English, Dutch and German, lower case;
+/// a word's start is enough: "aggiung" for aggiungi, aggiungere).
+pub(super) const ASK_ADD: &[&str] = &[
+    "aggiung",
+    "compra",
+    "spesa",
+    "lista",
+    "metti",
+    "mettere",
+    "segna",
+    "prend",
+    "manca",
+    "finit",
+    "buy",
+    "add",
+    "list",
+    "shopping",
+    "put ",
+    "need",
+    "lijst",
+    "boodschap",
+    "voeg",
+    "koop",
+    "kopen",
+    "nodig",
+    "zet ",
+    "liste",
+    "einkauf",
+    "hinzu",
+    "kauf",
+    "brauch",
+    "setz",
+];
+
+/// … to take something off a list or tick it.
+pub(super) const ASK_REMOVE: &[&str] = &[
+    "togli",
+    "rimuov",
+    "cancell",
+    "spunt",
+    "comprat",
+    "pres",
+    "elimin",
+    "lev",
+    "remove",
+    "delete",
+    "tick",
+    "bought",
+    "got ",
+    "off",
+    "verwijder",
+    "haal",
+    "vink",
+    "gekocht",
+    "schrap",
+    "streep",
+    "entfern",
+    "lösch",
+    "streich",
+    "gekauft",
+    "abhak",
+    "hake",
+];
+
+/// … to write on the board.
+pub(super) const ASK_NOTE: &[&str] = &[
+    "appunt",
+    "bachec",
+    "annota",
+    "scrivi",
+    "scrivere",
+    "note",
+    "board",
+    "jot",
+    "write down",
+    "write on",
+    "prikbord",
+    "notitie",
+    "briefje",
+    "schrijf",
+    "noteer",
+    "pinnwand",
+    "notiz",
+    "zettel",
+    "schreib",
+    "notier",
+];
+
+/// … to be reminded of something.
+pub(super) const ASK_REMIND: &[&str] = &[
+    "ricord",
+    "promemoria",
+    "avvis",
+    "rammenta",
+    "dimentic",
+    "remind",
+    "forget",
+    "alert",
+    "notify",
+    "tell me",
+    "herinner",
+    "geheugensteun",
+    "seintje",
+    "waarschuw",
+    "laat me weten",
+    "vergeten",
+    "erinner",
+    "vergess",
+    "benachrichtig",
+    "sag mir",
+    "warn",
+];
+
+/// Whether `text` has one of `words` (lower case, ignoring accents' absence).
+pub(super) fn asked_in(text: &str, words: &[&str]) -> bool {
+    let t = text.to_lowercase();
+    words.iter().any(|w| t.contains(w))
+}

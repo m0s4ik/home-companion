@@ -774,3 +774,21 @@ pub(super) fn asks_for_answer(answer: &str) -> bool {
     ];
     !COURTESY.iter().any(|c| last.contains(c))
 }
+
+/// Home Assistant's error code for speech-to-text that found no words in the audio.
+const NO_TEXT_RECOGNIZED: &str = "stt-no-text-recognized";
+
+/// Home Assistant's speech-to-text gave no result: a real failure, or (OpenAI's) an empty text.
+const STT_STREAM_FAILED: &str = "stt-stream-failed";
+
+/// Home Assistant's code for a pipeline whose speech-to-text entity is not there (yet).
+const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
+
+/// How long after an `stt-provider-missing` the run is tried again (an integration reload).
+const PROVIDER_RETRY_AFTER: Duration = Duration::from_secs(3);
+
+/// Home Assistant is done with an announcement this long after its `played`.
+const ANNOUNCED_AFTER: Duration = Duration::from_millis(300);
+
+/// How long the answer's words may take after the transcript (see `on_transcript`).
+pub(super) const AFTER_TRANSCRIPT: Duration = Duration::from_secs(20);

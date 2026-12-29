@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 use super::agent::OPENAI_STT_DEFAULT;
-use super::by_itself::{ByItself, attention, background};
+use super::worker::{ByItself, attention, background};
 use super::*;
 
 #[test]
@@ -2716,6 +2716,7 @@ fn every_row_has_its_words() {
         let src = concat!(
             include_str!("../setup.rs"),
             include_str!("check.rs"),
+            include_str!("choices.rs"),
             include_str!("repair.rs"),
             include_str!("agent.rs"),
         );

@@ -6,6 +6,79 @@
 use super::*;
 
 impl<S: Screen> Ui<S> {
+    /// The control center and the volume keys.
+    pub(super) fn wire_control(self: &Rc<Self>) {
+        let (ui, tx) = (Rc::downgrade(self), self.core.clone());
+        self.screen.on_volume_key(move |dir| {
+            if let Some(ui) = ui.upgrade() {
+                ui.wake(WakeSource::Key(if dir > 0 {
+                    super::super::sensors::KEY_VOLUMEUP
+                } else {
+                    super::super::sensors::KEY_VOLUMEDOWN
+                }));
+            }
+            let r = crate::volume::VolumeRequest::Step { dir, repeat: false };
+            let _ = tx.send(CoreEvent::Volume(r));
+        });
+        let (ui, tx) = (Rc::downgrade(self), self.core.clone());
+        self.screen.on_control_tile(move |key| {
+            let Some(ui) = ui.upgrade() else { return };
+            ui.wake(WakeSource::Touch);
+            match key.as_str() {
+                // The install under way keeps its page.
+                "camera" | "ha" if ui.update_holds() => {}
+                "airplay" | "mic" => {
+                    let _ = tx.send(CoreEvent::Ui(UiEvent::ControlTile(key)));
+                }
+                "night" => ui.toggle_night(),
+                "dnd" => ui.toggle_dnd(),
+                "camera" => ui.open_camera(false),
+                "ha" => {
+                    ui.screen.set_control_open(false);
+                    ui.screen
+                        .set_page(if ui.ha_linked.get() { "ha" } else { "setup" });
+                    ui.on_page(&ui.screen.get_page());
+                }
+                _ => {}
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_control_opened(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.open_control();
+            }
+        });
+        let tx = self.core.clone();
+        self.screen.on_control_volume(move |v| {
+            let r = crate::volume::VolumeRequest::Set(v.clamp(0, 100) as u8);
+            let _ = tx.send(CoreEvent::Volume(r));
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_control_brightness(move |v| {
+            if let Some(ui) = ui.upgrade() {
+                ui.desk.borrow_mut().brightness_manual = Some(v.clamp(5, 100) as u8);
+                ui.refresh_control();
+                ui.step();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_control_brightness_auto(move || {
+            if let Some(ui) = ui.upgrade() {
+                let now = ui.brightness_percent();
+                {
+                    let mut d = ui.desk.borrow_mut();
+                    d.brightness_manual = if d.brightness_manual.is_some() {
+                        None
+                    } else {
+                        Some(now)
+                    };
+                }
+                ui.refresh_control();
+                ui.step();
+            }
+        });
+    }
+
     /// The control center comes down (the pull from the top, here or over "Casa").
     pub fn open_control(&self) {
         *self.wifi_name.borrow_mut() = wifi_ssid("wlan0");
@@ -139,252 +212,6 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A setting written (settings_model): what it changes, at once, on the screen and in the
-    /// core. The screen's own switches and the browser panel both end here.
-    pub(super) fn apply_setting(&self, change: Change) {
-        match change {
-            Change::Widgets(on, every) => {
-                *self.widget_on.borrow_mut() = on;
-                self.send_widget_want();
-                self.widget_every
-                    .set((every > 0).then(|| Duration::from_secs(every as u64)));
-                self.refresh_widget_settings();
-                self.refresh_home();
-            }
-            Change::WidgetOrder(order) => {
-                // The pages on follow the new order.
-                let on: Vec<WidgetPage> = {
-                    let now = self.widget_on.borrow();
-                    order.iter().copied().filter(|k| now.contains(k)).collect()
-                };
-                *self.widget_order.borrow_mut() = order;
-                *self.widget_on.borrow_mut() = on;
-                log::info!(event = "widget_settings"; "widget: the pages' order changed");
-                self.refresh_widget_settings();
-                self.refresh_home();
-            }
-            Change::WidgetAdded(p, at, on) => {
-                {
-                    let mut order = self.widget_order.borrow_mut();
-                    if !order.contains(&p) {
-                        let shown = self.widget_on.borrow();
-                        let at = at.unwrap_or_else(|| {
-                            shown
-                                .last()
-                                .and_then(|l| order.iter().position(|x| x == l))
-                                .map_or(0, |i| i + 1)
-                        });
-                        let at = at.min(order.len());
-                        order.insert(at, p);
-                    }
-                    if on {
-                        drop(order);
-                        let order = self.widget_order.borrow();
-                        let mut shown = self.widget_on.borrow_mut();
-                        shown.push(p);
-                        let now: Vec<WidgetPage> = order
-                            .iter()
-                            .copied()
-                            .filter(|x| shown.contains(x))
-                            .collect();
-                        *shown = now;
-                    }
-                }
-                self.clear_page_list(p);
-                let key = p.key();
-                log::info!(event = "widget_settings", page = key.as_str(); "widget: page {key} added");
-                self.refresh_widget_settings();
-                self.refresh_home();
-            }
-            Change::WidgetRemoved(p) => {
-                if p.n > 1 {
-                    self.widget_order.borrow_mut().retain(|x| *x != p);
-                    self.widget_on.borrow_mut().retain(|x| *x != p);
-                    self.widget_names.borrow_mut().retain(|(x, _)| *x != p);
-                    match p.kind {
-                        WidgetKind::Quotes => self.widget_quotes.borrow_mut().remove(p.n),
-                        WidgetKind::Cities => self.widget_cities.borrow_mut().remove(p.n),
-                        WidgetKind::Sensors => self.widget_sensors.borrow_mut().remove(p.n),
-                        // A custom widget's tiles are the board's (board.json).
-                        _ => {}
-                    }
-                    let key = p.key();
-                    log::info!(event = "widget_settings", page = key.as_str(); "widget: page {key} removed");
-                    self.lists_changed();
-                }
-            }
-            Change::WidgetName(p, name) => {
-                let name = crate::settings::clean_page_name(&name);
-                let mut names = self.widget_names.borrow_mut();
-                names.retain(|(x, _)| *x != p);
-                if !name.is_empty() {
-                    names.push((p, name));
-                }
-                drop(names);
-                self.refresh_widget_settings();
-                self.refresh_home();
-            }
-            Change::Sensors(n, ids) => {
-                log::info!(event = "widget_settings", sensors = ids.len(); "widget: {} sensors chosen", ids.len());
-                self.widget_sensors.borrow_mut().set(n, ids);
-                self.lists_changed();
-            }
-            Change::WidgetHa(w) => {
-                log::info!(event = "widget_settings"; "widget: Home Assistant's entities chosen");
-                let sensors = self.widget_sensors.borrow().union(|s| s.clone());
-                *self.widget_ha.borrow_mut() = crate::ha::widgets::Want { sensors, ..w };
-                self.send_widget_want();
-                self.refresh_widget_settings();
-            }
-            Change::WidgetCurrency(c) => {
-                *self.widget_currency.borrow_mut() = c;
-                self.configure_feeds();
-            }
-            Change::Quotes(n, q) => {
-                log::info!(event = "widget_settings", quotes = q.len(); "widget: {} markets chosen", q.len());
-                self.widget_quotes.borrow_mut().set(n, q);
-                self.lists_changed();
-            }
-            Change::Cities(n, c) => {
-                log::info!(event = "widget_settings", cities = c.len(); "widget: {} cities chosen", c.len());
-                self.widget_cities.borrow_mut().set(n, c);
-                self.lists_changed();
-            }
-            Change::Night(on, start, end) => {
-                self.desk.borrow_mut().night = (on, start, end);
-                self.refresh_desk();
-                self.tick_clock();
-            }
-            Change::HomeCompact(on) => {
-                self.home_compact.set(on);
-                self.screen.set_home_compact(on);
-                log::info!(event = "home_compact", on = on; "home: {}", if on { "compact" } else { "normal" });
-                self.refresh_desk();
-            }
-            Change::Language(code) => self.apply_language(&code),
-            Change::Volume(p) => {
-                self.volume.set(p);
-                let r = crate::volume::VolumeRequest::Set(p);
-                let _ = self.core.send(CoreEvent::Volume(r));
-            }
-            Change::WakeSensitivity(s) => {
-                self.screen.set_wake_step(s.step());
-                // The core saves it too and has the wake word thread apply it.
-                self.send(UiEvent::WakeSensitivity(s));
-            }
-            Change::KeepConversations(keep) => {
-                self.history.borrow_mut().set_keep(keep);
-                self.refresh_desk();
-            }
-            Change::ConversationMode(on) => {
-                self.screen.set_conversation_mode(on);
-                // The core opens the windows: from the next answer on.
-                self.send(UiEvent::ConversationMode(on));
-            }
-            Change::ConversationMax(times) => {
-                self.screen.set_conversation_max(times);
-                self.send(UiEvent::ConversationMax(times));
-            }
-            Change::Lists(lists) => {
-                self.choice.borrow_mut().lists = lists.clone();
-                if let Some(tx) = self.hub_tx.borrow().as_ref() {
-                    let _ = tx.send(HubCmd::SetLists(lists));
-                }
-                self.render_choices();
-            }
-            Change::Calendars(calendars) => {
-                self.choice.borrow_mut().calendars = calendars;
-                self.render_choices();
-            }
-            Change::Panel(on) => self.panel_switched(on),
-            Change::PanelScreen(on) => self.remote_switched(on),
-            Change::PanelScreenConfirm(on) => self.remote_confirm_switched(on),
-            Change::UpdatePrerelease(on) => {
-                if let Some(u) = &self.updater {
-                    log::info!(event = "update", prerelease = on; "update: release candidates {}", if on { "offered" } else { "not offered" });
-                    u.set_prerelease(on);
-                }
-                self.refresh_update();
-            }
-        }
-    }
-
-    /// Everything that depends on the language, in `code`'s words; the core told.
-    fn apply_language(&self, code: &str) {
-        let app = &self.screen;
-        match set_language(app, &self.character, &self.opts.locales, code) {
-            Ok(l) => {
-                *self.locale.borrow_mut() = l;
-                self.render_weather();
-                app.set_clock("");
-                self.tick_clock();
-                self.refresh_desk();
-                // The brain's texts ("6 memories", the reminders' tile) are written when its
-                // answers come: asked again so they come in the new language.
-                self.refresh_memories();
-                self.show_later();
-                self.show(self.phase.get());
-                self.send(UiEvent::Language(code.to_string()));
-                if app.get_page() == "welcome" {
-                    self.language_pending.set(false);
-                    let next = self.first_page().unwrap_or("home");
-                    app.set_page(next);
-                    if let Some(me) = self.this.borrow().upgrade() {
-                        me.on_page(next);
-                    }
-                }
-            }
-            Err(e) => log::warn!("language {code}: {e}"),
-        }
-    }
-
-    pub(super) fn refresh_settings(&self) {
-        self.refresh_widget_settings();
-        self.refresh_panel();
-        let l = self.locale.borrow();
-        let (on, start, end) = self.desk.borrow().night;
-        let ha = if !self.ha_linked.get() {
-            l.text("ha_not_linked")
-        } else if self.link_state.get() == ha_ui::Link::Away {
-            l.text("ha_not_answering")
-        } else {
-            l.text("ha_connected")
-        };
-        let screen = if on {
-            l.text("night_on")
-                .replace("{from}", &format!("{start:02}"))
-                .replace("{to}", &format!("{end:02}"))
-        } else {
-            l.text("night_off").to_string()
-        };
-        self.screen
-            .set_ha_linked(self.ha_linked.get() && self.ha_setup.borrow().is_some());
-        let ha = if self.ha_page.borrow().attention && self.ha_linked.get() {
-            l.text("ha_attention")
-        } else {
-            ha
-        };
-        self.screen.set_settings_values(&SettingsView {
-            language_name: l.name.clone(),
-            brains: BRAIN.into(),
-            ha_status: ha.into(),
-            version: match self.updater.as_ref().and_then(|u| u.state().latest) {
-                Some(r) => l
-                    .text("update_available_short")
-                    .replace("{v}", env!("CARGO_PKG_VERSION"))
-                    .replace("{new}", &r.version),
-                // The demos' own, always the same: the golden screenshots outlive a release.
-                None if self.opts.demo.is_some() => "home-companion 1.2.3".into(),
-                None => format!("home-companion {}", env!("CARGO_PKG_VERSION")),
-            },
-            screen_status: screen,
-            save_chat: self.history.borrow().keeps(),
-            night_on: on,
-            night_start: start,
-            night_end: end,
-        });
-    }
-
     /// The cloud services' use: the core's estimate came in (it changes after each
     /// conversation).
     pub(super) fn show_usage(&self, v: &crate::usage::View) {
@@ -500,5 +327,17 @@ pub(super) fn usage_view(
             format!("{}\n{}", text("usage_hint"), crate::ha::usage::WHERE)
         },
         precise,
+    }
+}
+
+/// The next alarm shows at night if it rings within this many minutes.
+pub const NIGHT_ALARM_MINUTES: u32 = 12 * 60;
+
+/// Whether `hour` is in the night hours `start..end` (they may cross midnight).
+pub fn is_night(hour: u32, on: bool, start: u32, end: u32) -> bool {
+    on && if start <= end {
+        hour >= start && hour < end
+    } else {
+        hour >= start || hour < end
     }
 }

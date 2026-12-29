@@ -763,52 +763,6 @@ impl<S: Screen> Ui<S> {
         load_pose(path, crop, c.background).unwrap_or_default()
     }
 
-    /// Something woke the screen up (touch, key, movement, SIGUSR1).
-    pub fn wake(&self, why: WakeSource) {
-        if self.opts.demo.is_some() {
-            return;
-        }
-        self.panel.borrow_mut().keys_asleep = false;
-        let now = Instant::now();
-        if why == WakeSource::Touch {
-            self.desk.borrow_mut().touched = Some(now);
-            if self.screen.get_page() == "board" {
-                self.board_home_show();
-            }
-        }
-        {
-            let mut m = self.motion.borrow_mut();
-            if !m.awake.accepts(why, now) {
-                return;
-            }
-            if m.awake.is_asleep() {
-                log::info!(event = "screen_wake", source = format!("{why:?}"); "screen: awake again ({why:?})");
-            } else if !m.awake.is_awake(now) {
-                log::debug!("wake: {why:?}");
-            }
-            m.awake.wake(now);
-        }
-        if self.update_night(now) {
-            self.show(self.phase.get());
-            return;
-        }
-        self.step();
-    }
-
-    /// Vol+ and Vol− together outside "Casa": the screen to sleep now (backlight 0), until
-    /// the next wake. home-companion keeps listening.
-    pub fn sleep(&self) {
-        if self.opts.demo.is_some() || super::super::webview::visible() {
-            return;
-        }
-        log::info!(event = "screen_sleep"; "screen: to sleep (Vol+ and Vol- together)");
-        // Put to sleep on purpose: no access dialog lights it up (the browser waits).
-        self.panel.borrow_mut().keys_asleep = true;
-        self.lock_away("to sleep");
-        self.motion.borrow_mut().awake.sleep(Instant::now());
-        self.step();
-    }
-
     /// The sheets of `anims` decoded in the background, for the size they have on the panel.
     pub(super) fn load_sheets(&self, anims: Vec<Animation>) -> std::sync::mpsc::Receiver<Clip> {
         let anims = anims
@@ -901,4 +855,222 @@ impl<S: Screen> Ui<S> {
             log::info!("start-up animation freed");
         }
     }
+}
+
+/// Screen state and pose of a phase.
+/// How long a reflex's nod stays on the home.
+const NOD_FOR: Duration = Duration::from_secs(3);
+
+/// How long the satisfied pose stays after a job went well.
+pub(super) const SATISFIED_FOR: Duration = Duration::from_secs(10);
+
+/// The bow after the Home Assistant setup (the `done` clip): the satisfied pose comes after it.
+pub(super) const BOW: Duration = Duration::from_secs(3);
+
+/// What decides the home's pose besides idle.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct HomeMoment {
+    pub(super) linking: bool,
+    pub(super) working: bool,
+    pub(super) satisfied: bool,
+    pub(super) nod: bool,
+}
+
+pub(super) fn home_state_of(m: HomeMoment) -> State {
+    if m.linking {
+        State::Link
+    } else if m.working {
+        State::Working
+    } else if m.satisfied {
+        State::Satisfied
+    } else if m.nod {
+        State::Nod
+    } else {
+        State::Idle
+    }
+}
+
+pub(super) fn view(p: Phase) -> (&'static str, State) {
+    match p {
+        Phase::Home => ("home", State::Idle),
+        Phase::Offline => ("home", State::Offline),
+        Phase::Ringing => ("ringing", State::TimerFinished),
+        Phase::Listening => ("listening", State::Listening),
+        Phase::Thinking => ("thinking", State::Thinking),
+        Phase::Speaking => ("speaking", State::Speaking),
+        Phase::Error => ("error", State::Error),
+    }
+}
+
+/// Screen state (companion.slint) → pose, for the debug keys 1-5.
+pub(super) fn character_state(screen: &str) -> State {
+    match screen {
+        "listening" => State::Listening,
+        "thinking" => State::Thinking,
+        "speaking" => State::Speaking,
+        "error" => State::Error,
+        "ringing" => State::TimerFinished,
+        _ => State::Idle,
+    }
+}
+
+/// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
+/// are dropped when they come after it was no longer needed).
+#[derive(Default)]
+pub(super) struct Lazy {
+    pub(super) incoming: Option<Receiver<Clip>>,
+    pub(super) on: bool,
+}
+
+/// The animation side of the UI.
+pub(super) struct Motion {
+    pub(super) seq: Sequencer,
+    pub(super) clips: HashMap<&'static str, Arc<Clip>>,
+    pub(super) incoming: Option<Receiver<Clip>>,
+    /// The sheets of [`LAZY_CLIPS`], in the same order.
+    pub(super) lazy: [Lazy; 5],
+    /// The sheet of the pose of Home Assistant's cards, being decoded.
+    pub(super) pose_incoming: Option<Receiver<Clip>>,
+    pub(super) playhead: Option<Playhead>,
+    /// The picture a clip fades in over (`Show::Fade`): what was on screen when it started.
+    pub(super) fade_from: Option<Vec<u8>>,
+    pub(super) shown: Show,
+    pub(super) awake: Awake,
+    pub(super) backlight: Backlight,
+    /// Start-up: until when the loading animation may play (None = over).
+    pub(super) loading_until: Option<Instant>,
+    /// Frames presented and their CPU time, for the stats line.
+    pub(super) presented: u64,
+    pub(super) present_time: Duration,
+}
+
+/// The downloaded poses' pictures read so far, by name (None: not downloaded).
+pub(super) type PosePictures = HashMap<String, Option<Image>>;
+
+/// Settings → Poses as the downloads' thread told it last.
+#[derive(Debug, Default)]
+pub(super) struct PoseView {
+    /// The catalogue's poses of the character (None: not read yet), or why it could not be read.
+    pub(super) catalogue: Option<Result<Vec<crate::poses::Pose>, String>>,
+    /// The pose being downloaded.
+    pub(super) busy: Option<String>,
+    /// The last failure: (pose, why).
+    pub(super) failed: Option<(String, String)>,
+}
+
+/// The night's animations: decoded from a little before the night to a little after it, freed
+/// by day (their sheet is the largest).
+pub(super) const NIGHT_CLIPS: [&str; 3] = ["fall_asleep", "sleeping", "wake_from_sleep"];
+
+/// The settings pages' animations: decoded while a settings page is open (and until
+/// `settings_out` has played), freed after.
+const SETTINGS_CLIPS: [&str; 3] = ["settings_in", "settings_hold", "settings_out"];
+
+/// The Home Assistant page's animations (the laptop): the same, with that page.
+const HA_CLIPS: [&str; 6] = [
+    "ha_in",
+    "ha_hold",
+    "ha_type_in",
+    "ha_type",
+    "ha_type_out",
+    "ha_out",
+];
+
+/// The pull at the cord of the microphone's lamp: the same, from the switch to its end.
+pub(super) const CORD_CLIPS: [&str; 1] = [anim::CORD];
+
+/// The plug of the link pages: the same, with those pages.
+const LINK_CLIPS: [&str; 3] = ["link_in", "link_hold", "link_out"];
+
+/// A job gone well: the same, while it lasts (it comes after a bow: the time to decode it).
+const SATISFIED_CLIPS: [&str; 3] = ["satisfied_in", "satisfied_hold", "satisfied_out"];
+
+/// The sheets decoded only while they are needed ([`Sequencer::uses`]). The nod's (4 MB) is
+/// kept: it comes at once after a reflex, often.
+const LAZY_CLIPS: [&[&str]; 5] = [
+    &SETTINGS_CLIPS,
+    &HA_CLIPS,
+    &CORD_CLIPS,
+    &LINK_CLIPS,
+    &SATISFIED_CLIPS,
+];
+
+/// The settings pages: Settings and the pages under it.
+const SETTINGS_PAGES: [&str; 8] = [
+    "settings",
+    "language",
+    "screen",
+    "panel",
+    "update",
+    UPDATING,
+    "poses",
+    room_lock_ui::PAGE,
+];
+
+/// One of [`LAZY_CLIPS`].
+pub(super) fn lazy_clip(name: &str) -> bool {
+    LAZY_CLIPS.iter().any(|g| g.contains(&name))
+}
+
+/// A page where the character has its own animation over idle (the settings pages, More, the
+/// Home Assistant page): no card's pose there, and of the moment's only the link and a job
+/// (`Ui::home_state`).
+fn paged(page: &str) -> bool {
+    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "widgets" | "ha")
+}
+
+/// How long before and after the night hours its animations are kept.
+const NIGHT_MARGIN_S: i64 = 10 * 60;
+
+/// A pose drawn on `bg` at `alpha` (night): the same picture, darker, still opaque.
+pub(super) fn dim(image: &Image, bg: Rgb, alpha: f32) -> Image {
+    let Some(buf) = image.to_rgba8() else {
+        return image.clone();
+    };
+    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(buf.width(), buf.height());
+    let mix = |c: u8, b: u8| (b as f32 + (c as f32 - b as f32) * alpha).round() as u8;
+    for (o, p) in out.make_mut_slice().iter_mut().zip(buf.as_slice()) {
+        *o = Rgba8Pixel {
+            r: mix(p.r, bg.0),
+            g: mix(p.g, bg.1),
+            b: mix(p.b, bg.2),
+            a: p.a,
+        };
+    }
+    Image::from_rgba8(out)
+}
+
+/// The character at night without a pose of its own: its idle pose this bright on the
+/// background.
+pub const NIGHT_DIM: f32 = 0.18;
+
+/// An answer longer than this leaves the bar over Home Assistant's view for Alfred's layout.
+pub(crate) const BAR_ANSWER: usize = 70;
+
+pub fn set_character<S: Screen>(app: &S, c: &Character, lang: &str) {
+    let p = c.phrases(lang);
+    app.set_character_name(&c.name);
+    app.set_character_background(color(c.background));
+    app.set_color_listening(color(c.color(State::Listening)));
+    app.set_color_thinking(color(c.color(State::Thinking)));
+    app.set_color_speaking(color(c.color(State::Speaking)));
+    app.set_color_error(color(c.color(State::Error)));
+    app.set_phrase_listening(&p.listening);
+    app.set_phrase_thinking(&p.thinking);
+    app.set_phrase_error(&p.error);
+    app.set_phrase_idle(&p.idle);
+}
+
+/// The mouth's box on screen, scaled and placed like the idle pose.
+pub fn set_mouth<S: Screen>(app: &S, c: &Character) {
+    let (_, crop) = c.pose(State::Idle);
+    let scale = app.get_character_height() / crop.height() as f32;
+    let left = app.get_character_cx() - crop.width() as f32 * scale / 2.0;
+    let top = app.get_character_top();
+    app.set_mouth(
+        left + (c.mouth.x0 - crop.x0) as f32 * scale,
+        top + (c.mouth.y0 - crop.y0) as f32 * scale,
+        c.mouth.width() as f32 * scale,
+        c.mouth.height() as f32 * scale,
+    );
 }

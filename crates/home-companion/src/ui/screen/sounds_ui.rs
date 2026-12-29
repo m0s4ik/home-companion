@@ -14,6 +14,8 @@
 //!   ([`Ui::sounds_pads_seen`]). As soon as they are not, the ones on go first
 //!   ([`Ui::sounds_pads_settle`]): the pads are already in place when they come back.
 
+use std::rc::Rc;
+
 use std::time::Duration;
 
 use slint::Timer;
@@ -51,6 +53,22 @@ fn notice_key(r: &Refusal) -> Option<&'static str> {
 }
 
 impl<S: Screen> Ui<S> {
+    /// The sounds by touch.
+    pub(super) fn wire_sounds(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_sounds_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.sounds_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_sounds_level(move |k, v| {
+            if let Some(ui) = ui.upgrade() {
+                ui.sounds_level(&k, v);
+            }
+        });
+    }
+
     /// The widget's page (None: the sounds off on this device, or no status yet).
     pub(super) fn sounds_source(&self) -> Option<SoundsSource> {
         if !self.opts.sounds {

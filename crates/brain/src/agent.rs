@@ -26,14 +26,18 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod asked;
+mod control_ops;
+mod ha_tools;
 mod house_tools;
-mod hub_tools;
+mod intercom_tools;
+mod mcp;
 mod planned;
 mod recall;
+mod turns;
 mod upkeep;
+use asked::{ASK_ADD, ASK_NOTE, ASK_REMIND, ASK_REMOVE, asked_in};
 
 use asked::{DoneControl, May, Pass, Questions, Sorted, note_asked};
-use house_tools::{ASK_ADD, ASK_NOTE, ASK_REMIND, ASK_REMOVE, asked_in};
 pub(crate) use planned::{is_number, is_time};
 pub use recall::{json_in, parse_ops};
 pub use upkeep::parse_tidy;
@@ -1154,12 +1158,6 @@ impl Brain {
         let _ = m.prune(self.cfg.memory.keep_days, now());
     }
 }
-
-impl Brain {}
-
-impl Brain {}
-
-impl Brain {}
 
 /// What a writing tool says when the user did not ask for it.
 const NOT_ASKED: &str = "the user did not ask for this: nothing was written. Answer the question itself \

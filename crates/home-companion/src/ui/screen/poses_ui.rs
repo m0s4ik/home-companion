@@ -6,6 +6,22 @@
 use super::*;
 
 impl<S: Screen> Ui<S> {
+    /// The poses switched on and off.
+    pub(super) fn wire_poses(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_pose_toggled(move |name, on| {
+            if let Some(ui) = ui.upgrade() {
+                ui.pose_toggled(&name, on);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_poses_check(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.poses_refresh();
+            }
+        });
+    }
+
     /// A downloaded pose came or went: read again, and shown again if a card asks for it.
     fn pose_files_changed(&self, name: &str) {
         {

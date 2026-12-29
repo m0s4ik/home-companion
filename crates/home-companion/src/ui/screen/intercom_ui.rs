@@ -5,12 +5,38 @@
 //! comes as `UiCommand::IntercomHome`, its buttons go to the core as presses. What follows (the
 //! window of a call, of a message being recorded) is the core's.
 
+use std::rc::Rc;
+
 use super::{Screen, Ui, local_hm};
 use crate::core::UiEvent;
 use crate::intercom::{Button, Cmd, Press};
 use crate::ui::intercom_view::{self, IntercomSource};
 
 impl<S: Screen> Ui<S> {
+    /// The intercom by touch.
+    pub(super) fn wire_intercom(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.intercom_action(&a, &k);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_answered(move |yes| {
+            if let Some(ui) = ui.upgrade() {
+                ui.intercom_answered(yes);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_intercom_closed(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.send(UiEvent::Intercom(crate::intercom::Cmd::Button(
+                    crate::intercom::Button::Close,
+                )));
+            }
+        });
+    }
+
     /// The widget's page (None: the other rooms are not known yet).
     pub(super) fn intercom_source(&self) -> Option<IntercomSource> {
         let l = self.locale.borrow();

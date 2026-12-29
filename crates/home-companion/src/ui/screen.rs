@@ -48,27 +48,59 @@ mod brain_ui;
 mod camera_ui;
 mod control_ui;
 mod demo;
+mod demo_data;
+mod demo_show;
+mod desk_ui;
+mod dnd_ui;
 mod figure;
 mod ha_ui;
 mod home_ui;
+mod hub_ui;
 mod intercom_ui;
 mod later_ui;
+mod light_ui;
 mod link_ui;
+mod lists_ui;
+mod mirror_ui;
 mod panel_ui;
 mod poses_ui;
 mod radio_ui;
 mod remote_ui;
 mod room_lock_ui;
 pub mod samples;
+mod settings_ui;
 mod sounds_ui;
 mod updates;
 mod wire;
+pub use brain_ui::{NOTICE_SNOOZE_MIN, UNDO};
+pub use camera_ui::{CAMERA_IDLE, COUNTDOWN, SHOT_SHOWN};
+pub use control_ui::{NIGHT_ALARM_MINUTES, is_night};
+use demo::SESSION_DEMO;
+use demo::{DEMO_DATE, DEMO_EVENING, DEMO_NOW};
+use demo_data::{demo_cities, demo_events, demo_ha, demo_quotes, later_sample, radio_sample};
+pub(crate) use figure::BAR_ANSWER;
+use figure::{
+    BOW, Motion, NIGHT_CLIPS, PosePictures, PoseView, SATISFIED_FOR, character_state, lazy_clip,
+    view,
+};
+pub use figure::{NIGHT_DIM, set_character, set_mouth};
+use home_ui::Notice;
+use home_ui::event_rows;
+pub(in crate::ui) use home_ui::short_date;
+pub use home_ui::{
+    ANSWER_CARD, NOTICE_AGAIN, NOTICE_AGAIN_FOR, NOTICE_AGAIN_LATER, NOTICE_BRIGHT, PAGE_IDLE,
+};
+use later_ui::scheduled_tile;
+use light_ui::give_back_memory;
+pub use lists_ui::SHOP_UNDO;
+use mirror_ui::load_cover;
+pub use mirror_ui::{MIRROR_CHROME, MIRROR_NO_FRAME, music_view};
+pub use settings_ui::set_language;
+use updates::{UPDATE_WATCH, UPDATING};
 
 use crate::timers::{TimerView, now_unix};
-use brain_ui::{memory_answer, more_line};
-pub(in crate::ui) use demo::short_date;
+use brain_ui::more_line;
 pub use demo::{DEMO_STATES, Demo};
-use demo::{city_as_weather, demo_cities, demo_events, demo_ha, demo_quotes, event_rows};
 pub use figure::load_pose;
 use figure::{Look, card_look_of, load_lamp, load_prop, pose_animation};
 use home_ui::widget_words;
@@ -88,37 +120,6 @@ fn word(t: &Locale, key: &str, name: &str) -> String {
     t.text(key).replace("{name}", name)
 }
 
-/// The choice rows of the Home Assistant page: (kind, label, the one in use) for each kind with
-/// something to choose between (two options or more; the model always); "—" when none is in use (the voice: the
-/// engine's own default).
-fn ha_picks(
-    c: &crate::ha::setup::Choices,
-    text: impl Fn(&str) -> String,
-) -> Vec<(String, String, String)> {
-    crate::ha::setup::CHOICES
-        .iter()
-        .filter(|k| match **k {
-            // Also with nothing to choose: which one is in use.
-            "model" => c.model.is_some(),
-            "room" => !c.of(k).is_empty(),
-            _ => c.of(k).len() >= 2,
-        })
-        .map(|k| {
-            let now = c.current_name(k);
-            (
-                k.to_string(),
-                text(&format!("ha_choice_{k}")),
-                match (now.is_empty(), *k) {
-                    (true, "voice") => text("ha_choice_voice_default"),
-                    (true, "model") => text("ha_choice_model_recommended"),
-                    (true, _) => "—".into(),
-                    _ => now,
-                },
-            )
-        })
-        .collect()
-}
-
 /// The body's words of a language (locales/<code>.toml).
 pub fn set_body_text<S: Screen>(app: &S, t: &Locale, name: &str) {
     app.set_words(&|k| word(t, k, name));
@@ -133,56 +134,6 @@ pub fn set_body_text<S: Screen>(app: &S, t: &Locale, name: &str) {
         })
         .collect();
     app.set_day_letters(&letters);
-}
-
-pub fn set_character<S: Screen>(app: &S, c: &Character, lang: &str) {
-    let p = c.phrases(lang);
-    app.set_character_name(&c.name);
-    app.set_character_background(color(c.background));
-    app.set_color_listening(color(c.color(State::Listening)));
-    app.set_color_thinking(color(c.color(State::Thinking)));
-    app.set_color_speaking(color(c.color(State::Speaking)));
-    app.set_color_error(color(c.color(State::Error)));
-    app.set_phrase_listening(&p.listening);
-    app.set_phrase_thinking(&p.thinking);
-    app.set_phrase_error(&p.error);
-    app.set_phrase_idle(&p.idle);
-}
-
-/// Everything that depends on the language; returns the locale in use (English if `lang`
-/// has none).
-pub fn set_language<S: Screen>(
-    app: &S,
-    c: &Character,
-    locales: &Path,
-    lang: &str,
-) -> Result<Locale, String> {
-    let text = locale::load_or_english(locales, lang).map_err(|e| e.join("; "))?;
-    set_character(app, c, lang);
-    set_body_text(app, &text, &c.name);
-    let rows: Vec<(String, String, bool)> = c
-        .languages()
-        .map(|code| {
-            let name = locale::load(locales, code).map_or_else(|_| code.to_uppercase(), |l| l.name);
-            (code.to_string(), name, code == lang)
-        })
-        .collect();
-    app.set_languages(&rows);
-    Ok(text)
-}
-
-/// The mouth's box on screen, scaled and placed like the idle pose.
-pub fn set_mouth<S: Screen>(app: &S, c: &Character) {
-    let (_, crop) = c.pose(State::Idle);
-    let scale = app.get_character_height() / crop.height() as f32;
-    let left = app.get_character_cx() - crop.width() as f32 * scale / 2.0;
-    let top = app.get_character_top();
-    app.set_mouth(
-        left + (c.mouth.x0 - crop.x0) as f32 * scale,
-        top + (c.mouth.y0 - crop.y0) as f32 * scale,
-        c.mouth.width() as f32 * scale,
-        c.mouth.height() as f32 * scale,
-    );
 }
 
 /// Local time as (day of week 0 = Sunday, day, month 0-11, hour, minute).
@@ -223,98 +174,14 @@ pub fn save_png<S: Screen>(app: &S, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Screen state and pose of a phase.
-/// How long a reflex's nod stays on the home.
-const NOD_FOR: Duration = Duration::from_secs(3);
-/// How long the satisfied pose stays after a job went well.
-const SATISFIED_FOR: Duration = Duration::from_secs(10);
-/// The bow after the Home Assistant setup (the `done` clip): the satisfied pose comes after it.
-const BOW: Duration = Duration::from_secs(3);
-
-/// What decides the home's pose besides idle.
-#[derive(Debug, Clone, Copy, Default)]
-struct HomeMoment {
-    linking: bool,
-    working: bool,
-    satisfied: bool,
-    nod: bool,
-}
-
-fn home_state_of(m: HomeMoment) -> State {
-    if m.linking {
-        State::Link
-    } else if m.working {
-        State::Working
-    } else if m.satisfied {
-        State::Satisfied
-    } else if m.nod {
-        State::Nod
-    } else {
-        State::Idle
-    }
-}
-
-fn view(p: Phase) -> (&'static str, State) {
-    match p {
-        Phase::Home => ("home", State::Idle),
-        Phase::Offline => ("home", State::Offline),
-        Phase::Ringing => ("ringing", State::TimerFinished),
-        Phase::Listening => ("listening", State::Listening),
-        Phase::Thinking => ("thinking", State::Thinking),
-        Phase::Speaking => ("speaking", State::Speaking),
-        Phase::Error => ("error", State::Error),
-    }
-}
-
-/// Screen state (companion.slint) → pose, for the debug keys 1-5.
-fn character_state(screen: &str) -> State {
-    match screen {
-        "listening" => State::Listening,
-        "thinking" => State::Thinking,
-        "speaking" => State::Speaking,
-        "error" => State::Error,
-        "ringing" => State::TimerFinished,
-        _ => State::Idle,
-    }
-}
-
-/// How often the installer's status is read, for how an install ends…
-const UPDATE_WATCH: Duration = Duration::from_secs(3);
-/// … and while it installs: its restart is announced seconds before.
-const UPDATE_WATCH_INSTALLING: Duration = Duration::from_millis(500);
 /// How long the volume HUD stays after the last key.
 pub const VOLUME_BAR: Duration = Duration::from_secs(2);
 /// How long the card of the microphone's switch stays.
 pub const MIC_CARD: Duration = Duration::from_millis(2500);
-/// The controls over a mirrored screen that fills the panel stay this long after a touch
-/// (as the home button over Home Assistant's view).
-pub const MIRROR_CHROME: Duration = Duration::from_secs(4);
-/// Mirroring on and no frame for this long: the decoder is stuck, the session is closed.
-pub const MIRROR_NO_FRAME: Duration = Duration::from_secs(8);
-/// A desk page left alone goes back home after this.
-pub const PAGE_IDLE: Duration = Duration::from_secs(60);
 /// The camera thread's answer: the photo, small enough for the screen, or why not.
 type PhotoRx = std::sync::mpsc::Receiver<Result<SharedPixelBuffer<Rgba8Pixel>, String>>;
 /// The gallery's thumbnails, from their thread.
 type ThumbsRx = std::sync::mpsc::Receiver<Vec<SharedPixelBuffer<Rgba8Pixel>>>;
-/// A shopping item tapped stays ticked this long, and a second tap takes it back.
-pub const SHOP_UNDO: Duration = Duration::from_secs(5);
-/// The camera page goes home after this long without a touch or a photo.
-pub const CAMERA_IDLE: Duration = Duration::from_secs(120);
-/// The countdown before a photo (seconds).
-pub const COUNTDOWN: u64 = 3;
-
-/// How long the photo just taken stays in the camera's frame before the mirror comes back.
-pub const SHOT_SHOWN: Duration = Duration::from_secs(4);
-/// The "Annulla" chip after a timer or an alarm is removed.
-pub const UNDO: Duration = Duration::from_secs(5);
-/// The last long answer stays as a card this long.
-pub const ANSWER_CARD: Duration = Duration::from_secs(5 * 60);
-/// The next alarm shows at night if it rings within this many minutes.
-pub const NIGHT_ALARM_MINUTES: u32 = 12 * 60;
-/// The character at night without a pose of its own: its idle pose this bright on the
-/// background.
-pub const NIGHT_DIM: f32 = 0.18;
 
 /// Backlight, awake period and animations (config `[screen]`).
 #[derive(Debug, Clone)]
@@ -388,50 +255,6 @@ pub struct UiOptions {
     pub brain: PathBuf,
 }
 
-/// A sheet decoded only while it is needed: being decoded, and whether it is wanted (its clips
-/// are dropped when they come after it was no longer needed).
-#[derive(Default)]
-struct Lazy {
-    incoming: Option<Receiver<Clip>>,
-    on: bool,
-}
-
-/// The animation side of the UI.
-struct Motion {
-    seq: Sequencer,
-    clips: HashMap<&'static str, Arc<Clip>>,
-    incoming: Option<Receiver<Clip>>,
-    /// The sheets of [`LAZY_CLIPS`], in the same order.
-    lazy: [Lazy; 5],
-    /// The sheet of the pose of Home Assistant's cards, being decoded.
-    pose_incoming: Option<Receiver<Clip>>,
-    playhead: Option<Playhead>,
-    /// The picture a clip fades in over (`Show::Fade`): what was on screen when it started.
-    fade_from: Option<Vec<u8>>,
-    shown: Show,
-    awake: Awake,
-    backlight: Backlight,
-    /// Start-up: until when the loading animation may play (None = over).
-    loading_until: Option<Instant>,
-    /// Frames presented and their CPU time, for the stats line.
-    presented: u64,
-    present_time: Duration,
-}
-
-/// The downloaded poses' pictures read so far, by name (None: not downloaded).
-type PosePictures = HashMap<String, Option<Image>>;
-
-/// Settings → Poses as the downloads' thread told it last.
-#[derive(Debug, Default)]
-struct PoseView {
-    /// The catalogue's poses of the character (None: not read yet), or why it could not be read.
-    catalogue: Option<Result<Vec<crate::poses::Pose>, String>>,
-    /// The pose being downloaded.
-    busy: Option<String>,
-    /// The last failure: (pose, why).
-    failed: Option<(String, String)>,
-}
-
 /// Something removed by touch, kept for [`UNDO`] before it is really gone.
 #[derive(Debug, Clone)]
 enum Undo {
@@ -440,95 +263,6 @@ enum Undo {
     /// A note of the board (the brain's id).
     Note(i64),
 }
-
-/// Freed sheets are many small blocks: glibc keeps them for later unless asked (`malloc_trim`).
-fn give_back_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: malloc_trim only releases free heap memory; no pointer is involved.
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
-/// The night's animations: decoded from a little before the night to a little after it, freed
-/// by day (their sheet is the largest).
-const NIGHT_CLIPS: [&str; 3] = ["fall_asleep", "sleeping", "wake_from_sleep"];
-/// The settings pages' animations: decoded while a settings page is open (and until
-/// `settings_out` has played), freed after.
-const SETTINGS_CLIPS: [&str; 3] = ["settings_in", "settings_hold", "settings_out"];
-/// The Home Assistant page's animations (the laptop): the same, with that page.
-const HA_CLIPS: [&str; 6] = [
-    "ha_in",
-    "ha_hold",
-    "ha_type_in",
-    "ha_type",
-    "ha_type_out",
-    "ha_out",
-];
-/// The pull at the cord of the microphone's lamp: the same, from the switch to its end.
-const CORD_CLIPS: [&str; 1] = [anim::CORD];
-/// The plug of the link pages: the same, with those pages.
-const LINK_CLIPS: [&str; 3] = ["link_in", "link_hold", "link_out"];
-/// A job gone well: the same, while it lasts (it comes after a bow: the time to decode it).
-const SATISFIED_CLIPS: [&str; 3] = ["satisfied_in", "satisfied_hold", "satisfied_out"];
-/// The sheets decoded only while they are needed ([`Sequencer::uses`]). The nod's (4 MB) is
-/// kept: it comes at once after a reflex, often.
-const LAZY_CLIPS: [&[&str]; 5] = [
-    &SETTINGS_CLIPS,
-    &HA_CLIPS,
-    &CORD_CLIPS,
-    &LINK_CLIPS,
-    &SATISFIED_CLIPS,
-];
-/// The install under way on a device held to its room: the Updates page's steps, with none of its
-/// buttons, so it needs no PIN. It is there only while they go on ([`Ui::watch_update`]).
-const UPDATING: &str = "updating";
-/// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 8] = [
-    "settings",
-    "language",
-    "screen",
-    "panel",
-    "update",
-    UPDATING,
-    "poses",
-    room_lock_ui::PAGE,
-];
-/// One of [`LAZY_CLIPS`].
-fn lazy_clip(name: &str) -> bool {
-    LAZY_CLIPS.iter().any(|g| g.contains(&name))
-}
-
-/// A page where the character has its own animation over idle (the settings pages, More, the
-/// Home Assistant page): no card's pose there, and of the moment's only the link and a job
-/// (`Ui::home_state`).
-fn paged(page: &str) -> bool {
-    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "widgets" | "ha")
-}
-
-/// How long before and after the night hours its animations are kept.
-const NIGHT_MARGIN_S: i64 = 10 * 60;
-
-/// A reminder full screen: its id, since when, the time it was for ("15:00").
-struct Notice {
-    id: i64,
-    since: Instant,
-    when: String,
-    /// The last time it sounded.
-    sounded: Instant,
-}
-
-/// The screen stays bright this long for it, and again after each reminding sound (then it
-/// dims like the home, the words stay until OK or "in 10 min").
-pub const NOTICE_BRIGHT: Duration = Duration::from_secs(60);
-/// Until OK (or "stop"), the reminder sounds again this often for its first minutes, then
-/// every NOTICE_AGAIN_LATER (nobody home: not every 20 s for hours). By day only; the brain
-/// also says it once after two minutes through Home Assistant.
-pub const NOTICE_AGAIN: Duration = Duration::from_secs(15);
-pub const NOTICE_AGAIN_FOR: Duration = Duration::from_secs(5 * 60);
-pub const NOTICE_AGAIN_LATER: Duration = Duration::from_secs(3 * 60);
-/// "In 10 min".
-pub const NOTICE_SNOOZE_MIN: i64 = 10;
 
 /// What the desk shows besides the core's phase.
 #[derive(Default)]
@@ -815,147 +549,6 @@ pub struct Ui<S: Screen> {
     this: RefCell<Weak<Self>>,
 }
 
-/// Settings changed within this are written together.
-const SETTINGS_WRITE_AFTER: Duration = Duration::from_secs(1);
-
-impl<S: Screen> Ui<S> {
-    /// The settings changed since the last write, written now.
-    pub fn flush_settings(&self) {
-        let pending = std::mem::take(&mut *self.settings_pending.borrow_mut());
-        if let Some(s) = &self.settings {
-            for c in &pending {
-                model::save(s, c);
-            }
-        }
-        self.settings_timer.stop();
-    }
-
-    /// A value still waiting to be written, for the keys the screen does not hold.
-    fn pending_value(&self, key: &str) -> Option<serde_json::Value> {
-        self.settings_pending
-            .borrow()
-            .iter()
-            .rev()
-            .find_map(|c| match (key, c) {
-                ("update_prerelease", Change::UpdatePrerelease(on)) => Some(json!(on)),
-                ("lists", Change::Lists(l)) => Some(json!(l)),
-                ("calendars", Change::Calendars(l)) => Some(json!(l)),
-                _ => None,
-            })
-    }
-}
-
-impl<S: Screen> model::Host for Ui<S> {
-    fn settings(&self) -> Option<&Settings> {
-        self.settings.as_ref()
-    }
-
-    /// What the screen holds now: every change is applied at once and written a second later.
-    fn live(&self, key: &str) -> Option<serde_json::Value> {
-        let (on, start, end) = self.desk.borrow().night;
-        let hub = self.hub_tx.borrow().is_some();
-        Some(match key {
-            "volume" => json!(self.volume.get()),
-            "language" => json!(self.locale.borrow().code),
-            "widgets" => json!(
-                self.widget_on
-                    .borrow()
-                    .iter()
-                    .map(|k| k.key())
-                    .collect::<Vec<_>>()
-            ),
-            "widgets_every" => json!(self.widget_every_secs().to_string()),
-            "widgets_currency" => json!(self.widget_currency.borrow().clone()),
-            "check_openings" => json!(self.widget_ha.borrow().openings),
-            "check_batteries" => json!(self.widget_ha.borrow().batteries),
-            "widget_order" => json!(
-                self.widget_order
-                    .borrow()
-                    .iter()
-                    .map(|k| k.key())
-                    .collect::<Vec<_>>()
-            ),
-            "night_on" => json!(on),
-            "night_start" => json!(start),
-            "night_end" => json!(end),
-            "home_compact" => json!(self.home_compact.get()),
-            "wake_sensitivity" => {
-                json!(WakeSensitivity::from_step(self.screen.get_wake_step()).key())
-            }
-            "keep_conversations" => json!(self.history.borrow().keeps()),
-            "conversation_mode" => json!(self.screen.get_conversation_mode()),
-            "conversation_max" => json!(self.screen.get_conversation_max()),
-            "lists" if hub => json!(self.choice.borrow().lists),
-            "calendars" if hub => json!(self.choice.borrow().calendars),
-            "panel" => json!(self.panel.borrow().on),
-            // Not held by the screen: the file (or a change still to write, below).
-            _ => return self.pending_value(key),
-        })
-    }
-
-    fn save(&self, change: &Change) {
-        if self.settings.is_none() {
-            return;
-        }
-        {
-            let mut p = self.settings_pending.borrow_mut();
-            // The latest of each kind (of each page for a page's list): Night and Widgets
-            // carry their whole section; a page added or removed is never dropped.
-            p.retain(|c| !c.replaced_by(change));
-            p.push(change.clone());
-        }
-        if let Some(me) = self.this.borrow().upgrade() {
-            let w = Rc::downgrade(&me);
-            self.settings_timer
-                .start(TimerMode::SingleShot, SETTINGS_WRITE_AFTER, move || {
-                    if let Some(ui) = w.upgrade() {
-                        ui.flush_settings();
-                    }
-                });
-        } else {
-            self.flush_settings();
-        }
-    }
-
-    fn dynamic_options(&self, key: &str) -> Vec<(String, String)> {
-        match key {
-            "language" => self
-                .character
-                .languages()
-                .map(|code| {
-                    let name = locale::load(&self.opts.locales, code)
-                        .map_or_else(|_| code.to_uppercase(), |l| l.name);
-                    (code.to_string(), name)
-                })
-                .collect(),
-            "lists" => self.choice.borrow().known.todo.clone(),
-            "calendars" => self.choice.borrow().known.calendar.clone(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn apply(&self, change: Change) {
-        self.apply_setting(change);
-        // A change from the panel shows on the open page; the screen's own as well.
-        self.refresh_settings();
-    }
-}
-
-/// The nightly tidy-up's line on the "Ricordi" page.
-fn tidy_line(l: &Locale, tidy: &serde_json::Value) -> String {
-    match tidy.get("at").and_then(serde_json::Value::as_i64) {
-        Some(at) if tidy["skipped"].as_str().unwrap_or("").is_empty() => {
-            let n = |k: &str| tidy[k].as_u64().unwrap_or(0).to_string();
-            l.text("tidy_line")
-                .replace("{t}", &local_hm(at).0)
-                .replace("{merged}", &n("merged"))
-                .replace("{updated}", &n("updated"))
-                .replace("{retired}", &n("invalidated"))
-        }
-        _ => l.text("tidy_none").to_string(),
-    }
-}
-
 pub(crate) fn local_hm(t: i64) -> (String, i64) {
     // SAFETY: localtime_r only writes into the struct we pass.
     let tm = unsafe {
@@ -977,53 +570,6 @@ fn local_offset(t: i64) -> i64 {
         libc::localtime_r(&tt, &mut tm);
         tm.tm_gmtoff
     }
-}
-
-/// A house event of the brain, gathered while its messages are read (BrainMsg).
-enum HouseEvent {
-    Done(i64, String, bool),
-    /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
-    /// a yes, whether it is about a command for later, whether to cancel it.
-    Ask(i64, String, Vec<String>, i64, bool, bool, bool),
-    /// A spoken yes received: id, until_ms.
-    Pending(i64, i64),
-    /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
-    AskOver(i64, Option<bool>, String, Vec<String>),
-    /// Something about a command for later (later_ui.rs).
-    Later(brain_link::Later),
-    /// A new subscription: the question on screen is forgotten (the brain replays it).
-    Resubscribed,
-    /// The brain went away: what it was carrying out will not be heard of.
-    BrainGone,
-    View(brain_link::View),
-    Photo,
-}
-
-/// Whether `hour` is in the night hours `start..end` (they may cross midnight).
-pub fn is_night(hour: u32, on: bool, start: u32, end: u32) -> bool {
-    on && if start <= end {
-        hour >= start && hour < end
-    } else {
-        hour >= start || hour < end
-    }
-}
-
-/// A pose drawn on `bg` at `alpha` (night): the same picture, darker, still opaque.
-fn dim(image: &Image, bg: Rgb, alpha: f32) -> Image {
-    let Some(buf) = image.to_rgba8() else {
-        return image.clone();
-    };
-    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(buf.width(), buf.height());
-    let mix = |c: u8, b: u8| (b as f32 + (c as f32 - b as f32) * alpha).round() as u8;
-    for (o, p) in out.make_mut_slice().iter_mut().zip(buf.as_slice()) {
-        *o = Rgba8Pixel {
-            r: mix(p.r, bg.0),
-            g: mix(p.g, bg.1),
-            b: mix(p.b, bg.2),
-            a: p.a,
-        };
-    }
-    Image::from_rgba8(out)
 }
 
 impl<S: Screen> Ui<S> {
@@ -1409,10 +955,6 @@ impl<S: Screen> Ui<S> {
         let _ = self.core.send(CoreEvent::Ui(e));
     }
 
-    fn dnd_on(&self) -> bool {
-        self.dnd.get().active(now_unix() as u64)
-    }
-
     /// The home's cards: three, four on the compact home.
     fn max_cards(&self) -> usize {
         if self.home_compact.get() {
@@ -1589,85 +1131,6 @@ impl<S: Screen> Ui<S> {
         self.lazy_sheets();
     }
 
-    /// The backlight towards `level`: a fade (backlight.rs, [`FADE`]), at once to and from 0.
-    fn backlight_to(&self, level: u32) {
-        let now = Instant::now();
-        let current = self.motion.borrow().backlight.current();
-        let target = self.fade.get().map_or(current, |f| Some(f.to));
-        if target == Some(level) {
-            return;
-        }
-        match current {
-            Some(c) if c != 0 && level != 0 && self.backlight_known() => {
-                let from = self.fade.get().map_or(c, |f| f.at(now).0);
-                self.fade.set(Some(Fade {
-                    from,
-                    to: level,
-                    start: now,
-                }));
-                if !self.fade_timer.running() {
-                    let ui = self.this.borrow().clone();
-                    self.fade_timer.start(
-                        TimerMode::Repeated,
-                        Duration::from_millis(40),
-                        move || {
-                            if let Some(ui) = ui.upgrade() {
-                                ui.fade_step();
-                            }
-                        },
-                    );
-                }
-            }
-            _ => {
-                self.fade.set(None);
-                self.fade_timer.stop();
-                self.motion.borrow_mut().backlight.set(level);
-            }
-        }
-    }
-
-    /// A real backlight (a fade on a missing one would only fill the log).
-    fn backlight_known(&self) -> bool {
-        !self.opts.screen.backlight.is_empty()
-    }
-
-    fn fade_step(&self) {
-        let Some(f) = self.fade.get() else {
-            self.fade_timer.stop();
-            return;
-        };
-        let (level, done) = f.at(Instant::now());
-        let mut m = self.motion.borrow_mut();
-        m.backlight.set_quiet(level);
-        drop(m);
-        if done {
-            // The end of the fade is the one logged.
-            log::info!(event = "backlight", level = level as u64, from = f.from as u64; "backlight {level} (faded from {})", f.from);
-        }
-        if done {
-            self.fade.set(None);
-            self.fade_timer.stop();
-        }
-    }
-
-    /// A new reading of the light sensor, if any (every 2 s): the levels follow it.
-    fn feed_light(&self) {
-        let Some((seq, lux)) = super::light::lux() else {
-            return;
-        };
-        if seq == self.lux_seq.replace(seq) {
-            return;
-        }
-        let changed = self.auto.borrow_mut().as_mut().and_then(|a| a.feed(lux));
-        if let Some(l) = changed {
-            log::info!(
-                event = "auto_brightness", lux = lux as f64, idle = l.idle, active = l.active;
-                "auto brightness: {lux:.1} lux → idle {}, active {}", l.idle, l.active
-            );
-            self.step();
-        }
-    }
-
     /// Puts `show` on the screen if it changed.
     fn present(&self, show: Show) {
         let t = Instant::now();
@@ -1763,27 +1226,6 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The backlight level written last (for the stats line and the tests).
-    pub fn backlight_level(&self) -> Option<u32> {
-        self.motion.borrow().backlight.current()
-    }
-
-    /// The controls over the mirrored screen: shown now, hidden [`MIRROR_CHROME`] after the
-    /// last touch (the demos keep them).
-    fn poke_mirror(&self) {
-        self.screen.set_mirror_chrome(true);
-        if self.opts.demo.is_some() {
-            return;
-        }
-        let ui = self.this.borrow().clone();
-        self.mirror_timer
-            .start(TimerMode::SingleShot, MIRROR_CHROME, move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.screen.set_mirror_chrome(false);
-                }
-            });
-    }
-
     /// The volume HUD with `percent`, hidden [`VOLUME_BAR`] after the last call.
     pub fn show_volume(&self, percent: u8) {
         self.volume.set(percent);
@@ -1814,36 +1256,6 @@ impl<S: Screen> Ui<S> {
                     ui.screen.set_mic_hud(false, on, "");
                 }
             });
-    }
-
-    /// Applies a command of the core (ignored in demo mode, except screenshots).
-    /// Takes the mirrored screen's waiting frames (every UI tick while a sender mirrors): the
-    /// newest is shown; a new size (the sender rotated) lays the page out again.
-    pub fn poll_mirror(&self) {
-        let stuck = self
-            .mirror
-            .borrow()
-            .as_ref()
-            .is_some_and(|m| m.stuck(MIRROR_NO_FRAME));
-        if stuck {
-            log::warn!(event = "mirror", state = "stuck"; "mirroring: no frame in {} s, the session is closed (the sender can start again)", MIRROR_NO_FRAME.as_secs());
-            if let Some(mut m) = self.mirror.borrow_mut().take() {
-                m.disconnect("no frame");
-            }
-            let _ = self.core.send(CoreEvent::Ui(UiEvent::MirrorStop));
-            return;
-        }
-        let frame = self.mirror.borrow_mut().as_mut().and_then(|m| m.poll());
-        let Some((img, w, h)) = frame else { return };
-        let info = self.desk.borrow().mirror.clone();
-        if let Some(i) = info.filter(|i| (i.width, i.height) != (w, h)) {
-            self.set_mirror(Some(MirrorInfo {
-                width: w,
-                height: h,
-                ..i
-            }));
-        }
-        self.screen.set_mirror_frame(img);
     }
 
     pub fn apply(&self, cmd: UiCommand) {
@@ -2039,350 +1451,9 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A screen-mirroring session started, changed size or ended (UiCommand::Mirror): the page
-    /// opens over what was on screen (Home Assistant's view and the control center close), and
-    /// closes back to it at the end; while the user is home a card brings it back.
-    fn set_mirror(&self, m: Option<MirrorInfo>) {
-        if m.is_some() && self.desk.borrow().mirror.is_none() {
-            // What was behind the PIN is not under it, nor what its end comes back to.
-            self.lock_away("mirroring");
-        }
-        let page = self.screen.get_page();
-        let was = self.desk.borrow().mirror.is_some();
-        let back = self.desk.borrow().mirror_back.clone();
-        let next = super::mirror::page_on_change(was, m.as_ref(), &page, &back);
-        match &m {
-            Some(i) => {
-                log::info!(event = "mirror"; "mirroring {} {}x{}", i.source, i.width, i.height);
-                if !was {
-                    self.desk.borrow_mut().mirror_back = super::mirror::back_page(&page);
-                    self.screen.set_face(self.face());
-                    self.screen.set_control_open(false);
-                    if super::webview::visible() {
-                        super::webview::request_home();
-                    }
-                    // The user is looking at the phone's picture: bright at once.
-                    self.wake(WakeSource::Setup);
-                    self.poke_mirror();
-                }
-                self.screen.set_mirror(true, &i.source, i.width, i.height);
-            }
-            None => {
-                if was {
-                    log::info!(event = "mirror"; "mirroring over");
-                }
-                self.screen.set_mirror(false, "", 0, 0);
-                // The last picture goes: the next session starts on its own "waiting" line.
-                self.screen.set_mirror_frame(Image::default());
-            }
-        }
-        self.desk.borrow_mut().mirror = m;
-        self.show_music();
-        if let Some(p) = next {
-            self.screen.set_page(&p);
-        }
-        self.refresh_home();
-        self.step();
-    }
-
-    /// The music strip: AirPlay music, not the sound of a mirrored screen.
-    fn show_music(&self) {
-        let d = self.desk.borrow();
-        self.screen
-            .set_music(d.music.as_ref().filter(|_| d.mirror.is_none()));
-    }
-
-    /// The mirrored screen is the page on screen (it keeps the backlight up, like "Casa").
-    fn mirror_shown(&self) -> bool {
-        self.desk.borrow().mirror.is_some() && self.screen.get_page() == super::mirror::PAGE
-    }
-
     // ---- the desk ---------------------------------------------------------------------------
 
-    /// Everything on the desk (start, language, a setting).
-    fn refresh_desk(&self) {
-        self.refresh_home();
-        self.refresh_radio();
-        self.refresh_sounds();
-        self.refresh_intercom_page();
-        self.refresh_timers();
-        self.refresh_chat();
-        self.refresh_settings();
-        self.refresh_tiles();
-        self.refresh_ringing();
-        self.render_usage();
-        let l = self.locale.borrow();
-        let wifi = std::fs::read_to_string("/sys/class/net/wlan0/operstate")
-            .map(|s| s.trim() == "up")
-            .unwrap_or(false);
-        if self.opts.demo.is_none() {
-            let ha = self
-                .opts
-                .ha_host
-                .as_deref()
-                .map_or(String::new(), |h| l.text("setup_ha").replace("{host}", h));
-            let wifi = match (wifi, self.wifi_name.borrow().as_deref()) {
-                (true, Some(name)) => l.text("wifi_named").replace("{ssid}", name),
-                (true, None) => l.text("wifi_on").to_string(),
-                (false, _) => l.text("wifi_off").to_string(),
-            };
-            self.screen.set_setup(&wifi, &ha);
-        }
-    }
-
-    /// Timers without the one waiting for its undo chip.
-    fn visible_timers(&self) -> Vec<TimerView> {
-        let d = self.desk.borrow();
-        d.timers
-            .iter()
-            .filter(|t| !matches!(&d.undo, Some(Undo::Timer(id)) if *id == t.id))
-            .cloned()
-            .collect()
-    }
-
-    /// A page's list emptied (a page just added).
-    fn clear_page_list(&self, p: WidgetPage) {
-        match p.kind {
-            WidgetKind::Quotes => self.widget_quotes.borrow_mut().set(p.n, Vec::new()),
-            WidgetKind::Cities => self.widget_cities.borrow_mut().set(p.n, Vec::new()),
-            WidgetKind::Sensors => self.widget_sensors.borrow_mut().set(p.n, Vec::new()),
-            _ => {}
-        }
-    }
-
-    /// A page's list changed (or a page with its list gone): the feeds fetch every page's
-    /// items once, Home Assistant is asked for every page's sensors.
-    fn lists_changed(&self) {
-        let sensors = self.widget_sensors.borrow().union(|s| s.clone());
-        self.widget_ha.borrow_mut().sensors = sensors;
-        self.send_widget_want();
-        self.configure_feeds();
-        self.apply_feeds();
-        self.refresh_widget_settings();
-        self.refresh_home();
-    }
-
-    fn refresh_ringing(&self) {
-        let d = self.desk.borrow();
-        let l = self.locale.borrow();
-        let (name, kind) = d
-            .ringing
-            .first()
-            .cloned()
-            .unwrap_or_else(|| ("Timer".into(), "timer".into()));
-        let since = d.ringing_since.map_or(0, |t| t.elapsed().as_secs());
-        let since = l
-            .text("ready_since")
-            .replace("{t}", &format!("{}:{:02}", since / 60, since % 60));
-        self.screen.set_ringing(&name, &since, kind == "alarm");
-    }
-
-    fn refresh_timers(&self) {
-        let l = self.locale.borrow();
-        let timers = self.visible_timers();
-        let rows: Vec<TimerLineView> = timers
-            .iter()
-            .map(|t| TimerLineView {
-                id: t.id.clone(),
-                name: t.name.clone(),
-                detail: if t.paused {
-                    l.text("paused").to_string()
-                } else {
-                    l.text("ends_at")
-                        .replace("{t}", &local_hm(t.due_unix as i64).0)
-                },
-                left: t.left.clone(),
-                remaining: t.fraction,
-                paused: t.paused,
-            })
-            .collect();
-        self.screen.set_timer_rows(&rows);
-        let d = self.desk.borrow();
-        let alarms: Vec<AlarmLineView> = d
-            .alarms
-            .iter()
-            .filter(|a| !matches!(d.undo, Some(Undo::Alarm(id)) if id == a.id))
-            .map(|a| AlarmLineView {
-                id: a.id,
-                time: a.time(),
-                days: crate::alarms::days_text(a.days, &l.days, |k| l.text(k).to_string()),
-                on: a.on,
-            })
-            .collect();
-        self.screen.set_alarm_rows(&alarms);
-        let undo = match &d.undo {
-            Some(Undo::Timer(_)) => l.text("timer_cancelled"),
-            Some(Undo::Alarm(_)) => l.text("alarm_deleted"),
-            Some(Undo::Note(_)) => l.text("note_removed"),
-            None => "",
-        };
-        self.screen.set_undo(undo);
-        drop(d);
-        drop(l);
-        self.refresh_tiles();
-    }
-
-    fn refresh_chat(&self) {
-        let l = self.locale.borrow();
-        let today = local_hm(self.now() as i64).1;
-        let lines = self.history.borrow().lines(|t| {
-            let (hm, day) = local_hm(t);
-            match today - day {
-                0 => format!("{} · {hm}", l.text("today")),
-                1 => format!("{} · {hm}", l.text("yesterday")),
-                _ => {
-                    // SAFETY: localtime_r only writes into the struct we pass.
-                    let tm = unsafe {
-                        let mut tm: libc::tm = std::mem::zeroed();
-                        let tt = t as libc::time_t;
-                        libc::localtime_r(&tt, &mut tm);
-                        tm
-                    };
-                    format!(
-                        "{} {} · {hm}",
-                        tm.tm_mday,
-                        l.months[tm.tm_mon.clamp(0, 11) as usize]
-                    )
-                }
-            }
-        });
-        self.screen.set_chat(&lines);
-    }
-
-    fn refresh_tiles(&self) {
-        let l = self.locale.borrow();
-        let chat = self
-            .history
-            .borrow()
-            .exchanges()
-            .last()
-            .map_or(String::new(), |e| {
-                let (hm, day) = local_hm(e.at);
-                if day == local_hm(self.now() as i64).1 {
-                    l.text("tile_chat_today").replace("{t}", &hm)
-                } else {
-                    String::new()
-                }
-            });
-        let d = self.desk.borrow();
-        let mut parts = Vec::new();
-        if !d.timers.is_empty() {
-            let n = d.timers.len();
-            parts.push(
-                l.text(if n == 1 { "tile_timer" } else { "tile_timers" })
-                    .replace("{n}", &n.to_string()),
-            );
-        }
-        let alarms = crate::alarms::Alarms::from_list(d.alarms.clone());
-        if let Some((a, _)) = alarms.next_within(crate::alarms::Now::at(self.now() as i64), 24 * 60)
-        {
-            parts.push(l.text("tile_alarm").replace("{t}", &a.time()));
-        }
-        // What is inside, not the language alone.
-        let settings = l.text("tile_settings").to_string();
-        self.screen.set_tiles(&chat, &parts.join(" · "), &settings);
-        let line = super::radio_view::tile_line(
-            self.widget_on.borrow().len(),
-            self.radio.borrow().status.as_ref(),
-            &|k| l.text(k).to_string(),
-        );
-        self.screen.set_tile_widgets(&line);
-    }
-
     // ---- the shopping list --------------------------------------------------------------------
-
-    /// Home Assistant's thread (cards, shopping lists): where the screen's ticks and choices
-    /// go, and the lists chosen at first (empty = all).
-    pub fn set_hub(&self, tx: Sender<HubCmd>, lists: Vec<String>) {
-        *self.hub_tx.borrow_mut() = Some(tx);
-        self.send_widget_want();
-        self.choice.borrow_mut().lists = lists;
-        self.choice.borrow_mut().calendars = self
-            .settings
-            .as_ref()
-            .map(|s| s.calendars())
-            .unwrap_or_default();
-    }
-
-    /// What the widget asks of Home Assistant now: only what the pages that are on show.
-    fn widget_want(&self) -> crate::ha::widgets::Want {
-        let on = self.widget_on.borrow();
-        let w = self.widget_ha.borrow();
-        let has = |k: WidgetKind| on.iter().any(|p| p.kind == k);
-        let mut want = crate::ha::widgets::Want {
-            sensors: if has(WidgetKind::Sensors) {
-                w.sensors.clone()
-            } else {
-                Vec::new()
-            },
-            player: if has(WidgetKind::Playing) {
-                w.player.clone()
-            } else {
-                String::new()
-            },
-            people: if has(WidgetKind::Home) {
-                w.people.clone()
-            } else {
-                None
-            },
-            openings: has(WidgetKind::Check) && w.openings,
-            batteries: has(WidgetKind::Check) && w.batteries,
-            ..Default::default()
-        };
-        // The board's tiles: their entities, the wide sensors' days, the Advanced services.
-        self.board_want(&mut want);
-        want
-    }
-
-    fn send_widget_want(&self) {
-        if let Some(tx) = self.hub_tx.borrow().as_ref() {
-            let _ = tx.send(HubCmd::SetWidgets(self.widget_want()));
-        }
-    }
-
-    /// Home Assistant's data in the widget's terms: each sensor with its day when it came (the
-    /// change against 24 hours ago, never coloured).
-    fn apply_ha_widgets(&self) {
-        let d = self.ha_widgets.borrow().clone();
-        let now = now_unix() as i64;
-        let curves = self.ha_curves.borrow();
-        let mut data = self.widget_data.borrow_mut();
-        data.sensors = d
-            .sensors
-            .iter()
-            .map(|s| {
-                let c = curves.get(&s.id);
-                widgets::Trend {
-                    key: s.id.clone(),
-                    name: s.name.clone(),
-                    value: s.value,
-                    decimals: s.decimals,
-                    unit: s.unit.clone(),
-                    prev: c.map(|c| c.first),
-                    pct: false,
-                    points: c.map(|c| c.points.clone()).unwrap_or_default(),
-                    low: c.map_or(s.value, |c| c.low.min(s.value)),
-                    high: c.map_or(s.value, |c| c.high.max(s.value)),
-                    at: now,
-                    fresh: i64::MAX / 4,
-                    max_age: i64::MAX / 4,
-                }
-            })
-            .collect();
-        data.check = d.check.clone();
-        // Alfred's own AirPlay has its card already.
-        data.playing = d
-            .playing
-            .clone()
-            .filter(|_| self.desk.borrow().music.is_none());
-        data.people = d.people.clone();
-        drop(data);
-        drop(curves);
-        if self.screen.get_page() == "to-check" {
-            self.refresh_to_check();
-        }
-        self.refresh_widget();
-    }
 
     /// The intercom's window; it wakes the screen, whatever it was doing.
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
@@ -2401,354 +1472,14 @@ impl<S: Screen> Ui<S> {
         self.screen.set_control_open(false);
     }
 
-    /// What Home Assistant's thread says.
-    pub fn apply_hub(&self, m: HubMsg) {
-        match m {
-            HubMsg::Catalog(c) => *self.ha_catalog.borrow_mut() = c,
-            HubMsg::Curve(entity, c) => {
-                match c {
-                    Some(c) => self.ha_curves.borrow_mut().insert(entity, c),
-                    None => self.ha_curves.borrow_mut().remove(&entity),
-                };
-                self.apply_ha_widgets();
-            }
-            HubMsg::Widgets(d) => {
-                *self.ha_widgets.borrow_mut() = d;
-                self.apply_ha_widgets();
-            }
-            HubMsg::Card(ev) => {
-                // A card that is `quiet` (an update with fresh values) neither sounds nor wakes.
-                let chimes = ev.chimes();
-                let changed = self.desk.borrow_mut().ha_cards.apply(ev, Instant::now());
-                if changed {
-                    // Like a reminder: a soft wake and its sound, by day only.
-                    if chimes && !self.desk.borrow().night_now {
-                        self.wake(WakeSource::Conversation);
-                        self.send(UiEvent::Reminder);
-                    }
-                    self.refresh_home();
-                }
-            }
-            HubMsg::Link { up, last_seen } => {
-                super::webview::set_ha_link(up, last_seen);
-                self.board_link(up);
-                self.hub_link(up);
-                if up {
-                    self.rooms_changed();
-                }
-            }
-            HubMsg::RoomsChanged => self.rooms_changed(),
-            HubMsg::Intercom(s) => {
-                self.send(UiEvent::Intercom(crate::intercom::Cmd::Signal(s)));
-            }
-            HubMsg::Screen(true) => self.wake(WakeSource::HomeAssistant),
-            HubMsg::Screen(false) => self.screen_off_by("Home Assistant"),
-            HubMsg::Entities(e) => {
-                self.choice.borrow_mut().known = e;
-                self.render_choices();
-            }
-            HubMsg::Lists(active) => {
-                {
-                    let mut d = self.desk.borrow_mut();
-                    d.shopping = (!active.is_empty())
-                        .then(|| lists::with_active(d.shopping.as_deref().unwrap_or(&[]), &active));
-                }
-                self.render_shopping();
-                self.refresh_home();
-            }
-            HubMsg::Items { list, items } => {
-                if let Some(l) = self
-                    .desk
-                    .borrow_mut()
-                    .shopping
-                    .as_mut()
-                    .and_then(|v| v.iter_mut().find(|l| l.entity == list))
-                {
-                    l.items = items;
-                }
-                self.render_shopping();
-                self.refresh_home();
-            }
-            HubMsg::Tiles(s) => self.board_states(s),
-            HubMsg::Called { id, ok, error } => self.board_called(id, ok, error),
-        }
-    }
-
-    /// The OK on card `i` of the home, when it is one of Home Assistant's.
-    fn ha_card_ok(&self, i: usize) -> bool {
-        let nth = {
-            let kinds = self.card_kinds.borrow();
-            let Some(k) = kinds.get(i) else { return false };
-            if !cards::HA_KINDS.contains(k) {
-                return false;
-            }
-            kinds[..i]
-                .iter()
-                .filter(|k| cards::HA_KINDS.contains(k))
-                .count()
-        };
-        let taken = self.desk.borrow_mut().ha_cards.take_nth(nth);
-        let gone = taken.is_some();
-        if gone {
-            self.refresh_home();
-        }
-        // Told to Home Assistant (an automation may tick a task off, say): only a real OK, and
-        // only for a card that has an id; a channel send, nothing waits for it. The body's own
-        // (a missed alarm) is none of its business.
-        if let Some(id) = taken
-            .and_then(|card| card.id)
-            .filter(|id| !id.starts_with(MISSED_ALARM))
-            && let Some(tx) = self.hub_tx.borrow().as_ref()
-        {
-            let _ = tx.send(HubCmd::Fire {
-                event_type: crate::ha::events::CARD_OK_EVENT.into(),
-                data: crate::ha::events::card_ok_data(&id),
-            });
-        }
-        gone
-    }
-
-    /// A tap on a row of Lists and calendars: saved, and the lists change at once.
-    fn choice_toggled(&self, id: &str) {
-        let mut c = self.choice.borrow().clone();
-        if !c.toggle(id) {
-            return;
-        }
-        let change = if id.starts_with("todo.") {
-            Change::Lists(c.lists)
-        } else {
-            Change::Calendars(c.calendars)
-        };
-        model::commit(self, change);
-    }
-
-    fn render_choices(&self) {
-        let (todo, cal) = self.choice.borrow().rows();
-        self.screen.set_choices(&todo, &cal);
-    }
-
-    /// A tap on an item: ticked for [`SHOP_UNDO`], then bought (completed in Home Assistant, gone
-    /// from the list); a tap meanwhile takes the tick back (Andrea, 2026-11-16).
-    fn shop_done(&self, uid: String) {
-        if lists::split_uid(&uid).is_none() {
-            return;
-        }
-        {
-            let mut t = self.shop_ticks.borrow_mut();
-            if t.remove(&uid).is_none() {
-                t.insert(uid, Instant::now());
-            }
-        }
-        self.render_shopping();
-        if !self.shop_ticks.borrow().is_empty() && !self.shop_timer.running() {
-            let w = self.this.borrow().clone();
-            self.shop_timer
-                .start(TimerMode::Repeated, Duration::from_millis(500), move || {
-                    if let Some(ui) = w.upgrade() {
-                        ui.shop_commit(false);
-                    }
-                });
-        }
-    }
-
-    /// The ticks whose time is over (all of them with `all`): bought.
-    fn shop_commit(&self, all: bool) {
-        let due: Vec<String> = {
-            let mut t = self.shop_ticks.borrow_mut();
-            let due: Vec<String> = t
-                .iter()
-                .filter(|(_, at)| all || at.elapsed() >= SHOP_UNDO)
-                .map(|(u, _)| u.clone())
-                .collect();
-            for u in &due {
-                t.remove(u);
-            }
-            due
-        };
-        if self.shop_ticks.borrow().is_empty() {
-            self.shop_timer.stop();
-        }
-        if due.is_empty() {
-            return;
-        }
-        for uid in due {
-            let Some((list, item)) = lists::split_uid(&uid) else {
-                continue;
-            };
-            if let Some(v) = self.desk.borrow_mut().shopping.as_mut() {
-                lists::remove(v, list, item);
-            }
-            if let Some(tx) = self.hub_tx.borrow().as_ref() {
-                let _ = tx.send(HubCmd::Done {
-                    list: list.to_string(),
-                    uid: item.to_string(),
-                });
-            }
-        }
-        self.render_shopping();
-        self.refresh_home();
-    }
-
-    fn render_shopping(&self) {
-        let d = self.desk.borrow();
-        let l = self.locale.borrow();
-        match &d.shopping {
-            Some(v) => self.screen.set_shopping(
-                true,
-                &lists::rows(v)
-                    .into_iter()
-                    .map(|(u, t)| {
-                        let k = self.shop_ticks.borrow().contains_key(&u);
-                        (u, t, k)
-                    })
-                    .collect::<Vec<_>>(),
-                &l.text("tile_shopping")
-                    .replace("{n}", &lists::count(v).to_string()),
-            ),
-            None => self.screen.set_shopping(false, &[], ""),
-        }
-    }
-
     // ---- home-companion-brain: the "Ricordi" page and the reminder cards ------------------------------
-
-    /// "Spegni lo schermo": the backlight off until a touch, a key or the wake word (the
-    /// panel stays on: only the backlight goes, as Vol+ and Vol− together do). Over Home
-    /// Assistant's view the view closes first.
-    fn screen_off(&self) {
-        self.screen_off_by("voice");
-    }
-
-    fn screen_off_by(&self, by: &str) {
-        if self.opts.demo.is_some() {
-            return;
-        }
-        if super::webview::visible() {
-            super::webview::request_home();
-        }
-        self.screen.set_control_open(false);
-        self.lock_away("screen off");
-        log::info!(event = "screen_sleep", by; "screen: off (asked by {by})");
-        self.motion.borrow_mut().awake.sleep(Instant::now());
-        self.step();
-    }
-
-    /// Do not disturb on until `until` (unix s) or off.
-    fn set_dnd(&self, until: Option<u64>) {
-        let mut d = self.dnd.get();
-        d.set(until);
-        self.dnd.set(d);
-        log::info!(event = "dnd", on = until.is_some(); "do not disturb {}", if until.is_some() { "on" } else { "off" });
-        self.render_dnd();
-    }
-
-    /// The line over the clock, the tile, the backlight's ceiling.
-    fn render_dnd(&self) {
-        let line = match self.dnd_until_hm() {
-            Some(hm) => {
-                let l = self.locale.borrow();
-                format!(
-                    "{} · {}",
-                    l.text("dnd"),
-                    l.text("cc_until").replace("{t}", &hm)
-                )
-            }
-            None => String::new(),
-        };
-        self.screen.set_dnd(self.dnd_on(), &line);
-        self.refresh_control();
-        self.step();
-    }
-
-    /// Until when do not disturb lasts ("07:00"), None when off.
-    fn dnd_until_hm(&self) -> Option<String> {
-        let d = self.dnd.get();
-        if !d.active(now_unix() as u64) {
-            return None;
-        }
-        d.until().map(|u| local_hm(u as i64).0)
-    }
-
-    /// The control center's tile: on until the morning (the night's end hour), or off. Through
-    /// the core, as the reflex: it answers with UiCommand::DoNotDisturb.
-    fn toggle_dnd(&self) {
-        let until = if self.dnd_on() {
-            None
-        } else {
-            let now = now_unix() as i64;
-            let end = self.desk.borrow().night.2;
-            Some(house::next_hour(now, local_offset(now), end) as u64)
-        };
-        self.send(UiEvent::DoNotDisturb(until));
-    }
 }
 
-/// An answer longer than this leaves the bar over Home Assistant's view for Alfred's layout.
-pub(crate) const BAR_ANSWER: usize = 70;
 /// Who answers (one brain for now: Home Assistant's Assist pipeline).
 const BRAIN: &str = "Home Assistant";
-/// The dialogs companion.slint draws over Home Assistant's view and the board, not under them.
-const OVER_THE_VIEW: [&str; 3] = ["pin", "panel-ask", "remote-ask"];
 /// How the id of a missed alarm's card starts (its time follows): the body's own card among
 /// Home Assistant's.
 const MISSED_ALARM: &str = "home-companion-missed-alarm-";
-/// "Now" in demo mode: 2026-11-03 14:25 UTC (tools/shoot-golden.sh runs with TZ=UTC).
-const DEMO_NOW: f64 = 1_793_715_900.0;
-/// The evening demos' "now": DEMO_NOW + 4 h 45 min = 19:10, after the sample's sunset.
-const DEMO_EVENING: f64 = 17_100.0;
-/// DEMO_NOW's date.
-const DEMO_DATE: &str = "2026-11-03";
-/// The demo conversation's second session (seconds after the first).
-const SESSION_DEMO: i64 = 24 * 3600;
-
-/// AirPlay's cover art, decoded here and not with `Image::load_from_path`: Slint caches images
-/// by path, and every cover is written to the same file. At most 320 px (the page shows 304).
-/// What the music page and the home's card show of what plays. AirPlay: the track, "AirPlay ·
-/// <sender>"; the radio: the StreamTitle and "Radio · <station>", or the station itself when it
-/// sends no title ("Radio" in the screen's language: `radio`).
-pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str, radio: &str) -> MusicView {
-    use crate::airplay::MusicSource;
-    let (title, source) = match n.kind {
-        MusicSource::Radio if n.title.is_empty() => (n.source.clone(), radio.to_string()),
-        MusicSource::Radio => (n.title.clone(), format!("{radio} · {}", n.source)),
-        MusicSource::AirPlay => (
-            if n.title.is_empty() {
-                untitled.to_string()
-            } else {
-                n.title.clone()
-            },
-            if n.source.is_empty() {
-                "AirPlay".into()
-            } else {
-                format!("AirPlay · {}", n.source)
-            },
-        ),
-    };
-    MusicView {
-        title,
-        artist: n.artist.clone(),
-        album: n.album.clone(),
-        source,
-    }
-}
-
-fn load_cover(path: &std::path::Path) -> Option<Image> {
-    let bytes = std::fs::read(path).ok()?;
-    let img = image::load_from_memory(&bytes)
-        .map_err(|e| log::warn!("cover {}: {e}", path.display()))
-        .ok()?;
-    let rgba = img.thumbnail(320, 320).to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
-    Some(Image::from_rgba8(buf))
-}
-
-/// The "Scheduled" tile in More: how many reminders and commands for later are to come.
-fn scheduled_tile(l: &Locale, n: usize) -> String {
-    match n {
-        0 => l.text("tile_reminders_none").to_string(),
-        n => l.text("tile_reminders").replace("{n}", &n.to_string()),
-    }
-}
 
 #[cfg(test)]
 mod tests;

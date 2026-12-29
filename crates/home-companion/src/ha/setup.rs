@@ -53,11 +53,14 @@ use serde_json::{Value, json};
 mod address;
 mod agent;
 mod api;
-mod by_itself;
 mod check;
+mod choices;
 pub mod model;
 mod repair;
 pub mod seal;
+mod worker;
+pub use choices::{choices, choose, choose_room};
+use choices::{choices_asked, choices_of, choose_model, engine_voices, new_name, room_wanted};
 
 use agent::{
     Step, agent_to_date, create_agent, fill, follow_ai_task, has_field, put_back, refresh_prompt,
@@ -65,15 +68,15 @@ use agent::{
 };
 pub use agent::{agent_prompt, is_speech_hint, prompt_is_ours, speech_hints};
 pub use api::HaApi;
-pub use by_itself::{Setup, SetupCmd, SetupConfig, SetupEvent, spawn};
 use check::{
-    AgentCache, agent_of, agent_settings, choices_asked, choose_model, engine_fields, entry_state,
-    find_ai, find_mcp, find_wyoming, follow_room, has_api, mcp_api, named, new_name, pending, read,
-    room_wanted, rows_of, sub_settings, unreachable_rows, voice_to_set,
+    AgentCache, agent_of, agent_settings, engine_fields, entry_state, find_ai, find_mcp,
+    find_wyoming, follow_room, has_api, mcp_api, named, pending, read, rooms, rows_of,
+    satellite_device, sub_settings, unreachable_rows, voice_to_set,
 };
-pub use check::{BrainFn, check, check_all, choices, choose, choose_room, follow_satellite};
+pub use check::{BrainFn, check, check_all, follow_satellite};
 use repair::{drop_flow, flow, submit_plain, wait_for};
 pub use repair::{entity_registry, repair, slim_registry, unlink};
+pub use worker::{Setup, SetupCmd, SetupConfig, SetupEvent, spawn};
 
 use super::auth::{self, Auth};
 use super::presence::Presence;

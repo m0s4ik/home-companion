@@ -39,6 +39,91 @@ pub(super) fn widget_words(l: &Locale) -> widgets::Words<'_> {
 }
 
 impl<S: Screen> Ui<S> {
+    /// What a touch on the home, its cards and its widget does.
+    pub(super) fn wire_home(self: &Rc<Self>) {
+        self.screen.set_home_compact(self.home_compact.get());
+        let ui = Rc::downgrade(self);
+        self.screen.on_state_changed(move |app, s| {
+            let Some(ui) = ui.upgrade() else { return };
+            let (screen, pose) = view(ui.view.get());
+            // The core's view, or a debug key (1-5 in the simulator).
+            let state = if s == screen {
+                pose
+            } else {
+                character_state(&s)
+            };
+            ui.set_pose(app, state);
+        });
+        let tx = self.core.clone();
+        let ui = Rc::downgrade(self);
+        self.screen.on_message_ok(move |i| {
+            // A card from Home Assistant: its own OK.
+            if let Some(ui) = ui.upgrade()
+                && ui.ha_card_ok(i)
+            {
+                return;
+            }
+            // The message card on the home is the first reminder while there is one.
+            if let Some(ui) = ui.upgrade()
+                && ui.ack_reminder()
+            {
+                return;
+            }
+            let _ = tx.send(CoreEvent::Ui(UiEvent::MessageOk(i)));
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_ready_dismissed(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.desk.borrow_mut().setup_ready = false;
+                ui.refresh_home();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_widget_tapped(move || {
+            if let Some(ui) = ui.upgrade()
+                && let Some(page) = ui.widget.borrow_mut().tap(Instant::now())
+            {
+                // Before the screen opens its page (the markets', the cities'): that page's.
+                ui.widget_opened.set(Some(page));
+                let key = page.key();
+                log::info!(event = "widget", page = key.as_str(), why = "tap"; "widget: {key} opened");
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_widget_toggled(move |key, on| {
+            if let Some(ui) = ui.upgrade() {
+                ui.widget_toggled(&key, on);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_widget_every_stepped(move |d| {
+            if let Some(ui) = ui.upgrade() {
+                ui.widget_every_stepped(d);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_city_chosen(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                ui.refresh_city();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_widget_swiped(move |dir| {
+            if let Some(ui) = ui.upgrade() {
+                let shown = ui.widget.borrow_mut().swipe(dir, Instant::now());
+                if let Some(s) = shown {
+                    ui.show_widget(&s);
+                }
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_home_compact_changed(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::HomeCompact(on));
+            }
+        });
+    }
+
     pub(super) fn refresh_home(&self) {
         self.render_card_pose();
         if self.opts.demo.as_ref().is_some_and(|d| d.cards) {
@@ -878,4 +963,120 @@ impl<S: Screen> Ui<S> {
             self.refresh_home();
         }
     }
+}
+
+/// The last long answer stays as a card this long.
+pub const ANSWER_CARD: Duration = Duration::from_secs(5 * 60);
+
+/// A desk page left alone goes back home after this.
+pub const PAGE_IDLE: Duration = Duration::from_secs(60);
+
+/// A reminder full screen: its id, since when, the time it was for ("15:00").
+pub(super) struct Notice {
+    pub(super) id: i64,
+    pub(super) since: Instant,
+    pub(super) when: String,
+    /// The last time it sounded.
+    pub(super) sounded: Instant,
+}
+
+/// The screen stays bright this long for it, and again after each reminding sound (then it
+/// dims like the home, the words stay until OK or "in 10 min").
+pub const NOTICE_BRIGHT: Duration = Duration::from_secs(60);
+
+/// Until OK (or "stop"), the reminder sounds again this often for its first minutes, then
+/// every NOTICE_AGAIN_LATER (nobody home: not every 20 s for hours). By day only; the brain
+/// also says it once after two minutes through Home Assistant.
+pub const NOTICE_AGAIN: Duration = Duration::from_secs(15);
+
+pub const NOTICE_AGAIN_FOR: Duration = Duration::from_secs(5 * 60);
+
+pub const NOTICE_AGAIN_LATER: Duration = Duration::from_secs(3 * 60);
+
+pub(super) fn event_rows(events: &[Upcoming], l: &Locale, now: i64) -> Vec<(String, String)> {
+    let day_of = |t: i64| local_hm(t).1;
+    next::today_tomorrow(events, now, &day_of)
+        .into_iter()
+        .map(|(offset, e)| {
+            let day = l.text(if offset == 0 {
+                "calendar_today"
+            } else {
+                "calendar_tomorrow"
+            });
+            let at = if e.all_day {
+                l.text("calendar_all_day").to_string()
+            } else {
+                local_hm(e.start).0
+            };
+            (format!("{day} {at}"), e.title.clone())
+        })
+        .collect()
+}
+
+pub(in crate::ui) fn short_date(l: &Locale, ts: i64) -> String {
+    let t = ts as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: localtime_r writes into `tm` only.
+    if ts <= 0 || unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return String::new();
+    }
+    let month: String = l
+        .months
+        .get(tm.tm_mon as usize)
+        .map(|m| m.chars().take(3).collect())
+        .unwrap_or_default();
+    // "13 nov", "13. Nov." (the locale's `short_date`).
+    l.text("short_date")
+        .replace("{d}", &tm.tm_mday.to_string())
+        .replace("{m}", &month)
+}
+
+/// A city's weather as Home Assistant's (`ha::weather::Weather`), so the weather page's code
+/// draws it; and its date today there ("2026-11-03").
+pub(super) fn city_as_weather(
+    w: &crate::feeds::openmeteo::CityWeather,
+    now: i64,
+) -> (Weather, String) {
+    use crate::ha::weather::{ForecastDay, ForecastHour};
+    let date = |t: i64| {
+        let days = (t + w.utc_offset as i64).div_euclid(86400);
+        let (y, m, d) = crate::logger::civil_from_days(days);
+        format!("{y:04}-{m:02}-{d:02}")
+    };
+    let mut days = w.days.iter().map(|d| ForecastDay {
+        // Noon of that day, so a time zone's midnight never falls on the day before.
+        date: date(d.at + 12 * 3600 - w.utc_offset as i64),
+        condition: d.cond.clone(),
+        high: Some(d.high as f64),
+        low: Some(d.low as f64),
+        ..Default::default()
+    });
+    let today = date(now);
+    let first = days.next();
+    let (today_fc, mut next): (Option<ForecastDay>, Vec<ForecastDay>) = match first {
+        Some(f) if f.date == today => (Some(f), Vec::new()),
+        Some(f) => (None, vec![f]),
+        None => (None, Vec::new()),
+    };
+    next.extend(days);
+    (
+        Weather {
+            condition: w.cond.clone(),
+            temperature: w.temp as f64,
+            unit: w.unit.clone(),
+            today: today_fc,
+            next_days: next,
+            hours: w
+                .hours
+                .iter()
+                .map(|h| ForecastHour {
+                    at: h.at,
+                    condition: h.cond.clone(),
+                    temperature: Some(h.temp as f64),
+                })
+                .collect(),
+            ..Default::default()
+        },
+        today,
+    )
 }

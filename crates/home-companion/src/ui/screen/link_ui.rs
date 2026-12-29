@@ -52,6 +52,40 @@ pub(super) fn qr_image(text: &str) -> Option<Image> {
 }
 
 impl<S: Screen> Ui<S> {
+    /// The pages that find Home Assistant and link to it.
+    pub(super) fn wire_link(self: &Rc<Self>) {
+        let (ui, tx) = (Rc::downgrade(self), self.core.clone());
+        self.screen.on_home_assistant_clicked(move || {
+            if ui
+                .upgrade()
+                .is_some_and(|ui| ui.link_instead_of_home_assistant())
+            {
+                return;
+            }
+            let _ = tx.send(CoreEvent::Ui(UiEvent::HomeAssistant));
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_setup_later(move || {
+            if let Some(ui) = ui.upgrade()
+                && let Some(s) = &ui.settings
+            {
+                s.save_setup_later();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_find_search(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.start_find();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_find_pick(move |url| {
+            if let Some(ui) = ui.upgrade() {
+                ui.pick_home_assistant(&url);
+            }
+        });
+    }
+
     /// The Wi-Fi bars now and every 15 s (page headers, control center); a fixed 3 in demo mode.
     pub fn start_wifi(&self) {
         if self.opts.demo.is_some() {

@@ -29,372 +29,26 @@ use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
 mod answers;
+mod events;
+mod from_screen;
 mod intercom;
+mod media;
+mod questions;
 mod reflexes;
 mod ringing;
-mod screen;
-mod sounds;
 mod talking;
+mod wake;
+use answers::AFTER_TRANSCRIPT;
+pub use events::{CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent};
+use reflexes::MORNING_HOUR;
+pub use reflexes::RadioPlan;
+use wake::CHECK_FRAMES;
+use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
 use answers::{AfterAnswer, after_answer, live_speech_over};
+pub use media::radio_now_playing;
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
-pub use sounds::radio_now_playing;
-
-/// What the screen sends.
-#[derive(Debug, Clone, PartialEq)]
-pub enum UiEvent {
-    /// A control of the screen was pressed: the soft tap sound.
-    Tap,
-    /// A second of the camera's countdown: the tick (also with do not disturb: it was asked).
-    CountdownTick,
-    /// A reminder or message card appeared (by day): its soft sound.
-    Reminder,
-    /// Back home from Home Assistant's view, by the user: its own sound.
-    Home,
-    /// Something the user waited for worked (linked to Home Assistant): the "ok" sound.
-    Success,
-    /// Something touched did not work (a board tile's call refused, or a tile's question
-    /// refused while another question is open): the error sound.
-    Failed,
-    /// Something the character says aloud in Home Assistant's voice (Home Assistant's setup is
-    /// done: "Tutto pronto"): the success sound now, the words when they come.
-    Say(String),
-    Talk,
-    Stop,
-    /// "Falso allarme": Stop, and the wake word's audio kept as a mistake (to train it).
-    FalseWake,
-    /// The brain's Yes/No question `id` is on the screen (BrainMsg::Confirm): when the character
-    /// is still busy with the request that asked it, the microphone opens at once for the
-    /// answer, where "sì" and "no" are reflexes.
-    Question(i64, String),
-    /// The brain's question `id` needs the PIN on the screen (room_lock.rs): its words are said,
-    /// the microphone does not open: no spoken answer counts.
-    PinQuestion(i64, String),
-    /// The brain's question whether to cancel commands for later, as [`UiEvent::Question`] or, with
-    /// `pin`, as [`UiEvent::PinQuestion`]: "cancel" said to it is a yes.
-    CancelQuestion {
-        id: i64,
-        text: String,
-        pin: bool,
-    },
-    /// The right PIN was typed for question `id`: its yes, sent to the brain as such.
-    PinAnswer(i64),
-    /// Yes or No touched on the question `id`: the core sends the answer to the brain.
-    QuestionAnswer {
-        id: i64,
-        yes: bool,
-    },
-    /// A spoken yes to question `id` was received (BrainMsg::ConfirmPending): its commands run
-    /// at `until_ms` (unix ms) unless a no (touched, or Stop) comes first.
-    QuestionPending(i64, u64),
-    /// The question `id` is off the screen: the brain's `confirm_done` (`yes` Some: answered,
-    /// `via` as the brain names it) or the screen's own safety net (`yes` None, `via` "screen").
-    QuestionClosed {
-        id: i64,
-        yes: Option<bool>,
-        via: String,
-    },
-    MessageOk(usize),
-    Language(String),
-    HomeAssistant,
-    Screenshot,
-    /// Settings → Suspend, confirmed: the whole device to sleep (suspend.rs).
-    Suspend,
-    /// Settings → how readily the character answers to his wake word: saved, and applied by the
-    /// wake word thread before its next frame.
-    WakeSensitivity(WakeSensitivity),
-    /// Settings → "Conversation mode" switched (the screen saves it): from the next answer on.
-    ConversationMode(bool),
-    /// Settings → how many of its windows may follow one another.
-    ConversationMax(u32),
-    /// Timer e sveglie: a new timer of this many seconds (a local one).
-    /// Seconds and what it is for, when said.
-    TimerStart(u64, Option<String>),
-    /// Pause a running timer or resume a paused one.
-    TimerPause(String),
-    /// Cancel a timer (after the 5 s the screen gives to change one's mind).
-    TimerCancel(String),
-    /// A ringing timer or alarm: stop it and ring again in a minute.
-    Snooze,
-    /// A new alarm: hour, minute, days (bit 0 = Monday; 0 = once).
-    AlarmSave(u8, u8, u8),
-    AlarmToggle(u32, bool),
-    /// Delete an alarm (after the 5 s chip).
-    AlarmDelete(u32),
-    /// A due reminder is full screen (true) or not any more: the stop word acknowledges it.
-    Notice(bool),
-    /// A tile of the control center: "airplay" or "mic" (the others are the screen's own).
-    ControlTile(String),
-    /// The control center's pause/play of AirPlay (a local mute: the sender keeps playing).
-    MusicToggle,
-    /// The screen's next / previous track.
-    MusicNext,
-    /// "Interrompi" on the mirroring page.
-    MirrorStop,
-    /// The brain's "done" card for a house command is on the screen (BrainMsg::Changed).
-    HouseDone,
-    /// A house command for later was made, and its card is on the screen (BrainMsg::Later): as
-    /// [`UiEvent::HouseDone`], but Home Assistant's answer is spoken however short: it says what
-    /// and when.
-    LaterSet,
-    /// After a yes, a command for later was not made (or not cancelled), or a question about one
-    /// was not asked: the error sound and these words, once no question waits for its answer.
-    LaterNotSet(String),
-    /// The control center's "do not disturb": on until this unix time (Some) or off (None), the
-    /// same as the reflex.
-    DoNotDisturb(Option<u64>),
-    MusicPrevious,
-    /// The radio (crate::radio, its contract at the top): play, pause, lists, favourites.
-    Radio(crate::radio::Command),
-    /// The background sounds (crate::sounds, its contract at the top).
-    Sounds(crate::sounds::Command),
-    /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
-    Intercom(crate::intercom::Cmd),
-}
-
-pub enum CoreEvent {
-    Server(ServerEvent),
-    /// A detection and the audio before it (wake_thread::CHECK_SAMPLES), for the wake check.
-    WakeWord(wakeword::Detection, Vec<i16>),
-    /// The wake word faintly heard: the highest probability of the stretch (near_wake).
-    WakeNear(f32),
-    /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.
-    StopWord(wakeword::Detection),
-    /// Only while streaming to Home Assistant.
-    MicFrame(CaptureFrame),
-    Audio(AudioEvent),
-    Ui(UiEvent),
-    /// A volume key (the keys thread) or, later, Home Assistant (MQTT, M2b).
-    Volume(VolumeRequest),
-    /// The reflex helper (crates/home-companion/src/reflex.rs).
-    Reflex(ReflexEvent),
-    /// AirPlay: what plays (crates/home-companion/src/airplay.rs).
-    Music(crate::airplay::MusicEvent),
-    /// The radio: what plays, the lists asked for, the favourites (crate::radio).
-    Radio(crate::radio::Event),
-    /// The background sounds: what is on, refusals (crate::sounds).
-    Sounds(crate::sounds::Event),
-    /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
-    Voice(crate::voice::VoiceReply),
-    /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how
-    /// it is at start (no card on screen). On the ThinkSmart View it cuts the microphones in
-    /// hardware: muted, they give only zeros.
-    MicSwitch {
-        on: bool,
-        initial: bool,
-    },
-    /// SIGTERM/SIGINT, `--exit-after`, the window closed.
-    Quit,
-}
-
-/// The phases of the state machine; also what the screen shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Phase {
-    #[default]
-    Home,
-    Listening,
-    Thinking,
-    Speaking,
-    Error,
-    /// Home Assistant not connected, not ready yet, or paused: home with the offline pose.
-    Offline,
-    /// A timer rings: home with the timer_finished pose and an OK card.
-    Ringing,
-}
-
-impl Phase {
-    pub fn name(self) -> &'static str {
-        match self {
-            Phase::Home => "home",
-            Phase::Listening => "listening",
-            Phase::Thinking => "thinking",
-            Phase::Speaking => "speaking",
-            Phase::Error => "error",
-            Phase::Offline => "offline",
-            Phase::Ringing => "ringing",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Phase> {
-        [
-            Phase::Home,
-            Phase::Listening,
-            Phase::Thinking,
-            Phase::Speaking,
-            Phase::Error,
-            Phase::Offline,
-            Phase::Ringing,
-        ]
-        .into_iter()
-        .find(|p| p.name() == s)
-    }
-
-    pub fn in_conversation(self) -> bool {
-        matches!(self, Phase::Listening | Phase::Thinking | Phase::Speaking)
-    }
-}
-
-/// What the core tells the screen (plain data: Slint objects stay on the UI thread).
-#[derive(Debug, Clone, PartialEq)]
-pub enum UiCommand {
-    View(Phase),
-    Heard(String),
-    Answer(String),
-    /// The timers, soonest first.
-    Timers(Vec<TimerView>),
-    /// The alarms, by time of day.
-    Alarms(Vec<Alarm>),
-    /// This alarm ("07:00") rang to its end and nobody stopped it.
-    AlarmMissed(String),
-    /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
-    Messages(Vec<(String, String)>),
-    /// 72 bars, 0..1.
-    Wave(Vec<f32>),
-    Screenshot(PathBuf),
-    /// The volume changed or a key was pressed: show the bar with this percentage.
-    Volume(u8),
-    /// The volume as it is (at start): no bar.
-    VolumeNow(u8),
-    /// The device is about to suspend: screen off now.
-    Suspending,
-    /// "Spegni lo schermo" (a reflex): the backlight off until a touch, a key or a wake word.
-    ScreenOff,
-    /// "Fammi una foto" (a reflex): the camera page with its countdown.
-    TakePhoto,
-    /// "Non disturbare" (a reflex): no sounds nor cards' sounds, the screen dim, until this
-    /// unix time (Some) or off again (None).
-    DoNotDisturb(Option<u64>),
-    /// Back from a suspend: wake and redraw the screen.
-    Resumed,
-    /// An announcement (a reminder said by Home Assistant) plays: a due reminder on the screen
-    /// stays, the voice over it, no conversation screen.
-    Announcing(bool),
-    /// A reflex was done (the character nods when its home comes back).
-    ReflexDone,
-    /// "Stop" or "basta" over a due reminder: its OK.
-    NoticeStop,
-    /// The audio did not start (crate::audio_down; sent by main, not by the core): home says so.
-    AudioDown,
-    /// A conversation started or ended: Home Assistant is told (`home_companion_conversation`).
-    Conversation {
-        state: &'static str,
-        trigger: &'static str,
-        handled_by: Option<&'static str>,
-    },
-    /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
-    /// muted here.
-    Music(Option<crate::airplay::NowPlaying>),
-    /// The radio's own events as they come (crate::radio::Event): its pages' lists, favourites
-    /// and states. What plays reaches the music page through `Music` too.
-    Radio(crate::radio::Event),
-    /// The background sounds' events as they come (crate::sounds::Event).
-    Sounds(crate::sounds::Event),
-    /// The intercom's window (None: closed).
-    Intercom(Option<crate::intercom::View>),
-    /// What the intercom's widget shows: the other rooms, the last message.
-    IntercomHome(crate::intercom::Home),
-    /// The music page's spectrum: band levels and peaks, 0..1.
-    MusicSpectrum(Vec<f32>, Vec<f32>),
-    /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
-    MirrorVideo(Option<(String, std::path::PathBuf)>),
-    /// The mirrored picture's aspect ratio (the frames' padding is cropped).
-    MirrorAspect(f32),
-    /// What the control center's tiles of the core show: AirPlay (None = off or not installed,
-    /// Some(None) = on and waiting, Some(Some(sender)) = playing) and the microphone.
-    Control {
-        airplay: Option<Option<String>>,
-        /// AirPlay takes music only, no screen mirroring (the Echo Show 5).
-        airplay_audio_only: bool,
-        mic_on: bool,
-        /// The device's switch is on mute (the tile cannot turn the microphone back on).
-        mic_switch_off: bool,
-    },
-    /// The microphone's switch was moved (or Talk pressed with it on mute): its card, on or off.
-    MicSwitch(bool),
-    /// The cloud services' use: today, this month, the last days (usage.rs).
-    Usage(crate::usage::View),
-    /// A phone or a tablet mirrors its screen here (AirPlay): who and the frame's size; the
-    /// page opens when a session starts, a new size (the sender rotated) only re-lays it out.
-    /// None: the session is over, the page closes back to where it was. The frames themselves
-    /// do not come this way (the transport sets the image on the UI thread).
-    Mirror(Option<MirrorInfo>),
-}
-
-/// A screen-mirroring session (UiCommand::Mirror).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MirrorInfo {
-    /// The sender's name ("iPhone di Andrea").
-    pub source: String,
-    /// The video frame's size in pixels (at most 1280x800, the sender's aspect ratio).
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Where the microphone frames go (the wake word thread reads it for every frame).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum MicMode {
-    /// Into the wake word detector.
-    Wake = 0,
-    /// To the core, which streams them to Home Assistant.
-    Stream = 1,
-    Off = 2,
-}
-
-#[derive(Debug, Default)]
-pub struct MicControl {
-    mode: AtomicU8,
-    reset: AtomicBool,
-    /// The stop word detector runs too (the character thinks, speaks, rings or announces).
-    stop: AtomicBool,
-    /// A wake word sensitivity to apply before the next frame (0: none; 1 + the stepper's -1..=1).
-    sensitivity: AtomicU8,
-}
-
-impl MicControl {
-    pub fn mode(&self) -> MicMode {
-        match self.mode.load(Ordering::Acquire) {
-            1 => MicMode::Stream,
-            2 => MicMode::Off,
-            _ => MicMode::Wake,
-        }
-    }
-
-    pub fn set(&self, m: MicMode) {
-        self.mode.store(m as u8, Ordering::Release);
-    }
-
-    /// Asks the wake word thread to reset its detector before the next frame.
-    pub fn request_reset(&self) {
-        self.reset.store(true, Ordering::Release);
-    }
-
-    pub fn take_reset(&self) -> bool {
-        self.reset.swap(false, Ordering::AcqRel)
-    }
-
-    pub fn set_stop_listening(&self, on: bool) {
-        self.stop.store(on, Ordering::Release);
-    }
-
-    pub fn stop_listening(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
-    }
-
-    /// Asks the wake word thread to apply this sensitivity before the next frame.
-    pub fn set_wake_sensitivity(&self, s: WakeSensitivity) {
-        self.sensitivity
-            .store((s.step() + 2) as u8, Ordering::Release);
-    }
-
-    pub fn take_wake_sensitivity(&self) -> Option<WakeSensitivity> {
-        match self.sensitivity.swap(0, Ordering::AcqRel) {
-            0 => None,
-            v => Some(WakeSensitivity::from_step(v as i32 - 2)),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HaLink {
@@ -438,9 +92,6 @@ struct WakeChecking {
     /// ([`reflex::wake_check::louder`]).
     first: Option<String>,
 }
-
-/// Frames kept while a wake check runs (3 s; its two decodings take less than one together).
-const CHECK_FRAMES: usize = 150;
 
 #[derive(Debug, Clone)]
 pub struct CoreConfig {
@@ -575,12 +226,6 @@ struct AskVoice {
     stream: Option<audio::Stream>,
 }
 
-/// How long the answer's words may take after the transcript (see `on_transcript`).
-const AFTER_TRANSCRIPT: Duration = Duration::from_secs(20);
-
-/// How long the question's voice may take to come before listening starts without it.
-const ASK_VOICE_WAIT: Duration = Duration::from_millis(2500);
-
 /// An utterance held back: buffered and fed to the reflex helper while the user speaks, the
 /// helper's events judged by [`reflex::verdict`]; then either done locally or sent to Home
 /// Assistant in one burst (and live after it while the user still speaks). Also without a
@@ -695,18 +340,6 @@ const NO_REFLEXES: &str = "no reflexes";
 /// A new utterance waits at most this long for the previous run's final message.
 const PREVIOUS_RUN_CAP: Duration = Duration::from_secs(3);
 
-/// Home Assistant's error code for speech-to-text that found no words in the audio.
-const NO_TEXT_RECOGNIZED: &str = "stt-no-text-recognized";
-/// Home Assistant's speech-to-text gave no result: a real failure, or (OpenAI's) an empty text.
-const STT_STREAM_FAILED: &str = "stt-stream-failed";
-/// Home Assistant's code for a pipeline whose speech-to-text entity is not there (yet).
-const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
-/// How long after an `stt-provider-missing` the run is tried again (an integration reload).
-const PROVIDER_RETRY_AFTER: Duration = Duration::from_secs(3);
-/// Home Assistant is done with an announcement this long after its `played`.
-const ANNOUNCED_AFTER: Duration = Duration::from_millis(300);
-/// At most this much audio (samples, 30 s) is kept for that retry.
-const RETRY_KEEP_MAX: usize = 16_000 * 30;
 /// After its question, a run quiet this long is over (Home Assistant ends it in about 2 s, the
 /// model's empty answer, without a word to the satellite).
 const ASKED_QUIET: Duration = Duration::from_secs(6);
@@ -873,34 +506,6 @@ pub struct Core {
     /// An announcement during a call with do not disturb on, not known to be the other room's
     /// voice yet: it is kept, not played, until its signal comes or until then.
     held: Option<Instant>,
-}
-
-/// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
-/// Home Assistant in 1-2 s).
-const RING_VOICE_WAIT: Duration = Duration::from_millis(3000);
-
-/// The voice's pace when the length of a phrase is not known yet (Home Assistant's answer still
-/// arriving): characters a second.
-const VOICE_CHARS_PER_S: f32 = 14.0;
-/// Around the moment a word like a stop word is said, its detection is the character's own
-/// voice: from this long before (an early estimate) to this long after (the detector answers
-/// at the word's end, with its window).
-const ECHO_BEFORE_S: f32 = 2.0;
-const ECHO_AFTER_S: f32 = 3.0;
-
-/// A word like a stop word in what the character says, and when.
-#[derive(Debug, Clone, PartialEq)]
-struct Echo {
-    word: String,
-    /// When the word is said, from the start of the voice (seconds), and the voice's length
-    /// (known, or estimated from the text).
-    at_s: f32,
-    len_s: f32,
-    estimated: bool,
-    /// When the stop word was heard, from the same start (None: no start known).
-    heard_s: Option<f32>,
-    /// Inside the window around the word: the detection is ignored.
-    ignored: bool,
 }
 
 fn level_to_bar(db: f32) -> f32 {
@@ -1825,14 +1430,6 @@ impl Core {
     }
 }
 
-/// What a radio reflex does: a command for the radio and the answer's key, or only an answer
-/// (with the station's name for `{station}`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum RadioPlan {
-    Do(crate::radio::Command, &'static str, String),
-    Say(&'static str, String),
-}
-
 /// Milliseconds since the epoch.
 fn now_unix_ms() -> u64 {
     (now_unix() * 1000.0) as u64
@@ -1849,9 +1446,6 @@ pub(crate) fn local_seconds_of_day(t: i64) -> i64 {
     };
     tm.tm_hour as i64 * 3600 + tm.tm_min as i64 * 60 + tm.tm_sec as i64
 }
-
-/// The morning do not disturb lasts until (local time).
-const MORNING_HOUR: i64 = 7;
 
 pub(crate) fn dnd_default_until(now: i64, local: i64) -> u64 {
     let hour = local / 3600;
@@ -1911,11 +1505,6 @@ pub fn rss_mb() -> f64 {
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as f64;
     (pages * page / 1048576.0 * 10.0).round() / 10.0
 }
-
-/// After a house command that went through, an answer this short only confirms it ("Fatto.",
-/// "Ho acceso la luce del soggiorno."): not spoken. A question or a longer answer (something
-/// failed, or the user also asked something) still is.
-const QUIET_MAX_WORDS: usize = 8;
 
 #[cfg(test)]
 mod tests;

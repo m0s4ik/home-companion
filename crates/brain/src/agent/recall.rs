@@ -6,27 +6,6 @@
 use super::*;
 
 impl Brain {
-    /// FNV-1a of the tools as MCP lists them (names, descriptions, schemas).
-    pub(super) fn tools_hash(&self) -> String {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for t in self.mcp_tools() {
-            let one = json!([t.name, t.description, t.parameters]).to_string();
-            for b in one.bytes() {
-                h ^= b as u64;
-                h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        }
-        format!("{h:016x}")
-    }
-
-    /// Home Assistant read the tools (MCP `tools/list`).
-    pub fn tools_listed(&self) {
-        self.tools_listed_at.store(
-            crate::memory::now() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-    }
-
     /// A fact stored directly, active (tests).
     pub fn add_fact(&self, text: &str) -> i64 {
         self.mem().add_fact(text, "other", 5, None).unwrap_or(0)

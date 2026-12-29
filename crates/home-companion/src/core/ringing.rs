@@ -174,3 +174,7 @@ impl Core {
         }
     }
 }
+
+/// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
+/// Home Assistant in 1-2 s).
+const RING_VOICE_WAIT: Duration = Duration::from_millis(3000);

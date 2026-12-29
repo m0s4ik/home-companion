@@ -53,6 +53,99 @@ pub(super) fn memory_answer(id: i64, yes: bool) -> serde_json::Value {
 }
 
 impl<S: Screen> Ui<S> {
+    /// What a touch on the memories, the notes, the questions and what was done does.
+    pub(super) fn wire_brain(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_memory_delete(move |id| {
+            if let Some(ui) = ui.upgrade() {
+                ui.brain_do(memory_answer(id, false));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_memory_confirm(move |id| {
+            if let Some(ui) = ui.upgrade() {
+                ui.brain_do(memory_answer(id, true));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_memories_forget(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.brain_do(json!({"cmd": "memory.forget_all", "confirm": true}));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_job_cancel(move |id| {
+            if let Some(ui) = ui.upgrade() {
+                ui.desk.borrow_mut().reminders.retain(|r| r.0 != id);
+                ui.brain_do(json!({"cmd": "jobs.cancel", "id": id}));
+                ui.refresh_home();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_done_undo(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.undo_done();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_ask_cancel(move || {
+            if let Some(ui) = ui.upgrade() {
+                let now_ms = (ui.now() * 1000.0) as i64;
+                let c = ui.house.borrow_mut().cancel(now_ms);
+                match c {
+                    house::Cancel::No(id) => {
+                        log::info!(event = "house_answer", id = id, yes = false; "house: cancel = no to {id}");
+                        ui.send(UiEvent::QuestionAnswer { id, yes: false });
+                    }
+                    house::Cancel::Later => {
+                        log::info!(event = "house_cancel"; "house: cancel, undone when done");
+                    }
+                    house::Cancel::Undo => ui.undo_done(),
+                    house::Cancel::Nothing => {}
+                }
+                ui.render_house();
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_done_ok(move || {
+            if let Some(ui) = ui.upgrade() {
+                if ui.house.borrow_mut().close_popup() {
+                    ui.render_house();
+                }
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_ask_answered(move |yes| {
+            if let Some(ui) = ui.upgrade() {
+                // A tile's question (no brain's open): the body's own answer.
+                if ui.house.borrow().ask.is_none() {
+                    ui.board_answer(yes, "screen");
+                    return;
+                }
+                ui.house_answered(yes);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_note_delete(move |id| {
+            if let Some(ui) = ui.upgrade() {
+                log::info!(event = "notes", id = id; "note {id} removed on the screen");
+                ui.remove_later(Undo::Note(id));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_notice_ok(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.notice_done(false);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_notice_snooze(move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.notice_done(true);
+            }
+        });
+    }
+
     /// A change on the page, then the page again.
     pub(super) fn brain_do(&self, req: serde_json::Value) {
         if let Some(b) = &self.brain {
@@ -781,3 +874,47 @@ pub(super) fn memories_tile(l: &Locale, known: &str, to_confirm: usize) -> Strin
             .replace("{n}", &n.to_string()),
     }
 }
+
+/// A house event of the brain, gathered while its messages are read (BrainMsg).
+enum HouseEvent {
+    Done(i64, String, bool),
+    /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
+    /// a yes, whether it is about a command for later, whether to cancel it.
+    Ask(i64, String, Vec<String>, i64, bool, bool, bool),
+    /// A spoken yes received: id, until_ms.
+    Pending(i64, i64),
+    /// The question is over: id, answered (yes/no) or not, via, the devices that failed.
+    AskOver(i64, Option<bool>, String, Vec<String>),
+    /// Something about a command for later (later_ui.rs).
+    Later(brain_link::Later),
+    /// A new subscription: the question on screen is forgotten (the brain replays it).
+    Resubscribed,
+    /// The brain went away: what it was carrying out will not be heard of.
+    BrainGone,
+    View(brain_link::View),
+    Photo,
+}
+
+/// The nightly tidy-up's line on the "Ricordi" page.
+pub(super) fn tidy_line(l: &Locale, tidy: &serde_json::Value) -> String {
+    match tidy.get("at").and_then(serde_json::Value::as_i64) {
+        Some(at) if tidy["skipped"].as_str().unwrap_or("").is_empty() => {
+            let n = |k: &str| tidy[k].as_u64().unwrap_or(0).to_string();
+            l.text("tidy_line")
+                .replace("{t}", &local_hm(at).0)
+                .replace("{merged}", &n("merged"))
+                .replace("{updated}", &n("updated"))
+                .replace("{retired}", &n("invalidated"))
+        }
+        _ => l.text("tidy_none").to_string(),
+    }
+}
+
+/// The dialogs companion.slint draws over Home Assistant's view and the board, not under them.
+const OVER_THE_VIEW: [&str; 3] = ["pin", "panel-ask", "remote-ask"];
+
+/// The "Annulla" chip after a timer or an alarm is removed.
+pub const UNDO: Duration = Duration::from_secs(5);
+
+/// "In 10 min".
+pub const NOTICE_SNOOZE_MIN: i64 = 10;
