@@ -173,34 +173,15 @@ fn home_look_of(card: Option<Look>, paged: bool, moment: State) -> Look {
 /// A downloaded pose's animation table (`<name>.toml`): `file` (in `dir`), `size`, `frames`, `fps`,
 /// `pause` (optional) and `rect`, as an animation of character.toml.
 fn pose_animation(text: &str, dir: &Path) -> Result<Animation, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Raw {
-        file: String,
-        size: [u32; 2],
-        frames: [u32; 2],
-        fps: f32,
-        #[serde(default)]
-        pause: f32,
-        rect: [f32; 4],
-    }
-    let r: Raw = toml::from_str(text).map_err(|e| e.to_string())?;
+    let r: character::RawAnimation = toml::from_str(text).map_err(|e| e.to_string())?;
     if r.file.contains('/') || r.file.contains("..") {
         return Err(format!("file = {:?}: a file next to the pose", r.file));
     }
     if r.frames[1] <= r.frames[0] || !(r.fps > 0.0 && r.fps <= 60.0) {
         return Err("frames = [first, end] with end > first, fps 1 to 60".into());
     }
-    Ok(Animation {
-        name: anim::CARD_POSE.into(),
-        file: dir.join(r.file),
-        size: (r.size[0], r.size[1]),
-        first: r.frames[0],
-        end: r.frames[1],
-        fps: r.fps,
-        pause: r.pause,
-        rect: r.rect,
-    })
+    let file = dir.join(&r.file);
+    Ok(r.named(anim::CARD_POSE, file))
 }
 
 /// A whole picture of the character that is not a pose (the do not disturb prop), with the
@@ -2582,7 +2563,7 @@ fn city_as_weather(w: &crate::feeds::openmeteo::CityWeather, now: i64) -> (Weath
     use crate::ha::weather::{ForecastDay, ForecastHour};
     let date = |t: i64| {
         let days = (t + w.utc_offset as i64).div_euclid(86400);
-        let (y, m, d) = civil_from_days(days);
+        let (y, m, d) = crate::logger::civil_from_days(days);
         format!("{y:04}-{m:02}-{d:02}")
     };
     let mut days = w.days.iter().map(|d| ForecastDay {
@@ -2621,20 +2602,6 @@ fn city_as_weather(w: &crate::feeds::openmeteo::CityWeather, now: i64) -> (Weath
         },
         today,
     )
-}
-
-/// The civil date of a day number since 1970-01-01.
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
 }
 
 /// Home Assistant's side of the demos: invented sensors with their day, an open window and a
@@ -10423,9 +10390,9 @@ mod tests {
 
     #[test]
     fn a_city_s_days_in_its_own_time() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(20395), (2025, 11, 3));
-        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(crate::logger::civil_from_days(0), (1970, 1, 1));
+        assert_eq!(crate::logger::civil_from_days(20395), (2025, 11, 3));
+        assert_eq!(crate::logger::civil_from_days(-1), (1969, 12, 31));
         let (_, cities) = demo_cities();
         // Tokyo, nine hours ahead: at 14:25 UTC it is already the next day there.
         let (w, today) = city_as_weather(&cities[1], DEMO_NOW as i64);

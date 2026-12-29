@@ -94,16 +94,6 @@ pub struct ForecastRow {
     pub rain: String,
 }
 
-/// Days since 1970-01-01 of a civil date.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// "2026-11-08" → (days since the epoch, day of month).
 fn parse_date(date: &str) -> Option<(i64, i64)> {
     let mut p = date.get(..10)?.split('-');
@@ -112,7 +102,8 @@ fn parse_date(date: &str) -> Option<(i64, i64)> {
         p.next()?.parse().ok()?,
         p.next()?.parse().ok()?,
     );
-    ((1..=12).contains(&m) && (1..=31).contains(&d)).then(|| (days_from_civil(y, m, d), d))
+    ((1..=12).contains(&m) && (1..=31).contains(&d))
+        .then(|| (crate::logger::days_from_civil(y, m, d), d))
 }
 
 /// "LUNEDÌ" → "Lunedì".
@@ -548,7 +539,7 @@ mod tests {
 
     /// 2026-11-03 at `h`:`m` UTC.
     fn at(h: i64, m: i64) -> i64 {
-        days_from_civil(2026, 11, 3) * 86400 + h * 3600 + m * 60
+        crate::logger::days_from_civil(2026, 11, 3) * 86400 + h * 3600 + m * 60
     }
 
     fn week() -> Weather {
@@ -557,7 +548,7 @@ mod tests {
 
     #[test]
     fn evening_after_sunset_until_midnight() {
-        let day = days_from_civil(2026, 11, 3);
+        let day = crate::logger::days_from_civil(2026, 11, 3);
         let sun = |now: i64| *week().with_sample_sun(day, now).sun.as_ref().unwrap();
         // Before dawn, at midnight and in the day: now (today's sunrise is still to come, or
         // the sun is up).
@@ -615,7 +606,7 @@ mod tests {
     fn hero_now_in_the_day() {
         let now = at(14, 25);
         let w = week()
-            .with_sample_sun(days_from_civil(2026, 11, 3), now)
+            .with_sample_sun(crate::logger::days_from_civil(2026, 11, 3), now)
             .with_sample_hours(at(13, 0));
         let h = hero(&w, &locale("it"), "2026-11-03", now, &utc);
         assert_eq!(
@@ -670,7 +661,7 @@ mod tests {
     #[test]
     fn hero_tomorrow_in_the_evening() {
         let now = at(19, 10);
-        let w = week().with_sample_sun(days_from_civil(2026, 11, 3), now);
+        let w = week().with_sample_sun(crate::logger::days_from_civil(2026, 11, 3), now);
         let h = hero(&w, &locale("it"), "2026-11-03", now, &utc);
         assert!(h.tomorrow);
         assert_eq!(h.label, "Domani pioggia");

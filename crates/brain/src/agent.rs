@@ -211,6 +211,20 @@ fn note_asked(r: &mut Value, asked: Result<(i64, String), String>, needs: Needs)
 /// The ids `heard` gives its turns (the body never uses this bit).
 const LEGACY_TURN: u64 = 1 << 62;
 
+/// The `data` of a command, now or for later.
+fn data_fields() -> Value {
+    json!({"type": "object", "description": "the service's fields, only those needed",
+    "properties": {
+        "brightness_pct": {"type": "integer"},
+        "color_temp_kelvin": {"type": "integer"},
+        "position": {"type": "integer"},
+        "temperature": {"type": "number"},
+        "hvac_mode": {"type": "string"},
+        "percentage": {"type": "integer"},
+        "volume_level": {"type": "number"}
+    }})
+}
+
 /// Which devices a house command is for ([`crate::aim`]): what both tools take.
 const PLACE_WORDS: &str = "only the user's exact words that name the room or the device ('in cucina', 'the desk lamp', 'the \
      lamp in the hall', 'all the lights'), not the verb or the time, copied from this request, or from the turn \
@@ -2450,16 +2464,7 @@ impl Brain {
                     json!({
                         "entity_id": {"type": "string", "description": ENTITY_ID},
                         "service": {"type": "string"},
-                        "data": {"type": "object", "description": "the service's fields, only those needed",
-                            "properties": {
-                                "brightness_pct": {"type": "integer"},
-                                "color_temp_kelvin": {"type": "integer"},
-                                "position": {"type": "integer"},
-                                "temperature": {"type": "number"},
-                                "hvac_mode": {"type": "string"},
-                                "percentage": {"type": "integer"},
-                                "volume_level": {"type": "number"}
-                            }},
+                        "data": data_fields(),
                         "confirm_id": {"type": "integer", "description": "ignored"},
                         "place_words": {"type": "string", "description": PLACE_WORDS},
                         "area": {"type": "string", "description": AREA},

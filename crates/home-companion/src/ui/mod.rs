@@ -877,6 +877,23 @@ macro_rules! words {
     };
 }
 
+/// The days of a forecast as the generated rows (one type per renderer module).
+macro_rules! forecast_rows {
+    ($m:ident, $rows:expr) => {
+        $rows
+            .iter()
+            .map(|r| $m::ForecastRow {
+                day: r.day.as_str().into(),
+                kind: r.kind.as_str().into(),
+                condition: r.condition.as_str().into(),
+                high: r.high.as_str().into(),
+                low: r.low.as_str().into(),
+                rain: r.rain.as_str().into(),
+            })
+            .collect::<Vec<_>>()
+    };
+}
+
 macro_rules! model {
     ($v:expr) => {
         ModelRc::new(VecModel::from($v))
@@ -1323,17 +1340,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_city_condition(self, condition.into());
                 $m::CompanionWindow::set_city_high(self, text.high.as_str().into());
                 $m::CompanionWindow::set_city_low(self, text.low.as_str().into());
-                let v: Vec<$m::ForecastRow> = rows
-                    .iter()
-                    .map(|r| $m::ForecastRow {
-                        day: r.day.as_str().into(),
-                        kind: r.kind.as_str().into(),
-                        condition: r.condition.as_str().into(),
-                        high: r.high.as_str().into(),
-                        low: r.low.as_str().into(),
-                        rain: r.rain.as_str().into(),
-                    })
-                    .collect();
+                let v = forecast_rows!($m, rows);
                 $m::CompanionWindow::set_city_rows(self, model!(v));
                 $m::CompanionWindow::set_city_footer(self, footer.into());
             }
@@ -1353,17 +1360,7 @@ macro_rules! impl_screen {
                 $m::CompanionWindow::set_weather_icon(self, icon.into());
                 $m::CompanionWindow::set_weather_high(self, high.into());
                 $m::CompanionWindow::set_weather_low(self, low.into());
-                let v: Vec<$m::ForecastRow> = rows
-                    .iter()
-                    .map(|r| $m::ForecastRow {
-                        day: r.day.as_str().into(),
-                        kind: r.kind.as_str().into(),
-                        condition: r.condition.as_str().into(),
-                        high: r.high.as_str().into(),
-                        low: r.low.as_str().into(),
-                        rain: r.rain.as_str().into(),
-                    })
-                    .collect();
+                let v = forecast_rows!($m, rows);
                 $m::CompanionWindow::set_forecast_rows(self, model!(v))
             }
             fn set_choices(

@@ -395,9 +395,7 @@ impl State {
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, path)
+        crate::keep::write(path, &serde_json::to_string_pretty(self)?, false)
     }
 }
 

@@ -13,17 +13,8 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
-const EV_SYN: u16 = 0;
-const EV_KEY: u16 = 1;
-const EV_ABS: u16 = 3;
-const SYN_REPORT: u16 = 0;
-const BTN_TOUCH: u16 = 0x14a;
-const ABS_X: u16 = 0;
-const ABS_Y: u16 = 1;
-const ABS_MT_SLOT: u16 = 0x2f;
-const ABS_MT_POSITION_X: u16 = 0x35;
-const ABS_MT_POSITION_Y: u16 = 0x36;
-const ABS_MT_TRACKING_ID: u16 = 0x39;
+use webview_proto::evdev::*;
+pub use webview_proto::evdev::{find_device, map};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TouchKind {
@@ -38,64 +29,6 @@ pub struct TouchEvent {
     pub kind: TouchKind,
     pub x: f32,
     pub y: f32,
-}
-
-const fn ioc_read(nr: u64, size: u64) -> u64 {
-    (2 << 30) | (size << 16) | ((b'E' as u64) << 8) | nr
-}
-
-#[repr(C)]
-#[derive(Default, Debug, Clone, Copy)]
-struct AbsInfo {
-    value: i32,
-    minimum: i32,
-    maximum: i32,
-    fuzz: i32,
-    flat: i32,
-    resolution: i32,
-}
-
-fn abs_info(fd: i32, code: u16) -> Option<AbsInfo> {
-    let mut info = AbsInfo::default();
-    let req = ioc_read(0x40 + code as u64, std::mem::size_of::<AbsInfo>() as u64);
-    // SAFETY: EVIOCGABS writes one input_absinfo into the struct passed.
-    let r = unsafe { libc::ioctl(fd, req as _, &mut info) };
-    (r == 0 && info.maximum > info.minimum).then_some(info)
-}
-
-fn has_abs(fd: i32, code: u16) -> bool {
-    let mut bits = [0u8; 8];
-    let req = ioc_read(0x20 + EV_ABS as u64, bits.len() as u64);
-    // SAFETY: EVIOCGBIT writes at most `bits.len()` bytes.
-    let r = unsafe { libc::ioctl(fd, req as _, bits.as_mut_ptr()) };
-    r >= 0 && bits[(code / 8) as usize] & (1 << (code % 8)) != 0
-}
-
-/// The first `/dev/input/event*` with multi-touch position axes.
-pub fn find_device() -> Option<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir("/dev/input")
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("event"))
-        })
-        .collect();
-    v.sort();
-    v.into_iter()
-        .find(|p| std::fs::File::open(p).is_ok_and(|f| has_abs(f.as_raw_fd(), ABS_MT_POSITION_X)))
-}
-
-/// Normalized panel coordinates (0..1) → landscape logical pixels, for a picture turned by
-/// `rotation` degrees clockwise onto the panel.
-pub fn map(u: f32, v: f32, rotation: u32, w: f32, h: f32) -> (f32, f32) {
-    let (u, v) = (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
-    match rotation {
-        90 => (v * w, (1.0 - u) * h),
-        180 => ((1.0 - u) * w, (1.0 - v) * h),
-        270 => ((1.0 - v) * w, u * h),
-        _ => (u * w, v * h),
-    }
 }
 
 /// Starts the reader thread; `size` is the window in logical pixels. Returns the device used.
@@ -197,12 +130,5 @@ mod tests {
         assert_eq!(map(0.0, 1.0, 270, 1280.0, 800.0), (0.0, 0.0));
         assert_eq!(map(0.5, 0.5, 180, 1280.0, 800.0), (640.0, 400.0));
         assert_eq!(map(0.25, 0.75, 0, 1280.0, 800.0), (320.0, 600.0));
-    }
-
-    #[test]
-    fn ioctl_numbers() {
-        // EVIOCGABS(ABS_MT_POSITION_X) and EVIOCGBIT(EV_ABS, 8) as in <linux/input.h>.
-        assert_eq!(ioc_read(0x40 + 0x35, 24), 0x80184575);
-        assert_eq!(ioc_read(0x20 + 3, 8), 0x80084523);
     }
 }

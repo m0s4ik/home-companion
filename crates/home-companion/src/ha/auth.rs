@@ -273,24 +273,9 @@ fn parse_response(raw: &[u8]) -> io::Result<(u16, Vec<u8>)> {
     });
     let mut body = raw[end + 4..].to_vec();
     if chunked {
-        body = dechunk(&body).ok_or_else(|| bad("bad chunked body"))?;
+        body = httpd::dechunk(&body).ok_or_else(|| bad("bad chunked body"))?;
     }
     Ok((status, body))
-}
-
-fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n")?;
-        let size = std::str::from_utf8(&b[..eol]).ok()?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        b = &b[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(b.get(..size)?);
-        b = b.get(size + 2..)?;
-    }
 }
 
 /// Home Assistant's answer to `/auth/token` as tokens. `refresh_token` is kept when the answer

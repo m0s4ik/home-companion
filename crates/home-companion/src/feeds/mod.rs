@@ -553,6 +553,22 @@ impl Worker {
         }
     }
 
+    /// Waits until Yahoo may be asked again (three seconds after the last time) and takes the turn:
+    /// the host in use.
+    fn yahoo_turn(&mut self) -> Host {
+        let wait = self.last_yahoo + plan::YAHOO_GAP - self.clock();
+        if wait > 0.0 && wait.is_finite() {
+            std::thread::sleep(Duration::from_secs_f64(wait.min(plan::YAHOO_GAP)));
+        }
+        let now = self.clock();
+        self.last_yahoo = now;
+        if self.host.second(now) {
+            Host::Yahoo2
+        } else {
+            Host::Yahoo
+        }
+    }
+
     fn clock(&self) -> f64 {
         self.start.elapsed().as_secs_f64()
     }
@@ -567,7 +583,7 @@ impl Worker {
                 Ok(Cmd::Config(c)) => self.configure(c, self.clock()),
                 Ok(Cmd::Active(on)) => self.set_active(on, self.clock()),
                 Ok(Cmd::Search(id, what, q, lang)) => {
-                    let st = self.search(what, &q, &lang, self.clock());
+                    let st = self.search(what, &q, &lang);
                     let found = match &st {
                         SearchState::Done(f) if !f.is_empty() => Some(f.clone()),
                         _ => None,
@@ -842,25 +858,15 @@ impl Worker {
     }
 
     /// A search, done now: the markets (Yahoo, then the biggest coins) or the cities.
-    fn search(&mut self, what: What, q: &str, lang: &str, now: f64) -> SearchState {
+    fn search(&mut self, what: What, q: &str, lang: &str) -> SearchState {
         let mut found: Vec<Found> = Vec::new();
         let mut answered = false;
         match what {
             What::Quote => {
                 // Three seconds after the last Yahoo request (waited here: a search is rare),
                 // on the host in use.
-                let wait = self.last_yahoo + plan::YAHOO_GAP - now;
-                if wait > 0.0 && wait.is_finite() {
-                    std::thread::sleep(Duration::from_secs_f64(wait.min(plan::YAHOO_GAP)));
-                }
                 {
-                    let now = self.clock();
-                    self.last_yahoo = now;
-                    let host = if self.host.second(now) {
-                        Host::Yahoo2
-                    } else {
-                        Host::Yahoo
-                    };
+                    let host = self.yahoo_turn();
                     if let Outcome::Ok(b) = self.fetch.get(&yahoo::search_url(host, q))
                         && let Ok(hits) = yahoo::parse_search(&b)
                     {
@@ -935,18 +941,7 @@ impl Worker {
             })
             .collect();
         if !symbols.is_empty() {
-            let now = self.clock();
-            let wait = self.last_yahoo + plan::YAHOO_GAP - now;
-            if wait > 0.0 && wait.is_finite() {
-                std::thread::sleep(Duration::from_secs_f64(wait.min(plan::YAHOO_GAP)));
-            }
-            let now = self.clock();
-            self.last_yahoo = now;
-            let host = if self.host.second(now) {
-                Host::Yahoo2
-            } else {
-                Host::Yahoo
-            };
+            let host = self.yahoo_turn();
             if let Outcome::Ok(b) = self.fetch.get(&yahoo::spark_url(host, &symbols))
                 && let Ok(q) = yahoo::parse_spark(&b, &symbols, unix)
             {

@@ -14,6 +14,7 @@
 pub mod grammar;
 pub mod proto;
 pub mod slots;
+pub mod text;
 pub mod vad;
 pub mod verdict;
 pub mod wake_check;

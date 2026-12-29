@@ -103,7 +103,7 @@ fn parse_rest(raw: &[u8]) -> Result<Rest, String> {
     let body = &raw[end + 4..];
     let whole = "the answer was cut off";
     let body = if header("transfer-encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
-        dechunk(body).ok_or(whole)?
+        httpd::dechunk(body).ok_or(whole)?
     } else {
         match header("content-length").and_then(|n| n.parse::<usize>().ok()) {
             Some(n) => body.get(..n).ok_or(whole)?.to_vec(),
@@ -115,21 +115,6 @@ fn parse_rest(raw: &[u8]) -> Result<Rest, String> {
         text: String::from_utf8_lossy(&body).into_owned(),
         date: header("date").and_then(http_date),
     })
-}
-
-fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n")?;
-        let size = std::str::from_utf8(&b[..eol]).ok()?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        b = &b[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(b.get(..size)?);
-        b = b.get(size.checked_add(2)?..)?;
-    }
 }
 
 /// `Sun, 08 Nov 2026 15:00:00 GMT` as seconds since the epoch.

@@ -413,16 +413,34 @@ pub fn preferred_voices(dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// An animation's table, in character.toml and next to a downloaded pose. `frames`: first and end
+/// (excluded); nothing here is checked.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawAnimation {
-    file: String,
-    size: [u32; 2],
-    frames: [u32; 2],
-    fps: f32,
+pub struct RawAnimation {
+    pub file: String,
+    pub size: [u32; 2],
+    pub frames: [u32; 2],
+    pub fps: f32,
     #[serde(default)]
-    pause: f32,
-    rect: [f32; 4],
+    pub pause: f32,
+    pub rect: [f32; 4],
+}
+
+impl RawAnimation {
+    /// The animation called `name`, its frames in `file`.
+    pub fn named(&self, name: &str, file: PathBuf) -> Animation {
+        Animation {
+            name: name.into(),
+            file,
+            size: (self.size[0], self.size[1]),
+            first: self.frames[0],
+            end: self.frames[1],
+            fps: self.fps,
+            pause: self.pause,
+            rect: self.rect,
+        }
+    }
 }
 
 /// Characters the screen fonts carry (characters/README.md, "Text").
@@ -653,19 +671,7 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
                 Err(e) => errors.push(format!("{what}: {}: {e}", a.file)),
             }
         }
-        animations.insert(
-            name.clone(),
-            Animation {
-                name: name.clone(),
-                file,
-                size: (a.size[0], a.size[1]),
-                first: a.frames[0],
-                end: a.frames[1],
-                fps: a.fps,
-                pause: a.pause,
-                rect: a.rect,
-            },
-        );
+        animations.insert(name.clone(), a.named(name, file));
     }
 
     let lamp = raw.lamp.as_ref().map(|l| {

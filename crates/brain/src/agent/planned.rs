@@ -360,16 +360,7 @@ pub(super) fn spec() -> ToolSpec {
             "except": {"type": "array", "items": {"type": "string"}, "description": super::EXCEPT},
             "domain": {"type": "string", "description": "light, switch, cover… when no entity_id is given (default light)"},
             "service": {"type": "string", "description": "as in home_control: turn_off, open_cover, set_cover_position…"},
-            "data": {"type": "object", "description": "the service's fields, only those needed",
-                "properties": {
-                    "brightness_pct": {"type": "integer"},
-                    "color_temp_kelvin": {"type": "integer"},
-                    "position": {"type": "integer"},
-                    "temperature": {"type": "number"},
-                    "hvac_mode": {"type": "string"},
-                    "percentage": {"type": "integer"},
-                    "volume_level": {"type": "number"}
-                }},
+            "data": super::data_fields(),
             "when": {"type": "string", "description": "RFC 3339 on this home's clock, e.g. 2026-11-05T18:00:00+01:00, worked out from 'Now' in your context: with a day or a repeat the hour as the user said it ('domani alle 8' = 08:00, 'alle 8 di sera' = 20:00); with neither, and no morning or evening ('alle otto'), the next time that hour comes: at 18:00 it is 20:00 today, at 21:00 08:00 tomorrow; in doubt, say in the answer which you took. With repeat: the first time"},
             "repeat": {"type": "string", "enum": ["once", "daily", "weekly", "weekdays", "weekend"],
                 "description": "once (default); daily; weekly (the weekday of when); weekdays (Monday to Friday: 'ogni giorno feriale', 'every weekday' is NOT daily); weekend (Saturday and Sunday). Nothing else: for other days, one weekly call each"},

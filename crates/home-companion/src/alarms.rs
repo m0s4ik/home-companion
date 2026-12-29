@@ -238,15 +238,9 @@ impl Alarms {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let r = (|| -> std::io::Result<()> {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let tmp = path.with_extension("json.tmp");
-            let text = serde_json::to_string_pretty(&self.list).map_err(std::io::Error::other)?;
-            std::fs::write(&tmp, text)?;
-            std::fs::rename(&tmp, path)
-        })();
+        let r = serde_json::to_string_pretty(&self.list)
+            .map_err(std::io::Error::other)
+            .and_then(|text| crate::keep::write(path, &text, false));
         if let Err(e) = r {
             log::warn!("{}: {e}: alarms not saved", path.display());
         }

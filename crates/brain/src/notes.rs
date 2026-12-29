@@ -56,26 +56,7 @@ impl From<rusqlite::Error> for NoteError {
 /// A note's text: line breaks and tabs become spaces, other control characters and the
 /// bidirectional overrides go, spaces are squeezed; 1 to [`MAX_CHARS`] characters.
 pub fn clean(text: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = !out.is_empty();
-            continue;
-        }
-        if c.is_control()
-            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
-        {
-            continue;
-        }
-        if space {
-            out.push(' ');
-            space = false;
-        }
-        out.push(c);
-    }
-    let n = out.chars().count();
-    (1..=MAX_CHARS).contains(&n).then_some(out)
+    reflex::text::one_line(text, MAX_CHARS)
 }
 
 pub fn list(db: &Connection) -> rusqlite::Result<Vec<Note>> {

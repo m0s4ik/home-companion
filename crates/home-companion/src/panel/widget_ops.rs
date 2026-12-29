@@ -124,25 +124,7 @@ pub const MAX_NOTE: usize = 280;
 /// A note's text from the panel: one line (breaks and tabs become spaces), no control or
 /// bidirectional characters, spaces squeezed, 1 to [`MAX_NOTE`] characters.
 pub fn clean_note(text: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut space = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            space = !out.is_empty();
-            continue;
-        }
-        if c.is_control()
-            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}')
-        {
-            continue;
-        }
-        if space {
-            out.push(' ');
-            space = false;
-        }
-        out.push(c);
-    }
-    (1..=MAX_NOTE).contains(&out.chars().count()).then_some(out)
+    reflex::text::one_line(text, MAX_NOTE)
 }
 
 /// The words of a search, trimmed, when they are fine for `what`.

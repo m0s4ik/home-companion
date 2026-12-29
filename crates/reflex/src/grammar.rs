@@ -841,12 +841,7 @@ fn fold(s: &str) -> String {
     let mapped: String = s
         .to_lowercase()
         .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
+        .map(|c| match crate::text::unaccented(c) {
             '\'' | '’' => '\'',
             c if c.is_alphanumeric() => c,
             _ => ' ',

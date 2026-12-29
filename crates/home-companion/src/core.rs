@@ -1818,21 +1818,8 @@ impl Core {
         let t = Instant::now();
         let mut ok = self.open_pipeline();
         let mut frames = 0u64;
-        for (i, chunk) in sent.chunks(reflex::vad::FRAME).enumerate() {
-            if !ok {
-                break;
-            }
-            self.chunk_buf.clear();
-            for s in chunk {
-                self.chunk_buf.extend_from_slice(&s.to_le_bytes());
-            }
-            let ts = (i * audio::FRAME_MS as usize) as i64;
-            ok = self
-                .d
-                .sender
-                .send_chunk(&AudioFormat::MIC, Some(ts), &self.chunk_buf)
-                .is_ok();
-            frames += 1;
+        if ok {
+            (ok, frames) = self.send_burst(&sent);
         }
         log::info!(event = "pipeline_retry_sent", audio_s = sent.len() as f64 / 16_000.0, over = self.phase == Phase::Thinking, burst_ms = t.elapsed().as_secs_f64() * 1000.0; "the run again: {:.1} s of audio", sent.len() as f64 / 16_000.0);
         if let Some(c) = &mut self.conv {
@@ -1851,6 +1838,38 @@ impl Core {
                 c.audio_stop_sent = true;
             }
             self.think_deadline = Some(Instant::now() + self.cfg.think_timeout);
+        }
+    }
+
+    /// Audio kept until now, to Home Assistant in one go, stamped from 0: whether it all went, and
+    /// the frames sent.
+    fn send_burst(&mut self, audio: &[i16]) -> (bool, u64) {
+        let mut frames = 0u64;
+        for (i, chunk) in audio.chunks(reflex::vad::FRAME).enumerate() {
+            self.chunk_buf.clear();
+            for s in chunk {
+                self.chunk_buf.extend_from_slice(&s.to_le_bytes());
+            }
+            let ts = (i * audio::FRAME_MS as usize) as i64;
+            let sent = self
+                .d
+                .sender
+                .send_chunk(&AudioFormat::MIC, Some(ts), &self.chunk_buf);
+            frames += 1;
+            if sent.is_err() {
+                return (false, frames);
+            }
+        }
+        (true, frames)
+    }
+
+    /// The microphone's stream ended formally (`audio-stop`), if it is still open and nothing was
+    /// understood yet (Home Assistant ignores it once its own end of speech came).
+    fn end_stream(&mut self) {
+        let Some(c) = &mut self.conv else { return };
+        if !c.audio_stop_sent && c.transcript_at.is_none() {
+            c.audio_stop_sent = true;
+            self.send(&Message::AudioStop { timestamp: None });
         }
     }
 
@@ -2774,21 +2793,8 @@ impl Core {
         let t = Instant::now();
         let mut ok = self.open_pipeline();
         let mut frames = 0u64;
-        for (i, chunk) in said.chunks(reflex::vad::FRAME).enumerate() {
-            if !ok {
-                break;
-            }
-            self.chunk_buf.clear();
-            for s in chunk {
-                self.chunk_buf.extend_from_slice(&s.to_le_bytes());
-            }
-            let ts = (i * audio::FRAME_MS as usize) as i64;
-            ok = self
-                .d
-                .sender
-                .send_chunk(&AudioFormat::MIC, Some(ts), &self.chunk_buf)
-                .is_ok();
-            frames += 1;
+        if ok {
+            (ok, frames) = self.send_burst(&said);
         }
         if let Some(c) = &mut self.conv {
             if !c.no_retry {
@@ -4728,16 +4734,9 @@ impl Core {
         }
         match self.phase {
             Phase::Thinking => {
-                let end_stream = self
-                    .conv
-                    .as_ref()
-                    .is_some_and(|c| !c.audio_stop_sent && c.transcript_at.is_none());
-                if end_stream {
-                    self.send(&Message::AudioStop { timestamp: None });
-                }
+                self.end_stream();
                 if let Some(c) = &mut self.conv {
                     c.policy = AnswerPolicy::Swallow(Swallow::Asked);
-                    c.audio_stop_sent |= end_stream;
                 }
             }
             _ => {
@@ -5046,16 +5045,9 @@ impl Core {
                 // The pipeline cannot be cancelled (design section 3): the answer is swallowed.
                 // Before the transcript, our microphone stream is also ended formally with
                 // `audio-stop` (Home Assistant ignores it once its own end of speech came).
-                let end_stream = self
-                    .conv
-                    .as_ref()
-                    .is_some_and(|c| !c.audio_stop_sent && c.transcript_at.is_none());
-                if end_stream {
-                    self.send(&Message::AudioStop { timestamp: None });
-                }
+                self.end_stream();
                 if let Some(c) = &mut self.conv {
                     c.swallow(Swallow::Stopped);
-                    c.audio_stop_sent |= end_stream;
                 }
                 self.silence_turn();
                 self.go_idle();
