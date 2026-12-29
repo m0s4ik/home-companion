@@ -21,7 +21,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | Crate | What |
 |---|---|
 | `crates/home-companion` | the body: state machine (`core.rs`), Wyoming satellite, reflexes, timers, the screen (`ui/`: `screen.rs` controller, `cards.rs`, `board.rs` the board's tiles, renderers fbdev/GPU/window/headless, `webview/` for the Home Assistant view), `ha/` (setup, the WebSocket hub), `panel/` (the browser panel's requests, the remote screen), `feeds/` (the widget's markets and other cities, through `curl`) |
-| `crates/spike-ui/ui/*.slint` | the screen layout (Slint), used by `home-companion` |
+| `crates/home-companion/ui` | the screen layout (Slint), its fonts and icons |
 | `crates/audio` | one owner of speaker and microphone (ALSA on Linux, `cpal` elsewhere) |
 | `crates/wakeword` | microWakeWord models on TensorFlow Lite Micro |
 | `crates/reflex` | the closed Vosk grammar (`characters/*/grammar/<lang>.toml`) and the `home-companion-reflex` helper |
@@ -32,7 +32,6 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `crates/httpd` | the small HTTP/1.1 server pieces (request limits, answers) of the QR link, the brain's MCP server and the panel |
 | `crates/character`, `crates/locale` | character packages (`characters/`), the body's words (`locales/`) |
 | `crates/webview-*` | the protocol and test tools of the Home Assistant view helper (`web/`, C) |
-| `crates/spike-*` | M0 experiments, kept for measurements |
 
 ## Commands
 

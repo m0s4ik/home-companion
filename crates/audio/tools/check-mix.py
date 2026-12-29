@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
-"""Checks a mix written by `spike-audio play --backend file`: 48000 Hz S16, and an 880 Hz
+"""Checks a mix written by `audio-bench play --backend file`: 48000 Hz S16, and an 880 Hz
 beep starting at each expected time (within the tolerance), found with a matched filter
 so that an answer playing underneath does not fool it. Pure standard library.
 

@@ -4,8 +4,8 @@
 # The body's screen: the quiet desk
 
 The visual system of the companion screen and the specification of what is built:
-`crates/spike-ui/ui/companion.slint` (the screens), `crates/spike-ui/ui/casa.slint` (Home Assistant's view),
-`crates/spike-ui/ui/design/` (tokens, components, icons) and `crates/home-companion/src/ui/` (the data). Golden
+`crates/home-companion/ui/companion.slint` (the screens), `crates/home-companion/ui/casa.slint` (Home Assistant's view),
+`crates/home-companion/ui/design/` (tokens, components, icons) and `crates/home-companion/src/ui/` (the data). Golden
 screenshots of every screen: `crates/home-companion/fixtures/golden/` (`home-companion --simulator --state <name>`,
 the names are in `crates/home-companion/tools/shoot-golden.sh`). The rest of the design is in [design.md](design.md).
 

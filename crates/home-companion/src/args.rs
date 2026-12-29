@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The command line (hand-rolled, as the spikes do).
+//! The command line (hand-rolled).
 
 use std::path::PathBuf;
 

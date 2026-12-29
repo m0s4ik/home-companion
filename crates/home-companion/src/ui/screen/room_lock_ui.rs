@@ -1366,7 +1366,7 @@ pub(super) mod tests {
         }
         // One nobody thought of asks for the PIN.
         assert!(!page_free("a-page-added-later"));
-        let src = include_str!("../../../../spike-ui/ui/companion.slint");
+        let src = include_str!("../../../ui/companion.slint");
         for pat in ["dialog == \"", "dialog = \""] {
             for (i, _) in src.match_indices(pat) {
                 let name = src[i + pat.len()..].split('"').next().unwrap();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! ALSA pcm backend (interleaved S16_LE, blocking), from spike-audio, measured on the device:
+//! ALSA pcm backend (interleaved S16_LE, blocking), measured on the device:
 //! period from the configuration, buffer 4 periods, playback start threshold 2 periods,
 //! EPIPE -> snd_pcm_prepare (counted), ESTRPIPE -> resume loop.
 //!

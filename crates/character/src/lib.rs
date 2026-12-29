@@ -426,7 +426,7 @@ struct RawAnimation {
 }
 
 /// Characters the screen fonts carry (characters/README.md, "Text").
-/// Keep in step with `glyphs` in crates/spike-ui/ui/companion.slint.
+/// Keep in step with `glyphs` in crates/home-companion/ui/companion.slint.
 pub fn printable(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}' | '…' | '–' | '—' | '•')
 }

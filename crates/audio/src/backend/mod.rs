@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Playback and capture backends behind two small traits (from spike-audio): ALSA, cpal,
+//! Playback and capture backends behind two small traits: ALSA, cpal,
 //! null and WAV files. Only pcm devices are opened here; there is no mixer-control code.
 
 #[cfg(all(target_os = "linux", feature = "alsa"))]

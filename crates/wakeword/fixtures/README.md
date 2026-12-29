@@ -11,7 +11,7 @@ the wake word files (`alfred/`, `nabu/`) are padded with 1 s of silence before a
 |---|---|---|
 | `alfred/` | "alfred", "ehi alfred", "hey alfred", "okay alfred" (12 files, ~4 s each) | `en_US-amy-medium`, `en_US-lessac-medium`, `it_IT-paola-medium` |
 | `negatives/` | Italian sentences without the wake word (1.5-2.3 s, not padded): `fuori1` "accendi la luce in cucina", `fuori2` "che tempo farà domani a milano", `fuori3` "raccontami una barzelletta", `ora` "che ore sono" | `it_IT-paola-medium` |
-| `nabu/` | "okay nabu" positives from the M0 spike (`crates/spike-native/tools/make-wavs.sh`): plain, comma, fast, slow variants | amy, lessac |
+| `nabu/` | "okay nabu" positives from the M0 spike ([`make-wavs.sh`](https://github.com/m0s4ik/home-companion/tree/v0.7.0/crates/spike-native/tools/make-wavs.sh)): plain, comma, fast, slow variants | amy, lessac |
 | `okay_nabu/` | the official `okay_nabu` v2 model and manifest, a regression reference (not CC0: see below) | |
 
 `okay_nabu/okay_nabu.json` and `okay_nabu/okay_nabu.tflite` come unmodified from

@@ -538,7 +538,7 @@ pub(super) mod tests {
 
     /// Every page companion.slint draws, by the names it compares the page with.
     pub(in crate::ui::screen) fn slint_pages() -> std::collections::BTreeSet<String> {
-        let src = include_str!("../../../../spike-ui/ui/companion.slint");
+        let src = include_str!("../../../ui/companion.slint");
         let mut pages = std::collections::BTreeSet::new();
         for pat in ["page == \"", "page = \""] {
             for (i, _) in src.match_indices(pat) {

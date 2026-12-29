@@ -131,8 +131,8 @@ pub fn sine(rate: u32, freq: f64, n: usize, amp: f64, phase: f64) -> Vec<i16> {
         .collect()
 }
 
-/// Quadratic matched filter for an 880 Hz, 200 ms beep with 10 ms fades (spike-audio's
-/// check-mix.py): (onset frame, level in dBFS) of the best match within `span` around `t`.
+/// Quadratic matched filter for an 880 Hz, 200 ms beep with 10 ms fades (as tools/check-mix.py):
+/// (onset frame, level in dBFS) of the best match within `span` around `t`.
 pub fn find_beep(left: &[i16], rate: u32, t: f64, span: f64) -> (usize, f64) {
     let n_t = rate as usize / 5;
     let fade = rate as usize / 100;

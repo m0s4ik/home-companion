@@ -5,7 +5,7 @@
 # Builds webrtc-audio-processing 2.1 for aarch64 (the device) as one shared library with
 # abseil linked in statically, into crates/audio/third_party/wap-aarch64/ (git-ignored).
 # The `bundled` feature of webrtc-audio-processing-sys runs meson without a cross file, so
-# its objects come out x86_64 (measured in M0, spike-audio); the crate feature
+# its objects come out x86_64 (measured in M0); the crate feature
 # `webrtc-system` then links against this library through pkg-config.
 #
 # Needs: meson, ninja, aarch64-linux-gnu-gcc/g++, network once (meson fetches abseil).

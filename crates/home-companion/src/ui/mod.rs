@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The companion screen: crates/spike-ui/ui/companion.slint compiled once by build.rs, with
+//! The companion screen: crates/home-companion/ui/companion.slint compiled once by build.rs, with
 //! fonts and icons embedded as files, for both renderers (`gpu` is the same module as `sw`).
 //! [`Screen`] is what the body uses of the generated `CompanionWindow`; every other piece of UI
 //! code is generic over it.

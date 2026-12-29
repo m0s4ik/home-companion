@@ -4,7 +4,7 @@
 # audio
 
 One owner of the speaker and the microphone for `home-companion` (design section 2, M1). It grew out of
-[`spike-audio`](../spike-audio/README.md), whose numbers were measured on the ThinkSmart View in M0:
+[`spike-audio`](https://github.com/m0s4ik/home-companion/tree/v0.7.0/crates/spike-audio), whose numbers were measured on the ThinkSmart View in M0:
 the pcm kept open costs 0.5 % of a core at 20 ms periods with 60 ms queued and no underruns, closing it
 between sounds loses short sounds, and the full WebRTC chain (AEC3 + NS + AGC2) costs 28 % of a core,
 a no-go. This crate keeps the pcm open, mixes everything itself and offers WebRTC **AGC2 only**, off
@@ -94,7 +94,7 @@ card to the same two threads:
 - `""`, `"default"` and ALSA names (`hw:...`) select the host's default devices; other names match the
   device's description or id.
 - **Dependency note:** cpal 0.18 (the latest release) depends on alsa 0.11 / alsa-sys 0.4, which cannot
-  share a workspace with alsa 0.12 / alsa-sys 0.6 (this crate and spike-audio; `links = "alsa"`), even as
+  share a workspace with alsa 0.12 / alsa-sys 0.6 (this crate; `links = "alsa"`), even as
   an optional dependency. cpal's master (0.19.0, unreleased) moved to alsa 0.12, so the crate pins it by
   git revision (`Cargo.toml`); switch to the crates.io release once 0.19 is published.
 
@@ -126,7 +126,7 @@ feature is missing: `Error::Feature("alsa" | "cpal")`.
 export PATH=$HOME/.cargo/bin:$PATH CARGO_BUILD_JOBS=2
 cargo build -p audio --release --all-targets --features cpal
 cargo test -p audio --release                      # never opens a sound device (null and file backends)
-cargo test -p audio --release --features webrtc    # + the AGC test (bundled WebRTC; ninja without -j: see spike-audio)
+cargo test -p audio --release --features webrtc    # + the AGC test (bundled WebRTC; ninja without -j)
 cargo clippy -p audio --all-targets --features cpal -- -D warnings
 PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PKG_CONFIG_ALLOW_CROSS=1 \
   cargo build -p audio --release --target aarch64-unknown-linux-gnu --bin audio-bench
@@ -159,7 +159,7 @@ Fixtures (`fixtures/`, made by `tools/make-fixtures.sh` with `sox -R`, 226 KB): 
 B=target/release/audio-bench
 $B probe --device hw:0,0 --capture-device hw:0,1          # device: what the pcms accept, no sound
 $B play --backend file --playback-file mix.wav --no-realtime --cues --seconds 6
-python3 -I crates/spike-audio/tools/check-mix.py mix.wav 1.0 2.5    # or AUDIO_MIX_WAV=mix.wav cargo test --test mix
+python3 -I crates/audio/tools/check-mix.py mix.wav 1.0 2.5    # or AUDIO_MIX_WAV=mix.wav cargo test --test mix
 $B duplex --backend null --seconds 3
 $B duplex --backend file --capture-file crates/audio/fixtures/speech-16k.wav --capture-channels 1 --no-realtime --agc
 $B levels --backend alsa --seconds 30                      # device: left/right/average every second

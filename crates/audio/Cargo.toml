@@ -36,7 +36,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 webrtc-audio-processing = { version = "2.1", optional = true }
 # cpal 0.18 (the latest release) depends on alsa 0.11 / alsa-sys 0.4, which cannot coexist with
-# alsa 0.12 / alsa-sys 0.6 (used here and by spike-audio) in one workspace (`links = "alsa"`).
+# alsa 0.12 / alsa-sys 0.6 (used here) in one workspace (`links = "alsa"`).
 # cpal's master (0.19.0, unreleased) moved to alsa 0.12: pinned until 0.19 is on crates.io.
 cpal = { git = "https://github.com/RustAudio/cpal", rev = "5eadda51028b1814c9562aaf706a88db4427d788", optional = true }
 

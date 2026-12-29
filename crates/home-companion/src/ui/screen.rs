@@ -2,10 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The UI thread's side of the body: character and language on the screen, the commands of
-//! the core applied to it, the clock. `load_pose`, `set_character`, `set_language`,
-//! `set_mouth`, `set_body_text`, `local_now` and `save_png` are copied from
-//! crates/spike-ui/src/bin/companion-sim.rs (a binary: copying is the only way to share them),
-//! made generic over [`Screen`].
+//! the core applied to it, the clock.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -5199,8 +5196,7 @@ impl<S: Screen> Ui<S> {
                     0.33, 0.27, 0.20,
                 ];
                 self.screen.set_music_spectrum(&BANDS, &PEAKS);
-                let design =
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../spike-ui/ui/design");
+                let design = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/design");
                 if d.music_wide {
                     self.screen
                         .set_music_cover(load_cover(&design.join("cover-sample-wide.png")), false);

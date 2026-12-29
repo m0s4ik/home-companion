@@ -63,7 +63,7 @@ httpd = { path = "../httpd" }
 # The gates of the house, the same table as the brain's (the board's tiles).
 safety = { path = "../safety" }
 
-# As spike-ui: fontconfig is opened with dlopen, not linked (the device has none; our fonts are
+# Fontconfig is opened with dlopen, not linked (the device has none; our fonts are
 # embedded).
 [target.'cfg(target_os = "linux")'.dependencies]
 fontique = { version = "0.11", default-features = false, features = ["fontconfig-dlopen"] }

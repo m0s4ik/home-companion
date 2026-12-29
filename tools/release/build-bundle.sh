@@ -72,7 +72,7 @@ if git status --porcelain --untracked-files=no | grep -q .; then DIRTY=+dirty; f
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_BUILD_JOBS="${JOBS:-6}"
 export PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PKG_CONFIG_ALLOW_CROSS=1
 
-VOSK=crates/spike-native/third_party/vosk/aarch64/libvosk.so
+VOSK=crates/reflex/third_party/vosk/aarch64/libvosk.so
 # build PART DIR: the part's programs, stripped, in DIR
 build() {
     case "$1" in
@@ -99,7 +99,7 @@ build() {
 from() { echo "home-companion $VERSION, commit $COMMIT$DIRTY, $(rustc -V)"; }
 
 case "$ONLY" in
-'' | helpers) [ -f "$VOSK" ] || crates/spike-native/tools/fetch-vosk.sh ;;
+'' | helpers) [ -f "$VOSK" ] || crates/reflex/tools/fetch-vosk.sh ;;
 esac
 if [ -n "$ONLY" ]; then
     echo "== $ONLY ($TARGET)"

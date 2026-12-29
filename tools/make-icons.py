@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 """Writes the body's icons as SVG files, one per (name, size), and icons.slint: a global of
-`image` properties (`Icons.home-48`), into crates/spike-ui/ui/design/.
+`image` properties (`Icons.home-48`), into crates/home-companion/ui/design/.
 
 Slint draws an SVG `Image` by rasterizing it with resvg at the item's size (femtovg and the
 software renderer with embedded files: at run time), then `colorize` tints it. One file per size
@@ -20,7 +20,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-UI = os.path.join(ROOT, "crates/spike-ui/ui/design")
+UI = os.path.join(ROOT, "crates/home-companion/ui/design")
 
 # name -> sizes used. 48: the action band and tiles (seen across the room); 44: inside the gold
 # disc; 40: the page header; 32: cards, weather, status; 28: rows, the HUD, in-card controls;

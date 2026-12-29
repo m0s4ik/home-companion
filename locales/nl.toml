@@ -193,7 +193,7 @@ weather_windy = "Winderig"
 weather_windy_variant = "Winderig en bewolkt"
 weather_exceptional = "Uitzonderlijk"
 
-# "Casa": Home Assistant's own frontend (crates/spike-ui/ui/casa.slint)
+# "Casa": Home Assistant's own frontend (crates/home-companion/ui/casa.slint)
 casa_home = "Thuis"
 casa_page_error = "De pagina van Home Assistant ging niet open."
 casa_page_timeout = "De pagina van Home Assistant is niet klaar met laden."

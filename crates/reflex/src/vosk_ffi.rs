@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! Hand-written bindings to the prebuilt libvosk.so (vosk-api 0.3.45, vosk_api.h, Apache-2.0):
-//! only the calls the reflex helper needs (crates/spike-native measured them in M0). Compiled into
+//! only the calls the reflex helper needs (measured in M0). Compiled into
 //! the home-companion-reflex binary only (`--features vosk`), never into the library or the body.
 
 use std::ffi::{CStr, CString, c_char, c_float, c_int};
