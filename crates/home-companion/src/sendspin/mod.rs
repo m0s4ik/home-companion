@@ -172,7 +172,6 @@ pub type Events = Box<dyn Fn(Event) -> bool + Send>;
 
 #[derive(Debug)]
 enum Command {
-    Duck(bool),
     Remote(Remote),
     Yield,
     Volume { percent: u8, by_hand: bool },
@@ -184,8 +183,9 @@ enum Command {
 }
 
 /// What the thread shows of itself.
-#[derive(Default)]
 struct Shown {
+    /// Not only shown: the handle sets it too.
+    level: Arc<output::Level>,
     playing: AtomicBool,
     address: Mutex<Option<SocketAddr>>,
 }
@@ -231,7 +231,11 @@ impl Sendspin {
         woken.set_nonblocking(true)?;
         let (commands, taken) = mpsc::channel();
         let (alive, over) = mpsc::channel();
-        let shown = Arc::new(Shown::default());
+        let shown = Arc::new(Shown {
+            level: Arc::new(output::Level::new(cfg.duck)),
+            playing: AtomicBool::new(false),
+            address: Mutex::new(None),
+        });
         let world = worker::World {
             cfg,
             setup,
@@ -255,9 +259,9 @@ impl Sendspin {
         })))
     }
 
-    /// Lower the music under the character (or bring it back).
+    /// Lower the music under the character (or bring it back), at once.
     pub fn duck(&self, on: bool) {
-        self.0.send(Command::Duck(on));
+        self.0.shown.level.set(output::Why::Ducked, on);
     }
 
     /// Music is coming out of the speaker now.
@@ -361,5 +365,50 @@ mod tests {
         assert!(wrong(|c| c.duck = 1.5));
         assert!(wrong(|c| c.duck = f32::NAN));
         assert!(wrong(|c| c.output_latency_ms = 1001));
+    }
+
+    /// Whatever the thread is doing: here it is held in an event, as by a slow disk.
+    #[test]
+    fn the_music_goes_down_at_once() {
+        let dir = std::env::temp_dir().join(format!("home-companion-duck-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let audio = audio::Audio::start(
+            &audio::AudioConfig {
+                backend: audio::Backend::Null,
+                realtime: false,
+                ..Default::default()
+            },
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let (held, is_held) = mpsc::channel();
+        let (free, freed) = mpsc::channel::<()>();
+        let setup = Setup {
+            name: "Player".into(),
+            state_dir: dir.clone(),
+            home: ("127.0.0.1".into(), 8123),
+            volume: 40,
+        };
+        let cfg = SendspinCfg {
+            enabled: true,
+            port: 0,
+            duck: 0.25,
+            ..Default::default()
+        };
+        let hold = move |_| {
+            let _ = held.send(());
+            let _ = freed.recv();
+            true
+        };
+        let s = Sendspin::start(&cfg, setup, audio.player(), Box::new(hold)).unwrap();
+        is_held.recv_timeout(Duration::from_secs(10)).unwrap();
+        s.duck(true);
+        assert_eq!(s.0.shown.level.gain(), 0.25);
+        s.duck(false);
+        assert_eq!(s.0.shown.level.gain(), 1.0);
+        drop(free);
+        s.shutdown();
+        audio.stop();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

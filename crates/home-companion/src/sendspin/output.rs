@@ -4,12 +4,14 @@
 //! From the blocks of a server to the loudspeaker: each at the frame of the output its time asks for.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use ::sendspin::msg::Format;
 use ::sendspin::session::Moment;
 use ::sendspin::sync::{Adjust, Block, SyncPlan};
-use audio::{Player, TimedStream};
+use audio::{Gain, Player, TimedStream};
 
 /// The audio a server may keep here, in bytes as it sends them: 5.4 s in mono.
 pub const BUFFER: usize = 512 * 1024;
@@ -20,12 +22,73 @@ const BLOCK_COST: usize = 64;
 /// How soon a block may be written, in fractions of a second: the period being mixed ends meanwhile.
 const MARGIN: u32 = 200;
 
+/// Why the music is lower, or silent.
+#[derive(Debug, Clone, Copy)]
+#[repr(u8)]
+pub enum Why {
+    /// The character listens or speaks, something rings.
+    Ducked = 1,
+    /// The server says so.
+    Muted = 2,
+}
+
+/// How loud the music is. The handle sets it as well as the thread: whoever speaks over the music does
+/// not wait for a thread that may be looking up a name or writing to the disk.
+pub struct Level {
+    gain: Gain,
+    /// The gain under the character.
+    duck: f32,
+    /// The [`Why`]s in force.
+    now: AtomicU8,
+}
+
+impl Level {
+    pub fn new(duck: f32) -> Level {
+        Level {
+            gain: Gain::default(),
+            duck,
+            now: AtomicU8::new(0),
+        }
+    }
+
+    pub fn set(&self, why: Why, on: bool) {
+        let why = why as u8;
+        if on {
+            self.now.fetch_or(why, Ordering::SeqCst);
+        } else {
+            self.now.fetch_and(!why, Ordering::SeqCst);
+        }
+        // Two threads may be here: the last to leave has seen what the other set.
+        loop {
+            let now = self.now.load(Ordering::SeqCst);
+            let has = |w: Why| now & w as u8 != 0;
+            self.gain.set(if has(Why::Muted) {
+                0.0
+            } else if has(Why::Ducked) {
+                self.duck
+            } else {
+                1.0
+            });
+            if self.now.load(Ordering::SeqCst) == now {
+                return;
+            }
+        }
+    }
+
+    pub fn is(&self, why: Why) -> bool {
+        self.now.load(Ordering::SeqCst) & why as u8 != 0
+    }
+
+    #[cfg(test)]
+    pub fn gain(&self) -> f32 {
+        self.gain.get()
+    }
+}
+
 pub struct Output {
     player: Player,
     latency_us: i64,
-    duck: f32,
-    ducked: bool,
-    muted: bool,
+    level: Arc<Level>,
     live: Option<Live>,
 }
 
@@ -65,44 +128,18 @@ fn weight(samples: &[i16]) -> usize {
 }
 
 impl Output {
-    pub fn new(player: Player, latency_ms: u16, duck: f32) -> Output {
+    pub fn new(player: Player, latency_ms: u16, level: Arc<Level>) -> Output {
         Output {
             player,
             latency_us: i64::from(latency_ms) * 1000,
-            duck,
-            ducked: false,
-            muted: false,
+            level,
             live: None,
-        }
-    }
-
-    fn gain(&self) -> f32 {
-        match (self.muted, self.ducked) {
-            (true, _) => 0.0,
-            (_, true) => self.duck,
-            _ => 1.0,
-        }
-    }
-
-    pub fn duck(&mut self, on: bool) {
-        self.ducked = on;
-        self.set_gain();
-    }
-
-    pub fn mute(&mut self, on: bool) {
-        self.muted = on;
-        self.set_gain();
-    }
-
-    fn set_gain(&self) {
-        if let Some(l) = &self.live {
-            l.stream.set_gain(self.gain());
         }
     }
 
     /// Something is to be heard.
     pub fn sounds(&self) -> bool {
-        self.live.is_some() && !self.muted
+        self.live.is_some() && !self.level.is(Why::Muted)
     }
 
     /// Audio of this format comes; what is queued stays.
@@ -114,8 +151,7 @@ impl Output {
         }
         let mono = BUFFER as f64 / 2.0 / f64::from(f.sample_rate.max(1));
         let capacity = Duration::from_secs_f64(mono) + SPARE;
-        let stream = self.player.open_timed_stream(capacity);
-        stream.set_gain(self.gain());
+        let stream = self.player.open_timed_stream(capacity, &self.level.gain);
         if stream.rate() != f.sample_rate {
             // Only a simulator's sound card: the offer is for the device's 48 kHz.
             log::warn!(event = "sendspin_rate"; "Music Assistant: the output is at {} Hz, the music at {}", stream.rate(), f.sample_rate);
@@ -246,7 +282,7 @@ mod tests {
             assert!(std::time::Instant::now() < end);
             std::thread::sleep(Duration::from_millis(5));
         }
-        let o = Output::new(a.player(), 0, 0.2);
+        let o = Output::new(a.player(), 0, Arc::new(Level::new(0.2)));
         (a, o)
     }
 
@@ -305,16 +341,15 @@ mod tests {
 
     #[test]
     fn the_gain_is_the_least_that_is_asked() {
-        let (a, mut o) = closed();
-        assert_eq!(o.gain(), 1.0);
-        o.duck(true);
-        assert_eq!(o.gain(), 0.2);
-        o.mute(true);
-        o.start(&Format::STEREO);
-        assert_eq!((o.gain(), o.sounds()), (0.0, false));
-        o.duck(false);
-        o.mute(false);
-        assert_eq!((o.gain(), o.sounds()), (1.0, true));
-        a.stop();
+        let l = Level::new(0.2);
+        assert_eq!(l.gain(), 1.0);
+        l.set(Why::Ducked, true);
+        assert_eq!(l.gain(), 0.2);
+        l.set(Why::Muted, true);
+        assert_eq!(l.gain(), 0.0);
+        l.set(Why::Muted, false);
+        assert_eq!(l.gain(), 0.2);
+        l.set(Why::Ducked, false);
+        assert_eq!(l.gain(), 1.0);
     }
 }

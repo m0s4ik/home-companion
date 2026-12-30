@@ -33,18 +33,18 @@ pub(crate) struct TimedShared {
     end: AtomicU64,
     finished: AtomicBool,
     /// As that of `StreamShared`.
-    pub gain: AtomicU32,
+    pub gain: Arc<AtomicU32>,
 }
 
 impl TimedShared {
-    fn new(capacity: usize) -> TimedShared {
+    fn new(capacity: usize, gain: &Gain) -> TimedShared {
         TimedShared {
             slots: (0..capacity.max(1)).map(|_| AtomicU32::new(0)).collect(),
             from: AtomicU64::new(0),
             floor: AtomicU64::new(0),
             end: AtomicU64::new(0),
             finished: AtomicBool::new(false),
-            gain: AtomicU32::new(1f32.to_bits()),
+            gain: gain.0.clone(),
         }
     }
 
@@ -96,6 +96,33 @@ impl TimedShared {
     }
 }
 
+/// How loud a [`TimedStream`] is, 0 to 1. It may be set before the stream is there, and from any thread:
+/// the playback one reads it at every period, with no lock.
+#[derive(Clone)]
+pub struct Gain(Arc<AtomicU32>);
+
+impl Default for Gain {
+    fn default() -> Gain {
+        Gain(Arc::new(AtomicU32::new(1f32.to_bits())))
+    }
+}
+
+impl Gain {
+    /// As [`Stream::set_gain`](crate::Stream::set_gain).
+    pub fn set(&self, gain: f32) {
+        let g = if gain.is_finite() {
+            gain.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.0.store(g.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
 /// What [`Player::open_timed_stream`](crate::Player::open_timed_stream) gives. While it is open the pcm
 /// stays open too, silent or not, so that its clock is known. Dropped, it finishes: what is
 /// queued plays out, then `Finished` follows.
@@ -106,9 +133,9 @@ pub struct TimedStream {
 }
 
 impl TimedStream {
-    pub(crate) fn open(mixer: Arc<MixBus>, capacity: Duration) -> TimedStream {
+    pub(crate) fn open(mixer: Arc<MixBus>, capacity: Duration, gain: &Gain) -> TimedStream {
         let frames = capacity.min(MAX_CAPACITY).as_secs_f64() * f64::from(mixer.rate());
-        let shared = Arc::new(TimedShared::new(frames as usize));
+        let shared = Arc::new(TimedShared::new(frames as usize, gain));
         let id = mixer.next_id();
         mixer.add_timed(id, shared.clone());
         TimedStream { id, shared, mixer }
@@ -168,16 +195,6 @@ impl TimedStream {
         s.end.store(end.min(frame), Ordering::Release);
     }
 
-    /// As [`Stream::set_gain`](crate::Stream::set_gain).
-    pub fn set_gain(&self, gain: f32) {
-        let g = if gain.is_finite() {
-            gain.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        self.shared.gain.store(g.to_bits(), Ordering::Relaxed);
-    }
-
     /// From the next frame to be mixed to the last one written, holes included.
     pub fn queued(&self) -> Duration {
         let end = self.shared.end.load(Ordering::Relaxed);
@@ -206,7 +223,7 @@ mod tests {
     /// A bus at 48 kHz and a stream that holds 4800 frames.
     fn stream() -> (Arc<MixBus>, TimedStream) {
         let m = Arc::new(MixBus::new(48_000, 1.0));
-        let s = TimedStream::open(m.clone(), Duration::from_millis(100));
+        let s = TimedStream::open(m.clone(), Duration::from_millis(100), &Gain::default());
         (m, s)
     }
 
@@ -232,7 +249,7 @@ mod tests {
         // And only once: a round later there is nothing.
         assert!(render(&m, 10).iter().all(|&s| s == 0));
         // Not from the first period either, when the output has been going for a while.
-        let mut s = TimedStream::open(m.clone(), Duration::from_millis(100));
+        let mut s = TimedStream::open(m.clone(), Duration::from_millis(100), &Gain::default());
         assert_eq!(s.floor(), 15 * 960);
         assert_eq!(s.push_at(15 * 960 + 7, &[5]), 1);
         assert_eq!(render(&m, 1).iter().position(|&s| s != 0), Some(7));
@@ -290,7 +307,6 @@ mod tests {
         let (m, mut s) = stream();
         let id = s.id();
         s.push_at(1000, &[1; 1000]);
-        s.set_gain(1.0);
         drop(s);
         let mut buf = vec![0; 960];
         for end in [false, false, true, false] {
@@ -315,14 +331,16 @@ mod tests {
 
     #[test]
     fn its_gain_moves_smoothly() {
-        let (m, mut s) = stream();
+        let m = Arc::new(MixBus::new(48_000, 1.0));
+        let gain = Gain::default();
+        let mut s = TimedStream::open(m.clone(), Duration::from_millis(100), &gain);
         s.push_at(0, &[1000; 4000]);
-        s.set_gain(0.2);
+        gain.set(0.2);
         let out = render(&m, 2);
         assert!(out[..960].windows(2).all(|w| (w[0] - w[1]).abs() <= 2));
         assert!(out[960..].iter().all(|&s| s == 200));
-        s.set_gain(f32::NAN);
-        assert_eq!(s.shared.gain.load(Relaxed), 0);
+        gain.set(f32::NAN);
+        assert_eq!(gain.get(), 0.0);
     }
 
     #[test]
@@ -336,7 +354,7 @@ mod tests {
             ring.upgrade().is_some(),
             "left to the next that adds a sound"
         );
-        TimedStream::open(m.clone(), Duration::from_millis(1));
+        TimedStream::open(m.clone(), Duration::from_millis(1), &Gain::default());
         assert!(ring.upgrade().is_none());
     }
 

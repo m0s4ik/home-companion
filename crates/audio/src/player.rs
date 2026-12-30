@@ -8,7 +8,7 @@ use crate::clock::{ClockFit, Point, raw_micros};
 use crate::mixer::{MixBus, StreamShared};
 use crate::resample::{Quality, StreamResampler, resample_clip};
 use crate::stats::{StatsShared, thread_cpu_seconds, try_realtime};
-use crate::timed::TimedStream;
+use crate::timed::{Gain, TimedStream};
 use crate::{AudioEvent, Error, EventSink, Level, OUTPUT_RATE, SourceId, lock};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,8 +140,8 @@ impl Player {
     /// Opens a stream whose samples are given with the frame of the output they are for, mono at
     /// [`TimedStream::rate`]; [`Player::output_clock`] says which frame is when. It takes four bytes
     /// for each frame of `capacity` (30 seconds at most).
-    pub fn open_timed_stream(&self, capacity: Duration) -> TimedStream {
-        TimedStream::open(self.0.clone(), capacity)
+    pub fn open_timed_stream(&self, capacity: Duration, gain: &Gain) -> TimedStream {
+        TimedStream::open(self.0.clone(), capacity, gain)
     }
 
     /// When the frames of the output leave the pcm, as it is known now: to be asked again for every

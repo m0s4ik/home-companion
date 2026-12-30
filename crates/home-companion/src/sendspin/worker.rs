@@ -26,7 +26,7 @@ use ::sendspin::store::Store;
 use audio::raw_micros;
 
 use super::announce::{Announcer, PROGRAM};
-use super::output::{BUFFER, Output};
+use super::output::{BUFFER, Output, Why as Quiet};
 use super::{
     CONSENT_FOR, Command, Event, Events, Now, STATE_FILE, SendspinCfg, Setup, Shown, Status, lock,
 };
@@ -65,14 +65,12 @@ pub(super) struct World {
 struct Wanted {
     on: bool,
     volume: u8,
-    ducked: bool,
 }
 
 pub(super) fn run(world: World) {
     let mut wanted = Wanted {
         on: true,
         volume: world.setup.volume.min(100),
-        ducked: false,
     };
     let mut wait = RETRY;
     loop {
@@ -108,7 +106,6 @@ fn pause(world: &World, wanted: &mut Wanted, micros: i64) -> bool {
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match world.commands.recv_timeout(left) {
-            Ok(Command::Duck(on)) => wanted.ducked = on,
             Ok(Command::Volume { percent, .. }) => wanted.volume = percent.min(100),
             Ok(Command::Yield) => {
                 (world.events)(Event::Left);
@@ -238,8 +235,9 @@ impl<'a> Worker<'a> {
             lead_ms: LEAD_MS,
             min_buffer_ms: MIN_BUFFER_MS,
         };
-        let mut output = Output::new(world.player.clone(), cfg.output_latency_ms, cfg.duck);
-        output.duck(wanted.ducked);
+        let level = world.shown.level.clone();
+        level.set(Quiet::Muted, false);
+        let output = Output::new(world.player.clone(), cfg.output_latency_ms, level);
         Ok(Worker {
             world,
             wanted,
@@ -559,7 +557,7 @@ impl<'a> Worker<'a> {
             }
             Heard::Mute(on) => {
                 self.muted = on;
-                self.output.mute(on);
+                self.world.shown.level.set(Quiet::Muted, on);
             }
             Heard::OutputDelay(ms) => kept(self.store.set_output_delay(ms)),
             Heard::Track(t) => self.peers[i].track = t,
@@ -734,10 +732,6 @@ impl<'a> Worker<'a> {
         while matches!((&self.world.woken).read(&mut bytes), Ok(64)) {}
         while let Ok(c) = self.world.commands.try_recv() {
             match c {
-                Command::Duck(on) => {
-                    self.wanted.ducked = on;
-                    self.output.duck(on);
-                }
                 Command::Remote(r) => {
                     let sent = self.holder().and_then(|p| p.conn.with(|s| s.remote(r)));
                     if sent != Some(true) {
@@ -757,7 +751,7 @@ impl<'a> Worker<'a> {
                     self.wanted.volume = percent.min(100);
                     if by_hand && self.muted {
                         self.muted = false;
-                        self.output.mute(false);
+                        self.world.shown.level.set(Quiet::Muted, false);
                     }
                     self.tell_volume();
                 }

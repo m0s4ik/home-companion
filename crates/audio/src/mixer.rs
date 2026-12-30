@@ -414,7 +414,7 @@ impl MixBus {
                 } => Some((&shared.gain, gain_now)),
                 Kind::Timed {
                     shared, gain_now, ..
-                } => Some((&shared.gain, gain_now)),
+                } => Some((&*shared.gain, gain_now)),
             };
             if let Some((gain, gain_now)) = gain {
                 let target = f32::from_bits(gain.load(Ordering::Relaxed)).clamp(0.0, 1.0);

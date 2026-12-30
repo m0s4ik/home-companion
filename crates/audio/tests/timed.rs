@@ -27,7 +27,9 @@ fn a_click_comes_out_at_its_frame() {
     for realtime in [true, false] {
         let wav = tmpdir(&format!("timed-{realtime}")).join("out.wav");
         let (a, rx) = start(&file_cfg(None, Some(wav.clone()), realtime));
-        let mut s = a.player().open_timed_stream(Duration::from_secs(2));
+        let mut s = a
+            .player()
+            .open_timed_stream(Duration::from_secs(2), &Default::default());
         let frame = clock(&a).frame_at(raw_micros() + 400_000) as u64;
         for n in 0..5 {
             assert_eq!(s.push_at(frame + n * 1234, &[9000]), 1, "{realtime}");
@@ -91,7 +93,9 @@ fn a_timed_stream_keeps_the_pcm_open() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(a.player().output_clock(), None);
-    let s = a.player().open_timed_stream(Duration::from_secs(1));
+    let s = a
+        .player()
+        .open_timed_stream(Duration::from_secs(1), &Default::default());
     clock(&a);
     std::thread::sleep(Duration::from_millis(300));
     assert!(a.stats().pcm_open);

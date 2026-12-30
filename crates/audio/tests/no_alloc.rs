@@ -70,11 +70,12 @@ fn the_playback_thread_neither_allocates_nor_frees() {
     std::thread::sleep(Duration::from_millis(200));
 
     WATCHED.store(thread, SeqCst);
-    let mut s = p.open_timed_stream(Duration::from_secs(5));
+    let gain = audio::Gain::default();
+    let mut s = p.open_timed_stream(Duration::from_secs(5), &gain);
     let start = p.output_clock().unwrap().frame_at(raw_micros() + 200_000) as u64;
     for n in 0..40u64 {
         s.push_at(start + n * 1200, &[500; 1200]);
-        s.set_gain(if n % 2 == 0 { 0.2 } else { 1.0 });
+        gain.set(if n % 2 == 0 { 0.2 } else { 1.0 });
         if n == 20 {
             s.clear();
         }

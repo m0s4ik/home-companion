@@ -37,7 +37,7 @@ pub use clock::{ClockFit, raw_micros};
 pub use player::{Clip, Player, Stream, StreamFormat};
 pub use recorder::Recorder;
 pub use stats::{Stats, process_cpu_seconds};
-pub use timed::TimedStream;
+pub use timed::{Gain, TimedStream};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
