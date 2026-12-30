@@ -151,6 +151,10 @@ impl FakeDevice {
         for e in [NearEvent::Up, NearEvent::Msg(here)] {
             let _ = tx.send(CoreEvent::Nearest(e, Instant::now()));
         }
+        FakeDevice::out_of_reach(tx, says)
+    }
+
+    pub fn out_of_reach(tx: &Sender<CoreEvent>, says: OtherDevice) -> FakeDevice {
         FakeDevice {
             tx: Arc::new(Mutex::new(tx.clone())),
             sent: Default::default(),
@@ -525,6 +529,8 @@ pub struct Setup {
     pub voice: bool,
     /// Another device hears the wake word too (None: the setting is off).
     pub other: Option<OtherDevice>,
+    /// The way to it never comes up (Home Assistant refuses it).
+    pub refused: bool,
 }
 
 impl Setup {
@@ -551,6 +557,7 @@ impl Setup {
             brain: None,
             voice: false,
             other: None,
+            refused: false,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -794,7 +801,10 @@ pub fn run_setup(setup: Setup) -> Run {
             }
         });
     }
-    let device = setup.other.map(|says| FakeDevice::new(&core_tx, says));
+    let device = setup.other.map(|says| match setup.refused {
+        true => FakeDevice::out_of_reach(&core_tx, says),
+        false => FakeDevice::new(&core_tx, says),
+    });
     let deps = Deps {
         presence,
         sender: server.sender(),

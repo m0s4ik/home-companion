@@ -19,6 +19,15 @@ impl Core {
             Event::Up => In::Link(true),
             Event::Down => In::Link(false),
             Event::Msg(m) => {
+                // Home Assistant gives this device's own back too: a free measure of the bus.
+                if self.nearest.as_ref().is_some_and(|n| n.is_mine(&m)) {
+                    let echo = self.nearest.as_ref().and_then(|n| n.echo(&m, at));
+                    if let Some(t) = echo {
+                        let ms = t.as_millis() as u64;
+                        log::info!(event = "wake_echo", bus_ms = ms; "this device's own message came back in {ms} ms");
+                    }
+                    return;
+                }
                 if m.kind != Kind::Here {
                     let asked = self.checking.as_ref().map(|c| c.asked);
                     log::info!(
@@ -64,6 +73,17 @@ impl Core {
                         log::info!(event = "wake_here", late = late, waited_ms = c.asked.elapsed().as_secs_f64() * 1000.0; "this device answers");
                         self.wake_accepted(c.det, c.frames);
                     }
+                    // Something else may have begun meanwhile (an announcement), or Home Assistant
+                    // may be gone: the others are told, or nobody would answer.
+                    let listens = self.phase == Phase::Listening
+                        && self
+                            .conv
+                            .as_ref()
+                            .is_some_and(|c| c.trigger == Trigger::Wake);
+                    if !listens {
+                        log::info!(event = "wake_not_taken", phase = self.phase.name(); "this device cannot answer now: left to the others");
+                    }
+                    self.nearest_step(Instant::now(), In::Started(listens));
                 }
                 Out::Quiet(Why::Elsewhere) => self.wake_elsewhere(),
                 Out::Quiet(Why::GaveWay) => self.give_way(),

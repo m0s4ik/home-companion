@@ -600,6 +600,13 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   is never saved on the device. The intercom's recordings pass through Home Assistant to the other room and are gone
   after two minutes; the device that receives a message keeps the last one in memory, for twelve hours at most, for
   its widget.
+- With `[wake_word] nearest_only` on (off by default), the devices that hear the same wake word tell each other over
+  Home Assistant's event bus (`home_companion_wake`), and only the one that heard it best answers. The message has a
+  score, an id made up at every start, a count, the wake word model's name and a few flags; no device or room name, no
+  audio, no words. It leaves **before** the wake check, so ordinary speech that sounds like the wake word sends one too:
+  who follows the bus learns that something was heard, and when. Only Home Assistant's administrators can follow it, and
+  what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
+  if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,

@@ -211,6 +211,9 @@ pub enum In {
     Checked {
         kept: bool,
     },
+    /// What came of [`Out::Answer`]: the device listens, or could not (it speaks, or has no Home
+    /// Assistant). Only now the others are told, so that one of them answers instead.
+    Started(bool),
     /// [`Nearest::deadline`] has come.
     Tick,
     /// Stop, the microphone off, Talk pressed; or something was done already: too late to give way.
@@ -221,7 +224,8 @@ pub enum In {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
     Send(Msg),
-    /// Answer now; `late`: a better one had claimed, and did not say it answers.
+    /// Answer now, and say with [`In::Started`] whether it did; `late`: a better one had claimed,
+    /// and did not say it answers.
     Answer {
         late: bool,
     },
@@ -281,6 +285,20 @@ impl Nearest {
             told: None,
             tell: false,
         }
+    }
+
+    pub fn is_mine(&self, m: &Msg) -> bool {
+        m.from == self.id
+    }
+
+    /// How long a message of its own took to come back from Home Assistant (None: not of the word
+    /// that is being decided).
+    pub fn echo(&self, m: &Msg, now: Instant) -> Option<Duration> {
+        let r = self.round.as_ref()?;
+        (self.is_mine(m) && m.kind != Kind::Here && m.round == r.claim.round).then(|| {
+            now.saturating_duration_since(r.t0)
+                .saturating_sub(Duration::from_millis(m.age_ms as u64))
+        })
     }
 
     /// The "I am here" to send now, if one is due: to ask after every step and once a second.
@@ -362,6 +380,19 @@ impl Nearest {
                     out.push(Out::Quiet(Why::Dropped));
                     return;
                 }
+            }
+            In::Started(listens) => {
+                let Some(r) = self.round.as_ref().filter(|r| r.answered.is_some()) else {
+                    return;
+                };
+                if self.others(now) > 0 {
+                    let kind = if listens { Kind::Won } else { Kind::Out };
+                    self.say(r, kind, now, out);
+                }
+                if !listens {
+                    self.round = None;
+                }
+                return;
             }
             In::Tick => {}
             In::Cancelled => return self.withdraw(now, out),
@@ -474,9 +505,6 @@ impl Nearest {
             self.round = None;
             out.push(Out::Quiet(Why::Busy));
             return;
-        }
-        if self.others(now) > 0 {
-            self.say(r, Kind::Won, now, out);
         }
         if let Some(r) = &mut self.round {
             r.answered = Some(now);

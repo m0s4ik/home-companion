@@ -41,6 +41,8 @@ struct House {
     busy: u64,
     unlinked: u64,
     restarted: u64,
+    /// In 100 answers: the device cannot listen when its turn comes.
+    unable: u64,
 }
 
 enum Ev {
@@ -215,7 +217,12 @@ impl Sim {
                         }
                     }
                 }
+                Out::Answer { .. } if self.rng.percent(self.house.unable) => {
+                    seen[i].holds = false;
+                    self.step(i, In::Started(false), seen);
+                }
                 Out::Answer { late } => {
+                    self.step(i, In::Started(true), seen);
                     (seen[i].answers, seen[i].late) = (true, late);
                     seen[i].began += 1;
                     if self.rng.percent(30) {
@@ -277,6 +284,7 @@ const FINE: House = House {
     busy: 0,
     unlinked: 0,
     restarted: 0,
+    unable: 0,
 };
 
 #[test]
@@ -317,6 +325,20 @@ fn somebody_always_answers_with_links_down_and_restarts() {
         ..FINE
     };
     assert_eq!(many(6, house, 20_000).nobody, 0);
+}
+
+/// A device that is the best and cannot listen (an announcement began on it) counts as one that
+/// did not hear: another answers.
+#[test]
+fn somebody_always_answers_when_the_best_one_cannot() {
+    let house = House {
+        loss: 20,
+        delay: 1000,
+        spread: 500,
+        unable: 30,
+        ..FINE
+    };
+    assert_eq!(many(9, house, 20_000).nobody, 0);
 }
 
 /// A busy device that takes the word counts as an answer: the person is talking with it.
@@ -378,6 +400,9 @@ fn what_comes_late_of_a_word_does_not_silence_the_next() {
         while let Some(((ms, _), (i, what))) = events.pop_first() {
             let mut out = Vec::new();
             d[i].step(at(t0, ms), what, &mut out);
+            if matches!(out.last(), Some(Out::Answer { .. })) {
+                d[i].step(at(t0, ms), In::Started(true), &mut out);
+            }
             for o in out {
                 match o {
                     Out::Send(m) => {

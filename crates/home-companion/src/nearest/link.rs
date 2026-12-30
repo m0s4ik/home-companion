@@ -173,6 +173,32 @@ fn write_loop(rx: Receiver<(Instant, Msg)>, desk: Desk) {
     }
 }
 
+/// Why there is no link; what was already said of it is not said again.
+#[derive(Debug, PartialEq, Eq, Clone)]
+enum Lost {
+    /// The linked user is no administrator: said once, however often it is tried again.
+    Refused,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Told {
+    refused: bool,
+    last: Option<Lost>,
+}
+
+impl Told {
+    /// To say now.
+    fn news(&mut self, why: &Lost) -> bool {
+        let known = match why {
+            Lost::Refused => std::mem::replace(&mut self.refused, true),
+            Lost::Failed(_) => self.last.as_ref() == Some(why),
+        };
+        self.last = Some(why.clone());
+        !known
+    }
+}
+
 fn read_loop(
     ep: &Endpoint,
     token: impl Fn() -> Result<String, String>,
@@ -182,24 +208,30 @@ fn read_loop(
     first: Duration,
 ) {
     let mut backoff = Backoff::new(first, Duration::from_secs(60));
-    let mut told = String::new();
+    let mut told = Told::default();
     while !stop.load(Ordering::Relaxed) {
         let started = Instant::now();
-        let r = token().and_then(|t| session(ep, &t, &on, desk, stop));
+        let r = token()
+            .map_err(Lost::Failed)
+            .and_then(|t| session(ep, &t, &on, desk, stop));
         if lock(desk).take().is_some() {
             on(Event::Down, Instant::now());
         }
         match r {
             Ok(()) => return,
-            Err(why) if why != told => {
-                log::info!(event = "nearest_link", up = false; "the other devices: {why}, retrying");
-                told = why;
-            }
+            Err(why) if told.news(&why) => match why {
+                Lost::Refused => {
+                    log::warn!(event = "nearest_link", up = false, refused = true; "the other devices: Home Assistant refused; the linked user must be an administrator. This device answers by itself")
+                }
+                Lost::Failed(why) => {
+                    log::info!(event = "nearest_link", up = false; "the other devices: {why}, retrying")
+                }
+            },
             Err(_) => {}
         }
         if started.elapsed() >= Duration::from_secs(60) {
             backoff.reset();
-            told.clear();
+            told.last = None;
         }
         let until = Instant::now() + backoff.next_delay();
         while Instant::now() < until && !stop.load(Ordering::Relaxed) {
@@ -216,8 +248,8 @@ fn session(
     on: &impl Fn(Event, Instant),
     desk: &Desk,
     stop: &AtomicBool,
-) -> Result<(), String> {
-    let lost = |e: io::Error| format!("{}:{}: {e}", ep.host, ep.port);
+) -> Result<(), Lost> {
+    let lost = |e: io::Error| Lost::Failed(format!("{}:{}: {e}", ep.host, ep.port));
     let tcp = ws::dial(&ep.host, ep.port, TIMEOUT).map_err(lost)?;
     let pen: Pen = Arc::new(Mutex::new(tcp.try_clone().map_err(lost)?));
     let halves = Halves {
@@ -226,7 +258,7 @@ fn session(
     };
     let host = ws::host_header(&ep.host, ep.port);
     let mut ws = WebSocket::handshake(halves, &host, &ep.path).map_err(lost)?;
-    ws.log_in(token, TIMEOUT)?;
+    ws.log_in(token, TIMEOUT).map_err(Lost::Failed)?;
     tcp.set_read_timeout(Some(STOP_EVERY)).map_err(lost)?;
     tcp.set_write_timeout(Some(Duration::from_secs(2)))
         .map_err(lost)?;
@@ -239,9 +271,9 @@ fn session(
         let now = Instant::now();
         let text = match msg {
             Some(Message::Text(t)) => t,
-            Some(Message::Close) => return Err("closed by Home Assistant".into()),
+            Some(Message::Close) => return Err(Lost::Failed("closed by Home Assistant".into())),
             None if now.duration_since(heard) > if up { DEAD } else { TIMEOUT } => {
-                return Err("Home Assistant does not answer".into());
+                return Err(Lost::Failed("Home Assistant does not answer".into()));
             }
             None => continue,
         };
@@ -251,7 +283,7 @@ fn session(
             on(Event::Msg(m), now);
         } else if !up && v["id"] == 1 && v["type"] == "result" {
             if v["success"] != true {
-                return Err("refused: the linked user must be an administrator".into());
+                return Err(Lost::Refused);
             }
             up = true;
             *lock(desk) = Some((pen.clone(), 2));

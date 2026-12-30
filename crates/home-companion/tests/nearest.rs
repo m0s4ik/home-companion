@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use home_companion::core::{Phase, UiEvent};
-use wyoming::fake_ha::{Scenario, Step, answer_wav};
+use wyoming::fake_ha::{Scenario, Step, announce_wav, answer_wav};
 
 const CODE: &str = "duplicate_wake_up_detected";
 
@@ -171,5 +171,34 @@ fn a_wake_home_assistant_has_already_is_no_error() {
     off.other = None;
     let r = run_setup(off);
     assert_eq!(r.cues("error"), 1);
+    assert!(r.near.is_empty());
+}
+
+/// An announcement begins on this device while it waits for the others: it cannot answer, and
+/// tells them, instead of saying that it does.
+#[test]
+fn an_announcement_meanwhile_leaves_the_word_to_the_others() {
+    // The wake word 0.1 s after the start; the wait ends 1.5 s later, inside the announcement.
+    let steps = vec![
+        Step::Sleep { ms: 1000 },
+        Step::AnnounceLive {
+            path: announce_wav(),
+        },
+    ];
+    let r = run_setup(setup(house(steps, 1500), |m| match m.kind {
+        NearKind::Claim => vec![(0, other(m, NearKind::Claim, 200, 0))],
+        _ => Vec::new(),
+    }));
+    assert!(r.record.failures.is_empty(), "{:?}", r.record.failures);
+    assert_eq!(r.outcomes(), [("announcement".into(), "played".into())]);
+    assert_eq!(said(&r), [NearKind::Claim, NearKind::Out]);
+}
+
+#[test]
+fn without_a_way_to_the_others_it_answers_by_itself() {
+    let mut s = setup(house(command(1000), 500), better);
+    s.refused = true;
+    let r = run_setup(s);
+    answered(&r);
     assert!(r.near.is_empty());
 }

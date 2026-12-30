@@ -151,6 +151,26 @@ fn a_failure_does_not_say_the_token() {
     });
     let stop = AtomicBool::new(false);
     let e = session(&ep, "a-token", &|_, _| {}, &Desk::default(), &stop).unwrap_err();
+    let Lost::Failed(e) = e else {
+        panic!("{e:?}");
+    };
     assert!(!e.contains("a-token"), "{e}");
     h.join().unwrap();
+}
+
+#[test]
+fn a_refusal_is_said_once_and_a_failure_when_it_changes() {
+    let failed = |t: &str| Lost::Failed(t.into());
+    let mut told = Told::default();
+    let said = [
+        (Lost::Refused, true),
+        (Lost::Refused, false),
+        (failed("away"), true),
+        (failed("away"), false),
+        (Lost::Refused, false),
+        (failed("away"), true),
+    ];
+    for (why, news) in said {
+        assert_eq!(told.news(&why), news, "{why:?}");
+    }
 }

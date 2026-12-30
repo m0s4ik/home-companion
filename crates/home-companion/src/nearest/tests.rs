@@ -67,10 +67,17 @@ impl Two {
         assert_eq!(self.d[i].others(self.t0), 1);
     }
 
-    /// At millisecond `ms` of the word (a minute after they met).
+    /// At millisecond `ms` of the word (a minute after they met). An answer starts, and what is
+    /// then said of it comes before it here.
     fn on(&mut self, i: usize, ms: u64, what: In) -> Vec<Out> {
         let mut out = Vec::new();
-        self.d[i].step(at(self.t0, 60_000 + ms), what, &mut out);
+        let now = at(self.t0, 60_000 + ms);
+        self.d[i].step(now, what, &mut out);
+        if matches!(out.last(), Some(Out::Answer { .. })) {
+            let answer = out.pop().unwrap();
+            self.d[i].step(now, In::Started(true), &mut out);
+            out.push(answer);
+        }
         out
     }
 
@@ -441,4 +448,30 @@ fn a_device_says_that_it_is_here() {
     assert_eq!(tell(&mut d, 1300, true), None);
     step(&mut d, 1301, In::Link(true));
     assert_eq!(tell(&mut d, 1301, false), Some((Here, 0)));
+}
+
+/// The best one cannot listen when its turn comes: it says so, and the other answers.
+#[test]
+fn who_could_not_start_leaves_it_to_the_other() {
+    let mut t = Two::new();
+    t.both_told(heard(300), heard(200));
+    assert_eq!(t.checked(1, 390, true), []);
+    let now = at(t.t0, 60_400);
+    let mut out = Vec::new();
+    t.d[0].step(now, In::Checked { kept: true }, &mut out);
+    assert_eq!(out, [ANSWER], "nothing said yet");
+    t.d[0].step(now, In::Started(false), &mut out);
+    let gone = sent(&out[1..], wire::Kind::Out);
+    assert_eq!(t.on(1, 440, In::Msg(gone))[1..], [ANSWER]);
+}
+
+#[test]
+fn ones_own_message_that_comes_back_measures_the_bus() {
+    let mut t = Two::new();
+    let claim = sent(&t.on(0, 0, In::Detected(heard(300))), Claim);
+    let won = sent(&t.checked(0, 400, true), Won);
+    let back = |i: usize, m, ms: u64| t.d[i].echo(m, at(t.t0, 60_000 + ms));
+    assert_eq!(back(0, &claim, 30), Some(Duration::from_millis(30)));
+    assert_eq!(back(0, &won, 425), Some(Duration::from_millis(25)));
+    assert_eq!(back(1, &won, 425), None, "another's");
 }
