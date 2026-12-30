@@ -7,4 +7,5 @@
 //! networks of the house, and needs no new port, key or dependency. Before anything is built on
 //! it, [`ping`] measures how long an event takes to come back.
 
+pub mod measure;
 pub mod ping;

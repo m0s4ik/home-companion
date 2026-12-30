@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `bus-ping`,
+//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `wake-score`, `bus-ping`,
 //! `check-config`, `radio`, `sounds`.
 //! None of them plays a sound but `radio play`.
 
@@ -113,6 +113,52 @@ pub fn wake_test(cfg: &Config, files: &[PathBuf]) -> Result<u32, String> {
     }
     println!("total detections: {total}");
     Ok(total)
+}
+
+/// How clearly the wake word is heard in WAV files ([`crate::nearest::measure`]), at every
+/// detection as the wake word thread measures it, or at the end of a file without one. `floor`:
+/// the room's level, else what the file has before.
+pub fn wake_score(
+    cfg: &Config,
+    files: &[PathBuf],
+    playing: bool,
+    floor: Option<f32>,
+) -> Result<(), String> {
+    use crate::nearest::measure::{RoomFloor, score};
+    let model = crate::wake_model(cfg)?;
+    let cal = cfg.mic_cal();
+    let window = (reflex::wake_check::AUDIO_S * audio::CAPTURE_RATE as f32) as usize;
+    for f in files {
+        let samples = read_wav(cfg, f)?;
+        let mut d =
+            wakeword::Detector::new(&model, &cfg.detector_config()).map_err(|e| e.to_string())?;
+        let mut room = RoomFloor::default();
+        let show = |end: usize, room: &RoomFloor, what: &str| {
+            let audio = &samples[end.saturating_sub(window)..end];
+            let s = score(audio, floor.or(room.dbfs()), playing, &cal);
+            println!(
+                "{}: {what} at {:.2} s: {:.1} dB (word {:.1}, under it {:.1}, room {:.1} dBFS)",
+                f.display(),
+                end as f64 / audio::CAPTURE_RATE as f64,
+                s.db(),
+                s.word,
+                s.now,
+                s.room
+            );
+        };
+        let mut heard = false;
+        for (i, chunk) in samples.chunks_exact(audio::FRAME_SAMPLES).enumerate() {
+            room.push(audio::Level::of(chunk).rms_dbfs, playing);
+            if let Some(det) = d.feed(chunk).map_err(|e| e.to_string())? {
+                show((i + 1) * audio::FRAME_SAMPLES, &room, &det.name);
+                heard = true;
+            }
+        }
+        if !heard {
+            show(samples.len(), &room, "no wake word, the end");
+        }
+    }
+    Ok(())
 }
 
 /// How long an event takes over Home Assistant's bus and back ([`crate::nearest::ping`]).

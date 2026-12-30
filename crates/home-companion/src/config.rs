@@ -1005,6 +1005,14 @@ impl Config {
         }
     }
 
+    /// What the score of a wake word knows of the microphone.
+    pub fn mic_cal(&self) -> crate::nearest::measure::MicCal {
+        crate::nearest::measure::MicCal {
+            agc: self.audio.agc,
+            ..Default::default()
+        }
+    }
+
     pub fn state_dir(&self) -> PathBuf {
         PathBuf::from(&self.paths.state_dir)
     }
