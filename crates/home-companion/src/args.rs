@@ -12,6 +12,7 @@ pub const USAGE: &str =
        home-companion audio-probe [--config FILE]
        home-companion mic-levels [--seconds N] [--config FILE]
        home-companion wake-test FILE.wav... [--config FILE]
+       home-companion bus-ping [--count N] [--config FILE]
        home-companion check-config [--config FILE] [--simulator]
        home-companion web-login [--config FILE]
        home-companion web-url [--config FILE]
@@ -26,6 +27,7 @@ pub const USAGE: &str =
   --screenshot F  save the screen as PNG at exit (with --exit-after)
   --size WxH      the screen of --renderer headless, in pixels (1280x800)
   --exit-after N  quit after N seconds
+  bus-ping        how long an event takes over Home Assistant's bus and back (N = 40, one a second)
   web-login       print the login line for `home-companion-web --token-stdin` (pipe it, never log it)
   web-url         print the page for `home-companion-web --url` ([home_assistant] url + [web] path);
                   fails while [web] enabled is false
@@ -47,6 +49,9 @@ pub enum Command {
     },
     WakeTest {
         files: Vec<PathBuf>,
+    },
+    BusPing {
+        count: u32,
     },
     CheckConfig,
     WebLogin,
@@ -100,6 +105,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     };
     let mut it = args.into_iter().peekable();
     let mut seconds: Option<f64> = None;
+    let mut count: Option<u32> = None;
     let mut files = Vec::new();
     let mut sub: Option<String> = None;
     if let Some(first) = it.peek() {
@@ -148,6 +154,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--exit-after" => a.exit_after = Some(num(value()?, "--exit-after")?),
             "--auto-talk-at" => a.auto_talk_at = Some(num(value()?, "--auto-talk-at")?),
             "--seconds" => seconds = Some(num(value()?, "--seconds")?),
+            "--count" => {
+                let v = value()?;
+                let n = v.parse().ok().filter(|n| (1..=1000).contains(n));
+                count = Some(n.ok_or_else(|| format!("--count {v}: 1 to 1000"))?);
+            }
             "--print-config" => a.command = Command::PrintConfig,
             "--version" | "-V" => a.command = Command::Version,
             "--reset-console" => a.command = Command::ResetConsole,
@@ -222,6 +233,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 return Err("wake-test needs at least one WAV file".into());
             }
             "wake-test" => Command::WakeTest { files },
+            "bus-ping" => Command::BusPing {
+                count: count.unwrap_or(40),
+            },
             "check-config" => Command::CheckConfig,
             "web-login" => Command::WebLogin,
             "web-url" => Command::WebUrl,
@@ -324,6 +338,15 @@ mod tests {
             }
         );
         assert!(p("wake-test").is_err());
+        assert_eq!(
+            p("bus-ping").unwrap().command,
+            Command::BusPing { count: 40 }
+        );
+        assert_eq!(
+            p("bus-ping --count 5").unwrap().command,
+            Command::BusPing { count: 5 }
+        );
+        assert!(p("bus-ping --count 0").is_err());
         assert!(p("frobnicate").is_err());
         assert_eq!(p("check-config").unwrap().command, Command::CheckConfig);
         assert_eq!(p("web-url").unwrap().command, Command::WebUrl);

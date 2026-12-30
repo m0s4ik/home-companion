@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `check-config`, `radio`, `sounds`.
+//! The runbook's helpers: `audio-probe`, `mic-levels`, `wake-test`, `bus-ping`,
+//! `check-config`, `radio`, `sounds`.
 //! None of them plays a sound but `radio play`.
 
 use std::path::{Path, PathBuf};
@@ -62,18 +63,22 @@ pub fn mic_levels(cfg: &Config, seconds: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Runs the wake word detector over WAV files (16 kHz; channel = `audio.capture_channel`
-/// for stereo files) and prints every detection, then the totals.
-pub fn wake_test(cfg: &Config, files: &[PathBuf]) -> Result<u32, String> {
-    let model = crate::wake_model(cfg)?;
+/// The microphone's channel of a 16 kHz WAV file.
+fn read_wav(cfg: &Config, f: &Path) -> Result<Vec<i16>, String> {
     let channel = match cfg.audio.capture_channel.as_str() {
         "right" => Some(1),
         _ => Some(0),
     };
+    wakeword::wav::read_16k(f, channel).map_err(|e| format!("{}: {e}", f.display()))
+}
+
+/// Runs the wake word detector over WAV files (16 kHz; channel = `audio.capture_channel`
+/// for stereo files) and prints every detection, then the totals.
+pub fn wake_test(cfg: &Config, files: &[PathBuf]) -> Result<u32, String> {
+    let model = crate::wake_model(cfg)?;
     let mut total = 0;
     for f in files {
-        let samples =
-            wakeword::wav::read_16k(f, channel).map_err(|e| format!("{}: {e}", f.display()))?;
+        let samples = read_wav(cfg, f)?;
         let mut d =
             wakeword::Detector::new(&model, &cfg.detector_config()).map_err(|e| e.to_string())?;
         let mut n = 0;
@@ -108,6 +113,43 @@ pub fn wake_test(cfg: &Config, files: &[PathBuf]) -> Result<u32, String> {
     }
     println!("total detections: {total}");
     Ok(total)
+}
+
+/// How long an event takes over Home Assistant's bus and back ([`crate::nearest::ping`]).
+pub fn bus_ping(cfg: &Config, count: u32) -> Result<(), String> {
+    use crate::nearest::ping;
+    if cfg.home_assistant.url.is_empty() {
+        return Err("no [home_assistant] url".into());
+    }
+    let ep = crate::ha::endpoint(&cfg.home_assistant.url)?;
+    let token = cfg.ha_auth().access_token().map_err(|e| e.to_string())?;
+    let timeout = Duration::from_secs(10);
+    let mut ws = crate::ha::ws::WebSocket::connect(&ep.host, ep.port, &ep.path, timeout)
+        .map_err(|e| format!("bus-ping: {e}"))?;
+    ws.log_in(&token, timeout)?;
+    ws.set_read_timeout(Duration::from_millis(100))
+        .map_err(|e| e.to_string())?;
+    let (every, wait) = (Duration::from_secs(1), Duration::from_secs(2));
+    let t = ping::run(&mut ws, count, every, wait, |n, ms| match ms {
+        Some(ms) => println!("{:>4}  {ms:.1} ms", n + 1),
+        None => println!("{:>4}  lost", n + 1),
+    })?;
+    ws.close();
+    let show = |p| {
+        t.within(p)
+            .map_or("never".into(), |ms| format!("{ms:.0} ms"))
+    };
+    println!(
+        "{} back, {} lost; half within {}, 95 % within {}, all within {}: {} (95 % must be back within {} ms)",
+        t.ms.len(),
+        t.lost,
+        show(50),
+        show(95),
+        show(100),
+        if t.good() { "good" } else { "TOO SLOW" },
+        ping::TARGET.as_millis()
+    );
+    Ok(())
 }
 
 /// Loads everything a run needs and says what it found.

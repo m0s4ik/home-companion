@@ -104,6 +104,7 @@ fn main() -> ExitCode {
         Command::AudioProbe => subcommands::audio_probe(&cfg),
         Command::MicLevels { seconds } => subcommands::mic_levels(&cfg, seconds),
         Command::WakeTest { ref files } => subcommands::wake_test(&cfg, files).map(|_| ()),
+        Command::BusPing { count } => subcommands::bus_ping(&cfg, count),
         Command::Radio {
             ref action,
             ref arg,
