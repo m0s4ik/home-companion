@@ -12,5 +12,6 @@
 //! a limit, and what is malformed closes the connection. It never panics.
 
 pub mod keys;
+pub mod msg;
 pub mod noise;
 pub mod ws;
