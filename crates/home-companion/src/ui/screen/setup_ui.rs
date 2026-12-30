@@ -370,12 +370,17 @@ pub(super) fn manual_levels(full: Levels, percent: u8) -> Levels {
 /// The Wi-Fi signal as bars (`iw dev <if> link`, no privilege needed): 0 not connected, else
 /// 1..4 from the signal in dBm; None without `iw`.
 fn wifi_level(interface: &str) -> Option<i32> {
+    Some(parse_wifi_level(&iw_link(interface)?))
+}
+
+/// What `iw dev <if> link` says; None without `iw`.
+fn iw_link(interface: &str) -> Option<String> {
     let out = std::process::Command::new("/usr/sbin/iw")
         .args(["dev", interface, "link"])
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    Some(parse_wifi_level(&String::from_utf8_lossy(&out.stdout)))
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// Bars from `iw dev <if> link`: "Not connected." → 0; "signal: -61 dBm" → 3.
@@ -395,18 +400,13 @@ pub fn parse_wifi_level(text: &str) -> i32 {
     }
 }
 
-/// The network a Wi-Fi interface is on (`iw dev <if> info`: nl80211 GET_INTERFACE, no privilege
-/// needed); None without `iw` or a network.
+/// The network a Wi-Fi interface is on; None without `iw` or a network. From `link`, not `info`: a
+/// 4.9 kernel (the Echo Show 5's) leaves the name out of `info` when the supplicant does the
+/// association itself.
 pub(super) fn wifi_ssid(interface: &str) -> Option<String> {
-    let out = std::process::Command::new("/usr/sbin/iw")
-        .args(["dev", interface, "info"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    parse_ssid(&String::from_utf8_lossy(&out.stdout))
+    parse_ssid(&iw_link(interface)?)
 }
 
-/// The `ssid` line of `iw dev <if> info`.
 /// "Welcome · Benvenuto": each language's word once, in the locales' order.
 pub fn welcome_title<'a>(words: impl Iterator<Item = &'a str>) -> String {
     let mut seen: Vec<&str> = Vec::new();
@@ -446,9 +446,10 @@ pub fn find_view(
     }
 }
 
-fn parse_ssid(info: &str) -> Option<String> {
-    info.lines()
-        .find_map(|l| l.trim().strip_prefix("ssid "))
+/// The `SSID:` line of `iw dev <if> link`.
+pub(super) fn parse_ssid(link: &str) -> Option<String> {
+    link.lines()
+        .find_map(|l| l.trim().strip_prefix("SSID:"))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
 }

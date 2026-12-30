@@ -231,6 +231,17 @@ mod wifi_tests {
         assert_eq!(p("\tsignal: -70 dBm"), 2);
         assert_eq!(p("\tsignal: -82 dBm"), 1);
     }
+
+    #[test]
+    fn wifi_name_from_iw_link() {
+        use super::super::setup_ui::parse_ssid as p;
+        assert_eq!(p("Not connected."), None);
+        assert_eq!(p(""), None);
+        let link = "Connected to x (on wlan0)\n\tSSID: My network: 5 GHz\n\tfreq: 5180\n\tsignal: -61 dBm\n";
+        assert_eq!(p(link).as_deref(), Some("My network: 5 GHz"));
+        // a hidden network has no name to show
+        assert_eq!(p("Connected to x (on wlan0)\n\tSSID: \n"), None);
+    }
 }
 
 #[test]
