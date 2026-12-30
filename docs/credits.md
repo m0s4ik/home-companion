@@ -26,6 +26,8 @@
   [Piper](https://github.com/rhasspy/piper) voices whose datasets allow **non-commercial use only**. Fine for a
   personal device; if you build something commercial, retrain them (see
   [characters/alfred/stopword/README.md](../characters/alfred/stopword/README.md)).
+- The Home Assistant logo in the README's diagram is a trademark and the property of the
+  [Open Home Foundation](https://www.openhomefoundation.org/), shown as it is to say which part runs there.
 
 An independent project, not affiliated with Home Assistant, Lenovo or Amazon; ThinkSmart, Echo and Echo Show are
 trademarks of their owners.
