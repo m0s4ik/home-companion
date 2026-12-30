@@ -549,6 +549,22 @@ fn a_stranger_needs_a_yes_before_anything_is_heard() {
         p.audio(10);
     }
     assert_eq!(p.take_events(), []);
+    // A no before the music: out as soon as it starts, once for each time.
+    let mut p = Pair::greeted(config(true), Vault::generate().unwrap());
+    p.activate(&["playback"], Some(&ALL));
+    p.on(|s, _| s.refuse(&server().id()));
+    assert!(!p.sent("client/leave"));
+    p.take_events();
+    for _ in 0..2 {
+        p.received.clear();
+        p.start(&Format::MONO);
+        assert!(p.sent("client/leave"));
+        p.received.clear();
+        p.start(&Format::MONO);
+        assert!(!p.sent("client/leave"));
+        p.send("stream/end", json!({}));
+    }
+    assert_eq!(p.take_events(), []);
     // Nor while the question is still open.
     let mut p = stranger();
     p.take_events();

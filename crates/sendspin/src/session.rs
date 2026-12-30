@@ -445,6 +445,10 @@ impl Session {
                     let told = self.stream.is_some_and(|s| s.told);
                     self.stream = Some(Stream { format, told });
                     self.tell_stream();
+                    if self.refused && !self.leaving {
+                        // The no came before the music: the server is not left playing to nobody.
+                        self.leave();
+                    }
                 }
             }
             FromServer::StreamClear(c) => {
