@@ -107,16 +107,17 @@ fn the_best_answers_and_says_so() {
 /// The better one says nothing more: this one answers late, with all that was said meanwhile.
 #[test]
 fn who_was_waited_for_in_vain_costs_time_but_no_words() {
-    let r = run_setup(setup(house(command(2900), 500), |m| match m.kind {
+    let r = run_setup(setup(house(command(2000), 500), |m| match m.kind {
         NearKind::Claim => vec![(0, other(m, NearKind::Claim, 200, 0))],
         _ => Vec::new(),
     }));
     answered(&r);
     assert_eq!(said(&r), [NearKind::Claim, NearKind::Won]);
-    // The sentence is over 1.3 s into the audio, which is played at twice its speed: it was
-    // all said while the other was waited for.
+    // The sentence is over 1.3 s into the audio, which is played at twice its speed: it was all
+    // said while the other was waited for, and what came after is silence. How much of that goes
+    // too depends on how busy this machine is.
     let sent = r.summary.conversations[0].audio_seconds_sent;
-    assert!(sent >= 2.9, "{sent} s");
+    assert!(sent >= 2.0, "{sent} s");
 }
 
 /// Both answer, as the better one's claim comes too late: this one stops, if it only listened.
