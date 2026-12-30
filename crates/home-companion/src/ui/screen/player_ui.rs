@@ -278,6 +278,10 @@ impl<S: Screen> Ui<S> {
                 ];
             }
         }
+        if which == "music" {
+            // The sample's cover is a phone's: none comes from Music Assistant.
+            self.screen.set_music_cover(None, false);
+        }
         // Under the PIN the longest name: the pad must still fit.
         let name = match which {
             "ask" => Some("Music Assistant"),
