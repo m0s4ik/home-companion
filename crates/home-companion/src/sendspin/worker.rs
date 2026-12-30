@@ -28,7 +28,8 @@ use audio::raw_micros;
 use super::announce::{Announcer, PROGRAM};
 use super::output::{BUFFER, Output, Why as Quiet};
 use super::{
-    CONSENT_FOR, Command, Event, Events, Now, STATE_FILE, SendspinCfg, Setup, Shown, Status, lock,
+    CONSENT_FOR, Command, Event, Events, Now, Remote, STATE_FILE, SendspinCfg, Setup, Shown,
+    Status, lock,
 };
 
 /// How long before its time the first audio must be here: the pcm may have to open first.
@@ -47,6 +48,8 @@ const LINGER: i64 = 500_000;
 const MAX_LINGERING: usize = 8;
 /// Blocks wait for the output's clock: how often it is asked.
 const PUMP: i64 = 10_000;
+/// After a pause asked here the server has this long to stop, or it is left.
+const OBEY: i64 = 3_000_000;
 /// The port could not give a connection (no more file descriptors): it is left alone this long.
 const DEAF: i64 = 1_000_000;
 
@@ -178,6 +181,17 @@ struct Peer {
     gone: bool,
 }
 
+/// Silence was asked here. What still comes is thrown away until the server, having stopped, starts
+/// again, or Play is asked here too.
+struct Hold {
+    /// The server did stop: the next start is a new one.
+    stopped: bool,
+    /// Until when it may still not have.
+    until: i64,
+    /// When its last audio came.
+    heard_at: i64,
+}
+
 struct Worker<'a> {
     world: &'a World,
     wanted: &'a mut Wanted,
@@ -197,6 +211,7 @@ struct Worker<'a> {
     output: Output,
     /// The connection whose stream is in the output.
     sounding: Option<u64>,
+    hold: Option<Hold>,
     muted: bool,
     /// What the core knows.
     told: Option<Now>,
@@ -237,6 +252,7 @@ impl<'a> Worker<'a> {
         };
         let level = world.shown.level.clone();
         level.set(Quiet::Muted, false);
+        level.set(Quiet::Held, false);
         let output = Output::new(world.player.clone(), cfg.output_latency_ms, level);
         Ok(Worker {
             world,
@@ -258,6 +274,7 @@ impl<'a> Worker<'a> {
             accepted: 0,
             output,
             sounding: None,
+            hold: None,
             muted: false,
             told: None,
             told_status: None,
@@ -303,6 +320,7 @@ impl<'a> Worker<'a> {
             }
             self.settle();
             self.end_questions();
+            self.end_hold();
             self.write();
             // What the end of a connection brought.
             self.settle();
@@ -346,6 +364,7 @@ impl<'a> Worker<'a> {
             self.output.waits().then_some(now + PUMP),
             // The music may be over without a word: `tell` says so.
             self.output.until(now),
+            self.hold.as_ref().filter(|h| !h.stopped).map(|h| h.until),
         ];
         let peers = self.peers.iter().flat_map(|p| {
             let asked = p.asked.as_ref().and_then(|q| q.until);
@@ -542,10 +561,17 @@ impl<'a> Worker<'a> {
                 if !mine {
                     self.stop_audio();
                 }
+                // Of the same stream, only if it had stopped.
+                if self.hold.as_ref().is_some_and(|h| h.stopped) {
+                    self.release();
+                }
                 self.sounding = Some(number);
                 self.output.start(&f);
             }
-            Heard::Audio { at, pcm } if mine => self.output.audio(at, &pcm),
+            Heard::Audio { at, pcm } if mine => match &mut self.hold {
+                Some(h) => h.heard_at = raw_micros(),
+                None => self.output.audio(at, &pcm),
+            },
             Heard::Clear(from) if mine => self.output.clear(from),
             Heard::End if mine => self.stop_audio(),
             Heard::Audio { .. } | Heard::Clear(_) | Heard::End => {}
@@ -564,13 +590,70 @@ impl<'a> Worker<'a> {
             Heard::OutputDelay(ms) => kept(self.store.set_output_delay(ms)),
             Heard::Track(t) => self.peers[i].track = t,
             Heard::Controls(c) => self.peers[i].controls = c,
-            // Whether it plays is seen from its stream.
+            // Whether it plays is seen from its stream, which a pause may leave open.
+            Heard::Group(g) if mine => match &mut self.hold {
+                Some(h) if !g.playing => h.stopped = true,
+                Some(h) if h.stopped => self.release(),
+                _ => {}
+            },
             Heard::Group(_) => {}
         }
     }
 
+    /// Silence at once, and a pause for the server.
+    fn hold(&mut self) {
+        let sent = self.ask_server(Remote::Pause);
+        if self.sounding.is_none() {
+            // Nothing to hold back; the next music is not this one.
+            self.release();
+            return;
+        }
+        self.world.shown.level.set(Quiet::Held, true);
+        self.output.clear(None);
+        let now = raw_micros();
+        self.hold.get_or_insert(Hold {
+            stopped: false,
+            until: if sent { now + OBEY } else { now },
+            heard_at: now,
+        });
+    }
+
+    fn release(&mut self) {
+        self.hold = None;
+        self.world.shown.level.set(Quiet::Held, false);
+    }
+
+    /// A server that goes on after a pause is left: the others of its group keep the music.
+    fn end_hold(&mut self) {
+        let now = raw_micros();
+        let late = |h: &&mut Hold| !h.stopped && now >= h.until;
+        let Some(h) = self.hold.as_mut().filter(late) else {
+            return;
+        };
+        if h.until > h.heard_at + OBEY / 3 {
+            // It sends nothing: it did stop, or it cannot be reached.
+            h.stopped = true;
+            return;
+        }
+        log::info!(event = "sendspin_leave", by = "pause"; "Music Assistant: it does not pause: out of the group");
+        if let Some(p) = self.holder() {
+            p.conn.with(|s| s.leave());
+        }
+        self.stop_audio();
+    }
+
+    /// Asks the server, if it takes it now.
+    fn ask_server(&mut self, r: Remote) -> bool {
+        let sent = self.holder().and_then(|p| p.conn.with(|s| s.remote(r)));
+        if sent != Some(true) {
+            log::info!(event = "sendspin_remote"; "Music Assistant: {r:?} is not taken now");
+        }
+        sent == Some(true)
+    }
+
     fn stop_audio(&mut self) {
         self.sounding = None;
+        self.release();
         self.output.end();
         // Before any event says so.
         self.world.shown.playing.store(false, Ordering::Relaxed);
@@ -740,11 +823,11 @@ impl<'a> Worker<'a> {
         while let Ok(c) = self.world.commands.try_recv() {
             match c {
                 Command::Remote(r) => {
-                    let sent = self.holder().and_then(|p| p.conn.with(|s| s.remote(r)));
-                    if sent != Some(true) {
-                        log::info!(event = "sendspin_remote"; "Music Assistant: {r:?} is not taken now");
+                    if self.ask_server(r) && r == Remote::Play {
+                        self.release();
                     }
                 }
+                Command::Pause => self.hold(),
                 Command::Yield => {
                     if let Some(p) = self.holder() {
                         p.conn.with(|s| s.leave());
@@ -844,7 +927,7 @@ impl<'a> Worker<'a> {
             holds.is_some_and(|h| h.trusted)
         };
         let p = self.peers.iter().find(holds)?;
-        let playing = self.sounding == Some(p.number);
+        let playing = self.sounding == Some(p.number) && self.hold.is_none();
         let paused = self.told.as_ref().is_some_and(|t| t.server == p.name);
         let paused = paused && p.track != Track::default();
         (playing || paused).then(|| Now {

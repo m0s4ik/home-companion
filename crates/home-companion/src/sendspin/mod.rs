@@ -173,6 +173,7 @@ pub type Events = Box<dyn Fn(Event) -> bool + Send>;
 #[derive(Debug)]
 enum Command {
     Remote(Remote),
+    Pause,
     Yield,
     Volume { percent: u8, by_hand: bool },
     Shown(String, bool),
@@ -272,7 +273,7 @@ impl Sendspin {
 
     /// Music is coming out of the speaker now.
     pub fn playing(&self) -> bool {
-        self.0.shown.playing.load(Ordering::Relaxed)
+        self.0.shown.playing.load(Ordering::Relaxed) && !self.0.shown.level.is(output::Why::Held)
     }
 
     /// Where it listens, while it does.
@@ -283,6 +284,15 @@ impl Sendspin {
     /// Asks the server; what it does not take now ([`Now::controls`]) is let go.
     pub fn remote(&self, r: Remote) {
         self.0.send(Command::Remote(r));
+    }
+
+    /// Silence at once, whatever the server does or the network lets through; the server is asked to
+    /// pause. It lasts until the server starts again after that, or [`Remote::Play`].
+    pub fn pause(&self) {
+        if self.playing() {
+            self.0.shown.level.set(output::Why::Held, true);
+        }
+        self.0.send(Command::Pause);
     }
 
     /// Another music starts here: out of the group, which goes on without us. [`Event::Left`] follows.

@@ -30,6 +30,8 @@ pub enum Why {
     Ducked = 1,
     /// The server says so.
     Muted = 2,
+    /// Somebody here asked for silence, whatever the server does.
+    Held = 4,
 }
 
 /// How loud the music is. The handle sets it as well as the thread: whoever speaks over the music does
@@ -62,7 +64,7 @@ impl Level {
         loop {
             let now = self.now.load(Ordering::SeqCst);
             let has = |w: Why| now & w as u8 != 0;
-            self.gain.set(if has(Why::Muted) {
+            self.gain.set(if has(Why::Muted) || has(Why::Held) {
                 0.0
             } else if has(Why::Ducked) {
                 self.duck
@@ -146,7 +148,7 @@ impl Output {
     /// Until when there is music, as far as is known now; None: there is none. An open stream is not
     /// enough: a server may leave it open and send nothing.
     pub fn until(&self, now: i64) -> Option<i64> {
-        let l = self.live.as_ref()?;
+        let l = self.live.as_ref().filter(|_| !self.level.is(Why::Held))?;
         let queued = now + l.stream.queued().as_micros() as i64;
         let end = queued.max(self.heard_at.saturating_add(QUIET));
         (end > now).then_some(end)

@@ -146,7 +146,10 @@ impl Core {
             Ask::VolumeUp | Ask::VolumeDown => return false,
         };
         if n.controls.allow(r) {
-            s.remote(r);
+            match r {
+                Remote::Pause => s.pause(),
+                _ => s.remote(r),
+            }
             return true;
         }
         if r != Remote::Pause || !n.playing {

@@ -535,6 +535,14 @@ fn the_buttons_and_the_voice_reach_music_assistant() {
     }));
     assert_eq!(command(&mut ma), "pause");
 
+    // Said here, it is so at once: the server's stream is still open.
+    d.music(MusicSource::Sendspin, false);
+    assert!(!d.player().playing());
+    d.touch(UiEvent::MusicToggle);
+    assert_eq!(command(&mut ma), "play");
+    silence(&mut ma);
+    d.music(MusicSource::Sendspin, true);
+
     // It cannot be paused: it is left, which is silence too.
     ma.controls(&["play"]).unwrap();
     ma.idle(Duration::from_millis(200)).unwrap();

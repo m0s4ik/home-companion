@@ -320,6 +320,76 @@ fn sounds(w: &World, want: bool) {
     }
 }
 
+/// A pause asked here is silence at once, also from a server that takes no notice; which is left then.
+#[test]
+fn a_pause_does_not_wait_for_the_server() {
+    let w = World::new("deaf", true);
+    let mut ma = w.playing("Deaf");
+    ma.controls(&["play", "pause"]).unwrap();
+    ma.start_stream(&Format::MONO).unwrap();
+    ahead(&mut ma);
+    sounds(&w, true);
+    ma.idle(Duration::from_millis(500)).unwrap();
+    w.player.pause();
+    assert!(!w.player.playing());
+    let clock = w.audio.player().output_clock().unwrap();
+    let from = clock.frame_at(raw_micros() + 200_000) as usize;
+    let asked = Instant::now();
+    loop {
+        ahead(&mut ma);
+        assert!(!w.player.playing());
+        let sent = ma.idle(Duration::from_millis(100)).unwrap();
+        if sent.iter().any(|(kind, _)| kind == "client/leave") {
+            break;
+        }
+        assert!(asked.elapsed() < PATIENCE, "it is not left");
+    }
+    assert!(asked.elapsed() > Duration::from_secs(2));
+    drop(w.player);
+    w.audio.stop();
+    let all = left(&w.dir.join("out.wav"));
+    assert!(all[..from].iter().any(|v| *v != 0.0));
+    let late = all.iter().rposition(|v| *v != 0.0).unwrap();
+    assert!(late < from && from < all.len(), "{late}, {from}");
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// One that pauses but leaves its stream open, and even sends some more: silence until it plays again, or
+/// Play is touched here.
+#[test]
+fn a_paused_stream_comes_back_when_it_is_played() {
+    let w = World::new("open", true);
+    let mut ma = w.playing("Open");
+    ma.controls(&["play", "pause"]).unwrap();
+    ma.start_stream(&Format::MONO).unwrap();
+    ahead(&mut ma);
+    sounds(&w, true);
+    w.player.pause();
+    ma.expect("client/command").unwrap();
+    ma.group(false).unwrap();
+    for _ in 0..35 {
+        ahead(&mut ma);
+        let sent = ma.idle(Duration::from_millis(100)).unwrap();
+        assert!(sent.iter().all(|(kind, _)| kind != "client/leave"));
+        assert!(!w.player.playing(), "it came back by itself");
+    }
+    w.player.remote(Remote::Play);
+    let sent = ma.expect("client/command").unwrap();
+    assert_eq!(sent["controller"]["command"], "play");
+    ahead(&mut ma);
+    sounds(&w, true);
+    // The other way round: played again from there.
+    w.player.pause();
+    ma.expect("client/command").unwrap();
+    ma.group(false).unwrap();
+    ma.group(true).unwrap();
+    ahead(&mut ma);
+    sounds(&w, true);
+    drop(w.player);
+    w.audio.stop();
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
 /// A stream with nothing in it is not music.
 #[test]
 fn an_empty_stream_does_not_play() {
