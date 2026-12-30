@@ -259,6 +259,13 @@ impl Output {
     }
 }
 
+/// After a panic too: what is queued does not play on.
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +343,25 @@ mod tests {
         assert!(l.weight == 0 && l.stream.queued() > Duration::from_millis(100));
         o.end();
         assert!(!o.sounds());
+        a.stop();
+    }
+
+    #[test]
+    fn dropped_it_is_silent() {
+        let (a, mut o) = closed();
+        o.start(&Format::MONO);
+        o.audio(at(raw_micros() + 5_000_000), &[1; 2400]);
+        let end = std::time::Instant::now() + Duration::from_secs(4);
+        while o.pump() {
+            assert!(std::time::Instant::now() < end, "no clock");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let id = o.live.as_ref().unwrap().stream.id();
+        drop(o);
+        while a.player().is_active(id) {
+            assert!(std::time::Instant::now() < end, "it plays on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         a.stop();
     }
 
