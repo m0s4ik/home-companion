@@ -181,6 +181,12 @@ pub struct MeantPsk {
     pub psk_category: String,
 }
 
+impl MeantPsk {
+    pub fn parse(text: &[u8]) -> Result<MeantPsk, Invalid> {
+        fields(json_value(text)?)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Activate {
     pub activities: Vec<String>,
