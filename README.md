@@ -132,16 +132,10 @@ Everything, version by version: [Releases](https://github.com/m0s4ik/home-compan
 
 ## How it works
 
-```
- the device (home-companion)                       Home Assistant
- ┌──────────────────────────────────┐              ┌─────────────────────────────────┐
- │ wake word, reflexes, timers,     │   Wyoming    │ voice pipeline: STT → agent →   │
- │ screen, audio, AirPlay           │ ───────────▶ │ TTS (yours, e.g. Gemini)        │
- │                                  │              │                                 │
- │ home-companion-brain             │  MCP (HTTP)  │ the agent "Alfred" uses the     │
- │ memory, reminders, gates         │ ◀─────────── │ device's tools                  │
- └──────────────────────────────────┘              └─────────────────────────────────┘
-```
+<p align="center"><picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.webp">
+<img src="docs/images/architecture-light.webp" width="640" alt="On the device, the body (wake word, timers, screen) and the brain (memory, reminders, lists and a safety gate). In Home Assistant, speech to text, your AI, the voice, and the house. One request in six steps: 1, your voice goes to Home Assistant over Wyoming; 2, its words go to your AI; 3, the AI uses the brain's tools over MCP; 4, through the safety gate, a command reaches the house over the WebSocket API: lights at once, blinds ask first, locks never; 5, the answer becomes a voice; 6, the device plays it">
+</picture></p>
 
 Home Assistant does the thinking; the device is its body. Only what a normal Home Assistant installation has is
 used: Wyoming, the MCP client, the WebSocket API with the token from the QR link, `ai_task`. No add-ons, no MQTT,
