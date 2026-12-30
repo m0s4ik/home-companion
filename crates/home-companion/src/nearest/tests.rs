@@ -377,18 +377,6 @@ fn a_withdrawal_that_overtakes_its_claim_holds() {
 }
 
 #[test]
-fn a_score_under_music_loses_only_to_one_clearly_higher() {
-    let mut doubt = heard(200);
-    doubt.score.flags = measure::PLAYING;
-    for (other, first) in [(255, true), (265, false)] {
-        let mut t = Two::new();
-        t.both_told(doubt, heard(other));
-        let out = t.checked(0, 400, true);
-        assert_eq!(out.last() == Some(&ANSWER), first, "{other}");
-    }
-}
-
-#[test]
 fn the_devices_counted_are_limited_and_met_once() {
     let mut p = Peers::default();
     let t0 = Instant::now();

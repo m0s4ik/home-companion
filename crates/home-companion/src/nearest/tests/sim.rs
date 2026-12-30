@@ -144,7 +144,7 @@ impl Sim {
             let busy = self.rng.percent(h.busy);
             let checking = !busy && self.rng.percent(85);
             let kept = !checking || self.rng.percent(80);
-            let mut d = Detected {
+            let d = Detected {
                 bonus: if busy || self.rng.percent(10) {
                     BONUS
                 } else {
@@ -155,13 +155,9 @@ impl Sim {
                 // Few values: draws happen.
                 ..heard(self.rng.to(60) as i16 * 10)
             };
-            if self.rng.percent(15) {
-                d.score.flags = measure::PLAYING;
-            }
-            let doubt = if d.score.flags != 0 { DOUBT } else { 0 };
             dev.holds = kept && !busy;
             dev.rank = Some(Rank(
-                (d.score.db10 + d.bonus + doubt) as i32,
+                (d.score.db10 + d.bonus) as i32,
                 Reverse(self.nodes[i].id),
             ));
             self.plan(t, i, Ev::Do(In::Detected(d)));

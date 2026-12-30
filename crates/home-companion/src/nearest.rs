@@ -39,7 +39,7 @@ mod tests;
 use std::cmp::Reverse;
 use std::time::{Duration, Instant};
 
-use measure::{BUSY, PLAYING, Score};
+use measure::{BUSY, Score};
 use wire::{Kind, MIC_OFF, Msg, NOT_TAKING_PART};
 
 /// How long after its detection a device waits for the others' claims, when its wake check (which
@@ -54,10 +54,6 @@ pub const RETHINK: Duration = Duration::from_secs(1);
 /// Added to the score (tenths of a dB) of a device that rings, asked something, has just spoken
 /// or is busy: it wins, unless another hears clearly better.
 pub const BONUS: i16 = 60;
-/// Added to a score measured under the device's own music: a doubtful one, that loses only to one
-/// this much higher ([`measure::PLAYING`]).
-pub const DOUBT: i16 = 60;
-
 /// A device counts as there for this long after its last word (it says "here" every 10 minutes).
 pub const PRESENT: Duration = Duration::from_secs(25 * 60);
 pub const PEERS_MAX: usize = 16;
@@ -68,11 +64,7 @@ struct Rank(i32, Reverse<u64>);
 
 impl Rank {
     fn of(m: &Msg) -> Rank {
-        let doubt = if m.flags & PLAYING != 0 { DOUBT } else { 0 };
-        Rank(
-            m.score as i32 + m.bonus as i32 + doubt as i32,
-            Reverse(m.from),
-        )
+        Rank(m.score as i32 + m.bonus as i32, Reverse(m.from))
     }
 }
 

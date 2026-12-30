@@ -9,17 +9,15 @@
 //! too.
 //!
 //! The device's own music is not the room's noise, so [`RoomFloor`] stands still while it plays,
-//! and what is there under the word is taken away from the word. With loud talking (a radio) that is
-//! not enough and the score comes out too high, by up to 9 dB in the tests: so a score measured
-//! while the device plays is a doubtful one ([`PLAYING`]).
+//! and what it was just before the word is taken away from the word. What is left errs, mostly down
+//! (the table is in the tests): a device that plays hears worse anyway.
 
 use std::collections::VecDeque;
 
 /// [`Score::flags`]: the microphone's gain is automatic: it presses the word and the noise
 /// differently, and the score is worth less.
 pub const AGC: u8 = 1;
-/// The device was playing: the score may have its own music in it. It loses only to one higher by
-/// [`super::DOUBT`].
+/// The device was playing: its own music was taken out of the score (for the journal).
 pub const PLAYING: u8 = 2;
 /// The device was already answering ([`super::Nearest`]).
 pub const BUSY: u8 = 4;
@@ -64,7 +62,7 @@ pub struct Score {
     pub flags: u8,
     /// The word's loudest moments.
     pub word: f32,
-    /// What was there under the word, the device's own music too.
+    /// What was taken away from it: the quiet moments, or the device's own music before the word.
     pub now: f32,
     /// The room without the device's own music, as used.
     pub room: f32,
@@ -102,6 +100,14 @@ fn frame_power(f: &[i16]) -> f64 {
     (sq as f64 / n - (sum as f64 / n).powi(2)).max(0.0)
 }
 
+/// The mean of the loudest sixth of the frames ([`LOUDEST`] of the word's).
+fn loudest(frames: &[f64]) -> f64 {
+    let mut f = frames.to_vec();
+    f.sort_by(|a, b| b.total_cmp(a));
+    f.truncate((f.len() * LOUDEST).div_ceil(WORD_FRAMES));
+    f.iter().sum::<f64>() / f.len().max(1) as f64
+}
+
 /// The score of the audio that ends with a detection (2 s, 16 kHz mono). `room`: the room's level
 /// ([`RoomFloor::dbfs`]), None when not known: then what is under the word.
 pub fn score(samples: &[i16], room: Option<f32>, playing: bool, cal: &MicCal) -> Score {
@@ -114,16 +120,16 @@ pub fn score(samples: &[i16], room: Option<f32>, playing: bool, cal: &MicCal) ->
     if playing {
         flags |= PLAYING;
     }
-    let loudest = {
-        let mut w: Vec<f64> = p.iter().take(WORD_FRAMES).copied().collect();
-        w.sort_by(|a, b| b.total_cmp(a));
-        w.truncate(LOUDEST);
-        w.iter().sum::<f64>() / w.len().max(1) as f64
-    };
+    // The last frames first.
+    let (word, before) = p.split_at(p.len().min(WORD_FRAMES));
+    let (loudest, before) = (loudest(word), (!before.is_empty()).then(|| loudest(before)));
     p.sort_by(f64::total_cmp);
-    let now = p.get(p.len() / 5).copied().unwrap_or(0.0);
+    let quiet = p.get(p.len() / 5).copied().unwrap_or(0.0);
+    // The device's own music is as loud under the word as it was before it: the same measure of
+    // both. The room's noise is steady, and before the word somebody may have spoken.
+    let now = before.filter(|_| playing).unwrap_or(quiet);
     let floor = power(cal.floor_dbfs);
-    let room = room.map_or(now, power).max(floor);
+    let room = room.map_or(quiet, power).max(floor);
     // Never less than a little of what is under it: a word that woke the device was there.
     let word = (loudest - now).max(0.05 * now).max(1e-6);
     let s = 10.0 * (word / room).log10() + cal.offset_db as f64;

@@ -191,15 +191,24 @@ fn a_softer_word_scores_as_much_less() {
     }
 }
 
-/// The device's own music, taken out of the word: the measure behind [`PLAYING`]'s doubt.
+/// The device's own music, taken out of the word: the loudest moments of the word less the loudest
+/// ones before it. How far that is from the score without music, in dB, where the wake word was
+/// still detected, over 88 mixes a line (30/12/2026; "talk": people talking on the radio):
 ///
-/// Over 88 mixes of each kind and level (30/12/2026), of those in which the wake word was still
-/// detected the score was off by at most 1.4 dB with the music 10 dB under the word. With it as
-/// loud as the word: music 1.4 to 2.9 dB (5 detected), people talking 4.5 to 7.6 (7 detected);
-/// talking 5 dB louder, 8.6 to 9.0 (4 detected). Always too high: what is loud in the music
-/// is taken for the word. More than the 4 dB wanted, so a score under music is never certain.
+/// | | detected | lowest | median | highest |
+/// |---|---|---|---|---|
+/// | music, 10 dB under the word | 55 | -13.3 | -0.3 | 0.3 |
+/// | talk, 10 dB under | 50 | -6.3 | -2.4 | 1.0 |
+/// | noise, 10 dB under | 64 | -0.3 | 0.0 | 0.1 |
+/// | music, as loud | 5 | -9.5 | -2.1 | -0.2 |
+/// | talk, as loud | 7 | -6.1 | -5.6 | 6.2 |
+/// | talk, 5 dB louder | 4 | -2.8 | -2.3 | -1.9 |
+///
+/// Louder than that, nothing was detected. It errs down but for one of 185 (the 6.2), so nothing
+/// more is taken from it. The quietest fifth of the audio in place of what was before the word gave
+/// up to 9 dB too much with talk.
 #[test]
-fn soft_music_goes_away_and_loud_talking_does_not() {
+fn the_devices_own_music_does_not_raise_the_score() {
     let cal = MicCal::default();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wakeword/fixtures/negatives");
     let talk: Vec<f64> = ["fuori1", "fuori2", "fuori3", "ora"]
@@ -207,27 +216,27 @@ fn soft_music_goes_away_and_loud_talking_does_not() {
         .flat_map(|f| wakeword::wav::read_16k(&dir.join(f).with_extension("wav"), None).unwrap())
         .map(|x| x as f64)
         .collect();
-    let mut worst = 0f32;
     for w in words() {
         let len = w.speech.len();
         let n = noise(1, len, QUIET_ROOM);
-        let under = |m: &[f64]| {
-            let s = mix(&[&w.speech, &n, m], 1.0);
-            score(last_2s(&s, w.end), quiet_room(1.0), true, &cal)
+        let speech: Vec<f64> = w.speech.iter().map(|x| x / 2.0).collect();
+        let under = |m: &[f64], playing| {
+            let s = mix(&[&speech, &n, m], 1.0);
+            score(last_2s(&s, w.end), quiet_room(1.0), playing, &cal)
         };
-        let alone = under(&vec![0.0; len]);
+        let alone = under(&vec![0.0; len], false);
         let talking = |l| at_level(talk.iter().cycle().take(len).copied().collect(), l);
-        for m in [music(len, alone.word - 10.0), talking(alone.word - 10.0)] {
-            let s = under(&m);
-            assert!((s.db() - alone.db()).abs() <= 4.0, "{}: {s:?}", w.name);
+        let soft = alone.word - 10.0;
+        for m in [music(len, soft), noise(9, len, soft), talking(soft)] {
+            let s = under(&m, true);
+            let off = s.db() - alone.db();
+            assert!((-7.0..=1.5).contains(&off), "{}: {off:.1} {s:?}", w.name);
             assert_eq!(s.flags, PLAYING);
         }
-        worst = worst.max(under(&talking(alone.word)).db() - alone.db());
+        // Nothing really plays: the same.
+        let silent = under(&vec![0.0; len], true);
+        assert!((silent.db() - alone.db()).abs() < 0.2, "{silent:?}");
     }
-    assert!(
-        worst > 4.0,
-        "it holds now ({worst:.1} dB): is the doubt still needed?"
-    );
 }
 
 #[test]
