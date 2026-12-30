@@ -243,6 +243,11 @@ pub fn turn(id: u64, text: &str, answers: Option<i64>, follows: bool) -> Value {
     v
 }
 
+/// A conversation began: the brain gets the house ready for the command.
+pub fn listening() -> Value {
+    json!({"cmd": "listening"})
+}
+
 /// The turn of the conversation `id` in which nobody said a thing, though Home Assistant's agent has
 /// words to act on (the transcription's own prompt): it asks for nothing, so that the brain's
 /// tools refuse what only the user may ask for, answers no question and goes on from nothing.

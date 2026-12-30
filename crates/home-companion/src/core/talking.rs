@@ -153,6 +153,7 @@ impl Core {
         log::info!(event = "conversation_start", id = id, trigger = trigger.name(), reflexes = gated, answering = answering.unwrap_or(-1); "conversation {id} started ({}{})", trigger.name(), if gated { ", reflexes first" } else { "" });
         self.conv = Some(c);
         self.tell_home_assistant("started", trigger, None);
+        self.brain_send(crate::brain_link::listening());
         self.live_vad = None;
         self.ui(UiCommand::Heard(String::new()));
         self.ui(UiCommand::Answer(String::new()));
