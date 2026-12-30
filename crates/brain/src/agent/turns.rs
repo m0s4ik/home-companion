@@ -5,6 +5,17 @@
 
 use super::*;
 
+impl Turn {
+    /// What was heard, for [`crate::aim`].
+    pub(super) fn said(self) -> crate::aim::Said {
+        crate::aim::Said {
+            text: self.text,
+            talk: self.talk,
+            follows: self.follows,
+        }
+    }
+}
+
 impl Brain {
     /// The turn going on (Home Assistant's transcript, until its answer).
     pub(super) fn open_turn(&self) -> Option<Turn> {
@@ -94,6 +105,7 @@ impl Brain {
                 answers,
                 at_ms,
                 tools: Vec::new(),
+                direct: Vec::new(),
             };
             t.open = Some(turn.clone());
             t.last = Some(turn);

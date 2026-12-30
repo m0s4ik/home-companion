@@ -282,6 +282,10 @@ impl Brain {
 
     /// Home Assistant read the tools (MCP `tools/list`).
     pub fn tools_listed(&self) {
+        // Kept: the commands done without the model are for who lets its agent do them.
+        if self.mem().meta(direct::TOOLS_READ).is_none() {
+            let _ = self.mem().set_meta(direct::TOOLS_READ, "1");
+        }
         self.tools_listed_at.store(
             crate::memory::now() as u64,
             std::sync::atomic::Ordering::Relaxed,

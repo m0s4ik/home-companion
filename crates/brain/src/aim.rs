@@ -23,11 +23,13 @@
 //! nothing to check, and the model is taken at its word; the name of one device in `place_words` is
 //! then as good as its `entity_id`.
 
+mod plain;
 mod words;
 use crate::agent::{candidates, is_number, is_time, resolve_entity};
 use crate::ha::{Entity, Room};
 use crate::intercom::{self, words};
 use crate::safety::acts_anywhere;
+pub use plain::Plain;
 use words::{
     ALL, ALSO, ARTICLES, ASIDE, BUT, DAY, EACH, HERE, IN, KINDS, LEAVE, LIGHT, NIGHT, NOT, OFTEN,
     TO, UP_TO, VERBS, WEEK, WEEKDAYS, WORKING_DAYS, all_of_them, bare, clauses, has_run, heard, is,

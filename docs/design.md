@@ -126,6 +126,13 @@ other covers and valves only after a spoken yes the satellite heard).
   sentence (Home Assistant's text chat) the model is taken at its word. There the whole name of one device in
   `place_words` stands for its `entity_id`, and nothing else is guessed. All of it comes **before** the gates, which
   judge the devices chosen.
+- **"Turn on the light" does not wait for the model** (`agent/direct.rs`), which takes two to three seconds to call
+  `home_control`. The brain has the transcript as soon as the body: a sentence that is only "turn on" or "turn off"
+  and a light, a switch or a fan (Italian and English, `aim/plain.rs`) is carried out at once, by the same rules as a
+  call with nothing but the user's words, and only what may be done without a yes or the PIN. Any doubt is left to the
+  model: another word, a question, a sentence cut short or that goes on from another, two things with that name, a
+  remembered fact that speaks of it. The model still answers the turn; its own call for the same devices waits, finds
+  them done and does nothing twice. It needs an agent that has read the brain's tools.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body

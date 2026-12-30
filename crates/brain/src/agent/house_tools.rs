@@ -13,11 +13,7 @@ impl Brain {
     /// What the user just said, when it was heard (not in the text chat).
     pub(super) fn heard_now(&self) -> Option<crate::aim::Said> {
         let now = |t: &Turn| !t.text.trim().is_empty() && self.now_ms() - t.at_ms < TURN_MS;
-        self.open_turn().filter(now).map(|t| crate::aim::Said {
-            text: t.text,
-            talk: t.talk,
-            follows: t.follows,
-        })
+        self.open_turn().filter(now).map(Turn::said)
     }
 
     /// The actions of `home_control`'s arguments, checked with what the user said (aim.rs),
@@ -27,13 +23,23 @@ impl Brain {
         home: &crate::ha::Home,
         args: &Value,
     ) -> Result<Vec<Action>, String> {
+        self.aimed_by(self.heard_now(), home, args)
+    }
+
+    /// [`Self::aimed`], for this sentence.
+    pub(super) fn aimed_by(
+        &self,
+        said: Option<crate::aim::Said>,
+        home: &crate::ha::Home,
+        args: &Value,
+    ) -> Result<Vec<Action>, String> {
         let own = self.satellite();
         let here = home.satellites.iter().find(|(id, _)| *id == own);
         let aim = crate::aim::Aim {
             exposed: &home.entities,
             rooms: &home.rooms,
             here: here.map_or("", |(_, area)| area),
-            said: self.heard_now(),
+            said,
         };
         crate::house::plan(&aim, args, &|e| self.gate_of(e) == Gate::Never)
     }
@@ -203,8 +209,9 @@ impl Brain {
     /// that need a yes in ONE question (or the state of the question they already have in this
     /// turn), the never ones named back. The result always has done, asked, refused, failed.
     /// One that needs the PIN ([`Brain::needs_pin`]) makes it a question with the PIN for all of
-    /// them.
+    /// them. What the brain did by itself in this turn (direct.rs) is done, and not done again.
     pub(super) fn home_control(&self, args: &Value) -> Result<Value, String> {
+        let already = self.done_directly();
         // With the room lock on, what is in the room now: a list a minute old may have a device
         // moved since, or a group that was not up yet and did not say what is in it.
         let home = self.home(self.room_lock().is_some())?;
@@ -232,6 +239,16 @@ impl Brain {
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
         let (mut done, mut failed) = (Vec::new(), Vec::new());
         for a in &allow {
+            // A toggle would undo it; a brightness is something more to do.
+            let same = |(id, service): &(String, String)| {
+                *id == a.entity.entity_id
+                    && (*service == a.service || a.service == "toggle")
+                    && a.data.as_object().is_none_or(|d| d.is_empty())
+            };
+            if already.iter().any(same) {
+                done.push(a.entity.full_name());
+                continue;
+            }
             match self.run_control(ha, &a.entity, &a.service, &a.data, Pass::Asked) {
                 Ok(()) => done.push(a.entity.full_name()),
                 Err(e) => failed.push(format!("{}: {e}", a.entity.full_name())),

@@ -27,6 +27,7 @@ use reflex::grammar::AnswerWords;
 
 mod asked;
 mod control_ops;
+mod direct;
 mod ha_tools;
 mod house_tools;
 mod intercom_tools;
@@ -112,6 +113,8 @@ pub struct Brain {
     /// Held while one is being made, from the count of the ones there are to the new one loaded
     /// (until then it looks like one to delete): see `planned::Making`.
     later_making: Mutex<()>,
+    /// Held while the brain does a command by itself: the model's own call waits for it.
+    directing: Mutex<()>,
 }
 
 /// A fact the end-of-conversation model was shown (known or to confirm): the only ids its
@@ -144,6 +147,8 @@ struct Turn {
     at_ms: i64,
     /// The tools the agent called during this turn.
     tools: Vec<&'static str>,
+    /// What the brain did by itself in this turn (direct.rs): (entity, service).
+    direct: Vec<(String, String)>,
 }
 
 /// The sentences before a turn that may hold the request it completes: "remind me", "what?",
@@ -646,6 +651,7 @@ impl Brain {
             own_room: Mutex::new(None),
             later_look_at: Mutex::new(0),
             later_making: Mutex::new(()),
+            directing: Mutex::new(()),
             clock,
             cfg,
         })
