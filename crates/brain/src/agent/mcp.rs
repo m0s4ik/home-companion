@@ -280,12 +280,18 @@ impl Brain {
         format!("{h:016x}")
     }
 
-    /// Home Assistant read the tools (MCP `tools/list`).
-    pub fn tools_listed(&self) {
-        // Kept: the commands done without the model are for who lets its agent do them.
+    /// Home Assistant's agent has the tools: it read them, or it calls one. It reads them only when
+    /// its MCP entry starts, which may have been long before this version of the brain did.
+    /// Kept: the commands done without the model are for who lets its agent do them.
+    pub(crate) fn tools_known(&self) {
         if self.mem().meta(direct::TOOLS_READ).is_none() {
             let _ = self.mem().set_meta(direct::TOOLS_READ, "1");
         }
+    }
+
+    /// Home Assistant read the tools (MCP `tools/list`).
+    pub fn tools_listed(&self) {
+        self.tools_known();
         self.tools_listed_at.store(
             crate::memory::now() as u64,
             std::sync::atomic::Ordering::Relaxed,
