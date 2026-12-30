@@ -95,6 +95,8 @@ pub enum MusicSource {
     AirPlay,
     /// The internet radio (crate::radio): `source` is the station's name.
     Radio,
+    /// Music Assistant (crate::sendspin): `source` is the server's name.
+    Sendspin,
 }
 
 /// What the core hears about the music (AirPlay's here; the radio's from

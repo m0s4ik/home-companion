@@ -32,6 +32,9 @@ impl Core {
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }
+        if let Some(s) = &self.d.sendspin {
+            s.duck(duck);
+        }
         if let Some(r) = &self.d.radio {
             r.duck(duck);
         }
@@ -43,6 +46,7 @@ impl Core {
     /// Something of the device's own comes out of the speaker and can cover a voice.
     pub(super) fn music_sounds(&self) -> bool {
         self.d.music.as_ref().is_some_and(|m| m.playing())
+            || self.sendspin_sounds()
             || self.d.radio.as_ref().is_some_and(|r| r.sounding())
             || self.d.sounds.as_ref().is_some_and(|s| s.sounding())
     }
@@ -628,6 +632,8 @@ impl Core {
                     r.command(crate::radio::Command::Pause);
                 } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
                     m.mute();
+                } else if self.sendspin_sounds() {
+                    self.sendspin_remote(crate::airplay::Remote::Pause);
                 } else if let Some(s) = self.d.sounds.as_ref().filter(|s| s.sounding()) {
                     log::info!(event = "sounds_stop", by = "stop"; "Stop at home: the background sounds off");
                     s.command(crate::sounds::Command::AllOff);

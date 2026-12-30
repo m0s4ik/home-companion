@@ -37,6 +37,7 @@ mod nearest;
 mod questions;
 mod reflexes;
 mod ringing;
+mod sendspin;
 mod talking;
 mod wake;
 use answers::AFTER_TRANSCRIPT;
@@ -50,6 +51,7 @@ use answers::{AfterAnswer, after_answer, live_speech_over};
 pub use media::radio_now_playing;
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
+pub use sendspin::sendspin_events;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HaLink {
@@ -203,6 +205,8 @@ pub struct Deps {
     pub reflexes: Option<Reflexes>,
     /// AirPlay (None: off).
     pub music: Option<crate::airplay::Music>,
+    /// Music Assistant's player (None: off).
+    pub sendspin: Option<crate::sendspin::Sendspin>,
     /// The internet radio (None: off).
     pub radio: Option<crate::radio::Radio>,
     /// The background sounds (None: off, `[sounds] enabled = false`).
@@ -417,6 +421,8 @@ pub struct Core {
     airplay_on: bool,
     /// What AirPlay plays (the radio's is asked of the radio: [`Core::shown_music`]).
     now_playing: Option<crate::airplay::NowPlaying>,
+    /// What Music Assistant plays here (core/sendspin.rs).
+    ma: sendspin::MaMusic,
     /// The music last sent to the screen.
     music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
@@ -577,6 +583,7 @@ impl Core {
             usage: None,
             airplay_on: true,
             now_playing: None,
+            ma: Default::default(),
             music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,
@@ -755,6 +762,7 @@ impl Core {
             CoreEvent::Volume(r) => self.on_volume(r),
             CoreEvent::Reflex(e) => self.on_reflex(e),
             CoreEvent::Music(e) => self.on_music(e),
+            CoreEvent::Sendspin(e) => self.on_sendspin(e),
             CoreEvent::Radio(e) => self.on_radio(e),
             CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
             CoreEvent::Voice(r) => self.on_voice(r),
@@ -1088,10 +1096,11 @@ impl Core {
                     // Not with the microphone off (its switch moved while he spoke, or muted on
                     // the screen): the window would show Listening and hear nothing.
                     let mic_off = self.mic_off();
-                    // Nor while AirPlay music plays: it is only ducked, and a window would
-                    // hear it as speech.
+                    // Nor while music plays: it is only ducked, and a window would hear it as
+                    // speech.
                     // The background sounds neither (rain is heard as speech too).
                     let music = self.now_playing.as_ref().is_some_and(|n| n.playing)
+                        || self.sendspin_sounds()
                         || self.d.radio.as_ref().is_some_and(|r| r.sounding())
                         || self.d.sounds.as_ref().is_some_and(|s| s.sounding());
                     // Nor when the intercom is about to use the microphone, or a call is on.
@@ -1225,6 +1234,7 @@ impl Core {
         if let Some(r) = &self.d.radio {
             r.expire(now);
         }
+        self.sendspin_expire(now);
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,
@@ -1450,6 +1460,9 @@ impl Core {
         self.stats_line();
         if let Some(m) = self.d.music.take() {
             m.shutdown();
+        }
+        if let Some(s) = self.d.sendspin.take() {
+            s.shutdown();
         }
         if let Some(r) = self.d.radio.take() {
             r.shutdown();

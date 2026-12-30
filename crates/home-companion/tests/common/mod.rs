@@ -828,6 +828,7 @@ pub fn run_setup(setup: Setup) -> Run {
         stop_flag: None,
         reflexes,
         music: None,
+        sendspin: None,
         radio: None,
         sounds: None,
         voice: setup

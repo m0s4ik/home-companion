@@ -197,8 +197,13 @@ pub fn airplay(cfg: &Config, player: &audio::Player, core_tx: &Sender<CoreEvent>
     }
 }
 
-/// Music Assistant's player. Nobody takes its events yet: an unknown server gets a no.
-pub fn sendspin(cfg: &Config, player: &audio::Player, volume: u8) -> Option<Sendspin> {
+/// Music Assistant's player.
+pub fn sendspin(
+    cfg: &Config,
+    player: &audio::Player,
+    volume: u8,
+    core_tx: &Sender<CoreEvent>,
+) -> Option<Sendspin> {
     // Without Home Assistant's address yet the home network is not known: the body starts again
     // when it is.
     let ha = home_companion::ha::endpoint(&cfg.home_assistant.url).ok()?;
@@ -208,7 +213,8 @@ pub fn sendspin(cfg: &Config, player: &audio::Player, volume: u8) -> Option<Send
         home: (ha.host, ha.port),
         volume,
     };
-    Sendspin::start(&cfg.sendspin, setup, player.clone(), Box::new(|_| false))
+    let events = home_companion::core::sendspin_events(core_tx.clone());
+    Sendspin::start(&cfg.sendspin, setup, player.clone(), events)
 }
 
 /// The internet radio.

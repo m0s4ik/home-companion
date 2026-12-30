@@ -138,6 +138,8 @@ pub enum CoreEvent {
     Reflex(ReflexEvent),
     /// AirPlay: what plays (crates/home-companion/src/airplay.rs).
     Music(crate::airplay::MusicEvent),
+    /// Music Assistant's player: what plays, the volume it sets (crate::sendspin).
+    Sendspin(crate::sendspin::Event),
     /// The radio: what plays, the lists asked for, the favourites (crate::radio).
     Radio(crate::radio::Event),
     /// The background sounds: what is on, refusals (crate::sounds).

@@ -88,7 +88,8 @@ pub(super) fn run(world: World) {
             Ok(Err(e)) => format!("{STATE_FILE}: {e}"),
             Err(_) => "a bug (the panic above)".into(),
         };
-        (world.events)(Event::Gone);
+        // Not only `Gone`: the panic may have taken a `Yield` with it.
+        (world.events)(Event::Left);
         if raw_micros() - started > MAX_RETRY {
             wait = RETRY;
         }
@@ -107,7 +108,10 @@ fn pause(world: &World, wanted: &mut Wanted, micros: i64) -> bool {
         let left = end.saturating_duration_since(Instant::now());
         match world.commands.recv_timeout(left) {
             Ok(Command::Duck(on)) => wanted.ducked = on,
-            Ok(Command::Volume(v)) => wanted.volume = v.min(100),
+            Ok(Command::Volume { percent, .. }) => wanted.volume = percent.min(100),
+            Ok(Command::Yield) => {
+                (world.events)(Event::Left);
+            }
             Ok(Command::Enabled(on)) => wanted.on = on,
             Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
             Ok(_) => {}
@@ -557,6 +561,8 @@ impl<'a> Worker<'a> {
     fn stop_audio(&mut self) {
         self.sounding = None;
         self.output.end();
+        // Before any event says so.
+        self.world.shown.playing.store(false, Ordering::Relaxed);
     }
 
     fn tell_volume(&mut self) {
@@ -689,9 +695,17 @@ impl<'a> Worker<'a> {
                     if let Some(p) = self.holder() {
                         p.conn.with(|s| s.leave());
                     }
+                    // The end of the stream, if there was one, comes with the next `settle`.
+                    self.stop_audio();
+                    self.told = None;
+                    (self.world.events)(Event::Left);
                 }
-                Command::Volume(v) => {
-                    self.wanted.volume = v.min(100);
+                Command::Volume { percent, by_hand } => {
+                    self.wanted.volume = percent.min(100);
+                    if by_hand && self.muted {
+                        self.muted = false;
+                        self.output.mute(false);
+                    }
                     self.tell_volume();
                 }
                 Command::Answer(id, yes) => self.answer(&id, yes),

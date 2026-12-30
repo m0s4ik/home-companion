@@ -246,7 +246,7 @@ fn a_note_is_heard_at_its_frame() {
     ma.volume(33).unwrap();
     assert_eq!(w.event(), Event::Volume(33));
     // The curve of the volume made it another one.
-    w.player.set_volume_state(35);
+    w.player.set_volume_state(35, true);
     while ma.expect("client/state").unwrap()["player"]["volume"] != 35 {}
     wait(&mut ma, start + 90 * 25_000 + 200_000);
     let clock = w.audio.player().output_clock().unwrap();
@@ -366,7 +366,7 @@ fn who_has_to_go_is_told_why() {
     assert!(w.now().playing);
     w.player.yield_to_other();
     one.expect("client/leave").unwrap();
-    assert_eq!(w.event(), Event::Gone);
+    assert_eq!(w.event(), Event::Left);
 
     // A stranger does not push in; one with a yes does, and it is heard.
     let mut two = call(w.address(), "Two");

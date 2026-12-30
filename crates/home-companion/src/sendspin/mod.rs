@@ -125,6 +125,9 @@ pub enum Event {
     Now(Now),
     /// Nothing to show any more.
     Gone,
+    /// As [`Event::Gone`], and the answer to [`Sendspin::yield_to_other`]: what was said before it is
+    /// of the music that left. There is one for each, whatever was playing.
+    Left,
     /// The server set the volume, in percent. The one that comes out of it, if another, goes to
     /// [`Sendspin::set_volume_state`].
     Volume(u8),
@@ -138,7 +141,7 @@ enum Command {
     Duck(bool),
     Remote(Remote),
     Yield,
-    Volume(u8),
+    Volume { percent: u8, by_hand: bool },
     Answer(String, bool),
     Enabled(bool),
     ForgetServers,
@@ -237,14 +240,15 @@ impl Sendspin {
         self.0.send(Command::Remote(r));
     }
 
-    /// Another music starts here: out of the group, which goes on without us.
+    /// Another music starts here: out of the group, which goes on without us. [`Event::Left`] follows.
     pub fn yield_to_other(&self) {
         self.0.send(Command::Yield);
     }
 
-    /// The volume changed here: the server is told.
-    pub fn set_volume_state(&self, percent: u8) {
-        self.0.send(Command::Volume(percent));
+    /// The volume here: the server is told. `by_hand`: somebody here changed it, and wants to hear it: the
+    /// server's mute is over.
+    pub fn set_volume_state(&self, percent: u8, by_hand: bool) {
+        self.0.send(Command::Volume { percent, by_hand });
     }
 
     /// The answer to [`Event::Consent`]. It counts only for a question still open.
