@@ -83,6 +83,7 @@ fn contract_events_parse() {
                 state: Some("off".into()),
                 undo: true,
             }),
+            BrainMsg::SentenceDone(7),
             BrainMsg::Confirm {
                 id: 42,
                 text: "Close Living room blind?".into(),

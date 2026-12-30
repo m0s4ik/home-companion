@@ -832,13 +832,14 @@ impl Core {
         }
     }
 
-    /// A short answer after a house command that went through: the success sound and the card
-    /// already said it, so the conversation ends now and the voice (seconds away) is swallowed
-    /// when it comes, acknowledged with `played` as a stopped answer.
-    fn end_quietly(&mut self) {
+    /// A house command went through, and its answer is short or not worth waiting for (`why`, for
+    /// the journal): the success sound and the card already said it, so the conversation ends now
+    /// and the voice (seconds away) is swallowed when it comes, acknowledged with `played` as a
+    /// stopped answer.
+    fn end_quietly(&mut self, why: &str) {
         let Some(c) = &mut self.conv else { return };
         c.policy = AnswerPolicy::Swallow(Swallow::HouseQuiet);
-        log::info!(event = "house_quiet", id = c.id, text = c.answer.as_str(); "short answer after a house command: not spoken");
+        log::info!(event = "house_quiet", id = c.id, text = c.answer.as_str(); "{why}");
         self.mic_idle();
         self.d.mic.request_reset();
         self.stop_recorder();
@@ -1065,6 +1066,21 @@ impl Core {
         });
         if first && self.dinged.is_none() {
             self.success_cue();
+        }
+    }
+
+    /// The brain did the whole sentence of conversation `conv`: Home Assistant's answer, seconds
+    /// away, has nothing to add, and "thinking" would only look slow. Another sentence can be said
+    /// now; it goes to Home Assistant when the run of this one is over.
+    fn on_sentence_done(&mut self, conv: u64) {
+        if self.phase != Phase::Thinking || self.conv.as_ref().is_none_or(|c| c.id != conv) {
+            return;
+        }
+        // The card may have joined the one of the sentence before, with no HouseDone.
+        self.on_house_done();
+        let quiet = |c: &Conversation| c.policy == AnswerPolicy::AfterCommand && !c.for_later;
+        if self.conv.as_ref().is_some_and(quiet) {
+            self.end_quietly("all done without the model: its answer is not waited for");
         }
     }
 

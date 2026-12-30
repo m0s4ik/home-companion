@@ -405,6 +405,7 @@ impl<S: Screen> Ui<S> {
                     log::info!(event = "house_done", id = c.id, entity = c.entity_id.as_str(), undo = c.undo; "house: {line}");
                     house_cards.push(HouseEvent::Done(c.id, line, c.undo));
                 }
+                BrainMsg::SentenceDone(conv) => house_cards.push(HouseEvent::SentenceDone(conv)),
                 BrainMsg::Confirm {
                     id,
                     text,
@@ -563,6 +564,7 @@ impl<S: Screen> Ui<S> {
                 // just before, nor the night's, that the touch is for).
                 self.wake(WakeSource::Conversation);
             }
+            HouseEvent::SentenceDone(conv) => self.send(UiEvent::SentenceDone(conv)),
             HouseEvent::Ask(id, text, names, expires_at, needs_pin, later, cancels) => {
                 if !self.house.borrow_mut().confirm(
                     id,
@@ -878,6 +880,8 @@ pub(super) fn memories_tile(l: &Locale, known: &str, to_confirm: usize) -> Strin
 /// A house event of the brain, gathered while its messages are read (BrainMsg).
 enum HouseEvent {
     Done(i64, String, bool),
+    /// All that the sentence of this conversation asked for is done.
+    SentenceDone(u64),
     /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
     /// a yes, whether it is about a command for later, whether to cancel it.
     Ask(i64, String, Vec<String>, i64, bool, bool, bool),

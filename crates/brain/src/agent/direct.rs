@@ -7,7 +7,8 @@
 //! be done at once: a question, the PIN, a refusal, any doubt are the model's.
 //!
 //! The model still answers the same turn, and usually asks for the same command: `home_control`
-//! waits for this one and finds it done ([`Brain::done_directly`]).
+//! waits for this one and finds it done ([`Brain::done_directly`]). Its answer is not worth waiting
+//! for: the body is told that all is done, and goes home.
 
 use super::*;
 use crate::aim::Plain;
@@ -58,12 +59,19 @@ impl Brain {
             }
         }
         log::info!(event = "brain_direct", done = done.len(), ms = self.now_ms() - turn.at_ms; "house command without the model");
-        let mut turns = lock(&self.turns);
-        let turns = &mut *turns;
-        for t in [&mut turns.open, &mut turns.last].into_iter().flatten() {
-            if t.seq == turn.seq {
-                t.direct = done.clone();
+        let whole = !done.is_empty() && done.len() == actions.len();
+        {
+            let mut turns = lock(&self.turns);
+            let turns = &mut *turns;
+            for t in [&mut turns.open, &mut turns.last].into_iter().flatten() {
+                if t.seq == turn.seq {
+                    t.direct = done.clone();
+                }
             }
+        }
+        // Not when something failed: the model may say what.
+        if whole {
+            self.broadcast(&[crate::events::sentence_done(id)]);
         }
     }
 

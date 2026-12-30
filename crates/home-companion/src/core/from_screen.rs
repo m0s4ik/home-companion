@@ -93,6 +93,7 @@ impl Core {
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => self.on_house_done(),
+            UiEvent::SentenceDone(conv) => self.on_sentence_done(conv),
             UiEvent::LaterSet => {
                 if let Some(c) = &mut self.conv {
                     c.for_later = true;

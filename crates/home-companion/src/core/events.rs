@@ -98,6 +98,9 @@ pub enum UiEvent {
     MirrorStop,
     /// The brain's "done" card for a house command is on the screen (BrainMsg::Changed).
     HouseDone,
+    /// The brain did all that this conversation's sentence asked for (BrainMsg::SentenceDone), its
+    /// "done" cards are up.
+    SentenceDone(u64),
     /// A house command for later was made, and its card is on the screen (BrainMsg::Later): as
     /// [`UiEvent::HouseDone`], but Home Assistant's answer is spoken however short: it says what
     /// and when.

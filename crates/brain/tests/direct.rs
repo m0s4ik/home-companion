@@ -285,4 +285,21 @@ fn the_body_hears_of_it() {
         (&e["entity_id"], &e["undo"]),
         (&json!("light.study"), &json!(true))
     );
+    // It was the whole sentence: the model's answer is not worth waiting for.
+    assert_eq!(screen.event("sentence_done")["id"], 1);
+}
+
+/// Of two lights one did not answer: the model says what happened, so nobody goes home before it.
+#[test]
+fn done_by_half_is_not_all_done() {
+    let h = H::new("half");
+    h.f.failing.lock().unwrap().push("light.desk".into());
+    let mut screen = Screen::connect(&h.b, &h.dir);
+    h.b.turn_on(1, "Accendi la luce", None, false);
+    h.b.do_directly(1);
+    h.b.turn_end(1, "");
+    h.f.failing.lock().unwrap().clear();
+    h.b.turn_on(2, "Accendi la luce prova", None, false);
+    h.b.do_directly(2);
+    assert_eq!(screen.event("sentence_done")["id"], 2, "not of the first");
 }

@@ -818,6 +818,80 @@ fn c16_a_long_answer_after_a_house_command_is_spoken() {
     assert_eq!(r.answers(), vec![long.to_string()]);
 }
 
+/// The brain did the whole sentence without the model: home at once, whatever Home Assistant says
+/// seconds later; its turn stays open until then, for the model's calls.
+#[test]
+fn c16_a_sentence_all_done_does_not_wait_for_the_answer() {
+    let long = "Ho acceso la luce, ma in quella stanza non trovo nessuna lampada da accendere.";
+    // The second time its card joined the one of the sentence before: no HouseDone.
+    for card in [true, false] {
+        let mut presses = vec![TALK_AT_HOME];
+        if card {
+            presses.push(press(When::Port("turn", 1), 50, || UiEvent::HouseDone));
+        }
+        presses.push(press(When::Port("turn", 1), 50, || {
+            UiEvent::SentenceDone(1)
+        }));
+        // Well before the answer of the first, which comes after three seconds.
+        presses.push(press(When::View(Phase::Home), 50, talk));
+        let r = run_setup(
+            Setup::new(
+                sc(cat(vec![
+                    hello(),
+                    hear("accendi la luce", 800),
+                    vec![Step::Sleep { ms: 3000 }],
+                    answer(long),
+                    hear("che ore sono", 800),
+                    answer("Sono le dieci."),
+                    bye(500),
+                ])),
+                presses,
+            )
+            .mic(vec![Utt::says(""), Utt::says("")]),
+        );
+        assert_clean(&r);
+        assert_eq!(
+            r.outcomes(),
+            vec![pair("talk", "house_quiet"), pair("talk", "played")]
+        );
+        assert_eq!(r.answers(), vec!["Sono le dieci.".to_string()]);
+        assert_eq!(r.cues("success"), 1, "{:?}", r.summary.cues);
+        let turns: Vec<_> = r
+            .port
+            .iter()
+            .filter(|v| v["cmd"] != "listening")
+            .map(|v| (v["cmd"].as_str().unwrap(), v["id"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            turns,
+            [("turn", 1), ("turn.end", 1), ("turn", 2), ("turn.end", 2)]
+        );
+    }
+}
+
+/// Said of another conversation, it closes nothing.
+#[test]
+fn c16_all_done_of_another_sentence_is_not_this_ones() {
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![
+                hello(),
+                hear("che tempo fa", 800),
+                vec![Step::Sleep { ms: 400 }],
+                answer("Sole."),
+                bye(500),
+            ])),
+            vec![
+                TALK_AT_HOME,
+                press(When::Port("turn", 1), 50, || UiEvent::SentenceDone(7)),
+            ],
+        )
+        .mic(vec![Utt::says("")]),
+    );
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("talk", "played")]);
+}
+
 /// A command for later made by the brain when it has the turn ("domani alle 8 spegni la luce"):
 /// `events` as its card comes, then Home Assistant's `after`.
 fn for_later(events: &[fn() -> UiEvent], after: Vec<Step>, think_s: Option<u64>) -> Run {

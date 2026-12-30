@@ -39,6 +39,9 @@ pub enum BrainMsg {
     Alarm(u8, u8, u8),
     /// A house command went through (`changed`): a "done" card, with "Undo" when `undo`.
     Changed(Changed),
+    /// A `sentence_done` event: all that the sentence of this conversation asked for is done, and
+    /// Home Assistant's answer has nothing to add.
+    SentenceDone(u64),
     /// House commands wait for a yes (`confirm`): a Yes/No card until `expires_at` (unix s);
     /// `names` = the full name of each device. `needs_pin`: outside the room the device is held
     /// to ([`crate::room_lock`]): only the PIN typed on the screen is a yes. `later`: about a
@@ -340,6 +343,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             state: str_of(&v, "state"),
             undo: v.get("undo").and_then(Value::as_bool).unwrap_or(false),
         }),
+        "sentence_done" => BrainMsg::SentenceDone(v.get("id").and_then(Value::as_u64)?),
         "confirm" => BrainMsg::Confirm {
             id: int_of(&v, "id")?,
             text: str_of(&v, "text")?,

@@ -187,7 +187,7 @@ impl Core {
                     }
                 }
                 if quiet {
-                    self.end_quietly();
+                    self.end_quietly("short answer after a house command: not spoken");
                 }
             }
             Message::AudioStart { format, .. } => self.on_audio_start(format),
