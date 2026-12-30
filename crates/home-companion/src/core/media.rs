@@ -230,6 +230,12 @@ impl Core {
             || self.conv.as_ref().is_some_and(|c| c.stream.is_some())
     }
 
+    /// The device plays something: music, its voice, a bell.
+    pub(super) fn sounding(&self) -> bool {
+        self.music_sounds()
+            || (self.speaker_busy() && !matches!(self.phase, Phase::Listening | Phase::Thinking))
+    }
+
     pub(super) fn on_volume(&mut self, r: VolumeRequest) {
         let Some(v) = &mut self.d.volume else {
             log::debug!("volume {r:?}: no volume control");

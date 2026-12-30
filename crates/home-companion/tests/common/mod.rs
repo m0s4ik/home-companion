@@ -874,6 +874,7 @@ fn wake_word(audio: Vec<i16>) -> CoreEvent {
             at: Duration::from_secs(2),
         },
         audio,
+        None,
     )
 }
 

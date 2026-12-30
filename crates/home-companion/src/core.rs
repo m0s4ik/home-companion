@@ -97,6 +97,8 @@ struct WakeChecking {
 pub struct CoreConfig {
     /// The wake model's id (`detection.name`, must match `Info`).
     pub wake_name: String,
+    /// The microphone, for the score of a detection.
+    pub mic_cal: crate::nearest::measure::MicCal,
     /// None: every detection starts a conversation at once.
     pub wake_check: Option<WakeCheckCfg>,
     pub bell_repeats: u32,
@@ -135,6 +137,7 @@ impl Default for CoreConfig {
     fn default() -> Self {
         CoreConfig {
             wake_name: "okay_alfred".into(),
+            mic_cal: Default::default(),
             wake_check: None,
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
@@ -463,6 +466,8 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// The last detection's score, for the recordings' json.
+    wake_score: Option<crate::nearest::measure::Score>,
     /// When the last detection was dropped for no name in it, and no other words either.
     wake_dropped: Option<Instant>,
     /// Music down for a moment after a wake word almost heard under it.
@@ -583,6 +588,7 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            wake_score: None,
             wake_dropped: None,
             near_wake: Default::default(),
             next_check_id: 1,
@@ -713,9 +719,11 @@ impl Core {
     }
 
     pub fn handle(&mut self, ev: CoreEvent) {
+        // Fifty a second while the microphone streams, and nothing starts to play for one.
+        let frame = matches!(ev, CoreEvent::MicFrame(_));
         match ev {
             CoreEvent::Server(e) => self.on_server(e),
-            CoreEvent::WakeWord(d, audio) => self.on_wake(d, audio),
+            CoreEvent::WakeWord(d, audio, room) => self.on_wake(d, audio, room),
             CoreEvent::WakeNear(mean) => self.on_wake_near(mean),
             CoreEvent::StopWord(d) => self.on_stop_word(d),
             CoreEvent::MicFrame(f) => self.on_mic(f),
@@ -731,6 +739,9 @@ impl Core {
             CoreEvent::Quit => self.quit = true,
         }
         self.intercom_sync();
+        if !frame {
+            self.d.mic.set_sounding(self.sounding());
+        }
     }
 
     // ---- helpers ------------------------------------------------------------------------
@@ -1175,6 +1186,7 @@ impl Core {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        self.d.mic.set_sounding(self.sounding());
         self.ring_due();
         self.intercom_tick(now);
         self.refresh_rows(false);

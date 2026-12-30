@@ -174,10 +174,10 @@ fn a_detection_carries_the_audio_before_it() {
     )
     .unwrap();
     h.join().unwrap();
-    let (det, audio) = core_rx
+    let (det, audio, room) = core_rx
         .try_iter()
         .find_map(|e| match e {
-            CoreEvent::WakeWord(d, a) => Some((d, a)),
+            CoreEvent::WakeWord(d, a, r) => Some((d, a, r)),
             _ => None,
         })
         .expect("the fixture says okay alfred");
@@ -185,4 +185,13 @@ fn a_detection_carries_the_audio_before_it() {
     let want = ((reflex::wake_check::AUDIO_S * 16_000.0) as usize).min(end);
     assert_eq!(audio.len(), want);
     assert_eq!(audio[..], samples[end - want..end]);
+    // The room, from the seconds before: quieter than the word.
+    let loudest = audio
+        .chunks_exact(FRAME_SAMPLES)
+        .map(|c| Level::of(c).rms_dbfs)
+        .fold(f32::MIN, f32::max);
+    assert!(
+        room.is_some_and(|r| r < loudest - 20.0),
+        "{room:?} {loudest}"
+    );
 }

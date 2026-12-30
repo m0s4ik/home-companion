@@ -524,6 +524,7 @@ fn go<S: Screen>(
     // The core.
     let core_cfg = CoreConfig {
         wake_name: model.name.clone(),
+        mic_cal: cfg.mic_cal(),
         wake_check: (cfg.wake_word.verify && cfg.reflexes.enabled).then(|| {
             home_companion::core::WakeCheckCfg {
                 phrase: model.manifest.wake_word.clone(),
