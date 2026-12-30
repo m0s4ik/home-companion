@@ -168,12 +168,7 @@ pub fn view_path(view: &crate::brain_link::View, dashboard: &str) -> Option<Stri
     match view {
         View::Path(p) => same_origin(p).then(|| p.clone()),
         View::Camera(e) => {
-            let ok = e.strip_prefix("camera.").is_some_and(|o| {
-                !o.is_empty()
-                    && o.bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            });
-            if !ok || !same_origin(dashboard) {
+            if !crate::ha::still::is_camera(e) || !same_origin(dashboard) {
                 return None;
             }
             let base = dashboard.split('#').next().unwrap_or(dashboard);

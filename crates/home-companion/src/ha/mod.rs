@@ -19,6 +19,7 @@ pub mod link;
 pub mod memory;
 pub mod presence;
 pub mod setup;
+pub mod still;
 pub mod todo;
 pub mod tts;
 pub mod usage;
