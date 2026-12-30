@@ -53,6 +53,15 @@ impl Clip {
         Arc::new(Clip { samples })
     }
 
+    /// The same, `db` softer (0 or less).
+    pub fn softer(&self, db: f32) -> Arc<Clip> {
+        let k = 10f32.powf(db.min(0.0) / 20.0);
+        let samples = (self.samples.iter()).map(|&s| (s as f32 * k).round() as i16);
+        Arc::new(Clip {
+            samples: samples.collect(),
+        })
+    }
+
     pub fn silence(ms: u32) -> Arc<Clip> {
         Arc::new(Clip {
             samples: vec![0; (OUTPUT_RATE as u64 * ms as u64 / 1000) as usize],

@@ -184,6 +184,8 @@ pub struct VolumeConfig {
 pub struct Volume {
     curve: Curve,
     percent: u8,
+    /// While an alarm rings: what sounds is at least this loud ([`Volume::set_floor`]).
+    floor: Option<u8>,
     out: Output,
     /// Changed and not saved yet (saved a second after the last change).
     dirty_since: Option<Instant>,
@@ -225,6 +227,7 @@ impl Volume {
         let mut v = Volume {
             curve,
             percent: 100,
+            floor: None,
             out,
             dirty_since: None,
         };
@@ -262,7 +265,7 @@ impl Volume {
     }
 
     fn write(&mut self) {
-        let amp = self.curve.amp(self.percent);
+        let amp = self.amp();
         match &mut self.out {
             #[cfg(target_os = "linux")]
             Output::Amp(a) => {
@@ -279,7 +282,7 @@ impl Volume {
     }
 
     fn log(&self, what: &str) {
-        let amp = self.curve.amp(self.percent);
+        let amp = self.amp();
         let (to, db) = match &self.out {
             #[cfg(target_os = "linux")]
             Output::Amp(a) => (format!("{} '{}'", a.card, a.name), a.db(amp)),
@@ -304,9 +307,29 @@ impl Volume {
         self.curve
     }
 
-    /// The control's value written for the current percentage.
+    /// What sounds: the percentage, or the floor above it.
+    pub fn sounding(&self) -> u8 {
+        self.percent.max(self.floor.unwrap_or(0))
+    }
+
+    /// The control's value written for what sounds.
     pub fn amp(&self) -> i64 {
-        self.curve.amp(self.percent)
+        self.curve.amp(self.sounding())
+    }
+
+    /// Nothing sounds softer than `floor` percent until it is taken off (None). The volume chosen
+    /// stays as it is, shown and saved.
+    pub fn set_floor(&mut self, floor: Option<u8>) {
+        let was = self.sounding();
+        self.floor = floor;
+        if self.sounding() != was {
+            self.write();
+            self.log(if floor.is_some() {
+                "raised for an alarm"
+            } else {
+                "as chosen again"
+            });
+        }
     }
 
     /// Applies a request; returns whether the level changed.
@@ -408,6 +431,24 @@ mod tests {
             last = c.amp(p);
         }
         assert_eq!(last, 61);
+    }
+
+    #[test]
+    fn a_floor_leaves_the_volume_chosen() {
+        let mut v = Volume::with_output(C, Output::Memory(61), Some(5));
+        v.set_floor(Some(50));
+        assert_eq!((v.percent(), v.sounding()), (5, 50));
+        assert_eq!(v.memory(), Some(C.amp(50)));
+        // The keys: nothing below it, more above it.
+        let now = Instant::now();
+        v.apply(VolumeRequest::Set(20), now);
+        assert_eq!(v.memory(), Some(C.amp(50)));
+        v.apply(VolumeRequest::Set(70), now);
+        assert_eq!(v.memory(), Some(C.amp(70)));
+        v.apply(VolumeRequest::Set(10), now);
+        assert_eq!(v.take_unsaved(now, Duration::ZERO), Some(10));
+        v.set_floor(None);
+        assert_eq!(v.memory(), Some(C.amp(10)));
     }
 
     #[test]

@@ -299,7 +299,7 @@ its ring and the gold fill) and No stays a target that wins.
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
   ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
-  them how alarms ring (Snooze: 5, 10 or 15 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
@@ -314,8 +314,8 @@ its ring and the gold fill) and No stays a target that wins.
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
   `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes him by
-  itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
+  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes
+  him." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
 - **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not

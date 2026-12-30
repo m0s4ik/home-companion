@@ -94,6 +94,7 @@ macro_rules! methods {
                 minutes,
                 undo,
                 snooze,
+                alarm_rising,
                 timer_finished,
                 touch_to_stop,
                 section_device,

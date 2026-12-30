@@ -170,7 +170,8 @@ they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, 
 resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
 Assistant sees the timers as the satellite's.
 
-An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. It leaves a card if
+An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
+starts soft and rises for half a minute, and it is heard also with the volume at its lowest step. It leaves a card if
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
 right yet.
 

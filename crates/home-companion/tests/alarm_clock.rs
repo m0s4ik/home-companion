@@ -334,3 +334,49 @@ fn a_timer_has_one_more_minute() {
     assert_eq!(last.as_deref(), Some("Pasta"));
     assert!(snoozed(&r).is_empty());
 }
+
+/// The bell of an alarm begins soft and rises to its volume, which is not the lowest step the
+/// device was left at; then its words. A timer, after it, sounds as the device does.
+#[test]
+fn the_bell_of_an_alarm_rises() {
+    let presses = vec![
+        press(When::View(Phase::Ringing), 9500, stop),
+        press(When::Ms(300), 0, || UiEvent::TimerStart(1, None)),
+    ];
+    let f = Files::new("rises", &[(7, 0, 0)]);
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(15500), presses);
+    s.volume = Some(5);
+    s.alarm_rise = std::time::Duration::from_secs(4);
+    s.voice = true;
+    let r = run_setup(s);
+    let bells = &r.summary.bells;
+    let n = bells
+        .iter()
+        .position(|b| b.1 == 0.0)
+        .expect("it never rose");
+    assert!(
+        n >= 2 && bells[0].1 > -18.5 && bells[0].1 < -17.0,
+        "{bells:?}"
+    );
+    assert!(bells[..=n].windows(2).all(|w| w[0].1 < w[1].1), "{bells:?}");
+    assert!(bells[..=n].iter().all(|b| b.0 == 50), "{bells:?}");
+    assert_eq!(bells.last(), Some(&(5, 0.0)), "the timer: {bells:?}");
+    // The words of the alarm, once; then the timer's.
+    assert_eq!(r.said.len(), 2, "{:?}", r.said);
+}
+
+/// Not rising, by choice: the words, then the whole bell. A volume above the least stays.
+#[test]
+fn a_bell_that_does_not_rise() {
+    let f = Files::new("flat", &[(7, 0, 0)]);
+    home_companion::settings::Settings::in_dir(&f.0).save_alarms(Manner {
+        rising: false,
+        ..Default::default()
+    });
+    let presses = vec![press(When::View(Phase::Ringing), 1500, stop)];
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(4000), presses);
+    s.volume = Some(80);
+    s.alarm_rise = std::time::Duration::from_secs(4);
+    s.state_dir = Some(f.0.clone());
+    assert_eq!(run_setup(s).summary.bells, [(80, 0.0)]);
+}

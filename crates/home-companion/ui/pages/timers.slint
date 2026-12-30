@@ -103,7 +103,7 @@ export component TimersPage inherits Rectangle {
             }
             // How they ring, all of them.
             Group {
-                height: 76px;
+                height: 2 * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -119,6 +119,17 @@ export component TimersPage inherits Rectangle {
                     value: TimersState.snooze-text;
                     step(d) => {
                         TimersState.snooze-step(d);
+                    }
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.alarm-rising;
+                    on: TimersState.rising;
+                    toggled(v) => {
+                        TimersState.rising-toggled(v);
                     }
                 }
             }

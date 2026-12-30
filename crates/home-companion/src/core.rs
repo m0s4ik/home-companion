@@ -111,6 +111,8 @@ pub struct CoreConfig {
     pub bell_gap: Duration,
     /// How long an alarm nobody stops rings.
     pub alarm_ring: Duration,
+    /// How long the bell of an alarm takes to rise to its volume (if so chosen).
+    pub alarm_rise: Duration,
     /// The time the timers and the alarms go by.
     pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
@@ -150,6 +152,7 @@ impl Default for CoreConfig {
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
+            alarm_rise: ringing::RISE,
             clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
@@ -178,6 +181,8 @@ pub struct Summary {
     pub detections_sent: u32,
     /// The cues played, by name ("success", "wake"…), in order.
     pub cues: Vec<&'static str>,
+    /// Each time the bell began: the volume that sounded (percent) and how much under it (dB).
+    pub bells: Vec<(u8, f32)>,
     /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
     pub suspends: Vec<Option<u64>>,
 }
@@ -509,6 +514,8 @@ pub struct Core {
     ring_speech: Option<audio::Stream>,
     /// The bell starts then (after the ringing's words).
     bell_at: Option<Instant>,
+    /// An alarm's bell rises since then; its words come when it has risen.
+    rise: Option<Instant>,
     intercom: crate::intercom::Intercom,
     /// The window last sent to the screen.
     intercom_shown: Option<crate::intercom::View>,
@@ -635,6 +642,7 @@ impl Core {
             ring_wait: None,
             ring_speech: None,
             bell_at: None,
+            rise: None,
             intercom: Default::default(),
             intercom_shown: None,
             rooms: None,
@@ -694,6 +702,9 @@ impl Core {
             }
             if let Some(w) = &self.voice_wait {
                 until = until.min(w.deadline);
+            }
+            if let Some(t) = self.bell_at.filter(|_| self.phase == Phase::Ringing) {
+                until = until.min(t);
             }
             if let Some(d) = self.check_deadline() {
                 until = until.min(d);
@@ -1488,6 +1499,9 @@ impl Core {
         }
         self.d.mic.set(MicMode::Off);
         self.save_volume(Duration::ZERO);
+        if let Some(v) = &mut self.d.volume {
+            v.set_floor(None);
+        }
         self.stats_line();
         if let Some(m) = self.d.music.take() {
             m.shutdown();

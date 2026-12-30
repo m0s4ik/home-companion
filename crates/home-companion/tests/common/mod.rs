@@ -513,6 +513,10 @@ pub struct Setup {
     pub alarm_at: Option<i64>,
     /// How long an alarm nobody stops rings (None: the core's own).
     pub alarm_ring: Option<Duration>,
+    /// How long the bell of an alarm rises (zero: it does not).
+    pub alarm_rise: Duration,
+    /// The volume chosen, in percent (None: no volume control).
+    pub volume: Option<u8>,
     /// The time the core goes by (None: the real one).
     pub clock: Option<home_companion::clock::Clock>,
     /// The alarms kept in this file (None: in memory).
@@ -553,6 +557,8 @@ impl Setup {
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
+            alarm_rise: Duration::ZERO,
+            volume: None,
             clock: None,
             alarms: None,
             timers: None,
@@ -833,7 +839,15 @@ pub fn run_setup(setup: Setup) -> Run {
         },
         alarms,
         settings: (setup.state_dir.as_deref()).map(home_companion::settings::Settings::in_dir),
-        volume: None,
+        volume: setup.volume.map(|p| {
+            let curve = home_companion::volume::Curve {
+                min_amp: 47,
+                max_amp: 85,
+                step: 5,
+            };
+            let out = home_companion::volume::Output::Memory(0);
+            home_companion::volume::Volume::with_output(curve, out, Some(p))
+        }),
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,
         reflexes,
@@ -858,6 +872,7 @@ pub fn run_setup(setup: Setup) -> Run {
         language: "it".into(),
         bell_repeats: 2,
         bell_gap: Duration::from_millis(200),
+        alarm_rise: setup.alarm_rise,
         ..Default::default()
     };
     if let Some(t) = setup.think_timeout {

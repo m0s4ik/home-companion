@@ -68,6 +68,16 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_rising_toggled(move |rising| {
+            if let Some(ui) = ui.upgrade() {
+                let m = Manner {
+                    rising,
+                    ..ui.screen.get_alarm_manner()
+                };
+                model::commit(&*ui, Change::Alarms(m));
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_chat_new(move || {
             if let Some(ui) = ui.upgrade() {
                 ui.history.borrow_mut().start_over();

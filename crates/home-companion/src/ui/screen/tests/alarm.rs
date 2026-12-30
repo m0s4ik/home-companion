@@ -121,3 +121,21 @@ fn a_snoozed_alarm_is_shown_where_the_alarms_are() {
     assert_eq!(asked(&rx), [UiEvent::TimerCancel("local-4".into())]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The switch of the sound that rises: kept, and told to the core.
+#[test]
+fn the_rising_sound_can_be_switched_off() {
+    let (ui, dir, rx) = headless_ui_rx("rising");
+    assert!(ui.screen.timers().get_rising());
+    asked(&rx);
+    ui.screen.timers().invoke_rising_toggled(false);
+    let flat = Manner {
+        rising: false,
+        ..Default::default()
+    };
+    assert_eq!(asked(&rx), [UiEvent::Alarms(flat)]);
+    assert!(!ui.screen.timers().get_rising());
+    ui.flush_settings();
+    assert_eq!(Settings::in_dir(&dir).alarms(), flat);
+    let _ = std::fs::remove_dir_all(dir);
+}

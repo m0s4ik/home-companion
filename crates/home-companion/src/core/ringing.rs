@@ -23,6 +23,22 @@ pub(super) struct Watch {
 /// stands still while the device sleeps), in seconds.
 const JUMP: f64 = 30.0;
 
+/// How long the bell of an alarm takes to rise.
+pub(super) const RISE: Duration = Duration::from_secs(30);
+/// How much softer than the alarm's volume it starts, in dB.
+const RISE_DB: f32 = 18.0;
+/// An alarm sounds at least at this volume (percent; its bell starts softer and rises to it): at
+/// the lowest step, 38 dB under the highest, it would wake nobody.
+const ALARM_FLOOR: u8 = 50;
+
+/// How much under the alarm's volume its bell sounds `since` its start (dB), even steps to the ear.
+fn risen(since: Duration, rise: Duration) -> f32 {
+    if since >= rise {
+        return 0.0;
+    }
+    RISE_DB * (since.as_secs_f32() / rise.as_secs_f32() - 1.0)
+}
+
 impl Core {
     /// The wall clock, seconds since the epoch.
     pub(super) fn now(&self) -> f64 {
@@ -100,6 +116,9 @@ impl Core {
                 let left = (until - now).clamp(0.0, ring.as_secs_f64());
                 let end = Instant::now() + Duration::from_secs_f64(left);
                 self.alarm_until = self.alarm_until.max(Some(end));
+                if let Some(v) = &mut self.d.volume {
+                    v.set_floor(Some(ALARM_FLOOR));
+                }
             }
             if !self.ringing.contains(&id) {
                 self.ringing.push(id);
@@ -108,24 +127,35 @@ impl Core {
         let waiting =
             self.ring_wait.is_some() || self.bell_at.is_some() || self.ring_speech.is_some();
         if self.bell.is_none() && !waiting {
-            // First the words ("Il timer «Pasta» è finito"), then the bell; without a voice in
-            // time, the bell at once.
-            let text = self.ring_words();
-            match &self.d.voice {
-                Some(v) if !text.is_empty() => {
-                    let id = self.next_voice_id;
-                    self.next_voice_id += 1;
-                    v.say(id, &text, self.ha.is_connected());
-                    self.speaking_text = text;
-                    self.ring_wait = Some((id, Instant::now() + RING_VOICE_WAIT));
-                }
-                // Not at once: the bell plays only in the ringing phase, set below.
-                _ => self.bell_at = Some(Instant::now()),
+            let rises = self.watch.manner.rising && !self.cfg.alarm_rise.is_zero();
+            if rises && self.alarm_until.is_some() {
+                // Softly the bell alone; the words once it has risen.
+                self.rise = Some(Instant::now());
+                self.bell_at = self.rise;
+            } else {
+                self.say_ringing();
             }
         }
         self.show_ringing();
         self.refresh_rows(true);
         self.set_phase(Phase::Ringing);
+    }
+
+    /// First the words ("Il timer «Pasta» è finito"), then the bell; without a voice in time, the
+    /// bell at once.
+    fn say_ringing(&mut self) {
+        let text = self.ring_words();
+        match &self.d.voice {
+            Some(v) if !text.is_empty() => {
+                let id = self.next_voice_id;
+                self.next_voice_id += 1;
+                v.say(id, &text, self.ha.is_connected());
+                self.speaking_text = text;
+                self.ring_wait = Some((id, Instant::now() + RING_VOICE_WAIT));
+            }
+            // Not at once: the bell plays only in the ringing phase.
+            _ => self.bell_at = Some(Instant::now()),
+        }
     }
 
     pub(super) fn start_bell(&mut self) {
@@ -134,6 +164,20 @@ impl Core {
         self.speaking_since = None;
         self.speaking_len = None;
         if self.bell.is_none() && self.phase == Phase::Ringing {
+            let percent = self.d.volume.as_ref().map_or(100, |v| v.sounding());
+            if let Some(since) = self.rise {
+                let db = risen(since.elapsed(), self.cfg.alarm_rise);
+                if db < 0.0 {
+                    // One ring at a time, each louder.
+                    self.summary.bells.push((percent, db));
+                    self.bell = Some(self.d.player.play(&self.cues.bell.softer(db)));
+                } else {
+                    self.rise = None;
+                    self.say_ringing();
+                }
+                return;
+            }
+            self.summary.bells.push((percent, 0.0));
             self.bell = Some(self.d.player.play_repeated(
                 &self.cues.bell,
                 self.cfg.bell_repeats.max(1),
@@ -215,6 +259,10 @@ impl Core {
         self.ring_wait = None;
         self.bell_at = None;
         self.alarm_until = None;
+        self.rise = None;
+        if let Some(v) = &mut self.d.volume {
+            v.set_floor(None);
+        }
         if let Some(s) = self.ring_speech.take() {
             s.abort();
         }
@@ -279,3 +327,28 @@ impl Core {
 /// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
 /// Home Assistant in 1-2 s).
 const RING_VOICE_WAIT: Duration = Duration::from_millis(3000);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bell_rises_to_the_volume_and_no_further() {
+        let at = |s| risen(Duration::from_secs(s), RISE);
+        assert_eq!(at(0), -RISE_DB);
+        assert_eq!(at(15), -RISE_DB / 2.0);
+        assert!((0..30).all(|s| at(s) < at(s + 1)));
+        assert_eq!((at(30), at(300)), (0.0, 0.0));
+    }
+
+    /// Even at the start it is not under the lowest step of the volume (2 dB each 5 %).
+    #[test]
+    fn it_starts_where_the_lowest_volume_is() {
+        let c = crate::volume::Curve {
+            min_amp: 47,
+            max_amp: 85,
+            step: 5,
+        };
+        assert!(c.amp(ALARM_FLOOR) as f32 - RISE_DB >= c.amp(5) as f32);
+    }
+}

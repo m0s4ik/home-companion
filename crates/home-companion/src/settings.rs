@@ -279,6 +279,7 @@ impl Settings {
         let d = Manner::default();
         Manner {
             snooze: one_of("snooze", &SNOOZES, d.snooze),
+            rising: (t.get("rising").and_then(|v| v.as_bool())).unwrap_or(d.rising),
         }
     }
 
@@ -288,6 +289,7 @@ impl Settings {
             .and_then(|t| t.get("alarms")?.as_table().cloned())
             .unwrap_or_default();
         t.insert("snooze".into(), (m.snooze as i64).into());
+        t.insert("rising".into(), m.rising.into());
         self.save_logged("alarms", t.into());
     }
 

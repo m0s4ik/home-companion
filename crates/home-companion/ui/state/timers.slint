@@ -32,6 +32,7 @@ export global TimersState {
     // How the alarms wake somebody: minutes, and in words.
     in property <int> snooze: 10;
     in property <string> snooze-text: "10 min";
+    in property <bool> rising: true;
     // An alarm rings, not a timer.
     in property <bool> ringing-alarm: false;
     in property <[TimerRow]> timer-rows: [];
@@ -54,4 +55,5 @@ export global TimersState {
     callback snoozed();
     // Its minutes, one choice up or down.
     callback snooze-step(int);
+    callback rising-toggled(bool);
 }
