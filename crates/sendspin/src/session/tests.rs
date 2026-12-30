@@ -957,3 +957,93 @@ fn a_role_taken_away_and_given_back() {
     p.activate(&[], None);
     assert_eq!(p.take_events(), [Event::Start(Format::MONO), Event::End]);
 }
+
+/// Good messages with something changed, cut, doubled or put in, from a server that holds the keys:
+/// whatever they are, the connection goes on or closes. A hundred, for the time a handshake takes in a
+/// debug build; more is a matter of the number.
+#[test]
+fn damaged_messages_never_do_worse_than_close() {
+    let json = |kind: &str, payload: Value| {
+        let text = json!({"payload": payload, "type": kind}).to_string();
+        [&[kind::JSON], text.as_bytes()].concat()
+    };
+    let good = [
+        json(
+            "server/activate",
+            json!({"activities": ["playback"], "active_roles": ALL}),
+        ),
+        json(
+            "server/time",
+            json!({"client_transmitted": 1, "server_received": 2, "server_transmitted": 3}),
+        ),
+        json(
+            "server/state",
+            json!({"metadata": {"timestamp": 1, "title": "Títle", "progress":
+                {"track_progress": 1, "track_duration": 2, "playback_speed": 1000}},
+                "controller": {"supported_commands": ["next"], "volume": 1, "muted": false}}),
+        ),
+        json(
+            "server/command",
+            json!({"player": {"command": "set_output_delay", "output_delay_ms": 120}}),
+        ),
+        json(
+            "stream/start",
+            json!({"player": {"codec": "pcm", "channels": 1, "sample_rate": 48000,
+                "bit_depth": 16}}),
+        ),
+        json(
+            "stream/clear",
+            json!({"from_timestamp": 5, "roles": ["player"]}),
+        ),
+        json(
+            "group/update",
+            json!({"playback_state": "playing", "group_name": "G"}),
+        ),
+        json("noise/handshake", json!({"data": "AAAA"})),
+        [&[kind::AUDIO][..], &[0; 12], &[1, 2, 3, 4]].concat(),
+        [&[kind::FRAGMENT, 3, kind::JSON][..], b"{}"].concat(),
+    ];
+    let mut seed = 7u32;
+    let mut random = |below: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 8) as usize % below
+    };
+    let with = [
+        &b"-"[..],
+        b"9999999999999999999",
+        b"1e999",
+        b"null",
+        b"[[[[",
+        b"\"",
+        b"\xff",
+        b"\\u0000",
+    ];
+    let mut pair = Pair::playing(vault());
+    let (mut closed, mut lived) = (0, 0);
+    for _ in 0..100 {
+        let mut m = good[random(good.len())].clone();
+        for _ in 0..=random(3) {
+            let at = random(m.len().max(1)).min(m.len());
+            match random(4) {
+                0 => m.truncate(at),
+                1 if at < m.len() => m[at] = random(256) as u8,
+                2 => m.extend_from_within(at..),
+                _ => drop(m.splice(at..at, with[random(with.len())].iter().copied())),
+            }
+        }
+        pair.raw(m);
+        // Also with times that make no sense in it, the clockwork goes on.
+        let now = pair.now + 1000;
+        pair.on(|s, _| s.tick(now));
+        pair.session.next_tick();
+        pair.take_events();
+        pair.received.clear();
+        if pair.closed.is_some() {
+            closed += 1;
+            pair = Pair::playing(vault());
+        } else {
+            lived += 1;
+        }
+    }
+    assert!(closed > 10 && lived > 10, "{closed} closed, {lived} lived");
+}
