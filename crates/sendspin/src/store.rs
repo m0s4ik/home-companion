@@ -206,6 +206,9 @@ impl Store {
     }
 
     /// Every yes and every pairing is taken back. The identity stays.
+    ///
+    /// A connection that is open does not know: who calls this closes them all, with
+    /// [`Goodbye::UserRequest`](crate::msg::Goodbye::UserRequest), or the server goes on playing.
     pub fn forget_servers(&mut self) -> io::Result<()> {
         self.change(|v| {
             v.approved.clear();

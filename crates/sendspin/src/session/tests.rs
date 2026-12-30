@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::keys::{Identity, to_base64};
-use crate::msg::{MAX_DELAY_MS, json_value};
-use crate::noise::Initiator;
+use crate::msg::{Hello, MAX_DELAY_MS, json_value};
+use crate::noise::{Initiator, Wire};
 use crate::store::Record;
 
 fn config(unpaired: bool) -> Config {
@@ -519,7 +519,9 @@ fn a_stranger_needs_a_yes_before_anything_is_heard() {
     assert!(!p.session.is_playing() && !p.session.holds().unwrap().trusted);
 
     // Yes: it is heard at once, from where it is.
-    p.on(|s, _| s.approve());
+    p.on(|s, _| s.approve("another server"));
+    assert_eq!(p.take_events(), []);
+    p.on(|s, _| s.approve(&server().id()));
     p.audio(10);
     let events = p.take_events();
     assert_eq!(events[0], Event::LastServer(server().id()));
@@ -530,17 +532,31 @@ fn a_stranger_needs_a_yes_before_anything_is_heard() {
     p.on(|s, c| s.set_available(false, c.now));
     assert_eq!(p.last("client/state")["player"]["volume"], 40);
 
-    // No: out of the group, and asked again only the next time it plays.
+    // No: out of the group, and not asked again on this connection.
     let mut p = stranger();
     p.take_events();
-    p.on(|s, _| s.refuse());
+    p.on(|s, _| s.refuse("another server"));
+    assert!(!p.sent("client/leave"));
+    p.on(|s, _| s.refuse(&server().id()));
     assert!(p.sent("client/leave"));
     p.audio(10);
     p.activate(&["playback"], None);
     assert_eq!(p.take_events(), []);
+    for _ in 0..3 {
+        p.activate(&[], None);
+        p.activate(&["playback"], None);
+        p.start(&Format::MONO);
+        p.audio(10);
+    }
+    assert_eq!(p.take_events(), []);
+    // Nor while the question is still open.
+    let mut p = stranger();
+    p.take_events();
     p.activate(&[], None);
     p.activate(&["playback"], None);
-    assert!(matches!(p.take_events()[..], [Event::Consent { .. }]));
+    assert_eq!(p.take_events(), []);
+    p.on(|s, _| s.approve(&server().id()));
+    assert_eq!(p.take_events()[0], Event::LastServer(server().id()));
 }
 
 #[test]
@@ -768,6 +784,53 @@ fn the_token_key_does_not_play_where_strangers_may_not() {
 }
 
 #[test]
+fn a_pairing_attempt_does_not_keep_what_the_old_key_gave() {
+    // Paired and playing, never approved; then the token's key, with the music declared to go on.
+    let mut v = vault();
+    v.approved.clear();
+    v.records.push(Record {
+        server_id: server().id(),
+        psk: key(9),
+    });
+    let token = v.pairing_psk.clone();
+    let mut p = Pair::new(config(true), v).handshake("lt", &key(9)).hello();
+    p.activate(&["playback"], Some(&ALL));
+    p.wait(2_000_000);
+    p.start(&Format::MONO);
+    assert!(p.session.is_playing() && p.session.holds().unwrap().trusted);
+    p.new_keys("pr", &token);
+    p.take_events();
+    p.activate(&["playback", "pairing"], Some(&ALL[..2]));
+    assert_eq!(p.last("pair/abort")["reason"], "method_not_supported");
+    // Not trusted any more: silent, and somebody has to say yes.
+    assert!(!p.session.holds().unwrap().trusted);
+    p.audio(10);
+    let events = p.take_events();
+    assert_eq!(events[0], Event::End);
+    assert!(matches!(events[1], Event::Consent { .. }));
+    assert_eq!(events.len(), 2, "{events:?}");
+    // And not one to move the delay, with a pairing kept here.
+    p.wait(1000);
+    let state = p.last("client/state");
+    assert_eq!(
+        state["player"]["supported_commands"],
+        json!(["volume", "mute"])
+    );
+}
+
+#[test]
+fn a_known_server_is_seen_as_such_after_its_handshake() {
+    let mut p = Pair::new(config(true), vault());
+    let id = server().id();
+    // Anybody can write a name in a server/init.
+    p.text(&json!({"type":"server/init","payload":{"server_id": id, "version": 1}}).to_string());
+    assert!(!p.session.is_known(&p.vault));
+    let p = Pair::new(config(true), vault()).handshake("sn", &sentinel());
+    assert!(p.session.is_known(&p.vault));
+    assert!(!p.session.is_known(&Vault::generate().unwrap()));
+}
+
+#[test]
 fn one_server_at_a_time() {
     let mut p = Pair::greeted(config(true), vault());
     p.holder = Some(Contender {
@@ -877,7 +940,7 @@ fn an_opening_with_something_wrong() {
         s.tick(c.now * 100);
         s.set_volume(1, true, c.now);
         s.leave();
-        s.approve();
+        s.approve(&server().id());
         s.goodbye(Goodbye::Shutdown);
     });
     assert_eq!(p.session.next_tick(), None);

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sendspin::admit::MAX_CONNECTIONS;
+use sendspin::admit::{MAX_CONNECTIONS, Room, make_room};
 use sendspin::conn::{Conn, Ended};
 use sendspin::fake_server::{Caller, FakeMa, ROLES, sine};
 use sendspin::keys::{Secret, sentinel};
@@ -72,7 +72,12 @@ impl Player {
             let mut number = 0;
             loop {
                 if let Ok((socket, _)) = listener.accept() {
-                    if open.len() < MAX_CONNECTIONS {
+                    let seats: Vec<_> = open.iter().map(|o| o.conn.seat(&vault)).collect();
+                    let room = make_room(&seats);
+                    if let Room::Close(i) = room {
+                        open.remove(i);
+                    }
+                    if room != Room::None {
                         socket.set_nonblocking(true).unwrap();
                         let conn = Conn::new(config(), 40, false, now());
                         open.push(Open {
@@ -388,4 +393,20 @@ fn who_talks_nonsense_does_not_disturb_the_music() {
 
     ma.volume(12).unwrap();
     assert_eq!(player.event(0), Event::Volume(12));
+}
+
+#[test]
+fn silent_connections_do_not_keep_a_server_out() {
+    let caller = Caller::named("one");
+    let player = Player::start(approving(&[&caller]));
+    let silent: Vec<_> = (0..MAX_CONNECTIONS + 2)
+        .map(|_| TcpStream::connect(player.address).unwrap())
+        .collect();
+    let mut ma = playing(&player, &caller, silent.len());
+    // Nor do they send away one that is here.
+    let _more: Vec<_> = (0..MAX_CONNECTIONS + 2)
+        .map(|_| TcpStream::connect(player.address).unwrap())
+        .collect();
+    ma.volume(12).unwrap();
+    assert_eq!(player.event(silent.len()), Event::Volume(12));
 }

@@ -7,7 +7,9 @@
 
 use std::mem;
 
+use crate::admit::Seat;
 use crate::session::{Action, Config, Context, Event, OPENING_TIMEOUT, Session, Why};
+use crate::store::Vault;
 use crate::ws::{self, Decoder, Message, Op, Upgrade};
 
 /// The path to announce, the one the specification recommends.
@@ -145,7 +147,9 @@ impl Conn {
                 Action::Event(e) => self.events.push(e),
                 Action::Close(why) => {
                     if matches!(why, Why::Goodbye(_)) {
-                        self.out.extend(ws::encode(Op::Close, &[], None));
+                        // "Normal closure": without a code the server's log has a warning.
+                        self.out
+                            .extend(ws::encode(Op::Close, &1000u16.to_be_bytes(), None));
                     }
                     self.ended.get_or_insert(Ended::Session(why));
                 }
@@ -203,6 +207,16 @@ impl Conn {
         self.session.as_ref()
     }
 
+    /// This connection for [`make_room`](crate::admit::make_room).
+    pub fn seat(&self, vault: &Vault) -> Seat {
+        let session = self.session.as_ref();
+        Seat {
+            since: self.opened,
+            admitted: session.is_some_and(|s| s.holds().is_some()),
+            known: session.is_some_and(|s| s.is_known(vault)),
+        }
+    }
+
     /// The socket was closed or broke.
     pub fn on_closed(&mut self) {
         self.out = Vec::new();
@@ -235,8 +249,10 @@ impl Conn {
         mem::take(&mut self.events)
     }
 
-    /// Why it is over. The socket is to be closed once nothing is pending, or at once if it does
-    /// not take it.
+    /// Why it is over. Once nothing is pending the socket is to be read, and what comes thrown away,
+    /// until the server closes it, for a moment at most: closed at once, the server takes it for a
+    /// broken connection, and with something unread the system throws away what was written, a
+    /// goodbye too. A server that does not take what is pending is closed as it is.
     pub fn ended(&self) -> Option<Ended> {
         self.ended
     }
@@ -247,7 +263,6 @@ mod tests {
     use super::*;
     use crate::msg::{Format, Hello};
     use crate::noise::Wire;
-    use crate::store::Vault;
 
     fn conn() -> (Conn, Vault) {
         let config = Config {
@@ -330,6 +345,14 @@ mod tests {
         // Refused on the length, before the rest is here.
         c.on_bytes(&[0x81, 0xFE, 0x10, 0x01], &context(&v, 1));
         assert!(matches!(c.ended(), Some(Ended::Frames(_))));
+    }
+
+    #[test]
+    fn a_goodbye_ends_with_a_normal_closure() {
+        let (mut c, v) = conn();
+        c.on_bytes(REQUEST.as_bytes(), &context(&v, 1));
+        c.with(|s| s.goodbye(crate::msg::Goodbye::Shutdown));
+        assert!(c.pending().ends_with(&[0x88, 2, 0x03, 0xE8]));
     }
 
     #[test]

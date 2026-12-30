@@ -17,18 +17,21 @@
 //! checked against the C player of hassmic (MIT, Julian Imhof), `src/hassmic/sendspin.c`; no code is
 //! taken from it.
 
+mod types;
+
 use std::mem;
 
 use crate::admit::{Contender, Verdict, arbitrate};
 use crate::keys::{Bytes32, Secret, from_base64, id_bytes, psk_id, same, sentinel};
 use crate::msg::{
     self, Activate, Chunk, Controls, Envelope, Format, FromServer, Goodbye, Group, Handshake,
-    Hello, Invalid, MAX_OPENING, MeantPsk, PlayerCommand, PlayerState, Reassembly, Remote,
-    ServerInit, Track, kind,
+    MAX_OPENING, MeantPsk, PlayerCommand, PlayerState, Reassembly, Remote, ServerInit, Track, kind,
 };
-use crate::noise::{MAX_NOISE, Responder, Transport, Wire, handshake_json};
+use crate::noise::{MAX_NOISE, Responder, Transport, handshake_json};
 use crate::store::Vault;
 use crate::time::ClockSync;
+
+pub use types::{Action, Config, Context, Event, Moment, Why};
 
 /// From the first byte to the first valid `server/activate`, and from new keys to the
 /// `server/activate` that has to follow them.
@@ -37,122 +40,6 @@ pub const OPENING_TIMEOUT: i64 = 30_000_000;
 const CLOCK_LOST: i64 = 30_000_000;
 /// Messages kept back while the keys change.
 const MAX_HELD: usize = 8;
-
-/// The same for every connection.
-#[derive(Debug, Clone)]
-pub struct Config {
-    pub wire: Wire,
-    pub hello: Hello,
-    /// How long before its time the first audio must be here, in milliseconds.
-    pub lead_ms: u16,
-    /// How much audio the server should keep us ahead, in milliseconds.
-    pub min_buffer_ms: u16,
-}
-
-/// What the session looks at but does not own.
-#[derive(Debug, Clone, Copy)]
-pub struct Context<'a> {
-    /// The local clock (`CLOCK_MONOTONIC_RAW`), in microseconds; for a message, when it arrived.
-    pub now: i64,
-    pub vault: &'a Vault,
-    /// The connection that has the player, when it is another one.
-    pub holder: Option<&'a Contender>,
-}
-
-/// A moment, on both clocks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Moment {
-    pub server_us: i64,
-    /// When it is to be heard here, the output delay already taken away.
-    pub local_us: i64,
-}
-
-/// What happened, for the body.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// The player was given to this server: the one that had it, if any, is to be sent away with
-    /// [`Goodbye::AnotherServer`].
-    Admitted {
-        server_id: String,
-        name: String,
-        paired: bool,
-        /// The server has a pairing that is not known here any more: to be paired again.
-        lost_pairing: bool,
-    },
-    /// Somebody has to say whether this server may play here: [`Session::approve`] or
-    /// [`Session::refuse`].
-    Consent {
-        server_id: String,
-        name: String,
-    },
-    /// This server plays here now: to be remembered as the last one.
-    LastServer(String),
-    /// The server asked to be forgotten.
-    Unpaired(String),
-    /// Audio comes, in this format. Again during a stream: the format changes, what is queued stays.
-    Start(Format),
-    Audio {
-        at: Moment,
-        pcm: Vec<u8>,
-    },
-    /// Throw away what is queued, all or from a moment on. The stream goes on.
-    Clear(Option<Moment>),
-    /// Throw away what is queued: the stream is over.
-    End,
-    /// Set the volume (0–100).
-    Volume(u8),
-    Mute(bool),
-    /// To be kept: how much earlier than its time the audio has to go out, in milliseconds.
-    OutputDelay(u16),
-    /// What is playing; all `None` when nothing is known.
-    Track(Track),
-    Controls(Controls),
-    Group(Group),
-}
-
-/// Why a connection ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Why {
-    /// The server speaks another version, or refused ours.
-    Incompatible(&'static str),
-    /// It broke the protocol.
-    Protocol(&'static str),
-    /// Encryption: a wrong key, or something changed on the way.
-    Forged,
-    /// It meant a pairing that is not valid for it.
-    WrongKey,
-    TooSlow,
-    NoRandom,
-    /// We said goodbye.
-    Goodbye(Goodbye),
-}
-
-impl From<Invalid> for Why {
-    fn from(e: Invalid) -> Why {
-        Why::Protocol(e.0)
-    }
-}
-
-impl From<crate::noise::NoiseError> for Why {
-    fn from(e: crate::noise::NoiseError) -> Why {
-        match e {
-            crate::noise::NoiseError::NoRandom => Why::NoRandom,
-            _ => Why::Forged,
-        }
-    }
-}
-
-/// What comes out, to be done in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Action {
-    /// A WebSocket text message.
-    Text(String),
-    /// A WebSocket binary message.
-    Binary(Vec<u8>),
-    Event(Event),
-    /// Close the connection once the rest is sent. Always the last.
-    Close(Why),
-}
 
 /// Which key the handshake was made with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,6 +224,13 @@ impl Session {
             playback: self.playback,
             trusted: self.trusted,
         }
+    }
+
+    /// The handshake proved that this is a server with a yes or a pairing.
+    pub(crate) fn is_known(&self, vault: &Vault) -> bool {
+        let id = &self.server_id;
+        self.transport.is_some()
+            && (vault.is_approved(id) || vault.records.iter().any(|r| r.server_id == *id))
     }
 
     /// A stream of this server reaches the body.
@@ -612,20 +506,7 @@ impl Session {
             });
             return Ok(());
         }
-        if pairing {
-            // Pairing is not here yet. The connection stays as it was, but for what its new key
-            // would not allow.
-            let abort = msg::pair_abort_unsupported();
-            self.send_now(abort)?;
-            if !capable {
-                self.apply(false, Roles::default(), context);
-            }
-            if self.admitted {
-                self.deadline = None;
-            }
-            return Ok(());
-        }
-
+        // The key may be another one than at the last activation, and give less.
         self.trusted = paired || context.vault.is_approved(&self.server_id);
         if !self.trusted {
             self.silence();
@@ -635,6 +516,17 @@ impl Session {
             None if capable => self.roles,
             None => Roles::default(),
         };
+        self.delay_settable = paired || context.vault.records.is_empty();
+        if pairing {
+            // Pairing is not here yet: the attempt ends at once, the rest of the activation holds.
+            let abort = msg::pair_abort_unsupported();
+            self.send_now(abort)?;
+            if self.admitted {
+                self.deadline = None;
+                self.apply(playback && capable, roles, context);
+            }
+            return Ok(());
+        }
         if !self.admitted {
             let new = Contender {
                 playback,
@@ -654,7 +546,6 @@ impl Session {
             });
         }
         self.deadline = None;
-        self.delay_settable = paired || context.vault.records.is_empty();
         self.apply(playback, roles, context);
         Ok(())
     }
@@ -686,7 +577,7 @@ impl Session {
         self.state_due |= roles != before;
 
         if !playback {
-            (self.asked, self.refused) = (false, false);
+            // A question stays open and a no stays: or it would be asked again at every turn.
         } else if !self.trusted {
             if !mem::replace(&mut self.asked, true) {
                 self.event(Event::Consent {
@@ -860,9 +751,10 @@ impl Session {
         self.send(msg::client_leave());
     }
 
-    /// Somebody said yes to this server: what it already does is told now.
-    pub fn approve(&mut self) {
-        if self.trusted || self.is_closed() {
+    /// Somebody said yes to the server of an [`Event::Consent`]: what it already does is told now.
+    /// Nothing happens when that is not the server here, which may have changed since the question.
+    pub fn approve(&mut self, server_id: &str) {
+        if self.trusted || self.is_closed() || server_id != self.server_id {
             return;
         }
         self.trusted = true;
@@ -876,9 +768,10 @@ impl Session {
         self.tell_stream();
     }
 
-    /// Somebody said no, or nobody answered. It is asked again the next time it wants to play.
-    pub fn refuse(&mut self) {
-        if !self.trusted && !self.refused {
+    /// Somebody said no to this server, or nobody answered. It stays connected and unheard, and is not
+    /// asked about again until it calls again.
+    pub fn refuse(&mut self, server_id: &str) {
+        if !self.trusted && !self.refused && server_id == self.server_id {
             self.refused = true;
             self.leave();
         }
