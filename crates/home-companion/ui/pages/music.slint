@@ -119,6 +119,8 @@ export component MusicPage inherits Rectangle {
         title: MusicState.music-layout == 3 ? MusicState.music-title : "";
         detail: MusicState.music-layout == 3 ? MusicState.music-artist : "";
         paused: MusicState.music-paused;
+        has-previous: MusicState.music-has-previous;
+        has-next: MusicState.music-has-next;
         previous => {
             MusicState.music-previous();
         }

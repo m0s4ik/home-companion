@@ -333,6 +333,12 @@ its ring and the gold fill) and No stays a target that wins.
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
   open **Radio**, and the Music page (still reachable) shows "Radio · <station>" with the radio's icon in its bar.
+  Music Assistant's music is on this page too, without the previous and next keys its server does not take.
+- **Music Assistant** (`page == "player"`, `ui/screen/player_ui.rs`, from Settings → Device): the switch, a line in
+  `text-3` (off: what it does; on: whether a server can find it, and under which name), "Who may play here" with a
+  Forget each (two touches, 3 s, as Revoke). The question about a new server is the dialog `player-ask` (its name in
+  `accent` on one line, elided; No · Yes, which answer after 0.7 s), the PIN pad when held to its room. It opens only
+  over a quiet screen and leaves it to anything that rings, speaks or calls, to come back after.
 - **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
   ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
   failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and

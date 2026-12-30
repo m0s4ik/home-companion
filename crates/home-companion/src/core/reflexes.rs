@@ -699,7 +699,8 @@ impl Core {
                 // A bare "stop" silences what sounds, as the Stop key at home: the music first,
                 // else the background sounds (all off, their own confirmation).
                 let music_sounds = self.d.radio.as_ref().is_some_and(|r| r.sounding())
-                    || self.d.music.as_ref().is_some_and(|m| m.playing());
+                    || self.d.music.as_ref().is_some_and(|m| m.playing())
+                    || self.sendspin_sounds();
                 if remote == Remote::Pause
                     && !music_sounds
                     && self.d.sounds.as_ref().is_some_and(|s| s.sounding())
@@ -716,6 +717,9 @@ impl Core {
                         _ => crate::radio::Command::Previous,
                     });
                     self.reflex_text(key, &[])
+                } else if self.sendspin_is_music() {
+                    let done = self.sendspin_remote(remote);
+                    self.reflex_text(if done { key } else { "reflex_no_music" }, &[])
                 } else {
                     match self.d.music.as_ref().filter(|m| m.session()) {
                         Some(m) => {

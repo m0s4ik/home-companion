@@ -40,6 +40,8 @@ pub struct Config {
     pub airplay: crate::airplay::AirplayCfg,
     /// Internet radio (crates/home-companion/src/radio/).
     pub radio: crate::radio::RadioCfg,
+    /// Music Assistant's player (crates/home-companion/src/sendspin/).
+    pub sendspin: crate::sendspin::SendspinCfg,
     /// Background sounds (crates/home-companion/src/sounds/).
     pub sounds: crate::sounds::SoundsCfg,
     /// Prices for the rough cost of the cloud services shown in Settings (usage.rs).
@@ -325,6 +327,7 @@ impl Default for Config {
             reflexes: ReflexesCfg::default(),
             airplay: Default::default(),
             radio: Default::default(),
+            sendspin: Default::default(),
             sounds: Default::default(),
             usage: Default::default(),
             update: Default::default(),
@@ -815,6 +818,10 @@ impl Config {
             ));
         }
         self.web.validate()?;
+        let ha = &self.home_assistant;
+        let satellite = self.bind_addr()?.port();
+        self.sendspin
+            .validate(&[satellite, ha.link_port, ha.mcp_port, self.panel.port])?;
         if self.home_assistant.link_port == 0 {
             return Err("home_assistant.link_port = 0: a free TCP port, 8124 by default".into());
         }

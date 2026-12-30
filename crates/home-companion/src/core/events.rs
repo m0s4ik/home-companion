@@ -113,6 +113,8 @@ pub enum UiEvent {
     Radio(crate::radio::Command),
     /// The background sounds (crate::sounds, its contract at the top).
     Sounds(crate::sounds::Command),
+    /// Music Assistant's player: its switch, the question about a new server, who may play.
+    Player(crate::sendspin::FromScreen),
     /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
     Intercom(crate::intercom::Cmd),
 }
@@ -138,6 +140,8 @@ pub enum CoreEvent {
     Reflex(ReflexEvent),
     /// AirPlay: what plays (crates/home-companion/src/airplay.rs).
     Music(crate::airplay::MusicEvent),
+    /// Music Assistant's player: what plays, the volume it sets (crate::sendspin).
+    Sendspin(crate::sendspin::Event),
     /// The radio: what plays, the lists asked for, the favourites (crate::radio).
     Radio(crate::radio::Event),
     /// The background sounds: what is on, refusals (crate::sounds).
@@ -257,6 +261,8 @@ pub enum UiCommand {
     Radio(crate::radio::Event),
     /// The background sounds' events as they come (crate::sounds::Event).
     Sounds(crate::sounds::Event),
+    /// Music Assistant's player, all but its music: the question about a new server, the settings.
+    Player(crate::sendspin::Event),
     /// The intercom's window (None: closed).
     Intercom(Option<crate::intercom::View>),
     /// What the intercom's widget shows: the other rooms, the last message.

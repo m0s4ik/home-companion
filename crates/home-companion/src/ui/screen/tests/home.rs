@@ -301,6 +301,7 @@ fn audio_down_puts_its_card_on_the_home() {
         panel: None,
         radio: true,
         sounds: true,
+        music_assistant: false,
         brain: dir.join("brain.sock"),
     };
     let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();
@@ -388,6 +389,7 @@ fn card_ok_tells_home_assistant() {
         panel: None,
         radio: true,
         sounds: true,
+        music_assistant: false,
         brain: dir.join("brain.sock"),
     };
     let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();

@@ -854,6 +854,7 @@ impl<S: Screen> Ui<S> {
         }
         self.tick_panel();
         self.tick_remote();
+        self.tick_player();
         self.refresh_home_pose();
         self.feed_light();
         let now = Instant::now();

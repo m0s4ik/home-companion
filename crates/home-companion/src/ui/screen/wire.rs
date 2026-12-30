@@ -181,7 +181,9 @@ impl<S: Screen> Ui<S> {
         match page {
             "chat" => self.refresh_chat(),
             "timers" => self.refresh_timers(),
-            "settings" | "screen" | "widgets" | "panel" | "language" => self.refresh_settings(),
+            "settings" | "screen" | "widgets" | "panel" | "player" | "language" => {
+                self.refresh_settings()
+            }
             "altro" => {
                 self.refresh_tiles();
                 self.later_for_tile();

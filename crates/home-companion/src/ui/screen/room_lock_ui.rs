@@ -91,6 +91,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("memories", false),
     ("chat", false),
     ("panel", false),
+    ("player", false),
     (PAGE, false),
     ("setup", false),
     ("ha", false),
@@ -113,6 +114,7 @@ const LOCK_DIALOGS: &[(&str, bool)] = &[
     // Someone is at the door, not in the settings: they answer for themselves.
     ("panel-ask", true),
     ("remote-ask", true),
+    ("player-ask", true),
     ("suspend", false),
     ("update", false),
     ("unlink", false),
@@ -159,6 +161,8 @@ enum Pad {
     Ask(i64),
     /// A browser asks to be let in.
     Browser,
+    /// A new server asks to play here.
+    Player,
     /// Something behind the PIN was touched ([`Wanted`]).
     Door,
     /// Settings → Only its own room: a new PIN.
@@ -572,6 +576,11 @@ impl<S: Screen> Ui<S> {
         self.drop_pad(Pad::Browser);
     }
 
+    /// The same for a server's question (player_ui.rs).
+    pub(super) fn drop_player_pad(&self) {
+        self.drop_pad(Pad::Player);
+    }
+
     fn close_door(&self) {
         self.room_lock.borrow_mut().wanted = None;
         self.drop_pad(Pad::Door);
@@ -643,6 +652,7 @@ impl<S: Screen> Ui<S> {
         }
         match self.screen.get_dialog().as_str() {
             "panel-ask" if self.room_locked() => return Some(Pad::Browser),
+            super::player_ui::ASK if self.room_locked() => return Some(Pad::Player),
             "pin" => return Some(Pad::Door),
             _ => {}
         }
@@ -717,7 +727,8 @@ impl<S: Screen> Ui<S> {
             let mut r = self.room_lock.borrow_mut();
             let Some(pad) = r.pad else { return };
             // It just appeared by itself: a tap meant for what was there before.
-            if matches!(pad, Pad::Ask(_) | Pad::Browser) && r.pad_since.elapsed() < ASK_READY_AFTER
+            if matches!(pad, Pad::Ask(_) | Pad::Browser | Pad::Player)
+                && r.pad_since.elapsed() < ASK_READY_AFTER
             {
                 return;
             }
@@ -775,6 +786,7 @@ impl<S: Screen> Ui<S> {
                         self.screen.set_dialog("");
                         self.panel_let_in();
                     }
+                    Pad::Player => self.player_let_in(),
                     Pad::Door => {
                         let w = self.room_lock.borrow_mut().wanted.take();
                         if let Some(w) = w {
@@ -802,6 +814,7 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_dialog("");
                 self.panel_answered(false);
             }
+            Pad::Player => self.player_answered(false),
             Pad::Door => self.close_door(),
             Pad::New => {
                 self.room_lock.borrow_mut().step = Step::Idle;

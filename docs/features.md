@@ -394,6 +394,18 @@ controls come with a tap. On the Echo Show 5 there is the music only.
 <img src="images/music.png" width="400" alt="AirPlay music: the cover, the title and the artist under it, the bar with previous, pause and next, the gramophone at Alfred's feet"> <!-- state: music -->
 </p>
 
+## 🎶 Music Assistant (experimental)
+
+Switched on in **Settings → Music Assistant** (off by default, no restart), the device is one of
+[Music Assistant](https://www.music-assistant.io)'s players, alone or in a group with others, in time with them.
+Music Assistant finds it by itself. The first time a server wants to play, Alfred shows its name and asks: only a
+Yes touched on the screen lets it in, no answer is a no, and a server that got a no does not ask again for an hour.
+The ones let in are in the same page, each with **Forget**.
+
+It plays through the music page like AirPlay: title and artist (no cover yet), pause and skip from the screen or
+by voice, softer while Alfred listens. While it plays, Music Assistant's volume is the device's. Another music that
+starts here takes the device out of the group, which goes on in the other rooms.
+
 ## 📻 Internet radio
 
 Stations come from [Radio Browser](https://www.radio-browser.info), a free, community-run directory of internet
@@ -413,7 +425,7 @@ name ("put on Radio Example": the favourites first, else the most voted match in
 added to the favourites), stops it, or tells what is on. A sentence that only mentions the radio ("what is on the
 radio tonight") is not a command.
 
-One music at a time: a station stops when AirPlay starts, and starting a station ends AirPlay's music.
+One music at a time: the last one started, of a station, AirPlay and Music Assistant, ends the other.
 
 <p align="center">
 <img src="images/widget-radio.png" width="400" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys"> <!-- state: widget-radio -->

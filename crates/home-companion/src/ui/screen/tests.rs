@@ -7,6 +7,7 @@ mod home;
 mod intercom;
 mod lamp;
 mod panel;
+mod player;
 mod radio;
 mod sounds;
 mod widget;
@@ -147,6 +148,7 @@ fn headless_ui_of(
         panel: None,
         radio,
         sounds: true,
+        music_assistant: false,
         brain: dir.join("brain.sock"),
     };
     (

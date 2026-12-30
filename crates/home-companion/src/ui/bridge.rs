@@ -170,6 +170,7 @@ macro_rules! impl_screen {
             state::panel::methods!($m);
             state::ask::methods!($m);
             state::pin::methods!($m);
+            state::player::methods!($m);
             state::chat::methods!($m);
             state::brain::methods!($m);
             state::intercom::methods!($m);

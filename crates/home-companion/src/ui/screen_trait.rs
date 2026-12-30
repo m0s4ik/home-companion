@@ -105,6 +105,15 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
+    /// Settings → Music Assistant and its row.
+    fn set_player(&self, p: &PlayerView);
+    /// The question of a new server: its name; whether its buttons answer yet.
+    fn set_player_ask(&self, name: &str);
+    fn set_player_ask_ready(&self, ready: bool);
+    fn on_player_toggled(&self, f: impl Fn(bool) + 'static);
+    /// Forget, touched on the server with this id.
+    fn on_player_forget(&self, f: impl Fn(String) + 'static);
+    fn on_player_answered(&self, f: impl Fn(bool) + 'static);
     /// "Only its own room" (screen/room_lock_ui.rs): the pages behind the PIN are locked now, and
     /// the browsers' requests need the PIN; the only list of the free pages is Rust's.
     fn set_room_lock(&self, pages_locked: bool, pin_for_browsers: bool);

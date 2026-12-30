@@ -588,6 +588,7 @@ fn first_start_controls_do_something() {
         panel: None,
         radio: true,
         sounds: true,
+        music_assistant: false,
         brain: dir.join("brain.sock"),
     };
     let ui = Ui::new(prepared.screen, character, opts, tx).unwrap();

@@ -257,6 +257,7 @@ export component HomePage inherits Rectangle {
                 title: c.title;
                 detail: c.text;
                 playing: !c.paused;
+                has-next: MusicState.music-has-next;
                 tapped => {
                     RadioState.radio-back = "home";
                     AppState.page = RadioState.radio-on ? "radio" : "music";

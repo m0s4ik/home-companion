@@ -62,6 +62,7 @@ mod light_ui;
 mod lists_ui;
 mod mirror_ui;
 mod panel_ui;
+mod player_ui;
 mod poses_ui;
 mod radio_ui;
 mod remote_ui;
@@ -251,6 +252,8 @@ pub struct UiOptions {
     /// `[sounds] enabled`: off, the background sounds are never offered (every command is
     /// refused with `Refusal::Disabled`).
     pub sounds: bool,
+    /// `[sendspin] enabled`: Music Assistant's player until its switch is touched.
+    pub music_assistant: bool,
     /// The brain's socket ([`brain_link::socket_path`]; never opened by `--state`).
     pub brain: PathBuf,
 }
@@ -501,6 +504,8 @@ pub struct Ui<S: Screen> {
     /// the sessions are borrowed while a request is answered, the rest is drawn meanwhile.
     panel_sessions: RefCell<crate::panel::sessions::Sessions>,
     panel: RefCell<panel_ui::PanelUi>,
+    /// Music Assistant's player: its switch, who may play here, the question (player_ui.rs).
+    player: RefCell<player_ui::PlayerUi>,
     /// "Only its own room" (room_lock_ui.rs): the PIN, what is open, the pad.
     room_lock: RefCell<room_lock_ui::LockUi>,
     /// The remote screen (remote_ui.rs): the switch, the sign, the capture.
@@ -671,6 +676,10 @@ impl<S: Screen> Ui<S> {
         let opts_locales = opts.locales.clone();
         let opts_panel = opts.panel.clone();
         let panel_on = settings.as_ref().is_some_and(Settings::panel_on);
+        let music_assistant = settings
+            .as_ref()
+            .and_then(Settings::music_assistant)
+            .unwrap_or(opts.music_assistant);
         let remote_on = settings.as_ref().is_some_and(Settings::panel_screen);
         // Asked on the screen first unless switched off there (no settings: asked).
         let remote_confirm = settings.as_ref().is_none_or(Settings::panel_screen_confirm);
@@ -810,6 +819,7 @@ impl<S: Screen> Ui<S> {
             )),
             panel_sessions: panel_ui::load_sessions(opts_state_dir.as_deref()),
             panel: RefCell::new(panel_ui::PanelUi::new(opts_panel, panel_on)),
+            player: RefCell::new(player_ui::PlayerUi::new(music_assistant)),
             remote: RefCell::new(remote_ui::RemoteUi {
                 on: remote_on,
                 confirm: remote_confirm,
@@ -888,6 +898,7 @@ impl<S: Screen> Ui<S> {
         ui.set_welcome();
         ui.wire();
         ui.wire_panel();
+        ui.wire_player();
         ui.wire_room_lock();
         ui.wire_later();
         ui.wire_remote();
@@ -1415,6 +1426,7 @@ impl<S: Screen> Ui<S> {
             // The background sounds' status and refusals (crate::sounds, its contract at the
             // top): the widget and the Sounds page (sounds_ui.rs).
             UiCommand::Sounds(e) => self.on_sounds_event(e),
+            UiCommand::Player(e) => self.on_player_event(e),
             UiCommand::Intercom(v) => self.show_intercom(v.as_ref()),
             UiCommand::IntercomHome(h) => {
                 *self.intercom.borrow_mut() = h;
@@ -1449,6 +1461,7 @@ impl<S: Screen> Ui<S> {
                 }
             }
         }
+        self.sync_player();
     }
 
     // ---- the desk ---------------------------------------------------------------------------

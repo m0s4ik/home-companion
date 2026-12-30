@@ -83,6 +83,10 @@ impl Core {
     }
 
     pub(super) fn music_remote(&mut self, cmd: crate::airplay::Remote) {
+        if self.sendspin_is_music() {
+            self.sendspin_remote(cmd);
+            return;
+        }
         if let Some(m) = &self.d.music {
             m.remote(cmd);
         }
@@ -91,6 +95,10 @@ impl Core {
     /// Pause/play: the sender's own (the track stops there too, the screen follows its
     /// metadata). A local mute only while Alfred has muted it, or if the sender has no remote.
     pub(super) fn on_music_toggle(&mut self) {
+        if self.sendspin_is_music() {
+            self.sendspin_remote(crate::airplay::Remote::PlayPause);
+            return;
+        }
         let Some(m) = &self.d.music else { return };
         if !m.muted() {
             m.remote(crate::airplay::Remote::PlayPause);
@@ -110,14 +118,23 @@ impl Core {
     }
 
     pub(super) fn on_music(&mut self, e: crate::airplay::MusicEvent) {
+        // Said before its session was ended for another music, which it must not end in turn.
+        let news = matches!(
+            e,
+            crate::airplay::MusicEvent::Now(_) | crate::airplay::MusicEvent::Mirror(Some(_))
+        );
+        if news && self.airplay_leaving {
+            return;
+        }
         match e.clone() {
             crate::airplay::MusicEvent::Now(mut n) => {
                 if self.d.music.as_ref().is_some_and(|m| m.muted()) {
                     n.playing = false;
                 }
-                // AirPlay started after the radio: the last one started plays.
+                // AirPlay started after another music: the last one started plays.
                 if n.playing {
                     self.radio_off("airplay");
+                    self.sendspin_off("airplay");
                 }
                 self.now_playing = Some(n.clone());
                 self.send_music();
@@ -148,15 +165,17 @@ impl Core {
                 return;
             }
             crate::airplay::MusicEvent::Mirror(m) => {
-                // A mirrored screen brings its own sound: the radio goes.
+                // A mirrored screen brings its own sound: the other music goes.
                 if m.is_some() {
                     self.radio_off("mirroring");
+                    self.sendspin_off("mirroring");
                 }
                 // The mirroring page is wired with the screen (ui/mirror.rs).
                 self.ui(UiCommand::MirrorVideo(m));
                 return;
             }
             crate::airplay::MusicEvent::Gone => {
+                self.airplay_leaving = false;
                 self.now_playing = None;
                 self.send_music();
                 log::info!(event = "airplay_now", playing = false; "AirPlay: session over")
@@ -170,6 +189,17 @@ impl Core {
         self.d.radio.as_ref().is_some_and(|r| r.is_on())
     }
 
+    /// Another music starts: the AirPlay session ends.
+    pub(super) fn airplay_off(&mut self, why: &str) {
+        let Some(m) = self.d.music.as_ref().filter(|m| m.session()) else {
+            return;
+        };
+        log::info!(event = "airplay_over", by = why; "the AirPlay session ends for {why}");
+        self.airplay_leaving = true;
+        m.drop_session();
+        self.now_playing = None;
+    }
+
     /// A command for the radio. One music at a time: one that starts sound ends an AirPlay
     /// session first, as the mirroring page's Stop does.
     pub(super) fn radio_command(&mut self, c: crate::radio::Command) {
@@ -178,17 +208,16 @@ impl Core {
             return;
         };
         let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
-        if starts && let Some(m) = self.d.music.as_ref().filter(|m| m.session()) {
-            log::info!(event = "radio_over_airplay"; "radio: the AirPlay session ends");
-            m.drop_session();
-            self.now_playing = None;
+        if starts {
+            self.airplay_off("radio");
+            self.sendspin_off("radio");
         }
         r.command(c);
         self.send_music();
     }
 
-    /// AirPlay started: the radio stops (off: the music page shows AirPlay's).
-    fn radio_off(&mut self, why: &str) {
+    /// Another music started: the radio stops (off: the music page shows the other's).
+    pub(super) fn radio_off(&mut self, why: &str) {
         if let Some(r) = self.d.radio.as_ref().filter(|r| r.is_on()) {
             log::info!(event = "radio_stop", by = why; "radio: off for {why}");
             r.command(crate::radio::Command::Stop);
@@ -204,16 +233,20 @@ impl Core {
         self.ui(UiCommand::Radio(e));
     }
 
-    /// What the music page shows: the radio while a station is current, else AirPlay's.
+    /// What the music page shows: the radio while a station is current, else Music
+    /// Assistant's or AirPlay's.
     pub(super) fn shown_music(&self) -> Option<crate::airplay::NowPlaying> {
         if let Some(s) = self.d.radio.as_ref().and_then(|r| r.status()) {
             return Some(radio_now_playing(&s));
+        }
+        if self.sendspin_is_music() {
+            return self.sendspin_music();
         }
         self.now_playing.clone()
     }
 
     /// The music to the screen, when it changed.
-    fn send_music(&mut self) {
+    pub(super) fn send_music(&mut self) {
         let now = self.shown_music();
         if now != self.music_shown {
             self.music_shown = now.clone();
@@ -236,7 +269,15 @@ impl Core {
             || (self.speaker_busy() && !matches!(self.phase, Phase::Listening | Phase::Thinking))
     }
 
+    /// The volume changed here (a key, a voice, the AirPlay sender): Music Assistant is told.
     pub(super) fn on_volume(&mut self, r: VolumeRequest) {
+        self.change_volume(r);
+        if let (Some(s), Some(v)) = (&self.d.sendspin, &self.d.volume) {
+            s.set_volume_state(v.percent(), true);
+        }
+    }
+
+    pub(super) fn change_volume(&mut self, r: VolumeRequest) {
         let Some(v) = &mut self.d.volume else {
             log::debug!("volume {r:?}: no volume control");
             return;

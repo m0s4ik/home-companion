@@ -672,7 +672,7 @@ if [ -d /etc/nftables.d ] && grep -qs 'nftables.d' /etc/nftables.conf; then
         fi
     fi
 else
-    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012) from the LAN by hand"
+    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012; Music Assistant TCP 8928) from the LAN by hand"
 fi
 
 # An upgrade is whole from here on: whatever stops the rest leaves the new version, not half of each

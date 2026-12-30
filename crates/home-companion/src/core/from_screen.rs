@@ -89,6 +89,7 @@ impl Core {
             }
             UiEvent::Radio(c) => self.radio_command(c),
             UiEvent::Sounds(c) => self.sounds_command(c),
+            UiEvent::Player(e) => self.sendspin_from_screen(e),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => self.on_house_done(),
@@ -270,7 +271,10 @@ impl Core {
         );
         self.summary.suspends.push(alarm);
         self.ui(UiCommand::Suspending);
-        // Let the screen go dark first.
+        if let Some(s) = &self.d.sendspin {
+            s.set_enabled(false);
+        }
+        // Let the screen go dark first, and Music Assistant get its goodbye.
         std::thread::sleep(Duration::from_millis(400));
         match crate::suspend::suspend(alarm, dry) {
             Ok(slept) => {
@@ -283,6 +287,9 @@ impl Core {
         }
         // The key that woke the device is not a volume step.
         crate::ui::keycombo::resumed_shared();
+        if let Some(s) = self.d.sendspin.as_ref().filter(|_| self.ma_on) {
+            s.set_enabled(true);
+        }
         self.ui(UiCommand::Resumed);
         self.refresh_rows(true);
     }

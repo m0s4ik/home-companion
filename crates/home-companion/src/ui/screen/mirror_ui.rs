@@ -140,20 +140,23 @@ impl<S: Screen> Ui<S> {
 /// AirPlay's cover art, decoded here and not with `Image::load_from_path`: Slint caches images
 /// by path, and every cover is written to the same file. At most 320 px (the page shows 304).
 /// What the music page and the home's card show of what plays. AirPlay: the track, "AirPlay ·
-/// <sender>"; the radio: the StreamTitle and "Radio · <station>", or the station itself when it
-/// sends no title ("Radio" in the screen's language: `radio`).
+/// <sender>"; Music Assistant: the track and the server's name; the radio: the StreamTitle and
+/// "Radio · <station>", or the station itself when it sends no title ("Radio" in the screen's
+/// language: `radio`).
 pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str, radio: &str) -> MusicView {
     use crate::airplay::MusicSource;
     let (title, source) = match n.kind {
         MusicSource::Radio if n.title.is_empty() => (n.source.clone(), radio.to_string()),
         MusicSource::Radio => (n.title.clone(), format!("{radio} · {}", n.source)),
-        MusicSource::AirPlay => (
+        MusicSource::AirPlay | MusicSource::Sendspin => (
             if n.title.is_empty() {
                 untitled.to_string()
             } else {
                 n.title.clone()
             },
-            if n.source.is_empty() {
+            if n.kind == MusicSource::Sendspin {
+                n.source.clone()
+            } else if n.source.is_empty() {
                 "AirPlay".into()
             } else {
                 format!("AirPlay · {}", n.source)
@@ -165,6 +168,8 @@ pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str, radio: &str) -
         artist: n.artist.clone(),
         album: n.album.clone(),
         source,
+        no_next: n.no_next,
+        no_previous: n.no_previous,
     }
 }
 

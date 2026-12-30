@@ -37,6 +37,8 @@ character = { path = "../character" }
 locale = { path = "../locale" }
 wakeword = { path = "../wakeword" }
 wyoming = { path = "../wyoming" }
+# Music Assistant's player, off by default (src/sendspin/).
+sendspin = { path = "../sendspin" }
 webview-proto = { path = "../webview-proto" }
 reflex = { path = "../reflex" }
 slint = { version = "1.18.1", default-features = false, features = ["compat-1-18", "std", "renderer-software"] }

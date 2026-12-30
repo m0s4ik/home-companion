@@ -21,6 +21,7 @@
 mod apm;
 mod backend;
 mod capture;
+mod clock;
 pub mod cues;
 pub mod meter;
 mod mixer;
@@ -29,11 +30,14 @@ pub mod probe;
 mod recorder;
 mod resample;
 mod stats;
+mod timed;
 pub mod wav;
 
+pub use clock::{ClockFit, raw_micros};
 pub use player::{Clip, Player, Stream, StreamFormat};
 pub use recorder::Recorder;
 pub use stats::{Stats, process_cpu_seconds};
+pub use timed::{Gain, TimedStream};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

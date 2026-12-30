@@ -87,6 +87,9 @@ export component MusicBar inherits Rectangle {
     in property <string> detail;
     in property <bool> paused;
     in property <bool> stoppable;
+    // A key that would do nothing is not there.
+    in property <bool> has-previous: true;
+    in property <bool> has-next: true;
     // The device volume in place of the icon and the source (the Radio page: the radio plays on
     // the device's own volume; off for AirPlay, where the phone owns it).
     in property <bool> volume-shown: false;
@@ -171,6 +174,7 @@ export component MusicBar inherits Rectangle {
     GlyphButton {
         x: parent.width - 236px;
         y: 12px;
+        visible: root.has-previous;
         icon: Icons.skip-previous-36;
         clicked => {
             root.previous();
@@ -201,6 +205,7 @@ export component MusicBar inherits Rectangle {
     GlyphButton {
         x: parent.width - 80px;
         y: 12px;
+        visible: root.has-next;
         icon: Icons.skip-next-36;
         clicked => {
             root.next();

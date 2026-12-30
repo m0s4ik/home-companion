@@ -272,6 +272,22 @@ pub struct MusicView {
     pub artist: String,
     pub album: String,
     pub source: String,
+    /// What it does not take now: the key is not shown.
+    pub no_next: bool,
+    pub no_previous: bool,
+}
+
+/// Settings → Music Assistant and its row (screen/player_ui.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayerView {
+    pub on: bool,
+    /// The row's value.
+    pub summary: String,
+    /// Under the switch: what it does, or whether a server can find it.
+    pub line: String,
+    pub servers: Vec<crate::sendspin::Approved>,
+    /// The server whose Forget was touched once ("" none).
+    pub armed: String,
 }
 
 /// A fact on the "Ricordi" page.

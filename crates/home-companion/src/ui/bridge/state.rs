@@ -19,6 +19,7 @@ pub(super) mod mirror;
 pub(super) mod music;
 pub(super) mod panel;
 pub(super) mod pin;
+pub(super) mod player;
 pub(super) mod poses;
 pub(super) mod radio;
 pub(super) mod settings;
@@ -55,6 +56,7 @@ pub(crate) mod by_name {
         widget_pages: WidgetPagesState,
         panel: PanelState,
         pin: PinState,
+        player: PlayerState,
         brain: BrainState,
         ha: HaState,
         setup: SetupState,

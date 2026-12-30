@@ -13,6 +13,8 @@ macro_rules! methods {
                 state.set_music_artist(m.artist.as_str().into());
                 state.set_music_album(m.album.as_str().into());
                 state.set_music_source(m.source.as_str().into());
+                state.set_music_has_next(!m.no_next);
+                state.set_music_has_previous(!m.no_previous);
             }
         }
         fn set_music_cover(&self, cover: Option<Image>, paused: bool) {

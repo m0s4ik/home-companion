@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Settings → Music Assistant, and the question of a server that wants to play here. What plays is on
+// the music page.
+
+import { PillButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, SectionTitle, Separator } from "../design/page.slint";
+import { PinDialog } from "../design/pin.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { PinState } from "../state/pin.slint";
+import { PlayerState } from "../state/player.slint";
+
+export component PlayerPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.music-assistant;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "settings";
+        }
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.screen-height - Grid.page-y - 16px;
+        content-height: max(self.height, player-col.preferred-height);
+        player-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "toggle";
+                    icon: Icons.music-note-28;
+                    label: AppState.t.music-assistant;
+                    on: PlayerState.player-on;
+                    toggled(v) => {
+                        PlayerState.player-toggled(v);
+                    }
+                }
+            }
+            // Off: what it does. On: whether a server can find it.
+            Text {
+                text: PlayerState.player-line;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if PlayerState.player-on: Rectangle {
+                height: 8px;
+            }
+            if PlayerState.player-on: SectionTitle {
+                text: AppState.t.music-assistant-servers;
+            }
+            if PlayerState.player-on && PlayerState.player-servers.length == 0: Text {
+                text: AppState.t.music-assistant-nobody;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if PlayerState.player-on && PlayerState.player-servers.length > 0: Group {
+                height: PlayerState.player-servers.length * 88px;
+                for s[i] in PlayerState.player-servers: Rectangle {
+                    y: i * 88px;
+                    width: parent.width;
+                    height: 88px;
+                    if i > 0: Separator {
+                        y: 0;
+                        width: parent.width - 48px;
+                    }
+                    Text {
+                        x: 28px;
+                        width: parent.width - 28px - 256px;
+                        height: parent.height;
+                        text: s.name;
+                        font-size: Fit.text(28px);
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    PillButton {
+                        x: parent.width - 16px - self.width;
+                        y: 12px;
+                        width: 224px;
+                        label: PlayerState.player-armed == s.id ? AppState.t.panel-revoke-sure : AppState.t.music-assistant-forget;
+                        primary: PlayerState.player-armed == s.id;
+                        clicked => {
+                            PlayerState.player-forget(s.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A server nobody said yes to wants to play here: its name, which it gives itself, on a line of its own;
+// No · Yes. No answer is a no: the player closes it (crate::sendspin).
+export component PlayerAskDialog inherits Dialog {
+    in property <length> dialog-cx;
+    icon: Icons.music-note-48;
+    centre-x: root.dialog-cx;
+    title: AppState.t.music-assistant-ask-title;
+    text: AppState.t.music-assistant-ask-text;
+    cancel: AppState.t.no;
+    confirm: AppState.t.yes;
+    touch-enabled: PlayerState.player-ask-ready;
+    content-height: 40px;
+    Text {
+        x: 48px;
+        y: 0;
+        width: 672px - 96px;
+        text: PlayerState.player-ask-name;
+        font-size: Fit.text(30px);
+        font-weight: 500;
+        color: Theme.accent;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    answered(yes) => {
+        PlayerState.player-answered(yes);
+    }
+}
+
+// The same with the device held to its room: the PIN is the Yes.
+export component PlayerPinDialog inherits PinDialog {
+    in property <length> dialog-cx;
+    centre-x: root.dialog-cx;
+    title: AppState.t.music-assistant-ask-title;
+    text: PlayerState.player-ask-name + "\n" + AppState.t.music-assistant-ask-text;
+    dots: PinState.pin-dots;
+    message: PinState.pin-message;
+    message-bad: PinState.pin-message-bad;
+    closed: PinState.pin-closed;
+    closed-big: PinState.pin-closed-big;
+    closed-text: PinState.pin-closed-text;
+    cancel: AppState.t.no;
+    key(k) => {
+        PinState.pin-key(k);
+    }
+}
