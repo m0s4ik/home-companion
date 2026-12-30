@@ -11,4 +11,6 @@
 //! Everything read here comes from the network, before anybody was authenticated: every length has
 //! a limit, and what is malformed closes the connection. It never panics.
 
+pub mod keys;
+pub mod noise;
 pub mod ws;
