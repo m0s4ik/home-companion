@@ -19,5 +19,6 @@ pub mod msg;
 pub mod noise;
 pub mod session;
 pub mod store;
+pub mod sync;
 pub mod time;
 pub mod ws;
