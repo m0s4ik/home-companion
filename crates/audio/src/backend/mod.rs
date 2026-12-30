@@ -35,6 +35,11 @@ pub(crate) trait Playback: Send {
     fn write(&mut self, buf: &[i16]) -> io::Result<()>;
     /// Frames queued but not yet played (snd_pcm_delay), when known.
     fn delay_frames(&mut self) -> Option<i64>;
+    /// The delay for the output clock, just after `delay_frames` gave `delay`: the same, except where
+    /// that one is not known but the time is.
+    fn clock_delay(&mut self, delay: Option<i64>) -> Option<i64> {
+        delay
+    }
     /// Same as `delay_frames`, clamped to 0.
     #[allow(dead_code)]
     fn queued_frames(&mut self) -> Option<u64> {

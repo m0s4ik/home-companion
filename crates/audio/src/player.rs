@@ -4,9 +4,11 @@
 //! What the rest of the program plays (`Player`, `Clip`, `Stream`) and the playback thread.
 
 use crate::backend::Playback;
+use crate::clock::{ClockFit, Point, raw_micros};
 use crate::mixer::{MixBus, StreamShared};
 use crate::resample::{Quality, StreamResampler, resample_clip};
 use crate::stats::{StatsShared, thread_cpu_seconds, try_realtime};
+use crate::timed::TimedStream;
 use crate::{AudioEvent, Error, EventSink, Level, OUTPUT_RATE, SourceId, lock};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -133,6 +135,19 @@ impl Player {
             mixer: self.0.clone(),
             done: AtomicBool::new(false),
         }
+    }
+
+    /// Opens a stream whose samples are given with the frame of the output they are for, mono at
+    /// [`TimedStream::rate`]; [`Player::output_clock`] says which frame is when. It takes four bytes
+    /// for each frame of `capacity` (30 seconds at most).
+    pub fn open_timed_stream(&self, capacity: Duration) -> TimedStream {
+        TimedStream::open(self.0.clone(), capacity)
+    }
+
+    /// When the frames of the output leave the pcm, as it is known now: to be asked again for every
+    /// block. `None` in the first periods after the pcm was opened or ran dry, and while it is closed.
+    pub fn output_clock(&self) -> Option<ClockFit> {
+        self.0.clock.fit()
     }
 
     /// 10 ms fade, then `Stopped`.
@@ -349,6 +364,7 @@ fn playback_loop(
             if open && idle_since.elapsed() >= cfg.idle_close {
                 be.suspend()?;
                 open = false;
+                mixer.clock.restart();
                 stats.pcm_open.store(false, Ordering::Relaxed);
                 stats.queued_ms.set(f64::NAN);
                 log::debug!("playback: idle for {:?}, pcm closed", cfg.idle_close);
@@ -397,6 +413,12 @@ fn playback_loop(
         written += (buf.len() / ch) as u64;
         periods += 1;
         let delay = be.delay_frames();
+        if let Some(d) = be.clock_delay(delay) {
+            mixer.clock.note(Point {
+                micros: raw_micros(),
+                frame: written as i64 - d,
+            });
+        }
         let played = written.saturating_sub(delay.unwrap_or(0).max(0) as u64);
         for id in r.stopped {
             events(AudioEvent::Stopped(id));
@@ -415,6 +437,7 @@ fn playback_loop(
             .store(xr.recoveries, Ordering::Relaxed);
         if xr.underruns > last_underruns {
             last_underruns = xr.underruns;
+            mixer.clock.restart();
             log::warn!("playback: underrun (total {})", xr.underruns);
             events(AudioEvent::Underrun {
                 total: xr.underruns,

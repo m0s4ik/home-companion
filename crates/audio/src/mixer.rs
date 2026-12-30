@@ -10,7 +10,9 @@
 //! stop a source; answer streams keep their data in their own buffer so that resampling
 //! (done by the caller of `Stream::push`) never holds the mix lock.
 
+use crate::clock::OutputClock;
 use crate::player::Clip;
+use crate::timed::TimedShared;
 use crate::{Level, SourceId, lock};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -54,6 +56,13 @@ enum Kind {
         /// The gain applied at the end of the last period (the ramp starts there).
         gain_now: f32,
     },
+    /// Samples with a place on the timeline (`timed.rs`).
+    Timed {
+        shared: Arc<TimedShared>,
+        gain_now: f32,
+        /// The last sample, on its way to zero in a hole.
+        tail: f32,
+    },
 }
 
 enum Done {
@@ -73,6 +82,12 @@ struct Voice {
     done: Option<Done>,
 }
 
+impl Voice {
+    fn is_timed(&self) -> bool {
+        matches!(self.kind, Kind::Timed { .. })
+    }
+}
+
 #[derive(Default)]
 struct State {
     voices: Vec<Voice>,
@@ -83,6 +98,9 @@ struct State {
     pending: Vec<(SourceId, u64)>,
     acc: Vec<i32>,
     tmp: Vec<f32>,
+    /// The timed streams that are over, for the next that adds a sound to free: their buffers are
+    /// large, and that is not for the playback thread.
+    over: Vec<Arc<TimedShared>>,
 }
 
 /// A source whose last sample was mixed in this period.
@@ -111,6 +129,8 @@ pub(crate) struct MixBus {
     out_rms: AtomicU32,
     out_peak: AtomicU32,
     next_id: AtomicU64,
+    /// When the frames leave the pcm; written by the playback thread.
+    pub clock: OutputClock,
 }
 
 impl MixBus {
@@ -123,6 +143,7 @@ impl MixBus {
             out_rms: AtomicU32::new((-120f32).to_bits()),
             out_peak: AtomicU32::new(0f32.to_bits()),
             next_id: AtomicU64::new(1),
+            clock: OutputClock::new(rate),
         }
     }
 
@@ -203,9 +224,29 @@ impl MixBus {
         );
     }
 
+    pub fn add_timed(&self, id: SourceId, shared: Arc<TimedShared>) {
+        self.add(
+            id,
+            Kind::Timed {
+                shared,
+                gain_now: 1.0,
+                tail: 0.0,
+            },
+            None,
+        );
+    }
+
     fn add(&self, id: SourceId, kind: Kind, at: Option<u64>) {
         let mut st = lock(&self.state);
+        // Dropped after the lock.
+        let _over = std::mem::take(&mut st.over);
         let start_at = at.unwrap_or(st.pos);
+        if let Kind::Timed { shared, .. } = &kind {
+            shared.start(st.pos);
+        }
+        // So that the playback thread finds the room to put them all there.
+        let timed = st.voices.iter().filter(|v| v.is_timed()).count() + 1;
+        st.over.reserve(timed);
         st.voices.push(Voice {
             id,
             kind,
@@ -258,11 +299,16 @@ impl MixBus {
 
     /// Something can be mixed right now (a clip, scheduled or playing, or a stream with data
     /// or finished). Streams waiting for their data do not count: the non-real-time file
-    /// backend paces those periods like a card instead of racing ahead.
+    /// backend paces those periods like a card instead of racing ahead. Nor does it race with a timed
+    /// stream open, whatever else plays: there would be no time to be on.
     pub fn has_work(&self) -> bool {
         let st = lock(&self.state);
+        if st.voices.iter().any(Voice::is_timed) {
+            return false;
+        }
         let min_start = self.stream_min_start();
         st.voices.iter().any(|v| match &v.kind {
+            Kind::Timed { .. } => false,
             Kind::Clip { .. } => true,
             Kind::Stream {
                 shared, started, ..
@@ -339,6 +385,7 @@ impl MixBus {
             pending,
             acc,
             tmp,
+            over,
             ..
         } = &mut *st;
         acc.clear();
@@ -358,12 +405,19 @@ impl MixBus {
             let first = (v.start_at.saturating_sub(p0) as usize).min(frames);
             let buf = &mut tmp[first..frames];
             buf.fill(0.0);
-            let (n, ended, produced) = fill(&mut v.kind, buf, min_start, &mut res.starved);
-            if let Kind::Stream {
-                shared, gain_now, ..
-            } = &mut v.kind
-            {
-                let target = f32::from_bits(shared.gain.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+            let at = p0 + first as u64;
+            let (n, ended, produced) = fill(&mut v.kind, at, buf, min_start, &mut res.starved);
+            let gain = match &mut v.kind {
+                Kind::Clip { .. } => None,
+                Kind::Stream {
+                    shared, gain_now, ..
+                } => Some((&shared.gain, gain_now)),
+                Kind::Timed {
+                    shared, gain_now, ..
+                } => Some((&shared.gain, gain_now)),
+            };
+            if let Some((gain, gain_now)) = gain {
+                let target = f32::from_bits(gain.load(Ordering::Relaxed)).clamp(0.0, 1.0);
                 if target != 1.0 || *gain_now != 1.0 {
                     ramp(&mut buf[..n], *gain_now, target);
                 }
@@ -392,6 +446,11 @@ impl MixBus {
             }
         }
 
+        for v in voices.iter().filter(|v| v.done.is_some()) {
+            if let Kind::Timed { shared, .. } = &v.kind {
+                over.push(shared.clone());
+            }
+        }
         voices.retain_mut(|v| match v.done.take() {
             None => true,
             Some(Done::Stopped) => {
@@ -432,10 +491,11 @@ impl MixBus {
     }
 }
 
-/// Fills `out` from one source. Returns (frames occupied, ended at that point, produced any
+/// Fills `out` from one source, whose first frame is `at`. Returns (frames occupied, ended at that point, produced any
 /// real sample).
 fn fill(
     kind: &mut Kind,
+    at: u64,
     out: &mut [f32],
     min_start: usize,
     starved: &mut bool,
@@ -511,6 +571,10 @@ fn fill(
             } else {
                 (k, b.finished && b.data.is_empty(), true)
             }
+        }
+        Kind::Timed { shared, tail, .. } => {
+            let (over, any) = shared.read(at, out, tail);
+            (want, over, any)
         }
     }
 }
