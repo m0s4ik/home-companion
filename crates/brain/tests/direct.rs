@@ -218,6 +218,15 @@ fn only_with_the_tools_a_turn_open_and_no_memory_of_it() {
     b.turn_on(1, "Accendi la luce prova", None, false);
     b.do_directly(1);
     assert!(h.done().is_empty(), "nobody read the tools");
+    b.turn_end(1, "");
+
+    // Home Assistant read them before this brain was installed: its agent's first call says so.
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "list_jobs", "arguments": {}}});
+    brain::mcp::answer(&b, &call).unwrap();
+    b.turn_on(2, "Accendi la luce prova", None, false);
+    b.do_directly(2);
+    assert_eq!(h.done().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

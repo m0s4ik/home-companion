@@ -132,7 +132,8 @@ other covers and valves only after a spoken yes the satellite heard).
   call with nothing but the user's words, and only what may be done without a yes or the PIN. Any doubt is left to the
   model: another word, a question, a sentence cut short or that goes on from another, two things with that name, a
   remembered fact that speaks of it. The model still answers the turn; its own call for the same devices waits, finds
-  them done and does nothing twice. It needs an agent that has read the brain's tools.
+  them done and does nothing twice. It needs an agent that has read the brain's tools
+  or called one (Home Assistant reads them only when its MCP entry starts).
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
