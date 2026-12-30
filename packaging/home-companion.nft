@@ -23,3 +23,8 @@ ip saddr $LAN_V4 tcp dport 6010-6011 accept comment "home-companion: AirPlay"
 ip saddr $LAN_V4 udp dport 6010-6012 accept comment "home-companion: AirPlay"
 ip6 saddr $LAN_V6 tcp dport 6010-6011 accept comment "home-companion: AirPlay (IPv6)"
 ip6 saddr $LAN_V6 udp dport 6010-6012 accept comment "home-companion: AirPlay (IPv6)"
+
+# Music Assistant's player ([sendspin] port): the server calls the device. It listens only while Settings ->
+# Music Assistant is on there, and only a server allowed on the screen plays.
+ip saddr $LAN_V4 tcp dport 8928 accept comment "home-companion: Music Assistant"
+ip6 saddr $LAN_V6 tcp dport 8928 accept comment "home-companion: Music Assistant (IPv6)"

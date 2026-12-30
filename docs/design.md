@@ -577,6 +577,27 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   UxPlay runs without its video half, which spares the device GStreamer's largest packages.
 - Optional: the installer's `--no-airplay` leaves it out.
 
+## 9a. Music Assistant (experimental)
+
+The device is a player of Music Assistant's **Sendspin** protocol, off unless switched on in Settings → Music
+Assistant. `crates/sendspin` is the protocol alone (messages, encryption, clock, admission); the body runs it on one
+thread (`src/sendspin/`), which is not there until the switch is first on.
+
+- **The server calls the device**, on TCP 8928, on the address that leads to Home Assistant and only from private
+  networks. `avahi-publish-service` announces it. Off, the port is closed and nothing is announced; the firewall's
+  rule stays, for a port nobody listens on (opening it only then would take a new privileged helper).
+- **Consent**: a server without a yes is not heard. The question is on the screen for a minute, when the screen is
+  free, and only a finger there answers: not a voice, not the remote screen; held to its room, it takes the PIN. No
+  answer is a no, and after a no, or Forget, a server is refused for an hour without asking.
+- **In time**: each block has a time on the server's clock; it is played at that frame of the output, a sample left
+  out or doubled now and then to follow the two clocks (`TimedStream` in `crates/audio`).
+- **Among the others** (`core/sendspin.rs`): the last music started wins; a pause asked here is silence at once,
+  whatever the server does. The server sets the volume only while its music plays here: it is the whole device's, the
+  alarms' too.
+- **Its state**: the switch is `music_assistant` in `settings.toml`, which a version without it ignores; the servers
+  and the keys are in `<state_dir>/sendspin.json` (0600). `[sendspin]` in home-companion.toml is only for the port,
+  the name and the output's delay: a version before 0.8 refuses that section, so nothing writes it.
+
 ## 10. Running on the device
 
 - **Not as root**: dedicated users per service (`home-companion`, `home-companion-brain`, `home-companion-web`,
@@ -611,6 +632,8 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
+- Music Assistant's player (off by default) announces the device's name on the home network and opens a port there
+  while it is on; a server hears nothing from it but its state (volume, whether it plays), never the microphone.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,
   readable by the `home-companion` user only, the last 7 days or 50 exchanges, can be switched off and cleared); it
   never leaves the device and audio is never kept.

@@ -42,7 +42,8 @@ already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API ke
 - **[Home Assistant on the screen](docs/features.md#-home-assistant-on-the-screen).** Your dashboard, or the
   [board](docs/features.md#%EF%B8%8F-the-board-your-home-assistant-tiles): tiles drawn by the device, set up from a phone.
 - **[Music](docs/features.md#-airplay-music-and-screen-mirroring).** AirPlay,
-  [internet radio](docs/features.md#-internet-radio) and twelve [background sounds](docs/features.md#%EF%B8%8F-background-sounds).
+  [internet radio](docs/features.md#-internet-radio) and twelve [background sounds](docs/features.md#%EF%B8%8F-background-sounds);
+  a player for [Music Assistant](docs/features.md#-music-assistant-experimental), experimental.
 - **[Memories, reminders and lists](docs/features.md#-memories-reminders-and-lists)**, kept on the device.
 - **[A home with widgets](docs/features.md#-the-home-screen)**: weather, shopping, markets, cities, notes, sensors.
 - **[A panel in the browser](docs/features.md#%EF%B8%8F-the-browser-panel-and-the-remote-screen)** for the settings, from a
