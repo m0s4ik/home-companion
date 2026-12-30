@@ -520,6 +520,10 @@ ready_text = "Un tocco per aprire Home Assistant."
 
 # v0.2 ha
 ha_card_title = "Messaggio"
+# A camera of the house, on its page.
+house_camera = "Telecamera"
+house_camera_waiting = "Un momento…"
+house_camera_away = "La telecamera non risponde."
 when_allday_today = "oggi"
 when_allday_tomorrow = "domani"
 next_event = "Evento · {when}"
@@ -1311,6 +1315,9 @@ ha_sensors = "Temperatura esterna|Soggiorno|Umidità|Potenza|Finestra cucina|Sen
 
 # v0.2 ha
 ha_card_text = "La lavatrice ha finito"
+camera_title = "Porta d'ingresso"
+camera_text = "Hanno suonato il campanello"
+camera_title_long = "Il campanello del cancello sul retro del giardino"
 ha_card_title_sample = "Bucato"
 intercom_room = "Cucina"
 intercom_names = "Cucina|Salotto|Studio|Camera|Camera dei nonni al piano di sopra|Ingresso|Mansarda"

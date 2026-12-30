@@ -530,6 +530,10 @@ ready_text = "Tap to open Home Assistant."
 
 # v0.2 ha
 ha_card_title = "Message"
+# A camera of the house, on its page.
+house_camera = "Camera"
+house_camera_waiting = "One moment…"
+house_camera_away = "The camera is not answering."
 when_allday_today = "today"
 when_allday_tomorrow = "tomorrow"
 next_event = "Event · {when}"
@@ -1323,6 +1327,9 @@ ha_sensors = "Outdoor temperature|Living room|Humidity|Power|Kitchen window|Hall
 
 # v0.2 ha
 ha_card_text = "The washing machine is done"
+camera_title = "Front door"
+camera_text = "Someone rang the bell"
+camera_title_long = "The bell at the garden gate behind the garage"
 ha_card_title_sample = "Laundry"
 intercom_room = "Kitchen"
 intercom_names = "Kitchen|Living room|Office|Bedroom|Grandparents' room upstairs|Hall|Attic"

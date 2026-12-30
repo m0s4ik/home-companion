@@ -14,6 +14,7 @@ impl<S: Screen> Ui<S> {
         self.wire_control();
         self.wire_settings();
         self.wire_camera();
+        self.wire_house_camera();
         self.wire_poses();
         self.wire_updates();
         self.wire_radio();

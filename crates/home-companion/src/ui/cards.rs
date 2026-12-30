@@ -12,6 +12,8 @@
 //! timers and alarms page), (5) the next reminder of home-companion-brain (it opens
 //! Ricordi), (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes
 //! (it opens Conversazioni). Nothing alive: no cards, the invitation shows.
+//! A card of Home Assistant with a camera takes two places when there are, one at a time (the newest,
+//! before the other cards of Home Assistant): its picture is beside the words.
 
 use std::time::{Duration, Instant};
 
@@ -50,6 +52,8 @@ pub struct Alive<'a> {
     pub ready: Option<(String, String)>,
     /// Cards sent by Home Assistant, oldest first: (title, text, kind from [`icon_kind`]).
     pub ha: &'a [(String, String, &'static str)],
+    /// Which of `ha` have a camera (shorter: the rest have none).
+    pub cameras: &'a [bool],
     pub timers: &'a [TimerView],
     /// The next alarm within a day: ("Sveglia · domani 07:00", its days).
     pub alarm: Option<(String, String)>,
@@ -81,7 +85,7 @@ pub fn pick(a: &Alive, w: &CardWords) -> Vec<CardView> {
     pick_n(a, w, MAX_CARDS)
 }
 
-/// [`pick`], at most `max` cards.
+/// [`pick`], in `max` places at most.
 pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     let mut out = Vec::new();
     let card = |kind, title: &str, text: &str| CardView {
@@ -91,6 +95,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         left: String::new(),
         remaining: 0.0,
         paused: false,
+        camera: false,
+        tall: false,
     };
     if let Some((t, x, undo)) = &a.done {
         out.push(card(if *undo { "done-undo" } else { "done" }, t, x));
@@ -120,8 +126,13 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         // summary): the reminder's calendar, not a bell.
         out.push(card("reminder", &title, x));
     }
-    for (t, x, kind) in a.ha {
-        out.push(card(kind, t, x));
+    for (i, (t, x, kind)) in a.ha.iter().enumerate() {
+        let camera = a.cameras.get(i).copied().unwrap_or(false);
+        out.push(CardView {
+            camera,
+            tall: camera,
+            ..card(kind, t, x)
+        });
     }
     if let Some((t, x)) = &a.mirror {
         out.push(card("mirror", t, x));
@@ -143,6 +154,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
             left: t.left.clone(),
             remaining: t.fraction,
             paused: t.paused,
+            camera: false,
+            tall: false,
         });
     }
     if a.timers.len() > shown {
@@ -171,7 +184,15 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     if let Some((t, x)) = &a.answer {
         out.push(card("answer", t, x));
     }
-    out.truncate(max);
+    let mut free = max;
+    let mut pictures = 0;
+    out.retain_mut(|c| {
+        c.tall &= free >= 2 && pictures == 0;
+        pictures += usize::from(c.tall);
+        let fits = free > 0;
+        free = free.saturating_sub(c.slots());
+        fits
+    });
     out
 }
 
@@ -284,15 +305,49 @@ impl HaCards {
         self.items.len() != before
     }
 
-    /// The OK of the `n`th card (0 = the oldest).
+    /// The cards as they are shown: the newest with a camera first (someone is at the door now),
+    /// then the oldest first.
+    fn order(&self) -> Vec<usize> {
+        let first = self.items.iter().rposition(|e| e.card.camera.is_some());
+        let rest = (0..self.items.len()).filter(|i| Some(*i) != first);
+        first.into_iter().chain(rest).collect()
+    }
+
+    /// The `n`th card shown.
+    pub fn nth(&self, n: usize) -> Option<&HaCard> {
+        self.order().get(n).map(|&i| &self.items[i].card)
+    }
+
+    /// Where `card` is among those shown: itself, or what took its place by its id.
+    pub fn position(&self, card: &HaCard) -> Option<usize> {
+        self.order().into_iter().position(|i| {
+            let c = &self.items[i].card;
+            if card.id.is_some() {
+                c.id == card.id
+            } else {
+                c == card
+            }
+        })
+    }
+
+    /// Which of [`HaCards::views`] have a camera.
+    pub fn cameras(&self) -> Vec<bool> {
+        self.order()
+            .into_iter()
+            .map(|i| self.items[i].card.camera.is_some())
+            .collect()
+    }
+
+    /// The OK of the `n`th card shown.
     pub fn dismiss_nth(&mut self, n: usize) -> bool {
         self.take_nth(n).is_some()
     }
 
-    /// The OK of the `n`th card (0 = the oldest): the card that was taken away, so that its `id`
+    /// The OK of the `n`th card shown: the card that was taken away, so that its `id`
     /// can be told to Home Assistant.
     pub fn take_nth(&mut self, n: usize) -> Option<HaCard> {
-        (n < self.items.len()).then(|| self.items.remove(n).card)
+        let i = *self.order().get(n)?;
+        Some(self.items.remove(i).card)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -307,8 +362,9 @@ impl HaCards {
 
     /// (title, text, kind) for [`Alive::ha`]; `default_title` for a card without one.
     pub fn views(&self, default_title: &str) -> Vec<(String, String, &'static str)> {
-        self.items
-            .iter()
+        self.order()
+            .into_iter()
+            .map(|i| &self.items[i])
             .map(|e| {
                 (
                     e.card

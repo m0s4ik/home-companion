@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// A camera of the house, from Home Assistant: on its card on the home, or on its page.
+
+import { Grid } from "../design/tokens.slint";
+
+export global HouseCameraState {
+    // The picture now, whichever of the two is on the screen (one at a time, about one a second);
+    // not `shown`: none that is of now, a sign in its place.
+    in property <image> picture;
+    in property <bool> shown: false;
+    // The page: the card's title (or the camera's name), what it says without a picture, and
+    // whether it has a card to say OK to.
+    in property <string> title;
+    in property <string> note;
+    in property <bool> has-card: false;
+    // The frames, always as large whatever the picture's shape is: what is under a finger never
+    // moves. Rust asks for a picture that is whole in them.
+    out property <length> card-width: 292px;
+    out property <length> card-height: 164px;
+    out property <length> page-width: min(Grid.col-width, Grid.page-height * 16 / 9);
+    out property <length> page-height: self.page-width * 9 / 16;
+    // The card at this place of the home was touched.
+    callback open(int);
+    callback ok();
+}

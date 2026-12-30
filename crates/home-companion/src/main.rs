@@ -394,6 +394,7 @@ fn go<S: Screen>(
                     weather: None,
                     hub: None,
                     ha_setup: None,
+                    cameras: None,
                     presence: Default::default(),
                     fps: cfg.ui.fps,
                     exit_after: Some(home_companion::audio_down::SHOWN_FOR.as_secs_f64()),
@@ -654,6 +655,10 @@ fn go<S: Screen>(
         weather,
         hub,
         ha_setup,
+        cameras: (!cfg.home_assistant.url.is_empty()).then(|| home_companion::ha::still::Cameras {
+            url: cfg.home_assistant.url.clone(),
+            auth: std::sync::Arc::new(cfg.ha_auth()),
+        }),
         presence,
         fps: cfg.ui.fps,
         exit_after: a.exit_after,

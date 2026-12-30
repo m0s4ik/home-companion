@@ -227,6 +227,14 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_camera(&self, frame: Option<Image>, state: &str, count: &str);
     fn set_camera_caption(&self, caption: &str);
     fn set_photo_thumbs(&self, thumbs: Vec<Image>);
+    /// A camera of the house, on its card or its page: the picture now, or None and what to say.
+    fn set_house_camera(&self, picture: Option<Image>, note: &str);
+    /// Its page's title, and whether it has a card.
+    fn set_house_camera_page(&self, title: &str, has_card: bool);
+    /// The frame its picture must be whole in, in logical pixels.
+    fn house_camera_frame(&self, page: bool) -> (f32, f32);
+    fn on_house_camera_open(&self, f: impl Fn(usize) + 'static);
+    fn on_house_camera_ok(&self, f: impl Fn() + 'static);
     /// Settings → Info: the page of updates.
     fn set_update(&self, u: &UpdateView);
     /// The install under way keeps its page: no arrow.

@@ -75,6 +75,8 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("camera", true),
     ("photo", true),
     ("photos", true),
+    // What the card on the home shows already; one asked by voice waits for the PIN (`view_by_voice`).
+    ("house-camera", true),
     // Someone's phone, shown by that phone: nothing of the device's. What is under it goes home
     // when it starts, so its end opens nothing.
     ("mirror", true),
@@ -610,7 +612,7 @@ impl<S: Screen> Ui<S> {
             }
             Wanted::Show(v) => {
                 self.pass_view();
-                crate::ui::webview::request_view(v);
+                self.open_view(v);
             }
             Wanted::TurnOff => self.turn_off(),
             Wanted::ChangePin => {
@@ -628,11 +630,19 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The view, or the camera's own page where there is no view (the Echo Show).
+    fn open_view(&self, v: View) {
+        match v {
+            View::Camera(c) if !crate::ui::webview::present() => self.house_camera_by_voice(c),
+            v => crate::ui::webview::request_view(v),
+        }
+    }
+
     /// A view the brain asks for: open already, or its pad once the conversation is over.
     pub(super) fn view_by_voice(&self, v: View) {
         if self.view_allowed() {
             self.pass_view();
-            crate::ui::webview::request_view(v);
+            self.open_view(v);
             return;
         }
         log::info!(event = "show_view", shown = false; "brain: {v:?} waits for the PIN");

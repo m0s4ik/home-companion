@@ -26,6 +26,9 @@ export struct CardRow {
     left: string,
     remaining: float,
     paused: bool,
+    // A card of Home Assistant with a camera, and whether its picture is on it (two places high).
+    camera: bool,
+    tall: bool,
 }
 
 export global HomeState {
@@ -37,6 +40,8 @@ export global HomeState {
     in property <string> temperature: "14°";
     // The middle band of the home: at most three, the most urgent first.
     in property <[CardRow]> cards: [{ kind: "timer", title: "Pasta", left: "07:42", remaining: 0.77 }];
+    // The places they take (each one, a `tall` one two).
+    in property <int> cards-slots: 1;
     // The home's widget (ui/widgets.rs) under the cards, in the slots they leave free: its
     // page (kind "next", "weather", "shopping"), header, rows, where it is in the turn.
     in property <bool> widget-shown: false;

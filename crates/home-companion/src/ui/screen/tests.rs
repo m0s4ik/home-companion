@@ -4,6 +4,7 @@
 mod board;
 mod ha_setup;
 mod home;
+mod house_camera;
 mod intercom;
 mod lamp;
 mod panel;

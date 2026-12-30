@@ -14,6 +14,17 @@ pub struct CardView {
     pub left: String,
     pub remaining: f32,
     pub paused: bool,
+    /// A card of Home Assistant with a camera: a touch opens its page.
+    pub camera: bool,
+    /// Two places high, the camera's picture beside its words.
+    pub tall: bool,
+}
+
+impl CardView {
+    /// The places it takes in the home's band.
+    pub fn slots(&self) -> usize {
+        1 + usize::from(self.tall)
+    }
 }
 
 /// A timer of the timers page.

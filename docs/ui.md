@@ -140,7 +140,14 @@ its ring and the gold fill) and No stays a target that wins.
   need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, (3) timers, soonest first, at most
   two (more become one "+N timers" card that opens the timers page), (4) the next alarm within a day, (5) the next
   reminder, (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes (opens Conversations).
-  A tap on a card opens what it belongs to.
+  A tap on a card opens what it belongs to. A card of Home Assistant with a `camera` (automations.md) is two cards and
+  their gap high (`HouseCameraCard`): the picture whole in a 292 x 164 frame on the left, title and text beside it,
+  **OK** bottom right; one at a time, first among Home Assistant's, an ordinary card where one place is left.
+- **A camera of the house** (`page == "house-camera"`, `ui/pages/house-camera.slint`, `--state camera-page`): that card
+  touched, or a camera asked by voice where there is no Home Assistant view. Header with the card's title (cut before the
+  clock), the picture whole in a 16:9 frame, **OK** in the middle
+  of the band when there is a card. No picture yet: the camera's sign and "One moment…", then "The camera is not
+  answering." A picture older than five seconds goes: what is on the screen is always of now.
 - **Widget** (`crates/home-companion/src/ui/widgets.rs`, `WidgetPanel`): one panel under the cards (their own gap: cards and
   widget are one column from the date down, what is left stays free above the action band) that turns
   through what is around the house, up to eight pages in the user's order: **Coming up** (reminders and calendar

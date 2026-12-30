@@ -8,7 +8,8 @@ Cards, events and other things driven from Home Assistant's automations are in [
 
 Alfred on a third of the screen; next to him the clock, the date and Home Assistant's weather, and one card per
 thing that matters now: a due reminder, the running timers, the next alarm, the next calendar event, what AirPlay is
-playing, a mirrored screen to go back to. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
+playing, a mirrored screen to go back to. When somebody rings, an [automation](automations.md) puts the door's camera
+on a card, and a touch shows it full page. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
 forecast. Settings → Screen has a compact home, with room for a fourth card.
 
 At night Alfred sleeps: the clock stays, dimmed, with the next alarm, and a touch brings the home back for a few
@@ -83,8 +84,8 @@ until someone there allows it; Deny keeps that device out, and nobody answering 
 browser says which happened. *Ask on the screen first* can be switched off on the device, after a warning (any device
 let in could then watch and control the screen with nobody there agreeing); never from the browser. One device
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
-always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the
-memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
+always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, a camera of
+the house (its page, and the home while a card shows its picture), the memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
 devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
 sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
 intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so
@@ -337,7 +338,8 @@ a section each on the Shopping page.
 
 Your Home Assistant dashboard full screen, kept loaded in the background so it opens at once. The gold button, or
 a swipe from its edge, brings you back to Alfred; "Okay Alfred" still works over it. "Show me the front door
-camera", or the name of a dashboard, opens it by voice. When the page is still catching up after a while hidden, a
+camera", or the name of a dashboard, opens it by voice (on a device without this view, the camera has a page of its own).
+When the page is still catching up after a while hidden, a
 gold arc turns around the home button; if the connection to Home Assistant is lost, the button shows a cloud and
 the time of the last data.
 

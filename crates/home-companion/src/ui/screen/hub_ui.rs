@@ -117,6 +117,9 @@ impl<S: Screen> Ui<S> {
             HubMsg::Card(ev) => {
                 // A card that is `quiet` (an update with fresh values) neither sounds nor wakes.
                 let chimes = ev.chimes();
+                if matches!(&ev, crate::ha::events::CardEvent::Show(c) if c.camera.is_some()) {
+                    self.house_camera.borrow_mut().came = Some(Instant::now());
+                }
                 let changed = self.desk.borrow_mut().ha_cards.apply(ev, Instant::now());
                 if changed {
                     // Like a reminder: a soft wake and its sound, by day only.
@@ -172,19 +175,26 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// Which of Home Assistant's cards card `i` of the home is, if it is one.
+    fn ha_card_nth(&self, i: usize) -> Option<usize> {
+        let kinds = self.card_kinds.borrow();
+        let ha = |k: &&'static str| cards::HA_KINDS.contains(k);
+        kinds.get(i).filter(|k| ha(k))?;
+        Some(kinds[..i].iter().filter(|k| ha(k)).count())
+    }
+
+    pub(super) fn ha_card_at(&self, i: usize) -> Option<crate::ha::events::HaCard> {
+        let nth = self.ha_card_nth(i)?;
+        self.desk.borrow().ha_cards.nth(nth).cloned()
+    }
+
     /// The OK on card `i` of the home, when it is one of Home Assistant's.
     pub(super) fn ha_card_ok(&self, i: usize) -> bool {
-        let nth = {
-            let kinds = self.card_kinds.borrow();
-            let Some(k) = kinds.get(i) else { return false };
-            if !cards::HA_KINDS.contains(k) {
-                return false;
-            }
-            kinds[..i]
-                .iter()
-                .filter(|k| cards::HA_KINDS.contains(k))
-                .count()
-        };
+        self.ha_card_nth(i).is_some_and(|n| self.ha_card_done(n))
+    }
+
+    /// The OK of the `nth` of Home Assistant's cards.
+    pub(super) fn ha_card_done(&self, nth: usize) -> bool {
         let taken = self.desk.borrow_mut().ha_cards.take_nth(nth);
         let gone = taken.is_some();
         if gone {

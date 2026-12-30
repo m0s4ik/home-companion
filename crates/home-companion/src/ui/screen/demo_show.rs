@@ -28,6 +28,7 @@ impl<S: Screen> Ui<S> {
                             // Shown only if a pose "laundry" was downloaded (none in the
                             // screenshots); `card-pose`: the character's own "satisfied".
                             pose: Some(if d.card_pose { "satisfied" } else { "laundry" }.into()),
+                            camera: None,
                             quiet: false,
                         }),
                         Instant::now(),
@@ -50,6 +51,36 @@ impl<S: Screen> Ui<S> {
                         items: items(&["Screws"]),
                     },
                 ]);
+            }
+            what if what.starts_with("camera-card") || what.starts_with("camera-page") => {
+                let title = l.sample(if what.ends_with("-long") {
+                    "camera_title_long"
+                } else {
+                    "camera_title"
+                });
+                let text = l.sample("camera_text");
+                self.desk.borrow_mut().ha_cards.apply(
+                    crate::ha::events::CardEvent::Show(crate::ha::events::HaCard {
+                        title: Some(title.into()),
+                        text: text.into(),
+                        camera: Some("camera.front_door".into()),
+                        ..Default::default()
+                    }),
+                    Instant::now(),
+                );
+                self.screen.set_house_camera_page(title, true);
+                if what.ends_with("-away") {
+                    self.screen
+                        .set_house_camera(None, l.text("house_camera_away"));
+                } else {
+                    let (w, h) = self
+                        .screen
+                        .house_camera_frame(what.starts_with("camera-page"));
+                    let px = super::super::fit::pixels;
+                    let picture = samples::doorstep(px(w), px(h));
+                    self.screen
+                        .set_house_camera(Some(Image::from_rgba8(picture)), "");
+                }
             }
             "weather" => {
                 let w = Weather::sample_week("2026-11-03");
@@ -162,6 +193,7 @@ impl<S: Screen> Ui<S> {
                     icon: Some("mdi:washing-machine".into()),
                     seconds: None,
                     pose: None,
+                    camera: None,
                     quiet: false,
                 }),
                 Instant::now(),

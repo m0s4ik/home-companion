@@ -403,6 +403,7 @@ fn card_ok_tells_home_assistant() {
             icon: None,
             seconds: None,
             pose: None,
+            camera: None,
             quiet: false,
         }))
     };
