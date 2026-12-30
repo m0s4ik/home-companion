@@ -415,8 +415,8 @@ fn an_idle_server_does_not_set_the_volume() {
     let mut ma = w.playing("Idle");
     let last = |ma: &mut FakeMa| {
         let all = ma.idle(Duration::from_millis(200)).unwrap();
-        let states = all.into_iter().filter(|(kind, _)| kind == "client/state");
-        states.last().expect("an answer").1["player"].clone()
+        let mut states = all.into_iter().filter(|(kind, _)| kind == "client/state");
+        states.next_back().expect("an answer").1["player"].clone()
     };
     ma.volume(100).unwrap();
     assert_eq!(last(&mut ma)["volume"], 40);

@@ -537,7 +537,7 @@ fn the_background_sounds_stay() {
 fn the_buttons_and_the_voice_reach_music_assistant() {
     let d = Device::new("commands", With::default());
     let mut ma = d.playing();
-    let mut command = |ma: &mut FakeMa| {
+    let command = |ma: &mut FakeMa| {
         let sent = ma.expect("client/command").unwrap();
         sent["controller"]["command"].as_str().unwrap().to_string()
     };
