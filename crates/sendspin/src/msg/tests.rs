@@ -434,3 +434,21 @@ fn every_message_cut_or_changed_is_survived() {
         }
     }
 }
+
+#[test]
+fn a_name_cannot_hide_anything() {
+    let name = |n: &str| {
+        let m = json!({"type": "server/hello", "payload": {"name": n}}).to_string();
+        match FromServer::parse(m.as_bytes()).unwrap() {
+            FromServer::Hello(n) => n,
+            other => panic!("{other:?}"),
+        }
+    };
+    for c in [
+        '\n', '\u{1b}', '\u{85}', '\u{200B}', '\u{200D}', '\u{200F}', '\u{202A}', '\u{202E}',
+        '\u{2028}', '\u{2060}', '\u{2066}', '\u{2069}', '\u{FEFF}',
+    ] {
+        assert_eq!(name(&format!("MA{c}x")), "MA x", "{c:?}");
+    }
+    assert_eq!(name("Città 音楽 \u{1F3B5}"), "Città 音楽 \u{1F3B5}");
+}

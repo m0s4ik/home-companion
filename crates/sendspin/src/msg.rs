@@ -141,14 +141,23 @@ fn fields<T: DeserializeOwned>(v: Value) -> Result<T, Invalid> {
     serde_json::from_value(v).map_err(|_| Invalid("a field missing or of another type"))
 }
 
-/// A text to show or to write in the journal: at most `max` bytes, no control characters.
+/// Characters that do not show, or that turn the text around them: with them a server could take the
+/// look of another one's name.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// A text to show or to write in the journal: at most `max` bytes, with a space for each hidden
+/// character.
 fn plain(text: &str, max: usize) -> Result<String, Invalid> {
     if text.len() > max {
         return Err(Invalid("a text too long"));
     }
     Ok(text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hidden(c) { ' ' } else { c })
         .collect())
 }
 
@@ -670,6 +679,9 @@ impl<'a> Chunk<'a> {
 
 /// The longest message put together from pieces, of the kinds that are read: what comes in one
 /// piece is not longer either, and no JSON message nor 150 ms of audio gets near it.
+///
+/// For the artwork, when it comes, this is not enough: a cover comes in pieces and may take a megabyte.
+/// It will need a limit of its own, and only while its role is active.
 pub const MAX_WHOLE: usize = 1 << 16;
 
 /// Puts a long message together. One at a time, and nothing else may come in the middle.
