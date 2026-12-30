@@ -190,6 +190,16 @@ struct Shown {
     address: Mutex<Option<SocketAddr>>,
 }
 
+impl Shown {
+    fn new(duck: f32) -> Shown {
+        Shown {
+            level: Arc::new(output::Level::new(duck)),
+            playing: AtomicBool::new(false),
+            address: Mutex::new(None),
+        }
+    }
+}
+
 struct Inner {
     commands: Sender<Command>,
     /// A byte here wakes the thread.
@@ -231,11 +241,7 @@ impl Sendspin {
         woken.set_nonblocking(true)?;
         let (commands, taken) = mpsc::channel();
         let (alive, over) = mpsc::channel();
-        let shown = Arc::new(Shown {
-            level: Arc::new(output::Level::new(cfg.duck)),
-            playing: AtomicBool::new(false),
-            address: Mutex::new(None),
-        });
+        let shown = Arc::new(Shown::new(cfg.duck));
         let world = worker::World {
             cfg,
             setup,

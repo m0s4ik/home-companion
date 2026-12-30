@@ -15,7 +15,7 @@ use audio::{Audio, AudioConfig, Backend, raw_micros};
 use home_companion::sendspin::{Event, Now, Remote, STATE_FILE, Sendspin, SendspinCfg, Setup};
 use sendspin::fake_server::{Caller, FakeMa, ROLES, sine};
 use sendspin::msg::Format;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Blocks of 25 ms, as Music Assistant makes them.
 const FRAMES: usize = 1200;
@@ -300,6 +300,41 @@ fn a_note_is_heard_at_its_frame() {
     assert!(late.abs() < 48.0, "{late} frames late");
     let after = &all[at(92.0)..];
     assert!(!after.is_empty() && after.iter().all(|v| *v == 0.0));
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// Two seconds of a note, all at once.
+fn ahead(ma: &mut FakeMa) {
+    let start = ma.now() + 200_000;
+    for k in 0..80 {
+        let pcm = sine(&Format::MONO, 440.0, k * FRAMES as u64, FRAMES);
+        ma.audio(start + k as i64 * 25_000, &pcm).unwrap();
+    }
+}
+
+fn sounds(w: &World, want: bool) {
+    let end = Instant::now() + PATIENCE;
+    while w.player.playing() != want {
+        assert!(Instant::now() < end, "playing: {}", !want);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A stream with nothing in it is not music.
+#[test]
+fn an_empty_stream_does_not_play() {
+    let w = World::new("empty", true);
+    let mut ma = w.playing("Empty");
+    ma.start_stream(&Format::MONO).unwrap();
+    assert!(w.now().playing);
+    ma.idle(Duration::from_millis(300)).unwrap();
+    assert!(!w.player.playing());
+    ahead(&mut ma);
+    sounds(&w, true);
+    ma.idle(Duration::from_millis(2600)).unwrap();
+    assert!(!w.player.playing(), "it is over, and nobody said so");
+    drop(w.player);
+    w.audio.stop();
     let _ = std::fs::remove_dir_all(&w.dir);
 }
 

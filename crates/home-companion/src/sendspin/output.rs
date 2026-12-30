@@ -11,7 +11,7 @@ use std::time::Duration;
 use ::sendspin::msg::Format;
 use ::sendspin::session::Moment;
 use ::sendspin::sync::{Adjust, Block, SyncPlan};
-use audio::{Gain, Player, TimedStream};
+use audio::{Gain, Player, TimedStream, raw_micros};
 
 /// The audio a server may keep here, in bytes as it sends them: 5.4 s in mono.
 pub const BUFFER: usize = 512 * 1024;
@@ -90,7 +90,12 @@ pub struct Output {
     latency_us: i64,
     level: Arc<Level>,
     live: Option<Live>,
+    /// When the last audio came.
+    heard_at: i64,
 }
+
+/// So long after its last audio, with nothing queued, a stream is silent, in microseconds.
+const QUIET: i64 = 1_000_000;
 
 struct Live {
     stream: TimedStream,
@@ -134,12 +139,22 @@ impl Output {
             latency_us: i64::from(latency_ms) * 1000,
             level,
             live: None,
+            heard_at: i64::MIN,
         }
     }
 
+    /// Until when there is music, as far as is known now; None: there is none. An open stream is not
+    /// enough: a server may leave it open and send nothing.
+    pub fn until(&self, now: i64) -> Option<i64> {
+        let l = self.live.as_ref()?;
+        let queued = now + l.stream.queued().as_micros() as i64;
+        let end = queued.max(self.heard_at.saturating_add(QUIET));
+        (end > now).then_some(end)
+    }
+
     /// Something is to be heard.
-    pub fn sounds(&self) -> bool {
-        self.live.is_some() && !self.level.is(Why::Muted)
+    pub fn sounds(&self, now: i64) -> bool {
+        self.until(now).is_some() && !self.level.is(Why::Muted)
     }
 
     /// Audio of this format comes; what is queued stays.
@@ -156,6 +171,7 @@ impl Output {
             // Only a simulator's sound card: the offer is for the device's 48 kHz.
             log::warn!(event = "sendspin_rate"; "Music Assistant: the output is at {} Hz, the music at {}", stream.rate(), f.sample_rate);
         }
+        self.heard_at = i64::MIN;
         self.live = Some(Live {
             plan: SyncPlan::new(stream.rate()),
             stream,
@@ -175,6 +191,7 @@ impl Output {
         l.weight += weight(&samples);
         l.waiting.push_back((at, samples));
         l.counts.blocks += 1;
+        self.heard_at = raw_micros();
         self.pump();
         // The oldest is the one that will be late.
         let Some(l) = &mut self.live else {
@@ -269,7 +286,7 @@ impl Drop for Output {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use audio::{Audio, AudioConfig, Backend, raw_micros};
+    use audio::{Audio, AudioConfig, Backend};
 
     /// An output whose pcm is closed until something plays, so its clock is not known at first.
     fn closed() -> (Audio, Output) {
@@ -314,14 +331,16 @@ mod tests {
     fn what_comes_before_the_clock_waits_and_has_a_limit() {
         let (a, mut o) = closed();
         o.audio(at(0), &[0; 100]);
-        assert!(!o.sounds() && !o.pump(), "no stream");
-        o.start(&Format::MONO);
-        assert!(o.sounds());
         let now = raw_micros();
+        assert!(!o.sounds(now) && !o.pump(), "no stream");
+        o.start(&Format::MONO);
+        assert!(!o.sounds(now), "no audio");
         // Faster than the card opens: a hundred seconds of it, then blocks of one sample.
         for n in 0..4000 {
             o.audio(at(now + 500_000 + n * 25_000), &[0; 2400]);
         }
+        let later = raw_micros();
+        assert!(o.sounds(later) && !o.sounds(later + 60_000_000));
         let l = o.live.as_ref().unwrap();
         assert!(l.weight <= BUFFER && l.waiting.len() <= BUFFER / 2400);
         for n in 0..20_000 {
@@ -342,7 +361,7 @@ mod tests {
         let l = o.live.as_ref().unwrap();
         assert!(l.weight == 0 && l.stream.queued() > Duration::from_millis(100));
         o.end();
-        assert!(!o.sounds());
+        assert!(!o.sounds(raw_micros()));
         a.stop();
     }
 

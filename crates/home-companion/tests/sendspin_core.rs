@@ -281,6 +281,8 @@ impl Device {
         while self.music(MusicSource::Sendspin, true).title != "A440" {
             assert!(Instant::now() < end);
         }
+        silence(&mut ma);
+        self.sounds(true);
         ma
     }
 
@@ -322,13 +324,13 @@ fn radio(dir: &Path, player: Player, tx: Sender<CoreEvent>) -> Radio {
     )
 }
 
-/// UxPlay: a phone that plays silence as soon as there is a file `phone`.
+/// UxPlay: a phone that connects when there is a file `near`, and plays silence as soon as there is `phone`.
 fn airplay(dir: &Path, player: Player, tx: Sender<CoreEvent>) -> Music {
     let uxplay = dir.join("uxplay");
     script(
         &uxplay,
         &format!(
-            "#!/bin/sh\ncd '{}'\nwhile [ ! -e phone ]; do sleep 0.05; done\nrm phone\necho '@hc client Phone'\nwhile :; do head -c 17640 /dev/zero >&3; sleep 0.1; done\n",
+            "#!/bin/sh\ncd '{}'\necho >> starts\nwhile [ ! -e phone ]; do sleep 0.05; [ ! -e near ] || {{ rm near; echo '@hc client Phone'; }}; done\nrm phone\necho '@hc client Phone'\nwhile :; do head -c 17640 /dev/zero >&3; sleep 0.1; done\n",
             dir.display()
         ),
     );
@@ -354,6 +356,15 @@ fn left(ma: &mut FakeMa) {
 fn again(ma: &mut FakeMa) {
     ma.group(true).unwrap();
     ma.start_stream(&Format::MONO).unwrap();
+    silence(ma);
+}
+
+/// Four seconds of a very quiet record, all at once.
+fn silence(ma: &mut FakeMa) {
+    let start = ma.now() + 300_000;
+    for n in 0..160 {
+        ma.audio(start + n * 25_000, &[0; 2 * FRAMES]).unwrap();
+    }
 }
 
 /// No message of this kind for a while.
@@ -593,6 +604,7 @@ fn level(all: &[f64], at: i64) -> f64 {
 fn it_goes_down_while_the_character_listens_or_rings() {
     let d = Device::new("duck", With::default());
     let mut ma = d.playing();
+    ma.clear_stream(None).unwrap();
     // The note, half a second ahead, in a thread of its own.
     let note = std::thread::spawn(move || {
         let start = ma.now() + 500_000;

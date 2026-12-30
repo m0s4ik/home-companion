@@ -344,6 +344,8 @@ impl<'a> Worker<'a> {
             self.announcer.as_ref().and_then(Announcer::next_tick),
             self.stopping,
             self.output.waits().then_some(now + PUMP),
+            // The music may be over without a word: `tell` says so.
+            self.output.until(now),
         ];
         let peers = self.peers.iter().flat_map(|p| {
             let asked = p.asked.as_ref().and_then(|q| q.until);
@@ -615,6 +617,11 @@ impl<'a> Worker<'a> {
             let oldest = self.peers.iter().position(lingering);
             self.peers.remove(oldest.unwrap_or(0));
         }
+        // An error seen only while writing takes the connection away with the end it had to tell.
+        let here = |n: u64| self.peers.iter().any(|p| p.number == n);
+        if self.sounding.is_some_and(|n| !here(n)) {
+            self.stop_audio();
+        }
     }
 
     fn on_end(&mut self, i: usize, why: Ended) {
@@ -808,7 +815,7 @@ impl<'a> Worker<'a> {
 
     /// Tells the core what is playing, if it changed.
     fn tell(&mut self) {
-        let sounds = self.output.sounds();
+        let sounds = self.output.sounds(raw_micros());
         self.world.shown.playing.store(sounds, Ordering::Relaxed);
         let next = self.now();
         if next != self.told {
@@ -865,6 +872,61 @@ mod tests {
             place: (host.into(), 8123),
             found: Vec::new(),
         }
+    }
+
+    /// The server is gone and nobody could say it: its music does not go on.
+    #[test]
+    fn no_music_without_its_connection() {
+        let dir = std::env::temp_dir().join(format!("home-companion-peer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = audio::AudioConfig {
+            backend: audio::Backend::Null,
+            realtime: false,
+            ..Default::default()
+        };
+        let audio = audio::Audio::start(&cfg, Box::new(|_| {})).unwrap();
+        let (_commands, taken) = std::sync::mpsc::channel();
+        let cfg = SendspinCfg::default();
+        let world = World {
+            shown: Arc::new(Shown::new(cfg.duck)),
+            cfg,
+            setup: Setup {
+                name: "Player".into(),
+                state_dir: dir.clone(),
+                home: ("127.0.0.1".into(), 8123),
+                volume: 40,
+            },
+            player: audio.player(),
+            events: Box::new(|_| true),
+            commands: taken,
+            woken: UnixStream::pair().unwrap().0,
+        };
+        let mut wanted = Wanted {
+            on: true,
+            volume: 40,
+        };
+        let mut w = Worker::new(&world, &mut wanted).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let conn = Conn::new(w.config.clone(), 40, false, raw_micros());
+        w.peers.push(Peer {
+            number: 7,
+            socket,
+            conn,
+            name: "Music".into(),
+            track: Track::default(),
+            controls: Controls::default(),
+            asked: None,
+            until: None,
+            gone: true, // As `write` leaves it after an error.
+        });
+        w.sounding = Some(7);
+        w.output.start(&Format::MONO);
+        w.write();
+        assert!(w.peers.is_empty() && w.sounding.is_none());
+        assert_eq!(w.output.until(raw_micros()), None);
+        audio.stop();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
