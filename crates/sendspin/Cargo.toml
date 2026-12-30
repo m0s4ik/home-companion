@@ -25,3 +25,7 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 [[bin]]
 name = "fake-ma"
 path = "src/bin/fake-ma.rs"
+
+[dev-dependencies]
+# For the clock and the poll of examples/log-player.rs.
+libc = "0.2"
