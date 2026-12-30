@@ -56,10 +56,10 @@ impl Core {
             Event::Left => self.ma = MaMusic::default(),
             Event::Volume(p) => {
                 self.change_volume(VolumeRequest::Exact(p));
-                let ours = self.d.volume.as_ref().map(|v| v.percent());
-                if let (Some(s), Some(ours)) = (&self.d.sendspin, ours.filter(|o| *o != p)) {
-                    // The lowest step is not zero: the server shows what it is.
-                    s.set_volume_state(ours, false);
+                if let (Some(s), Some(v)) = (&self.d.sendspin, &self.d.volume) {
+                    // Always: the lowest step is not zero, and a key pressed here meanwhile may have
+                    // told the server a level that this one replaced.
+                    s.set_volume_state(v.percent(), false);
                 }
                 return;
             }

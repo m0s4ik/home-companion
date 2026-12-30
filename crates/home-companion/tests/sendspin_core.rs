@@ -581,6 +581,11 @@ fn the_volume_goes_both_ways() {
     d.send(CoreEvent::Volume(up));
     shown(10);
     told(&mut ma, 10, false);
+    // A key pressed here may have told the server another level meanwhile: it is always answered.
+    d.player().set_volume_state(50, false);
+    told(&mut ma, 50, false);
+    d.send(CoreEvent::Sendspin(Event::Volume(10)));
+    told(&mut ma, 10, false);
     // Muted from there; a key here is somebody who wants to hear it.
     ma.send(
         "server/command",
