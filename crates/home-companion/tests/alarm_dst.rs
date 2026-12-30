@@ -24,12 +24,27 @@ fn an_alarm_rings_at_its_local_time_across_the_change_of_the_clocks() {
     let ring = spring + 7 * 3600;
     assert_eq!(a.next_ring(ring + 5), Some(ring + 86400));
 
-    // 02:30 does not exist on the night of March: `due` never sees it, so the next one.
+    // 02:30 does not exist on the night of March: 03:30 is as long after midnight.
     let mut night = Alarms::in_memory();
     night.add(2, 30, EVERY_DAY);
-    let next = night.next_ring(spring).unwrap();
-    assert_eq!(next, spring + (24 + 2) * 3600 + 1800);
+    assert_eq!(night.due(spring, 300), Default::default());
+    let skipped = spring + 3 * 3600 + 1800;
+    assert_eq!(night.next_ring(spring), Some(skipped));
+    assert_eq!((Now::at(skipped).hour, Now::at(skipped).minute), (3, 30));
+    assert_eq!(night.due(skipped - 1, 300), Default::default());
+    assert_eq!(night.due(skipped, 300).rings.len(), 1);
+    // The next night it is itself again.
+    let next = night.next_ring(skipped).unwrap();
     assert_eq!((Now::at(next).hour, Now::at(next).minute), (2, 30));
+    // In October 02:30 comes twice: it rings the first time only.
+    let mut night = Alarms::in_memory();
+    night.add(2, 30, EVERY_DAY);
+    night.due(autumn, 300);
+    let first = autumn + 3 * 3600 + 1800;
+    assert_eq!(night.due(first, 300).rings.len(), 1);
+    assert_eq!(Now::at(first + 3600).hour, 2, "shown again");
+    assert_eq!(night.due(first + 3600, 300), Default::default());
+    assert_eq!(night.next_ring(first), Some(first + 25 * 3600));
 
     // Its days only: Sunday's alarm on a Sunday evening is a week away.
     let mut sunday = Alarms::in_memory();

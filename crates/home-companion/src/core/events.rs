@@ -86,6 +86,9 @@ pub enum UiEvent {
     AlarmToggle(u32, bool),
     /// Delete an alarm (after the 5 s chip).
     AlarmDelete(u32),
+    /// When the next reminder of the brain's is due (seconds since the epoch): a suspended device
+    /// wakes for it.
+    NextReminder(Option<i64>),
     /// A due reminder is full screen (true) or not any more: the stop word acknowledges it.
     Notice(bool),
     /// A tile of the control center: "airplay" or "mic" (the others are the screen's own).
@@ -221,6 +224,8 @@ pub enum UiCommand {
     Alarms(Vec<Alarm>),
     /// This alarm ("07:00") rang to its end and nobody stopped it.
     AlarmMissed(String),
+    /// This alarm's time passed while the device was off, or its clock was wrong: it did not ring.
+    AlarmPassed(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.

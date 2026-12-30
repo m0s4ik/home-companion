@@ -312,7 +312,7 @@ its ring and the gold fill) and No stays a target that wins.
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
   `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
+  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes him by
   itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
 - **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or

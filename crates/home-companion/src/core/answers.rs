@@ -201,13 +201,14 @@ impl Core {
                 self.run_over("error");
             }
             Message::TimerStarted(t) => {
-                let now = now_unix();
+                let now = self.now();
                 self.d.timers.start(&t, now);
                 log::info!(event = "timer_started", id = t.id.as_str(), seconds = t.total_seconds, name = t.name.as_deref().unwrap_or(""); "timer {} started: {} s", t.id, t.total_seconds);
                 self.refresh_rows(true);
             }
             Message::TimerUpdated(u) => {
-                let created = self.d.timers.update(&u, now_unix());
+                let now = self.now();
+                let created = self.d.timers.update(&u, now);
                 log::info!(event = "timer_updated", id = u.id.as_str(), seconds = u.total_seconds, active = u.is_active, created = created; "timer {} updated: {} s left{}", u.id, u.total_seconds, if u.is_active { "" } else { " (paused)" });
                 self.refresh_rows(true);
             }
@@ -244,7 +245,8 @@ impl Core {
                             start_minutes: None,
                             start_seconds: None,
                         };
-                        self.d.timers.start(&t, now_unix());
+                        let now = self.now();
+                        self.d.timers.start(&t, now);
                     }
                     if self.phase.in_conversation() {
                         // Rung by the next tick after the conversation (due now).

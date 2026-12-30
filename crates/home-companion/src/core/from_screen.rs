@@ -123,12 +123,14 @@ impl Core {
                 self.ui(UiCommand::DoNotDisturb(until));
             }
             UiEvent::TimerStart(secs, name) => {
-                let id = self.d.timers.start_local(name, secs, now_unix());
+                let now = self.now();
+                let id = self.d.timers.start_local(name, secs, now);
                 log::info!(event = "timer_started", id = id.as_str(), seconds = secs, by = "touch"; "timer {id}: {secs} s (touch)");
                 self.refresh_rows(true);
             }
             UiEvent::TimerPause(id) => {
-                self.d.timers.toggle_pause(&id, now_unix());
+                let now = self.now();
+                self.d.timers.toggle_pause(&id, now);
                 self.refresh_rows(true);
             }
             UiEvent::TimerCancel(id) => {
@@ -145,7 +147,8 @@ impl Core {
                         .and_then(|id| self.d.timers.get(id))
                         .map(|t| t.label());
                     self.stop_bell();
-                    let id = self.d.timers.start_local(name, 60, now_unix());
+                    let now = self.now();
+                    let id = self.d.timers.start_local(name, 60, now);
                     log::info!(event = "timer_snoozed", id = id.as_str(); "one more minute: {id}");
                     self.refresh_rows(true);
                 }
@@ -159,6 +162,7 @@ impl Core {
                 self.d.alarms.set_on(id, on);
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
+            UiEvent::NextReminder(at) => self.watch.reminder = at,
             UiEvent::Notice(on) => {
                 self.noticing = on;
                 self.refresh_stop_listening();
@@ -260,14 +264,15 @@ impl Core {
             log::info!("suspend: not now ({})", self.phase.name());
             return;
         }
-        let now = now_unix();
-        let next = crate::suspend::next_ring(&self.d.timers, &self.d.alarms, now);
+        let now = self.now();
+        let reminder = self.watch.reminder.map(|t| t as f64);
+        let next = crate::suspend::next_ring(&self.d.timers, &self.d.alarms, reminder, now);
         let alarm = crate::suspend::alarm_in(now, next);
         let dry = crate::suspend::dry_run();
         log::info!(
             event = "suspend", rtc_alarm_s = alarm.map_or(-1, |a| a as i64), dry_run = dry;
             "suspend: going to sleep{}{}",
-            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer or alarm")),
+            alarm.map_or(String::new(), |a| format!(", RTC alarm in {a} s for the next timer, alarm or reminder")),
             if dry { " (dry run)" } else { "" }
         );
         self.summary.suspends.push(alarm);

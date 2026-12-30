@@ -5,21 +5,81 @@
 
 use super::*;
 
+/// What the core keeps of the alarms besides their list.
+#[derive(Debug, Default)]
+pub(super) struct Watch {
+    /// The clock can be believed (crate::clock); once it can, it stays so.
+    settled: bool,
+    /// The last look: the wall clock and the steady one, to see the time jump.
+    looked: Option<(f64, Instant)>,
+    /// The brain's next reminder (UiEvent::NextReminder).
+    pub(super) reminder: Option<i64>,
+}
+
+/// The time jumped if the wall clock moved this much more, or less, than the steady one (which
+/// stands still while the device sleeps), in seconds.
+const JUMP: f64 = 30.0;
+
 impl Core {
-    pub(super) fn ring_due(&mut self) {
-        // Alarms become timers that are already over (they ring once the conversation ends).
-        let rung = self.d.alarms.due(crate::alarms::Now::local());
-        if !rung.is_empty() {
-            for a in &rung {
-                log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
-                self.d.timers.start_alarm(a.time(), now_unix());
+    /// The wall clock, seconds since the epoch.
+    pub(super) fn now(&self) -> f64 {
+        self.cfg.clock.now()
+    }
+
+    /// Whether the alarms can be judged by the clock now; after a jump of the time, those that
+    /// would have rung meanwhile are told.
+    fn watch_clock(&mut self, now: f64) -> bool {
+        let steady = Instant::now();
+        let mut jumped = (self.watch.looked.replace((now, steady)))
+            .is_some_and(|(n, t)| ((now - n) - (steady - t).as_secs_f64()).abs() > JUMP);
+        if !self.watch.settled {
+            if !self.cfg.clock.settled() {
+                return false;
             }
-            self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            self.watch.settled = true;
+            jumped = true;
+            log::info!(event = "clock_settled"; "the clock can be believed: the alarms go by it");
+        }
+        if jumped {
+            let ring = self.cfg.alarm_ring.as_secs_f64();
+            for time in self.d.timers.alarms_over(now, ring, &self.ringing) {
+                self.tell_passed(time);
+            }
+        }
+        true
+    }
+
+    fn tell_passed(&self, time: String) {
+        log::warn!(event = "alarm_passed"; "alarm {time}: its time passed with the device off, asleep or its clock wrong");
+        self.ui(UiCommand::AlarmPassed(time));
+    }
+
+    pub(super) fn ring_due(&mut self) {
+        let now = self.now();
+        let settled = self.watch_clock(now);
+        if settled {
+            // Alarms become timers that are already over (they ring once the conversation ends).
+            // Its whole minute at least: an alarm set for this very one rings.
+            let late = self.cfg.alarm_ring.as_secs().max(60) as i64;
+            let found = self.d.alarms.due(now as i64, late);
+            for a in &found.rings {
+                log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
+                self.d.timers.start_alarm(a.time(), now);
+            }
+            for a in &found.missed {
+                self.tell_passed(a.time());
+            }
+            if found != Default::default() {
+                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            }
         }
         if self.phase.in_conversation() {
             return;
         }
-        let due = self.d.timers.due(now_unix());
+        let mut due = self.d.timers.due(now);
+        if !settled {
+            due.retain(|id| !self.d.timers.is_alarm(id));
+        }
         if !due.is_empty() {
             self.ring(due);
         }
@@ -31,7 +91,7 @@ impl Core {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
             self.summary.rung.push(id.clone());
-            let (now, ring) = (now_unix(), self.cfg.alarm_ring);
+            let (now, ring) = (self.now(), self.cfg.alarm_ring);
             if let Some(until) = self.d.timers.alarm_rings(&id, now + ring.as_secs_f64()) {
                 // Begun before a restart: only what is left (and never more, whatever the clock).
                 let left = (until - now).clamp(0.0, ring.as_secs_f64());
@@ -167,7 +227,7 @@ impl Core {
     }
 
     pub(super) fn refresh_rows(&mut self, force: bool) {
-        let rows = self.d.timers.rows(now_unix());
+        let rows = self.d.timers.rows(self.now());
         if force || rows != self.last_rows {
             self.last_rows = rows.clone();
             self.ui(UiCommand::Timers(rows));

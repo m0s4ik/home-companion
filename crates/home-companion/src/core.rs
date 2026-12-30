@@ -111,6 +111,8 @@ pub struct CoreConfig {
     pub bell_gap: Duration,
     /// How long an alarm nobody stops rings.
     pub alarm_ring: Duration,
+    /// The time the timers and the alarms go by.
+    pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
     pub think_timeout: Duration,
     pub error_show: Duration,
@@ -148,6 +150,7 @@ impl Default for CoreConfig {
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
+            clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
             error_show: Duration::from_secs(3),
@@ -399,6 +402,7 @@ pub struct Core {
     last_rows: Vec<TimerView>,
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
+    watch: ringing::Watch,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -575,6 +579,7 @@ impl Core {
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
             alarm_until: None,
+            watch: Default::default(),
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -1248,7 +1253,7 @@ impl Core {
         self.intercom_tick(now);
         self.nearest_here(now);
         self.refresh_rows(false);
-        let unix = now_unix();
+        let unix = self.now();
         if self.dnd_until.is_some() && !self.dnd(unix) {
             self.set_dnd(None);
             self.ui(UiCommand::DoNotDisturb(None));

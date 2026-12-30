@@ -240,6 +240,18 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// Settings → Suspend: the core sets the alarm that wakes the device, and only the screen knows
+    /// the reminders.
+    pub(super) fn suspend(&self) {
+        let now = self.now() as i64;
+        let next = (self.desk.borrow().upcoming.iter())
+            .map(|(at, _)| *at)
+            .filter(|at| *at > now)
+            .min();
+        self.send(UiEvent::NextReminder(next));
+        self.send(UiEvent::Suspend);
+    }
+
     pub(super) fn poll_brain(&self) {
         let Some(b) = &self.brain else { return };
         let mut changed = false;

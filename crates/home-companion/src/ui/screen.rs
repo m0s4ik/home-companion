@@ -1304,14 +1304,18 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
             }
-            UiCommand::AlarmMissed(time) => {
+            UiCommand::AlarmMissed(ref time) | UiCommand::AlarmPassed(ref time) => {
+                let text = match cmd {
+                    UiCommand::AlarmPassed(_) => "alarm_passed_text",
+                    _ => "alarm_missed_text",
+                };
                 let card = {
                     let l = self.locale.borrow();
                     crate::ha::events::HaCard {
                         // The same alarm missed again takes the place of its card.
                         id: Some(format!("{MISSED_ALARM}{time}")),
-                        title: Some(l.text("alarm_missed_title").replace("{time}", &time)),
-                        text: l.text("alarm_missed_text").to_string(),
+                        title: Some(l.text("alarm_missed_title").replace("{time}", time)),
+                        text: l.text(text).to_string(),
                         icon: Some("mdi:alarm".into()),
                         ..Default::default()
                     }

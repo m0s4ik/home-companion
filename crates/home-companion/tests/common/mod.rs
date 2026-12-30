@@ -513,6 +513,10 @@ pub struct Setup {
     pub alarm_at: Option<i64>,
     /// How long an alarm nobody stops rings (None: the core's own).
     pub alarm_ring: Option<Duration>,
+    /// The time the core goes by (None: the real one).
+    pub clock: Option<home_companion::clock::Clock>,
+    /// The alarms kept in this file (None: in memory).
+    pub alarms: Option<std::path::PathBuf>,
     /// The timers kept in this file (None: in memory).
     pub timers: Option<std::path::PathBuf>,
     /// The body's state directory (None: no settings).
@@ -549,6 +553,8 @@ impl Setup {
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
+            clock: None,
+            alarms: None,
             timers: None,
             state_dir: None,
             sealed: false,
@@ -767,7 +773,11 @@ pub fn run_setup(setup: Setup) -> Run {
     if let Some(wire) = setup.brain {
         let _ = brain.1.set(wire(core_tx.clone()));
     }
-    let mut alarms = home_companion::alarms::Alarms::in_memory();
+    let clock = setup.clock.unwrap_or_default();
+    let mut alarms = match &setup.alarms {
+        Some(path) => home_companion::alarms::Alarms::load(path),
+        None => home_companion::alarms::Alarms::in_memory(),
+    };
     if setup.alarm {
         // Not in a minute's last seconds: the core must see the same one.
         let left = 60 - now_ms() / 1000 % 60;
@@ -817,7 +827,7 @@ pub fn run_setup(setup: Setup) -> Run {
         timers: match &setup.timers {
             Some(path) => {
                 let limit = cfg.timers.overdue_limit_seconds;
-                Timers::load(path, limit, home_companion::timers::now_unix()).0
+                Timers::load(path, limit, clock.now()).0
             }
             None => Timers::in_memory(),
         },
@@ -843,6 +853,7 @@ pub fn run_setup(setup: Setup) -> Run {
         nearest: device.clone().map(|d| Box::new(d) as _),
     };
     let mut core_cfg = CoreConfig {
+        clock,
         locales_dir: repo.join("locales"),
         language: "it".into(),
         bell_repeats: 2,

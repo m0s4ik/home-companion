@@ -540,7 +540,7 @@ impl Core {
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;
-        let now = now_unix();
+        let now = self.now();
         // Sent after the conversation ends, so they are the screen's last word ("spegni lo
         // schermo" after the view went back home).
         let mut after: Vec<UiCommand> = Vec::new();
@@ -550,7 +550,7 @@ impl Core {
         let mut spoken: Option<String> = None;
         let answer = match &cmd {
             Reflex::Time => {
-                let n = crate::alarms::Now::local();
+                let n = crate::alarms::Now::at(self.now() as i64);
                 let time = format!("{:02}:{:02}", n.hour, n.minute);
                 self.reflex_text("reflex_time", &[("time", &time)])
             }
@@ -659,7 +659,7 @@ impl Core {
                 let next = self
                     .d
                     .alarms
-                    .next_within(crate::alarms::Now::local(), 24 * 60)
+                    .next_within(crate::alarms::Now::at(self.now() as i64), 24 * 60)
                     .map(|(a, _)| a.clone());
                 match next {
                     Some(a) if a.days == 0 => {
@@ -1076,7 +1076,12 @@ impl Core {
     pub(super) fn night(&self) -> bool {
         self.d.settings.as_ref().is_some_and(|s| {
             let (on, start, end) = s.night();
-            crate::ui::screen::is_night(crate::alarms::Now::local().hour, on, start, end)
+            crate::ui::screen::is_night(
+                crate::alarms::Now::at(self.now() as i64).hour,
+                on,
+                start,
+                end,
+            )
         })
     }
 

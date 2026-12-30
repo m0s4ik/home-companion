@@ -23,15 +23,41 @@ pub struct Alarm {
     /// The days it rings (bit 0 = Monday); 0 = once, at the next time it comes.
     pub days: u8,
     pub on: bool,
-    /// The minute it last rang (minutes since the epoch), so a minute rings once.
+    /// The minute it last rang or was missed (minutes since the epoch), so it rings once.
     #[serde(default)]
     pub rung_minute: i64,
+    /// Since when it is looked after (seconds since the epoch): what came before is no missed
+    /// alarm. 0 = from the next look on (new, or switched on).
+    #[serde(default)]
+    pub since: i64,
 }
 
 impl Alarm {
     /// "07:00".
     pub fn time(&self) -> String {
         format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    fn rings_on(&self, at: i64) -> bool {
+        self.days == 0 || self.days & (1 << Now::at(at).weekday) != 0
+    }
+
+    /// Its first time after `t` (seconds since the epoch).
+    fn next_time(&self, t: i64) -> Option<i64> {
+        (0..=8)
+            .filter_map(|d| local_time(t, d, self.hour, self.minute))
+            .find(|at| *at > t && self.rings_on(*at))
+    }
+
+    /// Its last time after `seen` and not after `now`; of a one-off alarm the first, the only one.
+    fn last_time(&self, seen: i64, now: i64) -> Option<i64> {
+        if self.days == 0 {
+            return self.next_time(seen).filter(|at| *at <= now);
+        }
+        (0..=8)
+            .filter_map(|d| local_time(now, -d, self.hour, self.minute))
+            .find(|at| *at <= now && self.rings_on(*at))
+            .filter(|at| *at > seen)
     }
 
     /// Minutes from `now` until it rings next (`weekday` 0 = Monday, `minute_of_day`), if on.
@@ -58,8 +84,6 @@ pub struct Now {
     pub weekday: usize,
     pub hour: u32,
     pub minute: u32,
-    /// Minutes since the epoch (the same minute rings once).
-    pub epoch_minute: i64,
 }
 
 impl Now {
@@ -81,7 +105,6 @@ impl Now {
             weekday: ((tm.tm_wday + 6) % 7) as usize,
             hour: tm.tm_hour as u32,
             minute: tm.tm_min as u32,
-            epoch_minute: t / 60,
         }
     }
 
@@ -90,25 +113,51 @@ impl Now {
     }
 }
 
-/// `hour`:`minute` on the local clock, `days` after the day of `t` (seconds since the epoch).
+/// `hour`:`minute` on the local clock, `days` after the day of `t` (seconds since the epoch). Once a
+/// day whatever the clocks do: in the hour they show twice, the first time; in the one they skip, as
+/// long after midnight as on any other day (02:30 is 03:30 that night).
 fn local_time(t: i64, days: i32, hour: u8, minute: u8) -> Option<i64> {
-    // SAFETY: localtime_r and mktime only read and write the struct we pass.
-    let at = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        let tt = t as libc::time_t;
-        if libc::localtime_r(&tt, &mut tm).is_null() {
-            return None;
-        }
-        tm.tm_mday += days;
-        tm.tm_hour = hour as libc::c_int;
-        tm.tm_min = minute as libc::c_int;
-        tm.tm_sec = 0;
-        // Summer time or not: as it is on that day.
-        tm.tm_isdst = -1;
-        libc::mktime(&mut tm)
+    let at = |isdst: libc::c_int| {
+        // SAFETY: localtime_r and mktime only read and write the struct we pass.
+        let at = unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            let tt = t as libc::time_t;
+            if libc::localtime_r(&tt, &mut tm).is_null() {
+                return None;
+            }
+            tm.tm_mday += days;
+            tm.tm_hour = hour as libc::c_int;
+            tm.tm_min = minute as libc::c_int;
+            tm.tm_sec = 0;
+            tm.tm_isdst = isdst;
+            libc::mktime(&mut tm)
+        };
+        (at != -1).then_some(at as i64)
     };
-    (at != -1).then_some(at as i64)
+    let shown = |at: &i64| {
+        let n = Now::at(*at);
+        (n.hour, n.minute) == (hour as u32, minute as u32)
+    };
+    let (summer, winter) = (at(1), at(0));
+    [summer, winter]
+        .into_iter()
+        .flatten()
+        .filter(shown)
+        .min()
+        .or(winter)
 }
+
+/// What [`Alarms::due`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Due {
+    /// They ring now.
+    pub rings: Vec<Alarm>,
+    /// Their time passed too long ago to ring: the device was off, or its clock was wrong.
+    pub missed: Vec<Alarm>,
+}
+
+/// An alarm that rang, or was seen, later than this after now was judged by a wrong clock.
+const FROM_THE_FUTURE: i64 = 3600;
 
 #[derive(Debug, Default)]
 pub struct Alarms {
@@ -155,6 +204,7 @@ impl Alarms {
             days: days & EVERY_DAY,
             on: true,
             rung_minute: 0,
+            since: 0,
         });
         self.list.sort_by_key(|a| (a.hour, a.minute, a.id));
         self.save();
@@ -164,6 +214,7 @@ impl Alarms {
     pub fn set_on(&mut self, id: u32, on: bool) {
         if let Some(a) = self.list.iter_mut().find(|a| a.id == id) {
             a.on = on;
+            a.since = 0;
             self.save();
         }
     }
@@ -184,28 +235,39 @@ impl Alarms {
         }
     }
 
-    /// The alarms that ring now (each minute once); a one-off alarm turns itself off.
-    pub fn due(&mut self, now: Now) -> Vec<Alarm> {
-        let mut rung = Vec::new();
-        for a in &mut self.list {
-            let today = a.days == 0 || a.days & (1 << now.weekday) != 0;
-            if a.on
-                && today
-                && a.hour as u32 == now.hour
-                && a.minute as u32 == now.minute
-                && a.rung_minute != now.epoch_minute
-            {
-                a.rung_minute = now.epoch_minute;
-                if a.days == 0 {
-                    a.on = false;
+    /// The alarms whose time came since they were last looked at: they ring, or they are missed if
+    /// that was more than `late` seconds ago (each is told once, and only its last time). A one-off
+    /// alarm turns itself off either way. `now` must be a clock to believe (crate::clock).
+    pub fn due(&mut self, now: i64, late: i64) -> Due {
+        let mut due = Due::default();
+        let mut changed = false;
+        for a in self.list.iter_mut().filter(|a| a.on) {
+            let mut seen = a.since.max(a.rung_minute * 60);
+            if a.since == 0 || seen > now + FROM_THE_FUTURE {
+                // New, on again, or of a version that did not say since when: from this minute.
+                a.since = now - now.rem_euclid(60) - 1;
+                if a.rung_minute * 60 > now + FROM_THE_FUTURE {
+                    a.rung_minute = 0;
                 }
-                rung.push(a.clone());
+                seen = a.since.max(a.rung_minute * 60);
+                changed = true;
+            }
+            let Some(at) = a.last_time(seen, now) else {
+                continue;
+            };
+            a.rung_minute = at.div_euclid(60);
+            a.on = a.days != 0;
+            changed = true;
+            if now - at <= late {
+                due.rings.push(a.clone());
+            } else {
+                due.missed.push(a.clone());
             }
         }
-        if !rung.is_empty() {
+        if changed {
             self.save();
         }
-        rung
+        due
     }
 
     /// The next alarm within `within` minutes: (alarm, minutes until it rings).
@@ -223,16 +285,7 @@ impl Alarms {
         self.list
             .iter()
             .filter(|a| a.on)
-            .filter_map(|a| {
-                (0..=8).find_map(|days| {
-                    let at = local_time(now, days, a.hour, a.minute)?;
-                    let n = Now::at(at);
-                    // The hour the clocks skip is no time of that day: `due` does not see it.
-                    let shown = (n.hour, n.minute) == (a.hour as u32, a.minute as u32);
-                    let today = a.days == 0 || a.days & (1 << n.weekday) != 0;
-                    (at > now && shown && today).then_some(at)
-                })
-            })
+            .filter_map(|a| a.next_time(now))
             .min()
     }
 
@@ -275,31 +328,117 @@ mod tests {
             weekday,
             hour,
             minute,
-            epoch_minute: (weekday as i64 * 1440) + (hour * 60 + minute) as i64,
         }
+    }
+
+    /// Seconds after an alarm's time in which it still rings.
+    const LATE: i64 = 300;
+
+    /// The next `weekday` at this time (seconds since the epoch), in any time zone.
+    fn on(weekday: usize, hour: u8, minute: u8) -> i64 {
+        (0..7)
+            .filter_map(|d| local_time(1_800_000_000, d, hour, minute))
+            .find(|t| Now::at(*t).weekday == weekday)
+            .unwrap()
     }
 
     #[test]
     fn rings_on_its_days_once_a_minute() {
         let mut a = Alarms::in_memory();
         let id = a.add(7, 0, WEEKDAYS);
-        assert!(a.due(at(0, 6, 59)).is_empty());
-        assert_eq!(a.due(at(0, 7, 0)).len(), 1);
-        // The same minute again: not twice.
-        assert!(a.due(at(0, 7, 0)).is_empty());
-        // Saturday: no.
-        assert!(a.due(at(5, 7, 0)).is_empty());
+        let monday = on(0, 7, 0);
+        assert_eq!(a.due(monday - 1, LATE), Due::default());
+        assert_eq!(a.due(monday, LATE).rings.len(), 1);
+        // The same minute again: not twice, not even switched off and on.
+        assert_eq!(a.due(monday + 1, LATE), Due::default());
         a.set_on(id, false);
-        assert!(a.due(at(1, 7, 0)).is_empty());
+        a.set_on(id, true);
+        assert_eq!(a.due(monday + 2, LATE), Due::default());
+        for day in 1..5 {
+            assert_eq!(a.due(monday + day * 86400, LATE).rings.len(), 1);
+        }
+        // Saturday: no.
+        assert_eq!(a.due(monday + 5 * 86400, LATE), Due::default());
+        a.set_on(id, false);
+        assert_eq!(a.due(monday + 7 * 86400, LATE), Due::default());
     }
 
     #[test]
     fn a_one_off_alarm_turns_itself_off() {
         let mut a = Alarms::in_memory();
         a.add(9, 30, 0);
-        assert_eq!(a.due(at(3, 9, 30)).len(), 1);
+        let t = on(3, 9, 30);
+        // Set within its own minute: it rings.
+        assert_eq!(a.due(t + 40, LATE).rings.len(), 1);
         assert!(!a.list()[0].on);
-        assert!(a.due(at(4, 9, 30)).is_empty());
+        assert_eq!(a.due(t + 86400, LATE), Due::default());
+    }
+
+    #[test]
+    fn a_time_that_passed_unseen_rings_late_or_is_missed_once() {
+        let mut a = Alarms::in_memory();
+        a.add(7, 0, EVERY_DAY);
+        let once = a.add(7, 1, 0);
+        let t = on(0, 7, 0);
+        assert_eq!(a.due(t - 3600, LATE), Due::default());
+        // Four minutes late: both ring.
+        let mut b = Alarms::from_list(a.list().to_vec());
+        assert_eq!(b.due(t + 240, LATE).rings.len(), 2);
+        // Three days off: each told once, by its time, and the one-off is over.
+        let d = a.due(t + 3 * 86400 + 3600, LATE);
+        assert!(d.rings.is_empty());
+        assert_eq!(d.missed.len(), 2);
+        assert!(!a.list().iter().find(|a| a.id == once).unwrap().on);
+        assert_eq!(a.due(t + 3 * 86400 + 3601, LATE), Due::default());
+        assert_eq!(a.due(t + 4 * 86400, LATE).rings.len(), 1);
+        // The one-off of three days ago is not today's.
+        let mut c = Alarms::in_memory();
+        c.add(7, 0, 0);
+        c.due(t - 3600, LATE);
+        assert_eq!(c.due(t + 3 * 86400 + 60, LATE).missed.len(), 1);
+    }
+
+    #[test]
+    fn a_clock_put_back_does_not_silence_an_alarm() {
+        let mut a = Alarms::in_memory();
+        a.add(7, 0, EVERY_DAY);
+        let t = on(0, 7, 0);
+        a.due(t - 60, LATE);
+        // Rung by a clock a month ahead; then the right one comes.
+        assert_eq!(a.due(t + 30 * 86400, LATE).rings.len(), 1);
+        assert_eq!(a.due(t - 30, LATE), Due::default());
+        assert_eq!(a.due(t, LATE).rings.len(), 1);
+        // A few seconds back: not twice.
+        assert_eq!(a.due(t - 3, LATE), Due::default());
+        assert_eq!(a.due(t, LATE), Due::default());
+    }
+
+    #[test]
+    fn the_file_of_another_version() {
+        let dir =
+            std::env::temp_dir().join(format!("home-companion-alarms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("alarms.json");
+        // Rung a month ago, off since then, on again: nothing was missed.
+        let t = on(0, 7, 0);
+        let old = format!(
+            r#"[{{"id":1,"hour":7,"minute":0,"days":127,"on":true,"rung_minute":{}}}]"#,
+            t / 60 - 30 * 1440
+        );
+        std::fs::write(&path, old).unwrap();
+        let mut a = Alarms::load(&path);
+        assert_eq!(a.due(t + 3600, LATE), Due::default());
+        // From here on it is known, also after a restart.
+        let mut a = Alarms::load(&path);
+        assert_eq!(a.due(t + 2 * 86400, LATE).rings.len(), 1);
+        // The version before reads the file by these names, and passes over the new one.
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for k in ["id", "hour", "minute", "days", "on", "rung_minute"] {
+            assert!(!v[0][k].is_null(), "{k}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

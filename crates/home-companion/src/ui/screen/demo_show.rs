@@ -307,6 +307,7 @@ impl<S: Screen> Ui<S> {
                     days: crate::alarms::WEEKDAYS,
                     on: true,
                     rung_minute: 0,
+                    since: 0,
                 },
                 Alarm {
                     id: 2,
@@ -315,6 +316,7 @@ impl<S: Screen> Ui<S> {
                     days: crate::alarms::WEEKEND,
                     on: false,
                     rung_minute: 0,
+                    since: 0,
                 },
             ];
             desk.ringing = vec![(eggs.clone(), "timer".into())];

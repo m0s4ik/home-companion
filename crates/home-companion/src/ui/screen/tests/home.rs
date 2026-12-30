@@ -340,6 +340,9 @@ fn a_missed_alarm_leaves_a_card() {
             "hc-alarm"
         ))
     );
+    // One whose time passed with the device off: its card, with other words.
+    ui.apply(UiCommand::AlarmPassed("07:10".into()));
+    assert!(cards()[1].1.starts_with("It did not ring"), "{:?}", cards());
     let i = ui
         .card_kinds
         .borrow()

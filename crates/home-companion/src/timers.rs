@@ -351,6 +351,25 @@ impl Timers {
         t.rings_until
     }
 
+    /// The time jumped to `now` (the device slept, or its clock was put right): the alarms whose
+    /// ringing would be over by then are missed, by their names. Not those in `ringing`.
+    pub fn alarms_over(&mut self, now: f64, ring: f64, ringing: &[String]) -> Vec<String> {
+        let over = |t: &Timer| {
+            t.alarm && !ringing.contains(&t.id) && t.rings_until.unwrap_or(t.due_unix + ring) <= now
+        };
+        let names: Vec<String> = self
+            .list
+            .iter()
+            .filter(|t| over(t))
+            .map(Timer::label)
+            .collect();
+        if !names.is_empty() {
+            self.list.retain(|t| !over(t));
+            self.save();
+        }
+        names
+    }
+
     /// The alarms nobody stopped that ended while the body was not running, told once.
     pub fn take_missed(&mut self) -> Vec<String> {
         std::mem::take(&mut self.missed)
