@@ -331,3 +331,81 @@ fn somebody_always_answers_among_busy_devices() {
     };
     assert_eq!(many(7, house, 20_000).nobody, 0);
 }
+
+/// The word said twice, and a network that stops for a while in between and then gives everything
+/// it held, in order, as TCP does. The second time only one device hears it: it must answer,
+/// whatever comes late of the first.
+#[test]
+fn what_comes_late_of_a_word_does_not_silence_the_next() {
+    let mut rng = Rng(8);
+    let mut bursts = 0;
+    for w in 0..20_000 {
+        let t0 = Instant::now();
+        let mut d = [1, 2].map(|_| Nearest::new(rng.to(u64::MAX - 1), "okay_alfred"));
+        for i in 0..2 {
+            let here = d[1 - i].here(true, false);
+            d[i].step(t0, In::Link(true), &mut Vec::new());
+            d[i].step(t0, In::Msg(here), &mut Vec::new());
+        }
+        // Device 0 hears the first and answers; device 1 may hear it too.
+        let stop = 1000 + rng.to(2000);
+        let resume = stop + rng.to(6000);
+        let again = 3500 + rng.to(4000);
+        let mut events: BTreeMap<(u64, u64), (usize, In)> = BTreeMap::new();
+        let first = 1000 + rng.to(100);
+        let mut put = |ms, i: usize, what| {
+            let n = events.len() as u64;
+            events.insert((ms, n), (i, what));
+        };
+        let score = |r: &mut Rng| heard(r.to(60) as i16 * 10);
+        put(first, 0, In::Detected(score(&mut rng)));
+        put(first + 200 + rng.to(700), 0, In::Checked { kept: true });
+        if rng.percent(50) {
+            put(first + rng.to(100), 1, In::Detected(score(&mut rng)));
+            put(
+                first + 300 + rng.to(700),
+                1,
+                In::Checked {
+                    kept: rng.percent(50),
+                },
+            );
+        }
+        put(again, 1, In::Detected(score(&mut rng)));
+        put(again + 150 + rng.to(700), 1, In::Checked { kept: true });
+        let mut seq = 100;
+        let mut answered = false;
+        let mut last = [0; 2];
+        while let Some(((ms, _), (i, what))) = events.pop_first() {
+            let mut out = Vec::new();
+            d[i].step(at(t0, ms), what, &mut out);
+            for o in out {
+                match o {
+                    Out::Send(m) => {
+                        let mut t = ms + 5 + rng.to(40);
+                        if (stop..resume).contains(&t) {
+                            t = resume;
+                            bursts += 1;
+                        }
+                        // In order.
+                        last[i] = t.max(last[i]);
+                        seq += 1;
+                        events.insert((last[i], seq), (1 - i, In::Msg(m)));
+                    }
+                    Out::Answer { .. } if i == 1 => answered = ms >= again,
+                    Out::Quiet(_) if i == 1 => answered = false,
+                    _ => {}
+                }
+            }
+            if let Some(at) = d[i].deadline() {
+                seq += 1;
+                let t = (at - t0).as_millis() as u64;
+                events.insert((t.max(ms + 1), seq), (i, In::Tick));
+            }
+        }
+        assert!(
+            answered,
+            "word {w}: stopped {stop}-{resume}, again at {again}"
+        );
+    }
+    assert!(bursts > 10_000, "{bursts}");
+}

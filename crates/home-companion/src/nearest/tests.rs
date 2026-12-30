@@ -367,6 +367,22 @@ fn what_was_said_of_an_earlier_word_does_not_count() {
 }
 
 #[test]
+fn what_was_held_up_on_the_way_does_not_count() {
+    let mut t = Two::new();
+    let claim = sent(&t.on(0, 0, In::Detected(heard(300))), Claim);
+    let won = sent(&t.checked(0, 400, true), Won);
+    // The network stops for seconds and gives both at once, as the word is said again.
+    sent(&t.on(1, 5000, In::Detected(heard(200))), Claim);
+    t.on(1, 5010, In::Msg(claim));
+    assert_eq!(t.on(1, 5011, In::Msg(won.clone())), []);
+    assert_eq!(t.checked(1, 5400, true)[1..], [ANSWER]);
+    // The claim lost, the other alone: it left 400 ms after a word that was not this one.
+    let mut t = Two::new();
+    t.on(1, 5000, In::Msg(won));
+    assert_eq!(t.on(1, 5700, In::Detected(heard(200))).len(), 1);
+}
+
+#[test]
 fn a_withdrawal_that_overtakes_its_claim_holds() {
     let mut t = Two::new();
     let (a, _) = t.both(heard(300), heard(200));

@@ -16,9 +16,10 @@
 //! - who has answered already gives way only to a better one that answers too. "Better" is a
 //!   total order ([`Rank`]): of those that answer, the best never gives way.
 //!
-//! One case is left: no two clocks are compared, so an "I answer" that travels for seconds and
-//! comes, with its claim, just as the word is said again counts for that one. If only this device
-//! hears it then, nobody answers that time.
+//! No two clocks are compared, but a message says how long after its sender's detection it left.
+//! So two of one device that come closer together than they left were held up on the way, and are
+//! about a word said before ([`HELD_UP`]): an "I answer" that travels for seconds does not silence
+//! a device when the word is said again.
 //!
 //! This is the state machine alone, without clocks, threads or network: [`Nearest::step`] takes
 //! what happened and when, and says what to do. Nothing in the body uses it yet.
@@ -47,6 +48,9 @@ use wire::{Kind, MIC_OFF, Msg, NOT_TAKING_PART};
 pub const WINDOW: Duration = Duration::from_millis(250);
 /// What was first heard this long before a detection is about the same word.
 pub const LOOK_BACK: Duration = Duration::from_secs(1);
+/// A claim held up on the way for longer than this counts for nothing, nor does what follows it:
+/// more than the network's own delay, less than a device takes to decide ([`WINDOW`]).
+pub const HELD_UP: Duration = Duration::from_millis(150);
 /// How long after its detection a device waits for a better one to say that it answers.
 pub const CONFIRM: Duration = Duration::from_millis(1500);
 /// How long after it began to answer a device still gives way to a better one.
@@ -73,8 +77,13 @@ impl Rank {
 struct Rival {
     round: u16,
     rank: Rank,
-    /// When its first message came: the later ones are about the same word.
-    first: Instant,
+    /// The word was heard there no later than this: when its first message came, less the time it
+    /// says it left after.
+    heard: Instant,
+    /// Its first message: when it came, and how long after the detection it had left.
+    first: (Instant, Duration),
+    /// Held up on the way ([`HELD_UP`]): about an earlier word.
+    old: bool,
     won: bool,
     out: bool,
 }
@@ -129,13 +138,22 @@ impl Peers {
         if ahead > 0 {
             p.said = None;
         }
+        let age = Duration::from_millis(m.age_ms as u64);
         let s = p.said.get_or_insert(Rival {
             round: m.round,
             rank: Rank::of(m),
-            first: now,
+            heard: now.checked_sub(age).unwrap_or(now),
+            first: (now, age),
+            old: false,
             won: false,
             out: false,
         });
+        // The first one took at least this much longer than this one.
+        let (came, left) = s.first;
+        let held = age
+            .saturating_sub(left)
+            .saturating_sub(now.saturating_duration_since(came));
+        s.old |= held > HELD_UP;
         // Whatever the order they come in: what was said once stays.
         s.won |= m.kind == Kind::Won;
         s.out |= m.kind == Kind::Out;
@@ -160,7 +178,7 @@ impl Peers {
 
 impl Rival {
     fn about(&self, t0: Instant) -> bool {
-        self.first + LOOK_BACK >= t0
+        !self.old && self.heard + LOOK_BACK >= t0
     }
 }
 
