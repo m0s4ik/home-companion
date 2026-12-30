@@ -575,6 +575,9 @@ impl<'a> Worker<'a> {
             Heard::Clear(from) if mine => self.output.clear(from),
             Heard::End if mine => self.stop_audio(),
             Heard::Audio { .. } | Heard::Clear(_) | Heard::End => {}
+            // The volume is the whole device's, the alarms' too: a server has a say in it only while its
+            // music is what is heard.
+            Heard::Volume(_) | Heard::Mute(_) if !(mine && self.music()) => self.tell_volume(),
             Heard::Volume(v) => {
                 if (self.world.events)(Event::Volume(v)) {
                     self.wanted.volume = v;
@@ -657,6 +660,11 @@ impl<'a> Worker<'a> {
         self.output.end();
         // Before any event says so.
         self.world.shown.playing.store(false, Ordering::Relaxed);
+    }
+
+    /// There is music now, muted or not.
+    fn music(&self) -> bool {
+        self.output.until(raw_micros()).is_some()
     }
 
     fn tell_volume(&mut self) {

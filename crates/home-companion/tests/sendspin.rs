@@ -408,6 +408,33 @@ fn an_empty_stream_does_not_play() {
     let _ = std::fs::remove_dir_all(&w.dir);
 }
 
+/// The volume is the whole device's: a server has it only while its music is here.
+#[test]
+fn an_idle_server_does_not_set_the_volume() {
+    let w = World::new("idle", true);
+    let mut ma = w.playing("Idle");
+    let last = |ma: &mut FakeMa| {
+        let all = ma.idle(Duration::from_millis(200)).unwrap();
+        let states = all.into_iter().filter(|(kind, _)| kind == "client/state");
+        states.last().expect("an answer").1["player"].clone()
+    };
+    ma.volume(100).unwrap();
+    assert_eq!(last(&mut ma)["volume"], 40);
+    let mute = json!({"player": {"command": "mute", "mute": true}});
+    ma.send("server/command", mute).unwrap();
+    assert_eq!(last(&mut ma)["muted"], false);
+    ma.start_stream(&Format::MONO).unwrap();
+    assert!(w.now().playing, "nothing was said of the volume");
+    ahead(&mut ma);
+    sounds(&w, true);
+    ma.volume(33).unwrap();
+    assert_eq!(w.event(), Event::Volume(33));
+    assert_eq!(last(&mut ma)["volume"], 33);
+    drop(w.player);
+    w.audio.stop();
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
 /// Off, there is nothing at all.
 #[test]
 fn off_it_leaves_no_trace() {
