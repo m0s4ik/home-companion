@@ -56,6 +56,9 @@ impl Core {
         self.duck_music(p);
         if p != self.phase {
             log::info!(event = "phase", phase = p.name(), from = self.phase.name(); "phase {} -> {}", self.phase.name(), p.name());
+            if self.phase == Phase::Speaking {
+                self.spoke_at = Some(Instant::now());
+            }
             self.phase = p;
             self.summary.phases.push(p);
             if p.in_conversation() && self.wave.is_empty() {
@@ -85,6 +88,9 @@ impl Core {
         // Talk pressed while a detection was being checked: the button wins.
         self.checking = None;
         self.wake_dropped = None;
+        if trigger != Trigger::Wake {
+            self.nearest_step(Instant::now(), crate::nearest::In::Cancelled);
+        }
         // Nothing opens the microphone once it is off, not even a question of the brain's (it
         // stays on the screen). Only Talk does, with the tile off: that touch asks for it.
         if self.mic_switch_off || (self.mic_muted && trigger != Trigger::Talk) {
@@ -564,18 +570,7 @@ impl Core {
     /// What Stop does to what is going on (no answer to the brain's question).
     pub(super) fn stop_conversation(&mut self) {
         if self.phase == Phase::Listening && self.gate.is_some() {
-            // Held back for the reflexes: Home Assistant never heard of it.
-            if let (Some(g), Some(r)) = (self.gate.take(), &self.d.reflexes) {
-                if g.st.is_some() && g.want.is_none() {
-                    r.link.send(ReflexRequest::End(g.id));
-                }
-            }
-            self.mic_idle();
-            self.d.mic.request_reset();
-            self.stop_recorder();
-            self.close("stopped");
-            self.listen_deadline = None;
-            self.go_idle();
+            self.drop_held("stopped");
             return;
         }
         if self.phase == Phase::Speaking && self.local_until.take().is_some() {
@@ -639,6 +634,21 @@ impl Core {
             }
             _ => {}
         }
+    }
+
+    /// Ends a conversation held back for the reflexes: Home Assistant never heard of it.
+    pub(super) fn drop_held(&mut self, outcome: &str) {
+        if let (Some(g), Some(r)) = (self.gate.take(), &self.d.reflexes) {
+            if g.st.is_some() && g.want.is_none() {
+                r.link.send(ReflexRequest::End(g.id));
+            }
+        }
+        self.mic_idle();
+        self.d.mic.request_reset();
+        self.stop_recorder();
+        self.close(outcome);
+        self.listen_deadline = None;
+        self.go_idle();
     }
 
     /// The current conversation's answer will not be heard: its turn ends now with nothing

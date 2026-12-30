@@ -122,6 +122,8 @@ pub enum CoreEvent {
     /// A detection, the audio before it (wake_thread::CHECK_SAMPLES) for the wake check, and the
     /// room's level in dBFS (nearest::measure::RoomFloor; None: not known yet) for its score.
     WakeWord(wakeword::Detection, Vec<i16>, Option<f32>),
+    /// The way to the other devices, or a message of one, and when it came (crate::nearest).
+    Nearest(crate::nearest::link::Event, Instant),
     /// The wake word faintly heard: the highest probability of the stretch (near_wake).
     WakeNear(f32),
     /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.

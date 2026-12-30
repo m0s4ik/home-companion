@@ -156,6 +156,11 @@ pub struct WakeWordCfg {
     /// Longest wait for the check; past it the detection stands. The louder second one, for a
     /// detection without the name, waits as long again; past that the detection is dropped.
     pub verify_timeout_ms: u32,
+    /// When several devices of the house hear the same wake word, only the one that heard it best
+    /// answers (src/nearest.rs). They tell each other over Home Assistant's event bus: a second
+    /// connection to it with the same token, whose user must be an administrator. False: every
+    /// device answers, and none of this runs.
+    pub nearest_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -352,6 +357,7 @@ impl Default for WakeWordCfg {
             cooloff_seconds: 1.0,
             verify: true,
             verify_timeout_ms: 800,
+            nearest_only: false,
         }
     }
 }

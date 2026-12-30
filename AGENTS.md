@@ -46,7 +46,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `ui/screen_trait.rs`, `ui/bridge.rs`, `ui/bridge/` | the only door between Rust and Slint: the `Screen` trait and its implementation, one file per state group |
 | `ui/webview/` | the Home Assistant view |
 | `panel/` | the browser panel's requests (`*_ops.rs`), the remote screen |
-| `nearest.rs`, `nearest/` | which of several devices that heard the wake word answers: the score, the messages, the state machine (not in use yet: only the score is written down) |
+| `nearest.rs`, `nearest/` | which of several devices that heard the wake word answers: the score, the messages, the state machine, the link over Home Assistant's bus (off unless `[wake_word] nearest_only = true`; `core/nearest.rs` drives it) |
 | `radio/`, `sounds/`, `intercom/`, `feeds/`, `settings/` | one subject each |
 
 `crates/home-companion/ui/` (the screen, Slint):

@@ -219,6 +219,7 @@ impl Core {
         self.near_wake.woke();
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
         self.score_wake(&audio, room);
+        let heard = Instant::now();
         let answers = matches!(
             self.phase,
             Phase::Home | Phase::Offline | Phase::Error | Phase::Ringing
@@ -239,11 +240,13 @@ impl Core {
                     asked: Instant::now(),
                     until,
                     first: None,
+                    kept: false,
                 });
+                self.nearest_detected(heard, false, true);
                 return;
             }
         }
-        self.wake_accepted(d, Vec::new());
+        self.nearest_unchecked(heard, d, answers);
     }
 
     /// The helper asked to check `samples`: the check's id and until when it is waited for.
@@ -267,7 +270,7 @@ impl Core {
     /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
     /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
     pub(super) fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
-        let Some(mut c) = self.checking.take() else {
+        let Some(mut c) = self.checking.take_if(|c| !c.kept) else {
             return;
         };
         let phrase = self.cfg.wake_check.as_ref().map(|w| w.phrase.clone());
@@ -324,9 +327,10 @@ impl Core {
             louder.map_or(String::new(), |t| format!(", louder {t:?}"))
         );
         if keep {
-            self.wake_accepted(c.det, c.frames);
+            self.nearest_kept(c);
             return;
         }
+        self.nearest_step(Instant::now(), crate::nearest::In::Checked { kept: false });
         self.save_dropped_wake(&c.det, text, louder);
         self.mic_idle();
         self.d.mic.request_reset();
@@ -340,13 +344,14 @@ impl Core {
         }
         log::info!(event = "wake_check_cancelled", why = why; "wake check cancelled: {why}");
         self.wake_dropped = None;
+        self.nearest_step(Instant::now(), crate::nearest::In::Cancelled);
         self.mic_idle();
         self.d.mic.request_reset();
     }
 
     /// Until when the running wake check is waited for.
     pub(super) fn check_deadline(&self) -> Option<Instant> {
-        self.checking.as_ref().map(|c| c.until)
+        self.checking.as_ref().filter(|c| !c.kept).map(|c| c.until)
     }
 
     /// A detection dropped by the wake check: the microphone's last seconds (what woke the

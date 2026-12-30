@@ -162,7 +162,7 @@ pub fn card_ok_data(id: &str) -> Value {
 pub fn handled_by(outcome: &str, audio_seconds_sent: f64, answer: &str) -> &'static str {
     if outcome == "reflex" {
         "reflex"
-    } else if outcome == "voice_off" {
+    } else if outcome == "voice_off" || outcome == "elsewhere" {
         "none"
     } else if audio_seconds_sent > 0.0 || !answer.is_empty() {
         "home_assistant"

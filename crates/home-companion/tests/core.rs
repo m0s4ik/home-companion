@@ -243,6 +243,7 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let step = |dir, repeat| CoreEvent::Volume(VolumeRequest::Step { dir, repeat });
@@ -322,6 +323,7 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let settle = || std::thread::sleep(Duration::from_millis(100));
@@ -594,6 +596,7 @@ fn reflex_run_with(
         voice,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(in_italian(), deps).run(core_rx));
     core_tx.send(CoreEvent::Ui(UiEvent::Talk)).unwrap();
@@ -1237,6 +1240,18 @@ fn wake_check_with(
     meanwhile: Option<Meanwhile>,
     recordings: Option<&std::path::Path>,
 ) -> CheckRun {
+    wake_check_near(answers, louder, retry, meanwhile, recordings, None)
+}
+
+/// The same with another device that hears the wake word.
+fn wake_check_near(
+    answers: &[Check],
+    louder: &[Check],
+    retry: Duration,
+    meanwhile: Option<Meanwhile>,
+    recordings: Option<&std::path::Path>,
+    other: Option<OtherDevice>,
+) -> CheckRun {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -1303,6 +1318,7 @@ fn wake_check_with(
         voice: None,
         brain: None,
         intercom: None,
+        nearest: other.map(|says| Box::new(FakeDevice::new(&core_tx, says)) as _),
     };
     let cfg = CoreConfig {
         wake_check: Some(home_companion::core::WakeCheckCfg {
@@ -1530,6 +1546,36 @@ fn a_dropped_wake_is_kept_with_what_the_checks_heard() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// One that another device answers is no false wake; its audio stays among the recordings.
+#[test]
+fn a_wake_answered_elsewhere_is_no_false_wake() {
+    let dir = std::env::temp_dir().join(format!("home-companion-near-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let soon = Duration::from_secs(8);
+    let yes = [Some(("okay alfred", true))];
+    let better: OtherDevice = |m| match m.kind {
+        NearKind::Claim => vec![
+            (0, other(m, NearKind::Claim, 200, 0)),
+            (300, other(m, NearKind::Won, 200, 300)),
+        ],
+        _ => Vec::new(),
+    };
+    let r = wake_check_near(&yes, &[], soon, None, Some(&dir), Some(better));
+    assert!(!listened(&r), "{:?}", r.ui);
+    assert_eq!(audio_fed(&r), 0);
+    assert_eq!(r.mic, MicMode::Wake, "back to the detector");
+    assert!(!dir.join("false-wakes").exists());
+    let names: Vec<String> = std::fs::read_dir(dir.join("utterances"))
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let json = names.iter().find(|n| n.ends_with("-elsewhere.json"));
+    let text = std::fs::read_to_string(dir.join("utterances").join(json.unwrap())).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(info["wake_score"]["room_dbfs"], -60.0, "{info}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One that stands leaves its score next to the recording of the request.
 #[test]
 fn a_kept_wake_leaves_its_score_next_to_the_recording() {
@@ -1640,6 +1686,7 @@ fn the_radio_is_the_music_until_airplay_starts() {
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     // The music the screen is told about, until `want` (10 s at most).
@@ -1780,6 +1827,7 @@ fn background_sounds_beside_the_music() {
             voice: None,
             brain: None,
             intercom: None,
+            nearest: None,
         };
         let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
         (core_tx, ui_rx, core)

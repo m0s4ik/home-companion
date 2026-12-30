@@ -585,6 +585,9 @@ fn go<S: Screen>(
         ))),
         // The other rooms, through the brain and Home Assistant.
         intercom: real.then(|| other_rooms(cfg, &core_tx)),
+        nearest: (linked && cfg.wake_word.nearest_only)
+            .then(|| other_devices(cfg, &core_tx))
+            .flatten(),
     };
     let core = Core::new(core_cfg, deps);
     let core_thread = match std::thread::Builder::new()
