@@ -119,6 +119,10 @@ pub struct Conversation {
     /// with it is not shown nor heard, and to the brain's question it is a yes only if it is a
     /// plain one ([`reflex::grammar::plain_yes`]).
     pub wordless: bool,
+    /// The body's own recognizer found words in it.
+    pub words: bool,
+    /// The "I heard you" sound was made.
+    pub heard_cue: bool,
     /// The run is tried again then (`stt-provider-missing`); meanwhile the microphone's audio
     /// is kept, not sent.
     pub retry_at: Option<Instant>,
@@ -182,6 +186,8 @@ impl Conversation {
             sent: Vec::new(),
             no_retry: false,
             no_words: false,
+            words: false,
+            heard_cue: false,
             after_pause: None,
             wordless: false,
             retry_at: None,

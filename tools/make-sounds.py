@@ -107,7 +107,7 @@ def soften(buf):
     return out
 
 
-GAIN = {"tap": 0.8, "home": 0.7, "reminder": 1.25, "tick": 0.45}  # relative to PEAK
+GAIN = {"tap": 0.8, "home": 0.7, "reminder": 1.25, "tick": 0.45, "heard": 0.5}  # relative to PEAK
 
 
 def finish(buf, name=""):
@@ -140,6 +140,8 @@ C6, E6, G6 = 1046.5, 1318.5, 1568.0
 SOUNDS = {
     # "I'm listening": two rising soft notes.
     "wake": lambda: mix([(0.0, note(E5, 0.35)), (0.09, note(A5, 0.5))]),
+    # "I heard you": one short, soft glass note when the sentence is over and goes to Home Assistant.
+    "heard": lambda: note(B5, 0.16, "glass", 0.8),
     # Something went wrong / Home Assistant does not answer: two falling notes, a minor third.
     "error": lambda: mix([(0.0, note(A4, 0.4, vel=0.9)), (0.14, note(F4, 0.6, vel=0.9))]),
     # Not understood and nobody else to ask (no reflex, no Home Assistant): two low muted taps.

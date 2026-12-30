@@ -17,6 +17,8 @@ pub const AMP: f32 = 0.5;
 pub struct Cues {
     /// Wake word heard (or Talk): "I'm listening".
     pub wake: Arc<Clip>,
+    /// The sentence was heard and goes to Home Assistant: a short, soft note.
+    pub heard: Arc<Clip>,
     /// Something went wrong, or Home Assistant does not answer.
     pub error: Arc<Clip>,
     /// Not a reflex and nobody else to ask (no Home Assistant).
@@ -49,6 +51,7 @@ impl Cues {
     pub fn new() -> Cues {
         Cues {
             wake: Clip::tones(&[(660.0, 120), (880.0, 160)], 0, AMP),
+            heard: Clip::tones(&[(988.0, 70)], 0, AMP * 0.4),
             error: Clip::tones(&[(880.0, 120), (660.0, 160)], 0, AMP),
             not_understood: Clip::tones(&[(330.0, 90), (330.0, 120)], 60, AMP),
             bell: Clip::tones(&[(1319.0, 150), (1319.0, 150), (1319.0, 400)], 80, AMP),
@@ -77,6 +80,7 @@ impl Cues {
         let mut found = 0;
         for (name, slot) in [
             ("wake", &mut c.wake),
+            ("heard", &mut c.heard),
             ("error", &mut c.error),
             ("not-understood", &mut c.not_understood),
             ("bell", &mut c.bell),

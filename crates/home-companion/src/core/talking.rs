@@ -364,6 +364,22 @@ impl Core {
         self.listen_deadline = None;
         self.think_deadline = Some(Instant::now() + self.cfg.think_timeout);
         self.set_phase(Phase::Thinking);
+        // Without words of our own recognizer it may be a noise: the transcript will tell.
+        if self.conv.as_ref().is_some_and(|c| c.words) {
+            self.heard_cue();
+        }
+    }
+
+    /// "I heard you", once a conversation: the answer takes seconds, and until then only the
+    /// screen says so. Not for a sound without words, nor for the answer to a question of the
+    /// brain's, which has its own.
+    pub(super) fn heard_cue(&mut self) {
+        let Some(c) = &mut self.conv else { return };
+        if c.heard_cue || c.wordless || c.answering.is_some() || c.policy != AnswerPolicy::Play {
+            return;
+        }
+        c.heard_cue = true;
+        self.cue("heard");
     }
 
     pub(super) fn fail(&mut self, outcome: &str) {

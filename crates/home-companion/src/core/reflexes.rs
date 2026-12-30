@@ -474,7 +474,7 @@ impl Core {
             self.ui(UiCommand::View(Phase::Offline));
             return;
         }
-        let held = g.buf.len();
+        let (held, decided) = (g.buf.len(), g.st.is_some());
         // A sound without words over a question is sent once, whatever comes of it.
         let after_pause = (g.st.as_ref())
             .filter(|_| why == rv::WHY_NO_WORDS && !wordless)
@@ -496,6 +496,7 @@ impl Core {
             }
             c.frames_sent += frames;
             c.no_words = why == rv::WHY_NO_WORDS;
+            c.words = decided && !matches!(why, rv::WHY_NO_WORDS | rv::WHY_LOST);
             c.after_pause = after_pause;
             c.first_chunk_at.get_or_insert(t);
             // The live frames go on from the buffer's end (timestamps from 0, as without it).

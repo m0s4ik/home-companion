@@ -362,6 +362,9 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **"I heard you"**: the answer to what goes to Home Assistant takes seconds, so a short soft note (`heard.wav`) says
+  at once that the sentence was taken. Without words found by Vosk, only the transcript tells a sentence from a
+  noise, and the note waits for it. None for a reflex, for the answer to a question of the brain's, or for a noise.
 - **Sound without words**: a "sì" may be too short for Vosk, which then gives an empty text, as a cough does. After a
   question of Alfred's (the brain's Yes/No one included) the listening goes on here: what is said next is judged on its
   own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the

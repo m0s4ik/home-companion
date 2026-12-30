@@ -887,6 +887,7 @@ impl Core {
         Some(
             match name {
                 "wake" => &c.wake,
+                "heard" => &c.heard,
                 "error" => &c.error,
                 "not_understood" => &c.not_understood,
                 "timer_set" => &c.timer_set,

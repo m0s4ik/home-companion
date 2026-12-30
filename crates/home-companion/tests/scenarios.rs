@@ -795,7 +795,9 @@ fn c16_a_short_answer_after_a_house_command_is_not_spoken() {
     assert_clean(&r);
     assert_eq!(r.outcomes(), vec![pair("talk", "house_quiet")]);
     assert!(r.answers().is_empty(), "{:?}", r.answers());
-    assert_eq!(r.cues("success"), 1);
+    // "I heard you" when the sentence was over, then the "ok".
+    let cues = r.summary.cues.iter().filter(|c| **c != "wake");
+    assert_eq!(cues.collect::<Vec<_>>(), [&"heard", &"success"]);
 }
 
 #[test]
@@ -1921,6 +1923,7 @@ fn c27_a_missing_speech_to_text_is_tried_once_more_with_the_same_audio() {
     assert_eq!(r.record.run_pipelines.len(), 2);
     assert_eq!(r.answers(), vec!["Sono le cinque."]);
     assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 1, "{:?}", r.summary.cues);
 }
 
 #[test]
@@ -2009,6 +2012,7 @@ fn c28_no_text_and_no_words_after_the_wake_word_closes_silently() {
     assert_closed_silently(&r, code);
     assert_eq!(r.record.run_pipelines.len(), 1);
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 0, "{:?}", r.summary.cues);
 }
 
 #[test]
@@ -2019,6 +2023,7 @@ fn c28_a_failed_stream_and_no_words_after_the_wake_word_closes_silently() {
     assert_closed_silently(&r, code);
     assert_eq!(r.record.run_pipelines.len(), 1);
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 0, "{:?}", r.summary.cues);
 }
 
 /// The turn the brain gets for conversation `id` when nobody said its words: it asks for nothing,

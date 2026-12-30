@@ -325,6 +325,9 @@ impl Core {
         if self.phase == Phase::Listening {
             self.end_listening();
         }
+        if self.phase == Phase::Thinking && !text.trim().is_empty() {
+            self.heard_cue();
+        }
         // Heard: the answer's words come within seconds (a web search included). An empty
         // answer (the model said nothing) or a model that hangs sends nothing at all: the
         // conversation ends then, not after the whole think timeout.
