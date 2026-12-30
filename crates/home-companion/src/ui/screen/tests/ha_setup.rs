@@ -660,6 +660,22 @@ fn first_start_controls_do_something() {
             WakeSensitivity::Less
         ]
     );
+    // Settings → the listening sound: automatic at first, the core is told each step.
+    assert_eq!(w.get_listen_step(), 1);
+    w.settings().invoke_listen_step_changed(2);
+    assert_eq!(w.get_listen_step(), 2);
+    w.settings().invoke_listen_step_changed(3);
+    assert_eq!(w.get_listen_step(), 2, "clamped");
+    w.settings().invoke_listen_step_changed(0);
+    let sent: Vec<ListenSound> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Ui(UiEvent::ListenSound(s)) => Some(s),
+            _ => None,
+        })
+        .collect();
+    use ListenSound::{Always, Never};
+    assert_eq!(sent, [Never, Never, Always]);
     // Settings → conversation mode: off at first; the switch shows it, tells the core and
     // writes it.
     assert!(!w.get_conversation_mode());

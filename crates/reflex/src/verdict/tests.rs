@@ -40,7 +40,7 @@
         answering: bool,
         cancels: bool,
         asked: bool,
-        cue_s: f32,
+        cue_s: Option<f32>,
         limits: Limits,
         speech: Vec<(f32, f32)>,
         seed: u32,
@@ -56,7 +56,7 @@
                 answering: false,
                 cancels: false,
                 asked: false,
-                cue_s: 0.0,
+                cue_s: Some(0.0),
                 limits: Limits::default(),
                 speech: speech.to_vec(),
                 seed: 12345,
@@ -686,7 +686,7 @@
         // with `text`; then what is left out.
         let left_out = |cue_s, asked, sounds: &[(f32, f32)], late: f32, text: &str| {
             let mut s = Sim::new(DEFAULT_RULE, sounds);
-            (s.cue_s, s.asked) = (cue_s, asked);
+            (s.cue_s, s.asked) = (Some(cue_s), asked);
             for i in 0..sounds.len() {
                 let (end, v) = s.run_to(30.0).unwrap();
                 assert_eq!(v, Verdict::Flush, "{sounds:?}");
@@ -858,6 +858,104 @@
             s.fin("che ore sono", &words, true),
             Verdict::Act(Command::Time)
         );
+    }
+
+    /// The end of the name, then a silence: with no cue over it that is a sound of its own, and
+    /// whatever the helper makes of it the listening goes on.
+    #[test]
+    fn r19_the_name_alone_is_no_words() {
+        for (cue_s, asked) in [(None, false), (Some(1.16), false), (None, true)] {
+            let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.3), (2.4, 3.4)]);
+            (s.cue_s, s.asked) = (cue_s, asked);
+            let (end, v) = s.run_to(3.0).unwrap();
+            assert_eq!(v, Verdict::Flush);
+            let (text, audio_s) = ("[unk]", s.t);
+            assert_eq!(s.ev(Event::Partial { text, audio_s }), Verdict::Hold);
+            let v = s.fin("[unk]", &[w("[unk]", 1.0, 0.0, 0.3)], false);
+            if asked {
+                // After a question that may be the answer.
+                assert_eq!(v, Verdict::Release { live: false });
+                continue;
+            }
+            assert_eq!(v, Verdict::Hold, "{cue_s:?}");
+            assert!((end - 1.0).abs() < 0.05, "{end}");
+            let (_, v) = s.run_to(9.0).unwrap();
+            assert_eq!(v, Verdict::Flush);
+            let words = [w("che", 1.0, 2.4, 2.7), w("ore sono", 1.0, 2.7, 3.4)];
+            let v = s.fin("che ore sono", &words, false);
+            assert_eq!(v, Verdict::Act(Command::Time), "{cue_s:?}");
+        }
+        // Said too softly for the detector: words all the same.
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.3)]);
+        s.cue_s = None;
+        s.run_to(1.2);
+        let words = [w("che ore sono", 1.0, 0.6, 1.2)];
+        let v = s.fin("che ore sono", &words, false);
+        assert_eq!(v, Verdict::Act(Command::Time));
+    }
+
+    /// The cue after a pause (1.16 s): its echo is neither words nor held against the reflex said
+    /// up to 2 s after it began, and Home Assistant does not get it.
+    #[test]
+    fn r20_a_late_cue_is_nobody() {
+        const CUE: (f32, f32) = (1.2, 1.9);
+        let said = |words_at: f32, tail: bool| {
+            let mut s = Sim::new(DEFAULT_RULE, &[CUE, (words_at, words_at + 1.0)]);
+            s.cue_s = Some(1.16);
+            if tail {
+                s.speech.push((0.0, 0.3));
+                s.cue_s = None;
+                assert_eq!(s.run_to(1.16).unwrap().1, Verdict::Flush);
+                assert_eq!(s.fin("", &[], false), Verdict::Hold);
+                s.run_to(1.16);
+                s.cue_s = Some(1.16);
+            }
+            // Its empty result as late as on a device, past the usual 3 s.
+            let (end, v) = s.run_to(9.0).unwrap();
+            assert_eq!(v, Verdict::Flush);
+            assert!((end - 2.6).abs() < 0.05, "{end}");
+            s.run_to(3.05);
+            assert_eq!(s.fin("", &[], false), Verdict::Hold, "not live to nobody");
+            s
+        };
+        for tail in [false, true] {
+            for (at, acts) in [(3.1, true), (4.2, false)] {
+                let mut s = said(at, tail);
+                assert_eq!(s.run_to(9.0).unwrap().1, Verdict::Flush);
+                let words = [w("che", 1.0, at, at + 0.4), w("ore sono", 1.0, at + 0.4, at + 1.0)];
+                let v = s.fin("che ore sono", &words, false);
+                let to_ha = Verdict::Release { live: false };
+                let want = if acts { Verdict::Act(Command::Time) } else { to_ha };
+                assert_eq!(v, want, "tail {tail}, words at {at}");
+                let out = s.st.left_out();
+                assert!(out[0].0 == 0.0 && (out[0].1 - 2.3).abs() < 0.05, "{out:?}");
+            }
+        }
+        // The voice right after the cue, in one sound with it.
+        let mut s = Sim::new(DEFAULT_RULE, &[(1.2, 1.9), (2.2, 3.2)]);
+        s.cue_s = Some(1.16);
+        assert_eq!(s.run_to(9.0).unwrap().1, Verdict::Flush);
+        let words = [w("che", 1.0, 2.2, 2.6), w("ore sono", 1.0, 2.6, 3.2)];
+        let v = s.fin("che ore sono", &words, false);
+        assert_eq!(v, Verdict::Act(Command::Time));
+    }
+
+    /// Without a cue no sound is its echo: a short one after a question may be the answer.
+    #[test]
+    fn r21_no_cue_no_echo() {
+        let mut vad = Vad::new();
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.1, 0.8)]);
+        s.run_to(2.0);
+        std::mem::swap(&mut vad, &mut s.vad);
+        assert!(!may_answer(&vad, Some(0.0)));
+        assert!(may_answer(&vad, None));
+        let mut s = Sim::new(DEFAULT_RULE, &[(0.0, 0.8), (2.6, 4.0)]);
+        s.cue_s = None;
+        s.run_to(9.0);
+        s.fin("", &[], false);
+        s.run_to(3.0);
+        assert_eq!(s.st.left_out().len(), 1);
+        assert!(s.st.left_out()[0].0 > 0.8, "only the pause");
     }
 
     #[test]

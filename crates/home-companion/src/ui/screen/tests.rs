@@ -190,6 +190,9 @@ fn settings_model_applies_on_the_screen() {
     assert!(!ui.history.borrow().keeps());
     set("wake_sensitivity", json!("less"));
     assert_eq!(ui.screen.get_wake_step(), -1);
+    set("listen_sound", json!("never"));
+    assert_eq!(ui.screen.get_listen_step(), 2);
+    assert_eq!(model::get(&*ui, "listen_sound"), Some(json!("never")));
     set("conversation_mode", json!(true));
     assert!(ui.screen.get_conversation_mode());
     assert_eq!(model::get(&*ui, "conversation_mode"), Some(json!(true)));

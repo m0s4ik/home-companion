@@ -218,6 +218,38 @@ fn courtesy_questions_do_not_open_the_microphone() {
 }
 use super::*;
 
+/// The first moment (ms of the utterance) [`listen_sound::CueWait`] decides, and what.
+fn cue_wait(speech: &[(usize, usize)]) -> (usize, bool) {
+    let mut w = listen_sound::CueWait::new();
+    for ms in (0..5000).step_by(20) {
+        let loud = speech.iter().any(|(a, b)| (*a..*b).contains(&ms));
+        let amp = if loud { 3000 } else { 10 };
+        let f: Vec<i16> = (0..320)
+            .map(|i| if i % 8 < 4 { amp } else { -amp })
+            .collect();
+        if let Some(play) = w.push(&f) {
+            return (ms + 20, play);
+        }
+    }
+    panic!("never decided");
+}
+
+#[test]
+fn the_listening_sound_waits_for_a_pause() {
+    // Nothing, or the end of the name: a second after the detection (0.16 s in).
+    for tail in [&[][..], &[(0, 300)], &[(0, 460)]] {
+        let (ms, play) = cue_wait(tail);
+        assert!(play && (1140..=1180).contains(&ms), "{tail:?}: {ms}");
+    }
+    // Who goes on, also after a short breath.
+    for words in [&[(0, 2000)][..], &[(0, 300), (700, 1500)], &[(1000, 2000)]] {
+        assert!(!cue_wait(words).1, "{words:?}");
+    }
+    // A click is nobody: the pause begins again after it.
+    let (ms, play) = cue_wait(&[(0, 300), (800, 860)]);
+    assert!(play && (1560..=1580).contains(&ms), "{ms}");
+}
+
 #[test]
 fn his_name_in_what_he_says() {
     let says = |text| wake::says_name("alfred", text);

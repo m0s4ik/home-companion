@@ -147,7 +147,7 @@ impl Core {
         c.detection_at = Some(Instant::now());
         c.answering = answering;
         c.window = window;
-        self.cue("wake");
+        let cued = self.listen_cue(trigger);
         self.d.mic.set(MicMode::Stream);
         self.last_recording = None;
         self.conv_started_wall = Some(now_unix() as u64);
@@ -183,6 +183,9 @@ impl Core {
         if !ok {
             self.not_opened();
             return;
+        }
+        if let Some(g) = &mut self.gate {
+            g.cue_s = cued.then_some(0.0);
         }
         let listen = if window {
             self.cfg.follow_up_window
@@ -425,6 +428,7 @@ impl Core {
         if self.d.intercom.is_some() && self.said.len() < RETRY_KEEP_MAX * 2 {
             self.said.extend_from_slice(&f.samples);
         }
+        self.wait_for_cue(&f.samples);
         if self.gate.is_some() {
             self.on_mic_gated(&f);
             return;

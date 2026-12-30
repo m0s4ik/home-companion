@@ -48,6 +48,8 @@ export global SettingsState {
     in property <bool> night-on: true;
     // Settings → how readily the character answers to his wake word: -1 less, 0 normal, 1 more.
     in property <int> wake-step: 0;
+    // Settings → the sound that says he listens: 0 always, 1 automatic, 2 never.
+    in property <int> listen-step: 1;
     // Settings → conversation mode: he listens again after every spoken answer.
     in property <bool> conversation-mode: false;
     // … and how many times in a row before the wake word is needed again.
@@ -60,6 +62,7 @@ export global SettingsState {
     callback suspend-confirmed();
     callback night-changed(bool, int, int);
     callback wake-step-changed(int);
+    callback listen-step-changed(int);
     callback conversation-mode-changed(bool);
     callback conversation-max-changed(int);
 }

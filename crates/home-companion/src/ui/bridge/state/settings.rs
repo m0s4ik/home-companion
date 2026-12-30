@@ -80,6 +80,15 @@ macro_rules! methods {
         fn on_wake_step_changed(&self, f: impl Fn(i32) + 'static) {
             self.global::<$m::SettingsState>().on_wake_step_changed(f)
         }
+        fn get_listen_step(&self) -> i32 {
+            self.global::<$m::SettingsState>().get_listen_step()
+        }
+        fn set_listen_step(&self, step: i32) {
+            self.global::<$m::SettingsState>().set_listen_step(step);
+        }
+        fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::SettingsState>().on_listen_step_changed(f)
+        }
         fn set_conversation_mode(&self, on: bool) {
             self.global::<$m::SettingsState>().set_conversation_mode(on);
         }

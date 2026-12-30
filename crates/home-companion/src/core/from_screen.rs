@@ -69,6 +69,10 @@ impl Core {
                 }
                 self.d.mic.set_wake_sensitivity(s);
             }
+            UiEvent::ListenSound(s) => {
+                log::info!(event = "listen_sound", value = s.key(); "listening sound: {}", s.key());
+                self.listen_sound = s;
+            }
             UiEvent::ConversationMode(on) => {
                 log::info!(event = "conversation_mode", on = on; "conversation mode {}", if on { "on" } else { "off" });
                 self.conversation_mode = on;

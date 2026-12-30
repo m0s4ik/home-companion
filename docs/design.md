@@ -382,6 +382,15 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **The listening sound** (`wake.wav`, 0.72 s; Settings, `listen_sound`): *Always* plays it as soon as he listens;
+  *Never* leaves it to the screen; *Automatic*, the default, plays it after the wake word only to who stops there
+  (`core/listen_sound.rs`). There it plays after 0.7 s of silence counted from the end of the name, about 1 s after the
+  detection: as long a pause as the one that ends a sentence, so somebody who goes on is not talked over and the sound is
+  not in the recording, while who waits for a sign still gets it. When he opens the microphone himself, and for Talk, it
+  plays at once: nobody has spoken yet. In all three the listening page and pose appear when the wake check has kept the
+  detection, as before, also on a dark screen (its light goes on) and at night (dimmed): that is why night has no rule
+  of its own. The verdict knows where in the audio the sound began, or that there was none (`Ctx::cue_s`): with none, no
+  short sound is taken for its echo.
 - **"I heard you"**: the answer to what goes to Home Assistant takes seconds, so a short soft note (`heard.wav`) says
   at once that the sentence was taken. Without words found by Vosk, only the transcript tells a sentence from a
   noise, and the note waits for it. None for a reflex, for the answer to a question of the brain's, or for a noise.
@@ -424,6 +433,9 @@ poses, colours, phrases and sounds at run time.
 
   Lost with the cue is only a word said over it that the helper does not get. After the wake word, a sound without words
   over later than 3 s into the audio is sent at once, live: there Home Assistant ends the command by itself, as ever.
+  With a sound that waited for the pause (*Automatic*) it is 2.5 s after that sound began, if later; a reflex said up to
+  2 s after it began counts, with the end of the name and the sound in front of it. The end of the name alone, with no
+  sound over it, is no words whatever the helper makes of it: it neither ends the listening nor goes anywhere.
 - **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
   last sentence. For
   the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,

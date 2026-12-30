@@ -40,7 +40,7 @@
 //!
 //! | Event | Condition | Verdict |
 //! |---|---|---|
-//! | `Partial` | before [`WAKE_TAIL_S`] of audio | `Hold` |
+//! | `Partial` | before [`WAKE_TAIL_S`] of audio, or no sound heard after it | `Hold` |
 //! | `Partial` | the beginning of a phrase, after up to [`PARTIAL_LEAD_WORDS`] leading words, no `[unk]` ([`fits`]) | `Hold` (the stability clock stops) |
 //! | `Partial` | anything else, for `stability_s` already (0: at once) | `Release { live: true }` |
 //! | `Final` | rule A, Vosk's endpoint, not over | `Hold` (kept for the end of speech) |
@@ -198,8 +198,8 @@ pub struct Ctx<'a> {
     /// may have no words for the helper, so sound without words is not dropped.
     pub asked: bool,
     /// Where the listening cue began, in seconds of the utterance: after the wake word its audio
-    /// begins before the cue.
-    pub cue_s: f32,
+    /// begins before the cue. None: no cue was played, or not yet.
+    pub cue_s: Option<f32>,
     /// Seconds since the utterance started.
     pub elapsed_s: f32,
 }
@@ -353,12 +353,39 @@ const CUE_ALONE_S: f32 = 0.9;
 /// about 0.15 s more; the rest is margin, since the real echo was not measured.
 pub const CUE_ECHO_S: f32 = 1.2;
 
-/// The sound heard may be somebody's answer: enough of it, and not only the listening cue's echo.
-pub fn may_answer(vad: &Vad) -> bool {
+/// The sound heard may be somebody's answer: enough of it, and not only the echo of the listening
+/// cue that began at `cue_s` (None: there was no cue).
+pub fn may_answer(vad: &Vad, cue_s: Option<f32>) -> bool {
     vad.speech_ms() >= Vad::MIN_SPEECH_MS
-        && vad
-            .span()
-            .is_some_and(|(a, b)| a > WAKE_TAIL_S || b > CUE_ECHO_S)
+        && vad.span().is_some_and(|(a, b)| {
+            cue_s.is_none_or(|cue| a > cue + WAKE_TAIL_S || b > cue + CUE_ECHO_S)
+        })
+}
+
+/// All that was heard after the wake word is the end of the name. Without the cue's echo right
+/// after it, that is a sound of its own: whatever the helper makes of it, it is no words.
+fn only_the_name(ctx: &Ctx) -> bool {
+    !ctx.asked && ctx.vad.span().is_some_and(|(_, b)| b <= WAKE_TAIL_S)
+}
+
+/// The words may begin this long after the cue did, the sound before them being the end of the name
+/// and the cue ([`crate::vad::covered`] has the same for a cue at the start).
+const WORDS_AFTER_CUE_S: f32 = 2.0;
+
+/// After a cue that played later than the end of the name, an empty result is waited for until then:
+/// the cue, the silence that ends it and the helper's time.
+const CUE_JUDGED_S: f32 = 2.5;
+
+/// The speech the words have to cover. A cue later than the end of the name is a sound of its own,
+/// played in a silence: what was heard up to it is not held against the words that follow.
+fn span_after_cue(ctx: &Ctx, span: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    let (a, b) = span?;
+    let Some(cue) = ctx.cue_s.filter(|c| *c > WAKE_TAIL_S) else {
+        return span;
+    };
+    let before = a <= WAKE_TAIL_S || (cue - SAID_MARGIN_S..=cue + WAKE_TAIL_S).contains(&a);
+    let from = cue + WORDS_AFTER_CUE_S - 2.0 * crate::grammar::COVER_SLACK_S;
+    Some((if before { a.max(from) } else { a }, b))
 }
 
 fn over(vad: &Vad) -> bool {
@@ -404,6 +431,13 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
             endpoint,
         } => {
             let ended_at = if endpoint { None } else { st.end_sent_s.take() };
+            // Not what a voice too soft for the detector said later.
+            let name = words.iter().all(|w| w.end <= WAKE_TAIL_S + SAID_MARGIN_S);
+            let (text, words) = if name && only_the_name(ctx) {
+                ("", &[][..])
+            } else {
+                (text, words)
+            };
             st.words = !text.trim().is_empty();
             if !st.words {
                 st.emptied = true;
@@ -411,9 +445,11 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
                 let partial_words = std::mem::take(&mut st.partial_words);
                 if ended_at.is_some()
                     && st.end_speech_ms >= COMMAND_SPEECH_MS
-                    && st.end_sound_s <= ctx.cue_s + CUE_ALONE_S
+                    && ctx.cue_s.is_some_and(|cue| {
+                        st.end_sound_s > cue && st.end_sound_s <= cue + CUE_ALONE_S
+                    })
                     && !partial_words
-                    && !(ctx.asked && may_answer(ctx.vad))
+                    && !(ctx.asked && may_answer(ctx.vad, ctx.cue_s))
                 {
                     st.cue_until = ended_at;
                 }
@@ -468,7 +504,7 @@ fn step(st: &mut GateState, ctx: &Ctx, ev: Event) -> Verdict {
     }
     if st.no_words.is_some() && st.end_sent_s.is_none() {
         let silence_s = ctx.vad.silence_ms() as f32 / 1000.0;
-        if ctx.asked && silence_s >= ctx.limits.asked_silence_s && may_answer(ctx.vad) {
+        if ctx.asked && silence_s >= ctx.limits.asked_silence_s && may_answer(ctx.vad, ctx.cue_s) {
             st.why = WHY_NO_WORDS;
             return Verdict::Release { live: false };
         }
@@ -507,7 +543,7 @@ fn partial(st: &mut GateState, ctx: &Ctx, text: &str, audio_s: f32) -> Option<Ve
     }
     // While a question waits, the partials come from the answers' grammar: they never release
     // early (a "no no" is not the beginning of a phrase of the whole grammar, and is an answer).
-    if ctx.answering || fits(ctx.grammar, &words) {
+    if ctx.answering || only_the_name(ctx) || fits(ctx.grammar, &words) {
         st.offending_since = None;
         return None;
     }
@@ -620,7 +656,7 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
     let span = if ctx.asked && st.emptied {
         ctx.vad.last_sound()
     } else {
-        ctx.vad.span()
+        span_after_cue(ctx, ctx.vad.span())
     };
     let decision = match accept_in(ctx, text, words, span) {
         // The rule drops the first words of an utterance, which may be the "no" of "no, va bene".
@@ -645,7 +681,7 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
             } else if ctx.vad.speech_ms() < Vad::MIN_SPEECH_MS {
                 st.why = "no speech";
                 Verdict::Quiet
-            } else if ctx.asked || ctx.elapsed_s < ctx.limits.no_words_wait_s {
+            } else if ctx.asked || ctx.elapsed_s < no_words_wait_s(ctx) {
                 st.no_words.get_or_insert(ctx.vad.speech_ms());
                 st.why = "no words yet, listening on";
                 Verdict::Hold
@@ -664,6 +700,12 @@ fn decide(st: &mut GateState, ctx: &Ctx, text: &str, words: &[Word]) -> Verdict 
             Verdict::Release { live: speaking }
         }
     }
+}
+
+/// [`Limits::no_words_wait_s`], or longer after a late cue: its echo is a sound without words.
+fn no_words_wait_s(ctx: &Ctx) -> f32 {
+    let cue = ctx.cue_s.map_or(0.0, |cue| cue + CUE_JUDGED_S);
+    ctx.limits.no_words_wait_s.max(cue)
 }
 
 /// A sentence ending on a word that cannot end it (a preposition, an article, "e"): the speaker

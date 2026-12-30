@@ -397,7 +397,7 @@ impl Core {
                 r.link.send(ReflexRequest::End(g.id));
             }
         }
-        if wordless && (again || !rv::may_answer(&g.vad)) {
+        if wordless && (again || !rv::may_answer(&g.vad, g.cue_s)) {
             log::info!(event = "wordless", sent = false, again = again; "no words after a question ({why}): nothing sent");
             self.no_speech();
             return;

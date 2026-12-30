@@ -507,7 +507,8 @@ impl Core {
         // thread sends with the detection.
         if let Some(g) = self.gate.as_mut().filter(|g| g.buf.is_empty()) {
             let before = frames.len().max(crate::wake_thread::PRE_ROLL_FRAMES);
-            g.cue_s = (before * audio::FRAME_MS as usize) as f32 / 1000.0;
+            let at = (before * audio::FRAME_MS as usize) as f32 / 1000.0;
+            g.cue_s = g.cue_s.map(|_| at);
         }
         for f in frames {
             self.on_mic(f);

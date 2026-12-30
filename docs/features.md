@@ -100,6 +100,9 @@ answers on the screen and out loud. "Stop" or "basta" interrupts him, and **"Oka
 he thinks, interrupts him and listens to you again (not while he says his own name); "repeat" says the last answer again; after a
 question of his, a "no thanks" closes it.
 
+Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > **Listening sound**:
+always, automatic, never). The screen always shows it at once.
+
 If he woke up by mistake, **False alarm** next to Stop ends it and keeps that recording on the device, to train
 the wake word better. Stop pressed while he is still listening after his name counts the same way.
 

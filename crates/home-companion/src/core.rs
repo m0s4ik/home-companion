@@ -20,7 +20,7 @@ use crate::alarms::{Alarm, Alarms};
 use crate::conversation::{AnswerPolicy, Conversation, Record, Swallow, Trigger};
 use crate::cues::Cues;
 use crate::reflex::{ReflexEvent, Reflexes};
-use crate::settings::{Settings, WakeSensitivity};
+use crate::settings::{ListenSound, Settings, WakeSensitivity};
 use crate::timers::{TimerView, Timers, now_unix};
 use crate::volume::{Volume, VolumeRequest};
 use reflex::Command as Reflex;
@@ -32,6 +32,7 @@ mod answers;
 mod events;
 mod from_screen;
 mod intercom;
+mod listen_sound;
 mod media;
 mod nearest;
 mod questions;
@@ -252,8 +253,9 @@ struct AskVoice {
 struct Gate {
     id: u64,
     buf: Vec<i16>,
-    /// Where the listening cue began, in seconds of `buf` ([`Core::wake_accepted`]).
-    cue_s: f32,
+    /// Where the listening cue began, in seconds of `buf` (None: not played;
+    /// core/listen_sound.rs).
+    cue_s: Option<f32>,
     vad: Vad,
     /// The verdict's memory (None: no helper; waiting for the previous run, or for speech in a
     /// window).
@@ -272,7 +274,7 @@ impl Gate {
         Gate {
             id,
             buf: Vec::with_capacity(16_000 * 4),
-            cue_s: 0.0,
+            cue_s: None,
             vad: Vad::new(),
             st: helper.then(rv::GateState::new),
             want: None,
@@ -489,6 +491,9 @@ pub struct Core {
     checking: Option<WakeChecking>,
     /// A conversation is being stopped for a new one: not idle between them.
     interrupting: bool,
+    /// The listening sound: when it plays, and the one waited with (core/listen_sound.rs).
+    listen_sound: ListenSound,
+    cue_wait: Option<listen_sound::CueWait>,
     /// This device among those that hear the same wake word (None: `Deps::nearest` is).
     nearest: Option<crate::nearest::Nearest>,
     /// When the device last stopped speaking.
@@ -624,6 +629,8 @@ impl Core {
             last_wake: None,
             checking: None,
             interrupting: false,
+            listen_sound: ListenSound::default(),
+            cue_wait: None,
             nearest,
             spoke_at: None,
             wake_score: None,
@@ -661,6 +668,7 @@ impl Core {
         if let Some(s) = &self.d.settings {
             self.mic_muted = s.mic_muted();
             self.airplay_on = s.airplay_on();
+            self.listen_sound = s.listen_sound();
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             if let Some(dir) = s.path.parent() {

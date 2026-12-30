@@ -21,6 +21,7 @@ use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, MicMode, Phase, Summary, UiCommand, UiEvent,
 };
 use home_companion::reflex::ReflexEvent;
+use home_companion::settings::ListenSound;
 use home_companion::timers::Timers;
 use serde_json::Value;
 use wyoming::fake_ha::{self, Record, Scenario};
@@ -514,6 +515,8 @@ pub struct Setup {
     pub wakes: Vec<(When, u64)>,
     /// What the wake check hears.
     pub check_hears: &'static str,
+    /// Settings → the listening sound.
+    pub listen_sound: ListenSound,
     /// An alarm set once for this very minute.
     pub alarm: bool,
     /// An alarm set once for this minute (seconds since the epoch).
@@ -555,6 +558,7 @@ impl Setup {
             checked: false,
             wakes: Vec::new(),
             check_hears: "alfred",
+            listen_sound: ListenSound::default(),
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
@@ -588,6 +592,11 @@ impl Setup {
     pub fn wake_at(mut self, on: When, wait_ms: u64) -> Setup {
         self.checked = true;
         self.wakes.push((on, wait_ms));
+        self
+    }
+    /// With this listening sound.
+    pub fn sound(mut self, s: ListenSound) -> Setup {
+        self.listen_sound = s;
         self
     }
     /// The reflexes play `utts`, and the microphone speaks them.
@@ -884,6 +893,8 @@ pub fn run_setup(setup: Setup) -> Run {
             retry: Duration::from_secs(8),
         });
     }
+    let sound = UiEvent::ListenSound(setup.listen_sound);
+    core_tx.send(CoreEvent::Ui(sound)).unwrap();
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {

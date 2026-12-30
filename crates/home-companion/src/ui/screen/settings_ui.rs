@@ -17,6 +17,10 @@ impl<S: Screen> Ui<S> {
             .map(Settings::wake_sensitivity)
             .unwrap_or_default();
         self.screen.set_wake_step(sensitivity.step());
+        let sound = (self.settings.as_ref())
+            .map(Settings::listen_sound)
+            .unwrap_or_default();
+        self.screen.set_listen_step(sound.step());
         self.screen.set_conversation_mode(
             self.settings
                 .as_ref()
@@ -46,6 +50,12 @@ impl<S: Screen> Ui<S> {
                     &*ui,
                     Change::WakeSensitivity(WakeSensitivity::from_step(step)),
                 );
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_listen_step_changed(move |step| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::ListenSound(ListenSound::from_step(step)));
             }
         });
         let ui = Rc::downgrade(self);
@@ -132,6 +142,9 @@ impl<S: Screen> model::Host for Ui<S> {
             "home_compact" => json!(self.home_compact.get()),
             "wake_sensitivity" => {
                 json!(WakeSensitivity::from_step(self.screen.get_wake_step()).key())
+            }
+            "listen_sound" => {
+                json!(ListenSound::from_step(self.screen.get_listen_step()).key())
             }
             "keep_conversations" => json!(self.history.borrow().keeps()),
             "conversation_mode" => json!(self.screen.get_conversation_mode()),
@@ -348,6 +361,11 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_wake_step(s.step());
                 // The core saves it too and has the wake word thread apply it.
                 self.send(UiEvent::WakeSensitivity(s));
+            }
+            Change::ListenSound(s) => {
+                self.screen.set_listen_step(s.step());
+                // The core plays it: from the next time he listens on.
+                self.send(UiEvent::ListenSound(s));
             }
             Change::KeepConversations(keep) => {
                 self.history.borrow_mut().set_keep(keep);
