@@ -342,7 +342,9 @@ mod tests {
             o.audio(at(now + 500_000 + n * 25_000), &[0; 2400]);
         }
         let later = raw_micros();
-        assert!(o.sounds(later) && !o.sounds(later + 60_000_000));
+        assert!(o.sounds(later));
+        // Never longer than what it may keep, whether the card has opened meanwhile or not.
+        assert!(o.until(later).unwrap() < later + 7_000_000);
         let l = o.live.as_ref().unwrap();
         assert!(l.weight <= BUFFER && l.waiting.len() <= BUFFER / 2400);
         for n in 0..20_000 {
@@ -355,6 +357,13 @@ mod tests {
         assert_eq!((l.weight, l.waiting.len()), (0, 0));
 
         let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !o.live.as_ref().unwrap().stream.queued().is_zero() {
+            assert!(std::time::Instant::now() < end, "still queued");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Open, with nothing queued and nothing more coming: silent after a moment.
+        let now = raw_micros();
+        assert!(o.sounds(now) && !o.sounds(now + QUIET));
         o.audio(at(raw_micros() + 400_000), &[0; 2400]);
         while o.pump() {
             assert!(std::time::Instant::now() < end, "no clock");
