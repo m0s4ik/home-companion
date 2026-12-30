@@ -2,17 +2,17 @@
 
 One bundle and one `install.sh` for two devices, told apart by `VARIANT_ID` in `/etc/os-release`:
 
-| | ThinkSmart View | Echo Show 5, 1st generation |
+| | ThinkSmart View | Echo Show 5 |
 |---|---|---|
 | System | [thinksmart-view-debian](https://github.com/m0s4ik/thinksmart-view-debian): Debian 13 arm64 with its Mesa (`mesa-freedreno`, which nothing here may replace) | [echo-show-debian](https://github.com/m0s4ik/echo-show-debian): Debian 13 arm64, no GPU |
-| `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5` |
+| `VARIANT_ID` | absent, or `thinksmart-view` | `echo-show-5`; `echo-show-5-gen2` for the 2nd generation, whose system is [still being ported](https://github.com/m0s4ik/echo-show-debian/issues/1) |
 | The body installed | `opt/home-companion` (`fbdev,gpu`) | `opt/home-companion-software` (`fbdev`: the other asks for `libgbm.so.1`, and does not start without it) |
 | Home Assistant's view | with the image's `WEB=1` (WPE WebKit 2.54) | no |
 | AirPlay | music and screen mirroring, with the image's `AIRPLAY=1` (the GStreamer runtime UxPlay needs) | music only; `install.sh` adds the packages (some 220 MB) |
 | A new `home-companion.toml` | [home-companion.toml.in](home-companion.toml.in) | the same with `[airplay] video = false`, then [echo-show-5.toml](echo-show-5.toml): sound, screen, brightness |
 | `home-companion.service` | as it is | with [echo-show-5.service.conf](echo-show-5.service.conf) as `home-companion.service.d/echoshow.conf`: nothing of the ThinkSmart View's hardware; no permission to suspend, so Settings has no Suspend |
 | Backlight | our udev rule | the system's own rule |
-| Mute button | a switch the body reads | `MUTE_BUTTON=program` in `/etc/default/echoshow-audio` (`power` again with `--uninstall`) |
+| Mute button | a switch the body reads | `MUTE_BUTTON=program` in `/etc/default/echoshow-audio` (`power` again with `--uninstall`); the 2nd generation's system ignores it, its kernel always cuts the microphones |
 
 Any other `VARIANT_ID` stops the installer before it changes anything. Both systems have ALSA, avahi and a firewall
 that includes `/etc/nftables.d/*.nft`. The device must already be on the network; to change the Wi-Fi later, on the

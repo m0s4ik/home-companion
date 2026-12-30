@@ -183,14 +183,15 @@ if [ "$(id -u)" != 0 ]; then
 fi
 [ -n "$DRY" ] && say "dry run: nothing is changed"
 
-# Which device this is, from the image's VARIANT_ID (os-release): echo-show-debian writes echo-show-5,
-# thinksmart-view-debian writes none.
+# Which device this is, from the image's VARIANT_ID (os-release): echo-show-debian writes echo-show-5
+# (1st generation) or echo-show-5-gen2, thinksmart-view-debian writes none. The two Echo take the same files; the 2nd
+# generation's system ignores MUTE_BUTTON, its kernel always cuts the microphones by itself.
 # in a subshell: os-release's variables stay out of this script
 # shellcheck disable=SC1091
 VARIANT=$(. /etc/os-release 2>/dev/null && echo "${VARIANT_ID:-}") || VARIANT=
 case "$VARIANT" in
 "" | thinksmart-view) DEVICE=thinksmart ;;
-echo-show-5) DEVICE="echo" ;;
+echo-show-5 | echo-show-5-gen2) DEVICE="echo" ;;
 *) DEVICE=unknown ;;
 esac
 

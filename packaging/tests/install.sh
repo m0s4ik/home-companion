@@ -148,6 +148,15 @@ says_not "libdrm2"
 untouched
 is "the mute button's file is as it was" cmp "$ECHO_AUDIO" "$T/echoshow-audio"
 
+CASE="dry run, Echo Show 5 of the 2nd generation"
+device echo-show-5-gen2
+passes "$I" --dry-run --yes
+says "opt/home-companion-software $OPT/home-companion.new"
+says "echo-show-5.toml"
+says "home-companion.service.d/echoshow.conf"
+untouched
+device echo-show-5
+
 CASE="Echo Show 5, --web"
 stops "$I" --yes --web
 says "--web: the Echo Show 5 has no"
