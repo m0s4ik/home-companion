@@ -62,8 +62,7 @@ pub struct Msg {
     /// Tenths of a dB ([`super::measure::Score::db10`]).
     pub score: i16,
     pub bonus: i16,
-    /// How long after the sender's detection it left (for the journal: no two clocks are
-    /// compared).
+    /// How long after the sender's detection it left: no two clocks are compared.
     pub age_ms: u32,
     /// Of [`super::measure`], and for a `here` the ones above.
     pub flags: u8,

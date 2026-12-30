@@ -206,22 +206,33 @@ pub fn decode_frame_max(buf: &[u8], max: usize) -> io::Result<Option<Frame>> {
     }))
 }
 
+/// A TCP connection for a WebSocket, `timeout` on it all.
+pub fn dial(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+    let addr = (host, port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address")))?;
+    let stream = TcpStream::connect_timeout(&addr, timeout)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
+}
+
+/// The `Host` header.
+pub fn host_header(host: &str, port: u16) -> String {
+    if port == 80 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 impl WebSocket<TcpStream> {
     /// Connects to `host:port`, upgrades `path` and leaves a 1 s read timeout on the stream.
     pub fn connect(host: &str, port: u16, path: &str, timeout: Duration) -> io::Result<Self> {
-        let addr = (host, port).to_socket_addrs()?.next().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
-        })?;
-        let stream = TcpStream::connect_timeout(&addr, timeout)?;
-        stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(timeout))?;
-        let host_header = if port == 80 {
-            host.to_string()
-        } else {
-            format!("{host}:{port}")
-        };
-        let ws = WebSocket::handshake(stream, &host_header, path)?;
+        let stream = dial(host, port, timeout)?;
+        let ws = WebSocket::handshake(stream, &host_header(host, port), path)?;
         ws.stream.set_read_timeout(Some(Duration::from_secs(1)))?;
         Ok(ws)
     }

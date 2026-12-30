@@ -220,7 +220,7 @@ impl Sim {
                     seen[i].began += 1;
                     if self.rng.percent(30) {
                         let t = self.now + self.rng.to(1500);
-                        self.plan(t, i, Ev::Do(In::Committed));
+                        self.plan(t, i, Ev::Do(In::Cancelled));
                     }
                 }
                 Out::Quiet(Why::GaveWay) => seen[i].answers = false,

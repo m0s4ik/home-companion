@@ -22,7 +22,8 @@
 //! a device when the word is said again.
 //!
 //! This is the state machine alone, without clocks, threads or network: [`Nearest::step`] takes
-//! what happened and when, and says what to do. Nothing in the body uses it yet.
+//! what happened and when, and says what to do. The core drives it (`core/nearest.rs`), and
+//! [`link`] carries the messages; both only with `[wake_word] nearest_only`, off by default.
 //!
 //! The ideas are those of echo-dot-assist by Julian Imhof (MIT,
 //! github.com/Gamer92000/echo-dot-assist, `src/hassmic/arb.c`): the claim at the detection, "I
@@ -30,6 +31,7 @@
 //! out of the measure. The word's loudest frames over a low percentile is how Kiosk Satellite's
 //! score is described too. No code of either is here.
 
+pub mod link;
 pub mod measure;
 pub mod ping;
 pub mod wire;
@@ -61,6 +63,10 @@ pub const BONUS: i16 = 60;
 /// A device counts as there for this long after its last word (it says "here" every 10 minutes).
 pub const PRESENT: Duration = Duration::from_secs(25 * 60);
 pub const PEERS_MAX: usize = 16;
+/// "I am here", this often.
+pub const HERE_EVERY: Duration = Duration::from_secs(10 * 60);
+/// And no more often than this, whoever is new.
+pub const HERE_LEAST: Duration = Duration::from_secs(2);
 
 /// Who wins: the higher score, then the lower id. A total order, the same seen from any device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,9 +213,7 @@ pub enum In {
     },
     /// [`Nearest::deadline`] has come.
     Tick,
-    /// Something went to Home Assistant or was done: too late to give way.
-    Committed,
-    /// Stop, the microphone off, Talk pressed.
+    /// Stop, the microphone off, Talk pressed; or something was done already: too late to give way.
     Cancelled,
 }
 
@@ -258,6 +262,10 @@ pub struct Nearest {
     peers: Peers,
     rounds: u16,
     round: Option<Round>,
+    /// The last "I am here": when, and whether the microphone was off.
+    told: Option<(Instant, bool)>,
+    /// One is due: the link came up, a device is new.
+    tell: bool,
 }
 
 impl Nearest {
@@ -270,7 +278,25 @@ impl Nearest {
             peers: Peers::default(),
             rounds: 0,
             round: None,
+            told: None,
+            tell: false,
         }
+    }
+
+    /// The "I am here" to send now, if one is due: to ask after every step and once a second.
+    pub fn introduce(&mut self, now: Instant, mic_off: bool) -> Option<Msg> {
+        if !self.link {
+            return None;
+        }
+        if let Some((at, was_off)) = self.told {
+            let since = now.saturating_duration_since(at);
+            let due = self.tell || was_off != mic_off || since >= HERE_EVERY;
+            if !due || since < HERE_LEAST {
+                return None;
+            }
+        }
+        (self.told, self.tell) = (Some((now, mic_off)), false);
+        Some(self.here(true, mic_off))
     }
 
     /// The other devices there now (0 without the link).
@@ -278,8 +304,7 @@ impl Nearest {
         self.peers.present(now).filter(|_| self.link).count()
     }
 
-    /// "I am here", to say when the link comes up, every 10 minutes and to a new device.
-    pub fn here(&self, takes_part: bool, mic_off: bool) -> Msg {
+    fn here(&self, takes_part: bool, mic_off: bool) -> Msg {
         let mut flags = 0;
         if !takes_part {
             flags |= NOT_TAKING_PART;
@@ -316,12 +341,15 @@ impl Nearest {
     /// `out`: what to do, in order.
     pub fn step(&mut self, now: Instant, what: In, out: &mut Vec<Out>) {
         match what {
-            In::Link(up) => self.link = up,
+            In::Link(up) => {
+                self.link = up;
+                self.told = None;
+            }
             In::Msg(m) => {
                 if !self.link || m.from == self.id || m.word != self.word {
                     return;
                 }
-                self.peers.heard(&m, now);
+                self.tell |= self.peers.heard(&m, now);
             }
             In::Detected(d) => return self.detected(now, d, out),
             In::Checked { kept } => {
@@ -336,10 +364,6 @@ impl Nearest {
                 }
             }
             In::Tick => {}
-            In::Committed => {
-                self.round.take_if(|r| r.answered.is_some());
-                return;
-            }
             In::Cancelled => return self.withdraw(now, out),
         }
         self.decide(now, out);

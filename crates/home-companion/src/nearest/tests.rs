@@ -216,7 +216,7 @@ fn no_giving_way_once_something_was_done_or_a_second_has_passed() {
     t.both(heard(300), heard(200));
     let a = sent(&t.checked(0, 400, true), Won);
     t.checked(1, 410, true);
-    t.on(1, 420, In::Committed);
+    t.on(1, 420, In::Cancelled);
     assert_eq!(t.on(1, 440, In::Msg(a)), []);
 
     let mut t = Two::new();
@@ -409,4 +409,36 @@ fn the_devices_counted_are_limited_and_met_once() {
     assert_eq!(p.present(t0).count(), PEERS_MAX);
     // The last ones heard of.
     assert!(p.0.iter().all(|p| p.id >= 24));
+}
+
+#[test]
+fn a_device_says_that_it_is_here() {
+    let t0 = Instant::now();
+    let mut d = Nearest::new(1, "okay_alfred");
+    let tell = |d: &mut Nearest, s: u64, off| {
+        d.introduce(t0 + Duration::from_secs(s), off)
+            .map(|m| (m.kind, m.flags))
+    };
+    let step = |d: &mut Nearest, s: u64, what| {
+        d.step(t0 + Duration::from_secs(s), what, &mut Vec::new());
+    };
+    assert_eq!(tell(&mut d, 0, false), None, "to nobody");
+    step(&mut d, 1, In::Link(true));
+    assert_eq!(tell(&mut d, 1, false), Some((Here, 0)));
+    assert_eq!(tell(&mut d, 2, false), None);
+    // A new device; the same one again.
+    let other = Nearest::new(2, "okay_alfred").here(true, false);
+    step(&mut d, 2, In::Msg(other.clone()));
+    assert_eq!(tell(&mut d, 2, false), None, "in a moment");
+    assert_eq!(tell(&mut d, 3, false), Some((Here, 0)));
+    step(&mut d, 6, In::Msg(other));
+    assert_eq!(tell(&mut d, 6, false), None);
+    // The microphone goes off; ten minutes pass; the link comes back.
+    assert_eq!(tell(&mut d, 10, true), Some((Here, wire::MIC_OFF)));
+    assert_eq!(tell(&mut d, 609, true), None);
+    assert_eq!(tell(&mut d, 610, true), Some((Here, wire::MIC_OFF)));
+    step(&mut d, 611, In::Link(false));
+    assert_eq!(tell(&mut d, 1300, true), None);
+    step(&mut d, 1301, In::Link(true));
+    assert_eq!(tell(&mut d, 1301, false), Some((Here, 0)));
 }
