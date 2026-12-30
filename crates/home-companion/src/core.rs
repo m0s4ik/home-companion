@@ -97,6 +97,9 @@ struct WakeChecking {
     /// It stands: the check is over, or there was none, and the other devices are waited for
     /// (crate::nearest).
     kept: bool,
+    /// Heard while he thought or spoke ([`Core::interruptible`]); over his own voice.
+    interrupts: bool,
+    over_voice: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -484,6 +487,8 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// A conversation is being stopped for a new one: not idle between them.
+    interrupting: bool,
     /// This device among those that hear the same wake word (None: `Deps::nearest` is).
     nearest: Option<crate::nearest::Nearest>,
     /// When the device last stopped speaking.
@@ -618,6 +623,7 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            interrupting: false,
             nearest,
             spoke_at: None,
             wake_score: None,
@@ -802,6 +808,9 @@ impl Core {
 
     /// Back to waiting for the wake word.
     fn go_idle(&mut self) {
+        if self.interrupting {
+            return;
+        }
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;

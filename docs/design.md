@@ -360,6 +360,16 @@ poses, colours, phrases and sounds at run time.
   - **Called again**: a second detection within 8 s of a dropped one stands (`WAKE_RETRY`): who is not heard calls again
     at once. What limits this is those 8 s. Other words heard by the check (`[unk]`) exclude it too, but often there are
     none in a false detection: two of them within 8 s can open the listening.
+  - **While he thinks or speaks** it stops him, as the stop word does, and he listens (`Core::interruptible`). The old
+    answer is neither heard nor shown, and Home Assistant gets the new request once the old run is over. Only the user's
+    own request and its answer are stopped: not an announcement, a call, or an answer said with a question that waits for
+    a yes on the screen; the stop word is for those. Over a bell it stops the bell and he listens.
+  - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks a
+    detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
+    when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only
+    estimated. Else it needs the check, with the name heard in it: no helper, no answer in time, music over it or a
+    second call are not enough there. While the check runs (0.4 to 0.8 s) his voice is at a fifth, and the stop words
+    are not listened for. The detector already ran while he spoke, so only the check is new, once per detection.
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.

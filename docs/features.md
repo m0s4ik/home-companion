@@ -96,7 +96,8 @@ network you trust. Frames are made only while someone watches.
 
 Say **"Okay Alfred"**, or tap Talk: the wake word is heard on the device, and no audio leaves it before that. Your
 question goes to Home Assistant's own voice pipeline (your speech-to-text, your AI agent, your voice) and Alfred
-answers on the screen and out loud. "Stop" or "basta" interrupts him; "repeat" says the last answer again; after a
+answers on the screen and out loud. "Stop" or "basta" interrupts him, and **"Okay Alfred" over his answer**, or while
+he thinks, interrupts him and listens to you again (not while he says his own name); "repeat" says the last answer again; after a
 question of his, a "no thanks" closes it.
 
 If he woke up by mistake, **False alarm** next to Stop ends it and keeps that recording on the device, to train

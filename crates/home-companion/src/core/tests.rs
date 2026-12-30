@@ -219,6 +219,26 @@ fn courtesy_questions_do_not_open_the_microphone() {
 use super::*;
 
 #[test]
+fn his_name_in_what_he_says() {
+    let says = |text| wake::says_name("alfred", text);
+    for yes in [
+        "Sono Alfred.",
+        "Alfredo ha chiamato",
+        "ALFRED!",
+        "Mi chiamo Alfre",
+        "Porta il vino al freddo",
+        "Al. Fred.",
+    ] {
+        assert!(says(yes), "{yes}");
+    }
+    for no in ["", "Sono le dieci.", "Fa freddo", "Metto un altro timer"] {
+        assert!(!says(no), "{no}");
+    }
+    // No name known: everything may be it.
+    assert!(wake::says_name("", "Sono le dieci."));
+}
+
+#[test]
 fn a_stop_word_like_a_word_being_said_is_the_bodys_voice_near_that_word() {
     let secs = |s: f32| Some(Duration::from_secs_f32(s));
     let text = "Tè un minuto e 45 secondi; Pasta 4 minuti e 32 secondi.";

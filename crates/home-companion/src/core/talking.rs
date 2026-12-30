@@ -673,10 +673,14 @@ impl Core {
         self.mic_muted || self.mic_switch_off
     }
 
-    /// Back to waiting for the wake word, or to nothing while the microphone is switched off.
+    /// Back to waiting for the wake word, or to nothing while the microphone is switched off. With a
+    /// wake word being checked the frames still come here: they are the conversation's, if it stands
+    /// (the answer it was said over may end meanwhile).
     pub(super) fn mic_idle(&self) {
         self.d.mic.set(if self.mic_off() {
             MicMode::Off
+        } else if self.checking.is_some() {
+            MicMode::Stream
         } else {
             MicMode::Wake
         });
