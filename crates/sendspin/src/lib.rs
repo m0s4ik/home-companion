@@ -12,6 +12,8 @@
 //! a limit, and what is malformed closes the connection. It never panics.
 
 pub mod admit;
+pub mod conn;
+pub mod fake_server;
 pub mod keys;
 pub mod msg;
 pub mod noise;

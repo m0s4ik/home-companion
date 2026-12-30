@@ -983,14 +983,21 @@ impl Session {
         Ok(())
     }
 
-    fn close(&mut self, why: Why) {
+    /// The connection is gone: there is nobody to say anything to.
+    pub fn abandon(&mut self) {
         if self.is_closed() {
             return;
         }
         self.end_stream();
         self.phase = Phase::Closed;
         self.transport = None;
-        self.out.push(Action::Close(why));
+    }
+
+    fn close(&mut self, why: Why) {
+        if !self.is_closed() {
+            self.abandon();
+            self.out.push(Action::Close(why));
+        }
     }
 }
 
