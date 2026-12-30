@@ -118,6 +118,14 @@ impl Core {
     }
 
     pub(super) fn on_music(&mut self, e: crate::airplay::MusicEvent) {
+        // Said before its session was ended for another music, which it must not end in turn.
+        let news = matches!(
+            e,
+            crate::airplay::MusicEvent::Now(_) | crate::airplay::MusicEvent::Mirror(Some(_))
+        );
+        if news && self.airplay_leaving {
+            return;
+        }
         match e.clone() {
             crate::airplay::MusicEvent::Now(mut n) => {
                 if self.d.music.as_ref().is_some_and(|m| m.muted()) {
@@ -167,6 +175,7 @@ impl Core {
                 return;
             }
             crate::airplay::MusicEvent::Gone => {
+                self.airplay_leaving = false;
                 self.now_playing = None;
                 self.send_music();
                 log::info!(event = "airplay_now", playing = false; "AirPlay: session over")
@@ -180,6 +189,17 @@ impl Core {
         self.d.radio.as_ref().is_some_and(|r| r.is_on())
     }
 
+    /// Another music starts: the AirPlay session ends.
+    pub(super) fn airplay_off(&mut self, why: &str) {
+        let Some(m) = self.d.music.as_ref().filter(|m| m.session()) else {
+            return;
+        };
+        log::info!(event = "airplay_over", by = why; "the AirPlay session ends for {why}");
+        self.airplay_leaving = true;
+        m.drop_session();
+        self.now_playing = None;
+    }
+
     /// A command for the radio. One music at a time: one that starts sound ends an AirPlay
     /// session first, as the mirroring page's Stop does.
     pub(super) fn radio_command(&mut self, c: crate::radio::Command) {
@@ -188,12 +208,8 @@ impl Core {
             return;
         };
         let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
-        if starts && let Some(m) = self.d.music.as_ref().filter(|m| m.session()) {
-            log::info!(event = "radio_over_airplay"; "radio: the AirPlay session ends");
-            m.drop_session();
-            self.now_playing = None;
-        }
         if starts {
+            self.airplay_off("radio");
             self.sendspin_off("radio");
         }
         r.command(c);

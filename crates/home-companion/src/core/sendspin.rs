@@ -34,13 +34,13 @@ impl Core {
         match e {
             Event::Now(_) if self.ma.leaving => return,
             Event::Now(n) => {
-                if n.playing {
+                // Only as it starts: a new title does not end what came meanwhile.
+                if n.playing && !self.ma.now.as_ref().is_some_and(|n| n.playing) {
                     self.radio_off("music assistant");
-                    if let Some(m) = self.d.music.as_ref().filter(|m| m.session()) {
-                        log::info!(event = "sendspin_over_airplay"; "Music Assistant: the AirPlay session ends");
-                        m.drop_session();
-                    }
+                    self.airplay_off("music assistant");
                     self.now_playing = None;
+                }
+                if n.playing {
                     self.ma.paused = None;
                 } else {
                     self.ma.paused.get_or_insert_with(Instant::now);

@@ -446,6 +446,58 @@ fn turns_with_airplay() {
     d.quit();
 }
 
+/// What the phone said just before its session was ended does not end the music that ended it.
+#[test]
+fn late_news_of_airplay_ends_nothing() {
+    let d = Device::new(
+        "late",
+        With {
+            airplay: true,
+            ..With::default()
+        },
+    );
+    let mut ma = d.playing();
+    std::fs::write(d.dir.join("phone"), "").unwrap();
+    let phone = d.music(MusicSource::AirPlay, true);
+    left(&mut ma);
+    ma.idle(Duration::from_millis(200)).unwrap();
+    let now = home_companion::sendspin::Now {
+        server: "Music".into(),
+        playing: true,
+        ..Default::default()
+    };
+    d.send(CoreEvent::Sendspin(Event::Now(now)));
+    d.send(CoreEvent::Music(MusicEvent::Now(phone)));
+    std::thread::sleep(Duration::from_millis(500));
+    let last = d.latest_music().flatten().expect("a music");
+    assert_eq!((last.kind, last.playing), (MusicSource::Sendspin, true));
+    // Its next session is news again.
+    std::fs::write(d.dir.join("phone"), "").unwrap();
+    d.music(MusicSource::AirPlay, true);
+    d.quit();
+}
+
+/// A new title is not a new start: a phone that is only connected stays.
+#[test]
+fn a_new_title_does_not_send_the_phone_away() {
+    let d = Device::new(
+        "title",
+        With {
+            airplay: true,
+            ..With::default()
+        },
+    );
+    let mut ma = d.playing();
+    std::fs::write(d.dir.join("near"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    ma.title(ma.now(), "Another", "Nobody").unwrap();
+    while d.music(MusicSource::Sendspin, true).title != "Another" {}
+    std::thread::sleep(Duration::from_millis(400));
+    let starts = std::fs::read_to_string(d.dir.join("starts")).unwrap();
+    assert_eq!(starts.lines().count(), 1, "its session was ended");
+    d.quit();
+}
+
 /// They are not music: nobody leaves, and Stop at home is for the music first.
 #[test]
 fn the_background_sounds_stay() {

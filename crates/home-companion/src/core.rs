@@ -425,6 +425,8 @@ pub struct Core {
     now_playing: Option<crate::airplay::NowPlaying>,
     /// What Music Assistant plays here (core/sendspin.rs).
     ma: sendspin::MaMusic,
+    /// Its session was ended for another music, and `Gone` has not come yet.
+    airplay_leaving: bool,
     /// Its switch.
     ma_on: bool,
     /// The music last sent to the screen.
@@ -589,6 +591,7 @@ impl Core {
             airplay_on: true,
             now_playing: None,
             ma: Default::default(),
+            airplay_leaving: false,
             ma_on,
             music_shown: None,
             tape: crate::repeat::Tape::default(),
