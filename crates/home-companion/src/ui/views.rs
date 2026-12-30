@@ -34,6 +34,8 @@ pub struct AlarmLineView {
     pub time: String,
     pub days: String,
     pub on: bool,
+    /// Not the alarm itself but its next ringing, snoozed: what to cancel ("" = an alarm).
+    pub snoozed: String,
 }
 
 /// The values of the settings page.

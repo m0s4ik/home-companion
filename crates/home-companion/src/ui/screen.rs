@@ -32,7 +32,7 @@ use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
     UpdateView,
 };
-use crate::alarms::Alarm;
+use crate::alarms::{Alarm, Manner};
 use crate::brain_link::{self, BrainLink, BrainMsg, Upcoming};
 use crate::core::{CoreEvent, MirrorInfo, Phase, UiCommand, UiEvent};
 use crate::ha::hub::{HubCmd, HubMsg};
@@ -275,6 +275,8 @@ struct Desk {
     ringing_since: Option<Instant>,
     timers: Vec<TimerView>,
     alarms: Vec<Alarm>,
+    /// Those that rang and ring again.
+    snoozed: Vec<crate::timers::Snoozed>,
     undo: Option<Undo>,
     /// The sentence heard in the conversation going on, and the answer.
     heard: String,
@@ -1303,6 +1305,12 @@ impl<S: Screen> Ui<S> {
             UiCommand::Alarms(list) => {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
+            }
+            UiCommand::Snoozed(list) => {
+                self.desk.borrow_mut().snoozed = list;
+                self.refresh_home();
+                self.refresh_timers();
+                self.refresh_night_line();
             }
             UiCommand::AlarmMissed(ref time) | UiCommand::AlarmPassed(ref time) => {
                 let text = match cmd {

@@ -196,7 +196,12 @@ impl<S: Screen> Ui<S> {
             )
         });
         let ha_cards = d.ha_cards.views(l.text("ha_card_title"));
-        let alarm = crate::alarms::Alarms::from_list(d.alarms.clone())
+        let snoozed = (d.snoozed.first()).map(|s| {
+            let when = w("when_today").replace("{t}", &s.time);
+            let title = w("next_alarm").replace("{when}", &when);
+            (title, desk_ui::snoozed_until(&l, s))
+        });
+        let next = crate::alarms::Alarms::from_list(d.alarms.clone())
             .next_within(crate::alarms::Now::at(now), 24 * 60)
             .map(|(a, minutes)| {
                 let at = now + minutes as i64 * 60;
@@ -213,6 +218,7 @@ impl<S: Screen> Ui<S> {
                 };
                 (w("next_alarm").replace("{when}", &when), days)
             });
+        let alarm = snoozed.or(next);
         // The setup in Home Assistant needs the user (found by the check by itself): "Complete"
         // when an AI appeared since, otherwise something to fix. Not while Home Assistant is away
         // or cannot find the satellite: that card leads to the same page.

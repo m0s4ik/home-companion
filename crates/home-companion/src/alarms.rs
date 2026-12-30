@@ -77,6 +77,28 @@ impl Alarm {
     }
 }
 
+/// How the alarms wake somebody (Timers and alarms, under the list; `[alarms]` of settings.toml).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Manner {
+    /// "Snooze": it rings again after this many minutes.
+    pub snooze: u32,
+}
+
+/// The minutes to choose from.
+pub const SNOOZES: [u32; 3] = [5, 10, 15];
+
+impl Default for Manner {
+    fn default() -> Manner {
+        Manner { snooze: 10 }
+    }
+}
+
+/// The next of `all` after `now` (`by` 1) or before it (-1); the ends stay.
+pub fn step(all: &[u32], now: u32, by: i32) -> u32 {
+    let i = all.iter().position(|m| *m == now).unwrap_or(0) as i32;
+    all[(i + by.signum()).clamp(0, all.len() as i32 - 1) as usize]
+}
+
 /// Local time as the alarms need it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Now {

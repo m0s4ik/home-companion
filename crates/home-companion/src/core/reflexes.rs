@@ -591,7 +591,7 @@ impl Core {
                     (n, _) => self.reflex_text("reflex_timers_cancelled", &[("n", &n.to_string())]),
                 }
             }
-            Reflex::TimerLeft { name: None } => match self.d.timers.next_due() {
+            Reflex::TimerLeft { name: None } => match self.d.timers.next_timer() {
                 Some(due) => {
                     let left = crate::timers::format_left(due - now);
                     let said = self.said_duration(due - now);
@@ -654,6 +654,12 @@ impl Core {
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
                 let time = format!("{hour:02}:{minute:02}");
                 self.reflex_text("reflex_alarm_set", &[("time", &time)])
+            }
+            // The one that just rang and is to ring again, before those of tomorrow.
+            Reflex::AlarmCancel if !self.d.timers.snoozed().is_empty() => {
+                let time = self.d.timers.snoozed()[0].time.clone();
+                self.drop_snoozed(&time);
+                self.reflex_text("reflex_alarm_cancelled", &[("time", &time)])
             }
             Reflex::AlarmCancel => {
                 let next = self

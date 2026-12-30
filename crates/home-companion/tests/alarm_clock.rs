@@ -12,9 +12,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::*;
-use home_companion::alarms::{Alarms, EVERY_DAY};
+use home_companion::alarms::{Alarms, EVERY_DAY, Manner};
 use home_companion::clock::Clock;
-use home_companion::core::{Phase, UiCommand};
+use home_companion::core::{Phase, UiCommand, UiEvent};
 use home_companion::timers::Timers;
 use wyoming::fake_ha::{Scenario, Step};
 
@@ -247,4 +247,90 @@ fn an_alarm_rings_with_home_assistant_away() {
     let r = run_setup(f.setup(&Fake::at(seven() - 1), alone, vec![]));
     assert_eq!(rang(&r), [["07:00"]]);
     assert!(!r.views.contains(&Phase::Home), "{:?}", r.views);
+}
+
+/// The snoozed alarms, each time the screen was told: their names and when they ring again.
+fn snoozed(r: &Run) -> Vec<Vec<(&str, i64)>> {
+    r.ui.iter()
+        .filter_map(|c| match c {
+            UiCommand::Snoozed(l) => Some(
+                l.iter()
+                    .map(|s| (s.time.as_str(), s.due_unix as i64))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+fn snooze() -> UiEvent {
+    UiEvent::Snooze
+}
+
+/// Snoozed: silent for the minutes chosen, then an alarm again and not a timer, whatever the
+/// program and the device did meanwhile. Two at once are both snoozed.
+#[test]
+fn a_snoozed_alarm_rings_again_as_an_alarm() {
+    let f = Files::new("snooze", &[(7, 0, 0), (7, 0, EVERY_DAY)]);
+    home_companion::settings::Settings::in_dir(&f.0).save_alarms(Manner {
+        snooze: 15,
+        ..Default::default()
+    });
+    let presses = vec![press(When::View(Phase::Ringing), 500, snooze)];
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(4000), presses);
+    s.state_dir = Some(f.0.clone());
+    let r = run_setup(s);
+    let told = snoozed(&r);
+    let [(a, at), (b, _)] = told.last().unwrap()[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!((a, b), ("07:00", "07:00"));
+    assert!((seven() + 900..seven() + 904).contains(&at), "{at}");
+    // No timer row, and no ticking of a timer's last seconds.
+    let rows = |r: &Run| {
+        r.ui.iter()
+            .any(|c| matches!(c, UiCommand::Timers(t) if !t.is_empty()))
+    };
+    assert!(!rows(&r));
+    // The program starts again just before: ringing, as an alarm, till it is stopped.
+    let presses = vec![press(When::View(Phase::Ringing), 1500, stop)];
+    let r = run_setup(f.setup(&Fake::at(at - 3), quiet(6500), presses));
+    assert_eq!(snoozed(&r)[0].len(), 2);
+    assert_eq!(rang(&r), [["07:00", "07:00"]]);
+    assert!(!rows(&r) && r.cues("tick") == 0);
+    assert!(snoozed(&r).last().unwrap().is_empty());
+    let r = run_setup(f.setup(&Fake::at(at + 60), quiet(1500), vec![]));
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+}
+
+/// The alarm deleted, or switched off: its snoozed ringing goes too.
+#[test]
+fn an_alarm_deleted_does_not_ring_again() {
+    let f = Files::new("deleted", &[(7, 0, EVERY_DAY)]);
+    let presses = vec![
+        press(When::View(Phase::Ringing), 500, snooze),
+        press(When::Ms(500), 0, || UiEvent::AlarmToggle(1, false)),
+    ];
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(4000), presses));
+    let told: Vec<usize> = snoozed(&r).iter().map(Vec::len).collect();
+    assert_eq!(told, [1, 0]);
+    assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
+}
+
+/// "+1 minute" on a timer: a timer again.
+#[test]
+fn a_timer_has_one_more_minute() {
+    let presses = vec![
+        press(When::View(Phase::Home), 100, || {
+            UiEvent::TimerStart(1, Some("Pasta".into()))
+        }),
+        press(When::View(Phase::Ringing), 500, snooze),
+    ];
+    let r = run_setup(Setup::new(quiet(4000), presses));
+    let last = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Timers(t) => t.first().map(|t| t.name.clone()),
+        _ => None,
+    });
+    assert_eq!(last.as_deref(), Some("Pasta"));
+    assert!(snoozed(&r).is_empty());
 }

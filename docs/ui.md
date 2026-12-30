@@ -280,7 +280,8 @@ its ring and the gold fill) and No stays a target that wins.
   try again; home after 6 s. A conversation is drawn over any page and leaves it as it was.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
-  stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
+  stop"; band "+1 minute" (a new local timer of one minute with the same name; for an alarm "Snooze 10 min", as long as
+  chosen) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
 - **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
@@ -297,7 +298,8 @@ its ring and the gold fill) and No stays a target that wins.
   on the device (`<state_dir>/conversations.json`, mode 600), the last 7 days or 50 exchanges; Settings → "Keep
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
-  ALARMS rows (time, days, switch, delete); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
+  them how alarms ring (Snooze: 5, 10 or 15 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local

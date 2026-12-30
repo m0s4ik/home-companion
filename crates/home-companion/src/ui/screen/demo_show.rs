@@ -320,6 +320,17 @@ impl<S: Screen> Ui<S> {
                 },
             ];
             desk.ringing = vec![(eggs.clone(), "timer".into())];
+            if d.alarm == "rings" {
+                desk.ringing = vec![("07:00".into(), "alarm".into())];
+            }
+            if d.alarm == "snoozed" {
+                desk.timers.pop();
+                desk.snoozed = vec![crate::timers::Snoozed {
+                    id: "c".into(),
+                    time: "14:20".into(),
+                    due_unix: DEMO_NOW + 300.0,
+                }];
+            }
             desk.ringing_since = Some(Instant::now() - Duration::from_secs(12));
             if d.cards {
                 desk.music = Some(MusicView {
@@ -468,6 +479,7 @@ impl<S: Screen> Ui<S> {
         }
         self.screen.set_more_at_end(d.more_end);
         self.screen.set_settings_at_end(d.settings_end);
+        self.screen.set_timers_at_end(d.alarm == "end");
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
         }

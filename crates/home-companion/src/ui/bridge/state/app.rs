@@ -93,7 +93,7 @@ macro_rules! methods {
                 alarms_empty,
                 minutes,
                 undo,
-                plus_minute,
+                snooze,
                 timer_finished,
                 touch_to_stop,
                 section_device,

@@ -125,13 +125,16 @@ pub struct Demo {
     /// `--state scheduled-…`: the house commands for later on their page, by name
     /// ([`later::demo`]; "end": the page scrolled to its end).
     pub scheduled: &'static str,
+    /// `--state ringing-alarm` ("rings"), `alarm-snoozed` ("snoozed"), `alarm-settings` ("end": the
+    /// timers and alarms page at its end).
+    pub alarm: &'static str,
     /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
     /// one that did not run.
     pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 238] = [
+pub const DEMO_STATES: [&str; 241] = [
     "home",
     "cards",
     "cards-setup",
@@ -144,6 +147,9 @@ pub const DEMO_STATES: [&str; 238] = [
     "home-lost",
     "audio-down",
     "ringing",
+    "ringing-alarm",
+    "alarm-snoozed",
+    "alarm-settings",
     "reminder-due",
     "volume",
     "altro",
@@ -1175,6 +1181,19 @@ impl Demo {
             "usage-precise" => Demo {
                 usage_precise: true,
                 ..page("usage")
+            },
+            "ringing-alarm" => Demo {
+                phase: Phase::Ringing,
+                alarm: "rings",
+                ..home
+            },
+            "alarm-snoozed" => Demo {
+                alarm: "snoozed",
+                ..page("timers")
+            },
+            "alarm-settings" => Demo {
+                alarm: "end",
+                ..page("timers")
             },
             "suspend" => Demo {
                 dialog: "suspend",

@@ -437,6 +437,10 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
 - **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
 - Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart; an alarm that was ringing goes on
   for the time it had left, or leaves its card if there was none.
+- **Snooze**: 5, 10 or 15 minutes (`[alarms] snooze` of settings.toml, under the list of the alarms), said on the button
+  of the ringing page. The alarm waits as a local timer that knows it is an alarm (`Timers::snooze_alarm`): it survives a
+  restart, wakes a suspended device and rings as an alarm, but is no timer to the page, the ticking or the reflexes. It
+  goes with its alarm when that is deleted or switched off.
 - **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
   was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
   `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the

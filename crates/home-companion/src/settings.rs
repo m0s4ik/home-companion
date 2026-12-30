@@ -16,6 +16,8 @@ mod widgets;
 
 use std::path::{Path, PathBuf};
 
+use crate::alarms::{Manner, SNOOZES};
+
 /// Settings → how readily the character answers to his wake word: a step around the cutoff the
 /// detector was made with (the configuration's `wake_word.cutoff`, else the model's manifest).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -259,6 +261,34 @@ impl Settings {
         n.insert("start".into(), (start as i64).into());
         n.insert("end".into(), (end as i64).into());
         self.save_logged("night", n.into());
+    }
+
+    /// How the alarms wake somebody: a table of its own, each key by itself (a version that does
+    /// not know one keeps it).
+    pub fn alarms(&self) -> Manner {
+        let t = self
+            .table()
+            .and_then(|t| t.get("alarms")?.as_table().cloned())
+            .unwrap_or_default();
+        let one_of = |k: &str, all: &[u32], d: u32| {
+            (t.get(k).and_then(|v| v.as_integer()))
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| all.contains(n))
+                .unwrap_or(d)
+        };
+        let d = Manner::default();
+        Manner {
+            snooze: one_of("snooze", &SNOOZES, d.snooze),
+        }
+    }
+
+    pub fn save_alarms(&self, m: Manner) {
+        let mut t = self
+            .table()
+            .and_then(|t| t.get("alarms")?.as_table().cloned())
+            .unwrap_or_default();
+        t.insert("snooze".into(), (m.snooze as i64).into());
+        self.save_logged("alarms", t.into());
     }
 
     /// Settings → "Salva le conversazioni" (history.rs); on by default.

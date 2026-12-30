@@ -83,6 +83,16 @@ pub struct TimerView {
     pub due_unix: f64,
 }
 
+/// An alarm that rang and was snoozed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snoozed {
+    pub id: String,
+    /// The alarm's time ("07:00").
+    pub time: String,
+    /// When it rings again (seconds since the epoch).
+    pub due_unix: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct Timers {
     list: Vec<Timer>,
@@ -241,19 +251,31 @@ impl Timers {
             .min_by(f64::total_cmp)
     }
 
+    /// The same, a timer only: no snoozed alarm.
+    pub fn next_timer(&self) -> Option<f64> {
+        self.timers()
+            .filter(|t| t.active)
+            .map(|t| t.due_unix)
+            .min_by(f64::total_cmp)
+    }
+
+    /// Those that have not rung and are not an alarm's.
+    fn timers(&self) -> impl Iterator<Item = &Timer> {
+        self.list.iter().filter(|t| !t.finished_locally && !t.alarm)
+    }
+
     /// A running timer is in its last [`FINAL_SECONDS`] (the soft tick each second).
     pub fn in_final_seconds(&self, now: f64) -> bool {
-        self.list.iter().any(|t| {
+        self.timers().any(|t| {
             let left = t.due_unix - now;
-            t.active && !t.finished_locally && left > 0.0 && left <= FINAL_SECONDS as f64
+            t.active && left > 0.0 && left <= FINAL_SECONDS as f64
         })
     }
 
     /// The ids of the timers shown with this name (a reflex's "il timer della pasta"), any case.
     pub fn named(&self, name: &str) -> Vec<String> {
-        self.list
-            .iter()
-            .filter(|t| !t.finished_locally && t.label().to_lowercase() == name.to_lowercase())
+        self.timers()
+            .filter(|t| t.label().to_lowercase() == name.to_lowercase())
             .map(|t| t.id.clone())
             .collect()
     }
@@ -281,9 +303,9 @@ impl Timers {
     }
 
     /// The timers for the screen, soonest first; rung timers are left out (the ringing screen
-    /// shows them).
+    /// shows them), and so are the alarms ([`Timers::snoozed`]).
     pub fn rows(&self, now: f64) -> Vec<TimerView> {
-        let mut v: Vec<&Timer> = self.list.iter().filter(|t| !t.finished_locally).collect();
+        let mut v: Vec<&Timer> = self.timers().collect();
         v.sort_by(|a, b| a.remaining(now).total_cmp(&b.remaining(now)));
         v.into_iter()
             .map(|t| {
@@ -333,6 +355,32 @@ impl Timers {
             self.save();
         }
         id
+    }
+
+    /// An alarm that rang, by its name: it rings again in `seconds`. A version that knows no
+    /// snoozing finds an alarm not yet due in the file, and rings it too.
+    pub fn snooze_alarm(&mut self, name: String, seconds: u64, now: f64) -> String {
+        let id = self.start_alarm(name, now);
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.due_unix = now + seconds as f64;
+            t.total_seconds = seconds;
+            self.save();
+        }
+        id
+    }
+
+    /// The snoozed alarms, soonest first (not one that is due and waits for a conversation to end).
+    pub fn snoozed(&self) -> Vec<Snoozed> {
+        let mut v: Vec<Snoozed> = (self.list.iter())
+            .filter(|t| t.alarm && !t.finished_locally && t.total_seconds > 0)
+            .map(|t| Snoozed {
+                id: t.id.clone(),
+                time: t.label(),
+                due_unix: t.due_unix,
+            })
+            .collect();
+        v.sort_by(|a, b| a.due_unix.total_cmp(&b.due_unix));
+        v
     }
 
     pub fn is_alarm(&self, id: &str) -> bool {
@@ -536,6 +584,21 @@ mod tests {
         std::fs::write(&path, old).unwrap();
         assert_eq!(Timers::load(&path, 600, 1300.0).1.kept, 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_snoozed_alarm_is_no_timer() {
+        let mut t = Timers::in_memory();
+        let id = t.snooze_alarm("07:00".into(), 600, 1000.0);
+        assert!(t.is_alarm(&id));
+        assert_eq!(t.snoozed()[0].due_unix, 1600.0);
+        // Not among the timers, their last seconds or their names, but the device wakes for it.
+        assert!(t.rows(1000.0).is_empty() && t.named("07:00").is_empty());
+        assert!(!t.in_final_seconds(1595.0) && t.next_timer().is_none());
+        assert_eq!(t.next_due(), Some(1600.0));
+        assert_eq!(t.due(1600.0), [id.clone()]);
+        t.mark_rung(&id);
+        assert!(t.snoozed().is_empty(), "it rings");
     }
 
     #[test]

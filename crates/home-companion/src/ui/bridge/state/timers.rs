@@ -9,11 +9,12 @@ macro_rules! methods {
             let v: Vec<slint::SharedString> = letters.iter().map(|s| s.into()).collect();
             self.global::<$m::TimersState>().set_day_letters(model!(v))
         }
-        fn set_ringing(&self, name: &str, since: &str, alarm: bool) {
+        fn set_ringing(&self, name: &str, since: &str, alarm: bool, snooze: &str) {
             let state = self.global::<$m::TimersState>();
             state.set_ringing_name(name.into());
             state.set_ringing_since(since.into());
             state.set_ringing_alarm(alarm);
+            state.set_snooze_label(snooze.into());
         }
         fn set_timer_rows(&self, rows: &[TimerLineView]) {
             let v: Vec<$m::TimerRow> = rows
@@ -37,6 +38,7 @@ macro_rules! methods {
                     time: r.time.as_str().into(),
                     days: r.days.as_str().into(),
                     on: r.on,
+                    snoozed: r.snoozed.as_str().into(),
                 })
                 .collect();
             self.global::<$m::TimersState>().set_alarm_rows(model!(v))
@@ -77,8 +79,25 @@ macro_rules! methods {
             self.global::<$m::TimersState>()
                 .on_alarm_delete(move |id| f(id.max(0) as u32))
         }
-        fn on_snooze(&self, f: impl Fn() + 'static) {
-            self.global::<$m::TimersState>().on_snooze(f)
+        fn set_timers_at_end(&self, end: bool) {
+            self.global::<$m::TimersState>().set_timers_at_end(end)
+        }
+        fn on_snoozed(&self, f: impl Fn() + 'static) {
+            self.global::<$m::TimersState>().on_snoozed(f)
+        }
+        fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str) {
+            let state = self.global::<$m::TimersState>();
+            state.set_snooze(m.snooze as i32);
+            state.set_snooze_text(snooze.into());
+        }
+        fn get_alarm_manner(&self) -> crate::alarms::Manner {
+            let state = self.global::<$m::TimersState>();
+            crate::alarms::Manner {
+                snooze: state.get_snooze().max(0) as u32,
+            }
+        }
+        fn on_snooze_step(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::TimersState>().on_snooze_step(f)
         }
     };
 }

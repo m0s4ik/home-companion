@@ -19,12 +19,19 @@ export struct AlarmRow {
     time: string,
     days: string,
     on: bool,
+    // One that rang and rings again, by the timer it waits as ("" = an alarm).
+    snoozed: string,
 }
 
 export global TimersState {
     // A finished timer: its name, how long ago ("Ready for 0:12").
     in property <string> ringing-name: "Pasta";
     in property <string> ringing-since: "";
+    // "Snooze 10 min", or a timer's "+1 minute".
+    in property <string> snooze-label: "+1 minute";
+    // How the alarms wake somebody: minutes, and in words.
+    in property <int> snooze: 10;
+    in property <string> snooze-text: "10 min";
     // An alarm rings, not a timer.
     in property <bool> ringing-alarm: false;
     in property <[TimerRow]> timer-rows: [];
@@ -41,6 +48,10 @@ export global TimersState {
     callback alarm-save(int, int, int);
     callback alarm-toggled(int, bool);
     callback alarm-delete(int);
-    // A ringing timer: one more minute.
-    callback snooze();
+    // The page scrolled to its end (the screenshots).
+    in property <bool> timers-at-end: false;
+    // What rings, again later: a timer in a minute, an alarm after the minutes chosen.
+    callback snoozed();
+    // Its minutes, one choice up or down.
+    callback snooze-step(int);
 }

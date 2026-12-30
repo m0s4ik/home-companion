@@ -139,19 +139,10 @@ impl Core {
                 }
                 self.refresh_rows(true);
             }
-            UiEvent::Snooze => {
-                if self.phase == Phase::Ringing {
-                    let name = self
-                        .ringing
-                        .first()
-                        .and_then(|id| self.d.timers.get(id))
-                        .map(|t| t.label());
-                    self.stop_bell();
-                    let now = self.now();
-                    let id = self.d.timers.start_local(name, 60, now);
-                    log::info!(event = "timer_snoozed", id = id.as_str(); "one more minute: {id}");
-                    self.refresh_rows(true);
-                }
+            UiEvent::Snooze => self.snooze(),
+            UiEvent::Alarms(m) => {
+                log::info!(event = "alarm_manner"; "alarms: {m:?}");
+                self.watch.manner = m;
             }
             UiEvent::AlarmSave(h, m, days) => {
                 let id = self.d.alarms.add(h, m, days);
@@ -160,6 +151,10 @@ impl Core {
             }
             UiEvent::AlarmToggle(id, on) => {
                 self.d.alarms.set_on(id, on);
+                let time = (self.d.alarms.list().iter().find(|a| a.id == id)).map(|a| a.time());
+                if let Some(time) = time.filter(|_| !on) {
+                    self.drop_snoozed(&time);
+                }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
             UiEvent::NextReminder(at) => self.watch.reminder = at,
@@ -168,7 +163,9 @@ impl Core {
                 self.refresh_stop_listening();
             }
             UiEvent::AlarmDelete(id) => {
-                self.d.alarms.remove(id);
+                if let Some(a) = self.d.alarms.remove(id) {
+                    self.drop_snoozed(&a.time());
+                }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
             UiEvent::CountdownTick => {

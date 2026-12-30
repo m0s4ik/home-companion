@@ -12,6 +12,9 @@ pub(super) struct Watch {
     settled: bool,
     /// The last look: the wall clock and the steady one, to see the time jump.
     looked: Option<(f64, Instant)>,
+    pub(super) manner: crate::alarms::Manner,
+    /// The snoozed alarms last sent to the screen.
+    snoozed: Vec<crate::timers::Snoozed>,
     /// The brain's next reminder (UiEvent::NextReminder).
     pub(super) reminder: Option<i64>,
 }
@@ -226,11 +229,49 @@ impl Core {
         }
     }
 
+    /// "Snooze", "+1 minute": what rings stops, and each rings again as what it is.
+    pub(super) fn snooze(&mut self) {
+        if self.phase != Phase::Ringing {
+            return;
+        }
+        let rang: Vec<(Option<String>, bool)> = (self.ringing.iter())
+            .filter_map(|id| self.d.timers.get(id))
+            .map(|t| (t.name.clone(), t.alarm))
+            .collect();
+        self.stop_bell();
+        let now = self.now();
+        for (name, alarm) in rang {
+            let (id, seconds) = if alarm {
+                let s = self.watch.manner.snooze as u64 * 60;
+                let name = name.unwrap_or_default();
+                (self.d.timers.snooze_alarm(name, s, now), s)
+            } else {
+                (self.d.timers.start_local(name, 60, now), 60)
+            };
+            log::info!(event = "timer_snoozed", id = id.as_str(), alarm = alarm, seconds = seconds; "{id} rings again in {seconds} s");
+        }
+        self.refresh_rows(true);
+    }
+
+    /// The alarm of this time is gone, or off: it does not ring again if it was snoozed.
+    pub(super) fn drop_snoozed(&mut self, time: &str) {
+        for s in self.d.timers.snoozed().iter().filter(|s| s.time == time) {
+            self.d.timers.cancel(&s.id);
+            log::info!(event = "timer_cancelled", id = s.id.as_str(), by = "alarm"; "snoozed alarm {time}: not again");
+        }
+        self.refresh_rows(true);
+    }
+
     pub(super) fn refresh_rows(&mut self, force: bool) {
         let rows = self.d.timers.rows(self.now());
         if force || rows != self.last_rows {
             self.last_rows = rows.clone();
             self.ui(UiCommand::Timers(rows));
+        }
+        let snoozed = self.d.timers.snoozed();
+        if snoozed != self.watch.snoozed {
+            self.watch.snoozed = snoozed.clone();
+            self.ui(UiCommand::Snoozed(snoozed));
         }
     }
 }

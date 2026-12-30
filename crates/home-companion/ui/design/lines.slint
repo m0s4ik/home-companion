@@ -85,6 +85,8 @@ export component AlarmLine inherits Rectangle {
     in property <string> days;
     in property <bool> on;
     in property <bool> first: false;
+    // It rang and rings again: nothing to switch, only to cancel.
+    in property <bool> snoozed: false;
     callback toggled(bool);
     callback delete();
     height: 88px;
@@ -111,7 +113,7 @@ export component AlarmLine inherits Rectangle {
     }
     Text {
         x: 72px + time-text.preferred-width + 24px;
-        width: parent.width - self.x - 200px;
+        width: parent.width - self.x - (root.snoozed ? 88px : 200px);
         height: parent.height;
         text: root.days;
         font-size: Fit.text(24px);
@@ -119,7 +121,7 @@ export component AlarmLine inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    Toggle {
+    if !root.snoozed: Toggle {
         x: parent.width - 192px;
         y: 12px;
         on: root.on;

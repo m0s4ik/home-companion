@@ -21,7 +21,7 @@ use crate::conversation::{AnswerPolicy, Conversation, Record, Swallow, Trigger};
 use crate::cues::Cues;
 use crate::reflex::{ReflexEvent, Reflexes};
 use crate::settings::{Settings, WakeSensitivity};
-use crate::timers::{TimerView, Timers, now_unix};
+use crate::timers::{Snoozed, TimerView, Timers, now_unix};
 use crate::volume::{Volume, VolumeRequest};
 use reflex::Command as Reflex;
 use reflex::proto::Request as ReflexRequest;
@@ -662,6 +662,7 @@ impl Core {
             self.airplay_on = s.airplay_on();
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
+            self.watch.manner = s.alarms();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
             }
