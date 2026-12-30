@@ -131,13 +131,9 @@ const REPLY_TIMEOUT: i64 = 1_000_000;
 /// specification wants at most ten seconds.
 const PERIOD_FIRST: i64 = 500_000;
 const PERIOD: i64 = 8_000_000;
-/// Bursts before the longer period.
-const FIRST_BURSTS: u32 = 4;
-/// The clock is known when its error is below this, in microseconds…
-const READY_ERROR: f64 = 5_000.0;
-/// …after this many good bursts.
-const READY_COUNT: u32 = 2;
-
+/// Bursts before the longer period: about eight seconds of them, which on a slow Wi-Fi halve the
+/// error that is left.
+const FIRST_BURSTS: u32 = 16;
 /// Asks the time and keeps the filter.
 #[derive(Debug, Clone, Default)]
 pub struct ClockSync {
@@ -162,9 +158,11 @@ impl ClockSync {
         &self.filter
     }
 
-    /// Whether times can be converted well enough to play.
+    /// Whether times can be converted, so that the server may send audio: after one good burst, as the
+    /// specification says. Waiting for a small error would leave the player out for half a minute on
+    /// an ordinary Wi-Fi; what is left of it goes away while it plays, by a few frames at a time.
     pub fn is_ready(&self) -> bool {
-        self.filter.count() >= READY_COUNT && self.filter.error_us() < READY_ERROR
+        self.filter.count() >= 1
     }
 
     /// When the last good burst ended.
@@ -255,6 +253,8 @@ mod tests {
         ppm: f64,
         now: i64,
         seed: u64,
+        /// The shortest delay of a message and how much longer it may be, in microseconds.
+        delays: (i64, u64),
     }
 
     impl World {
@@ -264,6 +264,7 @@ mod tests {
                 ppm,
                 now: 1_000_000,
                 seed: 7,
+                delays: (500, 4000),
             }
         }
 
@@ -271,13 +272,12 @@ mod tests {
             (local as f64 * (1.0 + self.ppm * 1e-6) + self.offset).round() as i64
         }
 
-        /// A delay: 0.5 ms and up to 4 more.
         fn delay(&mut self) -> i64 {
             self.seed = self
                 .seed
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);
-            500 + ((self.seed >> 33) % 4000) as i64
+            self.delays.0 + ((self.seed >> 33) % self.delays.1) as i64
         }
 
         /// Runs the synchronization for a while; how many measurements the filter took.
@@ -319,6 +319,34 @@ mod tests {
             assert!(sync.is_ready(), "{offset}");
             w.run(&mut sync, 60_000_000);
             assert!(w.error(&sync, 0) < 1000, "{offset}: {}", w.error(&sync, 0));
+        }
+    }
+
+    #[test]
+    fn on_a_slow_wifi_it_is_ready_in_seconds_and_gets_better() {
+        // The shortest delay each way and how much longer it may be; then the limits: until ready, and
+        // the error then and half a minute later, a second ahead. In milliseconds.
+        for (delays, ready, first, later) in [
+            ((500, 4_000), 100, 2, 2),
+            ((10_000, 10_000), 500, 5, 3),
+            ((20_000, 20_000), 1_000, 10, 5),
+            ((50_000, 50_000), 2_000, 25, 12),
+        ] {
+            for seed in 0..50 {
+                let mut w = World::new(5e8, 50.0);
+                (w.seed, w.delays) = (seed * 7919 + 1, delays);
+                let mut sync = ClockSync::default();
+                while !sync.is_ready() {
+                    w.run(&mut sync, 1);
+                }
+                let what = format!("{delays:?}, {seed}");
+                assert!(w.now - 1_000_000 < ready * 1000, "{what}: {}", w.now);
+                let error = w.error(&sync, 1_000_000);
+                assert!(error < first * 1000, "{what}: {error} at first");
+                w.run(&mut sync, 30_000_000);
+                let error = w.error(&sync, 1_000_000);
+                assert!(error < later * 1000, "{what}: {error} later");
+            }
         }
     }
 
@@ -410,7 +438,7 @@ mod tests {
         let mut w = World::new(0.0, 0.0);
         let mut sync = ClockSync::default();
         let fed = w.run(&mut sync, 100_000_000);
-        assert!((12..=20).contains(&fed), "{fed}");
+        assert!((24..=30).contains(&fed), "{fed}");
         // And a server that never answers gets one question a period, not a stream of them.
         let mut asked = 0;
         for ms in 0..60_000 {
