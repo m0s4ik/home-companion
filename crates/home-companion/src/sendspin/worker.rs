@@ -1,0 +1,810 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The `sendspin` thread: it waits in `poll` for the port, the connections, the announcement's child and
+//! the handle's commands, and does what the sessions say. The playback thread never waits for it.
+//!
+//! It must not bring the body down with it: a panic ends its connections, and it starts afresh.
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use ::sendspin::admit::{Refusals, Room, make_room};
+use ::sendspin::conn::{Conn, Ended};
+use ::sendspin::msg::{Controls, Format, Goodbye, Hello, MAX_NAME, Track, clip};
+use ::sendspin::noise::Wire;
+use ::sendspin::session::{Config, Context, Event as Heard, Why};
+use ::sendspin::store::Store;
+use audio::raw_micros;
+
+use super::announce::{Announcer, PROGRAM};
+use super::output::{BUFFER, Output};
+use super::{
+    CONSENT_FOR, Command, Event, Events, Now, STATE_FILE, SendspinCfg, Setup, Shown, lock,
+};
+
+/// How long before its time the first audio must be here: the pcm may have to open first.
+const LEAD_MS: u16 = 500;
+/// How far ahead the server should keep us, for a Wi-Fi that stops for a moment.
+const MIN_BUFFER_MS: u16 = 500;
+
+/// How often the way home is looked at, in microseconds: the device's address may change.
+const LOOK: i64 = 30_000_000;
+/// The first wait after the port could not be opened, and the longest.
+const RETRY: i64 = 5_000_000;
+const MAX_RETRY: i64 = 300_000_000;
+/// After our goodbye the server has this long to close.
+const LINGER: i64 = 500_000;
+/// Connections that are over and wait for that, at most.
+const MAX_LINGERING: usize = 8;
+/// Blocks wait for the output's clock: how often it is asked.
+const PUMP: i64 = 10_000;
+/// The port could not give a connection (no more file descriptors): it is left alone this long.
+const DEAF: i64 = 1_000_000;
+
+/// All that the thread is given.
+pub(super) struct World {
+    pub cfg: SendspinCfg,
+    pub setup: Setup,
+    pub player: audio::Player,
+    pub events: Events,
+    pub commands: Receiver<Command>,
+    pub woken: UnixStream,
+    pub shown: Arc<Shown>,
+}
+
+/// What the body wants: it outlives a panic.
+struct Wanted {
+    on: bool,
+    volume: u8,
+    ducked: bool,
+}
+
+pub(super) fn run(world: World) {
+    let mut wanted = Wanted {
+        on: true,
+        volume: world.setup.volume.min(100),
+        ducked: false,
+    };
+    let mut wait = RETRY;
+    loop {
+        let started = raw_micros();
+        let done = catch_unwind(AssertUnwindSafe(|| {
+            Worker::new(&world, &mut wanted)?.work();
+            io::Result::Ok(())
+        }));
+        world.shown.playing.store(false, Ordering::Relaxed);
+        *lock(&world.shown.address) = None;
+        let why = match done {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => format!("{STATE_FILE}: {e}"),
+            Err(_) => "a bug (the panic above)".into(),
+        };
+        (world.events)(Event::Gone);
+        if raw_micros() - started > MAX_RETRY {
+            wait = RETRY;
+        }
+        log::error!(event = "sendspin_error"; "Music Assistant: {why}; again in {} s", wait / 1_000_000);
+        if !pause(&world, &mut wanted, wait) {
+            return;
+        }
+        wait = (wait * 2).min(MAX_RETRY);
+    }
+}
+
+/// Lets the time pass, minding the commands. False: to stop.
+fn pause(world: &World, wanted: &mut Wanted, micros: i64) -> bool {
+    let end = Instant::now() + Duration::from_micros(micros.unsigned_abs());
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match world.commands.recv_timeout(left) {
+            Ok(Command::Duck(on)) => wanted.ducked = on,
+            Ok(Command::Volume(v)) => wanted.volume = v.min(100),
+            Ok(Command::Enabled(on)) => wanted.on = on,
+            Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return false,
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => return true,
+        }
+    }
+}
+
+/// The way to Home Assistant, which is the home network.
+struct Home {
+    place: (String, u16),
+    /// Its addresses, once found: IPv4 first, which every server speaks.
+    found: Vec<SocketAddr>,
+}
+
+impl Home {
+    /// The device's address there. Nothing is sent: connecting a UDP socket only picks the route.
+    /// The name is looked up only while it is not known.
+    fn address(&mut self) -> io::Result<SocketAddr> {
+        if self.found.is_empty() {
+            let (host, port) = &self.place;
+            self.found = (host.as_str(), *port).to_socket_addrs()?.collect();
+            self.found.sort_by_key(SocketAddr::is_ipv6);
+        }
+        let mut why = io::Error::from(ErrorKind::NotFound);
+        for target in &self.found {
+            let any: SocketAddr = if target.is_ipv4() {
+                ([0, 0, 0, 0], 0).into()
+            } else {
+                ([0u16; 8], 0).into()
+            };
+            let way = UdpSocket::bind(any).and_then(|s| {
+                s.connect(target)?;
+                s.local_addr()
+            });
+            match way {
+                Ok(a) => return Ok(a),
+                Err(e) => why = e,
+            }
+        }
+        self.found.clear();
+        Err(why)
+    }
+}
+
+struct Peer {
+    number: u64,
+    socket: TcpStream,
+    conn: Conn,
+    /// Once it has the player.
+    name: String,
+    track: Track,
+    controls: Controls,
+    /// The question on the screen: about whom, and until when.
+    asked: Option<(String, i64)>,
+    /// It is over; until when the server may take to close.
+    until: Option<i64>,
+    /// The socket is of no use any more.
+    gone: bool,
+}
+
+struct Worker<'a> {
+    world: &'a World,
+    wanted: &'a mut Wanted,
+    config: Config,
+    store: Store,
+    refusals: Refusals,
+    home: Home,
+    listener: Option<TcpListener>,
+    /// The device's address the listener is on.
+    listening: Option<SocketAddr>,
+    look_at: i64,
+    retry: i64,
+    deaf_until: i64,
+    announcer: Option<Announcer>,
+    peers: Vec<Peer>,
+    accepted: u64,
+    output: Output,
+    /// The connection whose stream is in the output.
+    sounding: Option<u64>,
+    muted: bool,
+    /// What the core knows.
+    told: Option<Now>,
+    said_incompatible: bool,
+    stopping: Option<i64>,
+}
+
+/// What `poll` waits for, in its order; then the peers.
+struct Ready {
+    woken: bool,
+    calls: bool,
+    announcer: bool,
+    peers: Vec<bool>,
+}
+
+impl<'a> Worker<'a> {
+    fn new(world: &'a World, wanted: &'a mut Wanted) -> io::Result<Worker<'a>> {
+        let (cfg, setup) = (&world.cfg, &world.setup);
+        let name = if cfg.name.is_empty() {
+            &setup.name
+        } else {
+            &cfg.name
+        };
+        let config = Config {
+            wire: Wire::default(),
+            hello: Hello {
+                name: clip(name, MAX_NAME).into(),
+                product: "home-companion".into(),
+                manufacturer: "home-companion".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                formats: vec![Format::MONO, Format::STEREO],
+                buffer_capacity: BUFFER as u32,
+                unpaired: true,
+            },
+            lead_ms: LEAD_MS,
+            min_buffer_ms: MIN_BUFFER_MS,
+        };
+        let mut output = Output::new(world.player.clone(), cfg.output_latency_ms, cfg.duck);
+        output.duck(wanted.ducked);
+        Ok(Worker {
+            world,
+            wanted,
+            config,
+            store: Store::open(&setup.state_dir.join(STATE_FILE))?,
+            refusals: Refusals::default(),
+            home: Home {
+                place: setup.home.clone(),
+                found: Vec::new(),
+            },
+            listener: None,
+            listening: None,
+            look_at: i64::MIN,
+            retry: RETRY,
+            deaf_until: i64::MIN,
+            announcer: None,
+            peers: Vec::new(),
+            accepted: 0,
+            output,
+            sounding: None,
+            muted: false,
+            told: None,
+            said_incompatible: false,
+            stopping: None,
+        })
+    }
+
+    /// Until it is told to stop.
+    fn work(&mut self) {
+        let mut buffer = vec![0; 16 * 1024];
+        loop {
+            let now = raw_micros();
+            if self
+                .stopping
+                .is_some_and(|end| now >= end || self.peers.is_empty())
+            {
+                self.output.end();
+                return;
+            }
+            if self.wanted.on && now >= self.look_at {
+                self.look(now);
+            }
+            if let Some(a) = &mut self.announcer {
+                a.tick(now);
+            }
+            let ready = self.wait();
+            if ready.woken {
+                self.commands();
+            }
+            if ready.announcer
+                && let Some(a) = &mut self.announcer
+            {
+                a.on_ready(raw_micros());
+            }
+            for (i, readable) in ready.peers.into_iter().enumerate() {
+                self.serve(i, readable, &mut buffer);
+            }
+            if ready.calls {
+                self.accept();
+            }
+            self.settle();
+            self.end_questions();
+            self.write();
+            // What the end of a connection brought.
+            self.settle();
+            self.output.pump();
+            self.tell();
+        }
+    }
+
+    // --- Waiting ---
+
+    fn wait(&mut self) -> Ready {
+        let now = raw_micros();
+        let poll = |fd: RawFd, events| libc::pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        // A negative descriptor is skipped.
+        let deaf = now < self.deaf_until;
+        let port = self.listener.as_ref().filter(|_| !deaf);
+        let port = port.map_or(-1, |l| l.as_raw_fd());
+        let child = self.announcer.as_ref().and_then(Announcer::fd);
+        let mut fds = vec![
+            poll(self.world.woken.as_raw_fd(), libc::POLLIN),
+            poll(port, libc::POLLIN),
+            poll(child.unwrap_or(-1), libc::POLLIN),
+        ];
+        fds.extend(self.peers.iter().map(|p| {
+            let out = if p.conn.pending().is_empty() {
+                0
+            } else {
+                libc::POLLOUT
+            };
+            poll(p.socket.as_raw_fd(), libc::POLLIN | out)
+        }));
+
+        let next = [
+            self.wanted.on.then_some(self.look_at),
+            deaf.then_some(self.deaf_until),
+            self.announcer.as_ref().and_then(Announcer::next_tick),
+            self.stopping,
+            self.output.waits().then_some(now + PUMP),
+        ];
+        let peers = self.peers.iter().flat_map(|p| {
+            let asked = p.asked.as_ref().map(|(_, until)| *until);
+            [p.conn.next_tick(), asked, p.until]
+        });
+        let next = next.into_iter().chain(peers).flatten().min();
+        // Rounded up: a millisecond late is better than a turn for nothing.
+        let wait = next.map_or(-1, |t| {
+            (t.saturating_sub(now).clamp(0, 60_000_000) / 1000 + 1) as i32
+        });
+        // SAFETY: the pointer and the length are those of the vector.
+        unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait) };
+        let ready = |f: &libc::pollfd| f.revents != 0;
+        Ready {
+            woken: ready(&fds[0]),
+            calls: ready(&fds[1]),
+            announcer: ready(&fds[2]),
+            peers: fds[3..].iter().map(ready).collect(),
+        }
+    }
+
+    // --- The port ---
+
+    /// Listens where the home network is, there only; again elsewhere when the address changes.
+    fn look(&mut self, now: i64) {
+        let done = self.home.address().and_then(|mut a| {
+            if self.listening.is_some_and(|l| l.ip() == a.ip()) {
+                return Ok(());
+            }
+            if !httpd::is_private(a.ip()) {
+                return Err(io::Error::other(
+                    "the way to Home Assistant is not a home network",
+                ));
+            }
+            a.set_port(self.world.cfg.port);
+            // The old one first: it has the port.
+            self.close_port();
+            let listener = TcpListener::bind(a)?;
+            listener.set_nonblocking(true)?;
+            let a = listener.local_addr()?;
+            log::info!(event = "sendspin", addr = a.to_string().as_str(); "Music Assistant: \"{}\" listens on {a}", self.config.hello.name);
+            // On the loopback (a test, a simulator beside its Home Assistant) nobody could follow it.
+            if !a.ip().is_loopback() {
+                let name = &self.config.hello.name;
+                self.announcer = Some(Announcer::new(Path::new(PROGRAM), name, a.port()));
+            }
+            self.listener = Some(listener);
+            self.listening = Some(a);
+            *lock(&self.world.shown.address) = self.listening;
+            Ok(())
+        });
+        match done {
+            Ok(()) => {
+                self.retry = RETRY;
+                self.look_at = now + LOOK;
+            }
+            // The network is away for a moment: the port stays for when it is back.
+            Err(e) if self.listening.is_some() => {
+                log::debug!("Music Assistant: the home network: {e}");
+                self.look_at = now + LOOK;
+            }
+            Err(e) => {
+                log::warn!(event = "sendspin_error"; "Music Assistant: not listening: {e}; again in {} s", self.retry / 1_000_000);
+                self.look_at = now + self.retry;
+                self.retry = (self.retry * 2).min(MAX_RETRY);
+            }
+        }
+    }
+
+    fn close_port(&mut self) {
+        self.announcer = None;
+        self.listener = None;
+        self.listening = None;
+        *lock(&self.world.shown.address) = None;
+    }
+
+    fn accept(&mut self) {
+        let Some(listener) = &self.listener else {
+            return;
+        };
+        let (socket, from) = match listener.accept() {
+            Ok(a) => a,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+            Err(e) => {
+                log::debug!("Music Assistant: accept: {e}");
+                self.deaf_until = raw_micros() + DEAF;
+                return;
+            }
+        };
+        if !httpd::is_private(from.ip()) {
+            log::debug!("Music Assistant: a call from outside the home network: closed");
+            return;
+        }
+        if socket.set_nonblocking(true).is_err() || socket.set_nodelay(true).is_err() {
+            return;
+        }
+        let vault = self.store.vault();
+        let open = self.peers.iter().enumerate();
+        let open = open.filter(|(_, p)| p.until.is_none());
+        let (places, seats): (Vec<_>, Vec<_>) = open.map(|(i, p)| (i, p.conn.seat(vault))).unzip();
+        match make_room(&seats) {
+            Room::Free => {}
+            Room::Close(n) => {
+                self.peers.remove(places[n]);
+            }
+            Room::None => return,
+        }
+        let (volume, now) = (self.wanted.volume, raw_micros());
+        self.peers.push(Peer {
+            number: self.accepted,
+            socket,
+            conn: Conn::new(self.config.clone(), volume, self.muted, now),
+            name: String::new(),
+            track: Track::default(),
+            controls: Controls::default(),
+            asked: None,
+            until: None,
+            gone: false,
+        });
+        self.accepted += 1;
+    }
+
+    // --- The connections ---
+
+    fn serve(&mut self, i: usize, readable: bool, buffer: &mut [u8]) {
+        let others = self.peers.iter().enumerate().filter(|(n, _)| *n != i);
+        let holder = others.filter_map(|(_, p)| p.conn.session()?.holds()).next();
+        let p = &mut self.peers[i];
+        if readable {
+            match p.socket.read(buffer) {
+                Ok(n) if n > 0 => {
+                    let context = Context {
+                        now: raw_micros(),
+                        vault: self.store.vault(),
+                        holder: holder.as_ref(),
+                    };
+                    // After the end it throws them away.
+                    p.conn.on_bytes(&buffer[..n], &context);
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                _ => {
+                    p.conn.on_closed();
+                    p.gone = true;
+                }
+            }
+        }
+        let now = raw_micros();
+        if p.conn.next_tick().is_some_and(|t| t <= now) {
+            p.conn.tick(now);
+        }
+    }
+
+    /// Does what the sessions say, and what that brings.
+    fn settle(&mut self) {
+        loop {
+            let mut quiet = true;
+            for i in 0..self.peers.len() {
+                for e in self.peers[i].conn.take_events() {
+                    quiet = false;
+                    self.on_event(i, e);
+                }
+            }
+            if quiet {
+                return;
+            }
+        }
+    }
+
+    fn on_event(&mut self, i: usize, e: Heard) {
+        let number = self.peers[i].number;
+        let mine = self.sounding == Some(number);
+        match e {
+            Heard::Admitted {
+                name,
+                paired,
+                lost_pairing,
+                ..
+            } => {
+                log::info!(event = "sendspin_server", state = "connected", paired = paired; "Music Assistant: \"{name}\" is here{}", if lost_pairing { " (its pairing is not known here any more)" } else { "" });
+                self.peers[i].name = name;
+                if !mine {
+                    self.stop_audio();
+                }
+                for (n, other) in self.peers.iter_mut().enumerate() {
+                    if n != i && other.conn.session().is_some_and(|s| s.holds().is_some()) {
+                        other.conn.with(|s| s.goodbye(Goodbye::AnotherServer));
+                    }
+                }
+            }
+            Heard::Consent { server_id, name } => self.ask(i, server_id, name),
+            Heard::LastServer(id) => kept(self.store.set_last_server(&id)),
+            Heard::Unpaired(id) => kept(self.store.unpair(&id)),
+            Heard::Start(f) => {
+                if !mine {
+                    self.stop_audio();
+                }
+                self.sounding = Some(number);
+                self.output.start(&f);
+            }
+            Heard::Audio { at, pcm } if mine => self.output.audio(at, &pcm),
+            Heard::Clear(from) if mine => self.output.clear(from),
+            Heard::End if mine => self.stop_audio(),
+            Heard::Audio { .. } | Heard::Clear(_) | Heard::End => {}
+            Heard::Volume(v) => {
+                if (self.world.events)(Event::Volume(v)) {
+                    self.wanted.volume = v;
+                } else {
+                    // It did not change: the server is told so.
+                    self.tell_volume();
+                }
+            }
+            Heard::Mute(on) => {
+                self.muted = on;
+                self.output.mute(on);
+            }
+            Heard::OutputDelay(ms) => kept(self.store.set_output_delay(ms)),
+            Heard::Track(t) => self.peers[i].track = t,
+            Heard::Controls(c) => self.peers[i].controls = c,
+            // Whether it plays is seen from its stream.
+            Heard::Group(_) => {}
+        }
+    }
+
+    fn stop_audio(&mut self) {
+        self.sounding = None;
+        self.output.end();
+    }
+
+    fn tell_volume(&mut self) {
+        let (volume, muted, now) = (self.wanted.volume, self.muted, raw_micros());
+        for p in &mut self.peers {
+            p.conn.with(|s| s.set_volume(volume, muted, now));
+        }
+    }
+
+    /// Writes what there is and takes away the connections that are over.
+    fn write(&mut self) {
+        for p in &mut self.peers {
+            while !p.gone && !p.conn.pending().is_empty() {
+                match p.socket.write(p.conn.pending()) {
+                    Ok(n) if n > 0 => p.conn.written(n),
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    _ => {
+                        p.conn.on_closed();
+                        p.gone = true;
+                    }
+                }
+            }
+        }
+        let now = raw_micros();
+        for i in 0..self.peers.len() {
+            let p = &mut self.peers[i];
+            if let (Some(why), None) = (p.conn.ended(), p.until) {
+                p.until = Some(now + LINGER);
+                self.on_end(i, why);
+            }
+        }
+        // The others wait for the server to close, as `Conn::ended` says.
+        self.peers.retain(|p| {
+            let left = matches!(p.conn.ended(), Some(Ended::Peer | Ended::Gone))
+                && p.conn.pending().is_empty();
+            !p.gone && !left && p.until.is_none_or(|t| now < t)
+        });
+        let lingering = |p: &Peer| p.until.is_some();
+        while self.peers.iter().filter(|p| lingering(p)).count() > MAX_LINGERING {
+            let oldest = self.peers.iter().position(lingering);
+            self.peers.remove(oldest.unwrap_or(0));
+        }
+    }
+
+    fn on_end(&mut self, i: usize, why: Ended) {
+        let name = &self.peers[i].name;
+        if let Ended::Session(Why::Incompatible(what)) = why {
+            // It calls again and again: once is enough.
+            if !std::mem::replace(&mut self.said_incompatible, true) {
+                log::warn!(event = "sendspin_incompatible"; "Music Assistant: a server of another version: {what}");
+            }
+        } else if name.is_empty() {
+            log::debug!("Music Assistant: a connection is over: {why:?}");
+        } else {
+            log::info!(event = "sendspin_server", state = "gone"; "Music Assistant: \"{name}\" is gone: {why:?}");
+        }
+    }
+
+    // --- The questions ---
+
+    fn ask(&mut self, i: usize, server_id: String, name: String) {
+        let now = raw_micros();
+        let refused = self.refusals.holds(&server_id, now);
+        let question = Event::Consent {
+            server_id: server_id.clone(),
+            name: name.clone(),
+        };
+        if !refused && (self.world.events)(question) {
+            self.peers[i].asked = Some((server_id, now + CONSENT_FOR.as_micros() as i64));
+            return;
+        }
+        if !refused {
+            log::info!(event = "sendspin_consent", answer = "no"; "Music Assistant: \"{name}\" wants to play and nobody can say yes: no");
+            self.refusals.add(&server_id, now);
+        }
+        self.peers[i].conn.with(|s| s.refuse(&server_id));
+    }
+
+    /// A question nobody answered in time is a no; so is one whose server went away, or calling again and
+    /// again it would bring the question back each time.
+    fn end_questions(&mut self) {
+        let now = raw_micros();
+        for p in &mut self.peers {
+            let ended = p.conn.ended().is_some();
+            let over = p.asked.take_if(|(_, until)| ended || now >= *until);
+            if let Some((server_id, _)) = over {
+                log::info!(event = "sendspin_consent", answer = "none"; "Music Assistant: no answer about \"{}\": no", p.name);
+                self.refusals.add(&server_id, now);
+                p.conn.with(|s| s.refuse(&server_id));
+                (self.world.events)(Event::ConsentOver { server_id });
+            }
+        }
+    }
+
+    fn answer(&mut self, server_id: &str, yes: bool) {
+        let asked = |p: &&mut Peer| p.asked.as_ref().is_some_and(|(id, _)| id == server_id);
+        let Some(p) = self.peers.iter_mut().find(asked) else {
+            return;
+        };
+        p.asked = None;
+        log::info!(event = "sendspin_consent", answer = if yes { "yes" } else { "no" }; "Music Assistant: \"{}\" {}", p.name, if yes { "may play here" } else { "may not play here" });
+        if yes {
+            kept(self.store.approve(server_id));
+            p.conn.with(|s| s.approve(server_id));
+        } else {
+            self.refusals.add(server_id, raw_micros());
+            p.conn.with(|s| s.refuse(server_id));
+        }
+    }
+
+    // --- The body ---
+
+    fn commands(&mut self) {
+        let mut bytes = [0; 64];
+        while matches!((&self.world.woken).read(&mut bytes), Ok(64)) {}
+        while let Ok(c) = self.world.commands.try_recv() {
+            match c {
+                Command::Duck(on) => {
+                    self.wanted.ducked = on;
+                    self.output.duck(on);
+                }
+                Command::Remote(r) => {
+                    let sent = self.holder().and_then(|p| p.conn.with(|s| s.remote(r)));
+                    if sent != Some(true) {
+                        log::info!(event = "sendspin_remote"; "Music Assistant: {r:?} is not taken now");
+                    }
+                }
+                Command::Yield => {
+                    if let Some(p) = self.holder() {
+                        p.conn.with(|s| s.leave());
+                    }
+                }
+                Command::Volume(v) => {
+                    self.wanted.volume = v.min(100);
+                    self.tell_volume();
+                }
+                Command::Answer(id, yes) => self.answer(&id, yes),
+                Command::Enabled(on) => self.set_enabled(on),
+                Command::ForgetServers => {
+                    kept(self.store.forget_servers());
+                    self.dismiss(Goodbye::UserRequest);
+                }
+                Command::Stop => {
+                    self.wanted.on = false;
+                    self.close_port();
+                    self.dismiss(Goodbye::Shutdown);
+                    self.stopping = Some(raw_micros() + LINGER);
+                }
+            }
+        }
+    }
+
+    fn holder(&mut self) -> Option<&mut Peer> {
+        let holds = |p: &&mut Peer| p.conn.session().is_some_and(|s| s.holds().is_some());
+        self.peers.iter_mut().find(holds)
+    }
+
+    /// Everybody out.
+    fn dismiss(&mut self, why: Goodbye) {
+        for p in &mut self.peers {
+            if p.conn.with(|s| s.goodbye(why)).is_none() {
+                // Not even a request yet.
+                p.gone = true;
+            }
+        }
+    }
+
+    fn set_enabled(&mut self, on: bool) {
+        if self.wanted.on == on || self.stopping.is_some() {
+            return;
+        }
+        self.wanted.on = on;
+        log::info!(event = "sendspin_switch", on = on; "Music Assistant: {}", if on { "on" } else { "off" });
+        if on {
+            self.look_at = i64::MIN;
+            self.retry = RETRY;
+            // Somebody is at the switch: a server may ask again.
+            self.refusals.clear();
+        } else {
+            self.close_port();
+            self.dismiss(Goodbye::Shutdown);
+        }
+    }
+
+    /// Tells the core what is playing, if it changed.
+    fn tell(&mut self) {
+        let sounds = self.output.sounds();
+        self.world.shown.playing.store(sounds, Ordering::Relaxed);
+        let next = self.now();
+        if next != self.told {
+            let e = next.clone().map_or(Event::Gone, Event::Now);
+            (self.world.events)(e);
+            self.told = next;
+        }
+    }
+
+    /// From the first audio of a server until it goes, or has nothing in its hands any more.
+    fn now(&self) -> Option<Now> {
+        let holds = |p: &&Peer| {
+            let holds = p.conn.session().and_then(|s| s.holds());
+            holds.is_some_and(|h| h.trusted)
+        };
+        let p = self.peers.iter().find(holds)?;
+        let playing = self.sounding == Some(p.number);
+        let paused = self.told.as_ref().is_some_and(|t| t.server == p.name);
+        let paused = paused && p.track != Track::default();
+        (playing || paused).then(|| Now {
+            server: p.name.clone(),
+            track: p.track.clone(),
+            controls: p.controls,
+            playing,
+        })
+    }
+}
+
+/// The disk may be full or read-only: the music goes on, and it is asked again after a restart.
+fn kept(done: io::Result<()>) {
+    if let Err(e) = done {
+        log::warn!(event = "sendspin_store"; "Music Assistant: {STATE_FILE}: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn home(host: &str) -> Home {
+        Home {
+            place: (host.into(), 8123),
+            found: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_home_network_is_where_home_assistant_is() {
+        let mut h = home("127.0.0.1");
+        assert!(h.address().unwrap().ip().is_loopback());
+        assert_eq!(h.found.len(), 1);
+        // IPv4 first, whatever the order of the answer.
+        h.found = vec![
+            "[::1]:8123".parse().unwrap(),
+            "127.0.0.1:8123".parse().unwrap(),
+        ];
+        h.found.sort_by_key(SocketAddr::is_ipv6);
+        assert!(h.address().unwrap().is_ipv4());
+        // No way there: the name is looked up again the next time.
+        h.found = vec!["255.255.255.255:1".parse().unwrap()];
+        assert!(h.address().is_err() && h.found.is_empty());
+    }
+}

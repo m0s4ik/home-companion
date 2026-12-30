@@ -541,6 +541,10 @@ fn go<S: Screen>(
     let music = airplay(cfg, &player, &core_tx);
     // The radio and the sounds are silent until asked (never on a demo screen).
     let real = a.state.is_none() && opts.demo.is_none();
+    // Until the end of `go`: dropped, it says goodbye.
+    let _sendspin = real
+        .then(|| sendspin(cfg, &player, volume.percent()))
+        .flatten();
     let radio = real.then(|| radio(cfg, &player, &core_tx)).flatten();
     let sounds = real.then(|| sounds(cfg, &player, &core_tx)).flatten();
     if let Some(s) = &sounds {

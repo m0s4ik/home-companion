@@ -25,6 +25,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `crates/wakeword` | microWakeWord models on TensorFlow Lite Micro |
 | `crates/reflex` | the closed Vosk grammar (`characters/*/grammar/<lang>.toml`) and the `home-companion-reflex` helper |
 | `crates/wyoming` | Wyoming protocol, the satellite server and a fake Home Assistant for tests |
+| `crates/sendspin` | Music Assistant's player protocol (Sendspin), no socket, sound or thread in it; the body runs it in `src/sendspin/` (off by default) |
 | `crates/brain` | `home-companion-brain`: MCP tools for Home Assistant's agent, memory (SQLite FTS5), reminders, gates |
 | `crates/safety` | which Home Assistant entities may be controlled, and which only after a yes: one table for the brain (voice) and the board (tiles) |
 | `crates/panel` | `home-companion-panel`: the browser panel's pages (`web/`) on the home network; keeps nothing, every request goes to the body (`crates/home-companion/src/panel/`) over a Unix socket |
@@ -46,7 +47,7 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 | `ui/screen_trait.rs`, `ui/bridge.rs`, `ui/bridge/` | the only door between Rust and Slint: the `Screen` trait and its implementation, one file per state group |
 | `ui/webview/` | the Home Assistant view |
 | `panel/` | the browser panel's requests (`*_ops.rs`), the remote screen |
-| `radio/`, `sounds/`, `intercom/`, `feeds/`, `settings/` | one subject each |
+| `radio/`, `sounds/`, `sendspin/`, `intercom/`, `feeds/`, `settings/` | one subject each |
 
 `crates/home-companion/ui/` (the screen, Slint):
 

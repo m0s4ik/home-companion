@@ -16,6 +16,7 @@ use home_companion::ha::setup::{Learned, Setup};
 use home_companion::intercom::Link;
 use home_companion::radio::Radio;
 use home_companion::reflex::Reflexes;
+use home_companion::sendspin::Sendspin;
 use home_companion::settings::Settings;
 use home_companion::signals;
 use home_companion::sounds::Sounds;
@@ -194,6 +195,20 @@ pub fn airplay(cfg: &Config, player: &audio::Player, core_tx: &Sender<CoreEvent>
     } else {
         None
     }
+}
+
+/// Music Assistant's player. Nobody takes its events yet: an unknown server gets a no.
+pub fn sendspin(cfg: &Config, player: &audio::Player, volume: u8) -> Option<Sendspin> {
+    // Without Home Assistant's address yet the home network is not known: the body starts again
+    // when it is.
+    let ha = home_companion::ha::endpoint(&cfg.home_assistant.url).ok()?;
+    let setup = home_companion::sendspin::Setup {
+        name: cfg.satellite.name.clone(),
+        state_dir: cfg.state_dir(),
+        home: (ha.host, ha.port),
+        volume,
+    };
+    Sendspin::start(&cfg.sendspin, setup, player.clone(), Box::new(|_| false))
 }
 
 /// The internet radio.

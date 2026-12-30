@@ -1866,6 +1866,7 @@ dependencies = [
  "qrcodegen",
  "reflex",
  "safety",
+ "sendspin",
  "serde",
  "serde_json",
  "slint",
