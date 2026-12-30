@@ -376,6 +376,16 @@ impl Settings {
         self.save_logged("airplay", on.into());
     }
 
+    /// Settings → Music Assistant; None: never touched, as the configuration says (`[sendspin] enabled`).
+    /// Here and not in the configuration, which a version without it would refuse.
+    pub fn music_assistant(&self) -> Option<bool> {
+        self.flag("music_assistant")
+    }
+
+    pub fn save_music_assistant(&self, on: bool) {
+        self.save_logged("music_assistant", on.into());
+    }
+
     /// The radio's favourites (`[[radio.stations]]`): malformed or repeated ones left out, at
     /// most [`crate::radio::MAX_FAVOURITES`].
     pub fn radio_favourites(&self) -> Vec<crate::radio::Station> {

@@ -10,14 +10,11 @@
 
 use super::*;
 use crate::airplay::{MusicSource, NowPlaying, Remote as Ask};
-use crate::sendspin::{Event, Events, Now, Remote};
+use crate::sendspin::{Event, Events, FromScreen, Now, Remote};
 
-/// The way of its events to the core. The question about a new server stops here: the screen cannot ask
-/// it yet, and nobody to answer is a no.
+/// The way of its events to the core.
 pub fn sendspin_events(core: ChanSender<CoreEvent>) -> Events {
-    Box::new(move |e| {
-        !matches!(e, Event::Consent { .. }) && core.send(CoreEvent::Sendspin(e)).is_ok()
-    })
+    Box::new(move |e| core.send(CoreEvent::Sendspin(e)).is_ok())
 }
 
 /// What the core remembers of it.
@@ -66,11 +63,44 @@ impl Core {
                 }
                 return;
             }
-            // `sendspin_events` said no.
-            Event::Consent { .. } | Event::ConsentOver { .. } => return,
+            // The screen's.
+            e @ (Event::Consent { .. }
+            | Event::ConsentOver { .. }
+            | Event::Status(_)
+            | Event::Down) => {
+                self.ui(UiCommand::Player(e));
+                return;
+            }
         }
         self.send_music();
         self.send_control();
+    }
+
+    /// Asked on the screen, by touch.
+    pub(super) fn sendspin_from_screen(&mut self, e: FromScreen) {
+        if let FromScreen::On(on) = e {
+            return self.sendspin_switched(on);
+        }
+        let Some(s) = &self.d.sendspin else { return };
+        match e {
+            FromScreen::On(_) => {}
+            FromScreen::Shown(id, on) => s.shown(&id, on),
+            FromScreen::Answer(id, yes) => s.answer(&id, yes),
+            FromScreen::Forget(id) => s.forget(&id),
+        }
+    }
+
+    /// The switch in the settings, which the screen saves. The first time it is on the player starts; off,
+    /// it stays without port, child or connection until the body starts again.
+    fn sendspin_switched(&mut self, on: bool) {
+        self.ma_on = on;
+        if let Some(s) = &self.d.sendspin {
+            s.set_enabled(on);
+        } else if on {
+            let volume = self.d.volume.as_ref().map_or(100, |v| v.percent());
+            self.d.sendspin = self.d.sendspin_start.as_ref().and_then(|f| f(volume));
+            self.duck_music(self.phase);
+        }
     }
 
     /// Another music starts: this one leaves it the loudspeaker.
@@ -150,6 +180,8 @@ fn sendspin_now_playing(n: &Now) -> NowPlaying {
         album: text(&n.track.album),
         source: n.server.clone(),
         playing: n.playing,
+        no_next: !n.controls.next,
+        no_previous: !n.controls.previous,
         ..Default::default()
     }
 }

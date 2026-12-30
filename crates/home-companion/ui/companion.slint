@@ -43,6 +43,7 @@ import { MusicPage } from "pages/music.slint";
 import {
     PanelAskDialog, PanelPage, PanelPinDialog, RemoteAskDialog, RemoteConfirmDialog, RevokeAllDialog,
 } from "pages/panel.slint";
+import { PlayerAskDialog, PlayerPage, PlayerPinDialog } from "pages/player.slint";
 import { PosesPage } from "pages/poses.slint";
 import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pages/ask.slint";
 import { RadioPage, StationsPage } from "pages/radio.slint";
@@ -80,6 +81,7 @@ export { HomeState, WidgetPage, CardRow } from "state/home.slint";
 export { WidgetPagesState, TrendRow } from "state/widget-pages.slint";
 export { PanelState, PanelDevice } from "state/panel.slint";
 export { PinState } from "state/pin.slint";
+export { PlayerState, PlayerServer } from "state/player.slint";
 export { BrainState, MemoryRow, JobRow } from "state/brain.slint";
 export { ListsState, ShopRow } from "state/lists.slint";
 export { HaState, UsageBar, HaRow } from "state/ha.slint";
@@ -335,6 +337,8 @@ export component CompanionWindow inherits Window {
 
     if AppState.desk && AppState.desk-page == "panel": PanelPage { }
 
+    if AppState.desk && AppState.desk-page == "player": PlayerPage { }
+
     if AppState.desk && AppState.desk-page == "radio": RadioPage { }
 
     if AppState.desk && AppState.desk-page == "stations": StationsPage { }
@@ -432,6 +436,8 @@ export component CompanionWindow inherits Window {
     if AppState.dialog == "panel-ask" && !PanelState.panel-ask-pin: PanelAskDialog { dialog-cx: root.dialog-cx; }
     if AppState.dialog == "panel-ask" && PanelState.panel-ask-pin: PanelPinDialog { dialog-cx: root.dialog-cx; }
     if AppState.dialog == "remote-ask": RemoteAskDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "player-ask" && !PanelState.panel-ask-pin: PlayerAskDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "player-ask" && PanelState.panel-ask-pin: PlayerPinDialog { dialog-cx: root.dialog-cx; }
     if AppState.dialog == "pin": WhyPinDialog { dialog-cx: root.dialog-cx; }
 
     if AskState.done-shown && AskState.done-popup && !AskState.done-from-ask && !AppState.starting: DoneDialog { dialog-cx: root.dialog-cx; }

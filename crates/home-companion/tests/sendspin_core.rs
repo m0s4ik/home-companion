@@ -22,7 +22,7 @@ use home_companion::core::{
 };
 use home_companion::radio::{self, Radio};
 use home_companion::reflex::{ReflexEvent, Reflexes};
-use home_companion::sendspin::{Event, Sendspin, SendspinCfg, Setup};
+use home_companion::sendspin::{Event, FromScreen, Sendspin, SendspinCfg, Setup};
 use home_companion::sounds::{self, Sounds};
 use home_companion::volume::{Curve, Output, Volume, VolumeRequest};
 use reflex::proto::Request;
@@ -45,8 +45,10 @@ struct With {
     radio: bool,
     airplay: bool,
     sounds: bool,
-    /// The way of the events in the body, which refuses a new server; else every server gets a yes.
+    /// The way of the events in the body, which asks about a new server; else every server gets a yes.
     as_shipped: bool,
+    /// Music Assistant's player is not there until it is switched on.
+    off: bool,
 }
 
 struct Device {
@@ -56,7 +58,7 @@ struct Device {
     ui: Receiver<UiCommand>,
     mic: Arc<MicControl>,
     out: Player,
-    player: Sendspin,
+    handle: Arc<OnceLock<Sendspin>>,
     asked: Arc<Mutex<Vec<Request>>>,
 }
 
@@ -92,32 +94,37 @@ impl Device {
         .unwrap();
 
         let handle: Arc<OnceLock<Sendspin>> = Arc::default();
-        let events = sendspin_events(tx.clone());
-        let yes = handle.clone();
-        let player = Sendspin::start(
-            &SendspinCfg {
-                enabled: true,
-                port: 0, // A free one.
-                duck: 0.25,
-                ..SendspinCfg::default()
-            },
-            Setup {
-                name: "Player".into(),
-                state_dir: dir.clone(),
-                home: ("127.0.0.1".into(), 8123),
-                volume: 40,
-            },
-            audio.player(),
-            Box::new(move |e| match (&e, yes.get()) {
-                (Event::Consent { server_id, .. }, Some(p)) if !with.as_shipped => {
-                    p.answer(server_id, true);
-                    true
-                }
-                _ => events(e),
-            }),
-        )
-        .unwrap();
-        let _ = handle.set(player.clone());
+        let (core, state, out) = (tx.clone(), dir.clone(), audio.player());
+        let started = handle.clone();
+        let as_shipped = with.as_shipped;
+        let start: home_companion::sendspin::Starter = Box::new(move |volume| {
+            let events = sendspin_events(core.clone());
+            let yes = started.clone();
+            let player = Sendspin::start(
+                &SendspinCfg {
+                    enabled: true,
+                    port: 0, // A free one.
+                    duck: 0.25,
+                    ..SendspinCfg::default()
+                },
+                Setup {
+                    name: "Player".into(),
+                    state_dir: state.clone(),
+                    home: ("127.0.0.1".into(), 8123),
+                    volume,
+                },
+                out.clone(),
+                Box::new(move |e| match (&e, yes.get()) {
+                    (Event::Consent { server_id, .. }, Some(p)) if !as_shipped => {
+                        p.answer(server_id, true);
+                        true
+                    }
+                    _ => events(e),
+                }),
+            )?;
+            let _ = started.set(player.clone());
+            Some(player)
+        });
 
         let asked = Arc::new(Mutex::new(Vec::new()));
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -143,7 +150,8 @@ impl Device {
             music: with
                 .airplay
                 .then(|| airplay(&dir, audio.player(), tx.clone())),
-            sendspin: Some(player.clone()),
+            sendspin: (!with.off).then(|| start(40)).flatten(),
+            sendspin_start: Some(start),
             radio: with.radio.then(|| radio(&dir, audio.player(), tx.clone())),
             sounds: with.sounds.then(|| {
                 let tx = tx.clone();
@@ -182,9 +190,13 @@ impl Device {
             ui,
             mic,
             out,
-            player,
+            handle,
             asked,
         }
+    }
+
+    fn player(&self) -> &Sendspin {
+        self.handle.get().expect("the player")
     }
 
     fn send(&self, e: CoreEvent) {
@@ -226,7 +238,7 @@ impl Device {
     /// It is heard, or not, in a moment.
     fn sounds(&self, want: bool) {
         let end = Instant::now() + PATIENCE;
-        while self.player.playing() != want {
+        while self.player().playing() != want {
             assert!(Instant::now() < end, "playing: {}", !want);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -245,7 +257,7 @@ impl Device {
     fn call(&self) -> FakeMa {
         let end = Instant::now() + PATIENCE;
         let address = loop {
-            if let Some(a) = self.player.address() {
+            if let Some(a) = self.player().address() {
                 break a;
             }
             assert!(Instant::now() < end, "it does not listen");
@@ -369,7 +381,7 @@ fn turns_with_the_radio() {
     play_radio(&d);
     d.music(MusicSource::Radio, true);
     left(&mut ma);
-    assert!(!d.player.playing());
+    assert!(!d.player().playing());
     // What Music Assistant says of its music now does not end the radio, nor hides it.
     ma.title(ma.now(), "Another", "Nobody").unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -386,7 +398,7 @@ fn turns_with_the_radio() {
     let n = d.music(MusicSource::Sendspin, true);
     assert_eq!(n.source, "Music");
     std::thread::sleep(Duration::from_millis(300));
-    assert!(d.player.playing());
+    assert!(d.player().playing());
     // When it is over there is no radio under it.
     ma.end_stream().unwrap();
     d.music(MusicSource::Sendspin, false);
@@ -406,14 +418,14 @@ fn turns_with_airplay() {
     std::fs::write(d.dir.join("phone"), "").unwrap();
     assert_eq!(d.music(MusicSource::AirPlay, true).source, "Phone");
     left(&mut ma);
-    assert!(!d.player.playing());
+    assert!(!d.player().playing());
 
     again(&mut ma);
     d.music(MusicSource::Sendspin, true);
     // The phone's session is over, and its end does not take the page from the one that plays.
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(d.latest_music(), None);
-    assert!(d.player.playing());
+    assert!(d.player().playing());
     silent_about(&mut ma, "client/leave");
 
     // A mirrored screen has its own sound.
@@ -445,7 +457,7 @@ fn the_background_sounds_stay() {
     d.touch(UiEvent::Sounds(sounds::Command::On("waves".into())));
     on(2);
     silent_about(&mut ma, "client/leave");
-    assert!(d.player.playing());
+    assert!(d.player().playing());
 
     d.touch(UiEvent::Stop);
     let sent = ma.expect("client/command").unwrap();
@@ -517,7 +529,7 @@ fn the_buttons_and_the_voice_reach_music_assistant() {
     ma.idle(Duration::from_millis(200)).unwrap();
     d.touch(UiEvent::MusicToggle);
     left(&mut ma);
-    assert!(!d.player.playing());
+    assert!(!d.player().playing());
     d.quit();
 }
 
@@ -622,9 +634,9 @@ fn it_goes_down_while_the_character_listens_or_rings() {
     }
 }
 
-/// The body as it is: there is no way to say yes yet, so it is a no.
+/// Nobody but a finger on the screen lets a new server in: until then, and after a no, it changes nothing.
 #[test]
-fn a_new_server_is_refused_and_changes_nothing() {
+fn a_new_server_waits_for_the_screen() {
     let d = Device::new(
         "stranger",
         With {
@@ -633,13 +645,53 @@ fn a_new_server_is_refused_and_changes_nothing() {
         },
     );
     let mut ma = d.call();
+    let id = d.shown("the question", |c| match c {
+        UiCommand::Player(Event::Consent { server_id, name }) if name == "Music" => {
+            Some(server_id.clone())
+        }
+        _ => None,
+    });
+    d.touch(UiEvent::Player(FromScreen::Shown(id.clone(), true)));
     ma.volume(100).unwrap();
     ma.title(ma.now(), "A440", "Nobody").unwrap();
     ma.start_stream(&Format::MONO).unwrap();
+    silent_about(&mut ma, "client/leave");
+    d.touch(UiEvent::Player(FromScreen::Answer(id, false)));
     ma.expect("client/leave").unwrap();
     ma.idle(Duration::from_millis(300)).unwrap();
-    assert!(!d.player.playing());
+    assert!(!d.player().playing());
     let heard = |c: UiCommand| matches!(c, UiCommand::Music(_) | UiCommand::Volume(_));
     assert!(!d.ui.try_iter().any(heard));
+    d.quit();
+}
+
+/// The switch, on a device where it was off: it starts at once, with no restart, and stops at once.
+#[test]
+fn it_is_switched_on_and_off() {
+    let d = Device::new(
+        "switch",
+        With {
+            off: true,
+            ..With::default()
+        },
+    );
+    let listens = |want: bool| {
+        d.shown("whether it listens", |c| match c {
+            UiCommand::Player(Event::Status(s)) if s.listening == want => Some(s.clone()),
+            _ => None,
+        })
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(d.handle.get().is_none(), "off, there is nothing");
+    d.touch(UiEvent::Player(FromScreen::On(true)));
+    assert_eq!(listens(true).name, "Player");
+    let ma = d.playing();
+    d.touch(UiEvent::Player(FromScreen::On(false)));
+    listens(false);
+    assert_eq!(d.player().address(), None);
+    drop(ma);
+    d.touch(UiEvent::Player(FromScreen::On(true)));
+    assert_eq!(listens(true).servers.len(), 1);
+    d.playing();
     d.quit();
 }

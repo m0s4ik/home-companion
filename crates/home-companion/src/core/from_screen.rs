@@ -89,6 +89,7 @@ impl Core {
             }
             UiEvent::Radio(c) => self.radio_command(c),
             UiEvent::Sounds(c) => self.sounds_command(c),
+            UiEvent::Player(e) => self.sendspin_from_screen(e),
             UiEvent::MusicToggle => self.on_music_toggle(),
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => self.on_house_done(),
@@ -286,7 +287,7 @@ impl Core {
         }
         // The key that woke the device is not a volume step.
         crate::ui::keycombo::resumed_shared();
-        if let Some(s) = &self.d.sendspin {
+        if let Some(s) = self.d.sendspin.as_ref().filter(|_| self.ma_on) {
             s.set_enabled(true);
         }
         self.ui(UiCommand::Resumed);

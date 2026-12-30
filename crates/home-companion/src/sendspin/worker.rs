@@ -28,7 +28,7 @@ use audio::raw_micros;
 use super::announce::{Announcer, PROGRAM};
 use super::output::{BUFFER, Output};
 use super::{
-    CONSENT_FOR, Command, Event, Events, Now, STATE_FILE, SendspinCfg, Setup, Shown, lock,
+    CONSENT_FOR, Command, Event, Events, Now, STATE_FILE, SendspinCfg, Setup, Shown, Status, lock,
 };
 
 /// How long before its time the first audio must be here: the pcm may have to open first.
@@ -90,6 +90,7 @@ pub(super) fn run(world: World) {
         };
         // Not only `Gone`: the panic may have taken a `Yield` with it.
         (world.events)(Event::Left);
+        (world.events)(Event::Down);
         if raw_micros() - started > MAX_RETRY {
             wait = RETRY;
         }
@@ -157,6 +158,14 @@ impl Home {
     }
 }
 
+/// A question to who is in front of the screen.
+struct Question {
+    server_id: String,
+    name: String,
+    /// While it is on the screen: until when it waits. What nobody could see is not a no.
+    until: Option<i64>,
+}
+
 struct Peer {
     number: u64,
     socket: TcpStream,
@@ -165,8 +174,7 @@ struct Peer {
     name: String,
     track: Track,
     controls: Controls,
-    /// The question on the screen: about whom, and until when.
-    asked: Option<(String, i64)>,
+    asked: Option<Question>,
     /// It is over; until when the server may take to close.
     until: Option<i64>,
     /// The socket is of no use any more.
@@ -195,6 +203,7 @@ struct Worker<'a> {
     muted: bool,
     /// What the core knows.
     told: Option<Now>,
+    told_status: Option<Status>,
     said_incompatible: bool,
     stopping: Option<i64>,
 }
@@ -253,6 +262,7 @@ impl<'a> Worker<'a> {
             sounding: None,
             muted: false,
             told: None,
+            told_status: None,
             said_incompatible: false,
             stopping: None,
         })
@@ -276,6 +286,8 @@ impl<'a> Worker<'a> {
             if let Some(a) = &mut self.announcer {
                 a.tick(now);
             }
+            // Before the wait: the port may just have opened, and nobody calls yet.
+            self.tell();
             let ready = self.wait();
             if ready.woken {
                 self.commands();
@@ -297,7 +309,6 @@ impl<'a> Worker<'a> {
             // What the end of a connection brought.
             self.settle();
             self.output.pump();
-            self.tell();
         }
     }
 
@@ -337,7 +348,7 @@ impl<'a> Worker<'a> {
             self.output.waits().then_some(now + PUMP),
         ];
         let peers = self.peers.iter().flat_map(|p| {
-            let asked = p.asked.as_ref().map(|(_, until)| *until);
+            let asked = p.asked.as_ref().and_then(|q| q.until);
             [p.conn.next_tick(), asked, p.until]
         });
         let next = next.into_iter().chain(peers).flatten().min();
@@ -626,13 +637,22 @@ impl<'a> Worker<'a> {
 
     fn ask(&mut self, i: usize, server_id: String, name: String) {
         let now = raw_micros();
+        if let Some(q) = self.asking(&server_id).and_then(|p| p.asked.take()) {
+            // It called again, and its older connection goes: the question is the same.
+            self.peers[i].asked = Some(q);
+            return;
+        }
         let refused = self.refusals.holds(&server_id, now);
         let question = Event::Consent {
             server_id: server_id.clone(),
             name: name.clone(),
         };
         if !refused && (self.world.events)(question) {
-            self.peers[i].asked = Some((server_id, now + CONSENT_FOR.as_micros() as i64));
+            self.peers[i].asked = Some(Question {
+                server_id,
+                name,
+                until: None,
+            });
             return;
         }
         if !refused {
@@ -642,35 +662,68 @@ impl<'a> Worker<'a> {
         self.peers[i].conn.with(|s| s.refuse(&server_id));
     }
 
-    /// A question nobody answered in time is a no; so is one whose server went away, or calling again and
-    /// again it would bring the question back each time.
+    /// A question nobody answered in time is a no; so is one whose server went away with it on the
+    /// screen, or calling again and again it would bring the question back each time.
     fn end_questions(&mut self) {
         let now = raw_micros();
         for p in &mut self.peers {
             let ended = p.conn.ended().is_some();
-            let over = p.asked.take_if(|(_, until)| ended || now >= *until);
-            if let Some((server_id, _)) = over {
-                log::info!(event = "sendspin_consent", answer = "none"; "Music Assistant: no answer about \"{}\": no", p.name);
+            let late = |q: &mut Question| ended || q.until.is_some_and(|t| now >= t);
+            let Some(q) = p.asked.take_if(late) else {
+                continue;
+            };
+            let server_id = q.server_id;
+            if q.until.is_some() {
+                log::info!(event = "sendspin_consent", answer = "none"; "Music Assistant: no answer about \"{}\": no", q.name);
                 self.refusals.add(&server_id, now);
                 p.conn.with(|s| s.refuse(&server_id));
-                (self.world.events)(Event::ConsentOver { server_id });
             }
+            (self.world.events)(Event::ConsentOver { server_id });
         }
     }
 
+    /// The connection whose question is about this server.
+    fn asking(&mut self, server_id: &str) -> Option<&mut Peer> {
+        let asked = |p: &&mut Peer| p.asked.as_ref().is_some_and(|q| q.server_id == server_id);
+        self.peers.iter_mut().find(asked)
+    }
+
     fn answer(&mut self, server_id: &str, yes: bool) {
-        let asked = |p: &&mut Peer| p.asked.as_ref().is_some_and(|(id, _)| id == server_id);
-        let Some(p) = self.peers.iter_mut().find(asked) else {
+        let asking = self.asking(server_id);
+        let Some(q) = asking.and_then(|p| p.asked.take()) else {
             return;
         };
-        p.asked = None;
-        log::info!(event = "sendspin_consent", answer = if yes { "yes" } else { "no" }; "Music Assistant: \"{}\" {}", p.name, if yes { "may play here" } else { "may not play here" });
+        log::info!(event = "sendspin_consent", answer = if yes { "yes" } else { "no" }; "Music Assistant: \"{}\" {}", q.name, if yes { "may play here" } else { "may not play here" });
         if yes {
-            kept(self.store.approve(server_id));
-            p.conn.with(|s| s.approve(server_id));
+            kept(self.store.approve(server_id, &q.name));
         } else {
             self.refusals.add(server_id, raw_micros());
-            p.conn.with(|s| s.refuse(server_id));
+        }
+        // Each does nothing to the connection of another server.
+        for p in &mut self.peers {
+            p.conn.with(|s| {
+                if yes {
+                    s.approve(server_id);
+                } else {
+                    s.refuse(server_id);
+                }
+            });
+        }
+    }
+
+    fn forget(&mut self, server_id: &str) {
+        let known = &self.store.vault().approved;
+        let name = known.iter().find(|s| s.server_id == server_id);
+        let name = name.map_or("", |s| &s.name);
+        log::info!(event = "sendspin_consent", answer = "forgotten"; "Music Assistant: \"{name}\" may not play here any more");
+        kept(self.store.forget(server_id));
+        self.refusals.add(server_id, raw_micros());
+        for p in &mut self.peers {
+            p.conn.with(|s| {
+                if s.holds().is_some_and(|h| h.server_id == server_id) {
+                    s.goodbye(Goodbye::UserRequest);
+                }
+            });
         }
     }
 
@@ -708,12 +761,15 @@ impl<'a> Worker<'a> {
                     }
                     self.tell_volume();
                 }
+                Command::Shown(id, on) => {
+                    let until = on.then(|| raw_micros() + CONSENT_FOR.as_micros() as i64);
+                    if let Some(q) = self.asking(&id).and_then(|p| p.asked.as_mut()) {
+                        q.until = until;
+                    }
+                }
                 Command::Answer(id, yes) => self.answer(&id, yes),
                 Command::Enabled(on) => self.set_enabled(on),
-                Command::ForgetServers => {
-                    kept(self.store.forget_servers());
-                    self.dismiss(Goodbye::UserRequest);
-                }
+                Command::Forget(id) => self.forget(&id),
                 Command::Stop => {
                     self.wanted.on = false;
                     self.close_port();
@@ -765,6 +821,18 @@ impl<'a> Worker<'a> {
             let e = next.clone().map_or(Event::Gone, Event::Now);
             (self.world.events)(e);
             self.told = next;
+        }
+        let listening = self.listening.is_some();
+        let known = &self.store.vault().approved;
+        let same = |t: &Status| t.listening == listening && t.servers == *known;
+        if !self.told_status.as_ref().is_some_and(same) {
+            let status = Status {
+                listening,
+                name: self.config.hello.name.clone(),
+                servers: known.clone(),
+            };
+            (self.world.events)(Event::Status(status.clone()));
+            self.told_status = Some(status);
         }
     }
 

@@ -7,7 +7,7 @@ use super::*;
 use crate::keys::{Identity, to_base64};
 use crate::msg::{Hello, MAX_DELAY_MS, json_value};
 use crate::noise::{Initiator, Wire};
-use crate::store::Record;
+use crate::store::{Approved, Record};
 
 fn config(unpaired: bool) -> Config {
     Config {
@@ -36,7 +36,10 @@ fn server() -> Identity {
 
 fn vault() -> Vault {
     let mut v = Vault::generate().unwrap();
-    v.approved.push(server().id());
+    v.approved.push(Approved {
+        server_id: server().id(),
+        name: "Test".into(),
+    });
     v
 }
 

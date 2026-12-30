@@ -16,7 +16,7 @@ use sendspin::keys::{Secret, sentinel};
 use sendspin::msg::{Format, Goodbye, Hello, Remote};
 use sendspin::noise::Wire;
 use sendspin::session::{Config, Context, Event, Session, Why};
-use sendspin::store::{Record, Vault};
+use sendspin::store::{Approved, Record, Vault};
 use sendspin::ws::Op;
 
 type Ask = Box<dyn FnOnce(&mut Session) + Send>;
@@ -198,7 +198,11 @@ impl Player {
 /// A player that says yes to these.
 fn approving(callers: &[&Caller]) -> Vault {
     let mut v = Vault::generate().unwrap();
-    v.approved = callers.iter().map(|c| c.identity.id()).collect();
+    let approved = callers.iter().map(|c| Approved {
+        server_id: c.identity.id(),
+        name: c.name.clone(),
+    });
+    v.approved = approved.collect();
     v
 }
 

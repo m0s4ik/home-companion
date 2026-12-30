@@ -205,6 +205,7 @@ impl<S: Screen> Ui<S> {
                 artist: st.artist.clone(),
                 album: String::new(),
                 source: format!("{} · {}", l.text("radio"), st.station.name),
+                ..Default::default()
             });
             r.status = Some(st);
         }
@@ -324,6 +325,7 @@ impl<S: Screen> Ui<S> {
                     artist: "Claude Debussy".into(),
                     album: "Suite bergamasque".into(),
                     source: "AirPlay".into(),
+                    ..Default::default()
                 });
             }
             if d.page == "music" {
@@ -352,7 +354,12 @@ impl<S: Screen> Ui<S> {
                     title: "Clair de lune".into(),
                     artist: "Claude Debussy".into(),
                     album: "Suite bergamasque".into(),
-                    source: "AirPlay · iPhone".into(),
+                    source: if d.player.is_empty() {
+                        "AirPlay · iPhone".into()
+                    } else {
+                        "Music Assistant".into()
+                    },
+                    ..Default::default()
                 });
             }
         }
@@ -390,6 +397,9 @@ impl<S: Screen> Ui<S> {
             if d.panel >= 4 {
                 self.demo_remote(d.panel);
             }
+        }
+        if !d.player.is_empty() {
+            self.demo_player(d.player);
         }
         if !d.room_lock.is_empty() {
             self.demo_room_lock(d.room_lock);

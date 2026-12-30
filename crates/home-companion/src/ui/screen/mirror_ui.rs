@@ -168,6 +168,8 @@ pub fn music_view(n: &crate::airplay::NowPlaying, untitled: &str, radio: &str) -
         artist: n.artist.clone(),
         album: n.album.clone(),
         source,
+        no_next: n.no_next,
+        no_previous: n.no_previous,
     }
 }
 

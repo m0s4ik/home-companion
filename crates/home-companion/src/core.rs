@@ -207,6 +207,8 @@ pub struct Deps {
     pub music: Option<crate::airplay::Music>,
     /// Music Assistant's player (None: off).
     pub sendspin: Option<crate::sendspin::Sendspin>,
+    /// Starts it when it is switched on later (None: it cannot be, there is no Home Assistant yet).
+    pub sendspin_start: Option<crate::sendspin::Starter>,
     /// The internet radio (None: off).
     pub radio: Option<crate::radio::Radio>,
     /// The background sounds (None: off, `[sounds] enabled = false`).
@@ -423,6 +425,8 @@ pub struct Core {
     now_playing: Option<crate::airplay::NowPlaying>,
     /// What Music Assistant plays here (core/sendspin.rs).
     ma: sendspin::MaMusic,
+    /// Its switch.
+    ma_on: bool,
     /// The music last sent to the screen.
     music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
@@ -541,6 +545,7 @@ impl Core {
             .nearest
             .as_ref()
             .map(|_| crate::nearest::Nearest::new(crate::ha::ws::random_u64(), &cfg.wake_name));
+        let ma_on = d.sendspin.is_some();
         Core {
             words,
             cfg,
@@ -584,6 +589,7 @@ impl Core {
             airplay_on: true,
             now_playing: None,
             ma: Default::default(),
+            ma_on,
             music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,

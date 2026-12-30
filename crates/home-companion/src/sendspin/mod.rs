@@ -10,7 +10,8 @@
 //!
 //! **What it is to the core**: a handle ([`Sendspin`]) that takes commands and returns at once, and a
 //! function that gets [`Event`]s and says whether somebody took them. When nobody does, an unknown
-//! server that asks to play gets a no, and the volume stays as it was.
+//! server that asks to play gets a no, and the volume stays as it was. It is started and stopped by the
+//! switch in the settings ([`FromScreen::On`]); the configuration's `enabled` counts until that is touched.
 //!
 //! **Who gets in**: it listens only on the device's address on the home network, the one that leads to
 //! Home Assistant, and only a private address may call. A server nobody said yes to on the screen
@@ -32,6 +33,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub use ::sendspin::msg::{Controls, Remote, Track};
+pub use ::sendspin::store::Approved;
 
 /// The identity and the servers with a yes, in the state directory.
 pub const STATE_FILE: &str = "sendspin.json";
@@ -117,7 +119,8 @@ pub struct Now {
 /// What the core hears.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A server nobody knows wants to play here: [`Sendspin::answer`], within [`CONSENT_FOR`].
+    /// A server nobody knows wants to play here. It waits, unheard, until the question can be on the
+    /// screen ([`Sendspin::shown`]); then for [`Sendspin::answer`], within [`CONSENT_FOR`].
     Consent { server_id: String, name: String },
     /// That question is over without an answer: the time passed, or the server left.
     ConsentOver { server_id: String },
@@ -131,7 +134,38 @@ pub enum Event {
     /// The server set the volume, in percent. The one that comes out of it, if another, goes to
     /// [`Sendspin::set_volume_state`].
     Volume(u8),
+    /// What the settings show of it changed.
+    Status(Status),
+    /// It stopped for an error, and starts again by itself: no question waits any more.
+    Down,
 }
+
+/// What the settings show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    /// The port is open: a server can call.
+    pub listening: bool,
+    /// The name among Music Assistant's players.
+    pub name: String,
+    /// Who may play here, the oldest yes first.
+    pub servers: Vec<Approved>,
+}
+
+/// What the screen asks: always a finger on the device, never a voice nor the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromScreen {
+    /// The switch in the settings, which keep it.
+    On(bool),
+    /// [`Sendspin::shown`].
+    Shown(String, bool),
+    /// [`Sendspin::answer`].
+    Answer(String, bool),
+    /// [`Sendspin::forget`].
+    Forget(String),
+}
+
+/// Starts it when it is switched on after the body started, with the volume of then; None: it cannot.
+pub type Starter = Box<dyn Fn(u8) -> Option<Sendspin> + Send>;
 
 /// Gets the events, on the `sendspin` thread. False: nobody took it.
 pub type Events = Box<dyn Fn(Event) -> bool + Send>;
@@ -142,9 +176,10 @@ enum Command {
     Remote(Remote),
     Yield,
     Volume { percent: u8, by_hand: bool },
+    Shown(String, bool),
     Answer(String, bool),
     Enabled(bool),
-    ForgetServers,
+    Forget(String),
     Stop,
 }
 
@@ -251,6 +286,12 @@ impl Sendspin {
         self.0.send(Command::Volume { percent, by_hand });
     }
 
+    /// The question of [`Event::Consent`] is on the screen now, and its time runs; or it had to leave it
+    /// (something is ringing) and waits again. One that never was there is not a no.
+    pub fn shown(&self, server_id: &str, on: bool) {
+        self.0.send(Command::Shown(server_id.into(), on));
+    }
+
     /// The answer to [`Event::Consent`]. It counts only for a question still open.
     pub fn answer(&self, server_id: &str, yes: bool) {
         self.0.send(Command::Answer(server_id.into(), yes));
@@ -261,9 +302,10 @@ impl Sendspin {
         self.0.send(Command::Enabled(on));
     }
 
-    /// Takes back every yes; who is connected is sent away.
-    pub fn forget_servers(&self) {
-        self.0.send(Command::ForgetServers);
+    /// Takes back the yes to a server, which is sent away. It is as a no: calling again it does not ask
+    /// at once.
+    pub fn forget(&self, server_id: &str) {
+        self.0.send(Command::Forget(server_id.into()));
     }
 
     /// Says goodbye and ends the thread; waits for it, a second and a half at most.

@@ -16,7 +16,7 @@ use home_companion::ha::setup::{Learned, Setup};
 use home_companion::intercom::Link;
 use home_companion::radio::Radio;
 use home_companion::reflex::Reflexes;
-use home_companion::sendspin::Sendspin;
+use home_companion::sendspin::{Sendspin, Starter};
 use home_companion::settings::Settings;
 use home_companion::signals;
 use home_companion::sounds::Sounds;
@@ -197,24 +197,32 @@ pub fn airplay(cfg: &Config, player: &audio::Player, core_tx: &Sender<CoreEvent>
     }
 }
 
-/// Music Assistant's player.
+/// Music Assistant's player: what starts it, now or when it is switched on.
 pub fn sendspin(
     cfg: &Config,
     player: &audio::Player,
-    volume: u8,
     core_tx: &Sender<CoreEvent>,
-) -> Option<Sendspin> {
+) -> Option<Starter> {
     // Without Home Assistant's address yet the home network is not known: the body starts again
     // when it is.
     let ha = home_companion::ha::endpoint(&cfg.home_assistant.url).ok()?;
+    let mut player_cfg = cfg.sendspin.clone();
+    player_cfg.enabled = true;
     let setup = home_companion::sendspin::Setup {
         name: cfg.satellite.name.clone(),
         state_dir: cfg.state_dir(),
         home: (ha.host, ha.port),
-        volume,
+        volume: 0,
     };
-    let events = home_companion::core::sendspin_events(core_tx.clone());
-    Sendspin::start(&cfg.sendspin, setup, player.clone(), events)
+    let (player, core) = (player.clone(), core_tx.clone());
+    Some(Box::new(move |volume| {
+        let events = home_companion::core::sendspin_events(core.clone());
+        let setup = home_companion::sendspin::Setup {
+            volume,
+            ..setup.clone()
+        };
+        Sendspin::start(&player_cfg, setup, player.clone(), events)
+    }))
 }
 
 /// The internet radio.

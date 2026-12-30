@@ -173,6 +173,7 @@ export component NowPlayingCard inherits Card {
     in property <string> detail;
     in property <bool> playing: true;
     callback play-pause();
+    in property <bool> has-next: true;
     callback next();
     Rectangle {
         x: 12px;
@@ -218,6 +219,7 @@ export component NowPlayingCard inherits Card {
     GlyphButton {
         x: parent.width - 80px;
         y: 12px;
+        visible: root.has-next;
         icon: Icons.skip-next-36;
         clicked => {
             Feedback.tap();

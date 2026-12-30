@@ -14,6 +14,7 @@ import { ControlState } from "../state/control.slint";
 import { HomeState } from "../state/home.slint";
 import { PanelState } from "../state/panel.slint";
 import { PinState } from "../state/pin.slint";
+import { PlayerState } from "../state/player.slint";
 import { PosesState } from "../state/poses.slint";
 import { SettingsState } from "../state/settings.slint";
 
@@ -137,7 +138,7 @@ export component SettingsPage inherits Rectangle {
                 text: AppState.t.section-device;
             }
             Group {
-                height: (SettingsState.suspend-shown ? 6 : 5) * 76px;
+                height: (SettingsState.suspend-shown ? 7 : 6) * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -167,9 +168,20 @@ export component SettingsPage inherits Rectangle {
                         AppState.page = "panel";
                     }
                 }
-                // The device's voice held to its room, the rest behind a PIN.
+                // The device as one of Music Assistant's players.
                 Row {
                     y: 228px;
+                    width: parent.width;
+                    icon: Icons.music-note-28;
+                    label: AppState.t.music-assistant;
+                    value: PlayerState.player-summary;
+                    clicked => {
+                        AppState.page = "player";
+                    }
+                }
+                // The device's voice held to its room, the rest behind a PIN.
+                Row {
+                    y: 304px;
                     width: parent.width;
                     icon: Icons.lock-28;
                     label: AppState.t.room_lock;
@@ -179,7 +191,7 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
                 if SettingsState.suspend-shown: Row {
-                    y: 304px;
+                    y: 380px;
                     width: parent.width;
                     icon: Icons.power-sleep-28;
                     label: AppState.t.suspend-row;
@@ -189,7 +201,7 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
                 Row {
-                    y: SettingsState.suspend-shown ? 380px : 304px;
+                    y: SettingsState.suspend-shown ? 456px : 380px;
                     width: parent.width;
                     icon: Icons.information-28;
                     label: AppState.t.info;

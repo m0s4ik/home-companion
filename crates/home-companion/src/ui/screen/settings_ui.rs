@@ -138,6 +138,7 @@ impl<S: Screen> model::Host for Ui<S> {
             "conversation_max" => json!(self.screen.get_conversation_max()),
             "lists" if hub => json!(self.choice.borrow().lists),
             "calendars" if hub => json!(self.choice.borrow().calendars),
+            "music_assistant" => json!(self.player.borrow().on),
             "panel" => json!(self.panel.borrow().on),
             // Not held by the screen: the file (or a change still to write, below).
             _ => return self.pending_value(key),
@@ -373,6 +374,7 @@ impl<S: Screen> Ui<S> {
                 self.render_choices();
             }
             Change::Panel(on) => self.panel_switched(on),
+            Change::MusicAssistant(on) => self.player_switched(on),
             Change::PanelScreen(on) => self.remote_switched(on),
             Change::PanelScreenConfirm(on) => self.remote_confirm_switched(on),
             Change::UpdatePrerelease(on) => {
@@ -417,6 +419,7 @@ impl<S: Screen> Ui<S> {
     pub(super) fn refresh_settings(&self) {
         self.refresh_widget_settings();
         self.refresh_panel();
+        self.refresh_player();
         let l = self.locale.borrow();
         let (on, start, end) = self.desk.borrow().night;
         let ha = if !self.ha_linked.get() {

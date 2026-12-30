@@ -829,6 +829,7 @@ pub fn run_setup(setup: Setup) -> Run {
         reflexes,
         music: None,
         sendspin: None,
+        sendspin_start: None,
         radio: None,
         sounds: None,
         voice: setup
@@ -875,9 +876,8 @@ pub fn run_setup(setup: Setup) -> Run {
             artist: "Band".into(),
             album: String::new(),
             source: "Phone".into(),
-            cover: None,
-            cover_at: None,
             playing: true,
+            ..Default::default()
         };
         core_tx
             .send(CoreEvent::Music(home_companion::airplay::MusicEvent::Now(

@@ -22,6 +22,9 @@ export global MusicState {
     // The cover (a sample drawing until something really plays).
     in property <image> music-cover: @image-url("../design/cover-sample.png");
     in property <bool> music-paused: false;
+    // What plays takes these (Music Assistant says which; the others always do).
+    in property <bool> music-has-next: true;
+    in property <bool> music-has-previous: true;
     callback music-toggle();
     callback music-next();
     callback music-previous();

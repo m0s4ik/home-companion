@@ -92,6 +92,10 @@ pub struct Demo {
     /// (4), `remote-sign` (5), `remote-ask` (6): the remote screen's switch on, its sign, the
     /// question at a start.
     pub panel: u8,
+    /// `--state settings-player-off` ("off"), `settings-player` ("on"), `settings-player-servers`
+    /// ("servers"), `player-ask`, `player-ask-pin` ("pin"), `music-assistant` ("music"): Music
+    /// Assistant's player ([`Ui::demo_player`]).
+    pub player: &'static str,
     /// `--state board` (1), `board-confirm` (2), `board-empty` (3), `widget-custom*` (4),
     /// `board-talk` (5), `board-swipe` (6), `board-opening` (7): the board on sample data
     /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable.
@@ -127,7 +131,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 232] = [
+pub const DEMO_STATES: [&str; 238] = [
     "home",
     "cards",
     "cards-setup",
@@ -347,6 +351,12 @@ pub const DEMO_STATES: [&str; 232] = [
     "settings-panel-remote",
     "remote-sign",
     "remote-ask",
+    "settings-player-off",
+    "settings-player",
+    "settings-player-servers",
+    "player-ask",
+    "player-ask-pin",
+    "music-assistant",
     "poses",
     "board",
     "board-confirm",
@@ -1055,6 +1065,31 @@ impl Demo {
             "remote-ask" => Demo {
                 panel: 6,
                 ..home.clone()
+            },
+            "settings-player-off" => Demo {
+                player: "off",
+                ..page("player")
+            },
+            "settings-player" => Demo {
+                player: "on",
+                ..page("player")
+            },
+            "settings-player-servers" => Demo {
+                player: "servers",
+                ..page("player")
+            },
+            "player-ask" => Demo {
+                player: "ask",
+                ..home.clone()
+            },
+            "player-ask-pin" => Demo {
+                player: "pin",
+                room_lock: "browser",
+                ..home.clone()
+            },
+            "music-assistant" => Demo {
+                player: "music",
+                ..page("music")
             },
             "update-confirm" => Demo {
                 dialog: "update",

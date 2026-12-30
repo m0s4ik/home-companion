@@ -107,8 +107,33 @@ impl World {
         }
     }
 
+    /// The next one, but for what the settings show ([`World::status`]).
     fn event(&self) -> Event {
-        self.events.recv_timeout(PATIENCE).expect("an event")
+        loop {
+            match self.events.recv_timeout(PATIENCE).expect("an event") {
+                Event::Status(_) => {}
+                e => return e,
+            }
+        }
+    }
+
+    /// The names that may play here, as the settings show them next.
+    fn status(&self) -> (bool, Vec<String>) {
+        loop {
+            if let Event::Status(s) = self.events.recv_timeout(PATIENCE).expect("a status") {
+                assert_eq!(s.name, "Player");
+                let names = s.servers.into_iter().map(|a| a.name);
+                return (s.listening, names.collect());
+            }
+        }
+    }
+
+    /// The server that asks next.
+    fn asks(&self) -> String {
+        match self.event() {
+            Event::Consent { server_id, .. } => server_id,
+            other => panic!("{other:?}"),
+        }
     }
 
     /// The next one, which is about what is playing.
@@ -320,12 +345,8 @@ fn a_stranger_is_not_heard() {
 #[test]
 fn the_question_is_asked_once() {
     let w = World::new("question", true);
-    let id = |e| match e {
-        Event::Consent { server_id, .. } => server_id,
-        other => panic!("{other:?}"),
-    };
     let mut ma = call(w.address(), "One");
-    let one = id(w.event());
+    let one = w.asks();
     w.player.answer("somebody else", true);
     w.player.answer(&one, false);
     refused(&mut ma);
@@ -334,7 +355,9 @@ fn the_question_is_asked_once() {
     refused(&mut call(w.address(), "One"));
 
     let ma = call(w.address(), "Two");
-    let two = id(w.event());
+    let two = w.asks();
+    w.player.shown(&two, true);
+    std::thread::sleep(Duration::from_millis(100));
     drop(ma);
     assert_eq!(
         w.event(),
@@ -351,10 +374,78 @@ fn the_question_is_asked_once() {
     w.player.set_enabled(true);
     std::thread::sleep(Duration::from_millis(100));
     let _ma = call(w.address(), "Two");
-    assert_eq!(id(w.event()), two);
+    assert_eq!(w.asks(), two);
     drop(w.player);
     w.audio.stop();
     let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// A question that nobody could see (the night, an alarm ringing) is not a no: it waits, and the
+/// server may ask again.
+#[test]
+fn a_question_nobody_saw_is_not_a_no() {
+    let w = World::new("unseen", true);
+    let ma = call(w.address(), "One");
+    let one = w.asks();
+    drop(ma);
+    let over = |id: &str| Event::ConsentOver {
+        server_id: id.into(),
+    };
+    assert_eq!(w.event(), over(&one));
+
+    let ma = call(w.address(), "One");
+    assert_eq!(w.asks(), one);
+    // On the screen, and off it again.
+    w.player.shown(&one, true);
+    w.player.shown(&one, false);
+    std::thread::sleep(Duration::from_millis(100));
+    drop(ma);
+    assert_eq!(w.event(), over(&one));
+
+    // Called again while it waits: still one question, and the yes is for the new connection.
+    let _old = call(w.address(), "One");
+    assert_eq!(w.asks(), one);
+    let mut ma = call(w.address(), "One");
+    std::thread::sleep(Duration::from_millis(100));
+    w.player.answer(&one, true);
+    ma.expect("client/state").unwrap();
+    ma.start_stream(&Format::MONO).unwrap();
+    assert!(w.now().playing);
+    drop(w.player);
+    w.audio.stop();
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// What the settings show: whether a server can call, who may play; one forgotten is sent away and does
+/// not ask again at once.
+#[test]
+fn the_settings_know_who_may_play() {
+    let w = World::new("status", true);
+    assert_eq!(w.status(), (true, vec![]));
+    let mut one = w.playing("One");
+    assert_eq!(w.status(), (true, vec!["One".to_string()]));
+    let Some(id) = one_approved(&w.dir) else {
+        panic!("nobody is approved");
+    };
+    w.player.forget("somebody else");
+    w.player.forget(&id);
+    assert_eq!(goodbye(&mut one), "user_request");
+    assert_eq!(w.status(), (true, vec![]));
+    refused(&mut call(w.address(), "One"));
+    w.player.set_enabled(false);
+    assert_eq!(w.status(), (false, vec![]));
+    w.player.set_enabled(true);
+    assert_eq!(w.status(), (true, vec![]));
+    drop(w.player);
+    w.audio.stop();
+    let _ = std::fs::remove_dir_all(&w.dir);
+}
+
+/// The first server with a yes, in the file.
+fn one_approved(dir: &Path) -> Option<String> {
+    let state = std::fs::read_to_string(dir.join(STATE_FILE)).unwrap();
+    let state: Value = serde_json::from_str(&state).unwrap();
+    Some(state["approved"][0]["server_id"].as_str()?.to_string())
 }
 
 /// Another music, another server, the yes taken back, the switch: each with the right goodbye.
@@ -371,7 +462,7 @@ fn who_has_to_go_is_told_why() {
     // A stranger does not push in; one with a yes does, and it is heard.
     let mut two = call(w.address(), "Two");
     assert_eq!(goodbye(&mut two), "concurrent_attempt");
-    w.player.forget_servers();
+    w.player.forget(&one_approved(&w.dir).unwrap());
     assert_eq!(goodbye(&mut one), "user_request");
     let mut two = w.playing("Two");
     two.start_stream(&Format::MONO).unwrap();

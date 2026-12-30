@@ -509,6 +509,8 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     // screen's own switches) and Home Assistant's linking QR code.
     ("panel", Some("code")),
     ("setup", Some("code")),
+    // Who may play here is decided in front of it.
+    ("player", Some("code")),
     // Only its own room: a PIN is typed there.
     ("room-lock", Some("code")),
     // Home Assistant's link (Configure, Repair, Unlink) and its choices: in front of it.

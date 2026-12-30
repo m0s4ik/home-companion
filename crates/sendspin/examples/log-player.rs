@@ -88,7 +88,7 @@ impl Player {
             }
             Event::Consent { server_id, name } => {
                 say(n, "consent", json!({ "name": name }));
-                self.store.approve(&server_id)?;
+                self.store.approve(&server_id, &name)?;
                 self.open[i].conn.with(|s| s.approve(&server_id));
             }
             Event::LastServer(id) => self.store.set_last_server(&id)?,

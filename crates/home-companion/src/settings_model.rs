@@ -165,6 +165,8 @@ pub const ITEMS: &[Item] = &[
         "updates",
         Kind::Bool,
     ),
+    // It opens a port of the device: only on the screen, as the panel.
+    item("music_assistant", "music_assistant", "access", Kind::Bool),
     // The panel itself is switched on and off on the screen only.
     item("panel", "panel_access", "access", Kind::Bool),
     // So is the remote screen (crate::panel::remote): never from the panel itself.
@@ -234,6 +236,7 @@ pub enum Change {
     Lists(Vec<String>),
     Calendars(Vec<String>),
     UpdatePrerelease(bool),
+    MusicAssistant(bool),
     Panel(bool),
     PanelScreen(bool),
     PanelScreenConfirm(bool),
@@ -415,6 +418,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "lists" => json!(s.lists()),
         "calendars" => json!(s.calendars()),
         "update_prerelease" => json!(s.update_prerelease().unwrap_or(false)),
+        "music_assistant" => json!(s.music_assistant().unwrap_or(false)),
         "panel" => json!(s.panel_on()),
         "panel_screen" => json!(s.panel_screen()),
         "panel_screen_confirm" => json!(s.panel_screen_confirm()),
@@ -570,6 +574,7 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
             }
         }
         "update_prerelease" => Change::UpdatePrerelease(v.as_bool().unwrap_or(false)),
+        "music_assistant" => Change::MusicAssistant(v.as_bool().unwrap_or(false)),
         "panel" => Change::Panel(v.as_bool().unwrap_or(false)),
         "panel_screen" => Change::PanelScreen(v.as_bool().unwrap_or(false)),
         "panel_screen_confirm" => Change::PanelScreenConfirm(v.as_bool().unwrap_or(true)),
@@ -602,6 +607,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Calendars(c) => s.save_calendars(c),
         Change::UpdatePrerelease(on) => s.save_update_prerelease(*on),
         Change::Panel(on) => s.save_panel_on(*on),
+        Change::MusicAssistant(on) => s.save_music_assistant(*on),
         Change::PanelScreen(on) => s.save_panel_screen(*on),
         Change::PanelScreenConfirm(on) => s.save_panel_screen_confirm(*on),
     }
@@ -860,6 +866,7 @@ pub(crate) mod tests {
                 json!(true),
                 Change::UpdatePrerelease(true),
             ),
+            ("music_assistant", json!(true), Change::MusicAssistant(true)),
             ("panel", json!(true), Change::Panel(true)),
             ("panel_screen", json!(true), Change::PanelScreen(true)),
             (

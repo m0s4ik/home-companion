@@ -891,7 +891,7 @@ fn an_update_after_the_pin_is_on_its_page() {
 }
 
 #[test]
-fn turned_on_and_off_from_its_page() {
+pub(in crate::ui::screen) fn turned_on_and_off_from_its_page() {
     let (ui, dir, _rx) = headless_ui_rx("lock-page");
     ui.end_loading();
     let w = &ui.screen;

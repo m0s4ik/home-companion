@@ -30,6 +30,14 @@ pub struct Record {
     pub psk: Secret,
 }
 
+/// A server somebody said yes to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approved {
+    pub server_id: String,
+    /// The name it had then: what the yes was said to.
+    pub name: String,
+}
+
 /// What a session needs to know of the player.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vault {
@@ -38,8 +46,8 @@ pub struct Vault {
     pub pairing_psk: Secret,
     /// The oldest first.
     pub records: Vec<Record>,
-    /// The `server_id` of the servers that may play here without being paired, the oldest first.
-    pub approved: Vec<String>,
+    /// The servers that may play here without being paired, the oldest first.
+    pub approved: Vec<Approved>,
     /// The last server that played.
     pub last_server: Option<String>,
     pub output_delay_ms: u16,
@@ -54,7 +62,7 @@ struct Written {
     #[serde(default)]
     records: Vec<WrittenRecord>,
     #[serde(default)]
-    approved: Vec<String>,
+    approved: Vec<Approved>,
     #[serde(default)]
     last_server: Option<String>,
     #[serde(default)]
@@ -126,7 +134,7 @@ impl Vault {
     }
 
     pub fn is_approved(&self, server_id: &str) -> bool {
-        self.approved.iter().any(|s| s == server_id)
+        self.approved.iter().any(|s| s.server_id == server_id)
     }
 }
 
@@ -193,7 +201,7 @@ impl Store {
     }
 
     /// Somebody said yes to this server.
-    pub fn approve(&mut self, server_id: &str) -> io::Result<()> {
+    pub fn approve(&mut self, server_id: &str, name: &str) -> io::Result<()> {
         self.change(|v| {
             if v.is_approved(server_id) {
                 return;
@@ -201,19 +209,22 @@ impl Store {
             if v.approved.len() >= MAX_APPROVED {
                 v.approved.remove(0);
             }
-            v.approved.push(server_id.to_string());
+            v.approved.push(Approved {
+                server_id: server_id.into(),
+                name: name.into(),
+            });
         })
     }
 
-    /// Every yes and every pairing is taken back. The identity stays.
+    /// The yes to a server is taken back, and its pairing.
     ///
-    /// A connection that is open does not know: who calls this closes them all, with
+    /// A connection that is open does not know: who calls this closes it, with
     /// [`Goodbye::UserRequest`](crate::msg::Goodbye::UserRequest), or the server goes on playing.
-    pub fn forget_servers(&mut self) -> io::Result<()> {
+    pub fn forget(&mut self, server_id: &str) -> io::Result<()> {
         self.change(|v| {
-            v.approved.clear();
-            v.records.clear();
-            v.last_server = None;
+            v.approved.retain(|s| s.server_id != server_id);
+            v.records.retain(|r| r.server_id != server_id);
+            v.last_server.take_if(|s| s == server_id);
         })
     }
 
@@ -284,8 +295,9 @@ mod tests {
         let dir = Dir::new("same");
         let mut store = Store::open(&dir.file()).unwrap();
         assert_eq!(mode(&dir.file()), 0o600);
-        store.approve("one").unwrap();
-        store.approve("one").unwrap();
+        store.approve("one", "One").unwrap();
+        store.approve("one", "Another name").unwrap();
+        store.approve("two", "Two").unwrap();
         store.set_last_server("one").unwrap();
         store.set_output_delay(9000).unwrap();
         store
@@ -298,7 +310,8 @@ mod tests {
             .unwrap();
         let again = Store::open(&dir.file()).unwrap();
         assert_eq!(again.vault(), store.vault());
-        assert_eq!(again.vault().approved, ["one"]);
+        let names = again.vault().approved.iter().map(|s| s.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["One", "Two"]);
         assert_eq!(again.vault().output_delay_ms, MAX_DELAY_MS);
         assert!(!dir.file().with_extension("new").exists());
 
@@ -307,9 +320,10 @@ mod tests {
         assert_eq!(store.vault().records.len(), 1);
         store.unpair(&id).unwrap();
         assert!(store.vault().records.is_empty());
-        store.forget_servers().unwrap();
+        store.forget("one").unwrap();
         let again = Store::open(&dir.file()).unwrap();
-        assert!(!again.vault().is_approved("one"));
+        assert!(!again.vault().is_approved("one") && again.vault().is_approved("two"));
+        assert_eq!(again.vault().last_server, None);
         assert_eq!(again.vault().identity.id(), id);
     }
 
@@ -356,7 +370,7 @@ mod tests {
         let dir = Dir::new("many");
         let mut store = Store::open(&dir.file()).unwrap();
         for n in 0..MAX_APPROVED + 2 {
-            store.approve(&n.to_string()).unwrap();
+            store.approve(&n.to_string(), "").unwrap();
         }
         assert_eq!(store.vault().approved.len(), MAX_APPROVED);
         assert!(!store.vault().is_approved("1") && store.vault().is_approved("2"));

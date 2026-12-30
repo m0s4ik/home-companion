@@ -252,6 +252,7 @@ fn run(a: &args::Args, cfg: Config, first: home_companion::settings::FirstStart)
         panel: a.state.is_none().then(|| cfg.panel.clone()),
         radio: cfg.radio.enabled,
         sounds: cfg.sounds.enabled,
+        music_assistant: cfg.sendspin.enabled,
         brain: home_companion::brain_link::socket_path(),
         link: (a.state.is_none() && !cfg.home_assistant.url.is_empty()).then(|| {
             home_companion::ha::link::LinkSetup {
@@ -548,9 +549,12 @@ fn go<S: Screen>(
     let music = airplay(cfg, &player, &core_tx);
     // The radio and the sounds are silent until asked (never on a demo screen).
     let real = a.state.is_none() && opts.demo.is_none();
-    let sendspin = real
-        .then(|| sendspin(cfg, &player, volume.percent(), &core_tx))
-        .flatten();
+    let sendspin_start = real.then(|| sendspin(cfg, &player, &core_tx)).flatten();
+    let on = settings.music_assistant().unwrap_or(cfg.sendspin.enabled);
+    let sendspin = sendspin_start
+        .as_ref()
+        .filter(|_| on)
+        .and_then(|start| start(volume.percent()));
     let radio = real.then(|| radio(cfg, &player, &core_tx)).flatten();
     let sounds = real.then(|| sounds(cfg, &player, &core_tx)).flatten();
     if let Some(s) = &sounds {
@@ -579,6 +583,7 @@ fn go<S: Screen>(
         reflexes,
         music,
         sendspin,
+        sendspin_start,
         radio,
         sounds,
         voice,
