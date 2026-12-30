@@ -378,7 +378,7 @@ fn c04_yes_in_a_new_conversation_goes_to_home_assistant() {
 fn c04_no_in_a_new_conversation_ends_quietly() {
     let r = new_conversation(Utt::says("no"), bye(3500));
     assert_clean(&r);
-    assert!(r.port.is_empty(), "{:?}", r.port);
+    assert_eq!(r.port, vec![json!({"cmd": "listening"})]);
     assert_eq!(r.summary.detections_sent, 0);
     assert_eq!(r.outcomes(), vec![pair("talk", "reflex")]);
 }
@@ -707,6 +707,7 @@ fn c14_a_plain_conversation_tells_the_brain_its_turn() {
     assert_eq!(
         r.port,
         vec![
+            json!({"cmd": "listening"}),
             json!({"cmd": "turn", "id": 1, "text": "che tempo fa", "answers": null}),
             json!({"cmd": "turn.end", "id": 1, "said": "Sole."}),
         ]
@@ -732,6 +733,7 @@ fn c14_a_stopped_conversation_ends_its_turn_once_with_nothing_said() {
     assert_eq!(
         r.port,
         vec![
+            json!({"cmd": "listening"}),
             json!({"cmd": "turn", "id": 1, "text": "che tempo fa", "answers": null}),
             json!({"cmd": "turn.end", "id": 1, "said": ""}),
         ]

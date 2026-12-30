@@ -21,6 +21,7 @@ pub mod intercom;
 pub mod keep;
 pub mod logger;
 pub mod near_wake;
+pub mod nearest;
 pub mod panel;
 pub mod poses;
 pub mod radio;

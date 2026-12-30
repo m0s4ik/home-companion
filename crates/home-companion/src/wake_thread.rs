@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use audio::CaptureFrame;
 
 use crate::core::{CoreEvent, MicControl, MicMode};
+use crate::nearest::measure::RoomFloor;
 
 /// Frames of audio from before a detection sent with the utterance (8 x 20 ms).
 pub const PRE_ROLL_FRAMES: usize = 8;
@@ -39,8 +40,11 @@ pub fn spawn(
             let mut recent: VecDeque<CaptureFrame> = VecDeque::with_capacity(PRE_ROLL_FRAMES + 1);
             // The last CHECK_SAMPLES heard by the detector, for the wake check.
             let mut heard: VecDeque<i16> = VecDeque::with_capacity(CHECK_SAMPLES + 1024);
+            // The room's own level, for the score of a detection.
+            let mut room = RoomFloor::default();
             // Ends when the audio subsystem stops (its sender is dropped).
             while let Ok(frame) = frames.recv() {
+                room.push(frame.level.rms_dbfs, mic.sounding());
                 if mic.take_reset() {
                     heard.clear();
                     if let Some(d) = &mut detector {
@@ -104,7 +108,7 @@ pub fn spawn(
                                 // Wake if it does not start one.
                                 mic.set(MicMode::Stream);
                                 let audio = heard.drain(..).collect();
-                                if core.send(CoreEvent::WakeWord(det, audio)).is_err() {
+                                if core.send(CoreEvent::WakeWord(det, audio, room.dbfs())).is_err() {
                                     break;
                                 }
                                 let mut gone = false;

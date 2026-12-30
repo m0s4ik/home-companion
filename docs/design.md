@@ -132,7 +132,9 @@ other covers and valves only after a spoken yes the satellite heard).
   call with nothing but the user's words, and only what may be done without a yes or the PIN. Any doubt is left to the
   model: another word, a question, a sentence cut short or that goes on from another, two things with that name, a
   remembered fact that speaks of it. The model still answers the turn; its own call for the same devices waits, finds
-  them done and does nothing twice. It needs an agent that has read the brain's tools.
+  them done and does nothing twice. It needs an agent that has read the brain's tools
+  or called one (Home Assistant reads them only when its MCP entry starts). The brain reads the house while the user is
+  still talking (`listening`): that takes over a second on the device, and the command does not wait for it.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
@@ -600,6 +602,13 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   is never saved on the device. The intercom's recordings pass through Home Assistant to the other room and are gone
   after two minutes; the device that receives a message keeps the last one in memory, for twelve hours at most, for
   its widget.
+- With `[wake_word] nearest_only` on (off by default), the devices that hear the same wake word tell each other over
+  Home Assistant's event bus (`home_companion_wake`), and only the one that heard it best answers. The message has a
+  score, an id made up at every start, a count, the wake word model's name and a few flags; no device or room name, no
+  audio, no words. It leaves **before** the wake check, so ordinary speech that sounds like the wake word sends one too:
+  who follows the bus learns that something was heard, and when. Only Home Assistant's administrators can follow it, and
+  what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
+  if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,

@@ -8,6 +8,8 @@
 
 #![allow(dead_code)]
 
+use home_companion::nearest::link::Event as NearEvent;
+pub use home_companion::nearest::wire::{Kind as NearKind, Msg as NearMsg};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -119,6 +121,78 @@ pub struct FakeVoice(pub Arc<Mutex<Vec<String>>>);
 impl home_companion::voice::VoiceLink for FakeVoice {
     fn say(&self, _: u64, text: &str, _: bool) {
         self.0.lock().unwrap().push(text.into());
+    }
+}
+
+/// What another device says to a message of this one: after how many ms, and what.
+pub type OtherDevice = fn(&NearMsg) -> Vec<(u64, NearMsg)>;
+
+/// Another device of the house (crate::nearest), and what this one told it.
+#[derive(Clone)]
+pub struct FakeDevice {
+    pub tx: Arc<Mutex<Sender<CoreEvent>>>,
+    pub sent: Arc<Mutex<Vec<NearMsg>>>,
+    pub says: OtherDevice,
+}
+
+impl FakeDevice {
+    /// The link comes up at once, and the other device is there.
+    pub fn new(tx: &Sender<CoreEvent>, says: OtherDevice) -> FakeDevice {
+        let here = NearMsg {
+            kind: NearKind::Here,
+            from: 7,
+            round: 0,
+            word: "okay_alfred".into(),
+            score: 0,
+            bonus: 0,
+            age_ms: 0,
+            flags: 0,
+        };
+        for e in [NearEvent::Up, NearEvent::Msg(here)] {
+            let _ = tx.send(CoreEvent::Nearest(e, Instant::now()));
+        }
+        FakeDevice::out_of_reach(tx, says)
+    }
+
+    pub fn out_of_reach(tx: &Sender<CoreEvent>, says: OtherDevice) -> FakeDevice {
+        FakeDevice {
+            tx: Arc::new(Mutex::new(tx.clone())),
+            sent: Default::default(),
+            says,
+        }
+    }
+}
+
+impl home_companion::nearest::link::Link for FakeDevice {
+    fn send(&self, m: NearMsg) {
+        let said = (self.says)(&m);
+        self.sent.lock().unwrap().push(m);
+        for (ms, m) in said {
+            let tx = self.tx.lock().unwrap().clone();
+            let say = move || {
+                let _ = tx.send(CoreEvent::Nearest(NearEvent::Msg(m), Instant::now()));
+            };
+            if ms == 0 {
+                say();
+                continue;
+            }
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                say();
+            });
+        }
+    }
+}
+
+/// A message of the other device about the same word as `m`, heard `db10` tenths of a dB better,
+/// that left `age_ms` after its detection.
+pub fn other(m: &NearMsg, kind: NearKind, db10: i16, age_ms: u32) -> NearMsg {
+    NearMsg {
+        kind,
+        from: 7,
+        score: m.score + db10,
+        age_ms,
+        ..m.clone()
     }
 }
 
@@ -453,6 +527,10 @@ pub struct Setup {
     pub brain: Option<Wire>,
     /// There is a voice: what it says is in [`Run::said`].
     pub voice: bool,
+    /// Another device hears the wake word too (None: the setting is off).
+    pub other: Option<OtherDevice>,
+    /// The way to it never comes up (Home Assistant refuses it).
+    pub refused: bool,
 }
 
 impl Setup {
@@ -478,6 +556,8 @@ impl Setup {
             stop_word: false,
             brain: None,
             voice: false,
+            other: None,
+            refused: false,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -510,6 +590,8 @@ impl Setup {
 }
 
 pub struct Run {
+    /// What the device told the others that hear the wake word.
+    pub near: Vec<NearMsg>,
     pub record: Record,
     pub summary: Summary,
     pub views: Vec<Phase>,
@@ -719,6 +801,10 @@ pub fn run_setup(setup: Setup) -> Run {
             }
         });
     }
+    let device = setup.other.map(|says| match setup.refused {
+        true => FakeDevice::out_of_reach(&core_tx, says),
+        false => FakeDevice::new(&core_tx, says),
+    });
     let deps = Deps {
         presence,
         sender: server.sender(),
@@ -752,6 +838,7 @@ pub fn run_setup(setup: Setup) -> Run {
             brain: brain.clone(),
             tx: Mutex::new(core_tx.clone()),
         })),
+        nearest: device.clone().map(|d| Box::new(d) as _),
     };
     let mut core_cfg = CoreConfig {
         locales_dir: repo.join("locales"),
@@ -823,6 +910,7 @@ pub fn run_setup(setup: Setup) -> Run {
         })
         .collect();
     Run {
+        near: device.map_or(Vec::new(), |d| d.sent.lock().unwrap().clone()),
         record,
         summary,
         views,
@@ -874,6 +962,7 @@ fn wake_word(audio: Vec<i16>) -> CoreEvent {
             at: Duration::from_secs(2),
         },
         audio,
+        None,
     )
 }
 

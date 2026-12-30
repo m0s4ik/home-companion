@@ -119,8 +119,11 @@ pub enum UiEvent {
 
 pub enum CoreEvent {
     Server(ServerEvent),
-    /// A detection and the audio before it (wake_thread::CHECK_SAMPLES), for the wake check.
-    WakeWord(wakeword::Detection, Vec<i16>),
+    /// A detection, the audio before it (wake_thread::CHECK_SAMPLES) for the wake check, and the
+    /// room's level in dBFS (nearest::measure::RoomFloor; None: not known yet) for its score.
+    WakeWord(wakeword::Detection, Vec<i16>, Option<f32>),
+    /// The way to the other devices, or a message of one, and when it came (crate::nearest).
+    Nearest(crate::nearest::link::Event, Instant),
     /// The wake word faintly heard: the highest probability of the stretch (near_wake).
     WakeNear(f32),
     /// The stop word ("basta", "stop"), while the character thinks, speaks or rings.
@@ -314,6 +317,8 @@ pub struct MicControl {
     stop: AtomicBool,
     /// A wake word sensitivity to apply before the next frame (0: none; 1 + the stepper's -1..=1).
     sensitivity: AtomicU8,
+    /// The device's own sounds are in the microphones: what they hear is not the room.
+    sounding: AtomicBool,
 }
 
 impl MicControl {
@@ -344,6 +349,14 @@ impl MicControl {
 
     pub fn stop_listening(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    pub fn set_sounding(&self, on: bool) {
+        self.sounding.store(on, Ordering::Relaxed);
+    }
+
+    pub fn sounding(&self) -> bool {
+        self.sounding.load(Ordering::Relaxed)
     }
 
     /// Asks the wake word thread to apply this sensitivity before the next frame.

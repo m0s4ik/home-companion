@@ -33,6 +33,7 @@ mod events;
 mod from_screen;
 mod intercom;
 mod media;
+mod nearest;
 mod questions;
 mod reflexes;
 mod ringing;
@@ -91,12 +92,17 @@ struct WakeChecking {
     /// What the check heard, without the name in it: it is hearing the audio made louder
     /// ([`reflex::wake_check::louder`]).
     first: Option<String>,
+    /// It stands: the check is over, or there was none, and the other devices are waited for
+    /// (crate::nearest).
+    kept: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct CoreConfig {
     /// The wake model's id (`detection.name`, must match `Info`).
     pub wake_name: String,
+    /// The microphone, for the score of a detection.
+    pub mic_cal: crate::nearest::measure::MicCal,
     /// None: every detection starts a conversation at once.
     pub wake_check: Option<WakeCheckCfg>,
     pub bell_repeats: u32,
@@ -135,6 +141,7 @@ impl Default for CoreConfig {
     fn default() -> Self {
         CoreConfig {
             wake_name: "okay_alfred".into(),
+            mic_cal: Default::default(),
             wake_check: None,
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
@@ -207,6 +214,8 @@ pub struct Deps {
     pub brain: Option<Box<dyn crate::brain_link::BrainPort>>,
     /// The way to the other rooms (None: no intercom).
     pub intercom: Option<Box<dyn crate::intercom::Link>>,
+    /// The other devices that hear the wake word (None: this one answers whatever they do).
+    pub nearest: Option<Box<dyn crate::nearest::link::Link>>,
 }
 
 /// A reflex's answer waiting for its voice; the sound plays instead at `deadline`.
@@ -463,6 +472,12 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// This device among those that hear the same wake word (None: `Deps::nearest` is).
+    nearest: Option<crate::nearest::Nearest>,
+    /// When the device last stopped speaking.
+    spoke_at: Option<Instant>,
+    /// The last detection's score, for the recordings' json.
+    wake_score: Option<crate::nearest::measure::Score>,
     /// When the last detection was dropped for no name in it, and no other words either.
     wake_dropped: Option<Instant>,
     /// Music down for a moment after a wake word almost heard under it.
@@ -516,6 +531,10 @@ impl Core {
     pub fn new(cfg: CoreConfig, d: Deps) -> Core {
         let cues = cfg.sounds_dir.as_deref().map_or_else(Cues::new, Cues::load);
         let words = load_words(&cfg.locales_dir, &cfg.language);
+        let nearest = d
+            .nearest
+            .as_ref()
+            .map(|_| crate::nearest::Nearest::new(crate::ha::ws::random_u64(), &cfg.wake_name));
         Core {
             words,
             cfg,
@@ -583,6 +602,9 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            nearest,
+            spoke_at: None,
+            wake_score: None,
             wake_dropped: None,
             near_wake: Default::default(),
             next_check_id: 1,
@@ -654,6 +676,9 @@ impl Core {
             if let Some(d) = self.check_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.nearest_deadline() {
+                until = until.min(d);
+            }
             if let Some(d) = self.near_wake.deadline() {
                 until = until.min(d);
             }
@@ -679,6 +704,9 @@ impl Core {
             }
             if self.check_deadline().is_some_and(|d| now >= d) {
                 self.on_wake_checked(None, 0.0, "no answer in time");
+            }
+            if self.nearest_deadline().is_some_and(|d| now >= d) {
+                self.nearest_step(now, crate::nearest::In::Tick);
             }
             if self.near_wake.expire(now) {
                 self.duck_music(self.phase);
@@ -713,9 +741,12 @@ impl Core {
     }
 
     pub fn handle(&mut self, ev: CoreEvent) {
+        // Fifty a second while the microphone streams, and nothing starts to play for one.
+        let frame = matches!(ev, CoreEvent::MicFrame(_));
         match ev {
             CoreEvent::Server(e) => self.on_server(e),
-            CoreEvent::WakeWord(d, audio) => self.on_wake(d, audio),
+            CoreEvent::WakeWord(d, audio, room) => self.on_wake(d, audio, room),
+            CoreEvent::Nearest(e, at) => self.on_nearest(e, at),
             CoreEvent::WakeNear(mean) => self.on_wake_near(mean),
             CoreEvent::StopWord(d) => self.on_stop_word(d),
             CoreEvent::MicFrame(f) => self.on_mic(f),
@@ -731,6 +762,9 @@ impl Core {
             CoreEvent::Quit => self.quit = true,
         }
         self.intercom_sync();
+        if !frame {
+            self.d.mic.set_sounding(self.sounding());
+        }
     }
 
     // ---- helpers ------------------------------------------------------------------------
@@ -1175,8 +1209,10 @@ impl Core {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        self.d.mic.set_sounding(self.sounding());
         self.ring_due();
         self.intercom_tick(now);
+        self.nearest_here(now);
         self.refresh_rows(false);
         let unix = now_unix();
         if self.dnd_until.is_some() && !self.dnd(unix) {

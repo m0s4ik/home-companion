@@ -12,7 +12,7 @@
 use super::*;
 use crate::aim::Plain;
 
-/// Home Assistant's agent has read the brain's tools, once at least.
+/// Home Assistant's agent has the brain's tools: it read them or called one, once at least.
 pub(super) const TOOLS_READ: &str = "tools_read";
 
 /// What a name may be of here.
@@ -37,6 +37,7 @@ impl Brain {
             return;
         };
         if self.mem().meta(TOOLS_READ).is_none() {
+            log::info!(event = "brain_direct", done = 0; "left to the model: Home Assistant's agent has not used the tools yet");
             return;
         }
         let actions = match self.sure(&plain, turn.clone()) {

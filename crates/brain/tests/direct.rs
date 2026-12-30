@@ -24,7 +24,11 @@ struct H {
 impl H {
     /// The study with two lights, and what else there is; Home Assistant has read the tools.
     fn new(name: &str) -> H {
-        let f = Fake {
+        H::with(name, |_| {})
+    }
+
+    fn with(name: &str, change: impl Fn(&mut Fake)) -> H {
+        let mut f = Fake {
             exposed: exposed(&[
                 ("light.desk", "Lampada scrivania", ""),
                 ("light.study", "Luce prova", ""),
@@ -48,6 +52,7 @@ impl H {
             states: vec![("assist_satellite.here", "Alfred")],
             ..Fake::default()
         };
+        change(&mut f);
         let (mut cfg, dir) = setup(&format!("direct-{name}"), &fake_ha(f.clone()));
         cfg.language = "it".into();
         cfg.jobs.satellite_entity = "assist_satellite.here".into();
@@ -192,6 +197,28 @@ fn the_models_call_finds_it_done() {
     assert!(h.done().is_empty());
 }
 
+/// "Turn on the light, prova": one light has that name, and the room "Prova" has two.
+#[test]
+fn the_model_adds_nothing_of_its_own() {
+    let mut h = H::with("more", |f| {
+        for (_, room) in f.areas.iter_mut().filter(|(_, room)| *room == "Studio") {
+            *room = "Stanza di prova";
+        }
+    });
+    assert_eq!(
+        h.hears("Accendi la luce, prova."),
+        ["light.turn_on light.study"]
+    );
+    for args in [
+        json!({"service": "turn_on", "domain": "light", "area": "Stanza di prova", "place_words": "prova"}),
+        json!({"service": "turn_on", "domain": "light", "place_words": "la luce, prova"}),
+    ] {
+        let r = h.model(args);
+        assert_eq!(r["done"], json!(["Luce prova"]), "{r}");
+        assert!(h.done().is_empty());
+    }
+}
+
 #[test]
 fn only_with_the_tools_a_turn_open_and_no_memory_of_it() {
     let mut h = H::new("when");
@@ -218,6 +245,15 @@ fn only_with_the_tools_a_turn_open_and_no_memory_of_it() {
     b.turn_on(1, "Accendi la luce prova", None, false);
     b.do_directly(1);
     assert!(h.done().is_empty(), "nobody read the tools");
+    b.turn_end(1, "");
+
+    // Home Assistant read them before this brain was installed: its agent's first call says so.
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "list_jobs", "arguments": {}}});
+    brain::mcp::answer(&b, &call).unwrap();
+    b.turn_on(2, "Accendi la luce prova", None, false);
+    b.do_directly(2);
+    assert_eq!(h.done().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

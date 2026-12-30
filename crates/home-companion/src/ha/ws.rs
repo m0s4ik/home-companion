@@ -13,7 +13,9 @@
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 
 /// Larger messages are refused. Most are a few KiB (a filtered `subscribe_entities`, a
 /// forecast), but the entity registry and the states of a large installation are megabytes: 8,000
@@ -57,7 +59,7 @@ fn is_timeout(e: &io::Error) -> bool {
 
 /// Pseudo-random bytes for the handshake key and the frame masks (they need not be secret: the
 /// mask only keeps intermediaries from reading frames as HTTP).
-fn random_u64() -> u64 {
+pub fn random_u64() -> u64 {
     static STATE: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -204,22 +206,33 @@ pub fn decode_frame_max(buf: &[u8], max: usize) -> io::Result<Option<Frame>> {
     }))
 }
 
+/// A TCP connection for a WebSocket, `timeout` on it all.
+pub fn dial(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+    let addr = (host, port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address")))?;
+    let stream = TcpStream::connect_timeout(&addr, timeout)?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
+}
+
+/// The `Host` header.
+pub fn host_header(host: &str, port: u16) -> String {
+    if port == 80 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 impl WebSocket<TcpStream> {
     /// Connects to `host:port`, upgrades `path` and leaves a 1 s read timeout on the stream.
     pub fn connect(host: &str, port: u16, path: &str, timeout: Duration) -> io::Result<Self> {
-        let addr = (host, port).to_socket_addrs()?.next().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
-        })?;
-        let stream = TcpStream::connect_timeout(&addr, timeout)?;
-        stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(timeout))?;
-        stream.set_write_timeout(Some(timeout))?;
-        let host_header = if port == 80 {
-            host.to_string()
-        } else {
-            format!("{host}:{port}")
-        };
-        let ws = WebSocket::handshake(stream, &host_header, path)?;
+        let stream = dial(host, port, timeout)?;
+        let ws = WebSocket::handshake(stream, &host_header(host, port), path)?;
         ws.stream.set_read_timeout(Some(Duration::from_secs(1)))?;
         Ok(ws)
     }
@@ -229,6 +242,33 @@ impl WebSocket<TcpStream> {
     /// How long `read` waits for a message before it returns `None` (1 s after `connect`).
     pub fn set_read_timeout(&self, d: Duration) -> io::Result<()> {
         self.stream.set_read_timeout(Some(d))
+    }
+}
+
+impl<S: Read + Write> WebSocket<S> {
+    /// Home Assistant's greeting: the token, and its yes within `timeout`.
+    pub fn log_in(&mut self, token: &str, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let msg = match self.read().map_err(|e| e.to_string())? {
+                Some(Message::Text(t)) => t,
+                Some(Message::Close) => return Err("closed during authentication".into()),
+                None if Instant::now() < deadline => continue,
+                None => return Err("no answer to the authentication".into()),
+            };
+            let v: Value = serde_json::from_str(&msg).unwrap_or(Value::Null);
+            match v["type"].as_str() {
+                Some("auth_required") => self
+                    .send_text(&json!({"type": "auth", "access_token": token}).to_string())
+                    .map_err(|e| e.to_string())?,
+                Some("auth_ok") => return Ok(()),
+                Some("auth_invalid") => {
+                    let why = v["message"].as_str().unwrap_or("");
+                    return Err(format!("token refused: {why}"));
+                }
+                _ => {}
+            }
+        }
     }
 }
 

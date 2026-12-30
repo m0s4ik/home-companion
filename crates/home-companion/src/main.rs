@@ -104,6 +104,12 @@ fn main() -> ExitCode {
         Command::AudioProbe => subcommands::audio_probe(&cfg),
         Command::MicLevels { seconds } => subcommands::mic_levels(&cfg, seconds),
         Command::WakeTest { ref files } => subcommands::wake_test(&cfg, files).map(|_| ()),
+        Command::WakeScore {
+            ref files,
+            playing,
+            floor,
+        } => subcommands::wake_score(&cfg, files, playing, floor),
+        Command::BusPing { count } => subcommands::bus_ping(&cfg, count),
         Command::Radio {
             ref action,
             ref arg,
@@ -518,6 +524,7 @@ fn go<S: Screen>(
     // The core.
     let core_cfg = CoreConfig {
         wake_name: model.name.clone(),
+        mic_cal: cfg.mic_cal(),
         wake_check: (cfg.wake_word.verify && cfg.reflexes.enabled).then(|| {
             home_companion::core::WakeCheckCfg {
                 phrase: model.manifest.wake_word.clone(),
@@ -582,6 +589,9 @@ fn go<S: Screen>(
         ))),
         // The other rooms, through the brain and Home Assistant.
         intercom: real.then(|| other_rooms(cfg, &core_tx)),
+        nearest: (linked && cfg.wake_word.nearest_only)
+            .then(|| other_devices(cfg, &core_tx))
+            .flatten(),
     };
     let core = Core::new(core_cfg, deps);
     let core_thread = match std::thread::Builder::new()

@@ -279,7 +279,8 @@ fn contract_requests_match() {
     assert_eq!(later_list(), req[23]);
     assert_eq!(later_cancel(LATER, Via::Screen), req[24]);
     assert_eq!(later_cancel(LATER, Via::Pin), req[25]);
-    assert_eq!(req.len(), 26);
+    assert_eq!(listening(), req[26]);
+    assert_eq!(req.len(), 27);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

@@ -682,6 +682,18 @@ impl Core {
                 log::info!(event = "no_speech", code = code.as_str(); "no words after the wake word: back to it, no error shown");
                 self.nobody_spoke();
             }
+            // Another device sent the same wake word to Home Assistant just before: it answers.
+            // Not with the run tried again, which may be a duplicate of its own first try.
+            Some(c)
+                if self.nearest.is_some()
+                    && code == DUPLICATE_WAKE_UP
+                    && c.trigger == Trigger::Wake
+                    && !c.no_retry
+                    && self.phase.in_conversation() =>
+            {
+                log::info!(event = "wake_elsewhere", why = "duplicate"; "Home Assistant has this wake word from another device: back to it, no error shown");
+                self.end_silently("elsewhere");
+            }
             Some(_) if self.phase.in_conversation() || self.phase == Phase::Ringing => {
                 let outcome = format!("error:{code}");
                 self.fail(&outcome);
@@ -692,10 +704,14 @@ impl Core {
 
     /// The conversation had no words in it: it ends without a sound, back to the wake word.
     pub(super) fn nobody_spoke(&mut self) {
+        self.end_silently("no speech");
+    }
+
+    fn end_silently(&mut self, outcome: &str) {
         self.mic_idle();
         self.d.mic.request_reset();
         self.stop_recorder();
-        self.close("no speech");
+        self.close(outcome);
         self.listen_deadline = None;
         self.think_deadline = None;
         self.wave.clear();
@@ -786,6 +802,9 @@ const STT_STREAM_FAILED: &str = "stt-stream-failed";
 
 /// Home Assistant's code for a pipeline whose speech-to-text entity is not there (yet).
 const STT_PROVIDER_MISSING: &str = "stt-provider-missing";
+
+/// Home Assistant's code for a wake word it had from another device in the last 2 s.
+const DUPLICATE_WAKE_UP: &str = "duplicate_wake_up_detected";
 
 /// How long after an `stt-provider-missing` the run is tried again (an integration reload).
 const PROVIDER_RETRY_AFTER: Duration = Duration::from_secs(3);

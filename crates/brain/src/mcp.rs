@@ -80,6 +80,7 @@ pub fn answer(brain: &Brain, msg: &Value) -> Option<Value> {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            brain.tools_known();
             let (v, is_error) = brain.mcp_call(name, &args);
             let text = match &v {
                 Value::String(s) => s.clone(),

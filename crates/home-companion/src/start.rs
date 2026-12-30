@@ -299,6 +299,26 @@ pub fn other_rooms(cfg: &Config, core_tx: &Sender<CoreEvent>) -> Box<dyn Link> {
     )) as Box<dyn Link>
 }
 
+/// The way to the other devices that hear the wake word (`[wake_word] nearest_only`): its own
+/// connection to the same Home Assistant as the hub's, with the same token.
+pub fn other_devices(
+    cfg: &Config,
+    core_tx: &Sender<CoreEvent>,
+) -> Option<Box<dyn home_companion::nearest::link::Link>> {
+    let auth = cfg.ha_auth();
+    let tx = core_tx.clone();
+    home_companion::nearest::link::HaWay::start(
+        &cfg.home_assistant.url,
+        move || auth.access_token().map_err(|e| e.to_string()),
+        move |e, at| {
+            let _ = tx.send(CoreEvent::Nearest(e, at));
+        },
+    )
+    .map_err(|e| log::warn!("the other devices: {e}"))
+    .ok()
+    .map(|l| Box::new(l) as Box<dyn home_companion::nearest::link::Link>)
+}
+
 /// What the brain (home-companion-brain) needs from the body: Home Assistant with the body's
 /// tokens, and what the agent always knows.
 pub fn feed_brain(cfg: &Config) {

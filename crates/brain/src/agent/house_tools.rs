@@ -70,6 +70,18 @@ impl Brain {
         Ok(v)
     }
 
+    /// The user is talking: the house is read now (over a second on a small device), so that the
+    /// command finds it ready. Not again when it was read a moment ago.
+    pub fn listening(&self) {
+        let cache = self.entities.lock().unwrap_or_else(|e| e.into_inner());
+        let just_read =
+            matches!(cache.as_ref(), Some((at, _)) if at.elapsed() < Duration::from_secs(10));
+        drop(cache);
+        if !just_read && let Err(e) = self.home(true) {
+            log::debug!("the house, before the command: {e}");
+        }
+    }
+
     /// What may be done with one entity: the user's choice for it, else the default gates.
     pub fn gate_of(&self, e: &crate::ha::Entity) -> Gate {
         let chosen = self
@@ -209,13 +221,27 @@ impl Brain {
     /// that need a yes in ONE question (or the state of the question they already have in this
     /// turn), the never ones named back. The result always has done, asked, refused, failed.
     /// One that needs the PIN ([`Brain::needs_pin`]) makes it a question with the PIN for all of
-    /// them. What the brain did by itself in this turn (direct.rs) is done, and not done again.
+    /// them. What the brain did by itself in this turn (direct.rs) is done, and not done again; it
+    /// was all the sentence asked for, so the same is not done to anything else.
     pub(super) fn home_control(&self, args: &Value) -> Result<Value, String> {
         let already = self.done_directly();
         // With the room lock on, what is in the room now: a list a minute old may have a device
         // moved since, or a group that was not up yet and did not say what is in it.
         let home = self.home(self.room_lock().is_some())?;
-        let actions = self.aimed(&home, args)?;
+        let mut actions = self.aimed(&home, args)?;
+        let aimed = actions.len();
+        // "Turn on the light, prova" is one light for the brain, and for the model a room's too.
+        actions.retain(|a| {
+            already.is_empty()
+                || already.iter().any(|(id, _)| *id == a.entity.entity_id)
+                || !already
+                    .iter()
+                    .any(|(_, s)| *s == a.service || a.service == "toggle")
+        });
+        let more = aimed - actions.len();
+        if more > 0 {
+            log::info!(event = "brain_direct", left = more; "the model wanted more than was asked: left as it is");
+        }
         let Sorted {
             allow,
             confirm,
@@ -255,6 +281,10 @@ impl Brain {
             }
         }
         log::info!(event = "brain_house", done = done.len(), failed = failed.len(), asked = confirm.len(), refused = never.len(); "house command");
+        if more > 0 && done.is_empty() {
+            let id = |e: &&crate::ha::Entity| already.iter().any(|(i, _)| *i == e.entity_id);
+            done.extend(home.entities.iter().filter(id).map(|e| e.full_name()));
+        }
         r["done"] = json!(done);
         r["failed"] = json!(failed);
         if !confirm.is_empty() {

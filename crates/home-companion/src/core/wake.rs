@@ -192,7 +192,23 @@ impl Core {
         log::info!(event = "false_wake", saved = true, files = copied, dir = dir.display().to_string().as_str(); "false alarm: {copied} files kept in {}", dir.display());
     }
 
-    pub(super) fn on_wake(&mut self, d: wakeword::Detection, audio: Vec<i16>) {
+    /// How clearly the wake word was heard (nearest::measure): for now only written down, in the
+    /// journal and next to the recordings, to compare the devices of a house.
+    fn score_wake(&mut self, audio: &[i16], room: Option<f32>) {
+        self.wake_score = (!audio.is_empty()).then(|| {
+            crate::nearest::measure::score(audio, room, self.sounding(), &self.cfg.mic_cal)
+        });
+        if let Some(s) = self.wake_score {
+            log::info!(
+                event = "wake_score", db = s.db() as f64, word_dbfs = s.word as f64, now_dbfs = s.now as f64,
+                room_dbfs = s.room as f64, room_known = room.is_some(), flags = s.flags;
+                "wake word heard {:.1} dB over the room (word {:.1}, under it {:.1}, room {:.1} dBFS)",
+                s.db(), s.word, s.now, s.room
+            );
+        }
+    }
+
+    pub(super) fn on_wake(&mut self, d: wakeword::Detection, audio: Vec<i16>, room: Option<f32>) {
         if self.mic_off() && self.phase != Phase::Listening {
             // Heard just before the microphone went off; the wake thread streams since then.
             log::info!(event = "wake_word_mic_off", name = d.name.as_str(); "wake word {} with the microphone off: ignored", d.name);
@@ -202,6 +218,8 @@ impl Core {
         }
         self.near_wake.woke();
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
+        self.score_wake(&audio, room);
+        let heard = Instant::now();
         let answers = matches!(
             self.phase,
             Phase::Home | Phase::Offline | Phase::Error | Phase::Ringing
@@ -222,11 +240,13 @@ impl Core {
                     asked: Instant::now(),
                     until,
                     first: None,
+                    kept: false,
                 });
+                self.nearest_detected(heard, false, true);
                 return;
             }
         }
-        self.wake_accepted(d, Vec::new());
+        self.nearest_unchecked(heard, d, answers);
     }
 
     /// The helper asked to check `samples`: the check's id and until when it is waited for.
@@ -250,7 +270,7 @@ impl Core {
     /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
     /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
     pub(super) fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
-        let Some(mut c) = self.checking.take() else {
+        let Some(mut c) = self.checking.take_if(|c| !c.kept) else {
             return;
         };
         let phrase = self.cfg.wake_check.as_ref().map(|w| w.phrase.clone());
@@ -307,9 +327,10 @@ impl Core {
             louder.map_or(String::new(), |t| format!(", louder {t:?}"))
         );
         if keep {
-            self.wake_accepted(c.det, c.frames);
+            self.nearest_kept(c);
             return;
         }
+        self.nearest_step(Instant::now(), crate::nearest::In::Checked { kept: false });
         self.save_dropped_wake(&c.det, text, louder);
         self.mic_idle();
         self.d.mic.request_reset();
@@ -323,13 +344,14 @@ impl Core {
         }
         log::info!(event = "wake_check_cancelled", why = why; "wake check cancelled: {why}");
         self.wake_dropped = None;
+        self.nearest_step(Instant::now(), crate::nearest::In::Cancelled);
         self.mic_idle();
         self.d.mic.request_reset();
     }
 
     /// Until when the running wake check is waited for.
     pub(super) fn check_deadline(&self) -> Option<Instant> {
-        self.checking.as_ref().map(|c| c.until)
+        self.checking.as_ref().filter(|c| !c.kept).map(|c| c.until)
     }
 
     /// A detection dropped by the wake check: the microphone's last seconds (what woke the
@@ -378,6 +400,7 @@ impl Core {
             "louder": louder,
             "conversation_started_unix": serde_json::Value::Null,
             "detected_unix": now_unix(),
+            "wake_score": self.wake_score.map(|s| s.json()),
             "files": stem,
             "audio": "the microphone's last seconds, ending a moment after the detection",
         });
@@ -404,6 +427,9 @@ impl Core {
             self.mic_idle();
             self.d.mic.request_reset();
             return;
+        }
+        if let Some(s) = self.wake_score.take() {
+            self.sidecar = Some(serde_json::json!({ "wake_score": s.json() }));
         }
         // The cue plays from now: after these frames, or without a wake check after those the wake
         // thread sends with the detection.

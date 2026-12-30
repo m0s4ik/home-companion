@@ -19,24 +19,7 @@ impl HaApi {
         let timeout = Duration::from_secs(30);
         let mut ws = WebSocket::connect(&host, port, &path, Duration::from_secs(10))
             .map_err(|e| format!("{host}:{port}: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let msg = match ws.read().map_err(|e| e.to_string())? {
-                Some(Message::Text(t)) => t,
-                Some(Message::Close) => return Err("closed during authentication".into()),
-                None if Instant::now() < deadline => continue,
-                None => return Err("no answer to the authentication".into()),
-            };
-            let v: Value = serde_json::from_str(&msg).unwrap_or(Value::Null);
-            match s(&v, "type") {
-                "auth_required" => ws
-                    .send_text(&json!({"type": "auth", "access_token": token}).to_string())
-                    .map_err(|e| e.to_string())?,
-                "auth_ok" => break,
-                "auth_invalid" => return Err(format!("token refused: {}", s(&v, "message"))),
-                _ => {}
-            }
-        }
+        ws.log_in(token, Duration::from_secs(10))?;
         Ok(HaApi {
             url: url.to_string(),
             token: token.to_string(),
