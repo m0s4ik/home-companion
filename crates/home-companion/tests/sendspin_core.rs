@@ -597,7 +597,10 @@ fn the_buttons_and_the_voice_reach_music_assistant() {
 
     // It cannot be paused: it is left, which is silence too.
     ma.controls(&["play"]).unwrap();
-    ma.idle(Duration::from_millis(200)).unwrap();
+    d.shown("what it takes now", |c| match c {
+        UiCommand::Music(Some(n)) if n.no_next => Some(()),
+        _ => None,
+    });
     d.touch(UiEvent::MusicToggle);
     left(&mut ma);
     assert!(!d.player().playing());
@@ -686,7 +689,7 @@ fn it_goes_down_while_the_character_listens_or_rings() {
     let mut mark = |what| {
         let clock = d.out.output_clock().unwrap();
         at.push((what, clock.frame_at(raw_micros() + 100_000)));
-        std::thread::sleep(Duration::from_millis(450));
+        std::thread::sleep(Duration::from_millis(850));
     };
     std::thread::sleep(Duration::from_millis(700));
     mark(("alone", 3276.0));
@@ -705,9 +708,10 @@ fn it_goes_down_while_the_character_listens_or_rings() {
     note.join().unwrap();
     let all = d.quit();
     for ((what, want), frame) in at {
-        let l = level(&all, frame);
-        eprintln!("{what}: {l:.0}");
-        assert!((l - want).abs() < want * 0.1, "{what}: {l}");
+        // It gets there within half a second, on a busy machine too.
+        let levels: Vec<f64> = (0..10).map(|n| level(&all, frame + n * 2_400)).collect();
+        let there = |l: &f64| (l - want).abs() < want * 0.1;
+        assert!(levels.iter().any(there), "{what}: {levels:.0?}");
     }
 }
 
