@@ -12,6 +12,12 @@ playing, a mirrored screen to go back to. When somebody rings, an [automation](a
 on a card, and a touch shows it full page. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
 forecast. Settings → Screen has a compact home, with room for a fourth card.
 
+**Cards from your automations** (buttons, doorbell and urgent in preview): a card can ask for an answer with up to three buttons ("Taken out", "In an hour"): the touch goes back to your automation. It can
+ring like a doorbell, or be **urgent**: then it wakes the screen and is heard at night and with do not disturb on too, once a minute
+at most. The card goes when Home Assistant has the touch; if it does not take it, the card says so and has an OK. The buttons
+answer to fingers only, never to a voice, and a device kept to its room does not show them. Fields and examples:
+[automations.md](automations.md).
+
 At night Alfred sleeps: the clock stays, dimmed, with the next alarm, and a touch brings the home back for a few
 seconds. By day the brightness follows the room's light. When Home Assistant does not answer, the home says so and
 retries by itself; timers and alarms go on working.
@@ -213,6 +219,10 @@ like, a landscape comes up behind Alfred in the 15 or 30 minutes before: the sta
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
 right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Advanced → Suspend) is in preview.
 
+**The alarm and Home Assistant** (in preview): Home Assistant is told when an alarm rings, is snoozed, stopped, skipped or missed, and which one is next: the light on with the
+bell, the coffee once it is stopped, the heating half an hour before. The alarm waits for nothing and rings the same without Home
+Assistant. Events and examples: [automations.md](automations.md#the-alarm).
+
 **Good morning after the alarm** (in preview, off by default, under the alarms; it needs Alfred's AI): stop an alarm
 between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card:
 touch it to read it whole. Once a day, however many alarms you have. Snooze, and it waits for the alarm you really get up with; "stop" or a touch cuts it short. If the words are not
@@ -334,6 +344,23 @@ What it does **not** stop:
 
 A change of the AI or of the voice assistant made in Home Assistant is noticed at the next check: at start, when Home
 Assistant connects again, once a day, or when that page is opened.
+
+## 🔊 His voice and the night (preview)
+
+The volume keys and the slider set the volume of everything, as before. **Settings → Volume → Voice** then moves Alfred's voice
+alone, up to three steps under or over the rest: lower than the radio, or clearer over it. "Try it" says a sentence at that volume, with do
+not disturb on too.
+At 100 % there is nothing left above the music, so over it the voice cannot be louder than that. Music, sounds, the timers' bell and
+the alarm do not move.
+
+**Night limit**: in the night hours (Settings → Screen) his voice goes no louder than the level chosen, 20 to 50 %. Turning the
+volume up over it, with the keys, the bar or your voice, lifts the limit until morning, and so does stopping an alarm (snoozing it
+does not). Off by default, and with night mode off there is no limit. Alarms, timers and urgent cards ring as always.
+
+<p align="center">
+<img src="images/settings-volume.png" width="400" alt="Settings, Volume: the volume of everything, the voice two steps over it with Try it, and the night limit at 30 %"> <!-- state: settings-volume-night -->
+<img src="images/home-card-buttons.png" width="400" alt="The home with a card from an automation and its buttons to answer it"> <!-- state: home-card-buttons -->
+</p>
 
 ## 🔕 The control centre and do not disturb
 
