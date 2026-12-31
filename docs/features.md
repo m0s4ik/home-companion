@@ -192,7 +192,9 @@ Assistant sees the timers as the satellite's.
 Everything can be changed by voice too: "add five minutes to the timer", "pause the pasta timer", "what alarms do I have",
 "cancel the alarm at seven", "skip the next alarm", "don't wake me up tomorrow". An alarm that repeats only skips that
 time: its row says so, and a touch there, or Undo, has it ring all the same. Said over the bell, after his name, "snooze"
-or "another ten minutes" has it ring again.
+or "another ten minutes" has it ring again. If nothing is understood after his name (silence, words he does not get, an
+error, Home Assistant away) the alarm is snoozed, not lost: it rings again after the snooze minutes, and the screen says
+when. A touch on Stop always ends it.
 
 An alarm can wake you with **a radio station** instead of the bell (in preview): choose one of your favourites under
 "Wakes you with" when you make it, or say "wake me up at seven with the radio" for the one played last. The station rises

@@ -90,6 +90,9 @@ impl Core {
                 log::info!(event = "stop_word_near", name = d.name.as_str(), word = e.word.as_str(), at_s = e.at_s as f64, heard_s = e.heard_s.unwrap_or(-1.0) as f64; "stop word {}: {:?} is said at another time, so it is the user's", d.name, e.word);
             }
         }
+        if self.phase.in_conversation() {
+            self.rang_heard();
+        }
         match self.phase {
             Phase::Ringing if self.radio_wakes() => self.snooze_the_station("stop word"),
             // Thinking: a wrong transcript on the screen; the answer is dropped (the pipeline

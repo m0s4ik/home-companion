@@ -393,6 +393,34 @@ fn again(r: &Run) -> Vec<i64> {
         .collect()
 }
 
+/// "Good morning after the alarm" is on, and the brain has its words at once.
+fn greets(f: &Files, s: &mut Setup) {
+    use home_companion::alarm_asks::Ask;
+    use home_companion::core::CoreEvent;
+    struct Brain(std::sync::Mutex<std::sync::mpsc::Sender<CoreEvent>>);
+    impl home_companion::brain_link::BrainPort for Brain {
+        fn send(&self, req: serde_json::Value) {
+            if req["cmd"] == "briefing.now" {
+                let ask = Ask::Briefing("Sole.".into());
+                let id = req["id"].as_i64().unwrap();
+                let _ = self.0.lock().unwrap().send(CoreEvent::Ask(id, ask));
+            }
+        }
+    }
+    let on = home_companion::alarms::Manner {
+        morning: true,
+        ..Default::default()
+    };
+    home_companion::settings::Settings::in_dir(&f.0).save_alarms(on);
+    s.state_dir = Some(f.0.clone());
+    s.brain = Some(Box::new(|tx| Box::new(Brain(tx.into()))));
+}
+
+fn greeted(r: &Run) -> bool {
+    let card = |c: &UiCommand| matches!(c, UiCommand::Morning { .. });
+    r.ui.iter().any(card)
+}
+
 /// The stop word is said by nobody in the room, for all the device knows: the station is silent,
 /// and the alarm comes back. Over the bell, its own or in the station's place, it is over.
 #[test]
@@ -402,16 +430,19 @@ fn the_stop_word_over_a_station_is_a_snooze() {
         let mut s = f.setup(seven() - 1, 5000, vec![]);
         s.stop_word = true;
         s.stop_word_after = ms;
+        greets(&f, &mut s);
         run_setup(s)
     };
     let server = Server::new(Does::Plays);
     let r = run("word-station", Some(server.station()), 1000);
     assert_eq!(again(&r), [10]);
+    assert!(!greeted(&r), "it rings again");
     assert_ne!(r.views.last(), Some(&Phase::Ringing));
     assert!(r.summary.bells.is_empty());
 
     let r = run("word-bell", None, 1000);
     assert!(again(&r).is_empty() && !r.summary.bells.is_empty());
+    assert!(greeted(&r));
     assert_ne!(r.views.last(), Some(&Phase::Ringing));
 
     let deaf = Server::new(Does::NotFound);
@@ -421,10 +452,10 @@ fn the_stop_word_over_a_station_is_a_snooze() {
     assert_ne!(r.views.last(), Some(&Phase::Ringing));
 }
 
-/// The wake word over a station with no words after it: a false one, the alarm comes back. Any
-/// word, or a touch on Stop, and it is over; "Talk" by touch is somebody.
+/// The wake word, or Talk, over an alarm with nothing understood after it: the alarm comes back,
+/// its station or the bell. Something understood, or a touch on Stop, and it is over.
 #[test]
-fn a_false_wake_over_a_station_is_a_snooze() {
+fn a_false_wake_over_an_alarm_is_a_snooze() {
     let server = Server::new(Does::Plays);
     let run = |name, station, what: Utt, presses| {
         let f = Files::new(name, &[station]);
@@ -432,28 +463,32 @@ fn a_false_wake_over_a_station_is_a_snooze() {
         s.wakes = vec![(When::View(Phase::Ringing), 1000)];
         s.checked = true;
         s.listen_timeout = Some(Duration::from_secs(3));
+        greets(&f, &mut s);
         run_setup(s.utts(vec![what]))
     };
     let st = || Some(server.station());
     let r = run("wake-silent", st(), Utt::silent(), vec![]);
     assert!(r.views.contains(&Phase::Listening), "{:?}", r.views);
     assert_eq!(again(&r), [10], "{:?}", r.views);
+    assert!(!greeted(&r));
     let r = run("wake-words", st(), Utt::says("che ore sono"), vec![]);
-    assert!(again(&r).is_empty(), "{:?}", r.answers());
+    assert!(again(&r).is_empty() && greeted(&r), "{:?}", r.answers());
     let r = run("wake-five", st(), Utt::says("altri cinque minuti"), vec![]);
     assert_eq!(again(&r), [5]);
     let presses = vec![press(When::View(Phase::Listening), 300, stop)];
     let r = run("wake-stop", st(), Utt::silent(), presses);
     assert!(again(&r).is_empty());
     let r = run("wake-bell", None, Utt::silent(), vec![]);
-    assert!(again(&r).is_empty(), "the bell as before");
+    assert_eq!(again(&r), [10], "the bell too");
+    assert!(!greeted(&r));
 
     let f = Files::new("talk", &[st()]);
     let presses = vec![press(When::View(Phase::Ringing), 1000, talk)];
     let mut s = f.setup(seven() - 1, 8000, presses);
     s.listen_timeout = Some(Duration::from_secs(3));
     let r = run_setup(s.utts(vec![Utt::silent()]));
-    assert!(r.views.contains(&Phase::Listening) && again(&r).is_empty());
+    assert!(r.views.contains(&Phase::Listening));
+    assert_eq!(again(&r), [10]);
 }
 
 /// Set by voice, by the brain or on the screen: with the station "radio" would start, with the one

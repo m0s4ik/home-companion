@@ -159,7 +159,10 @@ impl Core {
             r.alarm && (at.is_none() || r.name == at.map(time)) && !matches!(which, Which::Tomorrow)
         });
         if let Some(r) = rang.filter(|_| which != Which::Coming) {
-            return Quieted::Stopped(r.name.clone().unwrap_or_default());
+            let time = r.name.clone().unwrap_or_default();
+            // Also if the agent that asked for it fails afterwards.
+            self.rang_heard();
+            return Quieted::Stopped(time);
         }
         // The one that is to ring again, before the next ones.
         let snoozed = (self.d.timers.snoozed().into_iter())

@@ -55,7 +55,7 @@ pub use reflexes::RadioPlan;
 use wake::CHECK_FRAMES;
 use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
-use answers::{AfterAnswer, after_answer, live_speech_over};
+use answers::{AfterAnswer, after_answer, live_speech_over, understood};
 pub use media::radio_now_playing;
 pub use music_timer::{MAX_MUSIC_TIMER, MusicOff};
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
@@ -445,9 +445,8 @@ pub struct Core {
     morning: morning::Morning,
     /// What was ringing when this conversation began (ringing.rs).
     rang: Vec<ringing::Rang>,
-    /// The wake word was heard over a station that woke, and no words yet: it may have been the
-    /// station's own voice.
-    rang_unheard: bool,
+    /// Nothing understood since: an alarm of these rings again ([`Core::rang_is_over`]).
+    rang_unsure: bool,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -641,7 +640,7 @@ impl Core {
             watch: Default::default(),
             morning: Default::default(),
             rang: Vec::new(),
-            rang_unheard: false,
+            rang_unsure: false,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -975,6 +974,9 @@ impl Core {
                 (AnswerPolicy::Swallow(Swallow::Asked), "stopped") => "question",
                 _ => outcome,
             };
+            if understood(outcome, &c) {
+                self.rang_heard();
+            }
             // Its turn ends with nothing said: now, or when its run ends if Home Assistant still
             // works on it (the model may call a tool of the brain again for that turn).
             self.end_turn_unheard(c.id);
@@ -1581,6 +1583,7 @@ impl Core {
             self.stop_recorder();
             self.close("shutdown");
         }
+        self.rang_not_understood();
         self.d.mic.set(MicMode::Off);
         self.save_volume(Duration::ZERO);
         if let Some(v) = &mut self.d.volume {

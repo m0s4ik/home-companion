@@ -339,9 +339,6 @@ impl Core {
         if swallowed {
             return;
         }
-        if !text.trim().is_empty() {
-            self.rang_heard();
-        }
         if self.phase == Phase::Listening {
             self.end_listening();
         }
@@ -818,6 +815,51 @@ pub(super) fn asks_for_answer(answer: &str) -> bool {
     !COURTESY.iter().any(|c| last.contains(c))
 }
 
+/// The conversation that ends so understood what was said (over an alarm: nothing else keeps it
+/// stopped, [`Core::rang_is_over`]). Home Assistant does not tell a request done from one its agent
+/// did not understand: only the words of the answer do. In doubt, no: the alarm rings again.
+pub(super) fn understood(outcome: &str, c: &Conversation) -> bool {
+    if c.trigger == Trigger::Announcement || c.voice_off || c.policy.swallows() {
+        return false;
+    }
+    c.policy == AnswerPolicy::AfterCommand
+        || (matches!(outcome, "played" | "stopped") && says_understood(&c.answer))
+}
+
+/// An answer that is neither an apology nor a question back.
+fn says_understood(answer: &str) -> bool {
+    const NOT_UNDERSTOOD: &[&str] = &[
+        "non ho capito",
+        "non capisco",
+        "non ho compreso",
+        "non ho sentito",
+        "non sono riuscit",
+        "non riesco",
+        "non conosco nessun",
+        "può ripetere",
+        "puoi ripetere",
+        "errore",
+        "c'è stato un problema",
+        "couldn't understand",
+        "could not understand",
+        "didn't understand",
+        "did not understand",
+        "don't understand",
+        "didn't catch",
+        "didn't get that",
+        "not aware of any",
+        "say that again",
+        "repeat that",
+        "an error",
+        "unexpected error",
+        "there was a problem",
+    ];
+    let a = answer.to_lowercase().replace('’', "'");
+    a.chars().any(char::is_alphanumeric)
+        && !asks_for_answer(&a)
+        && !NOT_UNDERSTOOD.iter().any(|w| a.contains(w))
+}
+
 /// Home Assistant's error code for speech-to-text that found no words in the audio.
 const NO_TEXT_RECOGNIZED: &str = "stt-no-text-recognized";
 
@@ -838,3 +880,30 @@ const ANNOUNCED_AFTER: Duration = Duration::from_millis(300);
 
 /// How long the answer's words may take after the transcript (see `on_transcript`).
 pub(super) const AFTER_TRANSCRIPT: Duration = Duration::from_secs(20);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_apology_or_a_question_back_is_not_understood() {
+        for yes in [
+            "Sole, fino a 24 gradi.",
+            "Sono le 7:01. Ha bisogno d'altro?",
+            "I turned on the light.",
+        ] {
+            assert!(says_understood(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "…",
+            "Mi dispiace, non ho capito",
+            "Sorry, I couldn’t understand that",
+            "Sorry, I am not aware of any device called kitchen",
+            "Si è verificato un errore imprevisto",
+            "Quale luce?",
+        ] {
+            assert!(!says_understood(no), "{no}");
+        }
+    }
+}

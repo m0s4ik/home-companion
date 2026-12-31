@@ -19,7 +19,7 @@ use home_companion::core::{CoreEvent, Phase, UiCommand, UiEvent};
 use home_companion::timers::Timers;
 use home_companion::volume::VolumeRequest;
 use serde_json::{Value, json};
-use wyoming::fake_ha::{Scenario, Step};
+use wyoming::fake_ha::{Scenario, Step, answer_wav};
 
 /// A clock that starts at `at`, and what the test does to it meanwhile.
 #[derive(Clone)]
@@ -416,7 +416,7 @@ fn said_at_home(f: &Files, at: i64, all: &[&'static str]) -> (Run, Vec<String>) 
 }
 
 /// "Ok Alfred" stops the bell, "rimanda" has it ring again: after the minutes chosen, or those
-/// said. With nothing understood it stays stopped, as with anything else.
+/// said. Anything else understood, and it stays stopped.
 #[test]
 fn an_alarm_snoozed_by_voice() {
     let run = |name, what| {
@@ -435,7 +435,7 @@ fn an_alarm_snoozed_by_voice() {
     let r = run("voice-five", Utt::says("altri cinque minuti"));
     assert_eq!(due(&r), [5]);
     for (name, what) in [
-        ("voice-nothing", Utt::silent()),
+        ("voice-stops", Utt::says("basta")),
         ("voice-time", Utt::says("che ore sono")),
     ] {
         let r = run(name, what);
@@ -451,6 +451,93 @@ fn an_alarm_snoozed_by_voice() {
         Utt::says("cancella la sveglia delle sette"),
     );
     assert_eq!(r.answers(), ["La sveglia delle 07:00 è ferma."]);
+}
+
+/// The wake word over an alarm and nothing understood: it rings again after the minutes chosen,
+/// every alarm of them, and the screen says when. A timer does not, nor an alarm a touch stopped.
+#[test]
+fn an_alarm_nobody_understood_rings_again() {
+    let two = [(7, 0, 0), (7, 0, EVERY_DAY)];
+    let error = |code: &str| Step::SendError {
+        text: "no".into(),
+        code: code.into(),
+    };
+    let answers = |text: &str| {
+        vec![
+            Step::SendTranscript {
+                text: "blu tre forse".into(),
+            },
+            Step::SendSynthesize { text: text.into() },
+            Step::SendWav { path: answer_wav() },
+            Step::ExpectPlayed { timeout_ms: 4000 },
+        ]
+    };
+    // What Home Assistant does with words that are no reflex.
+    let run = |name: &str, alarms: &[(u8, u8, u8)], what: Utt, ha: Option<Vec<Step>>| {
+        let f = Files::new(name, alarms);
+        let mut steps = vec![Step::Connect, Step::RunSatellite];
+        let waits = ha.is_some();
+        if waits {
+            steps.push(Step::WaitDetection { timeout_ms: 9000 });
+        }
+        steps.extend(ha.unwrap_or_default());
+        steps.push(Step::Sleep {
+            ms: if waits { 2500 } else { 6500 },
+        });
+        steps.push(Step::Disconnect);
+        let house = Scenario { ping: false, steps };
+        let s = f.setup(&Fake::at(seven() - 1), house, vec![]);
+        let r = run_setup(over_the_bell(s, what));
+        let kept = Timers::load(&f.timers(), 600, seven() as f64).0.snoozed();
+        let due: Vec<i64> = (snoozed(&r).pop().unwrap_or_default().iter())
+            .map(|(_, at)| (at - seven()) / 60)
+            .collect();
+        assert_eq!(kept.len(), due.len(), "{name}: and after a restart");
+        due
+    };
+    let words = || Utt::says("blu tre forse");
+    assert_eq!(run("lost-silence", &two, Utt::silent(), None), [10, 10]);
+    let ha = Some(vec![error("stt-no-text-recognized")]);
+    assert_eq!(run("lost-words", &two[1..], words(), ha), [10]);
+    let ha = Some(vec![error("intent-failed")]);
+    assert_eq!(run("lost-error", &two[1..], words(), ha), [10]);
+    let ha = Some(answers("Mi dispiace, non ho capito"));
+    assert_eq!(run("lost-sorry", &two[1..], words(), ha), [10]);
+    let ha = Some(answers("Sole, fino a 24 gradi."));
+    assert!(run("lost-not", &two[1..], words(), ha).is_empty());
+
+    // No Home Assistant at all.
+    let f = Files::new("lost-offline", &two[1..]);
+    let nobody = Scenario {
+        ping: false,
+        steps: vec![Step::Sleep { ms: 6500 }],
+    };
+    let s = f.setup(&Fake::at(seven() - 1), nobody, vec![]);
+    let r = run_setup(over_the_bell(s, words()));
+    assert_eq!(snoozed(&r).pop().unwrap().len(), 1, "{:?}", r.views);
+
+    // The program ends in the middle of it: not lost.
+    let f = Files::new("lost-restart", &two[1..]);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(1900), vec![]);
+    let r = run_setup(over_the_bell(s, Utt::silent()));
+    assert_eq!(r.outcomes().last().unwrap().1, "shutdown");
+    let kept = Timers::load(&f.timers(), 600, seven() as f64).0.snoozed();
+    assert_eq!(kept.len(), 1);
+
+    // Stop by touch while he listens.
+    let f = Files::new("lost-touch", &two[1..]);
+    let stops = vec![press(When::View(Phase::Listening), 300, stop)];
+    let s = f.setup(&Fake::at(seven() - 1), quiet(4000), stops);
+    assert!(snoozed(&run_setup(over_the_bell(s, Utt::silent()))).is_empty());
+
+    // A timer is only a timer.
+    let f = Files::new("lost-timer", &[]);
+    let mut t = Timers::load(&f.timers(), 600, seven() as f64).0;
+    t.start_local(None, 1, seven() as f64 - 1.0);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(6500), vec![]);
+    let r = run_setup(over_the_bell(s, Utt::silent()));
+    assert!(r.views.contains(&Phase::Ringing) && snoozed(&r).is_empty());
+    assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
 }
 
 /// With nothing that rang "rimanda" is for Home Assistant, also a conversation later.
