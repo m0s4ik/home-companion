@@ -1070,6 +1070,8 @@ impl Core {
                 "success" => &c.success,
                 "silence" => &c.silence,
                 "reminder" => &c.reminder,
+                "doorbell" => &c.doorbell,
+                "urgent" => &c.urgent,
                 "tap" => &c.tap,
                 "home" => &c.home,
                 "tick" => &c.tick,

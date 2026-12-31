@@ -78,6 +78,7 @@ fn most_urgent_first_three_at_most() {
         setup: None,
         panel: None,
         cameras: &[],
+        buttons: &[],
         messages: &msgs,
         mirror: None,
         ready: None,
@@ -435,4 +436,35 @@ fn a_camera_card_takes_two_places() {
     assert_eq!(c.position(&gate), Some(0));
     c.apply(CardEvent::Dismiss("gate".into()), t0);
     assert_eq!(c.position(&gate), None);
+}
+
+/// A card with buttons takes two places too, one next to the other; where there is one only it says
+/// its words, and has no OK.
+#[test]
+fn a_card_with_buttons_takes_two_places() {
+    let (of, more) = words();
+    let w = CardWords {
+        of: &of,
+        more_timers: &more,
+        paused: "P",
+    };
+    let ha: Vec<_> = (["door", "washing", "note"].iter())
+        .map(|t| (String::new(), t.to_string(), "message"))
+        .collect();
+    let two = |n: &str| vec![n.to_string(); 2];
+    let buttons = [two("a"), two("b")];
+    let a = Alive {
+        ha: &ha,
+        cameras: &[true],
+        buttons: &buttons,
+        ..Default::default()
+    };
+    let shown = |max| -> Vec<(String, usize, bool, bool)> {
+        (pick_n(&a, &w, max).into_iter())
+            .map(|c| (c.text, c.buttons.len(), c.picture, c.tall))
+            .collect()
+    };
+    let door = ("door".to_string(), 2, true, true);
+    assert_eq!(shown(4), [door.clone(), ("washing".into(), 2, false, true)]);
+    assert_eq!(shown(3), [door, ("washing".into(), 2, false, false)]);
 }

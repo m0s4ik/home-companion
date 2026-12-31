@@ -4,6 +4,7 @@
 //! What Home Assistant's connection brings: the widget's pages, the cards, the lists.
 
 use super::*;
+use crate::ha::events::{self, CardEvent, CardSound};
 
 impl<S: Screen> Ui<S> {
     /// Home Assistant's thread (cards, shopping lists): where the screen's ticks and choices
@@ -115,17 +116,29 @@ impl<S: Screen> Ui<S> {
                 self.apply_ha_widgets();
             }
             HubMsg::Card(ev) => {
-                // A card that is `quiet` (an update with fresh values) neither sounds nor wakes.
-                let chimes = ev.chimes();
-                if matches!(&ev, crate::ha::events::CardEvent::Show(c) if c.camera.is_some()) {
+                // A card that is `quiet` (an update with fresh values) neither sounds nor wakes, and
+                // an urgent one calls once, not again with each update.
+                let mut calls = ev.chimes();
+                let (mut urgent, mut sound) = (false, CardSound::Default);
+                if let CardEvent::Show(c) = &ev {
+                    (urgent, sound) = (c.urgent, c.sound);
+                    let desk = self.desk.borrow();
+                    calls &= !(urgent && desk.ha_cards.urgent_already(c.id.as_deref()));
+                }
+                if matches!(&ev, CardEvent::Show(c) if c.camera.is_some()) {
                     self.house_camera.borrow_mut().came = Some(Instant::now());
                 }
                 let changed = self.desk.borrow_mut().ha_cards.apply(ev, Instant::now());
                 if changed {
-                    // Like a reminder: a soft wake and its sound, by day only.
-                    if chimes && !self.desk.borrow().night_now {
+                    // Like a reminder: a soft wake and its sound, by day only; an urgent one always.
+                    if calls && (urgent || !self.desk.borrow().night_now) {
                         self.wake(WakeSource::Conversation);
-                        self.send(UiEvent::Reminder);
+                        if sound != CardSound::None {
+                            self.send(UiEvent::CardSound {
+                                doorbell: sound == CardSound::Doorbell,
+                                urgent,
+                            });
+                        }
                     }
                     self.refresh_home();
                 }
@@ -136,6 +149,8 @@ impl<S: Screen> Ui<S> {
                 self.hub_link(up);
                 if up {
                     self.fire_next_alarm();
+                    self.desk.borrow_mut().ha_cards.set_unsent(None);
+                    self.refresh_home();
                     self.rooms_changed();
                 }
             }
@@ -230,6 +245,40 @@ impl<S: Screen> Ui<S> {
     /// The OK on card `i` of the home, when it is one of Home Assistant's.
     pub(super) fn ha_card_ok(&self, i: usize) -> bool {
         self.ha_card_nth(i).is_some_and(|n| self.ha_card_done(n))
+    }
+
+    /// The buttons of the cards are there: not where the device is held to its room. What they do is
+    /// an automation's, and a child's device has none of it.
+    pub(super) fn card_buttons_shown(&self) -> bool {
+        let demo = self.opts.demo.as_ref();
+        !self.room_locked() && demo.is_none_or(|d| d.v02 != "home-card-buttons-locked")
+    }
+
+    /// Button `n` on card `i` of the home: Home Assistant is told and the card goes. With Home
+    /// Assistant away it stays, and says so: nothing is kept to be done later.
+    pub(super) fn ha_card_action(&self, i: usize, n: usize) {
+        if !self.card_buttons_shown() {
+            return;
+        }
+        let Some((nth, card)) = self.ha_card_nth(i).zip(self.ha_card_at(i)) else {
+            return;
+        };
+        let (Some(id), Some(button)) = (card.id, card.buttons.get(n)) else {
+            return;
+        };
+        if self.hub_up.get().is_none() {
+            log::info!(event = "card_action", sent = false; "a card's button: Home Assistant is away");
+            self.desk.borrow_mut().ha_cards.set_unsent(Some(id));
+        } else {
+            log::info!(event = "card_action", sent = true; "a card's button touched");
+            self.hub_send(HubCmd::FireFresh {
+                event_type: events::CARD_ACTION_EVENT.into(),
+                data: events::card_action_data(&id, &button.id),
+                until: Instant::now() + events::CARD_ACTION_FRESH,
+            });
+            self.desk.borrow_mut().ha_cards.take_nth(nth);
+        }
+        self.refresh_home();
     }
 
     /// The OK of the `nth` of Home Assistant's cards.

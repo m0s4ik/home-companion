@@ -72,6 +72,12 @@ impl<S: Screen> Ui<S> {
             let _ = tx.send(CoreEvent::Ui(UiEvent::MessageOk(i)));
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_card_action(move |i, n| {
+            if let Some(ui) = ui.upgrade() {
+                ui.ha_card_action(i, n);
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_ready_dismissed(move || {
             if let Some(ui) = ui.upgrade() {
                 ui.desk.borrow_mut().setup_ready = false;
@@ -195,7 +201,14 @@ impl<S: Screen> Ui<S> {
                 n.text.clone(),
             )
         });
-        let ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        let mut ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        if let Some(c) = d.ha_cards.unsent().and_then(|n| ha_cards.get_mut(n)) {
+            c.1 = l.text("card_no_ha").to_string();
+        }
+        let ha_buttons = match self.card_buttons_shown() {
+            true => d.ha_cards.buttons(),
+            false => Vec::new(),
+        };
         let snoozed = (d.snoozed.first()).map(|s| {
             let when = w("when_today").replace("{t}", &s.time);
             let title = w("next_alarm").replace("{when}", &when);
@@ -274,6 +287,7 @@ impl<S: Screen> Ui<S> {
             messages: &reminders,
             ha: &ha_cards,
             cameras: &d.ha_cards.cameras(),
+            buttons: &ha_buttons,
             timers: &timers,
             // The sound of a mirrored screen is not music: no card for it.
             music: d.music.as_ref().filter(|_| d.mirror.is_none()).map(|m| {
@@ -305,20 +319,16 @@ impl<S: Screen> Ui<S> {
             self.screen.set_briefing(title, text);
         }
         *self.card_kinds.borrow_mut() = picked.iter().map(|c| c.kind).collect();
+        self.cards_slots.set(picked.iter().map(|c| c.slots()).sum());
         self.screen.set_cards(&picked);
         self.house_camera.borrow_mut().on_home = picked
             .iter()
-            .position(|c| c.tall)
+            .position(|c| c.picture)
             .and_then(|i| self.ha_card_at(i))
             .and_then(|c| c.camera);
         drop(d);
         drop(l);
         self.refresh_widget();
-    }
-
-    /// The places the home's cards take.
-    fn cards_slots(&self) -> usize {
-        self.card_kinds.borrow().len() + usize::from(self.house_camera.borrow().on_home.is_some())
     }
 
     /// The widget's pages from the data as it is now, offered to the turn with the slots the
@@ -329,7 +339,7 @@ impl<S: Screen> Ui<S> {
         let slots = if on.is_empty() {
             0
         } else {
-            widgets::size(self.max_cards().saturating_sub(self.cards_slots()))
+            widgets::size(self.max_cards().saturating_sub(self.cards_slots.get()))
         };
         let l = self.locale.borrow();
         let d = self.desk.borrow();

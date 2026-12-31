@@ -38,6 +38,9 @@ pub struct Cues {
     pub silence: Arc<Clip>,
     /// A reminder or a message card.
     pub reminder: Arc<Clip>,
+    /// A card of Home Assistant that asked for it: a doorbell, or urgent.
+    pub doorbell: Arc<Clip>,
+    pub urgent: Arc<Clip>,
     /// A control of the screen pressed: a very soft tick.
     pub tap: Arc<Clip>,
     /// Back home from Home Assistant's view.
@@ -68,6 +71,8 @@ impl Cues {
             ),
             silence: Clip::tones(&[(262.0, 150)], 0, AMP),
             reminder: Clip::tones(&[(659.0, 120), (784.0, 120), (1047.0, 200)], 30, AMP),
+            doorbell: Clip::tones(&[(659.0, 450), (523.0, 700)], 40, AMP),
+            urgent: Clip::tones(&[(1047.0, 180), (1047.0, 180), (1397.0, 420)], 90, AMP),
             tap: Clip::tones(&[(1200.0, 15)], 0, AMP * 0.3),
             home: Clip::tones(&[(784.0, 90), (523.0, 160)], 10, AMP * 0.6),
             tick: Clip::tones(&[(1500.0, 12)], 0, AMP * 0.25),
@@ -93,6 +98,8 @@ impl Cues {
             ("success", &mut c.success),
             ("silence", &mut c.silence),
             ("reminder", &mut c.reminder),
+            ("doorbell", &mut c.doorbell),
+            ("urgent", &mut c.urgent),
             ("tap", &mut c.tap),
             ("home", &mut c.home),
             ("tick", &mut c.tick),

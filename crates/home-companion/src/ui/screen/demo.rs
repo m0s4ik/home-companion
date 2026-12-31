@@ -135,7 +135,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 263] = [
+pub const DEMO_STATES: [&str; 267] = [
     "home",
     "cards",
     "cards-setup",
@@ -396,9 +396,13 @@ pub const DEMO_STATES: [&str; 263] = [
     "camera-card",
     "camera-card-away",
     "camera-card-long",
+    "camera-card-buttons",
     "camera-page",
     "camera-page-away",
     "camera-page-long",
+    "home-card-buttons",
+    "home-card-urgent",
+    "home-card-buttons-locked",
 ];
 
 impl Demo {
@@ -498,7 +502,13 @@ impl Demo {
                 card_pose: true,
                 ..home.clone()
             },
-            "camera-card" | "camera-card-away" | "camera-card-long" => Demo {
+            "home-card-buttons"
+            | "home-card-urgent"
+            | "home-card-buttons-locked"
+            | "camera-card"
+            | "camera-card-away"
+            | "camera-card-long"
+            | "camera-card-buttons" => Demo {
                 v02: DEMO_STATES.into_iter().find(|x| *x == s)?,
                 ..home.clone()
             },

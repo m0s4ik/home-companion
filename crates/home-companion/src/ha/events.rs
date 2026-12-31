@@ -18,7 +18,14 @@
 //!   pose: working        # optional: a pose of the character (downloaded, or its own by state) while the card shows
 //!   camera: camera.front_door   # optional: its picture on the card, a touch shows it larger
 //!   quiet: true          # optional: no sound and no waking the screen (an update of a card already shown)
+//!   sound: doorbell      # optional: default, doorbell or none
+//!   urgent: true         # optional: it sounds and wakes the screen at night and with do not disturb too
+//!   buttons:             # optional, with an `id`: up to three, in place of the OK
+//!     - {id: later, label: In an hour}
 //! ```
+//!
+//! A touch on a button takes the card away and fires `home_companion_card_action` ([`card_action_data`]).
+//! The body calls nothing by itself: what a button does is the automation's.
 //!
 //! `home_companion_card_dismiss` with `id` takes a card away.
 //!
@@ -39,6 +46,9 @@ pub const CARD_EVENT: &str = "home_companion_card";
 pub const DISMISS_EVENT: &str = "home_companion_card_dismiss";
 /// The event type the body fires when the user taps OK on one of Home Assistant's cards.
 pub const CARD_OK_EVENT: &str = "home_companion_card_ok";
+/// The event type the body fires when the user touches a button of a card, news for this long.
+pub const CARD_ACTION_EVENT: &str = "home_companion_card_action";
+pub const CARD_ACTION_FRESH: Duration = Duration::from_secs(60);
 pub const SCREEN_EVENT: &str = "home_companion_screen";
 /// The event type the body fires when a conversation starts and ends.
 pub const CONVERSATION_EVENT: &str = "home_companion_conversation";
@@ -68,6 +78,28 @@ pub struct HaCard {
     /// No sound and no waking the screen: for a card sent again and again with fresh values (a
     /// temperature every minute) under the same `id`. The card shows and replaces as any other.
     pub quiet: bool,
+    pub sound: CardSound,
+    /// It sounds and wakes the screen also at night and with do not disturb.
+    pub urgent: bool,
+    /// In place of the OK; only on a card with an `id`.
+    pub buttons: Vec<CardButton>,
+}
+
+/// The sound of a card.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum CardSound {
+    /// The reminder's, or an urgent card's own.
+    #[default]
+    Default,
+    Doorbell,
+    None,
+}
+
+/// A button of a card: what Home Assistant is told, and what is written on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardButton {
+    pub id: String,
+    pub label: String,
 }
 
 /// What an event asks.
@@ -89,6 +121,8 @@ const MAX_TEXT: usize = 280;
 const MAX_TITLE: usize = 60;
 /// A pose's name: maybe a file name, so short and plain.
 const MAX_POSE: usize = 40;
+const MAX_BUTTONS: usize = 3;
+const MAX_LABEL: usize = 16;
 
 /// A pose's name, safe as a file name: lowercase letters, digits, `-` and `_` only.
 fn pose_name(s: &str) -> Option<String> {
@@ -106,6 +140,25 @@ fn clipped(s: &str, max: usize) -> String {
     }
 }
 
+/// The buttons of a card's data: those that are not well made, and those after the third, are left out.
+fn buttons(data: &Value) -> Vec<CardButton> {
+    let one = |b: &Value| {
+        let s = |k: &str| {
+            let v = b.get(k)?.as_str()?.trim();
+            (!v.is_empty()).then_some(v)
+        };
+        Some(CardButton {
+            id: pose_name(s("id")?)?,
+            label: clipped(s("label")?, MAX_LABEL),
+        })
+    };
+    let all = data.get("buttons").and_then(Value::as_array);
+    (all.into_iter().flatten())
+        .filter_map(one)
+        .take(MAX_BUTTONS)
+        .collect()
+}
+
 /// One `event` message of a `subscribe_events` subscription (`{"type":"event","event":{
 /// "event_type":…,"data":{…}}}`), for the device called `device` (the character's name).
 /// None: not a card event, for another device, or without text.
@@ -118,6 +171,7 @@ pub fn parse(msg: &Value, device: &str) -> Option<CardEvent> {
             .map(str::trim)
             .filter(|v| !v.is_empty())
     };
+    let flag = |k: &str| data.get(k).and_then(Value::as_bool).unwrap_or(false);
     if let Some(d) = s("device")
         && !d.eq_ignore_ascii_case(device)
     {
@@ -139,7 +193,17 @@ pub fn parse(msg: &Value, device: &str) -> Option<CardEvent> {
             camera: s("camera")
                 .filter(|c| super::still::is_camera(c))
                 .map(String::from),
-            quiet: data.get("quiet").and_then(Value::as_bool).unwrap_or(false),
+            quiet: flag("quiet"),
+            sound: match s("sound") {
+                Some("doorbell") => CardSound::Doorbell,
+                Some("none") => CardSound::None,
+                _ => CardSound::Default,
+            },
+            urgent: flag("urgent"),
+            buttons: match s("id") {
+                Some(_) => buttons(data),
+                None => Vec::new(),
+            },
         })),
         DISMISS_EVENT => Some(CardEvent::Dismiss(s("id")?.to_string())),
         _ => None,
@@ -170,6 +234,11 @@ pub fn parse_screen(msg: &Value, device: &str) -> Option<bool> {
 /// The data of `home_companion_card_ok` (the hub adds `device`): the `id` the card was sent with.
 pub fn card_ok_data(id: &str) -> Value {
     serde_json::json!({ "id": id })
+}
+
+/// The data of `home_companion_card_action` (the hub adds `device`): the card's `id` and its button's.
+pub fn card_action_data(id: &str, action: &str) -> Value {
+    serde_json::json!({ "id": id, "action": action })
 }
 
 /// Who dealt with a conversation, from its outcome: "reflex" (the body itself), "home_assistant"
@@ -289,9 +358,7 @@ mod tests {
                 text: "Done".into(),
                 icon: Some("mdi:washing-machine".into()),
                 seconds: Some(600),
-                pose: None,
-                camera: None,
-                quiet: false,
+                ..Default::default()
             }))
         );
         assert!(parse(&m, "Alfred").unwrap().chimes());
@@ -383,6 +450,61 @@ mod tests {
         assert_eq!(
             conversation_data("ended", "talk", Some("reflex")),
             json!({"state": "ended", "trigger": "talk", "handled_by": "reflex"})
+        );
+    }
+
+    #[test]
+    fn buttons_sound_and_urgent() {
+        let card = |data: Value| match parse(
+            &json!({"event": {"event_type": CARD_EVENT, "data": data}}),
+            "Alfred",
+        ) {
+            Some(CardEvent::Show(c)) => c,
+            other => panic!("{other:?}"),
+        };
+        let b = |id: &str, label: &str| json!({"id": id, "label": label});
+        let made = |c: &HaCard| -> Vec<(String, String)> {
+            (c.buttons.iter())
+                .map(|b| (b.id.clone(), b.label.clone()))
+                .collect()
+        };
+        let four = json!([
+            b("a", "One"),
+            b("b", "Two"),
+            b("c", "Three"),
+            b("d", "Four")
+        ]);
+        let c = card(json!({"id": "x", "text": "t", "buttons": four}));
+        assert_eq!(made(&c).len(), 3);
+        assert_eq!(made(&c)[2], ("c".into(), "Three".into()));
+        // Without the card's id nobody would know whose button it was.
+        assert!(
+            card(json!({"text": "t", "buttons": four}))
+                .buttons
+                .is_empty()
+        );
+        // Those not well made are left out, and do not count.
+        let c = card(json!({"id": "x", "text": "t", "buttons": [
+            b("Open the gate", "No"), b("", "No"), b("no-label", " "), "text", {"id": 3, "label": "No"},
+            b(&"a".repeat(41), "No"), b("later_1", "Remind me in an hour"),
+        ]}));
+        assert_eq!(made(&c), [("later_1".into(), "Remind me in an…".into())]);
+        assert!(
+            card(json!({"id": "x", "text": "t", "buttons": "a"}))
+                .buttons
+                .is_empty()
+        );
+
+        let sound = |v: Value| card(json!({"text": "t", "sound": v})).sound;
+        assert_eq!(sound(json!("doorbell")), CardSound::Doorbell);
+        assert_eq!(sound(json!("none")), CardSound::None);
+        assert_eq!(sound(json!("trumpet")), CardSound::Default);
+        assert_eq!(sound(json!(7)), CardSound::Default);
+        assert!(card(json!({"text": "t", "urgent": true})).urgent);
+        assert!(!card(json!({"text": "t"})).urgent);
+        assert_eq!(
+            card_action_data("door", "later"),
+            json!({"id": "door", "action": "later"})
         );
     }
 

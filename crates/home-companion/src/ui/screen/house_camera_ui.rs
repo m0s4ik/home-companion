@@ -109,7 +109,9 @@ impl<S: Screen> Ui<S> {
         match of {
             Of::Card(c) => {
                 let title = c.title.clone().unwrap_or_else(any);
-                self.screen.set_house_camera_page(&title, true);
+                // Its buttons are on the home, and stand for the OK.
+                let ok = c.buttons.is_empty() || !self.card_buttons_shown();
+                self.screen.set_house_camera_page(&title, ok);
             }
             Of::Voice(id) => {
                 let known = self.ha_catalog.borrow();

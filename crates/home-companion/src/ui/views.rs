@@ -16,8 +16,12 @@ pub struct CardView {
     pub paused: bool,
     /// A card of Home Assistant with a camera: a touch opens its page.
     pub camera: bool,
-    /// Two places high, the camera's picture beside its words.
+    /// Two places high: the camera's picture beside its words, or its buttons under them.
     pub tall: bool,
+    /// The camera's picture is on it (one card at a time).
+    pub picture: bool,
+    /// The words on its buttons, in place of the OK; drawn when it is `tall`.
+    pub buttons: Vec<String>,
 }
 
 impl CardView {

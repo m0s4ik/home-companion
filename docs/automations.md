@@ -24,6 +24,10 @@ event_data:
   pose: working        # optional: a pose of the character instead of its home pose while the card shows
   camera: camera.front_door   # optional: that camera's picture on the card
   quiet: true          # optional: no sound and no waking the screen
+  sound: doorbell      # optional: default | doorbell | none
+  urgent: true         # optional: heard, and seen, at night and with do not disturb too
+  buttons:             # optional, with an id: up to three, in place of the OK
+    - {id: later, label: In an hour}
 ```
 
 The card plays the soft reminder sound by day and goes away with its OK. `home_companion_card_dismiss` with an `id`
@@ -101,6 +105,48 @@ takes it away. A card then asks for it by its name. Making such a release:
 [tools/make-pose-catalogue.py](../tools/make-pose-catalogue.py). The updates never take a `poses-` release for a version,
 but publish it with `--latest=false` so the repository's "Latest" stays the newest home-companion, and keep it among
 the newest 500 releases (the device looks through them page by page).
+
+**`urgent: true`** is for what cannot wait (water on the floor, a freezer left open): the card comes before the others with
+the alert icon, wakes the screen and plays its own three notes also at night and with do not disturb on, at the device's
+volume. It calls once: sent again with the same `id` it is an update. While an alarm rings it only shows.
+**`sound: doorbell`** plays a ding-dong instead of the reminder's sound; `none` wakes the screen without a sound. Both keep
+quiet at night and with do not disturb, unless the card is `urgent`.
+
+**`buttons`** ask for an answer. Each has an `id` (lowercase letters, digits, `-` and `_`, 40 at most) and a `label` of up to
+16 characters. A touch takes the card away and fires `home_companion_card_action` with the card's `id` and the button's as
+`action`; what happens then is your automation's. For example, the washing machine that asks to be told again:
+
+```yaml
+automation:
+  - alias: The laundry is done
+    triggers:
+      - trigger: state
+        entity_id: sensor.washing_machine
+        to: "done"
+      - trigger: event
+        event_type: home_companion_card_action
+        event_data: {id: washing, action: later}
+        id: later
+    actions:
+      - if: "{{ trigger.id == 'later' }}"
+        then:
+          - delay: {hours: 1}
+      - event: home_companion_card
+        event_data:
+          id: washing
+          title: Laundry
+          text: The washing machine is done
+          icon: mdi:washing-machine
+          buttons:
+            - {id: taken, label: Taken out}
+            - {id: later, label: In an hour}
+```
+
+The buttons are for fingers only: no sentence touches them, and a "yes" said to Alfred is not for them. A card with
+buttons has no OK, and `seconds` and `home_companion_card_dismiss` take it away as any other. With Home Assistant away the
+card stays and says so. On a device [kept to its room](features.md#-only-its-own-room) the card shows without its buttons,
+with the OK. **Do not tie a button to a lock, an alarm, a gate or a garage door**: whoever stands in front of the screen can
+touch it, and nothing asks who they are.
 
 The screen can be put to sleep and woken the same way, for example from a presence sensor:
 

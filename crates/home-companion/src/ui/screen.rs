@@ -379,6 +379,8 @@ pub struct Ui<S: Screen> {
     cap_lifted: Cell<bool>,
     /// The next alarm as Home Assistant is told of it, again at every connection.
     next_alarm: RefCell<Option<serde_json::Value>>,
+    /// The places the home's cards take.
+    cards_slots: Cell<usize>,
     /// The weather from Home Assistant (None = no real data: the box is hidden).
     weather: RefCell<Option<Weather>>,
     desk: RefCell<Desk>,
@@ -760,6 +762,7 @@ impl<S: Screen> Ui<S> {
             night_cap: Cell::new(night_cap),
             cap_lifted: Cell::new(false),
             next_alarm: RefCell::new(None),
+            cards_slots: Cell::new(0),
             weather: RefCell::new(None),
             desk: RefCell::new(Desk {
                 night,
@@ -991,7 +994,11 @@ impl<S: Screen> Ui<S> {
 
     fn send(&self, e: UiEvent) {
         // Do not disturb: the cards' sounds stay quiet (the screen's side of it).
-        if matches!(e, UiEvent::Reminder) && self.dnd_on() {
+        let quiet = matches!(
+            e,
+            UiEvent::Reminder | UiEvent::CardSound { urgent: false, .. }
+        );
+        if quiet && self.dnd_on() {
             log::debug!("do not disturb: no card sound");
             return;
         }

@@ -13,7 +13,8 @@
 //! Ricordi), (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes
 //! (it opens Conversazioni). Nothing alive: no cards, the invitation shows.
 //! A card of Home Assistant with a camera takes two places when there are, one at a time (the newest,
-//! before the other cards of Home Assistant): its picture is beside the words.
+//! before the other cards of Home Assistant): its picture is beside the words. One with buttons takes two
+//! as well, the buttons under the words; an urgent one is before both.
 
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,8 @@ pub struct Alive<'a> {
     pub ha: &'a [(String, String, &'static str)],
     /// Which of `ha` have a camera (shorter: the rest have none).
     pub cameras: &'a [bool],
+    /// The buttons' words of each of `ha` (shorter: the rest have none).
+    pub buttons: &'a [Vec<String>],
     pub timers: &'a [TimerView],
     /// The next alarm within a day: ("Sveglia · domani 07:00", its days).
     pub alarm: Option<(String, String)>,
@@ -97,6 +100,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         paused: false,
         camera: false,
         tall: false,
+        picture: false,
+        buttons: Vec::new(),
     };
     if let Some((t, x, undo)) = &a.done {
         out.push(card(if *undo { "done-undo" } else { "done" }, t, x));
@@ -130,7 +135,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         let camera = a.cameras.get(i).copied().unwrap_or(false);
         out.push(CardView {
             camera,
-            tall: camera,
+            picture: camera,
+            buttons: a.buttons.get(i).cloned().unwrap_or_default(),
             ..card(kind, t, x)
         });
     }
@@ -144,18 +150,10 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     };
     for t in &a.timers[..shown] {
         out.push(CardView {
-            kind: "timer",
-            title: t.name.clone(),
-            text: if t.paused {
-                w.paused.to_string()
-            } else {
-                String::new()
-            },
             left: t.left.clone(),
             remaining: t.fraction,
             paused: t.paused,
-            camera: false,
-            tall: false,
+            ..card("timer", &t.name, if t.paused { w.paused } else { "" })
         });
     }
     if a.timers.len() > shown {
@@ -187,8 +185,10 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     let mut free = max;
     let mut pictures = 0;
     out.retain_mut(|c| {
-        c.tall &= free >= 2 && pictures == 0;
-        pictures += usize::from(c.tall);
+        c.picture &= free >= 2 && pictures == 0;
+        pictures += usize::from(c.picture);
+        // With buttons and one place only it shows its words, until there is room for them.
+        c.tall = c.picture || free >= 2 && !c.buttons.is_empty();
         let fits = free > 0;
         free = free.saturating_sub(c.slots());
         fits
@@ -262,6 +262,8 @@ struct HaEntry {
 #[derive(Debug, Default)]
 pub struct HaCards {
     items: Vec<HaEntry>,
+    /// The card whose button was touched with Home Assistant away, by its id: it says so.
+    unsent: Option<String>,
 }
 
 impl HaCards {
@@ -269,6 +271,9 @@ impl HaCards {
     pub fn apply(&mut self, ev: CardEvent, now: Instant) -> bool {
         match ev {
             CardEvent::Show(card) => {
+                if card.id.is_some() && card.id == self.unsent {
+                    self.unsent = None;
+                }
                 let entry = HaEntry {
                     expires: card.seconds.map(|s| now + Duration::from_secs(s)),
                     card,
@@ -305,12 +310,46 @@ impl HaCards {
         self.items.len() != before
     }
 
-    /// The cards as they are shown: the newest with a camera first (someone is at the door now),
-    /// then the oldest first.
+    /// The cards as they are shown: the urgent ones, the newest with a camera (someone is at the door
+    /// now), those that wait for a button, then the rest; the oldest first.
     fn order(&self) -> Vec<usize> {
-        let first = self.items.iter().rposition(|e| e.card.camera.is_some());
-        let rest = (0..self.items.len()).filter(|i| Some(*i) != first);
-        first.into_iter().chain(rest).collect()
+        let door = self.items.iter().rposition(|e| e.card.camera.is_some());
+        let mut all: Vec<usize> = (0..self.items.len()).collect();
+        all.sort_by_key(|&i| {
+            let c = &self.items[i].card;
+            match () {
+                _ if c.urgent => 0,
+                _ if Some(i) == door => 1,
+                _ if !c.buttons.is_empty() => 2,
+                _ => 3,
+            }
+        });
+        all
+    }
+
+    /// An urgent card of this id is there already: it has called for attention.
+    pub fn urgent_already(&self, id: Option<&str>) -> bool {
+        id.is_some() && (self.items.iter()).any(|e| e.card.urgent && e.card.id.as_deref() == id)
+    }
+
+    /// A button of this card was touched with Home Assistant away (None: it is back).
+    pub fn set_unsent(&mut self, id: Option<String>) {
+        self.unsent = id;
+    }
+
+    /// Which of the cards shown that is.
+    pub fn unsent(&self) -> Option<usize> {
+        let id = self.unsent.as_deref()?;
+        (self.order().into_iter()).position(|i| self.items[i].card.id.as_deref() == Some(id))
+    }
+
+    /// The buttons' words of [`HaCards::views`].
+    pub fn buttons(&self) -> Vec<Vec<String>> {
+        let words = |i: usize| {
+            let all = self.items[i].card.buttons.iter();
+            all.map(|b| b.label.clone()).collect()
+        };
+        self.order().into_iter().map(words).collect()
     }
 
     /// The `n`th card shown.
@@ -372,7 +411,11 @@ impl HaCards {
                         .clone()
                         .unwrap_or_else(|| default_title.to_string()),
                     e.card.text.clone(),
-                    icon_kind(e.card.icon.as_deref()),
+                    if e.card.urgent {
+                        "hc-alert"
+                    } else {
+                        icon_kind(e.card.icon.as_deref())
+                    },
                 )
             })
             .collect()

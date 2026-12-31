@@ -66,6 +66,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The good morning's card, whole (a touch on it opens it).
     fn set_briefing(&self, title: &str, text: &str);
     fn set_cards(&self, cards: &[CardView]);
+    /// A button of a card of the home: which card, which of its buttons.
+    fn on_card_action(&self, f: impl Fn(usize, usize) + 'static);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
     /// Settings → Widgets: every page in the turn's order (kind, label, on, the line

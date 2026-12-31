@@ -239,6 +239,27 @@ impl Core {
                     self.cue("reminder");
                 }
             }
+            UiEvent::CardSound { doorbell, urgent } => {
+                let cue = match (doorbell, urgent) {
+                    (true, _) => "doorbell",
+                    (_, true) => "urgent",
+                    _ => "reminder",
+                };
+                // An alarm is never covered, by nothing.
+                if self.phase == Phase::Ringing || self.bell.is_some() || self.radio_wakes() {
+                    log::info!("card sound muted (the bell rings)");
+                } else if urgent {
+                    if let Some(clip) = self.clip(cue) {
+                        // At the volume of the device, the night's cap left out.
+                        self.d.player.for_rest().play(&clip);
+                        self.summary.cues.push(cue);
+                    }
+                } else if self.dnd(now_unix()) {
+                    log::info!("card sound muted (do not disturb)");
+                } else if !self.speaker_busy() {
+                    self.cue(cue);
+                }
+            }
             UiEvent::Screenshot => {
                 let ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

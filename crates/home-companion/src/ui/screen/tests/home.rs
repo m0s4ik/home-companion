@@ -4,6 +4,7 @@
 //! The home: its cards, the character's poses, the notices of the body.
 
 use super::*;
+use crate::ha::events::CardEvent;
 
 #[test]
 fn a_city_s_days_in_its_own_time() {
@@ -360,7 +361,7 @@ fn a_missed_alarm_leaves_a_card() {
 /// one that Home Assistant takes away, or a second tap on a card that is gone.
 #[test]
 fn card_ok_tells_home_assistant() {
-    use crate::ha::events::{CardEvent, HaCard};
+    use crate::ha::events::HaCard;
     let dir = std::env::temp_dir().join(format!("home-companion-cardok-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let prepared =
@@ -403,11 +404,7 @@ fn card_ok_tells_home_assistant() {
             id: id.map(String::from),
             title: Some("Task".into()),
             text: "Text".into(),
-            icon: None,
-            seconds: None,
-            pose: None,
-            camera: None,
-            quiet: false,
+            ..Default::default()
         }))
     };
     // The OK of the first card of Home Assistant on the home, whatever else is shown.
@@ -451,7 +448,7 @@ fn card_ok_tells_home_assistant() {
     // quiet one, and it still replaces the card by its id.
     let reminders = |rx: &std::sync::mpsc::Receiver<CoreEvent>| {
         rx.try_iter()
-            .filter(|e| matches!(e, CoreEvent::Ui(UiEvent::Reminder)))
+            .filter(|e| matches!(e, CoreEvent::Ui(UiEvent::CardSound { .. })))
             .count()
     };
     let quiet = |id: &str, text: &str| {
@@ -500,4 +497,226 @@ fn card_ok_tells_home_assistant() {
     assert_eq!(ids(&fired), ok("d"));
     drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A home with a card of these buttons on it, Home Assistant connected.
+struct Asked {
+    ui: Rc<Ui<crate::ui::sw::CompanionWindow>>,
+    dir: PathBuf,
+    core: std::sync::mpsc::Receiver<CoreEvent>,
+    fired: std::sync::mpsc::Receiver<HubCmd>,
+}
+
+impl Asked {
+    fn new(name: &str) -> Asked {
+        let (ui, dir, core) = headless_ui_rx(name);
+        let (hub, fired) = std::sync::mpsc::channel();
+        ui.set_hub(hub, Vec::new());
+        ui.end_loading();
+        let a = Asked {
+            ui,
+            dir,
+            core,
+            fired,
+        };
+        a.link(true);
+        // By day, whatever the hour of the test.
+        a.night(false);
+        a
+    }
+
+    fn link(&self, up: bool) {
+        self.ui.apply_hub(HubMsg::Link { up, last_seen: 0 });
+    }
+
+    fn night(&self, on: bool) {
+        if self.ui.desk.borrow().night_now != on {
+            self.ui.toggle_night();
+        }
+        assert_eq!(self.ui.desk.borrow().night_now, on);
+    }
+
+    fn card(&self, card: crate::ha::events::HaCard) {
+        self.ui.apply_hub(HubMsg::Card(CardEvent::Show(card)));
+    }
+
+    /// The cards of the home: words, buttons, and whether it takes two places.
+    fn rows(&self) -> Vec<(String, usize, bool)> {
+        use slint::Model;
+        let cards = self.ui.screen.home().get_cards();
+        (cards.iter())
+            .map(|c| (c.text.to_string(), c.buttons.row_count(), c.tall))
+            .collect()
+    }
+
+    /// What was told to Home Assistant's bus about cards.
+    fn told(&self) -> Vec<(String, serde_json::Value)> {
+        (self.fired.try_iter())
+            .filter_map(|c| match c {
+                HubCmd::Fire { event_type, data } => Some((event_type, data)),
+                HubCmd::FireFresh {
+                    event_type,
+                    data,
+                    until,
+                } => {
+                    assert!(until <= Instant::now() + Duration::from_secs(60));
+                    Some((event_type, data))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The sounds asked of the core: (doorbell, urgent).
+    fn sounds(&self) -> Vec<(bool, bool)> {
+        (self.core.try_iter())
+            .filter_map(|e| match e {
+                CoreEvent::Ui(UiEvent::CardSound { doorbell, urgent }) => Some((doorbell, urgent)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn washing() -> crate::ha::events::HaCard {
+    let b = |id: &str, label: &str| crate::ha::events::CardButton {
+        id: id.into(),
+        label: label.into(),
+    };
+    crate::ha::events::HaCard {
+        id: Some("washing".into()),
+        text: "The washing machine is done".into(),
+        buttons: vec![b("taken", "Taken out"), b("later", "In an hour")],
+        ..Default::default()
+    }
+}
+
+/// A touch on a button tells Home Assistant which, and the card goes; with Home Assistant away it
+/// stays and says so, and nothing is sent when it is back.
+#[test]
+fn a_button_of_a_card_is_told_to_home_assistant() {
+    let a = Asked::new("card-buttons");
+    a.card(washing());
+    assert_eq!(a.rows(), [("The washing machine is done".into(), 2, true)]);
+    a.told();
+    a.ui.screen.home().invoke_card_action(0, 1);
+    let action = |b: &str| {
+        let data = serde_json::json!({"id": "washing", "action": b});
+        ("home_companion_card_action".to_string(), data)
+    };
+    assert_eq!(a.told(), [action("later")]);
+    assert!(a.rows().is_empty());
+    // Gone: a second touch is nothing, as one on a button that is not there.
+    a.ui.screen.home().invoke_card_action(0, 1);
+    a.card(washing());
+    a.ui.screen.home().invoke_card_action(0, 2);
+    assert!(a.told().is_empty());
+    assert_eq!(a.rows().len(), 1);
+
+    // The first card says that Home Assistant is away; this one is under it.
+    a.link(false);
+    assert_eq!(a.rows().len(), 2);
+    a.ui.screen.home().invoke_card_action(1, 0);
+    assert_eq!(
+        a.rows()[1],
+        ("Home Assistant is not connected".into(), 2, true)
+    );
+    a.link(true);
+    assert_eq!(a.rows(), [("The washing machine is done".into(), 2, true)]);
+    assert!(a.told().is_empty());
+    a.ui.screen.home().invoke_card_action(0, 0);
+    assert_eq!(a.told(), [action("taken")]);
+}
+
+/// A device held to its room has no buttons: the card has its OK, and a touch that comes anyway does
+/// nothing.
+#[test]
+fn no_buttons_where_the_device_is_held_to_its_room() {
+    let a = Asked::new("card-buttons-locked");
+    a.card(washing());
+    a.told();
+    (a.ui.room_lock.borrow_mut())
+        .lock
+        .enable(
+            "kids_room",
+            "Kids room",
+            "2580",
+            &mut crate::panel::sessions::system_random,
+        )
+        .unwrap();
+    a.ui.refresh_home();
+    assert_eq!(a.rows(), [("The washing machine is done".into(), 0, false)]);
+    a.ui.screen.home().invoke_card_action(0, 0);
+    assert!(a.told().is_empty());
+    a.ui.screen.home().invoke_message_ok(0);
+    let ok = serde_json::json!({"id": "washing"});
+    assert_eq!(a.told(), [("home_companion_card_ok".to_string(), ok)]);
+}
+
+/// Which card sounds, and wakes the screen: by day all but the quiet ones; at night and with do not
+/// disturb the urgent ones only, once each.
+#[test]
+fn an_urgent_card_is_heard_at_night() {
+    use crate::ha::events::{CardSound, HaCard};
+    let a = Asked::new("card-urgent");
+    let of = |id: &str, urgent, sound| HaCard {
+        id: Some(id.into()),
+        text: "Water under the sink".into(),
+        urgent,
+        sound,
+        ..Default::default()
+    };
+    let asleep = || {
+        (a.ui.motion.borrow_mut().awake).sleep(Instant::now());
+        a.sounds();
+    };
+    let awake = || !a.ui.motion.borrow().awake.is_asleep();
+    let comes = |c: HaCard| {
+        asleep();
+        a.card(c);
+        (a.sounds(), awake())
+    };
+    // By day.
+    assert_eq!(
+        comes(of("a", false, CardSound::Default)),
+        (vec![(false, false)], true)
+    );
+    assert_eq!(
+        comes(of("a", false, CardSound::Doorbell)),
+        (vec![(true, false)], true)
+    );
+    assert_eq!(comes(of("a", false, CardSound::None)), (vec![], true));
+    // At night.
+    a.night(true);
+    assert_eq!(comes(of("a", false, CardSound::Doorbell)), (vec![], false));
+    let leak = || of("leak", true, CardSound::Default);
+    assert_eq!(comes(leak()), (vec![(false, true)], true));
+    assert_eq!(
+        *a.ui.card_kinds.borrow(),
+        ["hc-alert", "message"],
+        "before the others"
+    );
+    // Sent again with the same id it has called already; taken away and sent, it calls.
+    assert_eq!(comes(leak()), (vec![], false));
+    a.ui.apply_hub(HubMsg::Card(CardEvent::Dismiss("leak".into())));
+    assert_eq!(comes(leak()), (vec![(false, true)], true));
+    let quiet = HaCard {
+        quiet: true,
+        ..of("other", true, CardSound::Default)
+    };
+    assert_eq!(comes(quiet), (vec![], false));
+    // Do not disturb, by day.
+    a.night(false);
+    a.ui.set_dnd(Some(now_unix() as u64 + 3600));
+    assert_eq!(comes(of("b", false, CardSound::Default)).0, []);
+    assert_eq!(
+        comes(of("c", true, CardSound::Doorbell)),
+        (vec![(true, true)], true)
+    );
 }

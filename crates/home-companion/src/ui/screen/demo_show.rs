@@ -24,12 +24,10 @@ impl<S: Screen> Ui<S> {
                             title: Some(l.sample("ha_card_title_sample").into()),
                             text: l.sample("ha_card_text").into(),
                             icon: Some("mdi:washing-machine".into()),
-                            seconds: None,
                             // Shown only if a pose "laundry" was downloaded (none in the
                             // screenshots); `card-pose`: the character's own "satisfied".
                             pose: Some(if d.card_pose { "satisfied" } else { "laundry" }.into()),
-                            camera: None,
-                            quiet: false,
+                            ..Default::default()
                         }),
                         Instant::now(),
                     );
@@ -52,6 +50,41 @@ impl<S: Screen> Ui<S> {
                     },
                 ]);
             }
+            what if what.starts_with("home-card-") => {
+                use crate::ha::events::{CardButton, CardEvent, HaCard};
+                let urgent = what == "home-card-urgent";
+                let words = l.sample("card_buttons").split('|');
+                let card = HaCard {
+                    id: Some("demo".into()),
+                    title: Some(
+                        l.sample(if urgent {
+                            "card_urgent_title"
+                        } else {
+                            "ha_card_title_sample"
+                        })
+                        .into(),
+                    ),
+                    text: l
+                        .sample(if urgent {
+                            "card_urgent_text"
+                        } else {
+                            "ha_card_text"
+                        })
+                        .into(),
+                    icon: Some("mdi:washing-machine".into()),
+                    urgent,
+                    buttons: words
+                        .filter(|_| !urgent)
+                        .enumerate()
+                        .map(|(i, w)| CardButton {
+                            id: i.to_string(),
+                            label: w.into(),
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                (self.desk.borrow_mut().ha_cards).apply(CardEvent::Show(card), Instant::now());
+            }
             what if what.starts_with("camera-card") || what.starts_with("camera-page") => {
                 let title = l.sample(if what.ends_with("-long") {
                     "camera_title_long"
@@ -64,6 +97,14 @@ impl<S: Screen> Ui<S> {
                         title: Some(title.into()),
                         text: text.into(),
                         camera: Some("camera.front_door".into()),
+                        id: Some("door".into()),
+                        buttons: (l.sample("card_buttons").split('|'))
+                            .filter(|_| what.ends_with("-buttons"))
+                            .map(|w| crate::ha::events::CardButton {
+                                id: "demo".into(),
+                                label: w.into(),
+                            })
+                            .collect(),
                         ..Default::default()
                     }),
                     Instant::now(),
@@ -191,10 +232,7 @@ impl<S: Screen> Ui<S> {
                     title: Some(l.sample("ha_card_title_sample").into()),
                     text: l.sample("ha_card_text").into(),
                     icon: Some("mdi:washing-machine".into()),
-                    seconds: None,
-                    pose: None,
-                    camera: None,
-                    quiet: false,
+                    ..Default::default()
                 }),
                 Instant::now(),
             );

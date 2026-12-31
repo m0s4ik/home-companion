@@ -31,6 +31,12 @@ pub enum UiEvent {
     CountdownTick,
     /// A reminder or message card appeared (by day): its soft sound.
     Reminder,
+    /// A card of Home Assistant came, with its sound: the reminder's or the doorbell; `urgent`: also
+    /// with do not disturb.
+    CardSound {
+        doorbell: bool,
+        urgent: bool,
+    },
     /// Back home from Home Assistant's view, by the user: its own sound.
     Home,
     /// Something the user waited for worked (linked to Home Assistant): the "ok" sound.
