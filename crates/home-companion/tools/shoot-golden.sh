@@ -33,7 +33,11 @@ mkdir "$work/fontconfig"
 cat >"$work/fontconfig/fonts.conf" <<CONF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-<fontconfig><include>/etc/fonts/fonts.conf</include><dir>$root/fonts</dir></fontconfig>
+<fontconfig><include>/etc/fonts/fonts.conf</include><dir>$root/fonts</dir>
+<!-- The same pictures everywhere: none of the computer's own fonts with Japanese in them -->
+<selectfont><rejectfont><glob>/usr/share/fonts/opentype/*</glob>
+<glob>/usr/share/fonts/truetype/fonts-japanese*</glob>
+<glob>/usr/share/fonts/truetype/droid/*</glob><glob>/usr/share/fonts/truetype/wqy/*</glob></rejectfont></selectfont></fontconfig>
 CONF
 export FONTCONFIG_FILE="$work/fontconfig/fonts.conf"
 display=100
