@@ -110,6 +110,8 @@ const LOCK_DIALOGS: &[(&str, bool)] = &[
     ("pin", true),
     ("new-timer", true),
     ("new-alarm", true),
+    // What the home's card says, whole.
+    ("briefing", true),
     ("photo-delete", true),
     ("update-result", true),
     ("board-intro", true),

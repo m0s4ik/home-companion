@@ -5,6 +5,7 @@
 
 import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
 import { InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
+import { Dialog } from "../design/dialogs.slint";
 import { HouseCameraCard } from "../design/house-camera.slint";
 import { Icons } from "../design/icons.slint";
 import { SoundsNotice } from "../design/stations.slint";
@@ -311,6 +312,7 @@ export component HomePage inherits Rectangle {
                     : c.kind == "setup" ? Icons.view-dashboard-32
                     : c.kind == "message" ? Icons.bell-32
                     : c.kind == "reminder" ? Icons.calendar-clock-32
+                    : c.kind == "briefing" ? Icons.weather-sunny-32
                     : c.kind == "more" ? Icons.timer-32
                     : c.kind == "shopping" ? Icons.cart-32
                     : c.kind == "upcoming" ? Icons.calendar-clock-32
@@ -333,7 +335,7 @@ export component HomePage inherits Rectangle {
                 title: c.title;
                 text: c.text;
                 action: c.kind == "done-undo" ? AskState.done-back
-                    : c.kind == "message" || c.kind == "reminder" || c.kind.starts-with("hc-") ? AppState.t.ok : "";
+                    : c.kind == "message" || c.kind == "reminder" || c.kind == "briefing" || c.kind.starts-with("hc-") ? AppState.t.ok : "";
                 closable: c.kind == "mirror" || c.kind == "ready";
                 action-clicked => {
                     if (c.kind == "done-undo") {
@@ -370,6 +372,8 @@ export component HomePage inherits Rectangle {
                         AppState.home-assistant-clicked();
                     } else if (c.kind == "panel") {
                         AppState.page = "panel";
+                    } else if (c.kind == "briefing") {
+                        AppState.dialog = "briefing";
                     } else if (c.kind == "upcoming" || c.kind == "reminder") {
                         AppState.page-back = "home";
                         AppState.page = "reminders";
@@ -609,5 +613,16 @@ export component QuietSigns inherits HorizontalLayout {
         color: AppState.night-home ? Theme.night : Theme.danger;
         vertical-alignment: center;
         overflow: elide;
+    }
+}
+
+// The good morning, whole: its card has one line.
+export component BriefingDialog inherits Dialog {
+    box-width: 760px;
+    title: HomeState.briefing-title;
+    text: HomeState.briefing-text;
+    closable: true;
+    closed => {
+        AppState.dialog = "";
     }
 }

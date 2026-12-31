@@ -28,6 +28,11 @@ macro_rules! methods {
             let v = forecast_rows!($m, rows);
             state.set_forecast_rows(model!(v))
         }
+        fn set_briefing(&self, title: &str, text: &str) {
+            let state = self.global::<$m::HomeState>();
+            state.set_briefing_title(title.into());
+            state.set_briefing_text(text.into());
+        }
         fn set_cards(&self, cards: &[CardView]) {
             let v: Vec<$m::CardRow> = cards
                 .iter()

@@ -6,7 +6,7 @@
 /// A card of the home's middle band (cards.rs picks them).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
-    /// "status", "reminder" (due, with OK), "timer", "more", "alarm", "upcoming" (the next
+    /// "status", "reminder" (due, with OK), "briefing" (the good morning), "timer", "more", "alarm", "upcoming" (the next
     /// reminder), "shopping", "music", "answer".
     pub kind: &'static str,
     pub title: String,

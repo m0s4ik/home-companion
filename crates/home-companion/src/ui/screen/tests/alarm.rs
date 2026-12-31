@@ -273,6 +273,31 @@ fn the_rising_sound_can_be_switched_off() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A touch on the good morning's card opens it whole, its cross closes it.
+#[test]
+fn the_good_morning_opens() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (ui, dir) = headless_demo("good-morning");
+    let tap = |x: f32, y: f32| {
+        slint::platform::update_timers_and_animations();
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        let w = ui.screen.window();
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    tap(700.0, 356.0);
+    assert_eq!(ui.screen.get_dialog(), "briefing");
+    assert_eq!(ui.screen.get_page(), "home");
+    let text = ui.desk.borrow().reminders[0].2.clone();
+    let shown = slint::ComponentHandle::global::<crate::ui::sw::HomeState>(&ui.screen);
+    assert_eq!(shown.get_briefing_text(), text.as_str());
+    tap(1160.0, 338.0);
+    assert_eq!(ui.screen.get_dialog(), "");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// "Good morning after the alarm": off until chosen; its card takes the place of the brain's summary,
 /// with a sound only when he does not say it.
 #[test]

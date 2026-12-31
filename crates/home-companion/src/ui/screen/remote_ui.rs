@@ -467,9 +467,12 @@ impl<S: Screen> Ui<S> {
 }
 
 /// The dialogs the remote screen may show and touch (remote_hidden_now): none open, a new timer
-/// or alarm, the result of an update. Everything else is hidden from it.
+/// or alarm, the good morning (its card is on the home), the result of an update. Everything else is hidden from it.
 pub(crate) fn remote_dialog_allowed(dialog: &str) -> bool {
-    matches!(dialog, "" | "new-timer" | "new-alarm" | "update-result")
+    matches!(
+        dialog,
+        "" | "new-timer" | "new-alarm" | "briefing" | "update-result"
+    )
 }
 
 /// Every page of the screen (companion.slint) and whether the remote screen may see and touch

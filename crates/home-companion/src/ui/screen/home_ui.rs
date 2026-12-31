@@ -295,7 +295,15 @@ impl<S: Screen> Ui<S> {
             shopping_in_widget: on.contains(&WidgetKind::Shopping.into()),
             music_in_widget: self.radio.borrow().on() && on.contains(&WidgetKind::Radio.into()),
         };
-        let picked = cards::pick_n(&alive, &cw, self.max_cards());
+        let mut picked = cards::pick_n(&alive, &cw, self.max_cards());
+        // The good morning is longer than a line: its card opens.
+        let title = l.text("briefing_title");
+        if let Some((_, _, text)) = d.reminders.first().filter(|r| r.1 == title)
+            && let Some(c) = picked.iter_mut().find(|c| c.kind == "reminder")
+        {
+            c.kind = "briefing";
+            self.screen.set_briefing(title, text);
+        }
         *self.card_kinds.borrow_mut() = picked.iter().map(|c| c.kind).collect();
         self.screen.set_cards(&picked);
         self.house_camera.borrow_mut().on_home = picked

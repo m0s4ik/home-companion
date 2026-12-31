@@ -63,6 +63,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The weather on the date line: (Home Assistant's condition, its words, "14°"); `None`
     /// removes it.
     fn set_weather(&self, w: Option<(&str, &str, &str)>);
+    /// The good morning's card, whole (a touch on it opens it).
+    fn set_briefing(&self, title: &str, text: &str);
     fn set_cards(&self, cards: &[CardView]);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);

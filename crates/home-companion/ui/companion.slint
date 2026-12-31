@@ -34,7 +34,7 @@ import { FindPage, SetupPage, WelcomePage } from "pages/setup.slint";
 import {
     HaChoicePage, HaDoneDialog, HaFailedDialog, HaPage, UnlinkDialog, UsagePage,
 } from "pages/ha.slint";
-import { HomePage, NightPage, QuietSigns, StartingPage, Sunrise } from "pages/home.slint";
+import { BriefingDialog, HomePage, NightPage, QuietSigns, StartingPage, Sunrise } from "pages/home.slint";
 import { HouseCameraPage } from "pages/house-camera.slint";
 import { IntercomDialog, IntercomRoomsPage } from "pages/intercom.slint";
 import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/brain.slint";
@@ -386,6 +386,7 @@ export component CompanionWindow inherits Window {
     if AppState.dialog == "clear": ClearChatDialog { }
     if AppState.dialog == "new-timer": NewTimerDialog { }
     if AppState.dialog == "new-alarm": NewAlarmDialog { }
+    if AppState.dialog == "briefing": BriefingDialog { }
     }
 
     // The veil over the stepped-back home (one flat rectangle; only while the view is moving).
