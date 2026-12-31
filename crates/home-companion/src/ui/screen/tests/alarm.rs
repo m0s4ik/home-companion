@@ -4,6 +4,7 @@
 //! What the alarms are on the screen.
 
 use super::*;
+use crate::ha::hub::{HubCmd, HubMsg};
 
 /// What the screen asked of the core.
 fn asked(rx: &std::sync::mpsc::Receiver<CoreEvent>) -> Vec<UiEvent> {
@@ -685,5 +686,107 @@ fn a_sunrise_without_a_cut_out() {
     assert!(ui.screen.app().get_dawn().size().width > 0);
     ui.apply(UiCommand::View(Phase::Home));
     assert_eq!(ui.screen.app().get_dawn().size().width, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What the core says of the alarms goes to Home Assistant: the news for two minutes at most, the
+/// next alarm at every connection, as it is then.
+#[test]
+fn home_assistant_hears_of_the_alarms() {
+    use crate::ha::events::{ALARM_EVENT, NEXT_ALARM_EVENT, next_alarm_data};
+    let (ui, dir) = headless_ui("alarm-events");
+    let (hub, fired) = std::sync::mpsc::channel();
+    ui.set_hub(hub, Vec::new());
+    let told = |event_type, data: &serde_json::Value, fresh| {
+        ui.apply(UiCommand::AlarmEvent {
+            event_type,
+            data: data.clone(),
+            fresh,
+        })
+    };
+    let link = |up| ui.apply_hub(HubMsg::Link { up, last_seen: 0 });
+    let sent = || -> Vec<(String, serde_json::Value, Option<Duration>)> {
+        (fired.try_iter())
+            .filter_map(|c| match c {
+                HubCmd::Fire { event_type, data } => Some((event_type, data, None)),
+                HubCmd::FireFresh {
+                    event_type,
+                    data,
+                    until,
+                } => Some((event_type, data, Some(until - Instant::now()))),
+                _ => None,
+            })
+            .collect()
+    };
+    // No Home Assistant yet: the next alarm waits, the last one only.
+    let next = |t: &str, at| next_alarm_data(Some((t, at)));
+    told(NEXT_ALARM_EVENT, &next("07:00", 1), false);
+    told(NEXT_ALARM_EVENT, &next("08:00", 2), false);
+    assert!(sent().is_empty());
+    let is_next = |d| vec![(NEXT_ALARM_EVENT.to_string(), d, None)];
+    link(true);
+    assert_eq!(sent(), is_next(next("08:00", 2)));
+    told(NEXT_ALARM_EVENT, &next_alarm_data(None), false);
+    assert_eq!(sent(), is_next(next_alarm_data(None)));
+    link(false);
+    link(true);
+    assert_eq!(sent(), is_next(next_alarm_data(None)));
+    // The alarm itself, connected or not.
+    link(false);
+    let data = serde_json::json!({"state": "ringing"});
+    told(ALARM_EVENT, &data, true);
+    told(ALARM_EVENT, &data, false);
+    let s = sent();
+    let left = s[0].2.expect("for now only").as_secs();
+    assert!((118..=120).contains(&left), "{left}");
+    assert_eq!((s.len(), &s[1].2), (2, &None));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Settings → Volume: every control of his voice and of the night's limit reaches the core and the
+/// page, and stops at its ends.
+#[test]
+fn the_volume_page_is_heard() {
+    let (ui, dir, rx) = headless_ui_rx("volume-page");
+    let page = || ui.screen.settings();
+    asked(&rx);
+    for _ in 0..5 {
+        page().invoke_volume_voice_step(1);
+    }
+    let up = asked(&rx);
+    assert_eq!(up[..3], [1, 2, 3].map(UiEvent::VoiceOffset));
+    assert!(
+        !up.iter()
+            .any(|e| matches!(e, UiEvent::VoiceOffset(n) if *n > 3))
+    );
+    assert_eq!(page().get_volume_more().voice, "+3");
+    page().invoke_volume_voice_test();
+    assert!(matches!(&asked(&rx)[..], [UiEvent::SayAnyway(s)] if s.contains("voice")));
+
+    page().invoke_volume_cap_on(true);
+    page().invoke_volume_cap_step(-1);
+    page().invoke_volume_cap_step(-1);
+    let caps: Vec<_> = (asked(&rx).into_iter())
+        .filter_map(|e| match e {
+            UiEvent::NightCap(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(caps[..2], [30, 20]);
+    let more = page().get_volume_more();
+    assert_eq!(more.cap, 20);
+    assert_eq!(more.summary, " · voice +3 · night max 20%");
+    // When the limit holds, and that it does not with night mode off.
+    let note = || page().get_volume_more().note.to_string();
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(true, 22, 7));
+    assert!(note().contains("from 22:00 to 07:00"), "{}", note());
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(false, 22, 7));
+    assert!(note().contains("while night mode is off"), "{}", note());
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(true, 22, 7));
+    // Lifted, and it says until when.
+    ui.apply(UiCommand::NightCapLifted(true));
+    assert!(page().get_volume_more().note.contains("until morning"));
+    page().invoke_volume_cap_on(false);
+    assert_eq!(page().get_volume_more().cap, 0);
     let _ = std::fs::remove_dir_all(dir);
 }

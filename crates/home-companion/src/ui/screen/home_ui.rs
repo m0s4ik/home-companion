@@ -4,6 +4,7 @@
 //! The home and its widget: clock, weather, markets, cities, notes, trends, and their settings.
 
 use super::*;
+use crate::ha::events::NotFired;
 
 /// The words of the widget's pages.
 pub(super) fn widget_words(l: &Locale) -> widgets::Words<'_> {
@@ -38,7 +39,66 @@ pub(super) fn widget_words(l: &Locale) -> widgets::Words<'_> {
     }
 }
 
+/// A card of the home as it was drawn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spot {
+    /// Which of Home Assistant's cards it is ([`cards::HaCards::serials`]); None: another's.
+    serial: Option<u64>,
+    /// How many places down it starts, and how many it takes.
+    at: (usize, usize),
+    /// It is there, as it is, since then.
+    since: Instant,
+}
+
+/// A card that has just come, or moved, does not answer: the finger was for what was there before.
+const MOVED_FOR: Duration = Duration::from_millis(500);
+
 impl<S: Screen> Ui<S> {
+    /// Card `i` of the home has just come where it is.
+    pub(super) fn card_moved(&self, i: usize) -> bool {
+        let spots = self.card_spots.borrow();
+        spots.get(i).is_none_or(|s| s.since.elapsed() < MOVED_FOR)
+    }
+
+    /// Which of Home Assistant's cards card `i` of the home is, as it was drawn, if it is one and is
+    /// still there.
+    pub(super) fn ha_card_nth(&self, i: usize) -> Option<usize> {
+        let serial = self.card_spots.borrow().get(i)?.serial?;
+        let now = self.desk.borrow().ha_cards.serials();
+        now.iter().position(|s| *s == serial)
+    }
+
+    /// The cards that are drawn now.
+    fn note_spots(&self, picked: &[super::super::CardView], serials: Vec<u64>) {
+        let mut serials = serials.into_iter();
+        let mut spots = self.card_spots.borrow_mut();
+        let mut start = 0;
+        let new = (picked.iter().enumerate())
+            .map(|(i, c)| {
+                let ha = cards::HA_KINDS.contains(&c.kind);
+                let serial = if ha { serials.next() } else { None };
+                let at = (start, c.slots());
+                start += c.slots();
+                let same = |s: &&Spot| (s.serial, s.at) == (serial, at);
+                let since = spots.get(i).filter(same).map(|s| s.since);
+                Spot {
+                    serial,
+                    at,
+                    since: since.unwrap_or_else(Instant::now),
+                }
+            })
+            .collect();
+        *spots = new;
+    }
+
+    /// As if the cards had been there for long.
+    #[cfg(test)]
+    pub(super) fn cards_settled(&self) {
+        for s in self.card_spots.borrow_mut().iter_mut() {
+            s.since -= MOVED_FOR;
+        }
+    }
+
     /// What a touch on the home, its cards and its widget does.
     pub(super) fn wire_home(self: &Rc<Self>) {
         self.screen.set_home_compact(self.home_compact.get());
@@ -59,8 +119,11 @@ impl<S: Screen> Ui<S> {
         self.screen.on_message_ok(move |i| {
             // A card from Home Assistant: its own OK.
             if let Some(ui) = ui.upgrade()
-                && ui.ha_card_ok(i)
+                && ui.ha_card_nth(i).is_some()
             {
+                if !ui.card_moved(i) {
+                    ui.ha_card_ok(i);
+                }
                 return;
             }
             // The message card on the home is the first reminder while there is one.
@@ -70,6 +133,12 @@ impl<S: Screen> Ui<S> {
                 return;
             }
             let _ = tx.send(CoreEvent::Ui(UiEvent::MessageOk(i)));
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_card_action(move |i, n| {
+            if let Some(ui) = ui.upgrade() {
+                ui.ha_card_action(i, n);
+            }
         });
         let ui = Rc::downgrade(self);
         self.screen.on_ready_dismissed(move || {
@@ -195,7 +264,18 @@ impl<S: Screen> Ui<S> {
                 n.text.clone(),
             )
         });
-        let ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        let mut ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        for (c, why) in ha_cards.iter_mut().zip(d.ha_cards.failed()) {
+            match why {
+                Some(NotFired::Away) => c.1 = l.text("card_no_ha").to_string(),
+                Some(NotFired::Refused) => c.1 = l.text("card_not_admin").to_string(),
+                None => (),
+            }
+        }
+        let ha_buttons = match self.card_buttons_shown() {
+            true => d.ha_cards.buttons(),
+            false => Vec::new(),
+        };
         let snoozed = (d.snoozed.first()).map(|s| {
             let when = w("when_today").replace("{t}", &s.time);
             let title = w("next_alarm").replace("{when}", &when);
@@ -274,6 +354,8 @@ impl<S: Screen> Ui<S> {
             messages: &reminders,
             ha: &ha_cards,
             cameras: &d.ha_cards.cameras(),
+            buttons: &ha_buttons,
+            asked: &d.ha_cards.asked(),
             timers: &timers,
             // The sound of a mirrored screen is not music: no card for it.
             music: d.music.as_ref().filter(|_| d.mirror.is_none()).map(|m| {
@@ -305,20 +387,17 @@ impl<S: Screen> Ui<S> {
             self.screen.set_briefing(title, text);
         }
         *self.card_kinds.borrow_mut() = picked.iter().map(|c| c.kind).collect();
+        self.note_spots(&picked, d.ha_cards.serials());
+        self.cards_slots.set(picked.iter().map(|c| c.slots()).sum());
         self.screen.set_cards(&picked);
         self.house_camera.borrow_mut().on_home = picked
             .iter()
-            .position(|c| c.tall)
+            .position(|c| c.picture)
             .and_then(|i| self.ha_card_at(i))
             .and_then(|c| c.camera);
         drop(d);
         drop(l);
         self.refresh_widget();
-    }
-
-    /// The places the home's cards take.
-    fn cards_slots(&self) -> usize {
-        self.card_kinds.borrow().len() + usize::from(self.house_camera.borrow().on_home.is_some())
     }
 
     /// The widget's pages from the data as it is now, offered to the turn with the slots the
@@ -329,7 +408,7 @@ impl<S: Screen> Ui<S> {
         let slots = if on.is_empty() {
             0
         } else {
-            widgets::size(self.max_cards().saturating_sub(self.cards_slots()))
+            widgets::size(self.max_cards().saturating_sub(self.cards_slots.get()))
         };
         let l = self.locale.borrow();
         let d = self.desk.borrow();
@@ -880,7 +959,13 @@ impl<S: Screen> Ui<S> {
         self.feed_light();
         let now = Instant::now();
         self.board_home_tick(now);
-        if self.desk.borrow_mut().ha_cards.expire(now) {
+        let (gone, late) = {
+            let cards = &mut self.desk.borrow_mut().ha_cards;
+            (cards.expire(now), cards.give_up(now))
+        };
+        if late {
+            self.ha_cards_changed();
+        } else if gone {
             self.refresh_home();
         }
         let lighter = self.tick_sunrise();

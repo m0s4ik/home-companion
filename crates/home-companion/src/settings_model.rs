@@ -106,6 +106,22 @@ pub const ITEMS: &[Item] = &[
             step: 5,
         },
     )),
+    on_panel(item(
+        "voice_offset",
+        "volume_voice",
+        "volume",
+        Kind::Int {
+            min: -(crate::volume::VOICE_STEPS as i64),
+            max: crate::volume::VOICE_STEPS as i64,
+            step: 1,
+        },
+    )),
+    on_panel(item(
+        "night_cap",
+        "volume_night_cap",
+        "volume",
+        Kind::Choice,
+    )),
     on_panel(item("night_on", "night_mode", "screen", Kind::Bool)),
     on_panel(item(
         "night_start",
@@ -193,6 +209,8 @@ pub const PANEL_KEYS: &[&str] = &[
     "conversation_mode",
     "conversation_max",
     "volume",
+    "voice_offset",
+    "night_cap",
     "night_on",
     "night_start",
     "night_end",
@@ -234,6 +252,10 @@ pub enum Change {
     HomeCompact(bool),
     Language(String),
     Volume(u8),
+    /// His voice, in steps from the volume.
+    VoiceOffset(i8),
+    /// What his voice is held under at night, in percent (0: nothing).
+    NightCap(u8),
     WakeSensitivity(WakeSensitivity),
     ListenSound(ListenSound),
     KeepConversations(bool),
@@ -339,6 +361,13 @@ pub fn options(
         .iter()
         .map(|s| (s.key().to_string(), word(&format!("wake_{}", s.key()))))
         .collect(),
+        "night_cap" => crate::volume::NIGHT_CAPS
+            .iter()
+            .map(|c| match c {
+                0 => ("off".to_string(), word("volume_night_cap_off")),
+                c => (c.to_string(), format!("{c}%")),
+            })
+            .collect(),
         "listen_sound" => ListenSound::ALL
             .iter()
             .map(|s| (s.key().to_string(), word(&format!("listen_{}", s.key()))))
@@ -399,6 +428,14 @@ pub fn widget_ha(host: &dyn Host) -> crate::ha::widgets::Want {
     w
 }
 
+/// The night's cap as an option of its item: "off", "20"...
+pub fn cap_key(percent: u8) -> String {
+    match percent {
+        0 => "off".into(),
+        p => p.to_string(),
+    }
+}
+
 fn int(v: i64) -> Value {
     json!(v)
 }
@@ -421,6 +458,8 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "home_compact" => json!(s.home_compact()),
         "language" => json!(s.language()?),
         "volume" => int(s.volume()? as i64),
+        "voice_offset" => int(s.voice_offset() as i64),
+        "night_cap" => json!(cap_key(s.night_cap())),
         "wake_sensitivity" => json!(s.wake_sensitivity().key()),
         "listen_sound" => json!(s.listen_sound().key()),
         "keep_conversations" => json!(s.keep_conversations()),
@@ -560,6 +599,9 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
         "home_compact" => Change::HomeCompact(v.as_bool().unwrap_or(false)),
         "language" => Change::Language(v.as_str().unwrap_or_default().to_string()),
         "volume" => Change::Volume(v.as_i64().unwrap_or(0) as u8),
+        "voice_offset" => Change::VoiceOffset(v.as_i64().unwrap_or(0) as i8),
+        // Checked already: "off" is the one that is no number.
+        "night_cap" => Change::NightCap(v.as_str().and_then(|c| c.parse().ok()).unwrap_or(0)),
         "wake_sensitivity" => Change::WakeSensitivity(
             v.as_str()
                 .and_then(WakeSensitivity::from_key)
@@ -616,6 +658,8 @@ pub fn save(s: &Settings, change: &Change) {
         Change::HomeCompact(on) => s.save_home_compact(*on),
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),
+        Change::VoiceOffset(steps) => s.save_voice_offset(*steps),
+        Change::NightCap(p) => s.save_night_cap(*p),
         Change::WakeSensitivity(w) => s.save_wake_sensitivity(*w),
         Change::ListenSound(l) => s.save_listen_sound(*l),
         Change::KeepConversations(k) => s.save_keep_conversations(*k),
@@ -852,6 +896,8 @@ pub(crate) mod tests {
             ("home_compact", json!(true), Change::HomeCompact(true)),
             ("language", json!("it"), Change::Language("it".into())),
             ("volume", json!(35), Change::Volume(35)),
+            ("voice_offset", json!(-2), Change::VoiceOffset(-2)),
+            ("night_cap", json!("30"), Change::NightCap(30)),
             (
                 "wake_sensitivity",
                 json!("more"),
@@ -924,6 +970,9 @@ pub(crate) mod tests {
         assert!(s.home_compact());
         assert_eq!(s.language().as_deref(), Some("it"));
         assert_eq!(s.volume(), Some(35));
+        assert_eq!((s.voice_offset(), s.night_cap()), (-2, 30));
+        set(&h, "night_cap", &json!("off")).unwrap();
+        assert_eq!(s.night_cap(), 0);
         assert_eq!(s.wake_sensitivity(), WakeSensitivity::More);
         assert_eq!(s.listen_sound(), ListenSound::Never);
         assert!(!s.keep_conversations());
@@ -952,6 +1001,12 @@ pub(crate) mod tests {
             ("night_start", json!("3")),
             ("volume", json!(33)),
             ("volume", json!(105)),
+            ("voice_offset", json!(4)),
+            ("voice_offset", json!(-4)),
+            ("voice_offset", json!("1")),
+            ("night_cap", json!("25")),
+            ("night_cap", json!(30)),
+            ("night_cap", json!("100")),
             ("home_compact", json!(1)),
             ("conversation_mode", json!("on")),
             ("conversation_max", json!(0)),

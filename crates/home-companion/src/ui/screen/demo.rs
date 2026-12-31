@@ -12,6 +12,8 @@ pub struct Demo {
     pub phase: Phase,
     /// The volume HUD shown at this percentage (`--state volume`).
     pub volume: Option<u8>,
+    /// `--state settings-volume-night`: his voice up, the night's limit lifted with the keys.
+    pub night_cap: bool,
     /// A desk page ("altro", "chat", "timers", "settings", "music", "setup", "screen").
     pub page: &'static str,
     /// A dialog over it ("suspend", "new-timer", "new-alarm").
@@ -136,7 +138,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 264] = [
+pub const DEMO_STATES: [&str; 271] = [
     "home",
     "cards",
     "cards-setup",
@@ -398,9 +400,16 @@ pub const DEMO_STATES: [&str; 264] = [
     "camera-card",
     "camera-card-away",
     "camera-card-long",
+    "camera-card-buttons",
     "camera-page",
     "camera-page-away",
     "camera-page-long",
+    "home-card-buttons",
+    "home-card-urgent",
+    "home-card-buttons-locked",
+    "home-card-asked",
+    "home-card-failed",
+    "settings-volume-night",
 ];
 
 impl Demo {
@@ -500,7 +509,15 @@ impl Demo {
                 card_pose: true,
                 ..home.clone()
             },
-            "camera-card" | "camera-card-away" | "camera-card-long" => Demo {
+            "home-card-buttons"
+            | "home-card-urgent"
+            | "home-card-buttons-locked"
+            | "home-card-asked"
+            | "home-card-failed"
+            | "camera-card"
+            | "camera-card-away"
+            | "camera-card-long"
+            | "camera-card-buttons" => Demo {
                 v02: DEMO_STATES.into_iter().find(|x| *x == s)?,
                 ..home.clone()
             },
@@ -1040,6 +1057,10 @@ impl Demo {
             },
             "settings-voice" => page("voice"),
             "settings-volume" => page("volume"),
+            "settings-volume-night" => Demo {
+                night_cap: true,
+                ..page("volume")
+            },
             "settings-advanced" => page("advanced"),
             "settings-advanced-no-suspend" => Demo {
                 no_suspend: true,

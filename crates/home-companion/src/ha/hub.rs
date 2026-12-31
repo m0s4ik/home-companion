@@ -58,6 +58,21 @@ pub enum HubCmd {
     SetLists(Vec<String>),
     /// An event for Home Assistant's bus (`fire_event`, needs an admin user); `device` is added.
     Fire { event_type: String, data: Value },
+    /// The same for what is news only now (an alarm that rings, a button touched): past `until` it is
+    /// thrown away, not sent when Home Assistant is back.
+    FireFresh {
+        event_type: String,
+        data: Value,
+        until: Instant,
+    },
+    /// The same, and whoever asked is told with [`HubMsg::Fired`] and the same `id` whether Home
+    /// Assistant has it: at once that it has not, with the link down or past `until`.
+    Ask {
+        id: u64,
+        event_type: String,
+        data: Value,
+        until: Instant,
+    },
     /// What the home's widget wants of Home Assistant (widgets.rs).
     SetWidgets(super::widgets::Want),
     /// The catalogue again (the browser panel opened its widget section): every five minutes
@@ -115,6 +130,11 @@ pub enum HubMsg {
         id: u64,
         ok: bool,
         error: Option<String>,
+    },
+    /// The answer to [`HubCmd::Ask`].
+    Fired {
+        id: u64,
+        done: Result<(), events::NotFired>,
     },
 }
 
@@ -373,8 +393,8 @@ fn pause(d: Duration, stop: fn() -> bool, offline: &mut dyn FnMut() -> bool) -> 
     !stop()
 }
 
-/// While the link is down: a tile's call is answered as failed at once (never sent later, when
-/// nobody waits for it any more); every other command waits in `backlog` for the next
+/// While the link is down: a tile's call and a card's button are answered as failed at once (never sent
+/// later, when nobody waits for them any more); every other command waits in `backlog` for the next
 /// connection. False: the screen is gone.
 fn drain_offline(
     cmds: &Receiver<HubCmd>,
@@ -392,6 +412,12 @@ fn drain_offline(
                     })
                     .is_err()
                 {
+                    return false;
+                }
+            }
+            Ok(HubCmd::Ask { id, .. }) => {
+                let done = Err(events::NotFired::Away);
+                if tx.send(HubMsg::Fired { id, done }).is_err() {
                     return false;
                 }
             }
@@ -607,6 +633,8 @@ fn session(
     let mut fire_refused = false;
     // Tiles' calls sent: message id → the screen's id.
     let mut calls: HashMap<u64, u64> = HashMap::new();
+    // The same of the events somebody waits to know of.
+    let mut asks: HashMap<u64, u64> = HashMap::new();
     wd.connected();
     if wd.catalog_due(want) {
         wd.ask_catalog(&mut ws, &mut take_id).map_err(lost)?;
@@ -643,13 +671,46 @@ fn session(
                         .map_err(lost)?;
                     log::info!(event = "ha_shopping"; "item removed from the browser panel");
                 }
-                Ok(HubCmd::Fire { event_type, data }) => {
+                Ok(HubCmd::FireFresh {
+                    event_type, until, ..
+                }) if until <= Instant::now() => {
+                    log::info!(event = "ha_fire_late"; "{event_type}: too late to be news, not sent");
+                }
+                Ok(
+                    HubCmd::Fire { event_type, data }
+                    | HubCmd::FireFresh {
+                        event_type, data, ..
+                    },
+                ) => {
                     let id = take_id();
                     fire_ids.push(id);
                     if fire_ids.len() > 16 {
                         fire_ids.remove(0);
                     }
                     ws.send_text(&fire_message(id, &event_type, &cfg.device, &data).to_string())
+                        .map_err(lost)?;
+                }
+                Ok(HubCmd::Ask { id, until, .. }) if until <= Instant::now() => {
+                    log::info!(event = "ha_fire_late"; "a card's button: too late, not sent");
+                    let done = Err(events::NotFired::Away);
+                    if tx.send(HubMsg::Fired { id, done }).is_err() {
+                        ws.close();
+                        return Ok(());
+                    }
+                }
+                Ok(HubCmd::Ask {
+                    id,
+                    event_type,
+                    data,
+                    ..
+                }) => {
+                    let mid = take_id();
+                    if asks.len() >= 32 {
+                        // Never answered.
+                        asks.clear();
+                    }
+                    asks.insert(mid, id);
+                    ws.send_text(&fire_message(mid, &event_type, &cfg.device, &data).to_string())
                         .map_err(lost)?;
                 }
                 Ok(HubCmd::SetWidgets(w)) => {
@@ -827,6 +888,22 @@ fn session(
                         })
                         .is_err()
                     {
+                        ws.close();
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if v.get("type").and_then(Value::as_str) == Some("result")
+                    && let Some(asked) = id.and_then(|i| asks.remove(&i))
+                {
+                    let done = match v.get("success").and_then(Value::as_bool) {
+                        Some(true) => Ok(()),
+                        _ => {
+                            log::warn!(event = "ha_fire_refused"; "Home Assistant refused a card's button ({}): the QR link's user must be an administrator", v.pointer("/error/message").and_then(Value::as_str).unwrap_or("refused"));
+                            Err(events::NotFired::Refused)
+                        }
+                    };
+                    if tx.send(HubMsg::Fired { id: asked, done }).is_err() {
                         ws.close();
                         return Ok(());
                     }

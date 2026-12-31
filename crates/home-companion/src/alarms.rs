@@ -224,8 +224,8 @@ pub struct Due {
     pub rings: Vec<Alarm>,
     /// Their time passed too long ago to ring: the device was off, or its clock was wrong.
     pub missed: Vec<Alarm>,
-    /// The time some alarm was to skip is over: it rings again from now on.
-    pub skipped: bool,
+    /// The time these were to skip is over, and when it was: they ring again from now on.
+    pub skipped: Vec<(Alarm, i64)>,
 }
 
 /// What became of an alarm that is not to ring its next time ([`Alarms::quiet`]).
@@ -462,7 +462,7 @@ impl Alarms {
                 let over = a.skip * 60 <= now;
                 if over && a.days != 0 {
                     a.rung_minute = a.rung_minute.max(a.skip);
-                    due.skipped = true;
+                    due.skipped.push((a.clone(), a.skip * 60));
                 }
                 if over || a.skip * 60 > now + i64::from(DAYS_AHEAD) * 86_400 {
                     a.skip = 0;
@@ -796,7 +796,8 @@ mod tests {
             let mut a = Alarms::from_list(a.list().to_vec());
             let d = a.due(at, LATE);
             assert_eq!((d.rings.len(), d.missed.len()), (0, 0), "{}", at - monday);
-            assert_eq!(d.skipped, at >= monday);
+            let skipped: Vec<i64> = d.skipped.iter().map(|(_, at)| *at).collect();
+            assert_eq!(skipped, vec![monday; usize::from(at >= monday)]);
             assert_eq!(a.due(at + 60, LATE).rings.len(), 0);
             assert_eq!(a.due(monday + 86_400, LATE).rings.len(), 1);
         }

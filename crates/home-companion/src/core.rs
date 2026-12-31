@@ -28,6 +28,7 @@ use reflex::proto::Request as ReflexRequest;
 use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
+mod alarm_events;
 mod answers;
 mod by_voice;
 mod events;
@@ -46,6 +47,7 @@ mod sendspin;
 mod talking;
 mod wake;
 mod waking;
+use crate::ha::events::{AlarmFact, by};
 use answers::AFTER_TRANSCRIPT;
 pub use events::{
     AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent, WakesWith,
@@ -415,6 +417,11 @@ pub struct Core {
     bell: Option<SourceId>,
     /// The beep of the last volume step (a new step replaces it).
     volume_beep: Option<SourceId>,
+    /// What his voice is held under at night (0: nothing), whether the keys took that away as the
+    /// screen was last told, and the minute the night was last looked at (since the epoch).
+    night_cap: u8,
+    cap_lifted: bool,
+    night_looked: i64,
     ringing: Vec<String>,
     /// A due reminder is full screen (UiEvent::Notice).
     noticing: bool,
@@ -609,6 +616,12 @@ impl Core {
             .as_ref()
             .map(|_| crate::nearest::Nearest::new(crate::ha::ws::random_u64(), &cfg.wake_name));
         let ma_on = d.sendspin.is_some();
+        // Whatever the core plays is his voice or a sound of his, but for what asks for another
+        // speaker (an alarm, a timer's bell, the volume keys).
+        let d = Deps {
+            player: d.player.for_voice(),
+            ..d
+        };
         Core {
             words,
             cfg,
@@ -620,6 +633,9 @@ impl Core {
             next_id: 1,
             bell: None,
             volume_beep: None,
+            night_cap: 0,
+            cap_lifted: false,
+            night_looked: 0,
             ringing: Vec::new(),
             noticing: false,
             error_until: None,
@@ -732,6 +748,10 @@ impl Core {
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             self.watch.manner = s.alarms();
+            self.night_cap = s.night_cap();
+            if let Some(v) = &mut self.d.volume {
+                v.set_voice_steps(s.voice_offset());
+            }
             self.morning.given = s.good_morning();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
@@ -746,6 +766,7 @@ impl Core {
         self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
         for time in self.d.timers.take_missed() {
             log::warn!(event = "alarm_missed", restart = true; "alarm {time} rang to its end while the program was not running");
+            self.tell_alarm(&time, AlarmFact::Missed { rang: true });
             self.ui(UiCommand::AlarmMissed(time));
         }
         if let Some(v) = &self.d.volume {
@@ -790,6 +811,10 @@ impl Core {
             if let Some(d) = self.music_timer_deadline() {
                 until = until.min(d);
             }
+            let raise = self.d.volume.as_ref().and_then(|v| v.raise_at());
+            if let Some(d) = raise {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -804,6 +829,11 @@ impl Core {
                 self.quit = true;
             }
             let now = Instant::now();
+            if let Some(v) = &mut self.d.volume
+                && v.raise_at().is_some_and(|d| now >= d)
+            {
+                v.raise();
+            }
             if self.voice_wait.as_ref().is_some_and(|w| now >= w.deadline) {
                 self.voice_late();
             }
@@ -1049,6 +1079,8 @@ impl Core {
                 "success" => &c.success,
                 "silence" => &c.silence,
                 "reminder" => &c.reminder,
+                "doorbell" => &c.doorbell,
+                "urgent" => &c.urgent,
                 "tap" => &c.tap,
                 "home" => &c.home,
                 "tick" => &c.tick,
@@ -1165,7 +1197,7 @@ impl Core {
         });
         if first {
             // Something was done, and it was no alarm's bell that did it.
-            self.rang_heard();
+            self.rang_heard(by::VOICE);
         }
         if first && self.dinged.is_none() {
             self.success_cue();
@@ -1347,7 +1379,14 @@ impl Core {
     fn tick(&mut self) {
         let now = Instant::now();
         self.d.mic.set_sounding(self.sounding());
+        // The night begins and ends on the minute, as an alarm rings: the night first.
+        let minute = self.now() as i64 / 60;
+        if minute != self.night_looked {
+            self.night_looked = minute;
+            self.hold_for_the_night();
+        }
         self.ring_due();
+        self.tell_next_alarm();
         self.intercom_tick(now);
         self.nearest_here(now);
         self.refresh_rows(false);

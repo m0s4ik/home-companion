@@ -4,7 +4,7 @@
 // The home: starting, by day, by night.
 
 import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
-import { InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
+import { ButtonsCard, InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { HouseCameraCard } from "../design/house-camera.slint";
 import { Icons } from "../design/icons.slint";
@@ -245,9 +245,50 @@ export component HomePage inherits Rectangle {
         height: Grid.cards-height;
         spacing: Grid.card-gap;
         alignment: start;
-        for c[i] in HomeState.cards: Rectangle {
+        for c[i] in HomeState.cards: slot := Rectangle {
+            property <image> icon: c.kind == "done" || c.kind == "done-undo" ? (AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
+                : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
+                : c.kind == "setup" ? Icons.view-dashboard-32
+                : c.kind == "message" ? Icons.bell-32
+                : c.kind == "reminder" ? Icons.calendar-clock-32
+                : c.kind == "briefing" ? Icons.weather-sunny-32
+                : c.kind == "more" ? Icons.timer-32
+                : c.kind == "shopping" ? Icons.cart-32
+                : c.kind == "upcoming" ? Icons.calendar-clock-32
+                : c.kind == "alarm" ? Icons.alarm-32
+                : c.kind == "mirror" ? Icons.cast-connected-32
+                : c.kind == "ready" ? Icons.check-circle-32
+                : c.kind == "panel" ? Icons.monitor-cellphone-32
+                : c.kind == "hc-alert" ? Icons.alert-circle-32
+                : c.kind == "hc-check" ? Icons.check-circle-32
+                : c.kind == "hc-cart" ? Icons.cart-32
+                : c.kind == "hc-calendar" ? Icons.calendar-clock-32
+                : c.kind == "hc-alarm" ? Icons.alarm-32
+                : c.kind == "hc-timer" ? Icons.timer-32
+                : c.kind == "hc-music" ? Icons.music-note-32
+                : c.kind == "hc-rain" ? Icons.weather-rainy-32
+                : c.kind == "hc-sun" ? Icons.weather-sunny-32
+                : Icons.forum-32;
+            property <color> icon-color: c.kind == "status" || c.kind == "link" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
+                : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
             height: c.tall ? 2 * Grid.card-height + Grid.card-gap : Grid.card-height;
-            if c.tall: HouseCameraCard {
+            if c.tall && !c.picture: ButtonsCard {
+                icon: slot.icon;
+                icon-color: slot.icon-color;
+                title: c.title;
+                text: c.text;
+                buttons: c.buttons;
+                asked: c.asked;
+                button-clicked(n) => {
+                    HomeState.card-action(i, n);
+                }
+                tapped => {
+                    if (c.camera) {
+                        HouseCameraState.open(i);
+                    }
+                }
+            }
+            if c.picture: HouseCameraCard {
                 picture: HouseCameraState.picture;
                 shown: HouseCameraState.shown;
                 frame-width: HouseCameraState.card-width;
@@ -255,8 +296,13 @@ export component HomePage inherits Rectangle {
                 title: c.title;
                 text: c.text;
                 action: AppState.t.ok;
+                buttons: c.buttons;
+                asked: c.asked;
                 action-clicked => {
                     HomeState.message-ok(i);
+                }
+                button-clicked(n) => {
+                    HomeState.card-action(i, n);
                 }
                 tapped => {
                     HouseCameraState.open(i);
@@ -290,34 +336,12 @@ export component HomePage inherits Rectangle {
                 }
             }
             if c.kind != "timer" && c.kind != "music" && !c.tall: InfoCard {
-                icon: c.kind == "done" || c.kind == "done-undo" ? (AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
-                    : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
-                    : c.kind == "setup" ? Icons.view-dashboard-32
-                    : c.kind == "message" ? Icons.bell-32
-                    : c.kind == "reminder" ? Icons.calendar-clock-32
-                    : c.kind == "briefing" ? Icons.weather-sunny-32
-                    : c.kind == "more" ? Icons.timer-32
-                    : c.kind == "shopping" ? Icons.cart-32
-                    : c.kind == "upcoming" ? Icons.calendar-clock-32
-                    : c.kind == "alarm" ? Icons.alarm-32
-                    : c.kind == "mirror" ? Icons.cast-connected-32
-                    : c.kind == "ready" ? Icons.check-circle-32
-                    : c.kind == "panel" ? Icons.monitor-cellphone-32
-                    : c.kind == "hc-alert" ? Icons.alert-circle-32
-                    : c.kind == "hc-check" ? Icons.check-circle-32
-                    : c.kind == "hc-cart" ? Icons.cart-32
-                    : c.kind == "hc-calendar" ? Icons.calendar-clock-32
-                    : c.kind == "hc-alarm" ? Icons.alarm-32
-                    : c.kind == "hc-timer" ? Icons.timer-32
-                    : c.kind == "hc-music" ? Icons.music-note-32
-                    : c.kind == "hc-rain" ? Icons.weather-rainy-32
-                    : c.kind == "hc-sun" ? Icons.weather-sunny-32
-                    : Icons.forum-32;
-                icon-color: c.kind == "status" || c.kind == "link" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
-                    : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
+                icon: slot.icon;
+                icon-color: slot.icon-color;
                 title: c.title;
                 text: c.text;
-                action: c.kind == "done-undo" ? AskState.done-back
+                // One that waits for its buttons has no OK: they come when there is room.
+                action: c.buttons.length > 0 ? "" : c.kind == "done-undo" ? AskState.done-back
                     : c.kind == "message" || c.kind == "reminder" || c.kind == "briefing" || c.kind.starts-with("hc-") ? AppState.t.ok : "";
                 closable: c.kind == "mirror" || c.kind == "ready";
                 action-clicked => {

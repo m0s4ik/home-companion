@@ -45,6 +45,13 @@ macro_rules! methods {
                     paused: c.paused,
                     camera: c.camera,
                     tall: c.tall,
+                    picture: c.picture,
+                    buttons: model!(
+                        (c.buttons.iter())
+                            .map(|b| b.as_str().into())
+                            .collect::<Vec<slint::SharedString>>()
+                    ),
+                    asked: c.asked.map_or(-1, |n| n as i32),
                 })
                 .collect();
             let state = self.global::<$m::HomeState>();
@@ -136,6 +143,10 @@ macro_rules! methods {
         fn on_message_ok(&self, f: impl Fn(usize) + 'static) {
             self.global::<$m::HomeState>()
                 .on_message_ok(move |i| f(i.max(0) as usize))
+        }
+        fn on_card_action(&self, f: impl Fn(usize, usize) + 'static) {
+            self.global::<$m::HomeState>()
+                .on_card_action(move |i, n| f(i.max(0) as usize, n.max(0) as usize))
         }
         fn set_home_compact(&self, on: bool) {
             self.global::<$m::Grid>().set_compact(on);

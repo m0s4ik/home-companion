@@ -538,7 +538,7 @@ impl Core {
     /// Stop (the button, the stop word, "Falso allarme"). In the conversation opened to hear
     /// the answer to the brain's question, or in the second a spoken yes can be taken back, it
     /// is a No; never otherwise (a question open on the screen stays).
-    pub(super) fn on_stop(&mut self) {
+    pub(super) fn on_stop(&mut self, by: &'static str) {
         log::info!(event = "stop", phase = self.phase.name(); "Stop pressed in {}", self.phase.name());
         self.cancel_check("stop");
         if self.intercom_stop() {
@@ -578,7 +578,10 @@ impl Core {
                 return;
             }
         }
-        self.stop_conversation();
+        match self.phase {
+            Phase::Ringing => self.stop_ringing(by),
+            _ => self.stop_conversation(),
+        }
     }
 
     /// What Stop does to what is going on (no answer to the brain's question).
@@ -638,7 +641,7 @@ impl Core {
                 self.close("stopped");
                 self.go_idle();
             }
-            Phase::Ringing => self.stop_ringing(),
+            Phase::Ringing => self.stop_ringing(by::VOICE),
             Phase::Home | Phase::Offline => {
                 // Stop at home silences what sounds: the music first (paused), else the
                 // background sounds (off, with their fade). In a conversation it touches neither.

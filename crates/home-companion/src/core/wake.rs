@@ -91,15 +91,15 @@ impl Core {
             }
         }
         if self.phase.in_conversation() {
-            self.rang_heard();
+            self.rang_heard(by::STOP_WORD);
         }
         match self.phase {
             Phase::Ringing if self.radio_wakes() => self.snooze_the_station("stop word"),
             // Thinking: a wrong transcript on the screen; the answer is dropped (the pipeline
             // itself cannot be cancelled).
-            Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(),
-            _ if self.confirming_now().is_some() => self.on_stop(),
-            Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(),
+            Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(by::STOP_WORD),
+            _ if self.confirming_now().is_some() => self.on_stop(by::STOP_WORD),
+            Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(by::STOP_WORD),
             Phase::Home | Phase::Offline if self.noticing => self.ui(UiCommand::NoticeStop),
             _ => {
                 if let Some(id) = self.pin_waits(self.phase) {
@@ -203,7 +203,7 @@ impl Core {
     /// recordings, out of their rotation: negatives to train the wake word again.
     pub(super) fn on_false_wake(&mut self, via: &str) {
         let wake = self.last_wake.clone();
-        self.on_stop();
+        self.on_stop(by::TOUCH);
         // The recording of this conversation (stopped just now or at the end of the speech).
         let started = self.conv_started_wall;
         let Some(p) = self.last_recording.clone() else {

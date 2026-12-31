@@ -4,7 +4,7 @@
 // What shows a camera of the house: its frame, its card on the home.
 
 import { Icon, Feedback, PillButton } from "buttons.slint";
-import { Card } from "cards.slint";
+import { Card, CardButtons } from "cards.slint";
 import { Icons } from "icons.slint";
 import { Fit, Grid, Theme } from "tokens.slint";
 
@@ -53,7 +53,11 @@ export component HouseCameraCard inherits Card {
     in property <string> title;
     in property <string> text;
     in property <string> action;
+    // In place of the action.
+    in property <[string]> buttons;
+    in property <int> asked: -1;
     callback action-clicked();
+    callback button-clicked(int);
     height: 2 * Grid.card-height + Grid.card-gap;
     property <length> words-x: 12px + root.frame-width + 20px;
     property <length> words-width: root.width - self.words-x - 20px;
@@ -93,7 +97,17 @@ export component HouseCameraCard inherits Card {
         font-size: Fit.text(24px);
         font-weight: 500;
     }
-    PillButton {
+    if root.buttons.length > 0: CardButtons {
+        x: root.words-x;
+        y: parent.height - 12px - self.height;
+        width: root.width - self.x - 12px;
+        labels: root.buttons;
+        asked: root.asked;
+        clicked(n) => {
+            root.button-clicked(n);
+        }
+    }
+    if root.buttons.length == 0: PillButton {
         x: parent.width - 12px - self.width;
         y: parent.height - 12px - self.height;
         width: max(112px, action-measure.preferred-width + 48px);

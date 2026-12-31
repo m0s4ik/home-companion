@@ -161,7 +161,7 @@ impl Core {
         if let Some(r) = rang.filter(|_| which != Which::Coming) {
             let time = r.name.clone().unwrap_or_default();
             // Also if the agent that asked for it fails afterwards.
-            self.rang_heard();
+            self.rang_heard(by::VOICE);
             return Quieted::Stopped(time);
         }
         // The one that is to ring again, before the next ones.
@@ -329,8 +329,8 @@ impl Core {
     /// What rang rings again: after how many seconds. None: nothing was ringing.
     fn snooze_what_rang(&mut self, minutes: Option<u32>) -> Option<u64> {
         let rang = std::mem::take(&mut self.rang);
-        let first = self.ring_again(rang, minutes);
-        self.rang_heard();
+        let first = self.ring_again(rang, minutes, by::VOICE);
+        self.rang_heard(by::VOICE);
         first
     }
 
@@ -363,7 +363,7 @@ impl Core {
         let about_alarms = !matches!(ask, Ask::List | Ask::Timer(..));
         let result = self.answer_ask(ask);
         if about_alarms && result.get("error").is_none() {
-            self.rang_heard();
+            self.rang_heard(by::VOICE);
         }
         log::info!(event = "alarms_ask_done", id = id; "timers: answered {result}");
         self.brain_send(crate::alarm_asks::result_request(id, result));

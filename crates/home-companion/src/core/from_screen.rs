@@ -21,14 +21,14 @@ impl Core {
                 _ => {}
             },
             UiEvent::Stop => {
-                self.rang_heard();
+                self.rang_heard(by::TOUCH);
                 let trigger = self.conv.as_ref().map(|c| c.trigger);
                 if stop_is_a_false_wake(self.phase, trigger) {
                     // Andrea, 2026-11-15: Stop right after the wake word means it woke by mistake.
                     log::info!(event = "false_wake", via = "stop"; "Stop while listening after the wake word: a false alarm");
                     self.on_false_wake("stop");
                 } else {
-                    self.on_stop();
+                    self.on_stop(by::TOUCH);
                 }
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
@@ -47,7 +47,7 @@ impl Core {
             UiEvent::MessageOk(_) => {
                 if !self.ringing.is_empty() {
                     log::info!(event = "bell_stopped", by = "ok"; "bell stopped (OK)");
-                    self.stop_ringing();
+                    self.stop_ringing(by::TOUCH);
                 }
             }
             UiEvent::Language(code) => {
@@ -78,6 +78,17 @@ impl Core {
             UiEvent::ConversationMax(n) => {
                 log::info!(event = "conversation_max", times = n; "conversation mode: {n} in a row at most");
                 self.follow_up_max = n;
+            }
+            UiEvent::VoiceOffset(steps) => {
+                log::info!(event = "voice_offset", steps = steps; "his voice: {steps:+} steps from the volume");
+                if let Some(v) = &mut self.d.volume {
+                    v.set_voice_steps(steps);
+                }
+            }
+            UiEvent::NightCap(percent) => {
+                log::info!(event = "night_cap", percent = percent; "his voice at night: {percent}% at most (0: as by day)");
+                self.night_cap = percent;
+                self.hold_for_the_night();
             }
             UiEvent::ControlTile(k) => self.on_control_tile(&k),
             UiEvent::MusicToggle if self.radio_is_music() => {
@@ -196,18 +207,10 @@ impl Core {
                 }
             }
             UiEvent::Say(text) => {
-                if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
-                    self.cue("success");
-                }
-                if let Some(v) = &self.d.voice
-                    && !self.dnd(now_unix())
-                {
-                    let id = self.next_voice_id;
-                    self.next_voice_id += 1;
-                    v.say(id, &text, self.ha.is_connected());
-                    self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
-                }
+                let quiet = self.dnd(now_unix());
+                self.say_of_the_screen(&text, quiet);
             }
+            UiEvent::SayAnyway(text) => self.say_of_the_screen(&text, false),
             UiEvent::Failed => {
                 if !self.speaker_busy()
                     && !matches!(self.phase, Phase::Speaking | Phase::Ringing)
@@ -226,6 +229,27 @@ impl Core {
                     log::info!("card sound muted (do not disturb)");
                 } else if !self.speaker_busy() {
                     self.cue("reminder");
+                }
+            }
+            UiEvent::CardSound { doorbell, urgent } => {
+                let cue = match (doorbell, urgent) {
+                    (true, _) => "doorbell",
+                    (_, true) => "urgent",
+                    _ => "reminder",
+                };
+                // An alarm is never covered, by nothing.
+                if self.phase == Phase::Ringing || self.bell.is_some() || self.radio_wakes() {
+                    log::info!("card sound muted (the bell rings)");
+                } else if urgent {
+                    if let Some(clip) = self.clip(cue) {
+                        // At the volume of the device, the night's cap left out.
+                        self.d.player.for_rest().play(&clip);
+                        self.summary.cues.push(cue);
+                    }
+                } else if self.dnd(now_unix()) {
+                    log::info!("card sound muted (do not disturb)");
+                } else if !self.speaker_busy() {
+                    self.cue(cue);
                 }
             }
             UiEvent::Screenshot => {
@@ -305,6 +329,19 @@ impl Core {
         }
         self.ui(UiCommand::Resumed);
         self.refresh_rows(true);
+    }
+
+    /// The words of a [`UiEvent::Say`]: the success sound now, the words when they come, or not (`quiet`).
+    fn say_of_the_screen(&mut self, text: &str, quiet: bool) {
+        if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
+            self.cue("success");
+        }
+        if let Some(v) = self.d.voice.as_ref().filter(|_| !quiet) {
+            let id = self.next_voice_id;
+            self.next_voice_id += 1;
+            v.say(id, text, self.ha.is_connected());
+            self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
+        }
     }
 
     /// A notice about the question said aloud ("Chiudo la tapparella.", "Va bene, lascio

@@ -66,6 +66,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The good morning's card, whole (a touch on it opens it).
     fn set_briefing(&self, title: &str, text: &str);
     fn set_cards(&self, cards: &[CardView]);
+    /// A button of a card of the home: which card, which of its buttons.
+    fn on_card_action(&self, f: impl Fn(usize, usize) + 'static);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
     /// Settings → Widgets: every page in the turn's order (kind, label, on, the line
@@ -443,6 +445,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
+    /// Settings → Volume: his voice and the night's limit.
+    fn set_volume_more(&self, v: &VolumeMoreView);
+    fn on_volume_voice_step(&self, f: impl Fn(i32) + 'static);
+    fn on_volume_voice_test(&self, f: impl Fn() + 'static);
+    fn on_volume_cap_on(&self, f: impl Fn(bool) + 'static);
+    fn on_volume_cap_step(&self, f: impl Fn(i32) + 'static);
     /// Settings → how readily the character answers to his wake word (-1 less, 0, 1 more).
     fn set_wake_step(&self, step: i32);
     fn get_wake_step(&self) -> i32;

@@ -18,7 +18,27 @@ export struct WhatRow {
     examples: string,
 }
 
+// Settings → Volume, under the device's own: his voice and the night's limit, in words.
+export struct VolumeMore {
+    voice-label: string,
+    voice: string,
+    test-label: string,
+    test: string,
+    cap-label: string,
+    cap-to: string,
+    // Percent; 0 = no limit.
+    cap: int,
+    note: string,
+    // After the volume on the row of Settings: " · voice +1 · night max 30%".
+    summary: string,
+}
+
 export global SettingsState {
+    in property <VolumeMore> volume-more;
+    callback volume-voice-step(int);
+    callback volume-voice-test();
+    callback volume-cap-on(bool);
+    callback volume-cap-step(int);
     // The character's languages, each named in itself (Settings → Language and voice → Language).
     in property <[LanguageRow]> languages: [
         { code: "en", name: "English", selected: true },

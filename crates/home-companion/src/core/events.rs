@@ -31,6 +31,12 @@ pub enum UiEvent {
     CountdownTick,
     /// A reminder or message card appeared (by day): its soft sound.
     Reminder,
+    /// A card of Home Assistant came, with its sound: the reminder's or the doorbell; `urgent`: also
+    /// with do not disturb.
+    CardSound {
+        doorbell: bool,
+        urgent: bool,
+    },
     /// Back home from Home Assistant's view, by the user: its own sound.
     Home,
     /// Something the user waited for worked (linked to Home Assistant): the "ok" sound.
@@ -41,6 +47,8 @@ pub enum UiEvent {
     /// Something the character says aloud in Home Assistant's voice (Home Assistant's setup is
     /// done: "Tutto pronto"): the success sound now, the words when they come.
     Say(String),
+    /// The same, with do not disturb too: a finger asked for these very words.
+    SayAnyway(String),
     Talk,
     Stop,
     /// "Falso allarme": Stop, and the wake word's audio kept as a mistake (to train it).
@@ -91,6 +99,11 @@ pub enum UiEvent {
     ConversationMode(bool),
     /// Settings → how many of its windows may follow one another.
     ConversationMax(u32),
+    /// Settings → Volume: his voice so many steps over the rest, or under it (the screen saves it).
+    VoiceOffset(i8),
+    /// Settings → Volume: what his voice is held under at night, in percent (0: nothing; the
+    /// screen saves it).
+    NightCap(u8),
     /// Timer e sveglie: a new timer of this many seconds (a local one).
     /// Seconds and what it is for, when said.
     TimerStart(u64, Option<String>),
@@ -295,6 +308,16 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
+    /// Something of the alarms for Home Assistant's bus ([`crate::ha::events::ALARM_EVENT`],
+    /// [`crate::ha::events::NEXT_ALARM_EVENT`]); `fresh`: soon or not at all.
+    AlarmEvent {
+        event_type: &'static str,
+        data: serde_json::Value,
+        fresh: bool,
+    },
+    /// The volume keys took the night's cap away from his voice, until the night is over (true),
+    /// or it holds again.
+    NightCapLifted(bool),
     /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
     /// muted here.
     Music(Option<crate::airplay::NowPlaying>),

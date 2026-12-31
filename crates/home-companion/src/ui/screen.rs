@@ -30,7 +30,7 @@ use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
-    UpdateView,
+    UpdateView, VolumeMoreView,
 };
 use crate::alarms::{Alarm, Manner};
 use crate::brain_link::{self, BrainLink, BrainMsg, Upcoming};
@@ -372,6 +372,15 @@ pub struct Ui<S: Screen> {
     lux_seq: Cell<u32>,
     /// The percentage on the HUD.
     volume: Cell<u8>,
+    /// Settings → Volume: his voice in steps from it, what it is held under at night (0: nothing),
+    /// and whether the volume keys took that away until morning.
+    voice_offset: Cell<i8>,
+    night_cap: Cell<u8>,
+    cap_lifted: Cell<bool>,
+    /// The next alarm as Home Assistant is told of it, again at every connection.
+    next_alarm: RefCell<Option<serde_json::Value>>,
+    /// The places the home's cards take.
+    cards_slots: Cell<usize>,
     /// The weather from Home Assistant (None = no real data: the box is hidden).
     weather: RefCell<Option<Weather>>,
     desk: RefCell<Desk>,
@@ -437,6 +446,8 @@ pub struct Ui<S: Screen> {
     choice: RefCell<Choice>,
     /// The kinds of the cards on the home, in order (what an OK on card `i` means).
     card_kinds: RefCell<Vec<&'static str>>,
+    /// The same cards as they were drawn, for the touches on Home Assistant's.
+    card_spots: RefCell<Vec<home_ui::Spot>>,
     /// The setup of Home Assistant (crate::ha::setup) and what its page shows.
     ha_setup: RefCell<Option<crate::ha::setup::Setup>>,
     ha_page: RefCell<ha_ui::HaPage>,
@@ -651,6 +662,8 @@ impl<S: Screen> Ui<S> {
             _ => History::in_memory(),
         };
         let night = settings.as_ref().map_or((true, 23, 7), Settings::night);
+        let voice_offset = settings.as_ref().map_or(0, Settings::voice_offset);
+        let night_cap = settings.as_ref().map_or(0, Settings::night_cap);
         let compact = match &opts.demo {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
@@ -747,6 +760,11 @@ impl<S: Screen> Ui<S> {
             auto: RefCell::new(opts_auto),
             lux_seq: Cell::new(0),
             volume: Cell::new(0),
+            voice_offset: Cell::new(voice_offset),
+            night_cap: Cell::new(night_cap),
+            cap_lifted: Cell::new(false),
+            next_alarm: RefCell::new(None),
+            cards_slots: Cell::new(0),
             weather: RefCell::new(None),
             desk: RefCell::new(Desk {
                 night,
@@ -789,6 +807,7 @@ impl<S: Screen> Ui<S> {
             hub_tx: RefCell::new(None),
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
+            card_spots: RefCell::new(Vec::new()),
             ha_setup: RefCell::new(None),
             ha_page: RefCell::new(ha_ui::HaPage::default()),
             usage_estimate: RefCell::new(None),
@@ -978,7 +997,11 @@ impl<S: Screen> Ui<S> {
 
     fn send(&self, e: UiEvent) {
         // Do not disturb: the cards' sounds stay quiet (the screen's side of it).
-        if matches!(e, UiEvent::Reminder) && self.dnd_on() {
+        let quiet = matches!(
+            e,
+            UiEvent::Reminder | UiEvent::CardSound { urgent: false, .. }
+        );
+        if quiet && self.dnd_on() {
             log::debug!("do not disturb: no card sound");
             return;
         }
@@ -1412,6 +1435,15 @@ impl<S: Screen> Ui<S> {
                         data: crate::ha::events::conversation_data(state, trigger, handled_by),
                     });
                 }
+            }
+            UiCommand::AlarmEvent {
+                event_type,
+                data,
+                fresh,
+            } => self.fire_alarm(event_type, data, fresh),
+            UiCommand::NightCapLifted(on) => {
+                self.cap_lifted.set(on);
+                self.refresh_settings();
             }
             UiCommand::Suspending => {
                 self.remote_suspended(true);

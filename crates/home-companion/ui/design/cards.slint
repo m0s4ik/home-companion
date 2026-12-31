@@ -133,6 +133,104 @@ export component InfoCard inherits Card {
     }
 }
 
+// The buttons of a card, side by side from the right, all as wide: a word too long for its own is cut.
+// `asked`: the one touched keeps its colour, the others step back, until it is known what became of it.
+export component CardButtons inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> asked: -1;
+    callback clicked(int);
+    property <length> gap: 12px;
+    property <length> each: min(300px, (root.width - (root.labels.length - 1) * root.gap) / max(1, root.labels.length));
+    height: 64px;
+    for label[n] in root.labels: Rectangle {
+        x: root.width - (root.labels.length - n) * root.each - (root.labels.length - 1 - n) * root.gap;
+        width: root.each;
+        height: 64px;
+        border-radius: self.height / 2;
+        border-width: 2px;
+        border-color: root.asked == n ? Theme.accent : Theme.text.with-alpha(root.asked < 0 ? 0.28 : 0.12);
+        background: touch.pressed || root.asked == n ? Theme.surface-2 : transparent;
+        accessible-role: button;
+        accessible-label: label;
+        accessible-enabled: root.asked < 0;
+        accessible-action-default => {
+            if (root.asked < 0) {
+                root.clicked(n);
+            }
+        }
+        Text {
+            x: 14px;
+            width: parent.width - 28px;
+            height: parent.height;
+            text: label;
+            font-size: Fit.text(24px);
+            font-weight: 500;
+            color: root.asked < 0 ? Theme.text : root.asked == n ? Theme.accent : Theme.text-3;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        touch := TouchArea {
+            enabled: root.asked < 0;
+            clicked => {
+                Feedback.tap();
+                root.clicked(n);
+            }
+        }
+    }
+}
+
+// A card that waits for one of its buttons, two places high: the words as on the others, on more lines,
+// and the buttons under them.
+export component ButtonsCard inherits Card {
+    in property <image> icon;
+    in property <color> icon-color: Theme.accent;
+    in property <string> title;
+    in property <string> text;
+    in property <[string]> buttons;
+    in property <int> asked: -1;
+    callback button-clicked(int);
+    height: 2 * Grid.card-height + Grid.card-gap;
+    Icon {
+        x: 28px;
+        y: 28px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        color: root.icon-color;
+    }
+    Text {
+        x: 92px;
+        y: 10px;
+        width: parent.width - 92px - 28px;
+        text: root.title;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    Text {
+        x: 92px;
+        y: 48px;
+        width: parent.width - 92px - 28px;
+        height: 64px;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    CardButtons {
+        x: 12px;
+        y: parent.height - 12px - self.height;
+        width: parent.width - 24px;
+        labels: root.buttons;
+        asked: root.asked;
+        clicked(n) => {
+            root.button-clicked(n);
+        }
+    }
+}
+
 // A running timer: the ring, the name, the time left in tabular digits.
 export component TimerCard inherits Card {
     in property <string> name;

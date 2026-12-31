@@ -16,8 +16,14 @@ pub struct CardView {
     pub paused: bool,
     /// A card of Home Assistant with a camera: a touch opens its page.
     pub camera: bool,
-    /// Two places high, the camera's picture beside its words.
+    /// Two places high: the camera's picture beside its words, or its buttons under them.
     pub tall: bool,
+    /// The camera's picture is on it (one card at a time).
+    pub picture: bool,
+    /// The words on its buttons, in place of the OK; drawn when it is `tall`.
+    pub buttons: Vec<String>,
+    /// The one touched, while Home Assistant is told: none answers to a finger meanwhile.
+    pub asked: Option<usize>,
 }
 
 impl CardView {
@@ -65,6 +71,20 @@ pub struct SettingsView {
     pub night_on: bool,
     pub night_start: u32,
     pub night_end: u32,
+}
+
+/// Settings → Volume, under the device's own (state/settings.slint).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VolumeMoreView {
+    pub voice_label: String,
+    pub voice: String,
+    pub test_label: String,
+    pub test: String,
+    pub cap_label: String,
+    pub cap_to: String,
+    pub cap: u8,
+    pub note: String,
+    pub summary: String,
 }
 
 /// Settings → Info, updates, in the screen's words.

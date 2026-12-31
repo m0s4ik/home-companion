@@ -653,7 +653,7 @@ impl Core {
     /// plays, it stops. Also with do not disturb on: someone here asks for it.
     fn intercom_listen(&mut self) {
         if self.replay.is_some() && self.local_until.is_some() {
-            self.on_stop();
+            self.on_stop(by::TOUCH);
             return;
         }
         let free = matches!(self.phase, Phase::Home | Phase::Offline)

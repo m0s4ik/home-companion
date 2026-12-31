@@ -438,6 +438,8 @@ impl<S: Screen> Ui<S> {
             (r.lock.on(), r.unlocked.is_some())
         };
         self.screen.set_room_lock(on && !open, on);
+        // The cards' buttons come and go with it.
+        self.refresh_home();
         self.refresh_room_lock();
     }
 
