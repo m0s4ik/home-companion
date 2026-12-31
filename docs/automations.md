@@ -70,6 +70,11 @@ automation:
           seconds: 180
 ```
 
+<p align="center">
+<img src="images/house-camera.png" width="400" alt="The home with a card: Front door, someone rang the bell, with the door camera's picture and OK"> <!-- state: camera-card -->
+<img src="images/house-camera-page.png" width="400" alt="The same camera full page, with OK"> <!-- state: camera-page -->
+</p>
+
 The newest card with a camera comes before the other cards of Home Assistant, as high as two of them, with the picture
 beside its words; where the more urgent cards leave it one place it is an ordinary card. A touch opens the picture full
 page, where **OK** closes the card; nothing on that page opens or unlocks anything. The picture is Home Assistant's still

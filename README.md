@@ -14,7 +14,7 @@
 <a href="#what-it-does">What it does</a> ·
 <a href="#supported-devices">Devices</a> ·
 <a href="#install">Install</a> ·
-<a href="#new-in-07">New in 0.7</a> ·
+<a href="#new-in-08">New in 0.8</a> ·
 <a href="#on-the-screen">On the screen</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#read-more">Read more</a>
@@ -29,7 +29,7 @@ already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API ke
 ## What it does
 
 - **Talk to it.** The wake word is heard on the device; Home Assistant's voice pipeline does the rest, and the answer is
-  spoken and written.
+  spoken and written. "Okay Alfred" over an answer interrupts it.
 - **Quick things, at once.** The time, timers, alarms, the volume, music, radio and sounds work with the Wi-Fi down.
 - **[From room to room](docs/features.md#-from-room-to-room-the-intercom).** "Tell the kitchen dinner is ready" plays
   there in your own voice; "call the kitchen" rings there.
@@ -43,7 +43,7 @@ already set up in Home Assistant** (Google Gemini, OpenAI, Anthropic): no API ke
   [board](docs/features.md#%EF%B8%8F-the-board-your-home-assistant-tiles): tiles drawn by the device, set up from a phone.
 - **[Music](docs/features.md#-airplay-music-and-screen-mirroring).** AirPlay,
   [internet radio](docs/features.md#-internet-radio) and twelve [background sounds](docs/features.md#%EF%B8%8F-background-sounds);
-  a player for [Music Assistant](docs/features.md#-music-assistant-experimental), experimental.
+  a player for [Music Assistant](docs/features.md#-music-assistant-preview), in preview.
 - **[Memories, reminders and lists](docs/features.md#-memories-reminders-and-lists)**, kept on the device.
 - **[A home with widgets](docs/features.md#-the-home-screen)**: weather, shopping, markets, cities, notes, sensors.
 - **[A panel in the browser](docs/features.md#%EF%B8%8F-the-browser-panel-and-the-remote-screen)** for the settings, from a
@@ -102,13 +102,19 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 What you need, every step and the options: **[docs/install.md](docs/install.md)**. Later versions install from the
 screen: Settings → About.
 
-## New in 0.7
+## New in 0.8
 
-- **[Only its own room](docs/features.md#-only-its-own-room)**, for a child's room: the rest of the house waits for a PIN.
-- **[The house, later](docs/features.md#-the-house-later)**: "at eight set the blind to 20%", done by Home Assistant.
-- **The AI model** Alfred thinks with is chosen on the screen.
-- **A room you did not say** is left alone.
-- **The Echo Show 5** (1st generation) is no longer a preview.
+- **[You can talk over him](docs/features.md#%EF%B8%8F-talk-to-it)**: "Okay Alfred" over an answer, and he listens again.
+- **"Turn on the light"** no longer waits for the AI, and a short note says that he heard you.
+- **[Who is at the door](docs/automations.md)**: a camera of the house on a card, and full page at a touch.
+- **[Better alarms](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: snooze, a bell that starts soft, a sunrise on the screen.
+- **In preview**: [Music Assistant](docs/features.md#-music-assistant-preview) and
+  [only the nearest device answers](docs/features.md#only-the-nearest-one-answers-preview).
+
+<p align="center">
+<img src="docs/images/house-camera.png" width="400" alt="The home with a card: Front door, someone rang the bell, with the door camera's picture and OK">
+<img src="docs/images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00">
+</p>
 
 Everything, version by version: [Releases](https://github.com/m0s4ik/home-companion/releases).
 

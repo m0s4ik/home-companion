@@ -124,6 +124,20 @@ memories, reminders, lists, timers and alarms, do not disturb, the radio, the ba
 
 More → **What to say** lists examples of each kind on the screen.
 
+### Only the nearest one answers (preview)
+
+With more than one device within earshot, only the one that heard "Okay Alfred" best can answer. It is off by
+default. To switch it on, on **each** of them, in `/etc/home-companion/home-companion.toml`:
+
+```toml
+[wake_word]
+nearest_only = true
+```
+
+then `sudo systemctl restart home-companion`. The devices tell each other through Home Assistant's event bus, so each
+must be linked with an administrator's account; one that is not answers by itself, as before. What the messages say:
+[design.md](design.md#11-privacy).
+
 ## 🏠 From room to room: the intercom
 
 With more than one voice satellite in the house, Alfred speaks to the other rooms. A room is called by the name of its
@@ -179,7 +193,7 @@ An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minute
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
 like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
-right yet.
+right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
@@ -187,6 +201,10 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <p align="center">
 <img src="images/timers.png" width="400" alt="Timers and alarms: two timers, one paused, and two alarms with their days"> <!-- state: timers -->
 <img src="images/reminder-due.png" width="400" alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes"> <!-- state: reminder-due -->
+</p>
+<p align="center">
+<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm"> <!-- state: alarm-settings -->
+<img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
 </p>
 
 ## 💡 The house, with a safety net
@@ -405,7 +423,7 @@ controls come with a tap. On the Echo Show 5 there is the music only.
 <img src="images/music.png" width="400" alt="AirPlay music: the cover, the title and the artist under it, the bar with previous, pause and next, the gramophone at Alfred's feet"> <!-- state: music -->
 </p>
 
-## 🎶 Music Assistant (experimental)
+## 🎶 Music Assistant (preview)
 
 Switched on in **Settings → Music Assistant** (off by default, no restart), the device is one of
 [Music Assistant](https://www.music-assistant.io)'s players, alone or in a group with others, in time with them.

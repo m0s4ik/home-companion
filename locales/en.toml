@@ -952,7 +952,7 @@ panel_allow = "Allow"
 panel_refuse = "Refuse"
 # Settings > Music Assistant: the device as one of its players, and the question of a new server.
 music_assistant = "Music Assistant"
-music_assistant_hint = "On, {name} is one of Music Assistant's players: its music plays here, alone or together with the other rooms. Experimental."
+music_assistant_hint = "On, {name} is one of Music Assistant's players: its music plays here, alone or together with the other rooms. A preview."
 music_assistant_ready = "Music Assistant finds it by itself, among its players: \"{player}\"."
 music_assistant_away = "Not ready yet: {name} is looking for the home network, and goes on trying by himself."
 music_assistant_servers = "WHO MAY PLAY HERE"

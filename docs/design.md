@@ -654,7 +654,7 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   UxPlay runs without its video half, which spares the device GStreamer's largest packages.
 - Optional: the installer's `--no-airplay` leaves it out.
 
-## 9a. Music Assistant (experimental)
+## 9a. Music Assistant (preview)
 
 The device is a player of Music Assistant's **Sendspin** protocol, off unless switched on in Settings → Music
 Assistant. `crates/sendspin` is the protocol alone (messages, encryption, clock, admission); the body runs it on one

@@ -940,7 +940,7 @@ panel_allow = "Consenti"
 panel_refuse = "Rifiuta"
 # Impostazioni > Music Assistant: il dispositivo fra i suoi lettori, e la domanda di un server nuovo.
 music_assistant = "Music Assistant"
-music_assistant_hint = "Acceso, {name} è uno dei lettori di Music Assistant: la sua musica suona qui, da sola o insieme alle altre stanze. Sperimentale."
+music_assistant_hint = "Acceso, {name} è uno dei lettori di Music Assistant: la sua musica suona qui, da sola o insieme alle altre stanze. In anteprima."
 music_assistant_ready = "Music Assistant lo trova da solo, fra i suoi lettori: «{player}»."
 music_assistant_away = "Non ancora pronto: {name} cerca la rete di casa e riprova da solo."
 music_assistant_servers = "CHI PUÒ SUONARE QUI"
