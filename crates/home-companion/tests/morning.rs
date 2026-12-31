@@ -337,3 +337,28 @@ fn asked_by_voice() {
     assert_eq!((cards(&r), hello(&r)), (vec![], 0));
     assert_eq!(r.received("run-pipeline"), 1);
 }
+
+/// "Mostra l'agenda" opens its page; without the brain, which reads the calendars, it is for Home
+/// Assistant.
+#[test]
+fn the_agenda_by_voice() {
+    let pages = |r: &Run| -> Vec<&'static str> {
+        (r.ui.iter())
+            .filter_map(|c| match c {
+                UiCommand::Page(p) => Some(*p),
+                _ => None,
+            })
+            .collect()
+    };
+    let (mut s, _f) = setup("agenda", 23, false, Some(1500), 7000);
+    s.alarms = None;
+    s.wake = true;
+    let r = run_setup(s.utts(vec![Utt::says("mostra l'agenda")]));
+    assert_eq!((pages(&r), r.received("run-pipeline")), (vec!["agenda"], 0));
+
+    let (mut s, _f) = setup("agenda-nobrain", 23, false, None, 4000);
+    s.alarms = None;
+    s.wake = true;
+    let r = run_setup(s.utts(vec![Utt::says("mostra l'agenda")]));
+    assert_eq!((pages(&r), r.received("run-pipeline")), (vec![], 1));
+}

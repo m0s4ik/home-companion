@@ -136,7 +136,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 264] = [
+pub const DEMO_STATES: [&str; 271] = [
     "home",
     "cards",
     "cards-setup",
@@ -401,6 +401,13 @@ pub const DEMO_STATES: [&str; 264] = [
     "camera-page",
     "camera-page-away",
     "camera-page-long",
+    "agenda",
+    "agenda-end",
+    "agenda-empty",
+    "agenda-offline",
+    "home-agenda-notice",
+    "agenda-confirm",
+    "more-agenda",
 ];
 
 impl Demo {
@@ -527,6 +534,24 @@ impl Demo {
             "reminders-events" => Demo {
                 v02: "events",
                 ..page("reminders")
+            },
+            "agenda" | "agenda-end" | "agenda-empty" | "agenda-offline" => Demo {
+                v02: DEMO_STATES.into_iter().find(|x| *x == s)?,
+                ..page("agenda")
+            },
+            // More with calendars in Home Assistant: the agenda in the place of Scheduled.
+            "more-agenda" => Demo {
+                v02: "agenda",
+                ..page("altro")
+            },
+            "home-agenda-notice" => Demo {
+                v02: "agenda-notice",
+                ..home.clone()
+            },
+            "agenda-confirm" => Demo {
+                house: 2,
+                v02: "agenda-confirm",
+                ..home.clone()
             },
             "later-set" => Demo {
                 house: 1,

@@ -20,6 +20,8 @@ export global ListsState {
     in property <[ChoiceRow]> choice-todo: [];
     in property <[ChoiceRow]> choice-calendars: [];
     callback choice-toggled(string);
+    // Where "Lists and calendars" goes back: the page that opened it.
+    in-out property <string> choice-back: "ha";
     // The shopping list: an item bought (ticked).
     callback shop-done(string);
 }

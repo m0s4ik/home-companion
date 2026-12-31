@@ -298,7 +298,7 @@ export component HomePage inherits Rectangle {
                     : c.kind == "briefing" ? Icons.weather-sunny-32
                     : c.kind == "more" ? Icons.timer-32
                     : c.kind == "shopping" ? Icons.cart-32
-                    : c.kind == "upcoming" ? Icons.calendar-clock-32
+                    : c.kind == "upcoming" || c.kind == "event" ? Icons.calendar-clock-32
                     : c.kind == "alarm" ? Icons.alarm-32
                     : c.kind == "mirror" ? Icons.cast-connected-32
                     : c.kind == "ready" ? Icons.check-circle-32
@@ -357,6 +357,9 @@ export component HomePage inherits Rectangle {
                         AppState.page = "panel";
                     } else if (c.kind == "briefing") {
                         AppState.dialog = "briefing";
+                    } else if (c.kind == "event") {
+                        AppState.page-back = "home";
+                        AppState.page = "agenda";
                     } else if (c.kind == "upcoming" || c.kind == "reminder") {
                         AppState.page-back = "home";
                         AppState.page = "reminders";

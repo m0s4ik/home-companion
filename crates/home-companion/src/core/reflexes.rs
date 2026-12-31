@@ -355,7 +355,9 @@ impl Core {
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
             // Without the brain a "buongiorno" is for Home Assistant's agent.
-            (Reflex::GoodMorning, _) if !self.d.brain.as_ref().is_some_and(|b| b.there()) => {
+            (Reflex::GoodMorning | Reflex::AgendaShow, _)
+                if !self.d.brain.as_ref().is_some_and(|b| b.there()) =>
+            {
                 self.release(true, "no brain")
             }
             // Nothing was ringing: "rimanda" is about something else.
@@ -813,6 +815,10 @@ impl Core {
                 self.morning_by_voice();
                 self.good_morning()
             }
+            Reflex::AgendaShow => {
+                after.push(UiCommand::Page("agenda"));
+                String::new()
+            }
             Reflex::DoNotDisturbOff => {
                 self.set_dnd(None);
                 after.push(UiCommand::DoNotDisturb(None));
@@ -831,7 +837,7 @@ impl Core {
             Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
             Reflex::AlarmSet { .. } | Reflex::AlarmSetRadio { .. } => Some("alarm_set"),
             Reflex::Snooze { .. } => Some("alarm_set"),
-            Reflex::AlarmList => Some("done"),
+            Reflex::AlarmList | Reflex::AgendaShow => Some("done"),
             Reflex::TimerCancel { .. }
             | Reflex::AlarmCancel
             | Reflex::AlarmCancelAt { .. }

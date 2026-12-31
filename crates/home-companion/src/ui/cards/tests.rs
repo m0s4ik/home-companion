@@ -85,6 +85,7 @@ fn most_urgent_first_three_at_most() {
         ha: &[],
         alarm: None,
         upcoming: None,
+        upcoming_event: false,
         shopping: None,
         music: Some(("Clair de lune".into(), "Debussy · AirPlay".into(), true)),
         answer: None,
@@ -199,6 +200,12 @@ fn next_reminder_after_timers_before_shopping() {
         ..Default::default()
     };
     assert_eq!(kinds(&pick(&b, &w)), ["alarm", "upcoming"]);
+    // An appointment: a tap opens the agenda.
+    let c = Alive {
+        upcoming_event: true,
+        ..b
+    };
+    assert_eq!(kinds(&pick(&c, &w)), ["alarm", "event"]);
 }
 
 #[test]

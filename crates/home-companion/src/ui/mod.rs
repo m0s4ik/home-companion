@@ -6,6 +6,7 @@
 //! [`Screen`] is what the body uses of the generated `CompanionWindow`; every other piece of UI
 //! code is generic over it.
 
+pub mod agenda;
 pub mod anim;
 pub mod backlight;
 pub mod board;

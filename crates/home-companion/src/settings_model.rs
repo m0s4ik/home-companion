@@ -14,6 +14,7 @@
 use serde_json::{Value, json};
 
 use crate::settings::{ListenSound, Settings, WakeSensitivity};
+use crate::ui::agenda;
 use crate::ui::widgets::{EVERY_CHOICES, Page as WidgetPage};
 
 /// What kind of value an item holds.
@@ -160,6 +161,12 @@ pub const ITEMS: &[Item] = &[
         "lists",
         Kind::Multi,
     )),
+    on_panel(item(
+        "agenda_notice",
+        "agenda_notice",
+        "lists",
+        Kind::Choice,
+    )),
     // Updates stay on the screen (what runs on the device is chosen in front of it).
     item(
         "update_prerelease",
@@ -204,6 +211,7 @@ pub const PANEL_KEYS: &[&str] = &[
     "check_batteries",
     "lists",
     "calendars",
+    "agenda_notice",
 ];
 
 /// What is to be done once a value is written.
@@ -241,6 +249,8 @@ pub enum Change {
     ConversationMax(u32),
     Lists(Vec<String>),
     Calendars(Vec<String>),
+    /// Minutes before an appointment ([`agenda::LEADS`]).
+    AgendaNotice(u32),
     UpdatePrerelease(bool),
     MusicAssistant(bool),
     Panel(bool),
@@ -343,6 +353,13 @@ pub fn options(
             .iter()
             .map(|s| (s.key().to_string(), word(&format!("listen_{}", s.key()))))
             .collect(),
+        "agenda_notice" => agenda::LEADS
+            .iter()
+            .map(|m| {
+                let text = agenda::lead_text(*m, &word("agenda_notice_off"));
+                (agenda::lead_key(*m), text)
+            })
+            .collect(),
         k => host.dynamic_options(k),
     }
 }
@@ -428,6 +445,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "conversation_max" => int(s.conversation_max() as i64),
         "lists" => json!(s.lists()),
         "calendars" => json!(s.calendars()),
+        "agenda_notice" => json!(agenda::lead_key(s.agenda_notice())),
         "update_prerelease" => json!(s.update_prerelease().unwrap_or(false)),
         "music_assistant" => json!(s.music_assistant().unwrap_or(false)),
         "panel" => json!(s.panel_on()),
@@ -589,6 +607,11 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
                 Change::Calendars(chosen)
             }
         }
+        "agenda_notice" => Change::AgendaNotice(
+            v.as_str()
+                .and_then(agenda::lead_from_key)
+                .ok_or(SetError::Invalid)?,
+        ),
         "update_prerelease" => Change::UpdatePrerelease(v.as_bool().unwrap_or(false)),
         "music_assistant" => Change::MusicAssistant(v.as_bool().unwrap_or(false)),
         "panel" => Change::Panel(v.as_bool().unwrap_or(false)),
@@ -623,6 +646,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::ConversationMax(n) => s.save_conversation_max(*n),
         Change::Lists(l) => s.save_lists(l),
         Change::Calendars(c) => s.save_calendars(c),
+        Change::AgendaNotice(m) => s.save_agenda_notice(*m),
         Change::UpdatePrerelease(on) => s.save_update_prerelease(*on),
         Change::Panel(on) => s.save_panel_on(*on),
         Change::MusicAssistant(on) => s.save_music_assistant(*on),
@@ -884,6 +908,7 @@ pub(crate) mod tests {
                 // All of them: stored as "all".
                 Change::Calendars(vec![]),
             ),
+            ("agenda_notice", json!("15"), Change::AgendaNotice(15)),
             (
                 "update_prerelease",
                 json!(true),
@@ -967,6 +992,7 @@ pub(crate) mod tests {
             ("widgets_currency", json!("btc")),
             ("widgets_currency", json!("EUR")),
             ("lists", json!(["todo.unknown"])),
+            ("agenda_notice", json!("7")),
             ("lists", json!("todo.shopping")),
         ] {
             assert_eq!(

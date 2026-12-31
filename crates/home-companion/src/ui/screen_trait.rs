@@ -380,6 +380,14 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_later_again(&self, f: impl Fn() + 'static);
     /// The page scrolled to its end (demo).
     fn set_scheduled_at_end(&self, on: bool);
+    /// The agenda's page: its rows, from when it is, what it says without any (agenda.rs).
+    fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str);
+    /// The notice before an appointment, in words, and its keys.
+    fn set_agenda_notice(&self, text: &str);
+    fn on_agenda_notice_step(&self, f: impl Fn(i32) + 'static);
+    /// Home Assistant has calendars, and the tile's words then.
+    fn set_agenda_tile(&self, calendars: bool, text: &str);
+    fn set_agenda_at_end(&self, on: bool);
     /// The shopping list: configured, open items (uid, text), the tile's line.
     /// The shopping list's rows: (uid, text, ticked and waiting a few seconds).
     fn set_shopping(&self, on: bool, items: &[(String, String, bool)], tile: &str);

@@ -514,6 +514,11 @@ fn the_done_line() {
         "Scena: fatto"
     );
     assert_eq!(done_line("", Some("off"), "turn_off", &it), "spenta");
+    let created = |k: &str| (k == "house_state_created").then(|| "aggiunto".to_string());
+    assert_eq!(
+        done_line("Dentista", None, "create_event", &created),
+        "Dentista: aggiunto"
+    );
 }
 
 #[test]

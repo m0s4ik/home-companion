@@ -134,6 +134,7 @@ impl<S: Screen> Ui<S> {
                 super::super::webview::set_ha_link(up, last_seen);
                 self.board_link(up);
                 self.hub_link(up);
+                self.agenda_link(up);
                 if up {
                     self.rooms_changed();
                 }
@@ -147,6 +148,8 @@ impl<S: Screen> Ui<S> {
             HubMsg::Entities(e) => {
                 self.choice.borrow_mut().known = e;
                 self.render_choices();
+                self.refresh_agenda();
+                self.refresh_agenda_tile();
             }
             HubMsg::Lists(active) => {
                 {
@@ -202,10 +205,10 @@ impl<S: Screen> Ui<S> {
         }
         // Told to Home Assistant (an automation may tick a task off, say): only a real OK, and
         // only for a card that has an id; a channel send, nothing waits for it. The body's own
-        // (a missed alarm) is none of its business.
+        // (a missed alarm, an appointment's notice) is none of its business.
         if let Some(id) = taken
             .and_then(|card| card.id)
-            .filter(|id| !id.starts_with(MISSED_ALARM))
+            .filter(|id| !agenda_ui::own_card(id))
             && let Some(tx) = self.hub_tx.borrow().as_ref()
         {
             let _ = tx.send(HubCmd::Fire {

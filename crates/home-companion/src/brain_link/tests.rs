@@ -211,6 +211,22 @@ fn contract_events_parse() {
             BrainMsg::Later(Later::NotAsked {
                 question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
             }),
+            BrainMsg::Agenda(vec![AgendaItem {
+                start: 1_794_150_000,
+                end: 1_794_153_600,
+                all_day: false,
+                title: "Dentist".into(),
+                calendar: "calendar.family".into(),
+                calendar_name: "Family".into(),
+            }]),
+            BrainMsg::Changed(Changed {
+                id: 48,
+                entity_id: "calendar.family".into(),
+                name: "Dentist".into(),
+                service: "create_event".into(),
+                state: None,
+                undo: false,
+            }),
         ]
     );
     for unknown in [
@@ -452,4 +468,18 @@ fn requests_and_events() {
     );
     assert!(got.iter().any(|m| matches!(m, BrainMsg::Reply { cmd, answer: Some(a) } if cmd == "status" && a["facts"] == 3)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The titles are somebody else's words: one line, not too long, not too many.
+#[test]
+fn the_agenda_is_bounded() {
+    let item = serde_json::json!({"start": 1, "title": format!("a\nb{}", "x".repeat(200)),
+        "calendar_name": "n".repeat(90)});
+    let v = serde_json::json!({"event": "agenda", "items": vec![item; 60]});
+    let Some(BrainMsg::Agenda(a)) = parse_event(v) else {
+        panic!()
+    };
+    assert_eq!(a.len(), 40);
+    assert!(a[0].title.starts_with("a bx") && a[0].title.chars().count() == 80);
+    assert_eq!(a[0].calendar_name.len(), 40);
 }

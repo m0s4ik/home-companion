@@ -4,6 +4,7 @@
 //! What the pictures of the screen show in place of a house: events, prices, cities, sensors.
 
 use super::*;
+use crate::brain_link::AgendaItem;
 
 /// "5 nov" (the locale's month, three letters).
 /// The calendar events of today and tomorrow as rows of the reminders page: ("today 15:00 ·
@@ -31,6 +32,32 @@ pub(super) fn demo_events(l: &Locale) -> Vec<Upcoming> {
             true,
             l.sample("event_holiday"),
         ),
+    ]
+}
+
+/// The agenda's appointments: a trip under way, today, tomorrow and the days after.
+pub(super) fn demo_agenda(l: &Locale) -> Vec<AgendaItem> {
+    let midnight = DEMO_NOW as i64 - DEMO_NOW as i64 % 86400;
+    let names: Vec<&str> = l.sample("calendar_names").split('|').collect();
+    let ev = |day: i64, hour: i64, hours: i64, title: &str, of: usize| {
+        let start = midnight + day * 86400 + hour * 3600;
+        AgendaItem {
+            start,
+            end: start + hours * 3600,
+            all_day: hours >= 24,
+            title: l.sample(title).into(),
+            calendar: format!("calendar.demo{of}"),
+            calendar_name: names[of].into(),
+        }
+    };
+    vec![
+        ev(-1, 0, 72, "event_grandma", 0),
+        ev(0, 15, 1, "event_dentist", 0),
+        ev(0, 20, 3, "event_dinner", 0),
+        ev(1, 0, 24, "event_holiday", 0),
+        ev(2, 9, 1, "event_meeting", 1),
+        ev(2, 17, 1, "event_car", 0),
+        ev(5, 18, 2, "event_match", 0),
     ]
 }
 

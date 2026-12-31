@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The agenda: the appointments of the next seven days (Rust: ui/agenda.rs).
+
+// A day's title (`day`), or an appointment of that day.
+export struct AgendaRow {
+    day: string,
+    when: string,
+    title: string,
+    calendar: string,
+}
+
+export global AgendaState {
+    in property <[AgendaRow]> rows: [];
+    // From when it is while Home Assistant does not answer ("" now).
+    in property <string> note: "";
+    // What it says without a row.
+    in property <string> empty: "";
+    // The notice before an appointment ("Off", "10 min"), and its keys.
+    in property <string> notice: "";
+    callback notice-step(int);
+    // Home Assistant has calendars: the agenda is one of the tabs, and More's tile says how it is
+    // ("2 today · 1 scheduled").
+    in property <bool> calendars: false;
+    in property <string> tile: "";
+    // The demo's picture of the page's end.
+    in property <bool> at-end: false;
+}

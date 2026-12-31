@@ -59,6 +59,8 @@ pub struct Alive<'a> {
     pub alarm: Option<(String, String)>,
     /// The next reminder still to come: ("Promemoria · oggi 15:00", its text).
     pub upcoming: Option<(String, String)>,
+    /// `upcoming` is an appointment: a tap opens the agenda.
+    pub upcoming_event: bool,
     /// The shopping list: ("Spesa · 4 da prendere", the first items).
     pub shopping: Option<(String, String)>,
     /// (title, "artist · source", playing).
@@ -171,7 +173,12 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         out.push(card("alarm", t, x));
     }
     if let Some((t, x)) = a.upcoming.as_ref().filter(|_| !a.next_in_widget) {
-        out.push(card("upcoming", t, x));
+        let kind = if a.upcoming_event {
+            "event"
+        } else {
+            "upcoming"
+        };
+        out.push(card(kind, t, x));
     }
     if let Some((t, x)) = a.shopping.as_ref().filter(|_| !a.shopping_in_widget) {
         out.push(card("shopping", t, x));
@@ -352,6 +359,10 @@ impl HaCards {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.items.iter().any(|e| e.card.id.as_deref() == Some(id))
     }
 
     /// The pose to show instead of the character's home pose: the one of the last card that

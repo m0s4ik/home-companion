@@ -9,6 +9,7 @@ impl<S: Screen> Ui<S> {
     pub(super) fn wire(self: &Rc<Self>) {
         self.wire_home();
         self.wire_brain();
+        self.wire_agenda();
         self.wire_desk();
         self.wire_lists();
         self.wire_control();
@@ -196,6 +197,10 @@ impl<S: Screen> Ui<S> {
                 self.later_for_tile();
             }
             later_ui::PAGE => self.scheduled_opened(),
+            agenda_ui::PAGE => {
+                self.refresh_notes(); // a tab's name
+                self.refresh_agenda();
+            }
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),

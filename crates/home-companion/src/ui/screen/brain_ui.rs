@@ -278,6 +278,7 @@ impl<S: Screen> Ui<S> {
         let mut events_seen = false;
         let mut notes_seen = false;
         let mut upcoming_seen: Option<Vec<(i64, String)>> = None;
+        let mut agenda = None;
         let mut timers: Vec<(u64, Option<String>)> = Vec::new();
         let mut cancels: Vec<String> = Vec::new();
         let mut dnd: Option<Option<u64>> = None;
@@ -483,6 +484,7 @@ impl<S: Screen> Ui<S> {
                     changed = true;
                     events_seen = true;
                 }
+                BrainMsg::Agenda(items) => agenda = Some(items),
                 BrainMsg::Notify(v) => {
                     let id = v["id"].as_i64().unwrap_or(0);
                     let kind = v["kind"].as_str().unwrap_or("reminder");
@@ -548,6 +550,9 @@ impl<S: Screen> Ui<S> {
         }
         if events_seen && !home {
             self.refresh_home();
+        }
+        if let Some(items) = agenda {
+            self.agenda_read(items);
         }
         if notes_seen {
             self.refresh_notes();

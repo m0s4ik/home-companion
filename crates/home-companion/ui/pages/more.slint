@@ -7,6 +7,7 @@ import { BareButton, Icon, PrimaryButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { PageHeader, ScrollFade, Tile } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AgendaState } from "../state/agenda.slint";
 import { AppState } from "../state/app.slint";
 import { BrainState } from "../state/brain.slint";
 import { ListsState } from "../state/lists.slint";
@@ -136,11 +137,11 @@ export component MorePage inherits Rectangle {
             compact: root.compact;
             dense: root.dense;
             icon: Icons.calendar-clock-48;
-            label: AppState.t.scheduled;
-            status: SettingsState.tile-reminders;
+            label: AgendaState.calendars ? AppState.t.agenda : AppState.t.scheduled;
+            status: AgendaState.calendars ? AgendaState.tile : SettingsState.tile-reminders;
             clicked => {
                 AppState.page-back = "altro";
-                AppState.page = "reminders";
+                AppState.page = AgendaState.calendars ? "agenda" : "reminders";
             }
         }
         if ListsState.shopping-on: Tile {

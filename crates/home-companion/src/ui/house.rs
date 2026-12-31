@@ -638,6 +638,7 @@ pub fn done_line(
             "turn_off" => "off",
             "open_cover" | "open_valve" => "open",
             "close_cover" | "close_valve" => "closed",
+            "create_event" => "created",
             _ => return None,
         };
         word(&format!("house_state_{s}"))

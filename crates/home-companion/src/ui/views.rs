@@ -7,7 +7,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
     /// "status", "reminder" (due, with OK), "briefing" (the good morning), "timer", "more", "alarm", "upcoming" (the next
-    /// reminder), "shopping", "music", "answer".
+    /// reminder), "event" (the next appointment), "shopping", "music", "answer".
     pub kind: &'static str,
     pub title: String,
     pub text: String,
