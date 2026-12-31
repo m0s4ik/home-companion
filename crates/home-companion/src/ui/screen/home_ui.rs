@@ -866,7 +866,11 @@ impl<S: Screen> Ui<S> {
     /// Clock and date (every second; only a change redraws); the backlight when nothing moves;
     /// the night; a page left alone; the ringing time; the undo chip.
     pub fn tick_clock(&self) {
-        if self.opts.demo.is_some() {
+        if let Some(demo) = &self.opts.demo {
+            // The window has its size by now: the landscape waits for it.
+            if demo.sunrise.is_some() {
+                self.step();
+            }
             return;
         }
         self.tick_panel();

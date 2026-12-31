@@ -46,6 +46,8 @@ pub(super) struct Sunrise {
     land: RefCell<Option<Landscape>>,
     /// What the screen shows of it: how far, and whether the character is cut out.
     drawn: Cell<Option<(f32, bool)>>,
+    /// The window's size it was drawn for.
+    drawn_size: Cell<(u32, u32)>,
     /// The character's cut-out, loaded with the sunrise.
     cut: RefCell<Cut>,
 }
@@ -249,18 +251,22 @@ impl<S: Screen> Ui<S> {
             .get()
             .filter(|t| on && *t > 0.0)
             .map(|t| (t, cut));
+        let size = self.screen.window().size();
+        if want.is_some() && (size.width == 0 || size.height == 0) {
+            // The window has no size yet, at the start: with the next picture of the character.
+            return;
+        }
+        let same_size =
+            self.sunrise.drawn_size.replace((size.width, size.height)) == (size.width, size.height);
         self.sunrise.drawn.set(want);
-        if was == want {
+        if was == want && (same_size || want.is_none()) {
             return;
         }
         let Some((t, cut)) = want else {
             self.screen.set_dawn(Image::default());
             return;
         };
-        let (size, panel) = (
-            self.screen.window().size(),
-            self.screen.window().scale_factor(),
-        );
+        let panel = self.screen.window().scale_factor();
         // No finer than the layout: a larger panel shows it larger.
         let scale = panel.min(1.0);
         let on_it = |pixels: u32| ((pixels as f32 / panel * scale).round() as u32).max(16);

@@ -651,6 +651,25 @@ fn the_landscape_goes_with_the_sunrise() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Of the window's size, also when the window gets it after the first look: never a few pixels
+/// stretched over the panel.
+#[test]
+fn the_landscape_has_the_size_of_the_window() {
+    let (seven, ui, dir) = before_dawn("dawn-size", &[(7, 0, 127)]);
+    let window = slint::ComponentHandle::window(&ui.screen);
+    let dawn = || ui.screen.app().get_dawn().size();
+    window.set_size(slint::PhysicalSize::new(0, 0));
+    look(&ui, seven - MINUTE);
+    assert_eq!(dawn().width, 0, "nothing without a size");
+    // The same moment of the sunrise: only the size is new.
+    for (w, h) in [(1280, 800), (960, 480)] {
+        window.set_size(slint::PhysicalSize::new(w, h));
+        look(&ui, seven - MINUTE);
+        assert_eq!((dawn().width, dawn().height), (w, h));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A character without a cut-out, or still: on its plate, the landscape beside it.
 #[test]
 fn a_sunrise_without_a_cut_out() {
