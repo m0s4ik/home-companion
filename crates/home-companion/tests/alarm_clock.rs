@@ -541,6 +541,70 @@ fn an_alarm_nobody_understood_rings_again() {
     assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
 }
 
+/// While somebody talks over it the alarm is on the disk as snoozed, and nowhere else: a program
+/// that starts then (the power went) rings it. Understood, it is gone from there; snoozed for other
+/// minutes, only those count.
+#[test]
+fn an_alarm_talked_over_is_not_lost_with_the_power() {
+    // The file as it is while he listens, taken by the press.
+    static SEEN: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    fn copy() -> UiEvent {
+        let (from, to) = SEEN.get().unwrap();
+        std::fs::copy(from, to).unwrap();
+        UiEvent::DoNotDisturb(None)
+    }
+    let f = Files::new("power", &[(7, 0, EVERY_DAY), (7, 0, 0)]);
+    let g = Files::new("power-back", &[]);
+    SEEN.set((f.timers(), g.timers())).unwrap();
+    let taken = vec![press(When::View(Phase::Listening), 200, copy)];
+    let s = f.setup(&Fake::at(seven() - 1), quiet(6500), taken);
+    let r = run_setup(over_the_bell(s, Utt::says("che ore sono")));
+    // Never on the screen, nor in the file at the end.
+    assert!(snoozed(&r).iter().all(Vec::is_empty), "{:?}", snoozed(&r));
+    assert!(Timers::load(&f.timers(), 600, 0.0).0.is_empty());
+
+    let kept = Timers::load(&g.timers(), 600, seven() as f64).0.snoozed();
+    let due: Vec<i64> = (kept.iter())
+        .map(|s| (s.due_unix as i64 - seven()) / 60)
+        .collect();
+    assert_eq!(due, [10, 10]);
+    let r = run_setup(g.setup(&Fake::at(seven() + 60), quiet(1500), vec![]));
+    assert_eq!(
+        snoozed(&r)[0].len(),
+        2,
+        "the screen says so after the restart"
+    );
+    let r = run_setup(g.setup(&Fake::at(seven() + 602), quiet(2500), vec![]));
+    assert_eq!(rang(&r).last().unwrap().len(), 2);
+
+    let f = Files::new("power-five", &[(7, 0, EVERY_DAY)]);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(6500), vec![]);
+    run_setup(over_the_bell(s, Utt::says("altri cinque minuti")));
+    let kept = Timers::load(&f.timers(), 600, seven() as f64).0.snoozed();
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].due_unix as i64 - seven()) / 60, 5);
+}
+
+/// A conversation longer than the snooze: nothing rings over it, and the alarm rings again so many
+/// minutes after its end.
+#[test]
+fn a_long_conversation_over_an_alarm() {
+    let f = Files::new("long", &[(7, 0, EVERY_DAY)]);
+    let fake = Fake::at(seven() - 1);
+    // Eleven minutes pass while he listens.
+    fake.set_right(2300, 660);
+    let s = f.setup(&fake, quiet(9000), vec![]);
+    let r = run_setup(over_the_bell(s, Utt::silent()));
+    let listening = r.views.iter().position(|v| *v == Phase::Listening).unwrap();
+    assert!(
+        !r.views[listening..].contains(&Phase::Ringing),
+        "{:?}",
+        r.views
+    );
+    let again = snoozed(&r).pop().unwrap();
+    assert_eq!((again.len(), (again[0].1 - seven()) / 60), (1, 21));
+}
+
 /// With nothing that rang "rimanda" is for Home Assistant, also a conversation later.
 #[test]
 fn snooze_with_nothing_that_rang() {

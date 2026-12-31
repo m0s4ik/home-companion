@@ -40,6 +40,9 @@ pub struct Timer {
         deserialize_with = "crate::alarms::station_or_bell"
     )]
     pub station: Option<crate::radio::Station>,
+    /// Only in the file: [`Timers::hold_alarm`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
 }
 
 impl Timer {
@@ -121,6 +124,9 @@ pub struct Snoozed {
 #[derive(Debug, Default)]
 pub struct Timers {
     list: Vec<Timer>,
+    /// Alarms being talked over: in the file, so that they are not lost with the program, and
+    /// nowhere else.
+    held: Vec<Timer>,
     path: Option<PathBuf>,
     /// Ids rung and removed recently (a late `timer-finished` is matched against these).
     rung: VecDeque<String>,
@@ -159,6 +165,8 @@ impl Timers {
             Err(_) => Vec::new(),
         };
         for mut timer in list {
+            // The program went away while somebody talked over it: it rings again.
+            timer.held = false;
             if timer.alarm {
                 let over = match timer.rings_until {
                     Some(until) => until <= now,
@@ -213,6 +221,7 @@ impl Timers {
             rings_until: None,
             changed_here: false,
             station: None,
+            held: false,
         });
         self.save();
     }
@@ -245,6 +254,7 @@ impl Timers {
                     rings_until: None,
                     changed_here: false,
                     station: None,
+                    held: false,
                 });
                 true
             }
@@ -377,10 +387,7 @@ impl Timers {
     /// A timer of the body's own (set by touch, "+1 minuto", an alarm): `local-<n>` ids, never
     /// sent to Home Assistant.
     pub fn start_local(&mut self, name: Option<String>, seconds: u64, now: f64) -> String {
-        let n = (0..)
-            .find(|n| !self.list.iter().any(|t| t.id == format!("local-{n}")))
-            .unwrap_or(0);
-        let id = format!("local-{n}");
+        let id = self.free_id();
         self.start(
             &wyoming::TimerStarted {
                 id: id.clone(),
@@ -393,6 +400,40 @@ impl Timers {
             now,
         );
         id
+    }
+
+    fn free_id(&self) -> String {
+        let taken = |id: &String| self.list.iter().chain(&self.held).any(|t| t.id == *id);
+        let mut ids = (0..).map(|n| format!("local-{n}"));
+        ids.find(|id| !taken(id)).unwrap_or_default()
+    }
+
+    /// An alarm somebody talks over, by its name: until [`Timers::let_go`] it is in the file as one
+    /// that rings again in `seconds`, for the program that starts after a crash or a power cut. In
+    /// this one it is no timer and no alarm: it does not ring, is not shown nor found by anything.
+    pub fn hold_alarm(&mut self, name: String, seconds: u64, now: f64) {
+        self.held.push(Timer {
+            id: self.free_id(),
+            name: Some(name),
+            due_unix: now + seconds as f64,
+            total_seconds: seconds,
+            active: true,
+            remaining_at_pause: 0.0,
+            finished_locally: false,
+            alarm: true,
+            rings_until: None,
+            changed_here: false,
+            station: None,
+            held: true,
+        });
+        self.save();
+    }
+
+    /// What was talked over is decided: stopped, or snoozed as any other.
+    pub fn let_go(&mut self) {
+        if !std::mem::take(&mut self.held).is_empty() {
+            self.save();
+        }
     }
 
     /// An alarm that is due, by its name ("07:00"): a local timer that is already over.
@@ -542,7 +583,8 @@ impl Timers {
     /// Written on every change: to `.tmp`, then renamed.
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let r = serde_json::to_string_pretty(&self.list)
+        let all: Vec<&Timer> = self.list.iter().chain(&self.held).collect();
+        let r = serde_json::to_string_pretty(&all)
             .map_err(std::io::Error::other)
             .and_then(|text| crate::keep::write(path, &text, false));
         if let Err(e) = r {

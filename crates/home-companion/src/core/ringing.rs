@@ -360,6 +360,13 @@ impl Core {
     /// is over ([`Core::rang_is_over`]), for "snooze" and "five more minutes".
     pub(super) fn talk_over_the_bell(&mut self, trigger: Trigger) {
         let rang = self.what_rings();
+        // On the disk before it is stopped, as snoozed: a crash or a power cut while they talk does
+        // not lose it.
+        let (now, seconds) = (self.now(), u64::from(self.watch.manner.snooze) * 60);
+        for r in rang.iter().filter(|r| r.alarm) {
+            let name = r.name.clone().unwrap_or_default();
+            self.d.timers.hold_alarm(name, seconds, now);
+        }
         self.stop_bell();
         self.start_conversation(trigger);
         self.rang_unsure = !rang.is_empty();
@@ -371,6 +378,7 @@ impl Core {
     /// television just as well.
     pub(super) fn rang_heard(&mut self) {
         self.rang_unsure = false;
+        self.d.timers.let_go();
     }
 
     /// The stop word over a station that wakes: somebody on the radio may have said it, so the
@@ -406,6 +414,7 @@ impl Core {
         let mut alarms = std::mem::take(&mut self.rang);
         alarms.retain(|r| r.alarm);
         self.ring_again(alarms, None);
+        self.d.timers.let_go();
         true
     }
 

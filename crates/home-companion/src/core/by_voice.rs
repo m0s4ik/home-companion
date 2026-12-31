@@ -323,7 +323,9 @@ impl Core {
     /// What rang rings again: after how many seconds. None: nothing was ringing.
     fn snooze_what_rang(&mut self, minutes: Option<u32>) -> Option<u64> {
         let rang = std::mem::take(&mut self.rang);
-        self.ring_again(rang, minutes)
+        let first = self.ring_again(rang, minutes);
+        self.rang_heard();
+        first
     }
 
     pub(super) fn snooze_reflex(&mut self, minutes: Option<u32>) -> String {
