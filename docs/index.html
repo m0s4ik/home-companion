@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion 0.8</title>
-<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.8: talk over him, see who is at the door, wake up to a sunrise.">
-<meta property="og:title" content="Alfred · home-companion 0.8">
-<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.8: talk over him, see who is at the door, wake up to a sunrise.">
+<title>Alfred · home-companion 0.9</title>
+<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.9: wake up to the radio, a good morning with your day, timers and alarms by voice.">
+<meta property="og:title" content="Alfred · home-companion 0.9">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.9: wake up to the radio, a good morning with your day, timers and alarms by voice.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/og-devices.jpg">
 <meta property="og:image:width" content="1200">
@@ -142,7 +142,7 @@ section { padding-block: clamp(64px, 9vw, 120px) 0; }
 .slip p { color: var(--ink-2); font-size: 16.5px; line-height: 1.5; min-height: 3em; }
 .slip p q { color: var(--ink); font-style: italic; quotes: "\201C" "\201D"; }
 
-/* ── new in 0.8, the rooms, and the music room ─────────────────────────────── */
+/* ── new in this version, the rooms, and the music room ─────────────────────────────── */
 .night { margin-top: clamp(64px, 9vw, 120px); background: var(--night); color: var(--night-text); padding-block: clamp(64px, 8vw, 110px); position: relative; }
 .night::before { content: ""; position: absolute; inset: 0 0 auto; height: 6px; background: repeating-linear-gradient(90deg, var(--brass) 0 18px, transparent 18px 26px); opacity: .5; }
 .night section { padding-top: 0; }
@@ -350,7 +350,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
     <nav aria-label="Sections">
       <a href="#ring">Ring for him</a>
-      <a href="#new">New in 0.8</a>
+      <a href="#new">New in 0.9</a>
       <a href="#how">How it works</a>
       <a class="keep" href="#install">Install</a>
     </nav>
@@ -368,7 +368,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4 7.5 8 11.5 12 7.5M3 14h10" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></a>
           <a class="btn" href="https://github.com/m0s4ik/home-companion">Read the source</a>
         </div>
-        <p class="hero-note">Release 0.6 adds the intercom, from room to room in your own voice, and runs on the Echo Show 5 too. Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
+        <p class="hero-note">Free software, GPL-3.0-or-later. On the ThinkSmart View it runs on <a href="https://github.com/m0s4ik/thinksmart-view-debian">thinksmart-view-debian</a>, on the Echo Show 5 on <a href="https://github.com/m0s4ik/echo-show-debian">echo-show-debian</a>.</p>
       </div>
       <figure>
         <img src="images/devices-hero.webp" width="1411" height="626" alt="A white Echo Show 5 in front of a larger, black ThinkSmart View, each with Alfred's home screen: Alfred in his tailcoat with a gramophone at his feet, the clock at 14:25, the date and the weather; the Radio widget on the first, a laundry reminder, an egg timer and AirPlay music on the second">
@@ -425,8 +425,36 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <section class="wrap" aria-labelledby="new-h">
       <div class="head">
         <div>
-          <h2 id="new-h">New in 0.8: quicker, and you can talk over him.</h2>
-          <p>“Okay Alfred” over an answer, and he stops and listens again. “Turn on the light” no longer waits for the AI, and a short note says that he heard you.</p>
+          <h2 id="new-h">New in 0.9: a better way to wake up.</h2>
+          <p>In preview: wake up to a station you like, hear what the day holds, and change timers and alarms by voice. Radio and music can go off by themselves, too.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>Wake up to <i>the radio</i></h3>
+          <p>Choose one of your favourite stations instead of the bell. <b>If it does not play, the bell rings</b>, at the alarm's volume.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/new-alarm-radio.png" width="1280" height="800" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations"><figcaption><b>Wakes you with.</b> The bell, or a favourite.</figcaption></figure>
+          </div>
+          <p class="saying">“Wake me up at seven with the radio.”<span>Also “skip the next alarm” and “don't wake me up tomorrow”.</span></p>
+          <p class="small-print">In preview. If he is not sure that you are awake, the alarm rings again.</p>
+        </article>
+        <article class="room">
+          <h3>Good <i>morning</i></h3>
+          <p>Stop the alarm, and he tells you <b>the time, the weather, your appointments and reminders</b>. A card keeps it, to read again.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/good-morning-read.png" width="1280" height="800" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen"><figcaption><b>The day, whole.</b> A touch on the card opens it.</figcaption></figure>
+          </div>
+          <p class="saying">“Good morning.”<span>He answers at any hour, with the setting off too.</span></p>
+          <p class="small-print">In preview, and off until you choose it. It uses the AI you set up in Home Assistant.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap music" aria-labelledby="quick-h">
+      <div class="head">
+        <div>
+          <h2 id="quick-h">Quick, and you can talk over him.</h2>
+          <p>“Okay Alfred” over an answer, and he stops and listens again. “Turn on the light” does not wait for the AI, and a short note says that he heard you.</p>
         </div>
       </div>
       <div class="duo">

@@ -229,6 +229,10 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm, Good morning after the alarm"> <!-- state: alarm-settings -->
 <img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
 </p>
+<p align="center">
+<img src="images/new-alarm-radio.png" width="400" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations"> <!-- state: new-alarm-radio -->
+<img src="images/good-morning-read.png" width="400" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen"> <!-- state: good-morning-read -->
+</p>
 
 ## 💡 The house, with a safety net
 

@@ -14,7 +14,7 @@
 <a href="#what-it-does">What it does</a> ·
 <a href="#supported-devices">Devices</a> ·
 <a href="#install">Install</a> ·
-<a href="#new-in-08">New in 0.8</a> ·
+<a href="#new-in-09">New in 0.9</a> ·
 <a href="#on-the-screen">On the screen</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#read-more">Read more</a>
@@ -102,18 +102,18 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 What you need, every step and the options: **[docs/install.md](docs/install.md)**. Later versions install from the
 screen: Settings → About.
 
-## New in 0.8
+## New in 0.9
 
-- **[You can talk over him](docs/features.md#%EF%B8%8F-talk-to-it)**: "Okay Alfred" over an answer, and he listens again.
-- **"Turn on the light"** no longer waits for the AI, and a short note says that he heard you.
-- **[Who is at the door](docs/automations.md)**: a camera of the house on a card, and full page at a touch.
-- **[Better alarms](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: snooze, a bell that starts soft, a sunrise on the screen.
-- **In preview**: [Music Assistant](docs/features.md#-music-assistant-preview) and
-  [only the nearest device answers](docs/features.md#only-the-nearest-one-answers-preview).
+All of it in preview:
+
+- **[Wake up to the radio](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: one of your stations instead of the bell. If it does not play, the bell rings.
+- **[Good morning](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: stop the alarm, and he tells you the time, the weather and your day.
+- **[Timers and alarms by voice](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: "add five minutes to the timer", "skip the next alarm", "don't wake me up tomorrow".
+- **[Music that goes off by itself](docs/features.md#-internet-radio)**: "turn off the radio in half an hour".
 
 <p align="center">
-<img src="docs/images/house-camera.png" width="400" alt="The home with a card: Front door, someone rang the bell, with the door camera's picture and OK">
-<img src="docs/images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00">
+<img src="docs/images/new-alarm-radio.png" width="400" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations">
+<img src="docs/images/good-morning-read.png" width="400" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen">
 </p>
 
 Everything, version by version: [Releases](https://github.com/m0s4ik/home-companion/releases).
