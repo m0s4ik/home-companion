@@ -728,6 +728,12 @@ fn a_recipe_goes_to_the_screen_and_is_not_read_aloud() {
     assert!(err && r.to_string().contains("at most 400"), "{r}");
     let (_, err) = tool(&b, "recipe", json!({}));
     assert!(err);
+    // Another step: the screen knows which.
+    for go in ["next", "back"] {
+        let (r, err) = tool(&b, "recipe", json!({"action": go}));
+        assert!(!err && r["say"] == "Ecco.", "{r}");
+        assert_eq!(screen.event("recipe")["action"], go);
+    }
     let (r, err) = tool(&b, "recipe", json!({"action": "close"}));
     assert!(!err, "{r}");
     assert_eq!(screen.event("recipe")["action"], "close");

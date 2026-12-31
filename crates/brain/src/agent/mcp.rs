@@ -149,14 +149,16 @@ impl Brain {
                           device: 'dammi la ricetta del risotto', 'how do I make pancakes', 'guide me \
                           through a carbonara'. action show: write the whole recipe yourself, in the \
                           user's language, and call this once. Amounts as text ('320 g', 'a pinch'). \
-                          Many short steps, one thing to do in each, plain sentences without numbers \
+                          Many short steps, each better under 150 characters, one thing to do in each, plain sentences without numbers \
                           in front. minutes only in a step where one waits (cooking, resting). Then \
                           say only the sentence in `say`: never read out ingredients or steps. A new \
-                          recipe takes the place of the one open. action close: takes it off the \
+                          recipe takes the place of the one open. action next or back: the step after or \
+                          before the one on the screen ('what now?', 'and then?', 'the step before'); \
+                          never call show again to change step. action close: takes it off the \
                           screen. Over a limit it answers with an error: shorten and call again.",
             parameters: obj(
                 json!({
-                    "action": {"type": "string", "enum": ["show", "close"]},
+                    "action": {"type": "string", "enum": ["show", "next", "back", "close"]},
                     "title": {"type": "string", "description": "with show: the dish, at most 60 characters"},
                     "servings": {"type": "string", "description": "for how many ('4 people'), at most 20 characters"},
                     "ingredients": {
@@ -177,7 +179,7 @@ impl Brain {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "text": {"type": "string", "description": "at most 400 characters, better under 200"},
+                                "text": {"type": "string", "description": "at most 400 characters, better under 150"},
                                 "minutes": {"type": "integer", "description": "how long to wait, 1 to 600; omit when there is no waiting"}
                             },
                             "required": ["text"]

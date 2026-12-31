@@ -364,6 +364,11 @@ impl Lang {
         }
     }
 
+    /// What the assistant says when it goes to another step: the device reads it then.
+    pub fn recipe_step(self) -> &'static str {
+        self.pick("Ecco.", "Here it is.", "Alstublieft.", "Bitte sehr.")
+    }
+
     /// What the assistant says once a recipe is on the screen.
     pub fn recipe_shown(self) -> &'static str {
         self.pick(

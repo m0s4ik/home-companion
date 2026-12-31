@@ -24,7 +24,8 @@ pub const MAX_MINUTES: i64 = 600;
 pub const MAX_BYTES: usize = 16 * 1024;
 
 impl Brain {
-    /// The `recipe` tool: a new recipe on the screen, or the one there closed.
+    /// The `recipe` tool: a new recipe on the screen, another step of the one there, or it closed.
+    /// Which step it is at is the screen's: with no recipe open, `next` and `back` do nothing there.
     pub(super) fn recipe(&self, args: &Value) -> Result<Value, String> {
         if args.to_string().len() > MAX_BYTES {
             return Err(format!(
@@ -44,7 +45,12 @@ impl Brain {
                     json!({"shown": true, "steps": steps, "say": say}),
                 )
             }
-            _ => return Err("action: show or close".into()),
+            Some("next" | "back") if self.nobody_spoke() => return Err(NOBODY_SPOKE.into()),
+            Some(go @ ("next" | "back")) => {
+                let say = Lang::of(&self.language()).recipe_step();
+                (events::recipe_go(go), json!({"done": true, "say": say}))
+            }
+            _ => return Err("action: show, next, back or close".into()),
         };
         match self.hub.get() {
             Some(h) if h.subscribers() > 0 => {

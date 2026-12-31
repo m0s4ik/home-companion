@@ -27,7 +27,7 @@
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
 //! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `skip_tomorrow`, `stop`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
-//! | `recipe` | `action` (`show`, `close`); with `show`: `title`, `servings` (optional), `ingredients` (`name`, `amount` optional), `steps` (`text`, `minutes` optional) | the recipe's page, or that page closed. The text is plain and within the limits of agent/recipe.rs; the body checks them again |
+//! | `recipe` | `action` (`show`, `next`, `back`, `close`); with `show`: `title`, `servings` (optional), `ingredients` (`name`, `amount` optional), `steps` (`text`, `minutes` optional) | the recipe's page, the step after or before the one shown (nothing without a recipe), or that page closed. The text is plain and within the limits of agent/recipe.rs; the body checks them again |
 
 use serde_json::{Value, json};
 
@@ -64,6 +64,11 @@ pub fn recipe_show(mut recipe: Value) -> Value {
     recipe["event"] = json!("recipe");
     recipe["action"] = json!("show");
     recipe
+}
+
+/// `go`: "next" or "back", from the step shown.
+pub fn recipe_go(go: &str) -> Value {
+    json!({"event": "recipe", "action": go})
 }
 
 pub fn recipe_close() -> Value {
@@ -412,6 +417,8 @@ mod tests {
                 "steps": [{"text": "Toast the rice.", "minutes": 2}, {"text": "Serve."}]
             })),
             recipe_close(),
+            recipe_go("next"),
+            recipe_go("back"),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()
