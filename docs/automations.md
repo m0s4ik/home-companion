@@ -77,8 +77,9 @@ page, where **OK** closes the card; nothing on that page opens or unlocks anythi
 screen off, under another page, or once the card is gone. A card nobody touches stops asking after five minutes when the
 screen dims, and starts again at a touch, so give it `seconds` when the camera runs on a battery. A camera that does not
 answer leaves the card with its words. Pictures up to full HD, JPEG or PNG: Home Assistant is asked for one of the size on
-the screen, and a larger one is not shown. They are never saved, and the remote screen in the browser is covered while one
-is there. The same page opens by voice ("show me the front door camera") on a device without Home Assistant's view.
+the screen, and a larger one is not shown. They are never saved, and never sent to the browser: while the remote screen is
+on, the card has its words and OK only, and the full page is covered. The same page opens by voice ("show me the front
+door camera") on a device without Home Assistant's view.
 
 With `pose`, the character takes that pose on the home for as long as the card shows, with its animation if it has a
 looping one (the deck chair of `offline`), also while an announcement is said over it; not at night, and the

@@ -6,8 +6,9 @@
 //! It is asked for pictures (house_camera.rs) only while one of the two is on the screen: never with
 //! the screen off, the clock of the night, a conversation, a ringing alarm or another page over it,
 //! nor after it closed. A card nobody touches stops after [`CARD_LIVE`] once the screen is dim. The
-//! picture stays in memory only: not in the journal, nor in a screenshot, and the remote screen shows
-//! nothing while there is one ([`Ui::remote_hidden_now`]).
+//! picture stays in memory only: not in the journal, nor in a screenshot, nor in the browser. While a
+//! remote session is on, the card on the home has its words only, and the page is never sent; nothing
+//! is as long as a picture is still there ([`Ui::remote_hidden_now`]).
 
 use super::*;
 use crate::ha::events::HaCard;
@@ -55,6 +56,9 @@ pub(super) struct HouseCameraUi {
     /// The picture on the screen, and since when.
     picture: Option<(Image, Instant)>,
     note: Note,
+    /// The screen is awake for a remote session (`tick_remote`), on or just over: that says nothing
+    /// of somebody in front of it, so the card's own time counts.
+    remote_woke: bool,
     pub(super) refused: Option<Instant>,
 }
 
@@ -176,11 +180,12 @@ impl<S: Screen> Ui<S> {
         }
         let at = self.screen.get_page();
         let camera = match (at.as_str(), &h.page) {
+            ("home", _) if self.remote_on_now() => return None,
             ("home", _) => {
                 let used = h.came.max(self.desk.borrow().touched);
                 h.on_home
                     .clone()
-                    .filter(|_| awake || recent(used, CARD_LIVE))?
+                    .filter(|_| awake && !h.remote_woke || recent(used, CARD_LIVE))?
             }
             (PAGE, Some(Of::Card(c))) => c.camera.clone()?,
             (PAGE, Some(Of::Voice(c))) => c.clone(),
@@ -205,6 +210,11 @@ impl<S: Screen> Ui<S> {
         }
         let now = Instant::now();
         self.house_camera_follow();
+        {
+            let awake = self.motion.borrow().awake.is_awake(now);
+            let mut h = self.house_camera.borrow_mut();
+            h.remote_woke = self.remote_on_now() || h.remote_woke && awake;
+        }
         let seen = self.house_camera_seen(now);
         let new = {
             let mut h = self.house_camera.borrow_mut();

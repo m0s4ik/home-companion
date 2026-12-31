@@ -560,7 +560,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop
-  on the device; private pages, confirmations and an intercom call or recording are never sent nor answered
+  on the device; private pages (a camera of the house on a card gives its picture up while a session is on, so that
+  the home can be used), confirmations and an intercom call or recording are never sent nor answered
   from it, and no button of the intercom that opens the room's microphone works from there.
 
 ## 9. AirPlay

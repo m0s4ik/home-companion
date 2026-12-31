@@ -7,7 +7,7 @@
 //! (renderer.rs takes them as it takes the panel's own, Home Assistant's view included).
 //!
 //! What is never sent nor touched ([`Ui::remote_hidden_now`]): the camera and the photos, a camera
-//! of the house (its page, and the home while a card shows its picture), the
+//! of the house (its page; a card has no picture while a session is on), the
 //! pages with a code that lets in (Settings → Access from the browser and its one-time QR code,
 //! Home Assistant's linking QR code), AirPlay mirroring (someone else's phone), the access
 //! dialog (a remote must not let a new device in), the update's and Home Assistant unlink's
@@ -379,7 +379,8 @@ impl<S: Screen> Ui<S> {
         if crate::ui::webview::visible() {
             return Some("ha_view");
         }
-        // On its page, or on a card of the home.
+        // On its page; on a card of the home only until the next round takes it away, as a session
+        // starts (house_camera_ui.rs).
         if self.house_camera_shown() {
             return Some("camera");
         }

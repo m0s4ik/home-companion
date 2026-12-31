@@ -84,8 +84,8 @@ until someone there allows it; Deny keeps that device out, and nobody answering 
 browser says which happened. *Ask on the screen first* can be switched off on the device, after a warning (any device
 let in could then watch and control the screen with nobody there agreeing); never from the browser. One device
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
-always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, a camera of
-the house (its page, and the home while a card shows its picture), the memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
+always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the page of a
+camera of the house (its card is sent without the picture), the memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
 devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
 sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
 intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so

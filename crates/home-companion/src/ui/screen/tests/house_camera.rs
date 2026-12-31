@@ -286,7 +286,7 @@ fn only_while_it_is_seen() {
     d.quiet("not linked");
 }
 
-/// The picture is not sent to the browser nor written in a screenshot.
+/// The picture is not written in a screenshot.
 #[test]
 fn the_picture_stays_on_the_screen() {
     let d = Door::new("private", picture(480, 270));
@@ -309,19 +309,6 @@ fn the_picture_stays_on_the_screen() {
         "the picture is in the file"
     );
     assert!(d.shown());
-
-    {
-        let mut r = d.ui.remote.borrow_mut();
-        r.sign = "sign".into();
-        r.pending_end = None;
-    }
-    assert_eq!(d.ui.remote_hidden_now(), Some("camera"));
-    d.away();
-    d.ui.poll();
-    assert_eq!(d.ui.remote_hidden_now(), None);
-    d.card("Someone rang");
-    d.ui.screen.house_camera().invoke_open(0);
-    assert_eq!(d.ui.remote_hidden_now(), Some("camera"));
 }
 
 /// "Show me the front door" on a device without Home Assistant's view.
@@ -344,6 +331,95 @@ fn by_voice_the_page_opens_without_a_card() {
     d.quiet("back home");
     d.ui.view_by_voice(View::Camera("camera.a/../b".into()));
     assert_eq!(d.page(), "home");
+}
+
+impl Door {
+    /// What the renderer's loop does.
+    fn round(&self) {
+        self.ui.poll();
+        self.ui.sync_remote();
+    }
+
+    /// The capture may read nothing now.
+    fn unread(&self) -> bool {
+        let r = self.ui.remote.borrow();
+        r.capture.as_ref().unwrap().hidden()
+    }
+
+    fn remote(&self, on: bool) {
+        let c = crate::panel::remote::Controller {
+            hash: "h".into(),
+            agent: Default::default(),
+            peer: "192.0.2.24".into(),
+            since: Instant::now(),
+            seen: Instant::now(),
+            allowed: true,
+        };
+        self.ui.remote_changed_now(on.then_some(&c));
+    }
+}
+
+/// A remote session starts over the picture: nothing is sent until it is gone, then the card is seen
+/// and touched from the browser without it, and no camera is asked. After it, the picture is back if
+/// the card is still of now.
+#[test]
+fn a_remote_session_has_the_card_without_its_picture() {
+    let d = Door::new("remote", picture(480, 270));
+    d.ui.set_remote_io(
+        crate::ui::capture::Capture::unavailable("renderer"),
+        Default::default(),
+    );
+    d.round();
+    d.card("Someone rang");
+    d.until("a picture", Door::shown);
+
+    d.remote(true);
+    // The first moment: the picture is there, so nothing may be read.
+    assert!(d.shown());
+    assert!(d.unread());
+    assert_eq!(d.ui.remote_hidden_now(), Some("camera"));
+    d.round();
+    assert!(!d.shown());
+    assert!(!d.unread());
+    assert_eq!(d.ui.remote_hidden_now(), None);
+    let epoch = d.ui.remote.borrow().epoch;
+    assert!(d.ui.remote_accepts(epoch));
+    assert_eq!(d.ui.screen.home().get_cards_slots(), 2);
+    d.quiet("a remote session");
+
+    // The page: its picture, never sent; back, nothing is sent until it is gone.
+    d.ui.screen.house_camera().invoke_open(0);
+    d.round();
+    assert!(d.unread());
+    d.until("the page's picture", |d| {
+        assert!(d.ui.remote_hidden_now().is_some());
+        d.shown()
+    });
+    d.ui.screen.set_page("home");
+    d.ui.sync_remote();
+    assert!(d.unread());
+    d.round();
+    assert!(!d.shown() && !d.unread());
+
+    // Over: the picture is back.
+    d.remote(false);
+    d.until("the picture back", Door::shown);
+
+    // Over for a card left there for long: the screen still awake for the session is nobody's look.
+    d.remote(true);
+    d.round();
+    d.remote(false);
+    let old = Instant::now().checked_sub(CARD_LIVE + Duration::from_secs(1));
+    d.ui.house_camera.borrow_mut().came = old;
+    d.ui.desk.borrow_mut().touched = None;
+    assert!(d.ui.motion.borrow().awake.is_awake(Instant::now()));
+    d.quiet("an old card after a session");
+    // The browser's touch on OK, during one.
+    d.remote(true);
+    d.round();
+    d.ui.wake(WakeSource::Touch);
+    tap_on(&d.ui.screen, COLUMN + WIDTH - 60.0, CARDS + 188.0 - 40.0);
+    assert_eq!(d.oks(), 1);
 }
 
 /// Back from a suspend nothing of before is on the screen, not even before the next round.
