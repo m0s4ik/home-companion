@@ -36,3 +36,8 @@
 {"event":"later","change":"not_asked","name":"Remove Living room blind to 20%, tomorrow at 8:00"}
 {"event":"timer_change","id":14,"action":"add","seconds":300,"name":"Pasta"}
 {"event":"timer_change","id":15,"action":"pause"}
+{"event":"alarms","id":16,"action":"list"}
+{"event":"alarms","id":17,"action":"cancel","time":"07:00"}
+{"event":"alarms","id":18,"action":"skip_next"}
+{"event":"alarms","id":19,"action":"snooze","minutes":20}
+{"event":"alarms","id":20,"action":"snooze"}

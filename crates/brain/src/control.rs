@@ -22,7 +22,7 @@
 //! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]`, its background sounds for `["sounds"]` |
 //! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
 //! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
-//! | `{"cmd":"alarms.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `timer_change` event `id` (alarms.rs) |
+//! | `{"cmd":"alarms.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `timer_change` or `alarms` event `id` (alarms.rs) |
 //! | `{"cmd":"intercom.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `intercom` event `id` (intercom.rs) |
 //! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget. An error while this device's own satellite is not known (or not in Home Assistant any more); the `intercom` event with `action` `rooms` says when to ask again |
 //! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
@@ -55,7 +55,7 @@ use crate::agent::Brain;
 use crate::question::Via;
 
 /// Events a subscription gets only when it names them in `only`.
-pub const ON_REQUEST: &[&str] = &["radio", "sounds", "intercom", "timer_change"];
+pub const ON_REQUEST: &[&str] = &["radio", "sounds", "intercom", "timer_change", "alarms"];
 
 /// One subscription: everything but [`ON_REQUEST`] (None), or only the events named.
 struct Subscriber {

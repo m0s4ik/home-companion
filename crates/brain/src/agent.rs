@@ -1038,6 +1038,7 @@ impl Brain {
                     _ => Err("the device's screen is not connected: the timer cannot start".into()),
                 }
             }
+            "alarms" => crate::alarms::Action::alarms(&call.args).and_then(|a| self.alarms(a)),
             "timer_change" => crate::alarms::Action::timer(&call.args).and_then(|a| self.alarms(a)),
             "timer_cancel" => {
                 let all = call

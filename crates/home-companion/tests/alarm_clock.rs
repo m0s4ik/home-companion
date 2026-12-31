@@ -12,11 +12,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::*;
+use home_companion::alarm_asks::Ask;
 use home_companion::alarms::{Alarms, EVERY_DAY, Manner};
 use home_companion::clock::Clock;
 use home_companion::core::{CoreEvent, Phase, UiCommand, UiEvent};
 use home_companion::timers::Timers;
 use home_companion::volume::VolumeRequest;
+use serde_json::{Value, json};
 use wyoming::fake_ha::{Scenario, Step};
 
 /// A clock that starts at `at`, and what the test does to it meanwhile.
@@ -574,6 +576,93 @@ fn a_snoozed_alarm_is_the_next_one() {
         assert!(snoozed(&r).last().unwrap().is_empty());
         assert_eq!(Alarms::load(&f.alarms()).list()[0].skip, 0);
     }
+}
+
+/// The brain's questions, each so many ms after the start of the test.
+fn asked_by_the_brain(s: &mut Setup, asks: Vec<(u64, Ask)>) {
+    s.brain = Some(Box::new(move |tx| {
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            for (id, (ms, ask)) in asks.into_iter().enumerate() {
+                std::thread::sleep(Duration::from_millis(ms).saturating_sub(start.elapsed()));
+                let _ = tx.send(CoreEvent::Ask(id as i64, ask));
+            }
+        });
+        Box::new(Nobody)
+    }));
+}
+
+/// A brain that takes everything and answers nothing.
+struct Nobody;
+
+impl home_companion::brain_link::BrainPort for Nobody {
+    fn send(&self, _: Value) {}
+}
+
+fn told(r: &Run) -> Vec<Value> {
+    let all = r.port("alarms.result");
+    all.iter().map(|v| v["result"].clone()).collect()
+}
+
+/// The tool `alarms` of Home Assistant's agent: what is there, one cancelled by its very time, the
+/// next one skipped, and what cannot be done.
+#[test]
+fn the_agent_and_the_alarms() {
+    let set = [(7, 0, EVERY_DAY), (19, 30, 0)];
+    let f = Files::new("agent", &set);
+    let evening = seven() - 9 * 3600;
+    let mut s = f.setup(&Fake::at(evening), quiet(3500), vec![]);
+    let asks = [
+        Ask::List,
+        Ask::Cancel(7, 30),
+        Ask::Cancel(19, 30),
+        Ask::SkipNext,
+        Ask::Cancel(7, 0),
+        Ask::List,
+        Ask::Snooze(Some(20)),
+    ];
+    asked_by_the_brain(&mut s, asks.into_iter().map(|a| (1500, a)).collect());
+    let r = run_setup(s);
+    let day = |n: i64| home_companion::usage::local_day(seven() + n * 86_400);
+    let daily = json!({"time": "07:00", "days": 127, "next": day(0)});
+    let once = json!({"time": "19:30", "days": 0, "next": day(0)});
+    let skips = json!({"time": "07:00", "days": 127, "next": day(1), "skips": day(0)});
+    assert_eq!(
+        told(&r),
+        [
+            json!({"alarms": [daily, once]}),
+            // Not the evening's: the agent knows what was said.
+            json!({"error": "no_alarm", "alarms": [daily, once]}),
+            json!({"done": "gone", "time": "19:30", "date": day(0)}),
+            json!({"done": "skipped", "time": "07:00", "date": day(0)}),
+            json!({"done": "already_skipped", "time": "07:00", "date": day(0)}),
+            json!({"alarms": [skips]}),
+            json!({"error": "nothing_rang"}),
+        ]
+    );
+}
+
+/// "Twenty more minutes" over the bell is for Home Assistant: while it thinks the agent asks, and
+/// what rang is still known. Not any more once the conversation is over.
+#[test]
+fn the_agent_snoozes_what_rang() {
+    let f = Files::new("agent-snooze", &[(7, 0, EVERY_DAY)]);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(11_000), vec![]);
+    let mut s = over_the_bell(s, Utt::says("altri venti minuti"));
+    s.think_timeout = Some(Duration::from_secs(4));
+    asked_by_the_brain(&mut s, vec![(5000, Ask::Snooze(Some(20)))]);
+    let r = run_setup(s);
+    assert_eq!(told(&r), [json!({"snoozed_minutes": 20})], "{:?}", r.views);
+    let again = snoozed(&r).pop().unwrap();
+    assert_eq!((again[0].0, (again[0].1 - seven()) / 60), ("07:00", 20));
+
+    let f = Files::new("agent-late", &[(7, 0, EVERY_DAY)]);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(12_000), vec![]);
+    let mut s = over_the_bell(s, Utt::says("che ore sono"));
+    asked_by_the_brain(&mut s, vec![(11_000, Ask::Snooze(Some(20)))]);
+    let r = run_setup(s);
+    assert_eq!(told(&r), [json!({"error": "nothing_rang"})]);
+    assert!(snoozed(&r).is_empty());
 }
 
 /// "+1 minute" on what rings: each timer again, by its own name.

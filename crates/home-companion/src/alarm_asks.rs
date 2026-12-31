@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The brain's `timer_change` tool on the body's side: its events come on a subscription of their
-//! own (crates/brain/src/control.rs) and go to the core, which has the timers, does what they say
+//! The brain's `timer_change` and `alarms` tools on the body's side: their events come on a subscription of their
+//! own (crates/brain/src/control.rs) and go to the core, which has the timers and the alarms, does what they say
 //! (core/by_voice.rs, as for the reflexes) and answers with `alarms.result` (the shapes:
 //! crates/brain/src/alarms.rs).
 
@@ -17,6 +17,14 @@ use crate::timers::Change;
 pub enum Ask {
     /// The timer of this name (None: the one that rings first).
     Timer(Change, Option<String>),
+    /// The alarms that are on.
+    List,
+    /// The one at this time is not to ring its next time.
+    Cancel(u8, u8),
+    /// The next one.
+    SkipNext,
+    /// What was ringing rings again: after so many minutes, or as many as usual.
+    Snooze(Option<u32>),
 }
 
 /// An event with its id and what it asks (None: not one, or malformed).
@@ -35,6 +43,17 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
             };
             Ask::Timer(change, s("name").map(|n| n.chars().take(40).collect()))
         }
+        ("alarms", "list") => Ask::List,
+        ("alarms", "cancel") => {
+            let (h, m) = s("time")?.split_once(':')?;
+            let (h, m) = (h.parse().ok()?, m.parse().ok()?);
+            (h < 24 && m < 60).then_some(Ask::Cancel(h, m))?
+        }
+        ("alarms", "skip_next") => Ask::SkipNext,
+        ("alarms", "snooze") => Ask::Snooze(match v.get("minutes") {
+            None => None,
+            Some(m) => Some(m.as_u64().filter(|m| (1..=180).contains(m))? as u32),
+        }),
         _ => return None,
     };
     Some((id, ask))
@@ -47,12 +66,14 @@ pub fn result_request(id: i64, result: Value) -> Value {
 
 /// The subscription, on a thread of its own: `ask` hands each question to the core.
 pub fn start(ask: impl Fn(i64, Ask) + Send + Sync + 'static, path: PathBuf) {
-    crate::brain_link::subscribe_only(path, &["timer_change"], move |v| match parse(&v) {
-        Some((id, a)) => {
-            log::info!(event = "alarms_ask", id = id; "timers: the brain asks {a:?}");
-            ask(id, a);
+    crate::brain_link::subscribe_only(path, &["timer_change", "alarms"], move |v| {
+        match parse(&v) {
+            Some((id, a)) => {
+                log::info!(event = "alarms_ask", id = id; "timers: the brain asks {a:?}");
+                ask(id, a);
+            }
+            None => log::warn!("timers: not understood from the brain: {v}"),
         }
-        None => log::warn!("timers: not understood from the brain: {v}"),
     });
 }
 
@@ -71,7 +92,7 @@ mod tests {
     #[test]
     fn the_brain_s_asks() {
         let events = contract(include_str!("../../brain/contract/events.jsonl"), |v| {
-            v["event"] == "timer_change"
+            v["event"] == "timer_change" || v["event"] == "alarms"
         });
         let got: Vec<_> = events.iter().map(|v| parse(v).unwrap()).collect();
         assert_eq!(
@@ -79,6 +100,11 @@ mod tests {
             [
                 (14, Ask::Timer(Change::Add(300), Some("Pasta".into()))),
                 (15, Ask::Timer(Change::Pause, None)),
+                (16, Ask::List),
+                (17, Ask::Cancel(7, 0)),
+                (18, Ask::SkipNext),
+                (19, Ask::Snooze(Some(20))),
+                (20, Ask::Snooze(None)),
             ]
         );
         for bad in [
@@ -87,6 +113,9 @@ mod tests {
             json!({"event": "timer_change", "id": 1, "action": "take", "seconds": -5}),
             json!({"event": "timer_change", "id": 1, "action": "melt"}),
             json!({"event": "timer", "id": 1, "action": "pause"}),
+            json!({"event": "alarms", "id": 1, "action": "cancel"}),
+            json!({"event": "alarms", "id": 1, "action": "cancel", "time": "25:00"}),
+            json!({"event": "alarms", "id": 1, "action": "snooze", "minutes": 0}),
         ] {
             assert_eq!(parse(&bad), None, "{bad}");
         }

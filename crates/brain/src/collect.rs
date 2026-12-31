@@ -118,6 +118,7 @@ const ACTION_TOOLS: &[&str] = &[
     "timer",
     "timer_cancel",
     "timer_change",
+    "alarms",
     "alarm",
     "schedule",
     "list_add",

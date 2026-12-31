@@ -65,6 +65,27 @@ impl Brain {
                 ),
             });
         }
+        if (self.hub.get()).is_some_and(|h| h.subscribers_of("alarms") > 0) {
+            v.push(ToolSpec {
+                name: "alarms",
+                description: "The alarms that are on the device (a new one: alarm). action list: which are \
+                              on and when they ring next; cancel: the one at time ('togli la sveglia \
+                              delle 7'; one that repeats only skips its next time); skip_next: the next \
+                              one does not ring, once ('salta la sveglia di domani'); snooze: what was \
+                              ringing when the user began to talk rings again in minutes ('ancora 20 \
+                              minuti', 'lasciami dormire un'altra mezz'ora'; without minutes, as long as \
+                              usual). When two alarms may be meant, list and ask. Always say the result, \
+                              with the time and the day.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": crate::alarms::ACTIONS},
+                        "time": {"type": "string", "description": "with cancel: HH:MM, 24 hours"},
+                        "minutes": {"type": "integer", "minimum": 1, "maximum": crate::alarms::MAX_SNOOZE, "description": "with snooze"}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
         v.push(ToolSpec {
             name: "do_not_disturb",
             description: "Do not disturb on the device: no sounds, no announcements, a dim screen, the \

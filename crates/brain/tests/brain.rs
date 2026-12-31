@@ -1419,17 +1419,21 @@ fn the_radio_asks_the_body() {
 /// The timers' tool against a fake body: listed only while the body subscribes to its events, whose
 /// answer is what the agent says.
 #[test]
-fn the_timers_ask_the_body() {
+fn the_timers_and_alarms_ask_the_body() {
     use std::io::{BufRead, Write};
     use std::os::unix::net::UnixStream;
-    let (cfg, dir) = setup("timer-change", "");
+    let (cfg, dir) = setup("alarms", "");
     let b = Arc::new(Brain::new(cfg).unwrap());
-    let listed = |b: &Brain| b.mcp_tools().iter().any(|t| t.name == "timer_change");
+    let listed = |b: &Brain| {
+        let is = |n: &str| b.mcp_tools().iter().any(|t| t.name == n);
+        assert_eq!(is("timer_change"), is("alarms"));
+        is("alarms")
+    };
     let _screen = Screen::connect(&b, &dir);
     assert!(!listed(&b), "an older body: no tool");
     let path = dir.join("c.sock");
     let mut sub = UnixStream::connect(&path).unwrap();
-    sub.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"timer_change\"]}\n")
+    sub.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"timer_change\",\"alarms\"]}\n")
         .unwrap();
     let mut events = std::io::BufReader::new(sub);
     let mut line = String::new();
@@ -1449,9 +1453,18 @@ fn the_timers_ask_the_body() {
                 return;
             }
             let v: Value = serde_json::from_str(line.trim()).unwrap();
-            assert_eq!(v["event"], "timer_change");
-            let result = match v["name"].as_str() {
-                Some("Pasta") => json!({"name": "Pasta", "left_s": 480, "paused": false}),
+            let what = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            let result = match (&what("event")[..], &what("action")[..]) {
+                ("alarms", "list") => {
+                    json!({"alarms": [{"time": "07:00", "days": 127, "next": "2027-01-15"}]})
+                }
+                ("alarms", "snooze") => json!({"snoozed_minutes": v["minutes"]}),
+                ("alarms", _) => {
+                    json!({"done": "skipped", "time": v["time"], "date": "2027-01-15"})
+                }
+                _ if what("name") == "Pasta" => {
+                    json!({"name": "Pasta", "left_s": 480, "paused": false})
+                }
                 _ => json!({"error": "no_timer"}),
             };
             let req = json!({"cmd": "alarms.result", "id": v["id"], "result": result});
@@ -1472,6 +1485,25 @@ fn the_timers_ask_the_body() {
     assert!(err && r.to_string().contains("no such timer"), "{r}");
     let (r, err) = tool(&b, "timer_change", json!({"action": "add"}));
     assert!(err && r.to_string().contains("seconds"), "{r}");
+    let alarms = |args| tool(&b, "alarms", args);
+    let (r, err) = alarms(json!({"action": "list"}));
+    assert_eq!(
+        (r, err),
+        (
+            json!("Alarms on: 07:00 every day, next on 2027-01-15."),
+            false
+        )
+    );
+    let (r, err) = alarms(json!({"action": "snooze", "minutes": 20}));
+    assert_eq!((r, err), (json!("It rings again in 20 minutes."), false));
+    let cancel = || alarms(json!({"action": "cancel", "time": "07:00"}));
+    // Nobody spoke of an alarm: none is taken away.
+    b.turn(1, "Che tempo fa domani?", None);
+    let (r, err) = cancel();
+    assert!(err && r.to_string().contains("did not speak"), "{r}");
+    b.turn(2, "Togli la sveglia delle sette", None);
+    let (r, err) = cancel();
+    assert!(!err && r.to_string().contains("only that once"), "{r}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

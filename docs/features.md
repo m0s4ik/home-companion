@@ -189,6 +189,11 @@ they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, 
 resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
 Assistant sees the timers as the satellite's.
 
+Everything can be changed by voice too: "add five minutes to the timer", "pause the pasta timer", "what alarms do I have",
+"cancel the alarm at seven", "skip the next alarm", "don't wake me up tomorrow". An alarm that repeats only skips that
+time: its row says so, and a touch there, or Undo, has it ring all the same. Said over the bell, after his name, "snooze"
+or "another ten minutes" has it ring again.
+
 An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
 like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if

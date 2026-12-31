@@ -25,6 +25,7 @@
 //! | `radio` | `id`, `action` (`play`, `stop`, `status`), `name` (with `play`, optional) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
+//! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
 
 use serde_json::{Value, json};
@@ -385,6 +386,11 @@ mod tests {
                 name: None,
             }
             .event(15),
+            crate::alarms::Action::List.event(16),
+            crate::alarms::Action::Cancel(7, 0).event(17),
+            crate::alarms::Action::SkipNext.event(18),
+            crate::alarms::Action::Snooze(Some(20)).event(19),
+            crate::alarms::Action::Snooze(None).event(20),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

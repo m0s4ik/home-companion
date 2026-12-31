@@ -27,6 +27,8 @@ pub(super) enum Which {
     Coming,
     /// The one at this time, or twelve hours later.
     At(u8, u8),
+    /// The one at this time and no other (the brain's: it knows which of the two is meant).
+    Exactly(u8, u8),
     /// All those of the next 24 hours.
     Tomorrow,
 }
@@ -115,6 +117,7 @@ impl Core {
         let time = |(h, m): (u8, u8)| format!("{h:02}:{m:02}");
         let at = match which {
             Which::At(h, m) => Some(self.alarm_time_meant(h, m)),
+            Which::Exactly(h, m) => Some((h, m)),
             _ => None,
         };
         // The one that has just been stopped, by the wake word: it is that one that is meant, and not
@@ -143,7 +146,7 @@ impl Core {
                 .filter(|(_, at)| at - now <= 24 * 3600)
                 .map(|(a, _)| a.id)
                 .collect(),
-            Which::At(..) => coming()
+            Which::At(..) | Which::Exactly(..) => coming()
                 .filter(|(a, _)| at == Some((a.hour, a.minute)))
                 .min_by_key(|(a, at)| (a.days != 0, *at))
                 .map(|(a, _)| a.id)
@@ -314,6 +317,48 @@ impl Core {
         self.brain_send(crate::alarm_asks::result_request(id, result));
     }
 
+    fn quiet_told(&mut self, which: Which) -> Value {
+        let done = |done: &str, time: String| json!({"done": done, "time": time});
+        match self.quiet_alarms(which) {
+            Quieted::Stopped(time) => done("stopped", time),
+            Quieted::Snoozed(time) => done("not_again", time),
+            Quieted::Done(all) => {
+                let (what, a, at) = match &all[0] {
+                    Quiet::Gone(a, at) => ("gone", a, at),
+                    Quiet::Skips(a, at) => ("skipped", a, at),
+                    Quiet::Already(a, at) => ("already_skipped", a, at),
+                };
+                let mut v = done(what, a.time());
+                v["date"] = json!(crate::usage::local_day(*at));
+                v
+            }
+            Quieted::None | Quieted::NoneAt(_) => {
+                json!({"error": "no_alarm", "alarms": self.alarms_told()})
+            }
+            Quieted::NoClock => json!({"error": "no_clock"}),
+        }
+    }
+
+    /// The alarms that are on, as crates/brain/src/alarms.rs has them.
+    fn alarms_told(&self) -> Vec<Value> {
+        let now = self.now() as i64;
+        let again = self.d.timers.snoozed().into_iter().map(|s| {
+            let t = crate::ui::screen::local_hm(s.due_unix as i64).0;
+            json!({"time": s.time, "rings_again": t})
+        });
+        let mut coming: Vec<(&Alarm, i64)> = self.d.alarms.coming(now).collect();
+        coming.sort_by_key(|(_, at)| *at);
+        let day = crate::usage::local_day;
+        let alarms = coming.into_iter().map(|(a, at)| {
+            let mut v = json!({"time": a.time(), "days": a.days, "next": day(at)});
+            if let Some(skip) = a.skipped(now) {
+                v["skips"] = json!(day(skip));
+            }
+            v
+        });
+        again.chain(alarms).collect()
+    }
+
     fn answer_ask(&mut self, ask: Ask) -> Value {
         match ask {
             Ask::Timer(change, name) => match self.change_timer(change, name.as_deref()) {
@@ -321,6 +366,13 @@ impl Core {
                     json!({"name": t.name, "left_s": t.left.ceil() as i64, "paused": t.paused})
                 }
                 None => json!({"error": "no_timer"}),
+            },
+            Ask::List => json!({"alarms": self.alarms_told()}),
+            Ask::Cancel(h, m) => self.quiet_told(Which::Exactly(h, m)),
+            Ask::SkipNext => self.quiet_told(Which::Coming),
+            Ask::Snooze(minutes) => match self.snooze_what_rang(minutes) {
+                Some(s) => json!({"snoozed_minutes": s / 60}),
+                None => json!({"error": "nothing_rang"}),
             },
         }
     }
