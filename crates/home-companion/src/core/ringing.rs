@@ -350,6 +350,7 @@ impl Core {
             self.tell_alarm(r.name.as_deref().unwrap_or(""), AlarmFact::Stopped { by });
         }
         if rang.iter().any(|r| r.alarm) {
+            self.awake_at_night();
             self.alarm_stopped();
         }
     }
@@ -364,6 +365,8 @@ impl Core {
             let percent = v.percent();
             self.ui(UiCommand::VolumeNow(percent));
         }
+        // The night may have ended while it rang.
+        self.hold_for_the_night();
         for id in std::mem::take(&mut self.ringing) {
             self.d.timers.remove(&id);
             log::info!(event = "timer_removed", id = id.as_str(); "timer {id} done");

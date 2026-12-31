@@ -811,6 +811,10 @@ impl Core {
             if let Some(d) = self.music_timer_deadline() {
                 until = until.min(d);
             }
+            let raise = self.d.volume.as_ref().and_then(|v| v.raise_at());
+            if let Some(d) = raise {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -825,6 +829,11 @@ impl Core {
                 self.quit = true;
             }
             let now = Instant::now();
+            if let Some(v) = &mut self.d.volume
+                && v.raise_at().is_some_and(|d| now >= d)
+            {
+                v.raise();
+            }
             if self.voice_wait.as_ref().is_some_and(|w| now >= w.deadline) {
                 self.voice_late();
             }
@@ -1370,6 +1379,12 @@ impl Core {
     fn tick(&mut self) {
         let now = Instant::now();
         self.d.mic.set_sounding(self.sounding());
+        // The night begins and ends on the minute, as an alarm rings: the night first.
+        let minute = self.now() as i64 / 60;
+        if minute != self.night_looked {
+            self.night_looked = minute;
+            self.hold_for_the_night();
+        }
         self.ring_due();
         self.tell_next_alarm();
         self.intercom_tick(now);
@@ -1400,12 +1415,6 @@ impl Core {
             self.cue("tick");
         }
         self.save_volume(Duration::from_secs(1));
-        // The night begins and ends on the minute.
-        let minute = unix as i64 / 60;
-        if minute != self.night_looked {
-            self.night_looked = minute;
-            self.hold_for_the_night();
-        }
         if self.phase == Phase::Error && self.error_until.is_some_and(|t| now >= t) {
             self.error_until = None;
             self.go_idle();

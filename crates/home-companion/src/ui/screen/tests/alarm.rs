@@ -742,7 +742,7 @@ fn the_volume_page_is_heard() {
     );
     assert_eq!(page().get_volume_more().voice, "+3");
     page().invoke_volume_voice_test();
-    assert!(matches!(&asked(&rx)[..], [UiEvent::Say(s)] if s.contains("voice")));
+    assert!(matches!(&asked(&rx)[..], [UiEvent::SayAnyway(s)] if s.contains("voice")));
 
     page().invoke_volume_cap_on(true);
     page().invoke_volume_cap_step(-1);
@@ -757,7 +757,14 @@ fn the_volume_page_is_heard() {
     let more = page().get_volume_more();
     assert_eq!(more.cap, 20);
     assert_eq!(more.summary, " · voice +3 · night max 20%");
-    // Lifted with the keys, and it says until when.
+    // When the limit holds, and that it does not with night mode off.
+    let note = || page().get_volume_more().note.to_string();
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(true, 22, 7));
+    assert!(note().contains("from 22:00 to 07:00"), "{}", note());
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(false, 22, 7));
+    assert!(note().contains("while night mode is off"), "{}", note());
+    crate::settings_model::commit(&*ui, crate::settings_model::Change::Night(true, 22, 7));
+    // Lifted, and it says until when.
     ui.apply(UiCommand::NightCapLifted(true));
     assert!(page().get_volume_more().note.contains("until morning"));
     page().invoke_volume_cap_on(false);

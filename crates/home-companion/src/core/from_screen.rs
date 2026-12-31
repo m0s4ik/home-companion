@@ -207,18 +207,10 @@ impl Core {
                 }
             }
             UiEvent::Say(text) => {
-                if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
-                    self.cue("success");
-                }
-                if let Some(v) = &self.d.voice
-                    && !self.dnd(now_unix())
-                {
-                    let id = self.next_voice_id;
-                    self.next_voice_id += 1;
-                    v.say(id, &text, self.ha.is_connected());
-                    self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
-                }
+                let quiet = self.dnd(now_unix());
+                self.say_of_the_screen(&text, quiet);
             }
+            UiEvent::SayAnyway(text) => self.say_of_the_screen(&text, false),
             UiEvent::Failed => {
                 if !self.speaker_busy()
                     && !matches!(self.phase, Phase::Speaking | Phase::Ringing)
@@ -337,6 +329,19 @@ impl Core {
         }
         self.ui(UiCommand::Resumed);
         self.refresh_rows(true);
+    }
+
+    /// The words of a [`UiEvent::Say`]: the success sound now, the words when they come, or not (`quiet`).
+    fn say_of_the_screen(&mut self, text: &str, quiet: bool) {
+        if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
+            self.cue("success");
+        }
+        if let Some(v) = self.d.voice.as_ref().filter(|_| !quiet) {
+            let id = self.next_voice_id;
+            self.next_voice_id += 1;
+            v.say(id, text, self.ha.is_connected());
+            self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
+        }
     }
 
     /// A notice about the question said aloud ("Chiudo la tapparella.", "Va bene, lascio

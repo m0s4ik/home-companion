@@ -79,7 +79,7 @@ impl<S: Screen> Ui<S> {
         self.screen.on_volume_voice_test(move || {
             if let Some(ui) = ui.upgrade() {
                 let said = ui.locale.borrow().text("volume_test_say").to_string();
-                ui.send(UiEvent::Say(said));
+                ui.send(UiEvent::SayAnyway(said));
             }
         });
         let ui = Rc::downgrade(self);
@@ -120,7 +120,8 @@ impl<S: Screen> Ui<S> {
         });
     }
 
-    /// Settings → Volume: his voice and the night's limit, and their words on the row of Settings.
+    /// Settings → Volume: his voice and the night's limit, their words on the row of Settings, and when
+    /// the limit holds.
     pub(super) fn refresh_volume_more(&self) {
         let l = self.locale.borrow();
         let (steps, cap) = (self.voice_offset.get(), self.night_cap.get());
@@ -136,10 +137,17 @@ impl<S: Screen> Ui<S> {
             let p = cap.to_string();
             summary += &l.text("volume_summary_cap").replace("{percent}", &p);
         }
-        let note = match cap > 0 && self.cap_lifted.get() {
-            true => "volume_cap_lifted",
-            false => "volume_voice_help",
+        // Under the limit, when it holds; then what the voice's steps are.
+        let (night, start, end) = self.desk.borrow().night;
+        let cap_note = match () {
+            _ if cap == 0 => String::new(),
+            _ if !night => l.text("volume_cap_no_night").to_string(),
+            _ if self.cap_lifted.get() => l.text("volume_cap_lifted").to_string(),
+            _ => (l.text("volume_cap_when"))
+                .replace("{from}", &format!("{start:02}"))
+                .replace("{to}", &format!("{end:02}")),
         };
+        let help = l.text("volume_voice_help");
         let name = &self.character.name;
         self.screen.set_volume_more(&VolumeMoreView {
             voice_label: word(&l, "volume_voice", name),
@@ -149,7 +157,7 @@ impl<S: Screen> Ui<S> {
             cap_label: l.text("volume_night_cap").into(),
             cap_to: l.text("volume_night_cap_to").into(),
             cap,
-            note: l.text(note).into(),
+            note: format!("{cap_note}\n{help}").trim().into(),
             summary,
         });
     }
@@ -429,6 +437,7 @@ impl<S: Screen> Ui<S> {
             Change::Night(on, start, end) => {
                 self.desk.borrow_mut().night = (on, start, end);
                 self.refresh_desk();
+                self.refresh_volume_more();
                 self.tick_clock();
             }
             Change::HomeCompact(on) => {

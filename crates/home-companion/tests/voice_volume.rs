@@ -127,3 +127,84 @@ fn a_key_takes_the_cap_away() {
         ]
     );
 }
+
+/// With an alarm at this time, the clock two seconds before the next minute: what the screen is told
+/// of the cap.
+fn cap_after_an_alarm(
+    name: &str,
+    hour: u8,
+    minute: u8,
+    what: Option<Utt>,
+    end: Press,
+) -> Vec<bool> {
+    let d = Dir::new(name);
+    let mut a = Alarms::load(&d.0.join("alarms.json"));
+    a.add(hour, minute, 0);
+    let ring = a.next_ring(1_800_000_000).unwrap();
+    a.due(ring - 3600, 300);
+    let (at, since) = ((ring + 58) as f64, Instant::now());
+    let mut s = device(&d, hour, 0, 30, vec![end]);
+    s.clock = Some(Clock::new(
+        move || at + since.elapsed().as_secs_f64(),
+        || true,
+    ));
+    s.scenario = quiet(8000);
+    s.alarms = Some(d.0.join("alarms.json"));
+    s.timers = Some(d.0.join("timers.json"));
+    if let Some(what) = what {
+        s.wakes = vec![(When::View(Phase::Ringing), 500)];
+        s = s.utts(vec![what]);
+    }
+    let r = run_setup(s);
+    assert_eq!(r.summary.rung.len(), 1, "{:?}", r.summary.rung);
+    (r.ui.iter())
+        .filter_map(|c| match c {
+            UiCommand::NightCapLifted(on) => Some(*on),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Who stops an alarm at night is awake: no cap until morning. Who puts it off is not; and there is
+/// none to take away once the night is over, also if it ended as the alarm rang.
+#[test]
+fn an_alarm_stopped_takes_the_cap_away() {
+    let over = |ms, what| press(When::View(Phase::Ringing), ms, what);
+    let stop = || UiEvent::Stop;
+    let nothing = || UiEvent::Notice(false);
+    let cap = cap_after_an_alarm;
+    assert_eq!(cap("touch", 3, 0, None, over(500, stop)), [true]);
+    let time = Some(Utt::says("che ore sono"));
+    assert_eq!(cap("voice", 3, 0, time, over(0, nothing)), [true]);
+    let hello = Some(Utt::says("buongiorno"));
+    assert_eq!(cap("hello", 3, 0, hello, over(0, nothing)), [true]);
+    let later = Some(Utt::says("rimanda la sveglia"));
+    assert!(cap("later", 3, 0, later, over(0, nothing)).is_empty());
+    let snooze = || UiEvent::Snooze;
+    assert!(cap("snooze", 3, 0, None, over(500, snooze)).is_empty());
+    // The night ends at seven, two seconds after this one begins.
+    assert!(cap("dawn", 6, 59, None, over(3500, stop)).is_empty());
+}
+
+/// «Try it» is heard with do not disturb too: a finger asked for it. Other words are not.
+#[test]
+fn a_try_is_said_with_do_not_disturb() {
+    let said = |name: &str, what: fn() -> UiEvent| {
+        let d = Dir::new(name);
+        let presses = vec![
+            press(When::View(Phase::Home), 200, || {
+                UiEvent::DoNotDisturb(Some(u64::MAX))
+            }),
+            press(When::Ms(800), 0, what),
+        ];
+        let mut s = device(&d, 12, 0, 0, presses);
+        s.voice = true;
+        run_setup(s).said
+    };
+    let sentence = || "This is how I sound".to_string();
+    assert_eq!(
+        said("try", || UiEvent::SayAnyway("This is how I sound".into())),
+        [sentence()]
+    );
+    assert!(said("say", || UiEvent::Say("All set".into())).is_empty());
+}

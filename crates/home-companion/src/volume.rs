@@ -211,7 +211,7 @@ pub struct Volume {
     voice_steps: i8,
     /// The voice's cap now, in percent (None: by day, or none chosen).
     cap: Option<u8>,
-    /// The keys took that cap away: until the night ends.
+    /// Taken away until the night ends ([`Volume::cap_lifted`]).
     cap_lifted: bool,
     /// The volume of the alarm that rings ([`Volume::alarm_begins`]).
     alarm: Option<Alarm>,
@@ -220,6 +220,11 @@ pub struct Volume {
     out: Output,
     /// The control's value written last.
     written: Option<i64>,
+    /// The output is to go up then ([`Volume::raise`]): the mix holds back already what would jump.
+    raise_at: Option<Instant>,
+    /// Every number told, in its order: the control's value and the gains.
+    #[cfg(test)]
+    trail: Vec<(i64, [f32; 3])>,
     /// Changed and not saved yet (saved a second after the last change).
     dirty_since: Option<Instant>,
 }
@@ -267,6 +272,9 @@ impl Volume {
             player: None,
             out,
             written: None,
+            raise_at: None,
+            #[cfg(test)]
+            trail: Vec::new(),
             dirty_since: None,
         };
         let found = v.read();
@@ -312,24 +320,58 @@ impl Volume {
         let amp = self.amp();
         // First what makes it softer, then what makes it louder.
         if self.written.is_some_and(|w| amp > w) {
-            self.write_gains();
+            // The software gain is in the mix too: both at once.
+            let softer = self.write_gains() && !matches!(self.out, Output::Gain { .. });
+            // An alarm waits for nothing: it had its time before it began to sound.
+            if self.alarm.is_none() && (softer || self.raise_at.is_some()) {
+                if softer {
+                    self.raise_at = Some(Instant::now() + ALARM_LEAD);
+                }
+                return;
+            }
             self.write_amp(amp);
         } else {
             self.write_amp(amp);
             self.write_gains();
         }
         self.written = Some(amp);
+        self.raise_at = None;
     }
 
-    fn write_gains(&self) {
-        let Some(p) = &self.player else { return };
+    /// When [`Volume::raise`] is due, if the output waits to go up.
+    pub fn raise_at(&self) -> Option<Instant> {
+        self.raise_at
+    }
+
+    /// The output goes up: what was mixed before the gains went down has been played.
+    pub fn raise(&mut self) {
+        if self.raise_at.take().is_some() {
+            let amp = self.amp();
+            self.write_amp(amp);
+            self.written = Some(amp);
+        }
+    }
+
+    /// Tells the mix the gains; true if one of them went down.
+    fn write_gains(&mut self) -> bool {
+        let Some(p) = &self.player else { return false };
         let top = self.curve.amp(self.loudest());
         let gain = |percent| 10f32.powf((self.db(self.curve.amp(percent)) - self.db(top)) / 20.0);
-        p.set_gains(
-            gain(self.alarm_percent()),
-            gain(self.voice_percent()),
-            gain(self.percent),
-        );
+        let [alarm, voice, rest] =
+            [self.alarm_percent(), self.voice_percent(), self.percent].map(gain);
+        let was = p.gains();
+        p.set_gains(alarm, voice, rest);
+        let softer = (was.iter().zip([alarm, voice, rest])).any(|(was, now)| now < was - 1e-4);
+        #[cfg(test)]
+        self.trail_grows();
+        softer
+    }
+
+    #[cfg(test)]
+    fn trail_grows(&mut self) {
+        if let (Some(amp), Some(p)) = (self.memory(), &self.player) {
+            self.trail.push((amp, p.gains()));
+        }
     }
 
     /// The dB of a control's value (its steps are of one, where it does not say).
@@ -356,6 +398,8 @@ impl Volume {
             }
             Output::Memory(v) => *v = amp,
         }
+        #[cfg(test)]
+        self.trail_grows();
     }
 
     fn log(&self, what: &str) {
@@ -413,9 +457,17 @@ impl Volume {
         }
     }
 
-    /// The keys took the night's cap away.
+    /// Somebody who is awake took the night's cap away: with the keys, or by stopping an alarm.
     pub fn cap_lifted(&self) -> bool {
         self.cap_lifted
+    }
+
+    /// The night's cap, if there is one, goes until the night is over.
+    pub fn lift_cap(&mut self) {
+        if self.cap.is_some() && !self.cap_lifted {
+            self.cap_lifted = true;
+            self.write();
+        }
     }
 
     /// The voice so many steps over the rest, or under it (at most [`VOICE_STEPS`]). At 100 % it
@@ -429,7 +481,7 @@ impl Volume {
     }
 
     /// The voice is held under so many percent (None: it is not night, or no cap was chosen). One
-    /// that the keys took away stays away until there is none, or another.
+    /// that was taken away stays away until there is none, or another.
     pub fn set_cap(&mut self, cap: Option<u8>) {
         if cap != self.cap {
             self.cap = cap;
@@ -458,6 +510,8 @@ impl Volume {
     /// An alarm is about to ring, at `least` percent or at the volume chosen if that is more. Returns
     /// how long to wait before [`Volume::alarm_sounds`] and its first sound.
     pub fn alarm_begins(&mut self, least: u8) -> Duration {
+        // What waited to go up does not wait: the alarm comes first.
+        self.raise();
         let percent = self.percent.max(least);
         self.alarm = Some(Alarm {
             percent,
@@ -506,8 +560,9 @@ impl Volume {
         true
     }
 
-    /// Applies a request; returns whether the level changed. A key that would take the voice over the
-    /// night's cap takes the cap away: who presses it wants to hear him.
+    /// Applies a request; returns whether the level changed. A key, or the bar, that would take the
+    /// voice over the night's cap takes the cap away: who turns it up wants to hear him. Not the
+    /// slider of a phone that plays here ([`VolumeRequest::Exact`]).
     pub fn apply(&mut self, req: VolumeRequest, now: Instant) -> bool {
         let new = match req {
             VolumeRequest::Step { dir, .. } => self.curve.step_from(self.percent, dir),
@@ -516,7 +571,12 @@ impl Volume {
         };
         let was = (self.percent, self.cap_lifted);
         self.percent = new;
-        if matches!(req, VolumeRequest::Step { dir, .. } if dir > 0) {
+        let up = match req {
+            VolumeRequest::Step { dir, .. } => dir > 0,
+            VolumeRequest::Set(_) => new > was.0,
+            VolumeRequest::Exact(_) => false,
+        };
+        if up {
             self.cap_lifted |= self.cap.is_some_and(|cap| self.voice_uncapped() > cap);
         }
         if (self.percent, self.cap_lifted) == was {
@@ -756,6 +816,7 @@ mod tests {
     fn the_voice_has_its_steps() {
         let (_a, mut v) = mixed(40);
         v.set_voice_steps(3);
+        v.raise();
         assert_eq!((v.voice_percent(), v.memory()), (55, Some(C.amp(55))));
         assert_eq!(all_heard(&v), (40, 55, 40));
         v.set_voice_steps(-3);
@@ -766,6 +827,7 @@ mod tests {
         // No louder than the top, no softer than the lowest step, no further than three steps.
         v.apply(VolumeRequest::Set(100), Instant::now());
         v.set_voice_steps(9);
+        v.raise();
         assert_eq!(all_heard(&v), (100, 100, 100));
         v.apply(VolumeRequest::Set(5), Instant::now());
         assert_eq!(all_heard(&v), (5, 20, 5));
@@ -802,6 +864,18 @@ mod tests {
         assert!(!v.cap_lifted());
         v.set_cap(Some(30));
         assert_eq!(v.voice_percent(), 30);
+        // The bar of the screen turned up is as the key, turned down it is not.
+        v.apply(VolumeRequest::Set(50), Instant::now());
+        assert_eq!((v.voice_percent(), v.cap_lifted()), (30, false));
+        v.apply(VolumeRequest::Set(55), Instant::now());
+        assert_eq!((v.voice_percent(), v.cap_lifted()), (70, true));
+        // An alarm stopped: away too, if there is one.
+        v.set_cap(None);
+        v.lift_cap();
+        assert!(!v.cap_lifted());
+        v.set_cap(Some(30));
+        v.lift_cap();
+        assert_eq!((v.voice_percent(), v.cap_lifted()), (70, true));
         // At the top the key changes nothing else, and is heard.
         let (_a, mut v) = mixed(100);
         v.set_cap(Some(20));
@@ -813,6 +887,82 @@ mod tests {
         v.set_cap(Some(20));
         key(&mut v, 1);
         assert!(!v.cap_lifted());
+    }
+
+    /// What the output and the mix are told by one change, in its order: the control's value, the
+    /// gains of the voice and of the rest in dB.
+    fn trail(v: &mut Volume, change: impl FnOnce(&mut Volume)) -> Vec<(i64, i32, i32)> {
+        v.trail.clear();
+        change(v);
+        let db = |g: f32| (20.0 * g.log10()).round() as i32;
+        let all = v.trail.iter();
+        all.map(|(amp, [_, voice, rest])| (*amp, db(*voice), db(*rest)))
+            .collect()
+    }
+
+    /// The output goes up only after the mix has held back the rest, and what was mixed before has
+    /// been played; down, at once and first. Nothing is ever louder than it is to be.
+    #[test]
+    fn the_output_goes_up_last_and_down_first() {
+        let (_a, mut v) = mixed(40);
+        let before = Instant::now();
+        assert_eq!(trail(&mut v, |v| v.set_voice_steps(3)), [(61, 0, -6)]);
+        assert!(v.raise_at().unwrap() >= before + ALARM_LEAD);
+        assert_eq!(trail(&mut v, Volume::raise), [(67, 0, -6)]);
+        assert_eq!((v.raise_at(), trail(&mut v, Volume::raise)), (None, vec![]));
+        assert_eq!(
+            trail(&mut v, |v| v.set_voice_steps(0)),
+            [(61, 0, -6), (61, 0, 0)]
+        );
+        assert_eq!(v.raise_at(), None);
+        // The cap comes and goes.
+        v.set_voice_steps(3);
+        v.raise();
+        assert_eq!(
+            trail(&mut v, |v| v.set_cap(Some(30))),
+            [(61, 0, -6), (61, -4, 0)]
+        );
+        assert_eq!(trail(&mut v, |v| v.set_cap(None)), [(61, 0, -6)]);
+        // Back before its time: nothing is left to wait for.
+        assert_eq!(
+            trail(&mut v, |v| v.set_cap(Some(30))),
+            [(61, 0, -6), (61, -4, 0)]
+        );
+        assert_eq!(v.raise_at(), None);
+        // A key moves all of it alike: nothing is held back, and it is heard at once.
+        v.set_cap(None);
+        v.raise();
+        let key = |v: &mut Volume| {
+            v.apply(VolumeRequest::Set(45), Instant::now());
+        };
+        assert_eq!(trail(&mut v, key), [(67, 0, -6), (69, 0, -6)]);
+        assert_eq!(v.raise_at(), None);
+    }
+
+    /// An alarm that begins while the output waits to go up: it does not wait, and has its numbers.
+    #[test]
+    fn an_alarm_does_not_wait_for_the_output() {
+        for percent in [5, 40, 50, 70] {
+            let run = |waits: bool| {
+                let (_a, mut v) = mixed(percent);
+                v.set_voice_steps(3);
+                assert!(v.raise_at().is_some());
+                if !waits {
+                    v.raise();
+                }
+                let lead = v.alarm_begins(50);
+                assert_eq!(v.raise_at(), None);
+                let begins = told(&v);
+                v.alarm_sounds();
+                // Nor for what changes while it rings.
+                v.step_alarm(1);
+                v.set_voice_steps(0);
+                v.set_voice_steps(3);
+                assert_eq!(v.raise_at(), None);
+                (lead, begins, told(&v))
+            };
+            assert_eq!(run(true), run(false), "{percent}");
+        }
     }
 
     fn same(a: &[(i64, f32, f32)], b: &[(i64, f32, f32)]) {

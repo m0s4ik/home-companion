@@ -815,6 +815,9 @@ impl Core {
                     let time = r.name.as_deref().unwrap_or("");
                     self.tell_alarm(time, AlarmFact::Stopped { by: by::VOICE });
                 }
+                if self.rang.iter().any(|r| r.alarm) {
+                    self.awake_at_night();
+                }
                 self.morning_by_voice();
                 self.good_morning()
             }

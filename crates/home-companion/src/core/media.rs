@@ -322,8 +322,7 @@ impl Core {
     }
 
     /// His voice under the cap chosen for the night, while it is night (Settings → Screen). Not
-    /// while an alarm rings, whose output would move too: the night often ends as one begins. The
-    /// next minute sees to it.
+    /// while an alarm rings, whose output would move too: its end sees to it.
     pub(super) fn hold_for_the_night(&mut self) {
         let cap = (self.night_cap > 0 && self.night()).then_some(self.night_cap);
         if let Some(v) = self.d.volume.as_mut().filter(|v| !v.alarm_rings()) {
@@ -332,12 +331,20 @@ impl Core {
         self.tell_cap();
     }
 
-    /// Whether the keys took the cap away, to the screen when it changes.
+    /// Somebody stopped an alarm: he is awake, and may be heard as by day until morning.
+    pub(super) fn awake_at_night(&mut self) {
+        if let Some(v) = &mut self.d.volume {
+            v.lift_cap();
+        }
+        self.tell_cap();
+    }
+
+    /// Whether the cap was taken away, to the screen when it changes.
     fn tell_cap(&mut self) {
         let lifted = self.d.volume.as_ref().is_some_and(|v| v.cap_lifted());
         if lifted != self.cap_lifted {
             self.cap_lifted = lifted;
-            log::info!(event = "night_cap_lifted", on = lifted; "his voice at night: {}", if lifted { "as by day until morning, the keys said" } else { "the cap holds again" });
+            log::info!(event = "night_cap_lifted", on = lifted; "his voice at night: {}", if lifted { "as by day until morning" } else { "the cap holds again" });
             self.ui(UiCommand::NightCapLifted(lifted));
         }
     }

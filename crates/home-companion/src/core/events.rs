@@ -47,6 +47,8 @@ pub enum UiEvent {
     /// Something the character says aloud in Home Assistant's voice (Home Assistant's setup is
     /// done: "Tutto pronto"): the success sound now, the words when they come.
     Say(String),
+    /// The same, with do not disturb too: a finger asked for these very words.
+    SayAnyway(String),
     Talk,
     Stop,
     /// "Falso allarme": Stop, and the wake word's audio kept as a mistake (to train it).
