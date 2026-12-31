@@ -421,6 +421,34 @@ fn greeted(r: &Run) -> bool {
     r.ui.iter().any(card)
 }
 
+/// The second ring of an alarm put off by what the station may have said is the bell; asked for by
+/// somebody, it is the station's again.
+#[test]
+fn put_off_by_the_radio_it_is_the_bell() {
+    let server = Server::new(Does::Plays);
+    let run = |name, what: Option<Utt>| {
+        let f = Files::new(name, &[Some(server.station())]);
+        let mut s = f.setup(seven() - 1, 9000, vec![]);
+        s.listen_timeout = Some(Duration::from_secs(3));
+        if let Some(what) = what {
+            s.wakes = vec![(When::View(Phase::Ringing), 1000)];
+            s.checked = true;
+            run_setup(s.utts(vec![what]));
+        } else {
+            s.stop_word = true;
+            s.stop_word_after = 1000;
+            run_setup(s);
+        }
+        let at = f.timers().snoozed()[0].due_unix as i64;
+        let r = run_setup(f.setup(at - 1, 3000, vec![]));
+        (r.summary.radio_rings.len(), !r.summary.bells.is_empty())
+    };
+    assert_eq!(run("bell-word", None), (0, true));
+    assert_eq!(run("bell-wake", Some(Utt::silent())), (0, true));
+    let five = Some(Utt::says("altri cinque minuti"));
+    assert_eq!(run("bell-asked", five), (1, false));
+}
+
 /// The stop word is said by nobody in the room, for all the device knows: the station is silent,
 /// and the alarm comes back. Over the bell, its own or in the station's place, it is over.
 #[test]

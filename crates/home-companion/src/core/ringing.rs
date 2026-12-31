@@ -383,9 +383,9 @@ impl Core {
 
     /// The stop word over a station that wakes: somebody on the radio may have said it, so the
     /// alarm is not over, it rings again after the minutes chosen (the home and the page say
-    /// when). A touch on Stop ends it.
+    /// when), then with the bell: over that the stop word ends it. A touch on Stop ends it now.
     pub(super) fn snooze_the_station(&mut self, why: &str) {
-        let alarms = self.what_rings().into_iter().filter(|r| r.alarm).collect();
+        let alarms = with_the_bell(self.what_rings());
         log::info!(event = "alarm_radio_snoozed", by = why; "{why} over the alarm's station: it rings again");
         self.stop_bell();
         self.ring_again(alarms, None);
@@ -411,8 +411,7 @@ impl Core {
             return false;
         }
         log::info!(event = "alarm_not_understood"; "nothing understood after the wake word over the alarm: it rings again");
-        let mut alarms = std::mem::take(&mut self.rang);
-        alarms.retain(|r| r.alarm);
+        let alarms = with_the_bell(std::mem::take(&mut self.rang));
         self.ring_again(alarms, None);
         self.d.timers.let_go();
         true
@@ -479,6 +478,13 @@ impl Core {
             self.ui(UiCommand::Snoozed(snoozed));
         }
     }
+}
+
+/// The alarms of these, to ring again though nobody asked for it: with the bell, or a station that
+/// says "stop" or the wake word itself would put them off for ever.
+fn with_the_bell(rang: Vec<Rang>) -> Vec<Rang> {
+    let alarms = rang.into_iter().filter(|r| r.alarm);
+    alarms.map(|r| Rang { station: None, ..r }).collect()
 }
 
 /// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
