@@ -433,7 +433,7 @@ else
         if awk '/^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s) }
             s ~ /^\[update\]/ && /^[[:space:]]*check[[:space:]]*=[[:space:]]*false/ { f = 1 }
             END { exit !f }' "$ETC/home-companion.toml"; then
-            warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions by itself; remove the line to have them announced"
+            warn "[update] check = false in $ETC/home-companion.toml: Settings -> About does not look for new versions by itself; remove the line to have them announced"
         fi
         AIRPLAY_STATE=$(airplay_state)
         case "${AIRPLAY:-$AIRPLAY_STATE}" in

@@ -50,7 +50,7 @@ pub struct HaCard {
     /// The card goes away by itself after this many seconds (None: until touched).
     pub seconds: Option<u64>,
     /// A pose of the character shown instead of its home pose while the card shows: a
-    /// downloaded one (Settings → Poses) or one of its own by state name (`working`); only
+    /// downloaded one (Settings → Advanced → Poses) or one of its own by state name (`working`); only
     /// lowercase letters, digits, `-` and `_`.
     pub pose: Option<String>,
     /// A camera of Home Assistant whose picture the card shows ([`super::still`]).

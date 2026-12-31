@@ -42,7 +42,7 @@ pub fn load_pose(path: &Path, crop: Crop, bg: Rgb) -> Result<Image, String> {
 }
 
 /// A pose of the character on the home: one of its own (by state), or one downloaded from
-/// Settings → Poses (by name, src/poses.rs) that a card of Home Assistant asks for.
+/// Settings → Advanced → Poses (by name, src/poses.rs) that a card of Home Assistant asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Look {
     Own(State),
@@ -959,7 +959,7 @@ pub(super) struct Motion {
 /// The downloaded poses' pictures read so far, by name (None: not downloaded).
 pub(super) type PosePictures = HashMap<String, Option<Image>>;
 
-/// Settings → Poses as the downloads' thread told it last.
+/// Settings → Advanced → Poses as the downloads' thread told it last.
 #[derive(Debug, Default)]
 pub(super) struct PoseView {
     /// The catalogue's poses of the character (None: not read yet), or why it could not be read.

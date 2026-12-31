@@ -122,7 +122,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// Settings → Poses opened, or "Look again": the catalogue is read again.
+    /// Settings → Advanced → Poses opened, or "Look again": the catalogue is read again.
     pub(super) fn poses_refresh(&self) {
         let Some((tx, _)) = &self.pose_downloads else {
             self.render_poses();
@@ -186,7 +186,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// Settings → Poses and its row: the catalogue with a switch per pose, what is going on,
+    /// Settings → Advanced → Poses and its row: the catalogue with a switch per pose, what is going on,
     /// how many are installed.
     pub(super) fn render_poses(&self) {
         if self.opts.demo.is_some() {
@@ -290,7 +290,7 @@ impl<S: Screen> Ui<S> {
             .set_poses_value(&l.text("poses_installed").replace("{n}", "2"));
     }
 
-    /// Where the downloaded poses are (Settings → Poses): `<state_dir>/poses/<character>/`.
+    /// Where the downloaded poses are (Settings → Advanced → Poses): `<state_dir>/poses/<character>/`.
     fn downloaded_dir(&self) -> Option<PathBuf> {
         let state = self.opts.state_dir.as_ref()?;
         Some(crate::poses::dir(state, &self.character.id))

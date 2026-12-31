@@ -107,7 +107,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
-    /// Settings → Music Assistant and its row.
+    /// Settings → Advanced → Music Assistant and its row.
     fn set_player(&self, p: &PlayerView);
     /// The question of a new server: its name; whether its buttons answer yet.
     fn set_player_ask(&self, name: &str);
@@ -125,7 +125,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The PIN pad, wherever it is open, and its keys ("0".."9", "delete", "cancel").
     fn set_pin(&self, p: &PinView);
     fn on_pin_key(&self, f: impl Fn(String) + 'static);
-    /// Settings → Only its own room, its Settings row, and its buttons ("on", "off", "change",
+    /// Settings → Advanced → Only its own room, its Settings row, and its buttons ("on", "off", "change",
     /// "repair", "check").
     fn set_room_lock_page(&self, p: &RoomLockView);
     fn on_room_lock_action(&self, f: impl Fn(String) + 'static);
@@ -254,7 +254,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The install under way keeps its page: no arrow.
     fn set_update_held(&self, held: bool);
     fn on_update_check(&self, f: impl Fn() + 'static);
-    /// Settings → Poses: a row per pose of the catalogue.
+    /// Settings → Advanced → Poses: a row per pose of the catalogue.
     fn set_pose_rows(&self, rows: &[PoseRowData]);
     /// What is going on (looking, downloading, a failure); "" = nothing to say.
     fn set_poses_state(&self, s: &str);
@@ -322,7 +322,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_message_ok(&self, f: impl Fn(usize) + 'static);
     fn on_language_chosen(&self, f: impl Fn(&Self, String) + 'static);
     fn on_home_assistant_clicked(&self, f: impl Fn() + 'static);
-    /// Settings → Suspend, confirmed.
+    /// Settings → Advanced → Suspend, confirmed.
     fn on_suspend_confirmed(&self, f: impl Fn() + 'static);
     fn on_screenshot_requested(&self, f: impl Fn(&Self) + 'static);
     /// A control of the screen was pressed (the tap sound).
@@ -450,7 +450,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_listen_step(&self, step: i32);
     fn get_listen_step(&self) -> i32;
     fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
-    /// Settings → conversation mode (he listens again after every spoken answer).
+    /// Settings → Language and voice → Conversation mode (he listens again after every spoken answer).
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;
     fn on_conversation_mode_changed(&self, f: impl Fn(bool) + 'static);

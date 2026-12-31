@@ -126,7 +126,7 @@ pub struct PinView {
     pub why: (String, String),
 }
 
-/// Settings → Only its own room as the screen draws it.
+/// Settings → Advanced → Only its own room as the screen draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RoomLockView {
     /// "off", "on", "new" (the PIN the first time), "again".
@@ -294,7 +294,7 @@ pub struct MusicView {
     pub no_previous: bool,
 }
 
-/// Settings → Music Assistant and its row (screen/player_ui.rs).
+/// Settings → Advanced → Music Assistant and its row (screen/player_ui.rs).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerView {
     pub on: bool,
@@ -342,5 +342,5 @@ pub struct MemoriesView {
     pub events: Vec<(String, String)>,
 }
 
-/// A row of Settings → Poses: name, label, value (its size), installed, being downloaded.
+/// A row of Settings → Advanced → Poses: name, label, value (its size), installed, being downloaded.
 pub type PoseRowData = (String, String, String, bool, bool);

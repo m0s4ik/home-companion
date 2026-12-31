@@ -80,7 +80,7 @@ pub enum UiEvent {
     Language(String),
     HomeAssistant,
     Screenshot,
-    /// Settings → Suspend, confirmed: the whole device to sleep (suspend.rs).
+    /// Settings → Advanced → Suspend, confirmed: the whole device to sleep (suspend.rs).
     Suspend,
     /// Settings → how readily the character answers to his wake word: saved, and applied by the
     /// wake word thread before its next frame.

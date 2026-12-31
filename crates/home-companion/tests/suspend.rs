@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Settings → Suspend through the core, in the dry run (nothing sleeps): a test of its own
+//! Settings → Advanced → Suspend through the core, in the dry run (nothing sleeps): a test of its own
 //! process, since the dry run is asked in the environment.
 
 mod common;

@@ -41,12 +41,12 @@ character's background. Without it do not disturb shows only its line over the c
 
 Any pose can be asked for by a card of Home Assistant (`pose: <name>` on `home_companion_card`, README, "From your
 automations"): it is shown instead of the home's pose while the card shows, by day only. The name is a pose downloaded
-from Settings → Poses, else one of the character's own poses by its state name (`working`, `nod`, ...), with that
+from Settings → Advanced → Poses, else one of the character's own poses by its state name (`working`, `nod`, ...), with that
 state's animation if it loops.
 
 Extra poses to download need not be in this repository: a release tagged `poses-…` with
 [tools/make-pose-catalogue.py](../tools/make-pose-catalogue.py)'s files (`poses.json` and the files of each pose)
-offers them in Settings → Poses; they go to `<state_dir>/poses/<character id>/` (on the device
+offers them in Settings → Advanced → Poses; they go to `<state_dir>/poses/<character id>/` (on the device
 `/var/lib/home-companion/poses/alfred/`, kept by updates). Such a pose is `<name>.png`, a pose picture like the others:
 the same size, the flat background, drawn with the character's `crop`, the figure's feet on the same line as in `idle`
 and the picture as tall as the figure where the crop's width allows. Names of lowercase letters, digits, `-` and `_`.

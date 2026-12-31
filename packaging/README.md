@@ -187,7 +187,7 @@ a curve through `auto_dark`, `auto_room` and `auto_bright` (`[lux, idle, active]
 less than the room), smoothed and with hysteresis, fading over 1.5 s. home-companion reads the sensor's
 light part directly on its I²C bus every 2 s (the unit's `ExecStartPre` gives group `home-companion` the bus), so the proximity
 IR LED stays off (reading `in_illuminance_raw` through the driver would switch it on). Night mode (Settings →
-Schermo, 23-07 by default) caps the levels at `night_brightness` / `night_active_brightness` (40 / 400).
+Screen, 23-07 by default) caps the levels at `night_brightness` / `night_active_brightness` (40 / 400).
 
 "Casa" (`[web]`, off by default; without it the Home Assistant button opens the board): the button opens Home Assistant's own frontend, drawn by the web
 helper `home-companion-web` (its unit: `home-companion-web.service`, above). The body connects to the helper's socket
@@ -357,7 +357,7 @@ default; `weather_entity`, `calendars`) is a card; "leggimi il riepilogo" reads 
 again that day.
 
 Shopping list: `[lists] shopping = "todo.<entity>"` in **both** `/etc/home-companion/home-companion.toml` (the "Spesa" card on the home with
-the count and the first items, the Altro tile and the page where a tap ticks an item; live, through
+the count and the first items, the tile in More and the page where a tap ticks an item; live, through
 `todo/item/subscribe`, so the phone's changes show at once) and `/etc/home-companion/brain.toml` (the voice: `list_add` with
 several items and their quantities, no duplicates, a ticked item put back; `list_read`, ten items at most;
 `list_done` "ho preso il pane"; `list_remove`). Any `todo` entity works (Home Assistant's own shopping list, Bring!,

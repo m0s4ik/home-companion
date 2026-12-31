@@ -1325,7 +1325,7 @@ pub fn load_in_background(
 }
 
 /// The animation of a downloaded pose a card of Home Assistant shows (`<name>.toml` next to its
-/// picture, Settings → Poses): one at a time, under this name.
+/// picture, Settings → Advanced → Poses): one at a time, under this name.
 pub const CARD_POSE: &str = "card_pose";
 
 /// The name as a `&'static str` (the sequencer's keys), if it is a known animation.

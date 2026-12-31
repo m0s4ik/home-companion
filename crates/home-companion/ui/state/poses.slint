@@ -3,7 +3,7 @@
 
 // The poses to install.
 
-// Settings → Poses: one pose of the catalogue (src/poses.rs); `on` = installed, `busy` = being
+// Settings → Advanced → Poses: one pose of the catalogue (src/poses.rs); `on` = installed, `busy` = being
 // downloaded (a turning sign instead of its switch).
 export struct PoseRow {
     name: string,
@@ -14,7 +14,7 @@ export struct PoseRow {
 }
 
 export global PosesState {
-    // Settings → Poses (src/poses.rs): the catalogue's poses of the character, what is going
+    // Settings → Advanced → Poses (src/poses.rs): the catalogue's poses of the character, what is going
     // on (looking, downloading, a failure) and the number installed (the settings row).
     in property <[PoseRow]> pose-rows;
     in property <string> poses-state;
