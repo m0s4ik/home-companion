@@ -345,6 +345,10 @@ impl Core {
 
     /// The brain's tools ask (crate::alarm_asks): done, and answered.
     pub(super) fn on_ask(&mut self, id: i64, ask: Ask) {
+        let ask = match ask {
+            Ask::Briefing(text) => return self.on_briefing(id, text),
+            ask => ask,
+        };
         let result = self.answer_ask(ask);
         log::info!(event = "alarms_ask_done", id = id; "timers: answered {result}");
         self.brain_send(crate::alarm_asks::result_request(id, result));
@@ -407,6 +411,8 @@ impl Core {
                 let station = self.set_alarm((h, m), days, AlarmSound::Radio, "brain");
                 json!({"set": format!("{h:02}:{m:02}"), "station": station})
             }
+            // Taken by `on_ask`.
+            Ask::Briefing(_) => Value::Null,
             Ask::List => json!({"alarms": self.alarms_told()}),
             Ask::Cancel(h, m) => self.quiet_told(Which::Exactly(h, m)),
             Ask::SkipNext => self.quiet_told(Which::Coming),

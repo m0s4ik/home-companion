@@ -135,6 +135,16 @@ pub fn ack(db: &Connection, id: i64) -> rusqlite::Result<usize> {
     )
 }
 
+/// The morning summary was given in another way: the cards of `source` that wait for a touch, or to
+/// be shown, are over.
+pub fn done_otherwise(db: &Connection, source: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "UPDATE jobs SET status = 'acknowledged'
+         WHERE source = ?1 AND status IN ('pending', 'delivered')",
+        params![source],
+    )
+}
+
 /// "In ten minutes" on the screen: the delivered job is acknowledged and the same words come
 /// back once, `minutes` from `at` (a repeating one keeps its own next time). The new job's id.
 pub fn snooze(db: &Connection, id: i64, minutes: i64, at: i64) -> rusqlite::Result<Option<i64>> {

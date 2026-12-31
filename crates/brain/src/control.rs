@@ -18,11 +18,13 @@
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
-//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`, `intercom`) |
+//! | `{"cmd":"subscribe"}` | `{"ok":true}`, then the reminders delivered and not yet touched, then every new event (events.rs) on this connection, except the ones sent only on request (`radio`, `sounds`, `intercom`, `timer_change`, `alarms`, `briefing`) |
 //! | `{"cmd":"subscribe","only":[…]}` | `{"ok":true}`, then only the events named (no replay): the body's radio asks for `["radio"]`, its background sounds for `["sounds"]` |
 //! | `{"cmd":"radio.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the body's answer to the `radio` event `id` (radio.rs); `taken` false when nobody waits for it any more |
 //! | `{"cmd":"sounds.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `sounds` event `id` (sounds.rs) |
 //! | `{"cmd":"alarms.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `timer_change` or `alarms` event `id` (alarms.rs) |
+//! | `{"cmd":"briefing.now","id":N,"weather":"weather.home"}` | `{"ok":true}`: the day ahead (today's reminders, the weather, the calendars) in a few sentences that neither greet nor say the time; they come later, as the `briefing` event `id`. `weather`: the entity to use when brain.toml has none |
+//! | `{"cmd":"briefing.done"}` | `{"ok":true}`: the body gave them: the summary of `[briefing] at` does not come again today |
 //! | `{"cmd":"intercom.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `intercom` event `id` (intercom.rs) |
 //! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget. An error while this device's own satellite is not known (or not in Home Assistant any more); the `intercom` event with `action` `rooms` says when to ask again |
 //! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
@@ -55,7 +57,14 @@ use crate::agent::Brain;
 use crate::question::Via;
 
 /// Events a subscription gets only when it names them in `only`.
-pub const ON_REQUEST: &[&str] = &["radio", "sounds", "intercom", "timer_change", "alarms"];
+pub const ON_REQUEST: &[&str] = &[
+    "radio",
+    "sounds",
+    "intercom",
+    "timer_change",
+    "alarms",
+    "briefing",
+];
 
 /// One subscription: everything but [`ON_REQUEST`] (None), or only the events named.
 struct Subscriber {
@@ -216,7 +225,11 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             _ => err("token and expires_at are required".into()),
         },
         // What it does comes after the answer ([`serve`]).
-        "listening" => json!({"ok": true}),
+        "listening" | "briefing.now" => json!({"ok": true}),
+        "briefing.done" => {
+            brain.briefing_done();
+            json!({"ok": true})
+        }
         "turn" => match req.get("id").and_then(Value::as_u64) {
             Some(turn) => {
                 let answers = req.get("answers").and_then(Value::as_i64);
@@ -399,6 +412,11 @@ fn serve(brain: &Brain, hub: &Hub, stream: UnixStream) -> std::io::Result<()> {
         // After the answer: the body's next request does not wait for Home Assistant.
         match req.get("cmd").and_then(Value::as_str) {
             Some("listening") => brain.listening(),
+            Some("briefing.now") => {
+                let id = req.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let weather = req.get("weather").and_then(Value::as_str).unwrap_or("");
+                hub.broadcast(&[brain.briefing_now(id, weather)]);
+            }
             Some("turn") => {
                 if let Some(turn) = req.get("id").and_then(Value::as_u64) {
                     brain.do_directly(turn);

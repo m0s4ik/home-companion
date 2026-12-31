@@ -16,7 +16,7 @@ impl Core {
         trigger: Trigger,
         handled_by: Option<&'static str>,
     ) {
-        if trigger != Trigger::Announcement {
+        if !matches!(trigger, Trigger::Announcement | Trigger::Morning) {
             self.ui(UiCommand::Conversation {
                 state,
                 trigger: trigger.name(),
@@ -638,7 +638,7 @@ impl Core {
                 self.close("stopped");
                 self.go_idle();
             }
-            Phase::Ringing => self.stop_bell(),
+            Phase::Ringing => self.stop_ringing(),
             Phase::Home | Phase::Offline => {
                 // Stop at home silences what sounds: the music first (paused), else the
                 // background sounds (off, with their fade). In a conversation it touches neither.

@@ -151,6 +151,8 @@ impl Core {
         let waiting =
             self.ring_wait.is_some() || self.bell_at.is_some() || self.ring_speech.is_some();
         if only_timers && self.alarm_until.is_some() {
+            // The one stopped before it, if any, has nothing more to say.
+            self.morning_wait_for_stop();
             // From here on it sounds as an alarm, also if a timer was ringing.
             self.hush();
             self.waking = self.waking_wanted();
@@ -313,6 +315,15 @@ impl Core {
         self.clear_ringing();
     }
 
+    /// Stop, by touch or by voice.
+    pub(super) fn stop_ringing(&mut self) {
+        let alarm = self.what_rings().iter().any(|r| r.alarm);
+        self.stop_bell();
+        if alarm {
+            self.alarm_stopped();
+        }
+    }
+
     /// The bell is over (stopped or played out): the rung timers are done.
     pub(super) fn clear_ringing(&mut self) {
         self.hush();
@@ -384,7 +395,9 @@ impl Core {
                 return;
             }
             log::info!(event = "rang_over", n = self.rang.len(); "what rang before the conversation stays stopped");
-            self.rang.clear();
+            if std::mem::take(&mut self.rang).iter().any(|r| r.alarm) {
+                self.alarm_stopped();
+            }
         }
     }
 
@@ -401,6 +414,9 @@ impl Core {
     /// Each rings again as what it is after so many minutes; None: a timer in one, an alarm after
     /// those chosen. After how long the first does, in seconds.
     pub(super) fn ring_again(&mut self, rang: Vec<Rang>, minutes: Option<u32>) -> Option<u64> {
+        if rang.iter().any(|r| r.alarm) {
+            self.morning_not_yet();
+        }
         let now = self.now();
         let mut first = None;
         for Rang {

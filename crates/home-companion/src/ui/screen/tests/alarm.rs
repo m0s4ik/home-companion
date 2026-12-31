@@ -256,6 +256,35 @@ fn the_rising_sound_can_be_switched_off() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// "Good morning after the alarm": off until chosen; its card takes the place of the brain's summary,
+/// with a sound only when he does not say it.
+#[test]
+fn good_morning_is_chosen_and_shown() {
+    let (ui, dir, rx) = headless_ui_rx("good-morning");
+    assert!(!ui.screen.timers().get_morning());
+    ui.screen.timers().invoke_morning_toggled(true);
+    let on = Manner {
+        morning: true,
+        ..Default::default()
+    };
+    assert_eq!(asked(&rx).last(), Some(&UiEvent::Alarms(on)));
+    ui.flush_settings();
+    assert_eq!(Settings::in_dir(&dir).alarms(), on);
+    let title = ui.locale.borrow().text("briefing_title").to_string();
+    ui.desk.borrow_mut().reminders = vec![(4, title.clone(), "Cloudy.".into())];
+    asked(&rx);
+    for (text, said) in [("Sunny.", true), ("Rain.", false)] {
+        let text = text.to_string();
+        ui.apply(UiCommand::Morning {
+            text: text.clone(),
+            said,
+        });
+        assert_eq!(ui.desk.borrow().reminders, [(-1, title.clone(), text)]);
+        assert_eq!(asked(&rx).contains(&UiEvent::Reminder), !said);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 07:00 of a Monday, local time, and a screen at 06:29 of it with the alarms given and a sunrise
 /// of half an hour. (The hour stays noon: no night mode.)
 fn before_dawn(

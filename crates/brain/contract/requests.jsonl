@@ -28,3 +28,5 @@
 {"cmd":"alarms.result","id":14,"result":{"left_s":480,"name":"Pasta","paused":false}}
 {"cmd":"alarms.result","id":16,"result":{"alarms":[{"days":127,"next":"2027-01-15","skips":"2027-01-14","time":"07:00"}]}}
 {"cmd":"alarms.result","id":17,"result":{"date":"2027-01-16","done":"skipped","time":"07:00"}}
+{"cmd":"briefing.now","id":23,"weather":"weather.home"}
+{"cmd":"briefing.done"}

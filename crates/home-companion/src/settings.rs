@@ -322,6 +322,7 @@ impl Settings {
             sunrise: one_of("sunrise", &SUNRISES, d.sunrise),
             snooze: one_of("snooze", &SNOOZES, d.snooze),
             rising: (t.get("rising").and_then(|v| v.as_bool())).unwrap_or(d.rising),
+            morning: (t.get("morning").and_then(|v| v.as_bool())).unwrap_or(d.morning),
         }
     }
 
@@ -332,6 +333,7 @@ impl Settings {
             .unwrap_or_default();
         t.insert("snooze".into(), (m.snooze as i64).into());
         t.insert("rising".into(), m.rising.into());
+        t.insert("morning".into(), m.morning.into());
         t.insert("sunrise".into(), (m.sunrise as i64).into());
         self.save_logged("alarms", t.into());
     }

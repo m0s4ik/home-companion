@@ -223,6 +223,38 @@ fn a_reminder_by_voice_is_delivered_as_a_card() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The day ahead for the body has no greeting; once given, the summary of `[briefing] at` does not
+/// come that day, and a card of it still on the screen is over.
+#[test]
+fn the_day_ahead_is_given_once() {
+    let now = brain::memory::now();
+    let (mut cfg, dir) = setup("briefing", "");
+    let l = brain::clock::local(now);
+    cfg.briefing.at = format!("{:02}:{:02}", l.minute / 60, l.minute % 60);
+    let b = Brain::new(cfg.clone()).unwrap();
+    let e = b.briefing_now(7, "weather.home");
+    assert_eq!((&e["event"], &e["id"]), (&json!("briefing"), &json!(7)));
+    assert_eq!(e["text"], "Oggi nessun promemoria.");
+    let cards = |v: Vec<Value>| v.iter().filter(|e| e["kind"] == "briefing").count();
+    // Asked for and never given: the summary comes at its time.
+    let ev = b.tick(now);
+    assert_eq!(cards(ev.clone()), 1);
+    let text = &ev.iter().find(|e| e["kind"] == "briefing").unwrap()["text"];
+    assert_eq!(*text, "Buongiorno. Oggi nessun promemoria.");
+    assert_eq!(cards(b.replay()), 1);
+    let (r, _) = brain::control::answer(&b, &json!({"cmd": "briefing.done"}));
+    assert_eq!(r["ok"], true);
+    assert_eq!(cards(b.replay()), 0);
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (_, dir) = setup("briefing-first", "");
+    cfg.memory.dir = dir.display().to_string();
+    let b = Brain::new(cfg).unwrap();
+    b.briefing_done();
+    assert_eq!(cards(b.tick(now)), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ---- the shopping list against the fake Home Assistant
 
 #[test]

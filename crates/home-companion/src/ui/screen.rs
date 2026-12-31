@@ -1462,6 +1462,7 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_music_cover(cover, paused);
                 self.refresh_home();
             }
+            UiCommand::Morning { text, said } => self.morning_card(text, said),
             UiCommand::WakesWith(w) => {
                 self.desk.borrow_mut().wakes_with = w;
                 self.refresh_ringing();

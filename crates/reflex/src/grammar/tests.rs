@@ -223,6 +223,7 @@ silence = ["silenzio"]
         );
         assert_eq!(c("buonanotte"), Some(Command::GoodNight));
         assert_eq!(c("buona notte"), Some(Command::GoodNight));
+        assert_eq!(c("buongiorno"), Some(Command::GoodMorning));
         assert_eq!(c("timer pasta dieci minuti"), named(600, "Pasta"));
         assert_eq!(
             c("metti un timer per la pasta di dieci minuti"),
@@ -313,6 +314,7 @@ silence = ["silenzio"]
         );
         assert_eq!(c("turn off do not disturb"), Some(Command::DoNotDisturbOff));
         assert_eq!(c("good night"), Some(Command::GoodNight));
+        assert_eq!(c("good morning"), Some(Command::GoodMorning));
         assert_eq!(c("set a pasta timer for ten minutes"), named(600, "Pasta"));
         assert_eq!(c("set an egg timer for nine minutes"), named(540, "Eggs"));
         assert_eq!(

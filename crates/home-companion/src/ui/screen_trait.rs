@@ -340,6 +340,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// How the alarms wake somebody, and its minutes in words.
     fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str, sunrise: &str);
     fn get_alarm_manner(&self) -> crate::alarms::Manner;
+    fn on_morning_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_sunrise_step(&self, f: impl Fn(i32) + 'static);
     fn on_rising_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_snooze_step(&self, f: impl Fn(i32) + 'static);

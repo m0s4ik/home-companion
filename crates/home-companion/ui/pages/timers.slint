@@ -10,6 +10,7 @@ import { AlarmLine, TimerLine } from "../design/lines.slint";
 import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
+import { BrainState } from "../state/brain.slint";
 import { TimersState } from "../state/timers.slint";
 
 // Timers and alarms: what runs and what is set; new ones by touch or by voice.
@@ -106,7 +107,7 @@ export component TimersPage inherits Rectangle {
             }
             // How they ring, all of them.
             Group {
-                height: 3 * 76px;
+                height: (BrainState.brain-present ? 4 : 3) * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -149,6 +150,18 @@ export component TimersPage inherits Rectangle {
                     value: TimersState.sunrise-text;
                     step(d) => {
                         TimersState.sunrise-step(d);
+                    }
+                }
+                // The brain's words.
+                if BrainState.brain-present: Row {
+                    y: 3 * 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.weather-sunny-32;
+                    label: AppState.t.alarm-morning;
+                    on: TimersState.morning;
+                    toggled(v) => {
+                        TimersState.morning-toggled(v);
                     }
                 }
             }

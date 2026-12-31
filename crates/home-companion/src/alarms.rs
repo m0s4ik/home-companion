@@ -112,6 +112,8 @@ pub struct Manner {
     pub rising: bool,
     /// The screen turns light this many minutes before (0 = no).
     pub sunrise: u32,
+    /// Once it is stopped, he says good morning (core/morning.rs).
+    pub morning: bool,
 }
 
 /// The minutes to choose from.
@@ -124,6 +126,7 @@ impl Default for Manner {
             snooze: 10,
             rising: true,
             sunrise: 0,
+            morning: false,
         }
     }
 }

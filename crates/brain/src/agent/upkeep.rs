@@ -142,9 +142,34 @@ impl Brain {
         }
     }
 
-    /// The morning summary: today's reminders, the weather, the calendars, in two to four
-    /// sentences by the model; without a model, a plain list.
+    /// The morning summary of `[briefing] at`: it greets by itself.
     pub(super) fn briefing(&self, at: i64) -> String {
+        self.day_ahead(at, &self.cfg.briefing.weather_entity, true)
+    }
+
+    /// The body asks for it after an alarm, or at a "good morning" (`briefing.now`): it greets and
+    /// says the time by itself. `weather`: the entity of its screen, if brain.toml has none.
+    pub fn briefing_now(&self, id: i64, weather: &str) -> Value {
+        let entity = match self.cfg.briefing.weather_entity.as_str() {
+            "" if weather.starts_with("weather.") => weather,
+            own => own,
+        };
+        let text = self.day_ahead(now(), entity, false);
+        log::info!(event = "brain_briefing", id = id; "the day ahead, for the body");
+        let _ = self.mem().set_meta("briefing_text", &text);
+        crate::events::briefing(id, &text)
+    }
+
+    /// It was said or shown: `[briefing] at` does not give today's a second time.
+    pub fn briefing_done(&self) {
+        let m = self.mem();
+        let _ = m.set_meta("briefing_day", &clock::local(now()).day.to_string());
+        let _ = jobs::done_otherwise(m.db(), "briefing");
+    }
+
+    /// Today's reminders, the weather, the calendars, in two to four sentences by the model;
+    /// without a model, a plain list.
+    fn day_ahead(&self, at: i64, weather: &str, greets: bool) -> String {
         let today = clock::local(at).day;
         let todays: Vec<String> = jobs::pending(self.mem().db())
             .unwrap_or_default()
@@ -155,10 +180,10 @@ impl Brain {
         let mut data = json!({"reminders": todays});
         if let Some(ha) = self.ha() {
             let t = Duration::from_secs(10);
-            if !self.cfg.briefing.weather_entity.is_empty() {
+            if !weather.is_empty() {
                 let cmd = json!({"type": "call_service", "domain": "weather", "service": "get_forecasts",
                     "service_data": {"type": "daily"}, "return_response": true,
-                    "target": {"entity_id": self.cfg.briefing.weather_entity}});
+                    "target": {"entity_id": weather}});
                 if let Ok(v) = ha.call(cmd, t) {
                     data["weather"] = json!(external(&v.to_string(), 1500));
                 }
@@ -178,10 +203,15 @@ impl Brain {
             }
         }
         let lang = self.language();
+        let opening = if greets {
+            ""
+        } else {
+            " It is said right after a greeting and the time: do not greet and do not say what time it is now."
+        };
         let ask = format!(
             "Now: {}. Write the morning summary for the user in the language '{lang}': two to four \
              short spoken sentences, plain text, from this data only (do not invent anything; skip \
-             what is empty): {data}",
+             what is empty).{opening} Data: {data}",
             local_now()
         );
         if let Ok(r) = self.ai.complete(
@@ -194,15 +224,21 @@ impl Brain {
             }
         }
         use crate::house::Lang;
-        match (todays.is_empty(), Lang::of(&lang)) {
-            (true, Lang::It) => "Buongiorno. Oggi nessun promemoria.".into(),
-            (true, Lang::En) => "Good morning. No reminders today.".into(),
-            (true, Lang::Nl) => "Goedemorgen. Vandaag geen geheugensteuntjes.".into(),
-            (true, Lang::De) => "Guten Morgen. Heute keine Erinnerungen.".into(),
-            (false, Lang::It) => format!("Buongiorno. Oggi: {}.", todays.join("; ")),
-            (false, Lang::En) => format!("Good morning. Today: {}.", todays.join("; ")),
-            (false, Lang::Nl) => format!("Goedemorgen. Vandaag: {}.", todays.join("; ")),
-            (false, Lang::De) => format!("Guten Morgen. Heute: {}.", todays.join("; ")),
+        let (hello, none, today) = match Lang::of(&lang) {
+            Lang::It => ("Buongiorno", "Oggi nessun promemoria", "Oggi"),
+            Lang::En => ("Good morning", "No reminders today", "Today"),
+            Lang::Nl => ("Goedemorgen", "Vandaag geen geheugensteuntjes", "Vandaag"),
+            Lang::De => ("Guten Morgen", "Heute keine Erinnerungen", "Heute"),
+        };
+        let day = if todays.is_empty() {
+            format!("{none}.")
+        } else {
+            format!("{today}: {}.", todays.join("; "))
+        };
+        if greets {
+            format!("{hello}. {day}")
+        } else {
+            day
         }
     }
 

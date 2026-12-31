@@ -47,7 +47,7 @@ impl Core {
             UiEvent::MessageOk(_) => {
                 if !self.ringing.is_empty() {
                     log::info!(event = "bell_stopped", by = "ok"; "bell stopped (OK)");
-                    self.stop_bell();
+                    self.stop_ringing();
                 }
             }
             UiEvent::Language(code) => {

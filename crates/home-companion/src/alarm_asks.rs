@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The brain's `timer_change` and `alarms` tools on the body's side: their events come on a subscription of their
+//! The brain's `timer_change` and `alarms` tools on the body's side, and its words for "good morning": their events come on a subscription of their
 //! own (crates/brain/src/control.rs) and go to the core, which has the timers and the alarms, does what they say
 //! (core/by_voice.rs, as for the reflexes) and answers with `alarms.result` (the shapes:
 //! crates/brain/src/alarms.rs).
@@ -25,6 +25,8 @@ pub enum Ask {
     Cancel(u8, u8),
     /// The next one.
     SkipNext,
+    /// Not a question: the day in words, asked with `briefing.now` (core/morning.rs).
+    Briefing(String),
     /// What was ringing rings again: after so many minutes, or as many as usual.
     Snooze(Option<u32>),
 }
@@ -33,6 +35,9 @@ pub enum Ask {
 pub fn parse(v: &Value) -> Option<(i64, Ask)> {
     let s = |k: &str| v.get(k).and_then(Value::as_str);
     let id = v.get("id").and_then(Value::as_i64)?;
+    if s("event")? == "briefing" {
+        return Some((id, Ask::Briefing(s("text")?.into())));
+    }
     let ask = match (s("event")?, s("action")?) {
         ("timer_change", action) => {
             let seconds = || (v.get("seconds")?.as_u64()).filter(|n| (1..=86_400).contains(n));
@@ -73,7 +78,7 @@ pub fn result_request(id: i64, result: Value) -> Value {
 
 /// The subscription, on a thread of its own: `ask` hands each question to the core.
 pub fn start(ask: impl Fn(i64, Ask) + Send + Sync + 'static, path: PathBuf) {
-    crate::brain_link::subscribe_only(path, &["timer_change", "alarms"], move |v| {
+    crate::brain_link::subscribe_only(path, &["timer_change", "alarms", "briefing"], move |v| {
         match parse(&v) {
             Some((id, a)) => {
                 log::info!(event = "alarms_ask", id = id; "timers: the brain asks {a:?}");
@@ -99,7 +104,9 @@ mod tests {
     #[test]
     fn the_brain_s_asks() {
         let events = contract(include_str!("../../brain/contract/events.jsonl"), |v| {
-            v["event"] == "timer_change" || v["event"] == "alarms"
+            ["timer_change", "alarms", "briefing"]
+                .iter()
+                .any(|e| v["event"] == *e)
         });
         let got: Vec<_> = events.iter().map(|v| parse(v).unwrap()).collect();
         assert_eq!(
@@ -113,6 +120,10 @@ mod tests {
                 (19, Ask::Snooze(Some(20))),
                 (20, Ask::Snooze(None)),
                 (22, Ask::SetRadio(7, 0, 31)),
+                (
+                    23,
+                    Ask::Briefing("Sunny, up to 24 degrees. The dentist at 15:00.".into())
+                ),
             ]
         );
         for bad in [

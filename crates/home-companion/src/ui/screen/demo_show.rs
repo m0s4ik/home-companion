@@ -534,6 +534,15 @@ impl<S: Screen> Ui<S> {
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
         self.show_demo_music_off(&d);
+        if d.alarm == "end" {
+            self.screen.set_memories(&MemoriesView {
+                present: true,
+                ..Default::default()
+            });
+        }
+        if d.alarm == "morning" {
+            self.morning_card(l.sample("morning_text").to_string(), true);
+        }
         if let Some((rooms, last)) = d.intercom_home {
             *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
         }

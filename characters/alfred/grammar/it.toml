@@ -205,6 +205,8 @@ dnd_on = [
 dnd_morning = ["non disturbare fino a domattina", "non disturbarmi fino a domattina", "non disturbare fino a domani mattina"]
 dnd_off = ["disattiva non disturbare", "disattiva la modalità non disturbare", "togli non disturbare", "spegni non disturbare"]
 good_night = ["buonanotte", "buona notte"]
+# The day ahead; for Home Assistant on a device without the brain.
+good_morning = ["buongiorno"]
 # The internet radio. "radio" alone, right after the wake word, is the shortest way to it; a sentence that
 # only mentions it ("ho sentito alla radio che domani piove") is not one of these phrases: Home Assistant's.
 radio_on = ["radio", "metti la radio", "accendi la radio"]

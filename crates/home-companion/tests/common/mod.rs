@@ -86,6 +86,9 @@ pub struct FakeBrain(
 );
 
 impl BrainPort for FakeBrain {
+    fn there(&self) -> bool {
+        self.1.get().is_none_or(|real| real.there())
+    }
     fn send(&self, req: Value) {
         self.0.lock().unwrap().push((Instant::now(), req.clone()));
         if let Some(real) = self.1.get() {
@@ -96,7 +99,7 @@ impl BrainPort for FakeBrain {
 
 /// A real brain behind the core's port: given the way to the core (what the screen forwards of
 /// the brain's events), where the core's requests go.
-pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort>>;
+pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort> + Send>;
 
 impl FakeBrain {
     pub fn all(&self) -> Vec<Value> {
@@ -115,13 +118,29 @@ impl FakeBrain {
     }
 }
 
-/// Home Assistant's voice: what it is asked to say, in order (it never comes: the sounds play).
+/// Home Assistant's voice: what it is asked to say, in order. It never comes (the sounds play), or
+/// at once, so long ([`Setup::speech`]).
 #[derive(Clone, Default)]
-pub struct FakeVoice(pub Arc<Mutex<Vec<String>>>);
+pub struct FakeVoice(
+    pub Arc<Mutex<Vec<String>>>,
+    Option<(Arc<Mutex<Sender<CoreEvent>>>, Duration)>,
+);
 
 impl home_companion::voice::VoiceLink for FakeVoice {
-    fn say(&self, _: u64, text: &str, _: bool) {
+    fn say(&self, id: u64, text: &str, _: bool) {
         self.0.lock().unwrap().push(text.into());
+        let Some((tx, long)) = &self.1 else { return };
+        let speech = home_companion::voice::Speech {
+            format: audio::StreamFormat {
+                rate: 16_000,
+                width: 2,
+                channels: 1,
+            },
+            pcm: vec![0; long.as_millis() as usize * 32],
+        };
+        let speech = Some(speech);
+        let r = home_companion::voice::VoiceReply { id, speech };
+        let _ = tx.lock().unwrap().send(CoreEvent::Voice(r));
     }
 }
 
@@ -562,6 +581,8 @@ pub struct Setup {
     pub brain: Option<Wire>,
     /// There is a voice: what it says is in [`Run::said`].
     pub voice: bool,
+    /// How long each thing it says lasts (None: its audio never comes).
+    pub speech: Option<Duration>,
     /// Another device hears the wake word too (None: the setting is off).
     pub other: Option<OtherDevice>,
     /// The device has a radio; how an alarm's station is played (the tests shorten it).
@@ -604,6 +625,7 @@ impl Setup {
             stop_word_after: 0,
             brain: None,
             voice: false,
+            speech: None,
             other: None,
             refused: false,
             radio: None,
@@ -835,7 +857,8 @@ pub fn run_setup(setup: Setup) -> Run {
             "it",
         )
     });
-    let said = FakeVoice::default();
+    let tx = Arc::new(Mutex::new(core_tx.clone()));
+    let said = FakeVoice(Default::default(), setup.speech.map(|long| (tx, long)));
     let brain = FakeBrain::default();
     if let Some(wire) = setup.brain {
         let _ = brain.1.set(wire(core_tx.clone()));

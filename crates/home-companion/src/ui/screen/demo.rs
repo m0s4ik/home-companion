@@ -138,7 +138,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 256] = [
+pub const DEMO_STATES: [&str; 257] = [
     "home",
     "cards",
     "cards-setup",
@@ -158,6 +158,7 @@ pub const DEMO_STATES: [&str; 256] = [
     "alarm-snoozed",
     "alarm-skipped",
     "alarm-settings",
+    "good-morning",
     "sunrise-start",
     "sunrise-middle",
     "sunrise-end",
@@ -1260,6 +1261,10 @@ impl Demo {
             "alarm-settings" => Demo {
                 alarm: "end",
                 ..page("timers")
+            },
+            "good-morning" => Demo {
+                alarm: "morning",
+                ..home
             },
             "suspend" => Demo {
                 dialog: "suspend",

@@ -354,6 +354,10 @@ impl Core {
                 | Reflex::SoundsTimer { .. },
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
+            // Without the brain a "buongiorno" is for Home Assistant's agent.
+            (Reflex::GoodMorning, _) if !self.d.brain.as_ref().is_some_and(|b| b.there()) => {
+                self.release(true, "no brain")
+            }
             // Nothing was ringing: "rimanda" is about something else.
             (Reflex::Snooze { .. }, _) if self.rang.is_empty() => {
                 self.release(true, "nothing was ringing")
@@ -805,6 +809,10 @@ impl Core {
                     self.reflex_text("reflex_dnd_on", &[("time", &time)])
                 }
             }
+            Reflex::GoodMorning => {
+                self.morning_by_voice();
+                self.good_morning()
+            }
             Reflex::DoNotDisturbOff => {
                 self.set_dnd(None);
                 after.push(UiCommand::DoNotDisturb(None));
@@ -819,7 +827,7 @@ impl Core {
         }
         // Each reflex has its own sound: it is clear the body did it (Home Assistant answers aloud).
         let cue_name: Option<&'static str> = match &cmd {
-            Reflex::Time => Some("time"),
+            Reflex::Time | Reflex::GoodMorning => Some("time"),
             Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
             Reflex::AlarmSet { .. } | Reflex::AlarmSetRadio { .. } => Some("alarm_set"),
             Reflex::Snooze { .. } => Some("alarm_set"),
@@ -866,7 +874,10 @@ impl Core {
         // said: the user asked and waits for it.
         let just_asked_quiet = matches!(
             cmd,
-            Reflex::DoNotDisturb { .. } | Reflex::DoNotDisturbMorning | Reflex::GoodNight
+            Reflex::DoNotDisturb { .. }
+                | Reflex::DoNotDisturbMorning
+                | Reflex::GoodNight
+                | Reflex::GoodMorning
         );
         let quiet = self.dnd(now_unix()) && !just_asked_quiet;
         let voiced = cue
@@ -978,6 +989,9 @@ impl Core {
 
     /// The voice of a reflex's answer: played if still awaited, else (late) dropped.
     pub(super) fn on_voice(&mut self, r: crate::voice::VoiceReply) {
+        if self.morning_voice(&r) {
+            return;
+        }
         if self.asking_voice.as_ref().is_some_and(|a| a.voice == r.id) {
             self.on_ask_voice(r.speech);
             return;
@@ -1056,18 +1070,30 @@ impl Core {
             self.d.player.play(&w.cue);
             return;
         };
-        let dur = sp.duration();
-        self.speaking_since = Some(Instant::now());
-        self.speaking_len = Some(dur);
-        let s = self.d.player.open_stream(sp.format);
-        if let Err(e) = s.push(&sp.pcm) {
-            log::warn!("reflex voice: {e}");
+        self.play_own(std::slice::from_ref(&sp), &w.text);
+    }
+
+    /// Words of his own, in one voice, played as an answer of his: the view ends with them.
+    pub(super) fn play_own(&mut self, speech: &[crate::voice::Speech], text: &str) {
+        let Some(format) = speech.first().map(|s| s.format) else {
+            return;
+        };
+        let s = self.d.player.open_stream(format);
+        // "Ripeti" repeats it as it repeats Home Assistant's answers.
+        self.tape.start(format);
+        let mut dur = Duration::ZERO;
+        // One voice has one format.
+        for sp in speech.iter().filter(|s| s.format == format) {
+            if let Err(e) = s.push(&sp.pcm) {
+                log::warn!("reflex voice: {e}");
+            }
+            self.tape.push(&sp.pcm);
+            dur += sp.duration();
         }
         s.finish();
-        // "Ripeti" repeats it as it repeats Home Assistant's answers.
-        self.tape.start(sp.format);
-        self.tape.push(&sp.pcm);
-        self.tape.commit(&w.text, Instant::now());
+        self.tape.commit(text, Instant::now());
+        self.speaking_since = Some(Instant::now());
+        self.speaking_len = Some(dur);
         log::info!(event = "reflex_voice", voiced = true, seconds = dur.as_secs_f64(); "reflex answer said aloud ({:.1} s)", dur.as_secs_f64());
         if let Some(old) = self.replay.replace(s) {
             old.abort();

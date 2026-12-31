@@ -58,7 +58,14 @@ fn contract(file: &str) -> Vec<Value> {
         .collect()
 }
 
-const OWN: [&str; 5] = ["radio", "sounds", "intercom", "timer_change", "alarms"];
+const OWN: [&str; 6] = [
+    "radio",
+    "sounds",
+    "intercom",
+    "timer_change",
+    "alarms",
+    "briefing",
+];
 
 const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
 
@@ -283,7 +290,9 @@ fn contract_requests_match() {
     assert_eq!(listening(), req[26]);
     // The timers' answer (alarm_asks.rs tests it).
     assert_eq!(req[27]["cmd"], "alarms.result");
-    assert_eq!(req.len(), 30);
+    assert_eq!(briefing_now(23, "weather.home"), req[30]);
+    assert_eq!(briefing_done(), req[31]);
+    assert_eq!(req.len(), 32);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

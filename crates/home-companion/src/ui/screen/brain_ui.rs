@@ -164,6 +164,25 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// "Good morning": a card until its OK, in the place of the brain's own summary of today. With
+    /// a sound if he does not say it.
+    pub(super) fn morning_card(&self, text: String, said: bool) {
+        {
+            let title = self.locale.borrow().text("briefing_title").to_string();
+            let mut d = self.desk.borrow_mut();
+            d.reminders.retain(|r| r.1 != title);
+            // Below zero: nothing to tell the brain at the OK.
+            let id = d.reminders.iter().map(|r| r.0).fold(0, i64::min) - 1;
+            d.reminders.push((id, title, text));
+        }
+        if !said && !self.desk.borrow().night_now {
+            self.wake(WakeSource::Conversation);
+            self.send(UiEvent::Reminder);
+        }
+        self.refresh_notice();
+        self.refresh_home();
+    }
+
     /// The OK on the first reminder card: acknowledged (no voice after it). False: no reminder.
     pub(super) fn ack_reminder(&self) -> bool {
         let first = self.desk.borrow_mut().reminders.first().cloned();

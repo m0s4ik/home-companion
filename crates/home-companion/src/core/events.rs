@@ -311,6 +311,11 @@ pub enum UiCommand {
     IntercomHome(crate::intercom::Home),
     /// The station of the alarm that rings (None: the bell's own).
     WakesWith(Option<WakesWith>),
+    /// "Good morning": the day's words for a card; `said`: he says them now.
+    Morning {
+        text: String,
+        said: bool,
+    },
     /// The music's timer (None: it plays on).
     MusicTimer(Option<super::MusicOff>),
     /// The music page's spectrum: band levels and peaks, 0..1.

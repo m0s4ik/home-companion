@@ -110,6 +110,7 @@ macro_rules! methods {
             state.set_snooze(m.snooze as i32);
             state.set_snooze_text(snooze.into());
             state.set_rising(m.rising);
+            state.set_morning(m.morning);
             state.set_sunrise(m.sunrise as i32);
             state.set_sunrise_text(sunrise.into());
         }
@@ -118,8 +119,12 @@ macro_rules! methods {
             crate::alarms::Manner {
                 snooze: state.get_snooze().max(0) as u32,
                 rising: state.get_rising(),
+                morning: state.get_morning(),
                 sunrise: state.get_sunrise().max(0) as u32,
             }
+        }
+        fn on_morning_toggled(&self, f: impl Fn(bool) + 'static) {
+            self.global::<$m::TimersState>().on_morning_toggled(f)
         }
         fn on_sunrise_step(&self, f: impl Fn(i32) + 'static) {
             self.global::<$m::TimersState>().on_sunrise_step(f)

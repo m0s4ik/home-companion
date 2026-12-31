@@ -36,6 +36,7 @@ mod intercom;
 mod late;
 mod listen_sound;
 mod media;
+mod morning;
 mod music_timer;
 mod nearest;
 mod questions;
@@ -131,6 +132,8 @@ pub struct CoreConfig {
     pub alarm_silence: Duration,
     /// How long a minute of the music's timer lasts (shorter in the tests).
     pub music_minute: Duration,
+    /// The weather of the screen, for "good morning" ("" = none).
+    pub weather_entity: String,
     /// The time the timers and the alarms go by.
     pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
@@ -174,6 +177,7 @@ impl Default for CoreConfig {
             alarm_radio: waking::alarm_radio(),
             alarm_silence: Duration::from_secs(5),
             music_minute: Duration::from_secs(60),
+            weather_entity: String::new(),
             clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
@@ -438,6 +442,7 @@ pub struct Core {
     /// What sounds of it (core/waking.rs).
     waking: waking::Waking,
     watch: ringing::Watch,
+    morning: morning::Morning,
     /// What was ringing when this conversation began (ringing.rs).
     rang: Vec<ringing::Rang>,
     /// The wake word was heard over a station that woke, and no words yet: it may have been the
@@ -634,6 +639,7 @@ impl Core {
             alarm_until: None,
             waking: Default::default(),
             watch: Default::default(),
+            morning: Default::default(),
             rang: Vec::new(),
             rang_unheard: false,
             last_stats: Instant::now(),
@@ -778,6 +784,9 @@ impl Core {
             if let Some(d) = self.radio_ring_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.morning_deadline() {
+                until = until.min(d);
+            }
             if let Some(d) = self.music_timer_deadline() {
                 until = until.min(d);
             }
@@ -811,6 +820,7 @@ impl Core {
                 self.intercom_sync();
             }
             self.music_timer_step();
+            self.morning_step();
             self.radio_ring_step();
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
@@ -1350,6 +1360,7 @@ impl Core {
         }
         self.sendspin_expire(now);
         self.music_timer_ends();
+        self.morning_tick();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,

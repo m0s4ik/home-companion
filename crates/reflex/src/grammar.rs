@@ -119,6 +119,8 @@ pub enum Command {
     DoNotDisturbOff,
     /// The screen off and do not disturb until the morning.
     GoodNight,
+    /// The time, the weather and what the day has ("buongiorno").
+    GoodMorning,
     /// The internet radio on: the station current, else the last one played, else the first
     /// favourite ("radio", "metti la radio"); nothing changes when it already plays.
     RadioOn,
@@ -447,6 +449,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "dnd_morning" => plain(&b, Command::DoNotDisturbMorning)?,
         "dnd_off" => plain(&b, Command::DoNotDisturbOff)?,
         "good_night" => plain(&b, Command::GoodNight)?,
+        "good_morning" => plain(&b, Command::GoodMorning)?,
         "radio_on" => plain(&b, Command::RadioOn)?,
         "radio_next" => plain(&b, Command::RadioNext)?,
         "radio_off" => plain(&b, Command::RadioOff)?,

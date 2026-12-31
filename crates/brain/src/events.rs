@@ -53,6 +53,11 @@ pub fn dnd(on: bool, minutes: Option<i64>) -> Value {
     }
 }
 
+/// The day ahead in words, asked with `briefing.now` and this id.
+pub fn briefing(id: i64, text: &str) -> Value {
+    json!({"event": "briefing", "id": id, "text": text})
+}
+
 pub fn alarm(hour: u8, minute: u8, days: u8) -> Value {
     json!({"event": "alarm", "hour": hour, "minute": minute, "days": days})
 }
@@ -385,6 +390,7 @@ mod tests {
             crate::alarms::Action::Snooze(None).event(20),
             crate::radio::Action::Timer(45).event(21),
             crate::alarms::Action::SetRadio(7, 0, 31).event(22),
+            briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

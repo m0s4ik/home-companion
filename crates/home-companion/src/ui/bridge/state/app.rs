@@ -95,6 +95,7 @@ macro_rules! methods {
                 undo,
                 snooze,
                 alarm_rising,
+                alarm_morning,
                 alarm_bell,
                 alarm_wakes_with,
                 sunrise,

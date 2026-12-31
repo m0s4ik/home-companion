@@ -270,6 +270,16 @@ pub fn undo(id: i64) -> Value {
     json!({"cmd": "control.undo", "id": id})
 }
 
+/// The day ahead in words: they come as a `briefing` event with this id (crate::alarm_asks).
+pub fn briefing_now(id: i64, weather: &str) -> Value {
+    json!({"cmd": "briefing.now", "id": id, "weather": weather})
+}
+
+/// They were given: the brain's own summary does not come again today.
+pub fn briefing_done() -> Value {
+    json!({"cmd": "briefing.done"})
+}
+
 /// The house commands for later, of the whole house ([`BrainLink::send_later`]).
 pub fn later_list() -> Value {
     json!({"cmd": "later.list"})
@@ -537,6 +547,10 @@ impl BrainLink {
 pub trait BrainPort: Send + Sync {
     /// Queues one request; never blocks the caller.
     fn send(&self, req: Value);
+    /// The brain is on this device.
+    fn there(&self) -> bool {
+        true
+    }
 }
 
 /// Requests that must reach the brain in the order they were made (a turn before its end, a
@@ -545,11 +559,13 @@ pub trait BrainPort: Send + Sync {
 /// brain is not installed or not running) a request is dropped at once.
 pub struct Ordered {
     tx: Mutex<Sender<Value>>,
+    path: PathBuf,
 }
 
 impl Ordered {
     pub fn start(path: PathBuf) -> Ordered {
         let (tx, rx) = channel::<Value>();
+        let there = path.clone();
         let _ = std::thread::Builder::new()
             .name("brain-ordered".into())
             .spawn(move || {
@@ -562,11 +578,17 @@ impl Ordered {
                     }
                 }
             });
-        Ordered { tx: Mutex::new(tx) }
+        Ordered {
+            tx: Mutex::new(tx),
+            path: there,
+        }
     }
 }
 
 impl BrainPort for Ordered {
+    fn there(&self) -> bool {
+        self.path.exists()
+    }
     fn send(&self, req: Value) {
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(req);
     }
