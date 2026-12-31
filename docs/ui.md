@@ -485,11 +485,14 @@ its ring and the gold fill) and No stays a target that wins.
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
 - **Agenda** (`page == "agenda"`; `ui/agenda.rs` the model, `ui/screen/agenda_ui.rs`, `pages/agenda.slint`): the appointments of
-  today and the six days after, a title for each day, 40 at most, read by the brain in Home Assistant's calendars. With calendars
+  today and the six days after, a title for each day, one of several days on each of them, 40 at most (then a line says that there
+  are more), "Busy" for one without a title, read by the brain in Home Assistant's calendars. With calendars
   it takes Scheduled's tile in More ("2 today · 1 scheduled") and the first of the chips (Agenda · Scheduled · Notes); without,
-  both stay as they were. A cloud line says from when it is while Home Assistant does not answer; "nothing" is said only of
+  both stay as they were. With "Only its own room" it is behind the PIN, and the tile stays Scheduled's. Never on the remote screen.
+  A cloud line says since when Home Assistant does not answer, or the brain, which reads the calendars; "nothing" is said only of
   calendars that were read. At the end: the notice before an appointment (off at first) and the way to "Lists and calendars". The
-  home's card of the next appointment opens it, and a voice (`UiCommand::Page`); writing one is the brain's (`calendar_add`), after a yes.
+  home's card of the next appointment opens it, and a voice (`UiCommand::Page`); writing one is the brain's (`calendar_add`), after a yes (its question waits 45 s).
+  What a yes cannot put back (an appointment, a cancellation, a command that took the PIN) has no Cancel once it is being carried out.
 - **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `design/later.slint`): what is still
   to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
   them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
