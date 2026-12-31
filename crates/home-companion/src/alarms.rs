@@ -175,7 +175,8 @@ fn local_time(t: i64, days: i32, hour: u8, minute: u8) -> Option<i64> {
         .flatten()
         .filter(shown)
         .min()
-        .or(winter)
+        // Skipped: the later of the two (which of them is "summer" depends on the country).
+        .or(summer.max(winter))
 }
 
 /// What [`Alarms::due`] found.

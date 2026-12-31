@@ -50,4 +50,20 @@ fn an_alarm_rings_at_its_local_time_across_the_change_of_the_clocks() {
     let mut sunday = Alarms::in_memory();
     sunday.add(7, 0, 1 << 6);
     assert_eq!(sunday.next_ring(ring + 5), Some(ring + 7 * 86400));
+
+    // Dublin says that its winter, not its summer, is the special time: 01:30 of the same night of
+    // March, skipped too, is 02:30 and not half past midnight.
+    // SAFETY: as above.
+    unsafe {
+        std::env::set_var("TZ", "Europe/Dublin");
+        tzset();
+    }
+    let mut night = Alarms::in_memory();
+    night.add(1, 30, EVERY_DAY);
+    let ring = night.next_ring(spring).unwrap();
+    assert_eq!((Now::at(ring).hour, Now::at(ring).minute), (2, 30));
+}
+
+unsafe extern "C" {
+    fn tzset();
 }
