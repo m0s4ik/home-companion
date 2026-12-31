@@ -207,6 +207,7 @@ rect = [297.1, 35.5, 680.2, 985.1]
 # minute), wake up (144-223); 60 % bright like poses/sleeping.png.
 [animations.fall_asleep]
 file = "animations/night.png"
+cut = "night-cut.png"
 size = [403, 631]
 frames = [0, 80]
 fps = 16
@@ -214,6 +215,7 @@ rect = [229.9, 1.0, 860.0, 988.2]
 
 [animations.sleeping]
 file = "animations/night.png"
+cut = "night-cut.png"
 size = [403, 631]
 frames = [80, 144]
 fps = 16
@@ -222,6 +224,7 @@ rect = [229.9, 1.0, 860.0, 988.2]
 
 [animations.wake_from_sleep]
 file = "animations/night.png"
+cut = "night-cut.png"
 size = [403, 631]
 frames = [144, 224]
 fps = 16

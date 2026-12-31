@@ -33,7 +33,9 @@ of home-companion.
   generated from the poses) holds `fall_asleep` (0-79, idle to sleeping, he puts on the cap while dimming to 60 %),
   the `sleeping` loop (80-143, 4 s, once a minute) and `wake_from_sleep` (144-223, he takes the cap off and
   brightens), in that order so each runs into the next; aligned on `idle.png`. `sleeping.png` matches the loop's
-  first frame (mean difference 0.8/255).
+  first frame (mean difference 0.8/255). `animations/night-cut.png` is the figure cut out, for the landscape of the
+  sunrise: `tools/make-cutout.py characters/alfred characters/alfred/animations/night-cut.png` (about four minutes; it lays
+  the outline of `idle.png` over each frame where the coat is as dark as the background).
 - **Settings**: `animations/settings.png` (176 frames, 436x605, 16 fps) holds `settings_in` (0-31: a toolbox comes out
   from behind his back), `settings_hold` (32-143, 7 s, every 12 s while a settings page is open, still on the
   toolbox in between: a spanner comes out from behind his back, he looks at it and puts it back) and `settings_out`

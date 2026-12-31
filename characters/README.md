@@ -159,12 +159,22 @@ size = [288, 604]                 # one frame's width and height in the sheet
 frames = [0, 64]                  # frames first..end-1 of the sheet
 fps = 16
 pause = 5                         # optional, seconds still on the last frame before playing again
+cut = "loading-cut.png"           # optional, next to the sheet: the figure cut out (below)
 rect = [292.4, 40.2, 742.7, 985.1] # x0, y0, x1, y1 in the pose pictures: where the frames are drawn
 ```
 
 `rect` puts the frames over the pose they start from, so the figure does not jump when the body switches between
 the pose and the animation. [tools/make-animation.py](../tools/make-animation.py) makes the sheet from a directory
 of frames (`frame_000.png`, …), finds `rect` by matching frame 0 with the pose and prints the table.
+
+### The cut-out
+
+Before an alarm a landscape can come up behind the character (the sunrise). For that the figure has to be told from its
+background: `cut` names a second PNG, 8-bit **grey**, as large as the sheet and with the same frames, white where the
+figure is and black elsewhere (the body keeps 16 levels). It is used for `sleeping`, `fall_asleep` and `wake_from_sleep`,
+which share one sheet and one cut-out, and read only for a sunrise. Without it (or without `sleeping`) the character stays
+on its own ground and the landscape begins beside it. [tools/make-cutout.py](../tools/make-cutout.py) makes Alfred's, and with `--check DIR`
+puts every frame on a light sky to be looked at.
 
 ## Text
 

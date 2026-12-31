@@ -261,6 +261,8 @@ pub struct Animation {
     pub pause: f32,
     /// x0, y0, x1, y1 in the pose pictures: where the frames are drawn (scaled to fill it).
     pub rect: [f32; 4],
+    /// The figure without its plate, frame by frame of the whole sheet (`cut`).
+    pub cut: Option<PathBuf>,
 }
 
 impl Animation {
@@ -425,6 +427,8 @@ pub struct RawAnimation {
     #[serde(default)]
     pub pause: f32,
     pub rect: [f32; 4],
+    #[serde(default)]
+    pub cut: Option<String>,
 }
 
 impl RawAnimation {
@@ -432,13 +436,15 @@ impl RawAnimation {
     pub fn named(&self, name: &str, file: PathBuf) -> Animation {
         Animation {
             name: name.into(),
-            file,
             size: (self.size[0], self.size[1]),
             first: self.frames[0],
             end: self.frames[1],
             fps: self.fps,
             pause: self.pause,
             rect: self.rect,
+            // Next to the sheet.
+            cut: self.cut.as_ref().map(|c| file.with_file_name(c)),
+            file,
         }
     }
 }
@@ -671,7 +677,20 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
                 Err(e) => errors.push(format!("{what}: {}: {e}", a.file)),
             }
         }
-        animations.insert(name.clone(), a.named(name, file));
+        let a = a.named(name, file);
+        if let Some(cut) = &a.cut {
+            if cut.parent() != a.file.parent() {
+                errors.push(format!("{what}.cut: must be next to its sheet"));
+            }
+            match (grey_size(cut), sheet_size(&a.file)) {
+                (Ok(c), Ok(s)) if c != s => {
+                    errors.push(format!("{what}.cut: not the size of {}", a.file.display()))
+                }
+                (Err(e), _) => errors.push(format!("{what}.cut: {}: {e}", cut.display())),
+                _ => {}
+            }
+        }
+        animations.insert(name.clone(), a);
     }
 
     let lamp = raw.lamp.as_ref().map(|l| {
@@ -897,6 +916,19 @@ fn png_size(path: &Path) -> Result<(u32, u32), String> {
             "{:?} {:?}: must be 8-bit RGB or RGBA",
             info.color_type, info.bit_depth
         ));
+    }
+    Ok((info.width, info.height))
+}
+
+/// Width and height of a sheet's cut-out, which must be an 8-bit grey PNG.
+fn grey_size(path: &Path) -> Result<(u32, u32), String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let info = reader.info();
+    if (info.color_type, info.bit_depth) != (png::ColorType::Grayscale, png::BitDepth::Eight) {
+        return Err("must be 8-bit grey".into());
     }
     Ok((info.width, info.height))
 }
