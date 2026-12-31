@@ -55,7 +55,7 @@ pub use reflexes::RadioPlan;
 use wake::CHECK_FRAMES;
 use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
-use answers::{AfterAnswer, after_answer, live_speech_over, understood};
+use answers::{AfterAnswer, after_answer, live_speech_over};
 pub use media::radio_now_playing;
 pub use music_timer::{MAX_MUSIC_TIMER, MusicOff};
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
@@ -974,9 +974,6 @@ impl Core {
                 (AnswerPolicy::Swallow(Swallow::Asked), "stopped") => "question",
                 _ => outcome,
             };
-            if understood(outcome, &c) {
-                self.rang_heard();
-            }
             // Its turn ends with nothing said: now, or when its run ends if Home Assistant still
             // works on it (the model may call a tool of the brain again for that turn).
             self.end_turn_unheard(c.id);

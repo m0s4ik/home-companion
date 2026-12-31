@@ -27,6 +27,8 @@ pub enum Ask {
     SkipNext,
     /// Not a question: the day in words, asked with `briefing.now` (core/morning.rs).
     Briefing(String),
+    /// What was ringing stays stopped: they are awake.
+    Stop,
     /// What was ringing rings again: after so many minutes, or as many as usual.
     Snooze(Option<u32>),
 }
@@ -62,6 +64,7 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
             (h < 24 && m < 60).then_some(ask)?
         }
         ("alarms", "skip_next") => Ask::SkipNext,
+        ("alarms", "stop") => Ask::Stop,
         ("alarms", "snooze") => Ask::Snooze(match v.get("minutes") {
             None => None,
             Some(m) => Some(m.as_u64().filter(|m| (1..=180).contains(m))? as u32),
@@ -124,6 +127,7 @@ mod tests {
                     23,
                     Ask::Briefing("Sunny, up to 24 degrees. The dentist at 15:00.".into())
                 ),
+                (24, Ask::Stop),
             ]
         );
         for bad in [

@@ -25,7 +25,7 @@
 //! | `radio` | `id`, `action` (`play`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
-//! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
+//! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `stop`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
 
 use serde_json::{Value, json};
@@ -391,6 +391,7 @@ mod tests {
             crate::radio::Action::Timer(45).event(21),
             crate::alarms::Action::SetRadio(7, 0, 31).event(22),
             briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
+            crate::alarms::Action::Stop.event(24),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

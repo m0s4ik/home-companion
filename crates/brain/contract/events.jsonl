@@ -44,3 +44,4 @@
 {"event":"radio","id":21,"action":"timer","minutes":45}
 {"event":"alarms","id":22,"action":"set_radio","time":"07:00","days":31}
 {"event":"briefing","id":23,"text":"Sunny, up to 24 degrees. The dentist at 15:00."}
+{"event":"alarms","id":24,"action":"stop"}

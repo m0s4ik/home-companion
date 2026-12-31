@@ -503,8 +503,9 @@ fn an_alarm_nobody_understood_rings_again() {
     assert_eq!(run("lost-error", &two[1..], words(), ha), [10]);
     let ha = Some(answers("Mi dispiace, non ho capito"));
     assert_eq!(run("lost-sorry", &two[1..], words(), ha), [10]);
-    let ha = Some(answers("Sole, fino a 24 gradi."));
-    assert!(run("lost-not", &two[1..], words(), ha).is_empty());
+    // A model answers the television too.
+    let ha = Some(answers("Domani è prevista pioggia."));
+    assert_eq!(run("lost-fluent", &two[1..], words(), ha), [10]);
 
     // No Home Assistant at all.
     let f = Files::new("lost-offline", &two[1..]);
@@ -742,6 +743,7 @@ fn the_agent_snoozes_what_rang() {
     let r = run_setup(s);
     assert_eq!(told(&r), [json!({"snoozed_minutes": 20})], "{:?}", r.views);
     let again = snoozed(&r).pop().unwrap();
+    assert_eq!(again.len(), 1, "once");
     assert_eq!((again[0].0, (again[0].1 - seven()) / 60), ("07:00", 20));
 
     let f = Files::new("agent-late", &[(7, 0, EVERY_DAY)]);
@@ -751,6 +753,32 @@ fn the_agent_snoozes_what_rang() {
     let r = run_setup(s);
     assert_eq!(told(&r), [json!({"error": "nothing_rang"})]);
     assert!(snoozed(&r).is_empty());
+}
+
+/// "I'm awake" to the agent: over, whatever it says afterwards. With nothing that rang, or only a
+/// timer, there is nothing to stop; reading the alarms stops none.
+#[test]
+fn the_agent_stops_what_rang() {
+    let run = |name, set: &[(u8, u8, u8)], ask| {
+        let f = Files::new(name, set);
+        if set.is_empty() {
+            let mut t = Timers::load(&f.timers(), 600, seven() as f64).0;
+            t.start_local(None, 1, seven() as f64 - 1.0);
+        }
+        let s = f.setup(&Fake::at(seven() - 1), quiet(11_000), vec![]);
+        let mut s = over_the_bell(s, Utt::says("sono sveglio"));
+        s.think_timeout = Some(Duration::from_secs(4));
+        asked_by_the_brain(&mut s, vec![(5000, ask)]);
+        let r = run_setup(s);
+        let again = snoozed(&r).pop().unwrap_or_default().len();
+        (told(&r).pop().unwrap(), again)
+    };
+    let one = [(7, 0, EVERY_DAY)];
+    let stopped = json!({"done": "stopped", "time": "07:00"});
+    assert_eq!(run("agent-stop", &one, Ask::Stop), (stopped, 0));
+    let nothing = json!({"error": "nothing_rang"});
+    assert_eq!(run("agent-stop-timer", &[], Ask::Stop), (nothing, 0));
+    assert_eq!(run("agent-list", &one, Ask::List).1, 1);
 }
 
 /// "+1 minute" on what rings: each timer again, by its own name.

@@ -366,7 +366,9 @@ impl Core {
         self.rang = rang;
     }
 
-    /// Something was understood, or somebody touched Stop: what rang was stopped by a person.
+    /// What rang was stopped by a person: a reflex, a house command done, the agent's `alarms` tool,
+    /// the stop word, a touch on Stop. Never the mere words of an answer: a model answers the
+    /// television just as well.
     pub(super) fn rang_heard(&mut self) {
         self.rang_unsure = false;
     }
@@ -382,7 +384,7 @@ impl Core {
     }
 
     /// Nothing is said any more about what rang. The one place that decides it: once something was
-    /// understood it stays stopped, an alarm too; if nothing was, an alarm rings again.
+    /// understood ([`Core::rang_heard`]) it stays stopped, an alarm too; if not, an alarm rings again.
     pub(super) fn rang_is_over(&mut self) {
         if self.rang.is_empty() || self.phase.in_conversation() || self.rang_not_understood() {
             return;
@@ -393,8 +395,8 @@ impl Core {
         }
     }
 
-    /// The wake word over an alarm and then no words, words nobody understood, an error or no Home
-    /// Assistant: it may have been the television, or somebody half asleep. The alarm rings again
+    /// The wake word over an alarm and then no words, an answer that is only words, an error or no
+    /// Home Assistant: it may have been the television, or somebody half asleep. The alarm rings again
     /// after the minutes chosen (the home and the page say when); a timer does not.
     pub(super) fn rang_not_understood(&mut self) -> bool {
         if !std::mem::take(&mut self.rang_unsure) || !self.rang.iter().any(|r| r.alarm) {

@@ -158,7 +158,7 @@ impl Brain {
     /// The `timer_change` and `alarms` tools: the body is asked, and its `alarms.result` becomes the fact the
     /// agent says (alarms.rs).
     pub(super) fn alarms(&self, action: crate::alarms::Action) -> Result<Value, String> {
-        if action.quiets() && !self.asked_going_on(crate::alarms::ASK_ALARM) {
+        if (action.needs()).is_some_and(|words| !self.asked_going_on(words)) {
             return Err("the user did not speak of an alarm: none was changed".into());
         }
         let id = self.next_id();

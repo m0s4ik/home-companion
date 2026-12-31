@@ -352,7 +352,11 @@ impl Core {
             Ask::Briefing(text) => return self.on_briefing(id, text),
             ask => ask,
         };
+        let about_alarms = !matches!(ask, Ask::List | Ask::Timer(..));
         let result = self.answer_ask(ask);
+        if about_alarms && result.get("error").is_none() {
+            self.rang_heard();
+        }
         log::info!(event = "alarms_ask_done", id = id; "timers: answered {result}");
         self.brain_send(crate::alarm_asks::result_request(id, result));
     }
@@ -419,6 +423,10 @@ impl Core {
             Ask::List => json!({"alarms": self.alarms_told()}),
             Ask::Cancel(h, m) => self.quiet_told(Which::Exactly(h, m)),
             Ask::SkipNext => self.quiet_told(Which::Coming),
+            Ask::Stop => match self.rang.iter().find(|r| r.alarm) {
+                Some(r) => json!({"done": "stopped", "time": r.name}),
+                None => json!({"error": "nothing_rang"}),
+            },
             Ask::Snooze(minutes) => match self.snooze_what_rang(minutes) {
                 Some(s) => json!({"snoozed_minutes": s / 60}),
                 None => json!({"error": "nothing_rang"}),

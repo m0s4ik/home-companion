@@ -16,6 +16,7 @@
 //! | `list` | `{"alarms": [...]}` |
 //! | `cancel`, `skip_next` | `{"done": "gone"\|"skipped"\|"already_skipped"\|"stopped"\|"not_again", "time", "date"}` (`date` with the first three) |
 //! | `set_radio` (the `alarm` tool, with the radio) | `{"set": "07:00", "station": name or null}` (null: none to play, the bell) |
+//! | `stop` | `{"done": "stopped", "time"}` |
 //! | `snooze` | `{"snoozed_minutes": N}` |
 //!
 //! or `{"error": "no_timer"|"no_alarm"|"no_clock"|"nothing_rang"}`, `no_alarm` with the `alarms`
@@ -47,12 +48,14 @@ pub enum Action {
     /// The alarm at this time.
     Cancel(u8, u8),
     SkipNext,
-    /// What was ringing when the user began to talk; None: after the minutes chosen on the device.
+    /// What was ringing when the user began to talk stays stopped.
+    Stop,
+    /// The same rings again; None: after the minutes chosen on the device.
     Snooze(Option<i64>),
 }
 
 /// The `alarms` tool's actions.
-pub const ACTIONS: [&str; 4] = ["list", "cancel", "skip_next", "snooze"];
+pub const ACTIONS: [&str; 5] = ["list", "cancel", "skip_next", "stop", "snooze"];
 
 /// The longest snooze, in minutes.
 pub const MAX_SNOOZE: i64 = 180;
@@ -61,6 +64,12 @@ pub const MAX_SNOOZE: i64 = 180;
 /// must not take away an alarm nobody spoke of.
 pub const ASK_ALARM: &[&str] = &[
     "svegl", "dorm", "alarm", "wak", "sleep", "wek", "slap", "slaap", "weck", "schlaf",
+];
+
+/// The same for one that says they are awake.
+pub const ASK_STOP: &[&str] = &[
+    "svegl", "alarm", "wak", "wek", "weck", "alz", "piedi", " up", "stop", "basta", "ferm",
+    "spegn", "opgest", "wakker", "aufgest", "wach",
 ];
 
 pub const CHANGES: [&str; 4] = ["add", "take", "pause", "resume"];
@@ -100,6 +109,7 @@ impl Action {
                 Action::Cancel(h, m)
             }
             "skip_next" => Action::SkipNext,
+            "stop" => Action::Stop,
             "snooze" => match args.get("minutes").filter(|m| !m.is_null()) {
                 None => Action::Snooze(None),
                 Some(m) => Action::Snooze(Some(
@@ -108,13 +118,17 @@ impl Action {
                         .ok_or("minutes: 1 to 180")?,
                 )),
             },
-            _ => return Err("action: list, cancel, skip_next or snooze".into()),
+            _ => return Err("action: list, cancel, skip_next, stop or snooze".into()),
         })
     }
 
-    /// An alarm will not ring because of it.
-    pub fn quiets(&self) -> bool {
-        matches!(self, Action::Cancel(..) | Action::SkipNext)
+    /// An alarm will not ring because of it: only if the user's sentence has one of these words.
+    pub fn needs(&self) -> Option<&'static [&'static str]> {
+        match self {
+            Action::Cancel(..) | Action::SkipNext => Some(ASK_ALARM),
+            Action::Stop => Some(ASK_STOP),
+            _ => None,
+        }
     }
 
     /// The event that asks the body.
@@ -134,6 +148,7 @@ impl Action {
                 e
             }
             Action::SkipNext => alarms("skip_next"),
+            Action::Stop => alarms("stop"),
             Action::Snooze(minutes) => {
                 let mut e = alarms("snooze");
                 if let Some(m) = minutes {
@@ -245,7 +260,7 @@ pub fn fact(r: &Value) -> Result<Value, String> {
                 "The device does not know the time for sure yet: no alarm was skipped.".into()
             }
             "nothing_rang" => {
-                "Nothing was ringing when the user began to talk: there is nothing to snooze."
+                "Nothing was ringing when the user began to talk: there is nothing to stop or snooze. A snoozed alarm is removed with cancel and its time."
                     .into()
             }
             other => format!(
@@ -333,6 +348,15 @@ mod tests {
             ask(json!({"action": "snooze", "minutes": null})),
             Ok(json!({"event": "alarms", "id": 7, "action": "snooze"}))
         );
+        // Taken only from somebody who speaks of it: television does not.
+        let stop = Action::alarms(&json!({"action": "stop"})).unwrap();
+        assert_eq!(
+            stop.event(7),
+            json!({"event": "alarms", "id": 7, "action": "stop"})
+        );
+        let said = |t: &str| stop.needs().unwrap().iter().any(|w| t.contains(w));
+        assert!(said("sono sveglio") && said("i'm up") && said("spegni la sveglia"));
+        assert!(!said("domani è prevista pioggia"));
         for bad in [
             json!({}),
             json!({"action": "off"}),
