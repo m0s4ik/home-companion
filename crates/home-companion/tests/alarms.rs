@@ -93,6 +93,48 @@ fn a_stopped_alarm_leaves_no_card() {
     assert!(missed(&r).is_empty());
 }
 
+/// A timer of Home Assistant's paused here, which it cannot be told: its end there rings nothing,
+/// nor after the program starts again. One left alone does ring.
+#[test]
+fn a_timer_paused_here_does_not_ring_when_home_assistant_says() {
+    let dir = std::env::temp_dir().join(format!("home-companion-paused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let started = |id: &str| {
+        Step::TimerStarted(wyoming::TimerStarted {
+            id: id.into(),
+            total_seconds: 30,
+            name: Some(id.into()),
+            start_hours: None,
+            start_minutes: None,
+            start_seconds: Some(30),
+        })
+    };
+    let ends = |id: &str| Step::TimerFinished { id: id.into() };
+    let run = |steps: Vec<Step>, presses: Vec<Press>| {
+        let mut s = quiet(500);
+        s.steps.splice(2..2, steps);
+        let mut s = Setup::new(s, presses);
+        s.timers = Some(dir.join("timers.json"));
+        run_setup(s)
+    };
+    let pause = press(When::View(Phase::Home), 500, || {
+        UiEvent::TimerPause("Pasta".into())
+    });
+    let wait = Step::Sleep { ms: 1500 };
+    let r = run(vec![started("Pasta"), wait, ends("Pasta")], vec![pause]);
+    assert!(r.summary.rung.is_empty(), "{:?}", r.summary.rung);
+    let r = run(vec![ends("Pasta")], vec![]);
+    assert!(r.summary.rung.is_empty(), "{:?}", r.summary.rung);
+    let shown = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Timers(t) => t.first().map(|t| t.paused),
+        _ => None,
+    });
+    assert_eq!(shown, Some(true), "still there, paused");
+    let r = run(vec![started("Eggs"), ends("Eggs")], vec![]);
+    assert_eq!(r.summary.rung, ["Eggs"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The program starts again (a crash, an update, the power) while an alarm rings: it goes on for
 /// the time left, and one whose time is up meanwhile leaves its card.
 #[test]

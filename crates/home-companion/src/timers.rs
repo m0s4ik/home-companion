@@ -29,6 +29,10 @@ pub struct Timer {
     /// restart of the body ([`Timers::load`]).
     #[serde(default)]
     pub rings_until: Option<f64>,
+    /// Paused, resumed, made longer or shorter here since Home Assistant last told about it: it
+    /// does not know, so the end it announces is not this one ([`Timers::ends_elsewhere`]).
+    #[serde(default)]
+    pub changed_here: bool,
 }
 
 impl Timer {
@@ -58,6 +62,9 @@ pub fn format_left(secs: f64) -> String {
         format!("{:02}:{:02}", s / 60, s % 60)
     }
 }
+
+/// A timer made shorter keeps at least this many seconds.
+pub const LEAST_LEFT: f64 = 5.0;
 
 /// A timer ticks softly each second of its last this many seconds.
 pub const FINAL_SECONDS: u64 = 10;
@@ -186,6 +193,7 @@ impl Timers {
             finished_locally: false,
             alarm: false,
             rings_until: None,
+            changed_here: false,
         });
         self.save();
     }
@@ -199,6 +207,7 @@ impl Timers {
                 t.due_unix = now + left;
                 t.active = u.is_active;
                 t.remaining_at_pause = left;
+                t.changed_here = false;
                 if left > 0.0 {
                     t.finished_locally = false;
                 }
@@ -215,6 +224,7 @@ impl Timers {
                     finished_locally: false,
                     alarm: false,
                     rings_until: None,
+                    changed_here: false,
                 });
                 true
             }
@@ -423,20 +433,53 @@ impl Timers {
         std::mem::take(&mut self.missed)
     }
 
-    /// Pauses a running timer or resumes a paused one (by touch). For Home Assistant's timers
-    /// this is local only: Wyoming has no way to tell Home Assistant.
+    /// A timer that has not rung, to be changed here: never an alarm that was snoozed.
+    fn changeable(&mut self, id: &str) -> Option<&mut Timer> {
+        (self.list.iter_mut()).find(|t| t.id == id && !t.alarm && !t.finished_locally)
+    }
+
+    /// Pauses a running timer or resumes a paused one (by touch).
     pub fn toggle_pause(&mut self, id: &str, now: f64) {
-        let Some(t) = self.list.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        if t.active {
-            t.remaining_at_pause = (t.due_unix - now).max(0.0);
-            t.active = false;
-        } else {
-            t.due_unix = now + t.remaining_at_pause;
-            t.active = true;
+        if let Some(t) = self.get(id) {
+            self.set_paused(id, t.active, now);
         }
+    }
+
+    /// Pauses a timer or lets it go on; what is left of it (None: no such timer). For Home
+    /// Assistant's timers this is local only: Wyoming has no way to tell Home Assistant.
+    pub fn set_paused(&mut self, id: &str, paused: bool, now: f64) -> Option<f64> {
+        let t = self.changeable(id)?;
+        let left = t.remaining(now);
+        if t.active == paused {
+            t.remaining_at_pause = left;
+            t.due_unix = now + left;
+            t.active = !paused;
+            t.changed_here = true;
+            self.save();
+        }
+        Some(left)
+    }
+
+    /// `seconds` more for a timer, running or paused, or less (it keeps [`LEAST_LEFT`] then, or
+    /// the little it had); what is left of it (None: no such timer). Local only, as a pause.
+    pub fn add(&mut self, id: &str, seconds: i64, now: f64) -> Option<f64> {
+        let t = self.changeable(id)?;
+        let had = t.remaining(now);
+        let left = (had + seconds as f64).max(had.min(LEAST_LEFT));
+        t.due_unix = now + left;
+        t.remaining_at_pause = left;
+        // The whole grows with it, for the bar.
+        t.total_seconds = t.total_seconds.saturating_add_signed(seconds.max(0));
+        t.changed_here = true;
         self.save();
+        Some(left)
+    }
+
+    /// Home Assistant says that this timer is over, but it was changed here and goes on.
+    pub fn ends_elsewhere(&self, id: &str, now: f64) -> bool {
+        (self.get(id)).is_some_and(|t| {
+            t.changed_here && !t.finished_locally && !(t.active && t.due_unix <= now)
+        })
     }
 
     /// Cancelled by touch: gone, and a late `timer-finished` for it is ignored.
@@ -614,6 +657,74 @@ mod tests {
         assert!(t.cancel(&b).is_some());
         assert!(t.was_rung(&b), "a late timer-finished is ignored");
         assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn a_timer_is_made_longer_or_shorter() {
+        let mut t = Timers::in_memory();
+        t.start(&started("a", 600), 0.0);
+        assert_eq!(t.add("a", 300, 100.0), Some(800.0));
+        let r = &t.rows(100.0)[0];
+        assert_eq!((r.left.as_str(), r.due_unix), ("13:20", 900.0));
+        assert!((r.fraction - 800.0 / 900.0).abs() < 1e-6, "{}", r.fraction);
+        // Never under five seconds, nor longer than it was when it had less.
+        assert_eq!(t.add("a", -3600, 100.0), Some(5.0));
+        assert_eq!(t.add("a", -60, 102.0), Some(3.0));
+        // Paused: it stays so, and goes on from there.
+        assert_eq!(t.add("a", 57, 102.0), Some(60.0));
+        assert_eq!(t.set_paused("a", true, 110.0), Some(52.0));
+        assert_eq!(t.add("a", 60, 500.0), Some(112.0));
+        assert!(t.due(5000.0).is_empty());
+        assert_eq!(t.set_paused("a", false, 5000.0), Some(112.0));
+        assert_eq!(t.next_due(), Some(5112.0));
+        // One whose time came while somebody spoke starts from now.
+        assert_eq!(t.add("a", 60, 6000.0), Some(60.0));
+        assert_eq!(t.next_due(), Some(6060.0));
+        t.mark_rung("a");
+        assert_eq!(t.add("a", 60, 6060.0), None, "it rings");
+        assert_eq!(t.add("z", 60, 0.0), None);
+    }
+
+    /// A snoozed alarm is not to be put off for ever by what is meant for the timers.
+    #[test]
+    fn a_snoozed_alarm_is_not_paused() {
+        let mut t = Timers::in_memory();
+        let id = t.snooze_alarm("07:00".into(), 600, 0.0);
+        t.toggle_pause(&id, 10.0);
+        assert_eq!(t.set_paused(&id, true, 10.0), None);
+        assert_eq!(t.add(&id, 600, 10.0), None);
+        assert_eq!(t.due(600.0), [id]);
+    }
+
+    /// Home Assistant's own end of a timer changed here is not its end, also after a restart; one
+    /// it changed itself afterwards is its again.
+    #[test]
+    fn home_assistant_ends_only_what_it_knows() {
+        let dir = std::env::temp_dir().join(format!("home-companion-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("timers.json");
+        let (mut t, _) = Timers::load(&path, 600, 0.0);
+        for id in ["as it was", "paused", "longer", "shorter"] {
+            t.start(&started(id, 60), 0.0);
+        }
+        t.toggle_pause("paused", 10.0);
+        t.add("longer", 60, 10.0);
+        t.add("shorter", -30, 10.0);
+        let (mut t, _) = Timers::load(&path, 600, 60.0);
+        assert!(!t.ends_elsewhere("as it was", 60.0));
+        assert!(t.ends_elsewhere("paused", 60.0));
+        assert!(t.ends_elsewhere("longer", 60.0));
+        assert!(!t.ends_elsewhere("shorter", 60.0), "due here too");
+        assert!(!t.ends_elsewhere("longer", 120.0), "and now it is over");
+        assert!(!t.ends_elsewhere("unknown", 60.0));
+        let u = wyoming::TimerUpdated {
+            id: "paused".into(),
+            is_active: true,
+            total_seconds: 30,
+        };
+        t.update(&u, 60.0);
+        assert!(!t.ends_elsewhere("paused", 60.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -239,6 +239,10 @@ impl Core {
                 }
                 self.refresh_rows(true);
             }
+            // Paused or made longer here: Home Assistant went on with the old one.
+            Message::TimerFinished { id } if self.d.timers.ends_elsewhere(&id, self.now()) => {
+                log::info!(event = "timer_finished", id = id.as_str(), changed_here = true; "timer {id} finished by Home Assistant, but it was changed here: it goes on");
+            }
             Message::TimerFinished { id } => {
                 if self.d.timers.was_rung(&id) {
                     if !self.ringing.contains(&id) {
