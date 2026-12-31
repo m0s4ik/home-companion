@@ -204,6 +204,19 @@ fn local_time(t: i64, days: i32, hour: u8, minute: u8) -> Option<i64> {
         .or(summer.max(winter))
 }
 
+/// The hour from which "tomorrow" is the day after on the calendar.
+const DAY_BEGINS: u32 = 4;
+
+/// What "tomorrow" is for somebody who says it at `now`: after when, and until when. Before four in
+/// the morning they are not in bed yet: the next 24 hours.
+fn tomorrow(now: i64) -> (i64, i64) {
+    let midnight = |days| local_time(now, days, 0, 0);
+    match (midnight(1), midnight(2)) {
+        (Some(from), Some(to)) if Now::at(now).hour >= DAY_BEGINS => (from - 1, to - 1),
+        _ => (now, now + 24 * 3600),
+    }
+}
+
 /// What [`Alarms::due`] found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Due {
@@ -346,8 +359,13 @@ impl Alarms {
     /// The next time of this alarm after `now` passes in silence: a one-off alarm goes, one that
     /// repeats skips it. `now` must be a clock to believe.
     pub fn quiet(&mut self, id: u32, now: i64) -> Option<Quiet> {
+        self.quiet_after(id, now, now)
+    }
+
+    /// The same for its next time after `after`, not before `now`.
+    pub fn quiet_after(&mut self, id: u32, after: i64, now: i64) -> Option<Quiet> {
         let a = self.list.iter_mut().find(|a| a.id == id && a.on)?;
-        let at = a.next_time(now)?;
+        let at = a.next_time(after)?;
         if a.days == 0 {
             return self.remove(id).map(|a| Quiet::Gone(a, at));
         }
@@ -358,6 +376,20 @@ impl Alarms {
         let a = a.clone();
         self.save();
         Some(Quiet::Skips(a, at))
+    }
+
+    /// The alarms that ring "tomorrow", said at `now`, for [`Alarms::quiet_after`].
+    pub fn tomorrow(&self, now: i64) -> (Vec<u32>, i64) {
+        let (after, until) = tomorrow(now);
+        let rings = |a: &&Alarm| {
+            // One that rings once does so at its first time from now.
+            let at = a.next_time(if a.days == 0 { now } else { after });
+            a.on && at.is_some_and(|at| at > after && at <= until)
+        };
+        (
+            self.list.iter().filter(rings).map(|a| a.id).collect(),
+            after,
+        )
     }
 
     /// The alarm skips nothing any more.
@@ -797,6 +829,34 @@ mod tests {
         a.quiet(id, monday + 60);
         let next = a.next_ring(monday + 60).unwrap();
         assert_eq!((next - monday + 43_200) / 86_400, 14);
+    }
+
+    /// "Domani" said at six is not the alarm of seven, an hour away; said at one it is.
+    #[test]
+    fn tomorrow_is_the_day_after() {
+        let seven = on(2, 7, 0);
+        let h = 3600;
+        let mut a = Alarms::in_memory();
+        let daily = a.add(7, 0, EVERY_DAY);
+        let once = a.add(8, 0, 0);
+        let evening = a.add(23, 0, EVERY_DAY);
+        assert_eq!(a.tomorrow(seven - h).0, [daily, evening]);
+        let all = [daily, once, evening];
+        assert_eq!(a.tomorrow(seven - 6 * h).0, all, "at one at night");
+        // At nine in the evening, the one of eight that rings once is tomorrow's.
+        let (ids, after) = a.tomorrow(seven + 14 * h);
+        assert_eq!(ids, all);
+        let q = a.quiet_after(daily, after, seven + 14 * h);
+        assert!(matches!(q, Some(Quiet::Skips(_, at)) if at == on(3, 7, 0)));
+        a.unskip(daily);
+        // Skipped tomorrow, it rings today.
+        let after = a.tomorrow(seven - h).1;
+        a.due(seven - h, LATE);
+        a.quiet_after(daily, after, seven - h);
+        assert_eq!(a.due(seven, LATE).rings.len(), 1);
+        assert_eq!(a.tomorrow(seven + 60).0, [evening], "already");
+        a.due(on(3, 7, 0) - 60, LATE);
+        assert!(!a.due(on(3, 7, 0), LATE).rings.iter().any(|a| a.id == daily));
     }
 
     #[test]

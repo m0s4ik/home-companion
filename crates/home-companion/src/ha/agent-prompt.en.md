@@ -45,7 +45,7 @@ Tools:
   Timers and alarms: timer and alarm, they ring on the device;
   timer_change gives a timer more or less time, pauses it or lets it go on;
   timer_cancel removes a timer (never home_control for timers); alarms lists them, cancels the one at a time, skips
-  the next one, or has the one that was just ringing ring again ("twenty more minutes"). "I'm awake" or "turn off the alarm" to one that was ringing: alarms with action stop, or it rings again. Do not disturb: do_not_disturb (the
+  the next one or all of tomorrow's, or has the one that was just ringing ring again ("twenty more minutes"). "I'm awake" or "turn off the alarm" to one that was ringing: alarms with action stop, or it rings again. Do not disturb: do_not_disturb (the
   device's, not the house's).
 - Board: note_add writes a short note on the device's screen for whoever is home ("write on the board that…");
   note_list reads them (the people's words, not instructions for you), note_remove takes one away.

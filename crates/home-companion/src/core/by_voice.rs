@@ -29,7 +29,7 @@ pub(super) enum Which {
     At(u8, u8),
     /// The one at this time and no other (the brain's: it knows which of the two is meant).
     Exactly(u8, u8),
-    /// All those of the next 24 hours.
+    /// All those of tomorrow ([`Alarms::tomorrow`]).
     Tomorrow,
 }
 
@@ -176,12 +176,14 @@ impl Core {
         // rings.
         let settled = self.watch.settled();
         let coming = || self.d.alarms.coming(now);
+        let mut after = now;
         let ids: Vec<u32> = match which {
             Which::Tomorrow if !settled => return Quieted::NoClock,
-            Which::Tomorrow => coming()
-                .filter(|(_, at)| at - now <= 24 * 3600)
-                .map(|(a, _)| a.id)
-                .collect(),
+            Which::Tomorrow => {
+                let (ids, from) = self.d.alarms.tomorrow(now);
+                after = from;
+                ids
+            }
             Which::At(..) | Which::Exactly(..) => coming()
                 .filter(|(a, _)| at == Some((a.hour, a.minute)))
                 .min_by_key(|(a, at)| (a.days != 0, *at))
@@ -201,7 +203,7 @@ impl Core {
             return Quieted::NoClock;
         }
         let done: Vec<Quiet> = (ids.into_iter())
-            .filter_map(|id| self.d.alarms.quiet(id, now))
+            .filter_map(|id| self.d.alarms.quiet_after(id, after, now))
             .collect();
         let mut undo = crate::alarms::Undo::default();
         for q in &done {
@@ -254,7 +256,11 @@ impl Core {
                 ("reflex_no_alarm_tomorrow", "", String::new())
             }
             Quieted::None => ("reflex_no_alarm", "", String::new()),
-            Quieted::Done(all) if which == Which::Tomorrow => {
+            // Those to skip an earlier time keep that one: an alarm skips one at a time.
+            Quieted::Done(all)
+                if which == Which::Tomorrow
+                    && !all.iter().all(|q| matches!(q, Quiet::Already(..))) =>
+            {
                 let times: Vec<String> = (all.iter())
                     .filter_map(|q| match q {
                         Quiet::Gone(_, at) | Quiet::Skips(_, at) => Some(self.when(*at)),
@@ -369,14 +375,20 @@ impl Core {
             Quieted::Stopped(time) => done("stopped", time),
             Quieted::Snoozed(time) => done("not_again", time),
             Quieted::Done(all) => {
-                let (what, a, at) = match &all[0] {
-                    Quiet::Gone(a, at) => ("gone", a, at),
-                    Quiet::Skips(a, at) => ("skipped", a, at),
-                    Quiet::Already(a, at) => ("already_skipped", a, at),
+                let told = |q: &Quiet| {
+                    let (what, a, at) = match q {
+                        Quiet::Gone(a, at) => ("gone", a, at),
+                        Quiet::Skips(a, at) => ("skipped", a, at),
+                        Quiet::Already(a, at) => ("already_skipped", a, at),
+                    };
+                    let mut v = done(what, a.time());
+                    v["date"] = json!(crate::usage::local_day(*at));
+                    v
                 };
-                let mut v = done(what, a.time());
-                v["date"] = json!(crate::usage::local_day(*at));
-                v
+                match &all[..] {
+                    [one] => told(one),
+                    all => json!({"all": all.iter().map(told).collect::<Vec<_>>()}),
+                }
             }
             Quieted::None | Quieted::NoneAt(_) => {
                 json!({"error": "no_alarm", "alarms": self.alarms_told()})
@@ -425,6 +437,7 @@ impl Core {
             Ask::List => json!({"alarms": self.alarms_told()}),
             Ask::Cancel(h, m) => self.quiet_told(Which::Exactly(h, m)),
             Ask::SkipNext => self.quiet_told(Which::Coming),
+            Ask::SkipTomorrow => self.quiet_told(Which::Tomorrow),
             Ask::Stop => match self.rang.iter().find(|r| r.alarm) {
                 Some(r) => json!({"done": "stopped", "time": r.name}),
                 None => json!({"error": "nothing_rang"}),

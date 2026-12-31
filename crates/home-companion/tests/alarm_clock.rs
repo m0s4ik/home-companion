@@ -681,7 +681,7 @@ fn alarms_listed_and_cancelled_by_their_time() {
     );
 }
 
-/// "Domani non svegliarmi": all those of the next 24 hours, one that rings once too; the day after
+/// "Domani non svegliarmi": all those of the day after, one that rings once too; the day after
 /// they ring. "Salta la prossima" takes them one at a time.
 #[test]
 fn alarms_skipped_by_voice() {
@@ -702,13 +702,31 @@ fn alarms_skipped_by_voice() {
         [
             "Salto la sveglia: domani 07:00. Solo per questa volta.",
             "Niente sveglia: domani 07:30, domani 21:00.",
-            "Nessuna sveglia suona nelle prossime 24 ore.",
+            "Domani non suona nessuna sveglia.",
         ]
     );
     let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(2500), vec![]));
     assert!(rang(&r).is_empty() && passed(&r).is_empty());
     let r = run_setup(f.setup(&Fake::at(seven() + 86_400 - 1), quiet(2500), vec![]));
     assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// Said at six in the morning, today's alarm rings all the same: by voice and by the agent.
+#[test]
+fn tomorrow_said_before_today_s_alarm() {
+    let f = Files::new("at-six", &[(7, 0, EVERY_DAY)]);
+    let (_, said) = said_at_home(&f, seven() - 3600, &["domani non svegliarmi"]);
+    assert_eq!(said, ["Niente sveglia: domani 07:00."]);
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(2500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+
+    let f = Files::new("at-six-agent", &[(7, 0, EVERY_DAY), (8, 0, EVERY_DAY)]);
+    let mut s = f.setup(&Fake::at(seven() - 3600), quiet(2500), vec![]);
+    asked_by_the_brain(&mut s, vec![(1000, Ask::SkipTomorrow)]);
+    let tomorrow = home_companion::usage::local_day(seven() + 86_400);
+    let skipped = |t: &str| json!({"done": "skipped", "time": t, "date": tomorrow});
+    let all = json!({"all": [skipped("07:00"), skipped("08:00")]});
+    assert_eq!(told(&run_setup(s)), [all]);
 }
 
 /// One that is to ring again is the next: skipped, or cancelled, it goes and the others stay.

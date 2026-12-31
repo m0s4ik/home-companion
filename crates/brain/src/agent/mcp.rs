@@ -71,7 +71,8 @@ impl Brain {
                 description: "The alarms that are on the device (a new one: alarm). action list: which are \
                               on and when they ring next; cancel: the one at time ('togli la sveglia \
                               delle 7'; one that repeats only skips its next time); skip_next: the next \
-                              one does not ring, once ('salta la sveglia di domani'); stop: what was ringing when the \
+                              one does not ring, once ('salta la prossima sveglia'); skip_tomorrow: all of tomorrow's do not ring \
+                              ('domani non svegliarmi'); stop: what was ringing when the \
                               user began to talk is over ('sono sveglio', 'spegni la sveglia'); without \
                               it, or snooze, it rings again; snooze: what was \
                               ringing when the user began to talk rings again in minutes ('ancora 20 \

@@ -15,6 +15,7 @@
 //! | of `timer_change` | `{"name", "left_s", "paused"}` |
 //! | `list` | `{"alarms": [...]}` |
 //! | `cancel`, `skip_next` | `{"done": "gone"\|"skipped"\|"already_skipped"\|"stopped"\|"not_again", "time", "date"}` (`date` with the first three) |
+//! | `skip_tomorrow` | as `skip_next`; more than one: `{"all": [those]}` |
 //! | `set_radio` (the `alarm` tool, with the radio) | `{"set": "07:00", "station": name or null}` (null: none to play, the bell) |
 //! | `stop` | `{"done": "stopped", "time"}` |
 //! | `snooze` | `{"snoozed_minutes": N}` |
@@ -48,6 +49,8 @@ pub enum Action {
     /// The alarm at this time.
     Cancel(u8, u8),
     SkipNext,
+    /// All of tomorrow's.
+    SkipTomorrow,
     /// What was ringing when the user began to talk stays stopped.
     Stop,
     /// The same rings again; None: after the minutes chosen on the device.
@@ -55,7 +58,14 @@ pub enum Action {
 }
 
 /// The `alarms` tool's actions.
-pub const ACTIONS: [&str; 5] = ["list", "cancel", "skip_next", "stop", "snooze"];
+pub const ACTIONS: [&str; 6] = [
+    "list",
+    "cancel",
+    "skip_next",
+    "skip_tomorrow",
+    "stop",
+    "snooze",
+];
 
 /// The longest snooze, in minutes.
 pub const MAX_SNOOZE: i64 = 180;
@@ -109,6 +119,7 @@ impl Action {
                 Action::Cancel(h, m)
             }
             "skip_next" => Action::SkipNext,
+            "skip_tomorrow" => Action::SkipTomorrow,
             "stop" => Action::Stop,
             "snooze" => match args.get("minutes").filter(|m| !m.is_null()) {
                 None => Action::Snooze(None),
@@ -118,14 +129,16 @@ impl Action {
                         .ok_or("minutes: 1 to 180")?,
                 )),
             },
-            _ => return Err("action: list, cancel, skip_next, stop or snooze".into()),
+            _ => {
+                return Err("action: list, cancel, skip_next, skip_tomorrow, stop or snooze".into());
+            }
         })
     }
 
     /// An alarm will not ring because of it: only if the user's sentence has one of these words.
     pub fn needs(&self) -> Option<&'static [&'static str]> {
         match self {
-            Action::Cancel(..) | Action::SkipNext => Some(ASK_ALARM),
+            Action::Cancel(..) | Action::SkipNext | Action::SkipTomorrow => Some(ASK_ALARM),
             Action::Stop => Some(ASK_STOP),
             _ => None,
         }
@@ -148,6 +161,7 @@ impl Action {
                 e
             }
             Action::SkipNext => alarms("skip_next"),
+            Action::SkipTomorrow => alarms("skip_tomorrow"),
             Action::Stop => alarms("stop"),
             Action::Snooze(minutes) => {
                 let mut e = alarms("snooze");
@@ -268,6 +282,12 @@ pub fn fact(r: &Value) -> Result<Value, String> {
                 crate::safety::sanitize(other, 40)
             ),
         });
+    }
+    if let Some(all) = r.get("all").and_then(Value::as_array) {
+        let facts: Result<Vec<String>, String> = (all.iter().take(20))
+            .map(|one| fact(one).map(|f| f.as_str().unwrap_or("").to_string()))
+            .collect();
+        return Ok(json!(facts?.join(" ")));
     }
     if r.get("alarms").is_some() {
         return Ok(json!(match alarms(r) {
@@ -428,6 +448,16 @@ mod tests {
         assert!(done("gone").contains("cancelled"));
         assert!(done("skipped").contains("only that once"));
         assert!(done("already_skipped").starts_with("Nothing was changed"));
+        let two = json!({"all": [
+            {"done": "gone", "time": "07:00", "date": "2027-01-15"},
+            {"done": "skipped", "time": "08:00", "date": "2027-01-15"},
+        ]});
+        let two = fact(&two).unwrap();
+        assert!(
+            ["07:00", "08:00"]
+                .iter()
+                .all(|t| two.as_str().unwrap().contains(t))
+        );
         assert!(done("stopped").contains("is stopped"));
         assert!(done("not_again").contains("does not ring again"));
     }

@@ -25,6 +25,8 @@ pub enum Ask {
     Cancel(u8, u8),
     /// The next one.
     SkipNext,
+    /// All of tomorrow's.
+    SkipTomorrow,
     /// Not a question: the day in words, asked with `briefing.now` (core/morning.rs).
     Briefing(String),
     /// What was ringing stays stopped: they are awake.
@@ -64,6 +66,7 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
             (h < 24 && m < 60).then_some(ask)?
         }
         ("alarms", "skip_next") => Ask::SkipNext,
+        ("alarms", "skip_tomorrow") => Ask::SkipTomorrow,
         ("alarms", "stop") => Ask::Stop,
         ("alarms", "snooze") => Ask::Snooze(match v.get("minutes") {
             None => None,
@@ -128,6 +131,7 @@ mod tests {
                     Ask::Briefing("Sunny, up to 24 degrees. The dentist at 15:00.".into())
                 ),
                 (24, Ask::Stop),
+                (25, Ask::SkipTomorrow),
             ]
         );
         for bad in [
