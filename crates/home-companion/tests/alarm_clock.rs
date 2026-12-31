@@ -318,21 +318,26 @@ fn an_alarm_deleted_does_not_ring_again() {
     assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
 }
 
-/// "+1 minute" on a timer: a timer again.
+/// "+1 minute" on what rings: each timer again, by its own name.
 #[test]
-fn a_timer_has_one_more_minute() {
+fn timers_that_ring_together_have_one_more_minute_each() {
     let presses = vec![
         press(When::View(Phase::Home), 100, || {
-            UiEvent::TimerStart(1, Some("Pasta".into()))
+            UiEvent::TimerStart(2, Some("Pasta".into()))
         }),
-        press(When::View(Phase::Ringing), 500, snooze),
+        press(When::Ms(0), 0, || {
+            UiEvent::TimerStart(2, Some("Eggs".into()))
+        }),
+        press(When::View(Phase::Ringing), 1500, snooze),
     ];
-    let r = run_setup(Setup::new(quiet(4000), presses));
+    let r = run_setup(Setup::new(quiet(6000), presses));
     let last = r.ui.iter().rev().find_map(|c| match c {
-        UiCommand::Timers(t) => t.first().map(|t| t.name.clone()),
+        UiCommand::Timers(t) => Some(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()),
         _ => None,
     });
-    assert_eq!(last.as_deref(), Some("Pasta"));
+    let mut last = last.unwrap();
+    last.sort();
+    assert_eq!(last, ["Eggs", "Pasta"]);
     assert!(snoozed(&r).is_empty());
 }
 

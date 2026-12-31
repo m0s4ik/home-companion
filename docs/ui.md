@@ -280,7 +280,7 @@ its ring and the gold fill) and No stays a target that wins.
   try again; home after 6 s. A conversation is drawn over any page and leaves it as it was.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
-  stop"; band "+1 minute" (a new local timer of one minute with the same name; for an alarm "Snooze 10 min", as long as
+  stop"; band "+1 minute" (each timer that rings again for a minute, with its own name; for an alarm "Snooze 10 min", as long as
   chosen) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
