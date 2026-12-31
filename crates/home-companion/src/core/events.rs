@@ -362,6 +362,12 @@ impl MicControl {
         self.stop.load(Ordering::Acquire)
     }
 
+    /// The stop words are wanted, and the microphone is on. Also while it streams: that is a wake
+    /// word being checked over what they stop.
+    pub fn hears_stop(&self) -> bool {
+        self.stop_listening() && self.mode() != MicMode::Off
+    }
+
     pub fn set_sounding(&self, on: bool) {
         self.sounding.store(on, Ordering::Relaxed);
     }

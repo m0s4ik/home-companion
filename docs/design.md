@@ -376,7 +376,7 @@ poses, colours, phrases and sounds at run time.
     detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
     when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only
     estimated. Else it needs the check, and without the helper is ignored. While the check runs (0.4 to 0.8 s) his voice is silent, and the stop words
-    are not listened for: a detection that is dropped leaves a hole that long in the answer. The detector already ran
+    are listened for as before (the wake word's model rests meanwhile): a detection that is dropped leaves a hole that long in the answer. The detector already ran
     while he spoke, so only the check is new, once per detection.
   - **His voice before the new sentence**: who goes straight on ("Okay Alfred, turn off the light") must not lose a
     word, so what is heard from 0.1 s before the detection is kept (it comes at most 0.1 s after the name, in the
