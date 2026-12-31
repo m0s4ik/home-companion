@@ -339,6 +339,45 @@ fn mdi_names_map_to_known_icons() {
     }
 }
 
+/// The notices of appointments have their own places.
+#[test]
+fn notices_push_out_no_card_of_home_assistant() {
+    let t0 = Instant::now();
+    let mut c = HaCards::default();
+    let mut show = |id: String| {
+        c.apply(
+            CardEvent::Show(HaCard {
+                id: Some(id),
+                ..Default::default()
+            }),
+            t0,
+        );
+    };
+    for i in 0..MAX_HA_CARDS {
+        show(format!("ha-{i}"));
+    }
+    for i in 0..5 {
+        show(format!("{}{i}", crate::ui::agenda::CARD));
+    }
+    let notices = |c: &HaCards| {
+        (0..5)
+            .filter(|i| c.has(&format!("{}{i}", crate::ui::agenda::CARD)))
+            .collect::<Vec<_>>()
+    };
+    assert!((0..MAX_HA_CARDS).all(|i| c.has(&format!("ha-{i}"))));
+    assert_eq!(notices(&c), [2, 3, 4]);
+    // Nor does one of Home Assistant's a notice.
+    c.apply(
+        CardEvent::Show(HaCard {
+            id: Some("ha-new".into()),
+            ..Default::default()
+        }),
+        t0,
+    );
+    assert!(!c.has("ha-0") && c.has("ha-new"));
+    assert_eq!(notices(&c), [2, 3, 4]);
+}
+
 #[test]
 fn ha_cards_come_after_messages() {
     let (of, more) = words();

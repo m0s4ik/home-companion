@@ -380,8 +380,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_later_again(&self, f: impl Fn() + 'static);
     /// The page scrolled to its end (demo).
     fn set_scheduled_at_end(&self, on: bool);
-    /// The agenda's page: its rows, from when it is, what it says without any (agenda.rs).
-    fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str);
+    /// The agenda's page: its rows, whether it is out of date, what it says without any and when
+    /// some were left out (agenda.rs).
+    fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str, more: &str);
     /// The notice before an appointment, in words, and its keys.
     fn set_agenda_notice(&self, text: &str);
     fn on_agenda_notice_step(&self, f: impl Fn(i32) + 'static);
@@ -429,8 +430,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_ask(&self, shown: bool, title: &str, text: &str, left: f32);
     fn set_ask_left(&self, left: f32);
     /// A yes came (spoken or touched): the question's window says "Doing it…" under the
-    /// devices' names (`title`), Cancel only (gone once touched: `cancelled`), until its done
-    /// goes on in the same window.
+    /// devices' names (`title`), Cancel only (gone once touched, or when nothing can put it
+    /// back: `cancelled`), until its done goes on in the same window.
     fn set_ask_working(&self, on: bool, title: &str, cancelled: bool);
     /// The done pop-up goes on from the question's window (its size and place).
     fn set_done_from_ask(&self, on: bool);

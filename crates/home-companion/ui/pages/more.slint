@@ -19,6 +19,8 @@ import { SoundsState } from "../state/sounds.slint";
 // "Altro": every place that is used, as tiles, eight at most (docs/ui.md); what is set up is in
 // Settings. Home Assistant's view stays in the left slot, where it is on the home.
 export component MorePage inherits Rectangle {
+    // Held to its room the agenda is behind the PIN, and the other pages of its tile are not.
+    property <bool> agenda: AgendaState.calendars && !AppState.pages-locked;
     PageHeader {
         x: Grid.col-x;
         y: Grid.header-y;
@@ -137,11 +139,11 @@ export component MorePage inherits Rectangle {
             compact: root.compact;
             dense: root.dense;
             icon: Icons.calendar-clock-48;
-            label: AgendaState.calendars ? AppState.t.agenda : AppState.t.scheduled;
-            status: AgendaState.calendars ? AgendaState.tile : SettingsState.tile-reminders;
+            label: root.agenda ? AppState.t.agenda : AppState.t.scheduled;
+            status: root.agenda ? AgendaState.tile : SettingsState.tile-reminders;
             clicked => {
                 AppState.page-back = "altro";
-                AppState.page = AgendaState.calendars ? "agenda" : "reminders";
+                AppState.page = root.agenda ? "agenda" : "reminders";
             }
         }
         if ListsState.shopping-on: Tile {

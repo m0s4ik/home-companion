@@ -29,7 +29,7 @@ export global AskState {
     // The devices' names under the question (several), or "".
     in property <string> ask-names: "";
     // A yes came (spoken or touched): the same window says "Doing it…" under the devices'
-    // names, Cancel only (gone once touched: `ask-cancelled`), until its done goes on in it.
+    // names, Cancel only (gone once touched, or when nothing can put it back: `ask-cancelled`), until its done goes on in it.
     in property <bool> ask-working: false;
     in property <string> ask-working-title: "";
     in property <bool> ask-cancelled: false;

@@ -255,8 +255,10 @@ pub fn icon_kind(icon: Option<&str>) -> &'static str {
     }
 }
 
-/// At most this many cards from Home Assistant are kept (the oldest go first).
+/// At most this many cards from Home Assistant are kept (the oldest go first), and as many notices
+/// of appointments ([`super::agenda::CARD`]) besides: neither pushes out the other.
 pub const MAX_HA_CARDS: usize = 6;
+const MAX_NOTICES: usize = 3;
 
 #[derive(Debug, Clone)]
 struct HaEntry {
@@ -288,9 +290,17 @@ impl HaCards {
                 match same {
                     Some(i) => self.items[i] = entry,
                     None => {
+                        let notice = |e: &HaEntry| {
+                            let id = e.card.id.as_deref().unwrap_or("");
+                            id.starts_with(super::agenda::CARD)
+                        };
+                        let own = notice(&entry);
+                        let max = if own { MAX_NOTICES } else { MAX_HA_CARDS };
                         self.items.push(entry);
-                        if self.items.len() > MAX_HA_CARDS {
-                            self.items.remove(0);
+                        let alike = |e: &&HaEntry| notice(e) == own;
+                        if self.items.iter().filter(alike).count() > max {
+                            let oldest = self.items.iter().position(|e| notice(e) == own);
+                            oldest.map(|i| self.items.remove(i));
                         }
                     }
                 }

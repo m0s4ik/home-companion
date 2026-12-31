@@ -99,6 +99,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: false,
                 cancels: false,
+                undo: true,
             },
             BrainMsg::ConfirmPending {
                 id: 42,
@@ -109,24 +110,28 @@ fn contract_events_parse() {
                 yes: Some(true),
                 via: "voice_reflex".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 42,
                 yes: Some(true),
                 via: "screen".into(),
                 failed: vec!["Living room blind".into()],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 43,
                 yes: Some(false),
                 via: "stop".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 44,
                 yes: None,
                 via: "timeout".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ShowView(View::Path("/lovelace/energy".into())),
             BrainMsg::ShowView(View::Camera("camera.front_door".into())),
@@ -161,6 +166,7 @@ fn contract_events_parse() {
                 needs_pin: true,
                 later: false,
                 cancels: false,
+                undo: false,
             },
             BrainMsg::Confirm {
                 id: 46,
@@ -170,6 +176,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: true,
                 cancels: false,
+                undo: true,
             },
             BrainMsg::Later(Later::Set {
                 id: LATER.into(),
@@ -203,6 +210,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: true,
                 cancels: true,
+                undo: false,
             },
             BrainMsg::Later(Later::NotCancelled {
                 name: "Living room blind to 20%".into(),
@@ -211,14 +219,17 @@ fn contract_events_parse() {
             BrainMsg::Later(Later::NotAsked {
                 question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
             }),
-            BrainMsg::Agenda(vec![AgendaItem {
-                start: 1_794_150_000,
-                end: 1_794_153_600,
-                all_day: false,
-                title: "Dentist".into(),
-                calendar: "calendar.family".into(),
-                calendar_name: "Family".into(),
-            }]),
+            BrainMsg::Agenda {
+                more: false,
+                items: vec![AgendaItem {
+                    start: 1_794_150_000,
+                    end: 1_794_153_600,
+                    all_day: false,
+                    title: "Dentist".into(),
+                    calendar: "calendar.family".into(),
+                    calendar_name: "Family".into(),
+                }]
+            },
             BrainMsg::Changed(Changed {
                 id: 48,
                 entity_id: "calendar.family".into(),
@@ -227,6 +238,28 @@ fn contract_events_parse() {
                 state: None,
                 undo: false,
             }),
+            BrainMsg::Confirm {
+                id: 49,
+                text: "Add \"Dentist\" on Thursday, January 7 at 15:00 to the calendar Family?"
+                    .into(),
+                names: vec!["Dentist".into()],
+                expires_at: 1_794_150_045,
+                needs_pin: false,
+                later: true,
+                cancels: false,
+                undo: false,
+            },
+            BrainMsg::ConfirmDone {
+                id: 49,
+                yes: Some(true),
+                via: "screen".into(),
+                failed: vec!["Dentist".into()],
+                unsure: true,
+            },
+            BrainMsg::Agenda {
+                more: true,
+                items: vec![],
+            },
         ]
     );
     for unknown in [
@@ -476,7 +509,7 @@ fn the_agenda_is_bounded() {
     let item = serde_json::json!({"start": 1, "title": format!("a\nb{}", "x".repeat(200)),
         "calendar_name": "n".repeat(90)});
     let v = serde_json::json!({"event": "agenda", "items": vec![item; 60]});
-    let Some(BrainMsg::Agenda(a)) = parse_event(v) else {
+    let Some(BrainMsg::Agenda { items: a, .. }) = parse_event(v) else {
         panic!()
     };
     assert_eq!(a.len(), 40);

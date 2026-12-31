@@ -17,6 +17,9 @@ pub const DAYS: i64 = 7;
 /// The notice before an appointment, in minutes; 0: none, as it is at first.
 pub const LEADS: [u32; 6] = [0, 5, 10, 15, 30, 60];
 
+/// At most this many appointments on the page: a long one is on each of its days.
+const ON_PAGE: usize = 80;
+
 /// The notice's card stays this long after the appointment has begun.
 const AFTER_S: i64 = 5 * 60;
 
@@ -52,18 +55,25 @@ pub fn lead_text(lead: u32, off: &str) -> String {
     }
 }
 
-/// The appointments still to come, each with the day it is shown on (0 today, at most 6): what
-/// has begun is today's. The day's whole ones first, then by the hour.
+/// The appointments still to come, each with the day it is shown on (0 today, at most 6): one of
+/// several days is on each of those left. The day's whole ones first, then by the hour.
 fn by_day<'a>(items: &'a [AgendaItem], now: i64, local: Local) -> Vec<(i64, &'a AgendaItem)> {
     let today = local(now).1;
     let mut v: Vec<(i64, &AgendaItem)> = items
         .iter()
         .filter(|e| to_come(e.all_day, e.start, e.end, now))
-        .map(|e| ((local(e.start).1 - today).max(0), e))
-        .filter(|(d, _)| *d < DAYS)
+        .flat_map(|e| {
+            let day = |t: i64| local(t).1 - today;
+            (day(e.start).max(0)..=day(last_moment(e)).min(DAYS - 1)).map(move |d| (d, e))
+        })
         .collect();
     v.sort_by_key(|(d, e)| (*d, !e.all_day, e.start));
     v
+}
+
+/// Its last second. The end is not of it: midnight belongs to the day before.
+fn last_moment(e: &AgendaItem) -> i64 {
+    e.end.max(e.start + 1) - 1
 }
 
 /// How many are left today.
@@ -86,8 +96,7 @@ pub struct Row {
 /// When an appointment shown on day `offset` from today is.
 fn when(e: &AgendaItem, offset: i64, now: i64, l: &Locale, local: Local) -> String {
     let shown = local(now).1 + offset;
-    // The end is not of it: midnight belongs to the day before.
-    let last = e.end.max(e.start + 1) - 1;
+    let last = last_moment(e);
     let until = |word: &str, t: &str| l.text(word).replace("{t}", t);
     if local(last).1 > shown && (e.all_day || local(e.start).1 < shown) {
         until("agenda_until_day", &short_date(l, last))
@@ -100,39 +109,56 @@ fn when(e: &AgendaItem, offset: i64, now: i64, l: &Locale, local: Local) -> Stri
     }
 }
 
-fn day_title(offset: i64, e: &AgendaItem, now: i64, l: &Locale, local: Local) -> String {
+fn day_title(offset: i64, now: i64, l: &Locale, local: Local) -> String {
     match offset {
         0 => l.text("today").to_string(),
         1 => l.text("agenda_tomorrow").to_string(),
         _ => {
             // 1970-01-01 was a Thursday; the locale's days start on Sunday.
-            let day = &l.days[(local(now).1 + offset + 4).rem_euclid(7) as usize];
+            let number = local(now).1 + offset;
+            let day = &l.days[(number + 4).rem_euclid(7) as usize];
+            // A moment of that day, also the week the clock changes.
+            let near = now + offset * 86400;
+            let t = [near, near - 3600, near + 3600];
+            let t = t
+                .into_iter()
+                .find(|t| local(*t).1 == number)
+                .unwrap_or(near);
             let mut c = day.chars();
             let first: String = c.next().into_iter().flat_map(char::to_uppercase).collect();
-            format!("{first}{} {}", c.as_str(), short_date(l, e.start))
+            format!("{first}{} {}", c.as_str(), short_date(l, t))
         }
     }
 }
 
-/// The page's rows.
-pub fn rows(items: &[AgendaItem], now: i64, l: &Locale, local: Local) -> Vec<Row> {
+/// What it is; "busy" for one whose title the calendar does not give.
+pub fn title_of(title: &str, l: &Locale) -> String {
+    match title {
+        "" => l.text("agenda_busy").to_string(),
+        t => t.to_string(),
+    }
+}
+
+/// The page's rows, and whether some were left out.
+pub fn rows(items: &[AgendaItem], now: i64, l: &Locale, local: Local) -> (Vec<Row>, bool) {
     let mut out = Vec::new();
     let mut day = None;
-    for (offset, e) in by_day(items, now, local) {
+    let all = by_day(items, now, local);
+    for &(offset, e) in all.iter().take(ON_PAGE) {
         if day.replace(offset) != Some(offset) {
             out.push(Row {
-                day: day_title(offset, e, now, l, local),
+                day: day_title(offset, now, l, local),
                 ..Row::default()
             });
         }
         out.push(Row {
             day: String::new(),
             when: when(e, offset, now, l, local),
-            title: e.title.clone(),
+            title: title_of(&e.title, l),
             calendar: e.calendar_name.clone(),
         });
     }
-    out
+    (out, all.len() > ON_PAGE)
 }
 
 /// An appointment's card: the same for the same appointment, another when it is moved.
@@ -194,23 +220,42 @@ pub fn notices_due(
 pub struct Agenda {
     /// None: not read since the start (nothing of it is kept on disk).
     pub items: Option<Vec<AgendaItem>>,
+    /// The calendars have more than the brain sends.
+    pub more: bool,
     /// Minutes before an appointment ([`LEADS`]).
     pub lead: u32,
-    /// Home Assistant answers; when it stopped, if it ever did.
-    pub up: bool,
-    pub lost: Option<i64>,
+    /// Home Assistant answers, and the brain, which reads the calendars; when one of the two
+    /// stopped, if they ever did both.
+    hub: bool,
+    brain: bool,
+    lost: Option<i64>,
     /// The notices given (their cards), and when they were last looked for.
     told: Vec<String>,
     looked: Option<i64>,
 }
 
 impl Agenda {
+    /// What is on the page is kept up to date.
+    fn up(&self) -> bool {
+        self.hub && self.brain
+    }
+
     /// Home Assistant's connection came or went.
-    pub fn link(&mut self, up: bool, now: i64) {
-        if self.up && !up {
+    pub fn link(&mut self, hub: bool, now: i64) {
+        self.links(hub, self.brain, now);
+    }
+
+    /// The brain, or the connection to it, came or went.
+    pub fn brain(&mut self, brain: bool, now: i64) {
+        self.links(self.hub, brain, now);
+    }
+
+    fn links(&mut self, hub: bool, brain: bool, now: i64) {
+        let was = self.up();
+        (self.hub, self.brain) = (hub, brain);
+        if was && !self.up() {
             self.lost = Some(now);
         }
-        self.up = up;
     }
 
     /// The notices due now, and the cards of appointments that are not there any more.
@@ -243,11 +288,12 @@ impl Agenda {
         (due, gone)
     }
 
-    /// The line over the page: from when it is, while Home Assistant does not answer.
+    /// The line over the page: since when Home Assistant does not answer.
     pub fn note(&self, l: &Locale, local: Local) -> String {
-        match (&self.items, self.up, self.lost) {
-            (Some(_), false, Some(t)) => l.text("agenda_as_of").replace("{t}", &local(t).0),
-            (Some(_), false, None) | (None, false, _) => l.text("agenda_offline").to_string(),
+        match (&self.items, self.up(), self.lost) {
+            (Some(_), false, Some(t)) => l.text("agenda_since").replace("{t}", &local(t).0),
+            (Some(_), false, None) => l.text("agenda_offline").to_string(),
+            (None, ..) if !self.hub => l.text("agenda_offline").to_string(),
             _ => String::new(),
         }
     }
@@ -255,7 +301,7 @@ impl Agenda {
     /// What the page says without a row; "nothing" only when it was read. `calendars`: Home
     /// Assistant has some.
     pub fn empty(&self, l: &Locale, calendars: bool) -> String {
-        let key = match (&self.items, self.up) {
+        let key = match (&self.items, self.hub) {
             (_, true) if !calendars => "agenda_no_calendars",
             (Some(_), _) => "agenda_empty",
             (None, true) => "agenda_reading",

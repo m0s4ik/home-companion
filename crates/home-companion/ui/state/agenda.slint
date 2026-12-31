@@ -13,10 +13,12 @@ export struct AgendaRow {
 
 export global AgendaState {
     in property <[AgendaRow]> rows: [];
-    // From when it is while Home Assistant does not answer ("" now).
+    // Since when Home Assistant does not answer ("" now).
     in property <string> note: "";
     // What it says without a row.
     in property <string> empty: "";
+    // Under the rows, when some were left out.
+    in property <string> more: "";
     // The notice before an appointment ("Off", "10 min"), and its keys.
     in property <string> notice: "";
     callback notice-step(int);

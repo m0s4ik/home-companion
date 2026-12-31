@@ -83,6 +83,10 @@ pub struct AskCard {
     takes_long: bool,
     /// It is whether to cancel commands for later ([`HouseCards::cancels`]).
     pub cancels: bool,
+    /// What its yes does cannot be put back ([`HouseCards::for_good`]).
+    for_good: bool,
+    /// Its Cancel has gone, and the screen has heard ([`HouseCards::tick`]).
+    past: bool,
     /// When it came (unix seconds), for the countdown's full length.
     since: f64,
     /// Yes or No touched then (unix seconds): further taps are ignored.
@@ -158,9 +162,17 @@ impl AskCard {
         names.join("\n")
     }
 
-    /// Cancel was touched too late for a no: the window waits for the "done" to undo it.
-    pub fn undo_wanted(&self) -> bool {
-        self.undo_wanted
+    /// A spoken yes still in its seconds, at `now_ms`: a no is in time.
+    fn no_in_time(&self, now_ms: i64) -> bool {
+        !self.tapped_yes
+            && self.tapped.is_none()
+            && self.pending_until_ms.is_some_and(|u| now_ms < u)
+    }
+
+    /// Whether Cancel is on the window while it works: not once touched, and for what cannot be
+    /// put back only in a spoken yes's seconds.
+    pub fn can_cancel(&self, now_ms: i64) -> bool {
+        self.working() && !self.undo_wanted && (!self.for_good || self.no_in_time(now_ms))
     }
 
     /// When it closes by itself (unix seconds): the brain should have closed it before.
@@ -335,20 +347,17 @@ impl HouseCards {
                 Cancel::Nothing
             };
         };
-        if !a.working() || a.undo_wanted {
+        if !a.can_cancel(now_ms) {
             return Cancel::Nothing;
         }
-        match a.pending_until_ms {
-            Some(u) if !a.tapped_yes && a.tapped.is_none() && now_ms < u => {
-                // Should the no come too late (the brain ran it already), its done is undone.
-                a.tapped = Some(now_ms as f64 / 1000.0);
-                a.undo_wanted = true;
-                Cancel::No(a.id)
-            }
-            _ => {
-                a.undo_wanted = true;
-                Cancel::Later
-            }
+        let no = a.no_in_time(now_ms);
+        a.undo_wanted = true;
+        if no {
+            // Should the no come too late (the brain ran it already), its done is undone.
+            a.tapped = Some(now_ms as f64 / 1000.0);
+            Cancel::No(a.id)
+        } else {
+            Cancel::Later
         }
     }
 
@@ -405,6 +414,8 @@ impl HouseCards {
             needs_pin,
             takes_long: keep.as_ref().is_some_and(|a| a.takes_long),
             cancels: keep.as_ref().is_some_and(|a| a.cancels),
+            for_good: keep.as_ref().is_some_and(|a| a.for_good),
+            past: keep.as_ref().is_some_and(|a| a.past),
             since: keep.as_ref().map_or(now_unix, |a| a.since),
             tapped: keep.as_ref().and_then(|a| a.tapped),
             pending_until_ms: keep.as_ref().and_then(|a| a.pending_until_ms),
@@ -427,6 +438,14 @@ impl HouseCards {
     pub fn cancels(&mut self, id: i64) {
         if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
             a.cancels = true;
+        }
+    }
+
+    /// What the yes to the question `id`, just come, does cannot be put back: no Cancel once it is
+    /// being carried out.
+    pub fn for_good(&mut self, id: i64) {
+        if let Some(a) = self.ask.as_mut().filter(|a| a.id == id) {
+            a.for_good = true;
         }
     }
 
@@ -538,7 +557,7 @@ impl HouseCards {
         }
     }
 
-    /// Cards whose time is over go: true if one went.
+    /// Cards whose time is over go, and the Cancel of what cannot be put back: true if one went.
     pub fn tick(&mut self, now: Instant, now_unix: f64) -> bool {
         let mut gone = false;
         if self.done.as_ref().is_some_and(|d| now >= d.until) {
@@ -550,6 +569,11 @@ impl HouseCards {
                 d.popup_until = None;
                 gone = true;
             }
+        }
+        let now_ms = (now_unix * 1000.0) as i64;
+        if let Some(a) = self.ask.as_mut().filter(|a| a.for_good && !a.past) {
+            a.past = a.working() && !a.can_cancel(now_ms);
+            gone |= a.past;
         }
         if let Some(id) = self
             .ask

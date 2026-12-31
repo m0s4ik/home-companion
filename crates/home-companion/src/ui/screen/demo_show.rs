@@ -56,7 +56,9 @@ impl<S: Screen> Ui<S> {
             what if what.starts_with("agenda") => {
                 let mut a = self.agenda.borrow_mut();
                 a.lead = 10;
+                a.brain(true, DEMO_NOW as i64);
                 a.link(true, DEMO_NOW as i64);
+                a.more = what == "agenda-end";
                 a.items = Some(match what {
                     "agenda-empty" => Vec::new(),
                     _ => demo_agenda(l),

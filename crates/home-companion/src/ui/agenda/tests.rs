@@ -74,6 +74,38 @@ fn grouped_by_day_the_whole_ones_first() {
     assert_eq!(left_today(&items, now, &utc), 3);
 }
 
+/// On each of the days it covers, of the seven; its notice stays one.
+#[test]
+fn several_days_are_on_each_of_them() {
+    let now = MON + 10 * H;
+    let days = |e: AgendaItem| -> Vec<i64> {
+        by_day(&[e], now, &utc)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect()
+    };
+    assert_eq!(days(whole(MON - DAY, 4, "trip")), [0, 1, 2]);
+    assert_eq!(days(whole(MON + 5 * DAY, 9, "holidays")), [5, 6]);
+    assert_eq!(
+        days(ev(MON + DAY + 22 * H, MON + 2 * DAY + 2 * H, "night")),
+        [1, 2]
+    );
+    assert_eq!(
+        days(ev(MON + DAY + 22 * H, MON + 2 * DAY, "till midnight")),
+        [1]
+    );
+    assert!(days(whole(MON + 7 * DAY, 2, "too far")).is_empty());
+    let night = [ev(now + 600, now + 2 * DAY, "night")];
+    assert_eq!(notices_due(&night, now, 10, Some(now - 60), &[]).len(), 1);
+    // Forty of a week each: the page does not grow without an end.
+    let l = english();
+    let many: Vec<_> = (0..40).map(|_| whole(MON, 7, "")).collect();
+    let (page, cut) = rows(&many, now, &l, &utc);
+    assert!(cut && page.iter().filter(|r| r.day.is_empty()).count() == ON_PAGE);
+    assert_eq!(page[1].title, l.text("agenda_busy"));
+    assert!(!rows(&many[..2], now, &l, &utc).1);
+}
+
 /// The days are the wall's, also the week the clock changes.
 #[test]
 fn the_days_when_the_clock_changes() {
@@ -110,6 +142,7 @@ fn the_page_says_the_day_and_the_hour() {
         ev(MON + 3 * DAY + 9 * H, MON + 3 * DAY + 10 * H, "dentist"),
     ];
     let got: Vec<(String, String, String)> = rows(&items, now, &l, &utc)
+        .0
         .into_iter()
         .map(|r| (r.day, r.when, r.title))
         .collect();
@@ -125,10 +158,15 @@ fn the_page_says_the_day_and_the_hour() {
     assert_eq!(got[3], row("until 11:00", "night shift"));
     assert_eq!(got[4], row("15:00", "party"));
     assert_eq!(got[5], day("Tomorrow"));
-    assert_eq!(got[6], row("09:00", "school"));
-    assert!(got[7].0.starts_with("Thursday "), "{got:?}");
-    assert_eq!(got[8], row("09:00", "dentist"));
-    assert_eq!(got.len(), 9);
+    // The trip's other days, and the party's end.
+    assert_eq!(got[6].2, "trip");
+    assert_eq!(got[7], row("until 01:00", "party"));
+    assert_eq!(got[8], row("09:00", "school"));
+    assert!(got[9].0.starts_with("Wednesday "), "{got:?}");
+    assert_eq!(got[10], row("all day", "trip"));
+    assert!(got[11].0.starts_with("Thursday "), "{got:?}");
+    assert_eq!(got[12], row("09:00", "dentist"));
+    assert_eq!(got.len(), 13);
 }
 
 #[test]
@@ -187,6 +225,7 @@ fn what_an_empty_page_says() {
     let mut a = Agenda::default();
     assert_eq!(a.empty(&l, false), "");
     assert_eq!(a.note(&l, &utc), l.text("agenda_offline"));
+    a.brain(true, MON);
     a.link(true, MON);
     assert_eq!(a.empty(&l, true), l.text("agenda_reading"));
     assert_eq!(a.empty(&l, false), l.text("agenda_no_calendars"));
@@ -196,6 +235,13 @@ fn what_an_empty_page_says() {
     a.link(false, MON + 10 * H + 40 * 60);
     a.link(false, MON + 12 * H);
     assert!(a.note(&l, &utc).contains("10:40"));
+    a.link(true, MON + 13 * H);
+    assert_eq!(a.note(&l, &utc), "");
+    // The brain reads the calendars: without it nothing is up to date either.
+    a.brain(false, MON + 14 * H);
+    a.link(false, MON + 15 * H);
+    a.link(true, MON + 16 * H);
+    assert!(a.note(&l, &utc).contains("14:00"));
 }
 
 #[test]

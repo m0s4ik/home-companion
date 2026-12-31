@@ -31,7 +31,8 @@ impl<S: Screen> Ui<S> {
     pub(super) fn wire_agenda(self: &Rc<Self>) {
         let ui = Rc::downgrade(self);
         self.screen.on_agenda_notice_step(move |d| {
-            if let Some(ui) = ui.upgrade() {
+            // Whoever may not open the page does not change what is on it.
+            if let Some(ui) = ui.upgrade().filter(|ui| ui.page_allowed(PAGE)) {
                 let lead = agenda::step(ui.agenda.borrow().lead, d);
                 let _ = model::set(&*ui, "agenda_notice", &json!(agenda::lead_key(lead)));
             }
@@ -63,11 +64,16 @@ impl<S: Screen> Ui<S> {
         let l = self.locale.borrow();
         let a = self.agenda.borrow();
         let now = self.now() as i64;
-        let rows = agenda::rows(a.items.as_deref().unwrap_or(&[]), now, &l, &local_hm);
+        let (rows, cut) = agenda::rows(a.items.as_deref().unwrap_or(&[]), now, &l, &local_hm);
         self.screen.set_agenda(
             &rows,
             &a.note(&l, &local_hm),
             &a.empty(&l, self.has_calendars()),
+            if a.more || cut {
+                l.text("agenda_more")
+            } else {
+                ""
+            },
         );
     }
 
@@ -102,8 +108,11 @@ impl<S: Screen> Ui<S> {
     }
 
     /// The brain read the calendars.
-    pub(super) fn agenda_read(&self, items: Vec<AgendaItem>) {
-        self.agenda.borrow_mut().items = Some(items);
+    pub(super) fn agenda_read(&self, items: Vec<AgendaItem>, more: bool) {
+        {
+            let mut a = self.agenda.borrow_mut();
+            (a.items, a.more) = (Some(items), more);
+        }
         self.refresh_agenda();
         self.refresh_agenda_tile();
         self.agenda_look();
@@ -111,6 +120,12 @@ impl<S: Screen> Ui<S> {
 
     pub(super) fn agenda_link(&self, up: bool) {
         self.agenda.borrow_mut().link(up, self.now() as i64);
+        self.refresh_agenda();
+    }
+
+    /// The brain, which reads the calendars, came or went.
+    pub(super) fn agenda_brain(&self, up: bool) {
+        self.agenda.borrow_mut().brain(up, self.now() as i64);
         self.refresh_agenda();
     }
 
@@ -134,7 +149,7 @@ impl<S: Screen> Ui<S> {
                 let card = HaCard {
                     id: Some(n.id),
                     title: Some(title.replace("{t}", &local_hm(n.start).0)),
-                    text: n.title,
+                    text: agenda::title_of(&n.title, &l),
                     icon: Some("mdi:calendar-clock".into()),
                     seconds: Some(n.seconds),
                     quiet: !n.sounds,

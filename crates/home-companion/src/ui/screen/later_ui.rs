@@ -283,7 +283,7 @@ impl<S: Screen> Ui<S> {
                 self.later_undone(name, text);
             }
             Later::NotAsked { question } => {
-                log::info!(event = "later_not_asked"; "not asked, another question waits: {question}");
+                log::info!(event = "later_not_asked"; "not asked, another question waits");
                 let text = self.locale.borrow().text("later_not_asked").to_string();
                 self.later_undone(question, text);
             }

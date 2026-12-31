@@ -45,7 +45,12 @@ pub(super) fn demo_agenda(l: &Locale) -> Vec<AgendaItem> {
             start,
             end: start + hours * 3600,
             all_day: hours >= 24,
-            title: l.sample(title).into(),
+            title: if title.is_empty() {
+                ""
+            } else {
+                l.sample(title)
+            }
+            .into(),
             calendar: format!("calendar.demo{of}"),
             calendar_name: names[of].into(),
         }
@@ -56,6 +61,7 @@ pub(super) fn demo_agenda(l: &Locale) -> Vec<AgendaItem> {
         ev(0, 20, 3, "event_dinner", 0),
         ev(1, 0, 24, "event_holiday", 0),
         ev(2, 9, 1, "event_meeting", 1),
+        ev(2, 11, 1, "", 1),
         ev(2, 17, 1, "event_car", 0),
         ev(5, 18, 2, "event_match", 0),
     ]

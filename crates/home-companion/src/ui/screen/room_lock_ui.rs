@@ -60,8 +60,6 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("board", true),
     ("timers", true),
     ("reminders", true),
-    // What the home's card of the next appointment shows.
-    ("agenda", true),
     ("shopping", true),
     ("notes", true),
     ("to-check", true),
@@ -95,6 +93,8 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("poses", false),
     ("usage", false),
     ("ha-lists", false),
+    // The family's week; the home's card says the next one only.
+    ("agenda", false),
     ("memories", false),
     ("chat", false),
     ("panel", false),

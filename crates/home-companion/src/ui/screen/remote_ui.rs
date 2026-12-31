@@ -486,7 +486,6 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("board", None),
     ("timers", None),
     ("reminders", None),
-    ("agenda", None),
     ("shopping", None),
     ("notes", None),
     ("to-check", None),
@@ -516,7 +515,8 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("photo", Some("camera")),
     ("photos", Some("camera")),
     ("house-camera", Some("camera")),
-    // What he remembers and what was said: read only on the device.
+    // What he remembers, what was said, what the family has to do: read only on the device.
+    ("agenda", Some("private")),
     ("memories", Some("private")),
     ("chat", Some("private")),
     // Settings → Access from the browser (the devices, the QR code that lets in, the remote

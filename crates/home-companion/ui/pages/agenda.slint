@@ -116,6 +116,12 @@ export component AgendaPage inherits Rectangle {
                 vertical-alignment: center;
                 wrap: word-wrap;
             }
+            if AgendaState.more != "": Text {
+                text: AgendaState.more;
+                font-size: Fit.text(22px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
             Rectangle {
                 height: 16px;
             }

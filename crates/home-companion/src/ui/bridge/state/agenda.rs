@@ -5,7 +5,7 @@
 
 macro_rules! methods {
     ($m:ident) => {
-        fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str) {
+        fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str, more: &str) {
             let state = self.global::<$m::AgendaState>();
             let rows: Vec<$m::AgendaRow> = rows
                 .iter()
@@ -19,6 +19,7 @@ macro_rules! methods {
             state.set_rows(model!(rows));
             state.set_note(note.into());
             state.set_empty(empty.into());
+            state.set_more(more.into());
         }
         fn set_agenda_notice(&self, text: &str) {
             self.global::<$m::AgendaState>().set_notice(text.into())
