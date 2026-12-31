@@ -345,3 +345,17 @@ fn by_voice_the_page_opens_without_a_card() {
     d.ui.view_by_voice(View::Camera("camera.a/../b".into()));
     assert_eq!(d.page(), "home");
 }
+
+/// Back from a suspend nothing of before is on the screen, not even before the next round.
+#[test]
+fn a_suspend_takes_the_picture_away() {
+    let d = Door::new("suspend", picture(480, 270));
+    d.card("Someone rang");
+    d.until("a picture", Door::shown);
+    d.ui.apply(UiCommand::Suspending);
+    assert!(!d.shown());
+    assert!(d.ui.house_camera.borrow().watch.is_none());
+    d.ui.apply(UiCommand::Resumed);
+    assert!(!d.shown());
+    d.until("one of now", Door::shown);
+}

@@ -51,7 +51,7 @@ pub(super) struct HouseCameraUi {
     pub(super) on_home: Option<String>,
     /// When a card with a camera last came.
     pub(super) came: Option<Instant>,
-    watch: Option<(Subject, Watch)>,
+    pub(super) watch: Option<(Subject, Watch)>,
     /// The picture on the screen, and since when.
     picture: Option<(Image, Instant)>,
     note: Note,
@@ -231,6 +231,20 @@ impl<S: Screen> Ui<S> {
             h.watch.as_ref().and_then(|(_, w)| w.take())
         };
         self.house_camera_show(new, now);
+    }
+
+    /// The system suspends: no picture of before is there when it is back (`Instant` stands still
+    /// meanwhile, so [`STALE`] would not tell).
+    pub(super) fn house_camera_drop(&self) {
+        let had = {
+            let mut h = self.house_camera.borrow_mut();
+            h.watch = None;
+            h.note = Note::Waiting;
+            h.picture.take().is_some()
+        };
+        if had {
+            self.screen.set_house_camera(None, "");
+        }
     }
 
     fn house_camera_show(&self, new: Option<Seen>, now: Instant) {

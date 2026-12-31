@@ -1365,6 +1365,7 @@ impl<S: Screen> Ui<S> {
                 self.lock_away("suspended");
                 self.screen.set_settings_open(false);
                 self.motion.borrow_mut().awake.sleep(Instant::now());
+                self.house_camera_drop();
                 self.step();
             }
             UiCommand::Resumed => {
