@@ -18,7 +18,7 @@ export struct WidgetPage {
 // A card of the home's middle band, in priority order (Rust picks at most three):
 // "status" (the body's own problem), "setup" (Home Assistant needs the user), "message",
 // "reminder" (due, OK), "briefing" (the good morning, OK), "timer", "more" (more timers), "alarm", "upcoming" (next reminder),
-// "shopping", "music", "answer" (the last long answer).
+// "event" (next appointment), "shopping", "music", "answer" (the last long answer).
 export struct CardRow {
     kind: string,
     title: string,

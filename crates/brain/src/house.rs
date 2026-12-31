@@ -1032,5 +1032,8 @@ fn small_when(when: &str, lang: Lang) -> String {
     if keeps { when.into() } else { small(when) }
 }
 
+mod appointment;
+pub use appointment::{event_pin_text, event_question};
+
 #[cfg(test)]
 mod tests;

@@ -10,6 +10,7 @@ import { Group, PageHeader, Row, ScrollFade, SectionTitle } from "../design/page
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { EventRow } from "../design/ha-parts.slint";
 import { LaterItem, LaterNote } from "../design/later.slint";
+import { AgendaState } from "../state/agenda.slint";
 import { AppState } from "../state/app.slint";
 import { BrainState } from "../state/brain.slint";
 
@@ -121,15 +122,16 @@ component ScheduledTab inherits Chip {
     }
 }
 
-// Scheduled · Notes: the pages behind one tile of More, which has no room for more. Another page
+// Agenda · Scheduled · Notes: the pages behind one tile of More, which has no room for more. Another page
 // is another line here; `here` is the page they are on.
-component ScheduledTabs inherits HorizontalLayout {
+export component ScheduledTabs inherits HorizontalLayout {
     in property <string> here;
     x: Grid.col-x;
     y: Grid.page-y;
     height: 64px;
     spacing: 12px;
     alignment: start;
+    if AgendaState.calendars || root.here == "agenda": ScheduledTab { page: "agenda"; here: root.here; label: AppState.t.agenda; }
     ScheduledTab { page: "reminders"; here: root.here; label: AppState.t.scheduled; }
     ScheduledTab { page: "notes"; here: root.here; label: BrainState.notes-title; }
 }
@@ -442,14 +444,15 @@ export component RemindersPage inherits Rectangle {
                     BrainState.job-cancel(j.id);
                 }
             }
-            if BrainState.event-rows.length > 0: SectionTitle {
+            // With calendars they are on the Agenda's tab.
+            if !AgendaState.calendars && BrainState.event-rows.length > 0: SectionTitle {
                 text: AppState.t.calendar-events;
             }
-            for e in BrainState.event-rows: EventRow {
+            for e in AgendaState.calendars ? [] : BrainState.event-rows: EventRow {
                 text: e.text;
                 detail: e.when;
             }
-            if BrainState.later-none && BrainState.job-rows.length == 0 && BrainState.event-rows.length == 0: Text {
+            if BrainState.later-none && BrainState.job-rows.length == 0 && (AgendaState.calendars || BrainState.event-rows.length == 0): Text {
                 height: max(120px, self.preferred-height + 24px);
                 text: AppState.t.scheduled-empty;
                 font-size: Fit.text(24px);

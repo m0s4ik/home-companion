@@ -300,24 +300,8 @@ pub struct First {
 /// - an hour already past today is the next one (tomorrow; a week later for a weekly one), unless
 ///   it has just passed ([`JUST_PASSED`]). A day before today is refused.
 pub fn first_time(when: &str, repeat: Repeat, now: i64, zone: Zone) -> Result<First, String> {
-    let (wall, offset) = crate::clock::as_written(when.trim())
-        .ok_or("when: an RFC 3339 time on this home's clock, e.g. 2026-11-05T18:00:00+01:00")?;
-    let on_this_clock = |wall: i64| {
-        at_wall(wall, zone).ok_or_else(|| {
-            "when: that day the clocks go forward and skip that hour: ask the user for another one"
-                .to_string()
-        })
-    };
-    let at = match offset {
-        Some(o) if zone(wall - o) == o => wall - o,
-        Some(o) if o != zone(now) => {
-            return Err(format!(
-                "when: write the hour the user said with this home's offset at that time, {}",
-                crate::clock::offset_text(zone(wall - o))
-            ));
-        }
-        _ => on_this_clock(wall)?,
-    };
+    let at = said_time("when", when, now, zone)?;
+    let on_this_clock = |wall: i64| at_wall(wall, zone).ok_or_else(|| skipped("when"));
     if at >= now + MIN_LEAD {
         return Ok(First { at, moved: false });
     }
@@ -335,6 +319,28 @@ pub fn first_time(when: &str, repeat: Repeat, now: i64, zone: Zone) -> Result<Fi
     let days = if repeat == Repeat::Weekly { 7 } else { 1 };
     let at = on_this_clock(at + zone(at) + days * DAY)?;
     Ok(First { at, moved: true })
+}
+
+fn skipped(field: &str) -> String {
+    format!(
+        "{field}: that day the clocks go forward and skip that hour: ask the user for another one"
+    )
+}
+
+/// The time a model wrote in `field` of its call, on this home's clock (the first two rules of
+/// [`first_time`]), wherever it is.
+pub fn said_time(field: &str, when: &str, now: i64, zone: Zone) -> Result<i64, String> {
+    let (wall, offset) = crate::clock::as_written(when.trim()).ok_or_else(|| {
+        format!("{field}: an RFC 3339 time on this home's clock, e.g. 2026-11-05T18:00:00+01:00")
+    })?;
+    match offset {
+        Some(o) if zone(wall - o) == o => Ok(wall - o),
+        Some(o) if o != zone(now) => Err(format!(
+            "{field}: write the hour the user said with this home's offset at that time, {}",
+            crate::clock::offset_text(zone(wall - o))
+        )),
+        _ => at_wall(wall, zone).ok_or_else(|| skipped(field)),
+    }
 }
 
 /// The moment the local clock shows `wall` (seconds, as if it were UTC): None when the clocks

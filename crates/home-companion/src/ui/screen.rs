@@ -44,6 +44,7 @@ use crate::settings::{
 };
 use crate::settings_model::{self as model, Change};
 
+mod agenda_ui;
 mod board_ui;
 mod brain_ui;
 mod camera_ui;
@@ -81,7 +82,9 @@ pub use camera_ui::{CAMERA_IDLE, COUNTDOWN, SHOT_SHOWN};
 pub use control_ui::{NIGHT_ALARM_MINUTES, is_night};
 use demo::SESSION_DEMO;
 use demo::{DEMO_DATE, DEMO_EVENING, DEMO_NOW};
-use demo_data::{demo_cities, demo_events, demo_ha, demo_quotes, later_sample, radio_sample};
+use demo_data::{
+    demo_agenda, demo_cities, demo_events, demo_ha, demo_quotes, later_sample, radio_sample,
+};
 pub(crate) use figure::BAR_ANSWER;
 use figure::{
     BOW, Motion, NIGHT_CLIPS, PosePictures, PoseView, SATISFIED_FOR, character_state, lazy_clip,
@@ -524,6 +527,8 @@ pub struct Ui<S: Screen> {
     ask_left: Cell<f32>,
     /// The house commands for later (later_ui.rs), as the brain last said.
     scheduled: RefCell<Scheduled>,
+    /// The appointments of the next days (agenda_ui.rs).
+    agenda: RefCell<super::agenda::Agenda>,
     /// Do not disturb (UiCommand::DoNotDisturb).
     dnd: Cell<Dnd>,
     /// The browser panel (panel_ui.rs): who is let in, and what the screen shows of it. Apart:
@@ -851,6 +856,7 @@ impl<S: Screen> Ui<S> {
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
             scheduled: RefCell::new(Scheduled::default()),
+            agenda: RefCell::default(),
             dnd: Cell::new(Dnd::default()),
             room_lock: RefCell::new(room_lock_ui::LockUi::new(
                 opts_state_dir.as_deref().filter(|_| !demo),
@@ -1515,6 +1521,11 @@ impl<S: Screen> Ui<S> {
                 self.refresh_home();
             }
             UiCommand::Morning { text, said } => self.morning_card(text, said),
+            UiCommand::Page(page) => {
+                if let Some(me) = self.this.borrow().upgrade() {
+                    me.open_page(page);
+                }
+            }
             UiCommand::WakesWith(w) => {
                 self.desk.borrow_mut().wakes_with = w;
                 self.refresh_ringing();

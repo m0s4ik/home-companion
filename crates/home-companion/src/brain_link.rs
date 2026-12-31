@@ -55,6 +55,8 @@ pub enum BrainMsg {
         later: bool,
         /// Whether to cancel commands for later: "cancel" said to it is a yes.
         cancels: bool,
+        /// What its yes does can be put back: false, no Cancel once it is being carried out.
+        undo: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -67,6 +69,8 @@ pub enum BrainMsg {
         yes: Option<bool>,
         via: String,
         failed: Vec<String>,
+        /// Home Assistant did not answer: what failed may have been done all the same.
+        unsure: bool,
     },
     /// What happened to a house command for later (`later`).
     Later(Later),
@@ -79,6 +83,9 @@ pub enum BrainMsg {
     TakePhoto,
     /// The calendar events for the "next" card, soonest first (`upcoming`).
     Upcoming(Vec<Upcoming>),
+    /// The same events of the next seven days, for the agenda's page (`agenda`).
+    /// `more`: there are others, left out.
+    Agenda { items: Vec<AgendaItem>, more: bool },
     /// The board's notes, all of them, oldest first (`notes`).
     Notes(Vec<Note>),
     /// The subscription is up (true) or lost (false).
@@ -151,6 +158,32 @@ pub struct Upcoming {
     pub all_day: bool,
     pub title: String,
     pub calendar: String,
+}
+
+/// One appointment of the agenda (BrainMsg::Agenda). Whoever can write in a calendar wrote the
+/// title and the names: words to show, nothing else.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AgendaItem {
+    pub start: i64,
+    /// 0: Home Assistant did not say.
+    pub end: i64,
+    pub all_day: bool,
+    pub title: String,
+    /// The calendar's entity and its name.
+    pub calendar: String,
+    pub calendar_name: String,
+}
+
+/// As many as the brain sends, checked here too.
+const MAX_AGENDA: usize = 40;
+
+/// Somebody else's words on one line, at most `max` characters.
+fn one_line(s: &str, max: usize) -> String {
+    let words: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    words.trim().chars().take(max).collect()
 }
 
 /// A note of the board (BrainMsg::Notes).
@@ -363,6 +396,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
             later: v.get("later").and_then(Value::as_bool).unwrap_or(false),
             cancels: v.get("cancels").and_then(Value::as_bool).unwrap_or(false),
+            undo: v.get("undo").and_then(Value::as_bool).unwrap_or(true),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -373,6 +407,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             yes: v.get("yes").and_then(Value::as_bool),
             via: str_of(&v, "via").unwrap_or_default(),
             failed: strs_of(&v, "failed"),
+            unsure: v.get("unsure").and_then(Value::as_bool).unwrap_or(false),
         },
         "later" => {
             let name = str_of(&v, "name").unwrap_or_default();
@@ -427,6 +462,26 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
                 })
                 .collect(),
         ),
+        "agenda" => BrainMsg::Agenda {
+            more: v.get("more").and_then(Value::as_bool).unwrap_or(false),
+            items: v
+                .get("items")?
+                .as_array()?
+                .iter()
+                .filter_map(|i| {
+                    let name = |k, max| one_line(&str_of(i, k).unwrap_or_default(), max);
+                    Some(AgendaItem {
+                        start: int_of(i, "start")?,
+                        end: int_of(i, "end").unwrap_or(0),
+                        all_day: i.get("all_day").and_then(Value::as_bool).unwrap_or(false),
+                        title: name("title", 80),
+                        calendar: str_of(i, "calendar").unwrap_or_default(),
+                        calendar_name: name("calendar_name", 40),
+                    })
+                })
+                .take(MAX_AGENDA)
+                .collect(),
+        },
         "notes" => BrainMsg::Notes(
             v.get("items")?
                 .as_array()?

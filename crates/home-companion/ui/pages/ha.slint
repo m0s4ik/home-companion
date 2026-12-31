@@ -10,6 +10,7 @@ import { Group, PageHeader, Row, ScrollFade, SectionTitle } from "../design/page
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { PickPage } from "../design/ha-parts.slint";
 import { AppState } from "../state/app.slint";
+import { ListsState } from "../state/lists.slint";
 import { HaRow, HaState } from "../state/ha.slint";
 
 // Where Home Assistant's page stands: a line and what to do about it, over its rows.
@@ -186,6 +187,7 @@ export component HaPage inherits Rectangle {
                     icon: Icons.view-dashboard-28;
                     label: AppState.t.ha-lists;
                     clicked => {
+                        ListsState.choice-back = "ha";
                         AppState.page = "ha-lists";
                     }
                 }

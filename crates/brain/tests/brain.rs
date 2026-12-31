@@ -395,6 +395,17 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
     assert_eq!(titles, ["Stand-up", "Dentist"], "{u}");
     assert_eq!(u["items"][0]["calendar"], "calendar.work");
     assert_eq!(u["items"][0]["all_day"], false);
+    // The agenda from the same read, with the calendars' names.
+    let a = screen.event("agenda");
+    assert_eq!(a["items"][1]["title"], "Dentist");
+    assert_eq!(a["items"][1]["calendar_name"], "Family");
+    let reads = |f: &Fake| {
+        services(f)
+            .iter()
+            .filter(|s| s.starts_with("calendar.get_events"))
+            .count()
+    };
+    assert_eq!(reads(&f), 1);
     let ask = f
         .calls
         .lock()
@@ -409,10 +420,10 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
         json!(["calendar.family", "calendar.work"])
     );
     // Nothing changed: no new event; a new choice reads again and sends the new list.
-    assert!(b.refresh_upcoming(now + 30).is_none());
+    assert!(b.refresh_upcoming(now + 30).is_empty());
     b.set_chosen(None, Some(vec!["calendar.family".into()]));
     // The fake answers both calendars anyway: same events, nothing to send, but it did read again.
-    assert!(b.refresh_upcoming(now + 60).is_none());
+    assert!(b.refresh_upcoming(now + 60).is_empty());
     let ask = f
         .calls
         .lock()
@@ -424,12 +435,12 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
         .unwrap();
     assert_eq!(ask["target"]["entity_id"], json!(["calendar.family"]));
     // Ten minutes later the calendars are read again; same events: nothing to send.
-    assert!(b.refresh_upcoming(now + 60 + 599).is_none());
+    assert!(b.refresh_upcoming(now + 60 + 599).is_empty());
     *f.calendar.lock().unwrap() = json!({"calendar.family": {"events": []}});
-    let ev = b
-        .refresh_upcoming(now + 60 + 601)
-        .expect("the events changed");
-    assert_eq!(ev["items"], json!([]));
+    let ev = b.refresh_upcoming(now + 60 + 601);
+    let kinds: Vec<&Value> = ev.iter().map(|e| &e["event"]).collect();
+    assert_eq!(kinds, ["upcoming", "agenda"], "the events changed");
+    assert!(ev.iter().all(|e| e["items"] == json!([])));
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -675,6 +675,19 @@ impl Settings {
         self.save_string_list("calendars", calendars);
     }
 
+    /// The notice before an appointment, in minutes; 0 (as it is at first): none.
+    pub fn agenda_notice(&self) -> u32 {
+        self.table()
+            .and_then(|t| t.get("agenda_notice")?.as_integer())
+            .and_then(|m| u32::try_from(m).ok())
+            .filter(|m| crate::ui::agenda::LEADS.contains(m))
+            .unwrap_or(0)
+    }
+
+    pub fn save_agenda_notice(&self, minutes: u32) {
+        self.save_logged("agenda_notice", (minutes as i64).into());
+    }
+
     fn string_list(&self, key: &str) -> Vec<String> {
         self.table()
             .and_then(|t| t.get(key)?.as_array().cloned())

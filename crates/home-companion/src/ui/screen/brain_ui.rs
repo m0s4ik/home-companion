@@ -278,6 +278,7 @@ impl<S: Screen> Ui<S> {
         let mut events_seen = false;
         let mut notes_seen = false;
         let mut upcoming_seen: Option<Vec<(i64, String)>> = None;
+        let mut agenda = None;
         let mut timers: Vec<(u64, Option<String>)> = Vec::new();
         let mut cancels: Vec<String> = Vec::new();
         let mut dnd: Option<Option<u64>> = None;
@@ -433,7 +434,12 @@ impl<S: Screen> Ui<S> {
                         (w != k).then(|| w.to_string())
                     };
                     let line = house::done_line(&c.name, c.state.as_deref(), &c.service, &word);
-                    log::info!(event = "house_done", id = c.id, entity = c.entity_id.as_str(), undo = c.undo; "house: {line}");
+                    // What somebody has to do on a day stays out of the log.
+                    let logged = match c.service.as_str() {
+                        "create_event" => "an appointment written",
+                        _ => line.as_str(),
+                    };
+                    log::info!(event = "house_done", id = c.id, entity = c.entity_id.as_str(), undo = c.undo; "house: {logged}");
                     house_cards.push(HouseEvent::Done(c.id, line, c.undo));
                 }
                 BrainMsg::SentenceDone(conv) => house_cards.push(HouseEvent::SentenceDone(conv)),
@@ -445,10 +451,12 @@ impl<S: Screen> Ui<S> {
                     needs_pin,
                     later,
                     cancels,
+                    undo,
                 } => {
-                    log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks {text:?}");
+                    // Its words are in the brain's log, but for an appointment's.
+                    log::info!(event = "house_confirm", id = id, needs_pin = needs_pin; "house: asks question {id}");
                     house_cards.push(HouseEvent::Ask(
-                        id, text, names, expires_at, needs_pin, later, cancels,
+                        id, text, names, expires_at, needs_pin, later, cancels, undo,
                     ));
                 }
                 BrainMsg::ConfirmPending { id, until_ms } => {
@@ -460,12 +468,18 @@ impl<S: Screen> Ui<S> {
                     yes,
                     via,
                     failed,
+                    unsure,
                 } => {
                     log::info!(event = "house_confirm_done", id = id, answered = yes.is_some(), via = via.as_str(); "house: question {id} over");
-                    let failed = failed
-                        .iter()
-                        .map(|n| l.text("house_failed").replace("{name}", n))
-                        .collect();
+                    // Without its name: a long one would leave no room for what to do.
+                    let failed = if unsure {
+                        vec![l.text("agenda_unsure").to_string()]
+                    } else {
+                        failed
+                            .iter()
+                            .map(|n| l.text("house_failed").replace("{name}", n))
+                            .collect()
+                    };
                     house_cards.push(HouseEvent::AskOver(id, yes, via, failed));
                 }
                 BrainMsg::Later(e) => house_cards.push(HouseEvent::Later(e)),
@@ -483,6 +497,7 @@ impl<S: Screen> Ui<S> {
                     changed = true;
                     events_seen = true;
                 }
+                BrainMsg::Agenda { items, more } => agenda = Some((items, more)),
                 BrainMsg::Notify(v) => {
                     let id = v["id"].as_i64().unwrap_or(0);
                     let kind = v["kind"].as_str().unwrap_or("reminder");
@@ -528,6 +543,7 @@ impl<S: Screen> Ui<S> {
         if let Some(p) = lock_present {
             self.room_lock_brain(p);
             self.later_brain(p);
+            self.agenda_brain(p);
         }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));
@@ -548,6 +564,9 @@ impl<S: Screen> Ui<S> {
         }
         if events_seen && !home {
             self.refresh_home();
+        }
+        if let Some((items, more)) = agenda {
+            self.agenda_read(items, more);
         }
         if notes_seen {
             self.refresh_notes();
@@ -601,7 +620,7 @@ impl<S: Screen> Ui<S> {
                 self.wake(WakeSource::Conversation);
             }
             HouseEvent::SentenceDone(conv) => self.send(UiEvent::SentenceDone(conv)),
-            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later, cancels) => {
+            HouseEvent::Ask(id, text, names, expires_at, needs_pin, later, cancels, undo) => {
                 if !self.house.borrow_mut().confirm(
                     id,
                     text,
@@ -618,6 +637,9 @@ impl<S: Screen> Ui<S> {
                 }
                 if cancels {
                     self.house.borrow_mut().cancels(id);
+                }
+                if !undo {
+                    self.house.borrow_mut().for_good(id);
                 }
                 // The question needs the screen, whatever it was doing.
                 self.motion.borrow_mut().awake.end_sleep();
@@ -784,8 +806,8 @@ impl<S: Screen> Ui<S> {
                 };
                 self.screen.set_ask(true, &a.text, &names, left);
                 let title = a.working_title(others);
-                self.screen
-                    .set_ask_working(a.working(), &title, a.undo_wanted());
+                let cancel = a.can_cancel((self.now() * 1000.0) as i64);
+                self.screen.set_ask_working(a.working(), &title, !cancel);
             }
             (None, Some((title, line, icon, left))) => {
                 self.screen.set_ask_icon(&icon);
@@ -926,8 +948,9 @@ enum HouseEvent {
     /// All that the sentence of this conversation asked for is done.
     SentenceDone(u64),
     /// A question: id, text, the devices' names, expires_at (unix s), whether only the PIN is
-    /// a yes, whether it is about a command for later, whether to cancel it.
-    Ask(i64, String, Vec<String>, i64, bool, bool, bool),
+    /// a yes, whether it is about a command for later, whether to cancel it, whether what its yes
+    /// does can be put back.
+    Ask(i64, String, Vec<String>, i64, bool, bool, bool, bool),
     /// A spoken yes received: id, until_ms.
     Pending(i64, i64),
     /// The question is over: id, answered (yes/no) or not, via, the devices that failed.

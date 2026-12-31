@@ -87,6 +87,7 @@ fn most_urgent_first_three_at_most() {
         ha: &[],
         alarm: None,
         upcoming: None,
+        upcoming_event: false,
         shopping: None,
         music: Some(("Clair de lune".into(), "Debussy · AirPlay".into(), true)),
         answer: None,
@@ -201,6 +202,12 @@ fn next_reminder_after_timers_before_shopping() {
         ..Default::default()
     };
     assert_eq!(kinds(&pick(&b, &w)), ["alarm", "upcoming"]);
+    // An appointment: a tap opens the agenda.
+    let c = Alive {
+        upcoming_event: true,
+        ..b
+    };
+    assert_eq!(kinds(&pick(&c, &w)), ["alarm", "event"]);
 }
 
 #[test]
@@ -332,6 +339,45 @@ fn mdi_names_map_to_known_icons() {
     ] {
         assert!(HA_KINDS.contains(&k));
     }
+}
+
+/// The notices of appointments have their own places.
+#[test]
+fn notices_push_out_no_card_of_home_assistant() {
+    let t0 = Instant::now();
+    let mut c = HaCards::default();
+    let mut show = |id: String| {
+        c.apply(
+            CardEvent::Show(HaCard {
+                id: Some(id),
+                ..Default::default()
+            }),
+            t0,
+        );
+    };
+    for i in 0..MAX_HA_CARDS {
+        show(format!("ha-{i}"));
+    }
+    for i in 0..5 {
+        show(format!("{}{i}", crate::ui::agenda::CARD));
+    }
+    let notices = |c: &HaCards| {
+        (0..5)
+            .filter(|i| c.has(&format!("{}{i}", crate::ui::agenda::CARD)))
+            .collect::<Vec<_>>()
+    };
+    assert!((0..MAX_HA_CARDS).all(|i| c.has(&format!("ha-{i}"))));
+    assert_eq!(notices(&c), [2, 3, 4]);
+    // Nor does one of Home Assistant's a notice.
+    c.apply(
+        CardEvent::Show(HaCard {
+            id: Some("ha-new".into()),
+            ..Default::default()
+        }),
+        t0,
+    );
+    assert!(!c.has("ha-0") && c.has("ha-new"));
+    assert_eq!(notices(&c), [2, 3, 4]);
 }
 
 #[test]

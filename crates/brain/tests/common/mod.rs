@@ -33,6 +33,9 @@ pub fn exposed(v: &[(&str, &str, &str)]) -> Exposed {
     ))
 }
 
+/// A calendar: (entity_id, name, `supported_features`; -1: unavailable).
+pub type Calendar = (&'static str, &'static str, i64);
+
 /// A service's name ("create") and what to do when it is called.
 pub type During = (&'static str, Box<dyn FnOnce() + Send>);
 
@@ -73,6 +76,8 @@ pub struct Fake {
     pub calls: Arc<Mutex<Vec<Value>>>,
     /// Other entities in `get_states` (not exposed): (entity_id, friendly name).
     pub states: Vec<(&'static str, &'static str)>,
+    /// The calendars that say what they can do. Changeable while a test runs.
+    pub calendars: Arc<Mutex<Vec<Calendar>>>,
     /// The `calendar.get_events` answer (`{"calendar.x": {"events": […]}}`).
     pub calendar: Arc<Mutex<Value>>,
     /// Areas of exposed entities: (entity_id, area name).
@@ -398,6 +403,17 @@ fn answer(f: &Fake, cmd: &Value) -> Result<Value, String> {
                         json!({"entity_id": id, "state": "idle",
                     "attributes": {"friendly_name": name}})
                     }))
+                    .chain(
+                        f.calendars
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .map(|(id, name, features)| {
+                                let state = if *features < 0 { "unavailable" } else { "off" };
+                                json!({"entity_id": id, "state": state, "attributes": {
+                            "friendly_name": name, "supported_features": features.max(&0)}})
+                            })
+                    )
                     .chain(f.automations().iter().map(Automation::state))
                     .collect::<Vec<_>>()
             ),

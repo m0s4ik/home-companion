@@ -22,6 +22,10 @@ use serde_json::{Value, json};
 use crate::config::{HaCfg, read_secret};
 use ws::{Message, WebSocket};
 
+/// [`Ha::call`]'s error when Home Assistant took the command and its answer did not come in time:
+/// it may have carried it out.
+pub const LATE: &str = "Home Assistant did not answer in time";
+
 pub struct Ha {
     cfg: HaCfg,
     /// `[home_assistant] url`, or the body's (`ha.token` with `url`: the QR link's address, so
@@ -222,7 +226,7 @@ impl Ha {
             }
             if Instant::now() >= deadline {
                 ws.close();
-                return Err("Home Assistant did not answer in time".into());
+                return Err(LATE.into());
             }
             let msg = match ws.read().map_err(|e| format!("Home Assistant: {e}"))? {
                 Some(Message::Text(t)) => t,

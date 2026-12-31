@@ -19,8 +19,10 @@
 //! The same question comes before a command for a later time ([`Then::Schedule`]): the yes makes
 //! it, nothing is asked when its time comes. Taking some away ([`Then::Cancel`]) always asks: the
 //! model picks them and may pick the wrong one, the question says which they are, and to it
-//! "cancel" is a yes.
+//! "cancel" is a yes. A new appointment ([`Then::Event`]) always asks too: nothing can take it
+//! back from the user's calendar.
 
+use crate::calendar::NewEvent;
 use crate::house::Action;
 use crate::later::{Later, Timing};
 
@@ -28,6 +30,8 @@ use crate::later::{Later, Timing};
 pub const ASK_MS: i64 = 30_000;
 /// The same for a question that needs the PIN: someone who knows it has to come and type it.
 pub const PIN_MS: i64 = 60_000;
+/// The same for a new appointment: its question is long, a day and an hour to check.
+pub const EVENT_MS: i64 = 45_000;
 /// How long a spoken yes waits before the command runs, so a "no" can still win (ms): two
 /// seconds, a person needs about 1.4 s to see it and touch No (measured on the device).
 pub const CONFIRM_DELAY_MS: i64 = 2_000;
@@ -38,7 +42,7 @@ pub const CLOCK_STEP_MS: i64 = 5_000;
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
      you will not see the answer and nothing is pending for you. Every later request, even the same \
-     one, is a new call to home_control (or home_later, cancel_job)";
+     one, is a new call to home_control (or home_later, cancel_job, calendar_add)";
 
 /// What a question takes for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,14 +61,6 @@ impl Needs {
             Needs::Pin => Some("pin"),
         }
     }
-
-    /// How long the question waits for its answer (ms).
-    pub fn wait_ms(self) -> i64 {
-        match self {
-            Needs::Yes => ASK_MS,
-            Needs::Pin => PIN_MS,
-        }
-    }
 }
 
 /// What the yes does.
@@ -76,17 +72,36 @@ pub enum Then {
     Schedule(Timing),
     /// These commands for later are taken away, if they are still what the question said.
     Cancel(Vec<Later>),
+    /// This appointment is written in its calendar, once.
+    Event(NewEvent),
 }
 
 impl Then {
-    /// About a command for later: made or cancelled in Home Assistant, which takes its time.
-    pub fn for_later(&self) -> bool {
-        matches!(self, Then::Schedule(_) | Then::Cancel(_))
+    /// Home Assistant takes its time after the yes: a command for later made or cancelled, an
+    /// appointment written in a calendar that may be on the internet.
+    pub fn takes_long(&self) -> bool {
+        !matches!(self, Then::Do)
+    }
+
+    /// No other question may take its place in the same request, nor it another's: what it is
+    /// about would be lost without a word.
+    pub fn keeps_its_place(&self) -> bool {
+        matches!(self, Then::Cancel(_) | Then::Event(_))
     }
 
     /// Whether to cancel something: its answers are not those of the other questions.
     pub fn cancels(&self) -> bool {
         matches!(self, Then::Cancel(_))
+    }
+
+    /// What a yes does can be put back from the screen: a command (not one that took the PIN), one
+    /// for later (it is cancelled). Not an appointment, nor a cancellation.
+    pub fn undoable(&self, needs: Needs) -> bool {
+        match self {
+            Then::Do => needs == Needs::Yes,
+            Then::Schedule(_) => true,
+            Then::Cancel(_) | Then::Event(_) => false,
+        }
     }
 
     /// The same, give or take the few minutes of [`Timing::near`].
@@ -239,6 +254,9 @@ pub struct Question {
     /// What it takes for a yes.
     pub needs: Needs,
     pub state: State,
+    /// Carried out, and nobody knows whether it was done: Home Assistant did not answer (an
+    /// appointment only).
+    pub unsure: bool,
 }
 
 impl Question {
@@ -261,6 +279,7 @@ impl Question {
             turn,
             needs,
             state: State::Open,
+            unsure: false,
         }
     }
 
@@ -270,9 +289,18 @@ impl Question {
         self
     }
 
+    /// How long the question waits for its answer (ms).
+    fn wait_ms(&self) -> i64 {
+        match (self.needs, &self.then) {
+            (Needs::Pin, _) => PIN_MS,
+            (Needs::Yes, Then::Event(_)) => EVENT_MS,
+            (Needs::Yes, _) => ASK_MS,
+        }
+    }
+
     /// When the question closes unanswered (unix s), as the screen shows it.
     pub fn expires_at(&self) -> i64 {
-        (self.asked_ms + self.needs.wait_ms()) / 1000
+        (self.asked_ms + self.wait_ms()) / 1000
     }
 
     /// The one door for answers. Open: a no closes, a yes on the screen runs at once, a spoken
@@ -316,9 +344,7 @@ impl Question {
     /// open or waiting out a spoken yes: it would last until the clock is there again.
     pub fn expired(&self, now_ms: i64) -> bool {
         match self.state {
-            State::Open => {
-                !(-CLOCK_STEP_MS..=self.needs.wait_ms()).contains(&(now_ms - self.asked_ms))
-            }
+            State::Open => !(-CLOCK_STEP_MS..=self.wait_ms()).contains(&(now_ms - self.asked_ms)),
             State::Confirming { until_ms, .. } => {
                 now_ms < until_ms - CONFIRM_DELAY_MS - CLOCK_STEP_MS
             }
@@ -340,7 +366,7 @@ impl Question {
     /// The next moment this question needs the clock (ms).
     pub fn deadline(&self) -> Option<i64> {
         match self.state {
-            State::Open => Some(self.asked_ms + self.needs.wait_ms() + 1),
+            State::Open => Some(self.asked_ms + self.wait_ms() + 1),
             State::Confirming { until_ms, .. } => Some(until_ms),
             _ => None,
         }

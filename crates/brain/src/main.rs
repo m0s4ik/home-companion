@@ -156,13 +156,14 @@ fn main() -> std::process::ExitCode {
             }
         });
     // Every 5 s: the calendars are read every 10 minutes (or when the choice changes) and the
-    // "next" card gets the new events if they differ.
+    // "next" card and the agenda get the new events if they differ.
     let (b, h) = (brain.clone(), hub.clone());
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            if let Some(ev) = b.refresh_upcoming(brain::memory::now()) {
-                h.broadcast(&[ev]);
+            let changed = b.refresh_upcoming(brain::memory::now());
+            if !changed.is_empty() {
+                h.broadcast(&changed);
             }
         }
     });

@@ -173,6 +173,7 @@ macro_rules! impl_screen {
             state::player::methods!($m);
             state::chat::methods!($m);
             state::brain::methods!($m);
+            state::agenda::methods!($m);
             state::intercom::methods!($m);
             state::radio::methods!($m);
             state::sounds::methods!($m);

@@ -77,8 +77,8 @@ More is `pages/more.slint` (`"altro"`), and `later_ui.rs` has the scheduled comm
 
 `crates/brain/src/`: `agent.rs` holds the brain, the first list of tools (`tools()`) and the call of one of them
 (`Brain::tool`). What the tools do is in `agent/`: the devices (`house_tools.rs`; the plain commands done without
-waiting for the model: `direct.rs`), commands for later (`planned.rs`), lists, calendars, views, radio, photos
-(`ha_tools.rs`), other rooms (`intercom_tools.rs`), memory (`recall.rs`), reminders (`upkeep.rs`), what waits for a
+waiting for the model: `direct.rs`), commands for later (`planned.rs`), calendars (`calendars.rs`), lists, views, radio,
+photos (`ha_tools.rs`), other rooms (`intercom_tools.rs`), memory (`recall.rs`), reminders (`upkeep.rs`), what waits for a
 yes (`asked.rs`), what the body asks (`control_ops.rs`). The files beside `agent.rs` do not know the tools: Home
 Assistant's API (`ha.rs`), the database (`memory.rs`), which devices a sentence means (`aim.rs`), what may never be
 done (`safety.rs`).

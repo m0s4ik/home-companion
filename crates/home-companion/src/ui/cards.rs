@@ -64,6 +64,8 @@ pub struct Alive<'a> {
     pub alarm: Option<(String, String)>,
     /// The next reminder still to come: ("Promemoria · oggi 15:00", its text).
     pub upcoming: Option<(String, String)>,
+    /// `upcoming` is an appointment: a tap opens the agenda.
+    pub upcoming_event: bool,
     /// The shopping list: ("Spesa · 4 da prendere", the first items).
     pub shopping: Option<(String, String)>,
     /// (title, "artist · source", playing).
@@ -173,7 +175,12 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         out.push(card("alarm", t, x));
     }
     if let Some((t, x)) = a.upcoming.as_ref().filter(|_| !a.next_in_widget) {
-        out.push(card("upcoming", t, x));
+        let kind = if a.upcoming_event {
+            "event"
+        } else {
+            "upcoming"
+        };
+        out.push(card(kind, t, x));
     }
     if let Some((t, x)) = a.shopping.as_ref().filter(|_| !a.shopping_in_widget) {
         out.push(card("shopping", t, x));
@@ -252,8 +259,10 @@ pub fn icon_kind(icon: Option<&str>) -> &'static str {
     }
 }
 
-/// At most this many cards from Home Assistant are kept (the oldest go first).
+/// At most this many cards from Home Assistant are kept (the oldest go first), and as many notices
+/// of appointments ([`super::agenda::CARD`]) besides: neither pushes out the other.
 pub const MAX_HA_CARDS: usize = 6;
+const MAX_NOTICES: usize = 3;
 
 /// Two urgent cards call at least this far apart, whoever sends them: an automation gone wrong, or a
 /// sensor that comes and goes, does not keep the house awake.
@@ -341,9 +350,17 @@ impl HaCards {
                         self.items[i] = entry;
                     }
                     None => {
+                        let notice = |e: &HaEntry| {
+                            let id = e.card.id.as_deref().unwrap_or("");
+                            id.starts_with(super::agenda::CARD)
+                        };
+                        let own = notice(&entry);
+                        let max = if own { MAX_NOTICES } else { MAX_HA_CARDS };
                         self.items.push(entry);
-                        if self.items.len() > MAX_HA_CARDS {
-                            self.items.remove(0);
+                        let alike = |e: &&HaEntry| notice(e) == own;
+                        if self.items.iter().filter(alike).count() > max {
+                            let oldest = self.items.iter().position(|e| notice(e) == own);
+                            oldest.map(|i| self.items.remove(i));
                         }
                     }
                 }
@@ -529,6 +546,10 @@ impl HaCards {
 
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.items.iter().any(|e| e.card.id.as_deref() == Some(id))
     }
 
     /// The pose to show instead of the character's home pose: the one of the last card that

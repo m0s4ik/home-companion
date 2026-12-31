@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The agenda: today and the six days after, from Home Assistant's calendars. Read only: an
+// appointment is made by voice, after a yes.
+
+import { Icon, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, ScrollFade, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AgendaRow, AgendaState } from "../state/agenda.slint";
+import { AppState } from "../state/app.slint";
+import { ScheduledTabs } from "brain.slint";
+import { ListsState } from "../state/lists.slint";
+
+// One appointment: when, what (two lines at most), whose calendar.
+component Appointment inherits Rectangle {
+    in property <AgendaRow> item;
+    height: max(76px, texts.preferred-height + 28px);
+    border-radius: 16px;
+    background: Theme.surface;
+    line := Text {
+        text: "X";
+        font-size: Fit.text(26px);
+        visible: false;
+    }
+    Text {
+        x: 24px;
+        width: 168px;
+        height: parent.height;
+        text: root.item.when;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(24px);
+        color: Theme.accent;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    texts := VerticalLayout {
+        x: 208px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width - 232px;
+        height: self.preferred-height;
+        spacing: 2px;
+        Text {
+            text: root.item.title;
+            font-size: Fit.text(26px);
+            color: Theme.text;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 2 * line.preferred-height;
+        }
+        if root.item.calendar != "": Text {
+            text: root.item.calendar;
+            font-size: Fit.text(20px);
+            color: Theme.text-3;
+            overflow: elide;
+        }
+    }
+}
+
+export component AgendaPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.agenda;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    ScheduledTabs {
+        here: "agenda";
+    }
+    flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y + 80px;
+        width: Grid.col-width;
+        height: Grid.page-height - 80px;
+        content-height: max(self.height, col.preferred-height + 16px);
+        content-y: AgendaState.at-end ? self.height - self.content-height : 0px;
+        col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            if AgendaState.note != "": HorizontalLayout {
+                spacing: 12px;
+                padding-bottom: 4px;
+                Icon {
+                    y: 0;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.cloud-off-32;
+                    color: Theme.danger;
+                }
+                Text {
+                    text: AgendaState.note;
+                    font-size: Fit.text(22px);
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            for r in AgendaState.rows: VerticalLayout {
+                if r.day != "": SectionTitle {
+                    text: r.day;
+                }
+                if r.day == "": Appointment {
+                    item: r;
+                }
+            }
+            if AgendaState.empty != "" && AgendaState.rows.length == 0: Text {
+                height: max(120px, self.preferred-height + 24px);
+                text: AgendaState.empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if AgendaState.more != "": Text {
+                text: AgendaState.more;
+                font-size: Fit.text(22px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                height: 16px;
+            }
+            Group {
+                height: 2 * 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    icon: Icons.bell-28;
+                    label: AppState.t.agenda-notice;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 6px;
+                    font-size: Fit.text(28px);
+                    value: AgendaState.notice;
+                    step(d) => {
+                        AgendaState.notice-step(d);
+                    }
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    icon: Icons.calendar-clock-28;
+                    label: AppState.t.agenda-calendars;
+                    clicked => {
+                        ListsState.choice-back = "agenda";
+                        AppState.page = "ha-lists";
+                    }
+                }
+            }
+        }
+    }
+    ScrollFade {
+        x: flick.x;
+        y: flick.y + flick.height - self.height;
+        width: flick.width;
+        more: flick.content-height > flick.height + 1px
+            && flick.content-y > flick.height - flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}

@@ -93,6 +93,8 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("poses", false),
     ("usage", false),
     ("ha-lists", false),
+    // The family's week; the home's card says the next one only.
+    ("agenda", false),
     ("memories", false),
     ("chat", false),
     ("panel", false),

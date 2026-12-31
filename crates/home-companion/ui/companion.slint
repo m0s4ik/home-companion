@@ -24,6 +24,7 @@ import { Lamp } from "design/lamp.slint";
 import { VolumeHud } from "design/levels.slint";
 import { CornerClock } from "design/page.slint";
 import { Fit, Grid, Theme } from "design/tokens.slint";
+import { AgendaPage } from "pages/agenda.slint";
 import { BoardIntroDialog, BoardPage } from "pages/board.slint";
 import { CameraPage, PhotoDeleteDialog, PhotoPage, PhotosPage } from "pages/camera.slint";
 import { CasaBridge, CasaScreen } from "pages/casa.slint";
@@ -85,6 +86,7 @@ export { PanelState, PanelDevice } from "state/panel.slint";
 export { PinState } from "state/pin.slint";
 export { PlayerState, PlayerServer } from "state/player.slint";
 export { BrainState, MemoryRow, JobRow } from "state/brain.slint";
+export { AgendaState, AgendaRow } from "state/agenda.slint";
 export { ListsState, ShopRow } from "state/lists.slint";
 export { HaState, UsageBar, HaRow } from "state/ha.slint";
 export { SetupState, WelcomeRow, FindRow } from "state/setup.slint";
@@ -340,6 +342,8 @@ export component CompanionWindow inherits Window {
     if AppState.desk && AppState.desk-page == "memories": MemoriesPage { }
 
     if AppState.desk && AppState.desk-page == "reminders": RemindersPage { }
+
+    if AppState.desk && AppState.desk-page == "agenda": AgendaPage { }
 
     if AppState.desk && AppState.desk-page == "shopping": ShoppingPage { }
 

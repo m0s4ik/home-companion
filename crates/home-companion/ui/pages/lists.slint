@@ -130,7 +130,7 @@ export component ChooseListsPage inherits Rectangle {
         todo: ListsState.choice-todo;
         calendars: ListsState.choice-calendars;
         back => {
-            AppState.page = "ha";
+            AppState.page = ListsState.choice-back;
         }
         toggled(id) => {
             ListsState.choice-toggled(id);

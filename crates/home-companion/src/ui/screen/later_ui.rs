@@ -60,11 +60,13 @@ impl<S: Screen> Ui<S> {
         self.screen
             .set_later(&s.view(&l, &self.character.name, self.now() as i64));
         let mut d = self.desk.borrow_mut();
-        let tile = super::scheduled_tile(&l, d.memories.jobs.len() + s.coming());
+        let coming = d.memories.jobs.len() + s.coming();
+        let tile = super::scheduled_tile(&l, coming);
         if d.memories.present && d.memories.reminders_tile != tile {
             d.memories.reminders_tile = tile;
             self.screen.set_memories(&d.memories);
         }
+        self.show_agenda_tile(coming);
     }
 
     /// Asks the brain for the list, now or as soon as the one on its way is here.
@@ -281,7 +283,7 @@ impl<S: Screen> Ui<S> {
                 self.later_undone(name, text);
             }
             Later::NotAsked { question } => {
-                log::info!(event = "later_not_asked"; "not asked, another question waits: {question}");
+                log::info!(event = "later_not_asked"; "not asked, another question waits");
                 let text = self.locale.borrow().text("later_not_asked").to_string();
                 self.later_undone(question, text);
             }

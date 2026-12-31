@@ -92,6 +92,41 @@ impl<S: Screen> Ui<S> {
                     cards.answered(ask, Err(NotFired::Refused));
                 }
             }
+            // The agenda's page is drawn once it is open ([`Ui::show_demo`]).
+            what if what.starts_with("agenda") => {
+                let mut a = self.agenda.borrow_mut();
+                a.lead = 10;
+                a.brain(true, DEMO_NOW as i64);
+                a.link(true, DEMO_NOW as i64);
+                a.more = what == "agenda-end";
+                a.items = Some(match what {
+                    "agenda-empty" => Vec::new(),
+                    _ => demo_agenda(l),
+                });
+                if what == "agenda-offline" {
+                    // Since 13:40.
+                    a.link(false, DEMO_NOW as i64 - 45 * 60);
+                }
+                drop(a);
+                self.show_agenda_notice();
+                self.show_agenda_tile(1);
+                self.screen.set_agenda_at_end(what == "agenda-end");
+                if what == "agenda-notice" {
+                    let start = DEMO_NOW as i64 + 35 * 60;
+                    let title = l.text("agenda_notice_card");
+                    let mut desk = self.desk.borrow_mut();
+                    desk.timers.clear();
+                    desk.ha_cards.apply(
+                        crate::ha::events::CardEvent::Show(crate::ha::events::HaCard {
+                            title: Some(title.replace("{t}", &local_hm(start).0)),
+                            text: l.sample("event_dentist").into(),
+                            icon: Some("mdi:calendar-clock".into()),
+                            ..Default::default()
+                        }),
+                        Instant::now(),
+                    );
+                }
+            }
             what if what.starts_with("camera-card") || what.starts_with("camera-page") => {
                 let title = l.sample(if what.ends_with("-long") {
                     "camera_title_long"
@@ -1007,6 +1042,10 @@ impl<S: Screen> Ui<S> {
             }
             "city" => self.refresh_city(),
             "notes" | "reminders" => self.refresh_notes(),
+            agenda_ui::PAGE => {
+                self.refresh_notes();
+                self.refresh_agenda();
+            }
             "to-check" => self.refresh_to_check(),
             "intercom" => self.refresh_intercom_page(),
             "radio" => self.refresh_radio(),
@@ -1161,8 +1200,9 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_done_from_ask(d.house_from_ask);
             }
             2 => {
-                let question = match d.room_lock {
-                    "" => "house_question",
+                let question = match (d.v02, d.room_lock) {
+                    ("agenda-confirm", _) => "agenda_question",
+                    (_, "") => "house_question",
                     _ => "house_pin_question",
                 };
                 self.screen.set_ask(true, l.sample(question), "", 0.62);

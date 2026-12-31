@@ -23,12 +23,17 @@ pub struct NextItem {
     pub calendar: String,
 }
 
-fn still_to_come(e: &Upcoming, now: i64) -> bool {
-    match (e.all_day, e.end) {
-        (true, 0) => e.start + 86400 > now,
+/// Whether an event is not over yet (`end` 0: not known).
+pub fn to_come(all_day: bool, start: i64, end: i64, now: i64) -> bool {
+    match (all_day, end) {
+        (true, 0) => start + 86400 > now,
         (_, end) if end > 0 => end > now,
-        _ => e.start >= now - 60,
+        _ => start >= now - 60,
     }
+}
+
+fn still_to_come(e: &Upcoming, now: i64) -> bool {
+    to_come(e.all_day, e.start, e.end, now)
 }
 
 /// Reminders (due, text) and calendar events, soonest first; what is over is left out.

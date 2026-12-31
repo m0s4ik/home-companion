@@ -24,14 +24,14 @@
 {"event":"intercom","id":14,"action":"call","to":["assist_satellite.kitchen"],"room":"Kitchen"}
 {"event":"intercom","id":15,"action":"hang_up","to":[],"room":""}
 {"event":"intercom","action":"rooms"}
-{"event":"confirm","id":45,"text":"To turn off Living room light, the PIN is needed.","names":["Living room light"],"expires_at":1794150060,"needs":"pin"}
+{"event":"confirm","id":45,"text":"To turn off Living room light, the PIN is needed.","names":["Living room light"],"expires_at":1794150060,"needs":"pin","undo":false}
 {"event":"confirm","id":46,"text":"Tomorrow at 8:00, open Living room blind?","names":["Living room blind"],"expires_at":1794150030,"later":true}
 {"event":"later","change":"set","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%","when":1794211200,"repeat":"once","pin":false}
 {"event":"later","change":"cancelled","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%"}
 {"event":"later","change":"missed","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%","when":1794211200,"repeat":"weekdays"}
 {"event":"later","change":"failed","id":"home_companion_later_1794150000000_0a1b2c3d","name":"Living room blind to 20%","when":1794211200,"repeat":"once"}
 {"event":"later","change":"not_set","name":"Living room blind to 20%","why":"not_loaded"}
-{"event":"confirm","id":47,"text":"Remove Living room blind to 20%, tomorrow at 8:00?","names":["Living room blind to 20% (tomorrow at 8:00)"],"expires_at":1794150030,"later":true,"cancels":true}
+{"event":"confirm","id":47,"text":"Remove Living room blind to 20%, tomorrow at 8:00?","names":["Living room blind to 20% (tomorrow at 8:00)"],"expires_at":1794150030,"later":true,"cancels":true,"undo":false}
 {"event":"later","change":"not_cancelled","name":"Living room blind to 20%","why":"gone"}
 {"event":"later","change":"not_asked","name":"Remove Living room blind to 20%, tomorrow at 8:00"}
 {"event":"timer_change","id":14,"action":"add","seconds":300,"name":"Pasta"}
@@ -46,3 +46,8 @@
 {"event":"briefing","id":23,"text":"Sunny, up to 24 degrees. The dentist at 15:00."}
 {"event":"alarms","id":24,"action":"stop"}
 {"event":"alarms","id":25,"action":"skip_tomorrow"}
+{"event":"agenda","items":[{"start":1794150000,"end":1794153600,"all_day":false,"title":"Dentist","calendar":"calendar.family","calendar_name":"Family"}]}
+{"event":"changed","id":48,"entity_id":"calendar.family","name":"Dentist","service":"create_event","state":null,"undo":false}
+{"event":"confirm","id":49,"text":"Add \"Dentist\" on Thursday, January 7 at 15:00 to the calendar Family?","names":["Dentist"],"expires_at":1794150045,"later":true,"undo":false}
+{"event":"confirm_done","id":49,"yes":true,"via":"screen","failed":["Dentist"],"unsure":true}
+{"event":"agenda","items":[],"more":true}

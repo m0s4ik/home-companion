@@ -235,7 +235,14 @@ impl<S: Screen> Ui<S> {
             });
         let now = self.now() as i64; // the demo clock in screenshots
         // The next reminder or calendar event, whichever comes first.
-        let next = next::merge(&d.upcoming, &d.events, now);
+        let mut next = next::merge(&d.upcoming, &d.events, now);
+        // An appointment with its notice on is on that card already.
+        next.retain(|n| {
+            !n.event
+                || !d
+                    .ha_cards
+                    .has(&crate::ui::agenda::card_id(n.at, &n.text, &n.calendar))
+        });
         let upcoming = next.first().map(|n| {
             let (hm, day) = local_hm(n.at);
             let today = local_hm(now).1;
@@ -264,6 +271,7 @@ impl<S: Screen> Ui<S> {
                 n.text.clone(),
             )
         });
+        let upcoming_event = next.first().is_some_and(|n| n.event);
         let mut ha_cards = d.ha_cards.views(l.text("ha_card_title"));
         for (c, why) in ha_cards.iter_mut().zip(d.ha_cards.failed()) {
             match why {
@@ -350,6 +358,7 @@ impl<S: Screen> Ui<S> {
             mirror,
             alarm,
             upcoming,
+            upcoming_event,
             shopping,
             messages: &reminders,
             ha: &ha_cards,
@@ -992,6 +1001,9 @@ impl<S: Screen> Ui<S> {
                 .set_date(&self.locale.borrow().date(wday, day as u32, month));
             self.refresh_night_line();
             self.refresh_tiles();
+            self.agenda_look();
+            self.refresh_agenda();
+            self.refresh_agenda_tile();
         }
         self.tick_room_lock(now, new_minute);
         // A page left alone goes home (not the setup page, not with a question open, not the

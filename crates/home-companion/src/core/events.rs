@@ -339,6 +339,8 @@ pub enum UiCommand {
         text: String,
         said: bool,
     },
+    /// One of the screen's pages opens, asked by voice.
+    Page(&'static str),
     /// The music's timer (None: it plays on).
     MusicTimer(Option<super::MusicOff>),
     /// The music page's spectrum: band levels and peaks, 0..1.

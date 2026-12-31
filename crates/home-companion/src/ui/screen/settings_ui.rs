@@ -245,6 +245,7 @@ impl<S: Screen> model::Host for Ui<S> {
             "conversation_max" => json!(self.screen.get_conversation_max()),
             "lists" if hub => json!(self.choice.borrow().lists),
             "calendars" if hub => json!(self.choice.borrow().calendars),
+            "agenda_notice" => json!(crate::ui::agenda::lead_key(self.agenda.borrow().lead)),
             "music_assistant" => json!(self.player.borrow().on),
             "panel" => json!(self.panel.borrow().on),
             // Not held by the screen: the file (or a change still to write, below).
@@ -500,6 +501,7 @@ impl<S: Screen> Ui<S> {
                 self.choice.borrow_mut().calendars = calendars;
                 self.render_choices();
             }
+            Change::AgendaNotice(minutes) => self.agenda_notice_set(minutes),
             Change::Panel(on) => self.panel_switched(on),
             Change::MusicAssistant(on) => self.player_switched(on),
             Change::PanelScreen(on) => self.remote_switched(on),
@@ -528,6 +530,8 @@ impl<S: Screen> Ui<S> {
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
                 self.show_later();
+                self.show_agenda_notice();
+                self.refresh_agenda();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {

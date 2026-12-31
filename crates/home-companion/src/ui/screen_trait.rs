@@ -382,6 +382,15 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_later_again(&self, f: impl Fn() + 'static);
     /// The page scrolled to its end (demo).
     fn set_scheduled_at_end(&self, on: bool);
+    /// The agenda's page: its rows, whether it is out of date, what it says without any and when
+    /// some were left out (agenda.rs).
+    fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str, more: &str);
+    /// The notice before an appointment, in words, and its keys.
+    fn set_agenda_notice(&self, text: &str);
+    fn on_agenda_notice_step(&self, f: impl Fn(i32) + 'static);
+    /// Home Assistant has calendars, and the tile's words then.
+    fn set_agenda_tile(&self, calendars: bool, text: &str);
+    fn set_agenda_at_end(&self, on: bool);
     /// The shopping list: configured, open items (uid, text), the tile's line.
     /// The shopping list's rows: (uid, text, ticked and waiting a few seconds).
     fn set_shopping(&self, on: bool, items: &[(String, String, bool)], tile: &str);
@@ -423,8 +432,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_ask(&self, shown: bool, title: &str, text: &str, left: f32);
     fn set_ask_left(&self, left: f32);
     /// A yes came (spoken or touched): the question's window says "Doing it…" under the
-    /// devices' names (`title`), Cancel only (gone once touched: `cancelled`), until its done
-    /// goes on in the same window.
+    /// devices' names (`title`), Cancel only (gone once touched, or when nothing can put it
+    /// back: `cancelled`), until its done goes on in the same window.
     fn set_ask_working(&self, on: bool, title: &str, cancelled: bool);
     /// The done pop-up goes on from the question's window (its size and place).
     fn set_done_from_ask(&self, on: bool);
