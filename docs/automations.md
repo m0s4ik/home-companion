@@ -126,7 +126,7 @@ automation:
 ```
 
 `state: "off"` does what "screen off" does by voice (the backlight goes dark); `state: "on"` wakes it like a touch.
-Touching the screen or moving in front of it still wakes it, and the screen's own idle timeout still applies.
+Touching the screen or moving the device (its accelerometer feels it) still wakes it, and the screen's own idle timeout still applies.
 
 Tapping **OK** on a card tells Home Assistant: the body fires `home_companion_card_ok` with the `id` the card was
 sent with (a card without an `id`, one that expires by itself, and one taken away with `home_companion_card_dismiss`
