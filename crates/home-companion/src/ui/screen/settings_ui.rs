@@ -502,12 +502,13 @@ impl<S: Screen> Ui<S> {
         self.refresh_tiles();
     }
 
-    /// How Home Assistant is, a key of the locales ("ha_connected": all fine).
+    /// How Home Assistant is, in a word or two (a key of the locales; "ha_connected": all fine):
+    /// its Settings row and More's tile. What needs fixing is on its page.
     pub(super) fn ha_line(&self) -> &'static str {
         if !self.ha_linked.get() {
             "ha_not_linked"
         } else if self.ha_page.borrow().attention {
-            "ha_attention"
+            "cc_check"
         } else if self.link_state.get() == ha_ui::Link::Away {
             "ha_not_answering"
         } else {

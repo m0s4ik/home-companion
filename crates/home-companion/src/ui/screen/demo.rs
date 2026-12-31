@@ -29,7 +29,8 @@ pub struct Demo {
     pub music_off: bool,
     pub night: bool,
     pub starting: bool,
-    /// The Home Assistant page: 1 = a run in progress, 2 = "All set".
+    /// The Home Assistant page: 1 = a run in progress, 2 = "All set"… 7 = its Settings row, with
+    /// something to fix.
     pub ha: u8,
     /// Home Assistant answers but does not find the satellite.
     pub lost: bool,
@@ -135,7 +136,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 263] = [
+pub const DEMO_STATES: [&str; 264] = [
     "home",
     "cards",
     "cards-setup",
@@ -174,6 +175,7 @@ pub const DEMO_STATES: [&str; 263] = [
     "settings-volume",
     "settings-advanced",
     "settings-advanced-no-suspend",
+    "settings-ha-check",
     "language",
     "screen",
     "music",
@@ -1031,6 +1033,11 @@ impl Demo {
                 radio: 1,
                 ..page("settings")
             },
+            // Home Assistant linked, something of its setup to fix.
+            "settings-ha-check" => Demo {
+                ha: 7,
+                ..page("settings")
+            },
             "settings-voice" => page("voice"),
             "settings-volume" => page("volume"),
             "settings-advanced" => page("advanced"),
@@ -1302,7 +1309,7 @@ impl Demo {
             },
             "suspend" => Demo {
                 dialog: "suspend",
-                ..page("settings")
+                ..page("advanced")
             },
             "new-timer" => Demo {
                 dialog: "new-timer",

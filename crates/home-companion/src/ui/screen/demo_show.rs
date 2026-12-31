@@ -558,6 +558,10 @@ impl<S: Screen> Ui<S> {
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
         }
+        if d.ha == 7 {
+            self.ha_linked.set(true);
+            self.ha_page.borrow_mut().attention = true;
+        }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {

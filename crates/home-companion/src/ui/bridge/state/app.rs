@@ -146,6 +146,7 @@ macro_rules! methods {
                 sounds,
                 sounds_all,
                 sounds_all_off,
+                sounds_none,
                 intercom_tell_all,
                 intercom_ring,
                 intercom_leave,

@@ -144,7 +144,7 @@ fn more_never_scrolls() {
             pages.push(leads(&ui, "altro", (x, y)));
         }
     }
-    assert_eq!(pages, MORE_TILES, "(altro: no tile there)");
+    assert_eq!(pages, MORE_TILES);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -173,19 +173,76 @@ fn the_radio_and_the_sounds_open_from_more() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With the radio off on the device there is no tile, and no tabs on the Sounds page.
+/// With the radio off on the device the tile is the sounds', without tabs on their page; with
+/// both off there is none.
 #[test]
-fn the_radio_turned_off_has_no_tile() {
+fn without_the_radio_the_tile_is_the_sounds() {
     let (ui, dir, _rx) = headless_ui_with("more-radio-off", false, |_| {});
     ui.end_loading();
     ui.show(Phase::Home);
     ui.refresh_radio();
-    assert_eq!(leads(&ui, "altro", (1000.0, 220.0)), "chat");
+    let w = &ui.screen;
+    let second = (1000.0, 220.0);
+    assert_eq!(leads(&ui, "altro", second), "sounds");
     assert_eq!(leads(&ui, "sounds", (747.0, 64.0)), "sounds", "no tabs");
+    assert_eq!(leads(&ui, "sounds", BACK), "altro");
+    w.music().set_music_playing(true);
+    assert_eq!(leads(&ui, "altro", second), "music");
+    w.music().set_music_playing(false);
+    w.set_radio_offered(false, false, "");
+    assert_eq!(leads(&ui, "altro", second), "chat");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// More's Settings tile says when Home Assistant is not fine.
+/// Advanced has the poses and Suspend: opening it counts the poses anew and asks the brain for
+/// the reminders that wake the device; opening Settings asks nothing.
+#[test]
+fn advanced_reads_its_own_again() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    let (tx, asked) = std::sync::mpsc::channel::<String>();
+    let (ui, dir, _rx) = headless_ui_with("settings-advanced", true, |dir| {
+        let brain = UnixListener::bind(dir.join("brain.sock")).unwrap();
+        std::thread::spawn(move || {
+            for c in brain.incoming() {
+                let mut line = String::new();
+                let _ = BufReader::new(c.unwrap()).read_line(&mut line);
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    });
+    ui.end_loading();
+    ui.show(Phase::Home);
+    // What the brain is asked until `end` (a request of the test's own) comes.
+    let until = |end: &str| {
+        ui.brain.as_ref().unwrap().ask(end);
+        let mut jobs = 0;
+        loop {
+            let line = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+            if line.contains(end) {
+                return jobs;
+            }
+            jobs += usize::from(line.contains("jobs.list"));
+        }
+    };
+    until("test-start");
+    let poses = crate::poses::dir(&dir, &ui.character.id);
+    std::fs::create_dir_all(&poses).unwrap();
+    std::fs::write(poses.join("laundry.png"), b"").unwrap();
+    open(&ui, "settings");
+    assert_eq!(until("test-settings"), 0);
+    let shown = slint::ComponentHandle::global::<crate::ui::sw::PosesState>(&ui.screen);
+    let count = || shown.get_poses_value().to_string();
+    assert_eq!(count(), "");
+    open(&ui, "advanced");
+    assert_eq!(until("test-advanced"), 1);
+    assert_eq!(count(), "1 installed");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// More's Settings tile says when Home Assistant is not fine, and Settings' row in as few words.
 #[test]
 fn the_settings_tile_tells_of_home_assistant() {
     let (ui, dir, _rx) = linked("settings-tile");
@@ -193,13 +250,18 @@ fn the_settings_tile_tells_of_home_assistant() {
         ui.refresh_settings();
         ui.screen.settings().get_tile_settings().to_string()
     };
+    // Never set up ("Later" at the first start): what is inside. Once it was, that it is missing.
     ui.ha_linked.set(false);
+    assert_eq!(tile(), "Voice, screen, widgets, HA");
+    let state = dir.join(crate::ha::setup::STATE_FILE);
+    std::fs::write(&state, r#"{"configured": true}"#).unwrap();
     assert_eq!(tile(), "HA · Not linked");
     ui.ha_linked.set(true);
     ui.link_state.set(ha_ui::Link::Away);
     assert_eq!(tile(), "HA · Not answering");
     ui.ha_page.borrow_mut().attention = true;
     assert_eq!(tile(), "HA · Needs a look");
+    assert_eq!(ui.screen.ha().get_ha_status(), "Needs a look");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -213,6 +275,7 @@ const MORE_TILES: [&str; 8] = [
     "shopping",
     "memories",
     "chat",
-    "altro",
+    // Seven tiles: the last one has the whole row.
+    "settings",
     "settings",
 ];

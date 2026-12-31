@@ -137,7 +137,7 @@ impl<S: Screen> Ui<S> {
         }
         if page == "poses" {
             self.poses_refresh();
-        } else if page == "settings" {
+        } else if page == "advanced" {
             // The row's count of installed poses.
             self.render_poses();
             // Suspend is on this page: the reminders as they are now ([`Ui::suspend`]).

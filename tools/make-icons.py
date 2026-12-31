@@ -92,9 +92,10 @@ USED["timer"] = [48, 32, 28, 24]
 USED["plus"] = [48, 36, 28]
 # the intercom's widget: its header, a room's call (its message: the microphone)
 USED["phone"] = [28]
-# Settings: the row Advanced; More: the tile Radio
+# Settings: the row Advanced; More: the tile Radio, or Sounds
 USED["cog"] = [48, 28]
 USED["radio"] = [48, 32, 28]
+USED["waveform"] = [48, 36, 28]
 # "Only its own room": its row in Settings, the PIN pad's delete key
 USED.update({"lock": [28], "backspace": [36]})
 
