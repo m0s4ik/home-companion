@@ -959,6 +959,34 @@ fn a_message_in_a_call_plays_after_it() {
     assert_eq!((&last.from[..], last.heard), ("Attic", true));
 }
 
+/// An alarm comes in a call: it rings over it, Stop is for the bell, and the call is still there.
+#[test]
+fn an_alarm_in_a_call_rings_and_leaves_the_call() {
+    let at = 1_800_000_000;
+    let mut s = Setup::new(
+        sc(vec![Step::Sleep { ms: 5000 }, Step::Disconnect]),
+        vec![
+            press(When::View(Phase::Home), 100, ring),
+            press(When::Ms(300), 0, yes),
+            press(When::View(Phase::Ringing), 700, stop),
+            press(When::View(Phase::Home), 500, hangs_up),
+        ],
+    );
+    s.alarm_at = Some(at);
+    let started = std::time::Instant::now();
+    s.clock = Some(home_companion::clock::Clock::new(
+        move || at as f64 - 2.5 + started.elapsed().as_secs_f64(),
+        || true,
+    ));
+    let r = run_setup(s);
+    clean(&r);
+    assert_eq!(r.summary.rung.len(), 1);
+    // The other room hung up, not the Stop.
+    assert_eq!(signals(&r), ["ringing", "accept"]);
+    let s = shown(&r);
+    assert!(matches!(s.last(), Some(None | Some(Shown::Ended))), "{s:?}");
+}
+
 /// A timer rings: the message plays when it is silent again, not over the bell.
 #[test]
 fn a_message_waits_for_the_bell() {

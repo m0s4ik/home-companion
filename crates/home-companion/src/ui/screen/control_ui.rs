@@ -173,7 +173,7 @@ impl<S: Screen> Ui<S> {
             let m = self.motion.borrow();
             m.awake.is_awake(now) || m.loading_until.is_some()
         };
-        let shown = night
+        let shown = (night || self.sunrise.at().is_some())
             && !awake
             && matches!(self.view.get(), Phase::Home | Phase::Offline)
             && self.screen.get_page() == "home";
@@ -202,7 +202,10 @@ impl<S: Screen> Ui<S> {
         }
         let now = crate::alarms::Now::at(self.now() as i64);
         let alarms = crate::alarms::Alarms::from_list(d.alarms.clone());
-        if let Some((a, _)) = alarms.next_within(now, NIGHT_ALARM_MINUTES) {
+        if let Some(s) = d.snoozed.first() {
+            self.screen
+                .set_night(true, &local_hm(s.due_unix as i64).0, true);
+        } else if let Some((a, _)) = alarms.next_within(now, NIGHT_ALARM_MINUTES) {
             self.screen.set_night(true, &a.time(), true);
         } else if let Some(t) = d.timers.iter().find(|t| !t.paused) {
             self.screen

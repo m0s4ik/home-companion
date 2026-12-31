@@ -481,6 +481,36 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
 - **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
 - Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart; an alarm that was ringing goes on
   for the time it had left, or leaves its card if there was none.
+- **Snooze**: 5, 10 or 15 minutes (`[alarms] snooze` of settings.toml, under the list of the alarms), said on the button
+  of the ringing page. The alarm waits as a local timer that knows it is an alarm (`Timers::snooze_alarm`): it survives a
+  restart, wakes a suspended device and rings as an alarm, but is no timer to the page, the ticking or the reflexes. It
+  goes with its alarm when that is deleted or switched off.
+- **The sound of an alarm** (its bell and its words) starts from 50 % of the volume at least, 20 dB under the highest: at
+  the lowest step, 38 dB under it, nobody would wake. Nothing else gets louder: the output goes up for the alarm, and the
+  mixer holds back a call or the music by as much, a moment earlier (`Volume::alarm_begins`, `Player::for_alarm`). Gains
+  only ever lower, so the bell is not cut. While it rings Vol+ and Vol− change the alarm alone, down to the lowest step, and the
+  bar shows its volume; the volume chosen stays as it is, and is back after. The bell starts 18 dB softer, so never under the lowest step, and rises to the volume in half a minute, one ring
+  at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
+  of the device and do not rise.
+- **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where
+  somebody else may sleep; `ui/screen/sunrise_ui.rs`): on the night's layout a sun comes up in warm colours while the
+  backlight goes from dim to full, over the ceilings of the night and of do not disturb. It is worked out every second
+  from the list of the alarms and drawn every five seconds, so an alarm deleted or moved takes it along. A touch, a
+  volume key or the screen put to sleep ends it for the alarms it was for; a conversation or a page only hides it; over
+  Home Assistant's view, the board or a mirrored screen there is none. Its light stays while the alarm rings. A suspended
+  device wakes for its start.
+- **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
+  was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
+  `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the
+  time"). A file of a version that did not write this counts from when it was last written, so an update over the minute
+  of an alarm does not silence it, and none rings for a time before it was made. The hour the clocks skip in spring counts as long after midnight as on any other day (02:30 rings at 03:30);
+  the one they show twice in autumn rings the first time.
+- **A clock not to be believed** (`clock.rs`): a device without a battery for its clock starts with the time it was
+  switched off. Until the kernel (or timesyncd) says that the clock was set from the network, at most four minutes after the
+  start of the device, no alarm rings or is missed; then they are judged as above. Without a network the clock it has is
+  used from then on: an alarm late is better than none. What was judged by such a clock is judged again when the network
+  sets it (`Alarms::clock_is`), so the days it jumps over are no missed alarms. Reminders need no such wait: a clock that is behind makes them
+  late, and the brain delivers or tells the late ones when it is set right.
 - Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
   `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
   leaves a card on the home ("The 07:00 alarm · It rang, but nobody stopped it") until its OK.
@@ -522,8 +552,9 @@ models, training the stop words).
   Home Assistant view put the screen to sleep: backlight 0 until the next touch, key, movement, wake word or ringing
   timer; the body keeps running and listening.
 - **Suspend** (Settings → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
-  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer is pending or an alarm is on, an RTC
-  alarm wakes it shortly before the first of them rings. The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
+  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer or a reminder is pending or an alarm
+  is on, an RTC alarm wakes it shortly before the first of them (the brain looks at its reminders once a minute, so one
+  may come up to a minute late). The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
   (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs. Where the
   body may not write `/sys/power/state` (the Echo Show 5, whose microphones do not come back from a suspend) the row is
   not in Settings.

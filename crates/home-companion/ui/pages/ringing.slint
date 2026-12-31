@@ -10,8 +10,8 @@ import { AppState } from "../state/app.slint";
 import { TimersState } from "../state/timers.slint";
 
 // A timer has finished: it takes over everything (the Home Assistant view included).
-// Its name large, how long ago, "Ferma"; a touch anywhere stops it too, "+1 minuto" is the
-// one exception.
+// Its name large, how long ago, "Ferma"; a touch anywhere stops it too, "+1 minuto" (an alarm's
+// "Posticipa 10 min") is the one exception.
 export component RingingPage inherits Rectangle {
     TouchArea {
         x: Grid.stage-width;
@@ -93,10 +93,10 @@ export component RingingPage inherits Rectangle {
     BareButton {
         x: AppState.slot-left;
         y: Grid.band-y;
-        icon: Icons.plus-48;
-        label: AppState.t.plus-minute;
+        icon: TimersState.ringing-alarm ? Icons.timer-plus-48 : Icons.plus-48;
+        label: TimersState.snooze-label;
         clicked => {
-            TimersState.snooze();
+            TimersState.snoozed();
         }
     }
     PrimaryButton {

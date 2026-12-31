@@ -21,7 +21,7 @@ use crate::conversation::{AnswerPolicy, Conversation, Record, Swallow, Trigger};
 use crate::cues::Cues;
 use crate::reflex::{ReflexEvent, Reflexes};
 use crate::settings::{ListenSound, Settings, WakeSensitivity};
-use crate::timers::{TimerView, Timers, now_unix};
+use crate::timers::{Snoozed, TimerView, Timers, now_unix};
 use crate::volume::{Volume, VolumeRequest};
 use reflex::Command as Reflex;
 use reflex::proto::Request as ReflexRequest;
@@ -116,6 +116,10 @@ pub struct CoreConfig {
     pub bell_gap: Duration,
     /// How long an alarm nobody stops rings.
     pub alarm_ring: Duration,
+    /// How long the bell of an alarm takes to rise to its volume (if so chosen).
+    pub alarm_rise: Duration,
+    /// The time the timers and the alarms go by.
+    pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
     pub think_timeout: Duration,
     pub error_show: Duration,
@@ -153,6 +157,8 @@ impl Default for CoreConfig {
             bell_repeats: 6,
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
+            alarm_rise: ringing::RISE,
+            clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
             error_show: Duration::from_secs(3),
@@ -180,6 +186,8 @@ pub struct Summary {
     pub detections_sent: u32,
     /// The cues played, by name ("success", "wake"…), in order.
     pub cues: Vec<&'static str>,
+    /// Each time the bell began: the volume that sounded (percent) and how much under it (dB).
+    pub bells: Vec<(u8, f32)>,
     /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
     pub suspends: Vec<Option<u64>>,
 }
@@ -409,6 +417,7 @@ pub struct Core {
     last_rows: Vec<TimerView>,
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
+    watch: ringing::Watch,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -522,6 +531,8 @@ pub struct Core {
     ring_speech: Option<audio::Stream>,
     /// The bell starts then (after the ringing's words).
     bell_at: Option<Instant>,
+    /// An alarm's bell rises since then, for so long (zero: not); its words come after.
+    rise: Option<(Instant, Duration)>,
     intercom: crate::intercom::Intercom,
     /// The window last sent to the screen.
     intercom_shown: Option<crate::intercom::View>,
@@ -592,6 +603,7 @@ impl Core {
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
             alarm_until: None,
+            watch: Default::default(),
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -651,6 +663,7 @@ impl Core {
             ring_wait: None,
             ring_speech: None,
             bell_at: None,
+            rise: None,
             intercom: Default::default(),
             intercom_shown: None,
             rooms: None,
@@ -679,6 +692,7 @@ impl Core {
             self.listen_sound = s.listen_sound();
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
+            self.watch.manner = s.alarms();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
             }
@@ -710,6 +724,9 @@ impl Core {
             }
             if let Some(w) = &self.voice_wait {
                 until = until.min(w.deadline);
+            }
+            if let Some(t) = self.bell_at.filter(|_| self.phase == Phase::Ringing) {
+                until = until.min(t);
             }
             if let Some(d) = self.check_deadline() {
                 until = until.min(d);
@@ -1273,7 +1290,7 @@ impl Core {
         self.intercom_tick(now);
         self.nearest_here(now);
         self.refresh_rows(false);
-        let unix = now_unix();
+        let unix = self.now();
         if self.dnd_until.is_some() && !self.dnd(unix) {
             self.set_dnd(None);
             self.ui(UiCommand::DoNotDisturb(None));
@@ -1507,6 +1524,9 @@ impl Core {
         }
         self.d.mic.set(MicMode::Off);
         self.save_volume(Duration::ZERO);
+        if let Some(v) = &mut self.d.volume {
+            v.alarm_over();
+        }
         self.stats_line();
         if let Some(m) = self.d.music.take() {
             m.shutdown();

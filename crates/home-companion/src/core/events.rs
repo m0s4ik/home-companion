@@ -81,13 +81,18 @@ pub enum UiEvent {
     TimerPause(String),
     /// Cancel a timer (after the 5 s the screen gives to change one's mind).
     TimerCancel(String),
-    /// A ringing timer or alarm: stop it and ring again in a minute.
+    /// What rings stops and rings again: a timer in a minute, an alarm after the minutes chosen.
     Snooze,
+    /// How the alarms wake somebody (the screen saves it): from the next ringing on.
+    Alarms(crate::alarms::Manner),
     /// A new alarm: hour, minute, days (bit 0 = Monday; 0 = once).
     AlarmSave(u8, u8, u8),
     AlarmToggle(u32, bool),
     /// Delete an alarm (after the 5 s chip).
     AlarmDelete(u32),
+    /// When the next reminder of the brain's is due (seconds since the epoch): a suspended device
+    /// wakes for it.
+    NextReminder(Option<i64>),
     /// A due reminder is full screen (true) or not any more: the stop word acknowledges it.
     Notice(bool),
     /// A tile of the control center: "airplay" or "mic" (the others are the screen's own).
@@ -221,8 +226,12 @@ pub enum UiCommand {
     Timers(Vec<TimerView>),
     /// The alarms, by time of day.
     Alarms(Vec<Alarm>),
+    /// The snoozed alarms, soonest first.
+    Snoozed(Vec<Snoozed>),
     /// This alarm ("07:00") rang to its end and nobody stopped it.
     AlarmMissed(String),
+    /// This alarm's time passed while the device was off, or its clock was wrong: it did not ring.
+    AlarmPassed(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.

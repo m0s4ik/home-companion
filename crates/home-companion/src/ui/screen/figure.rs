@@ -694,6 +694,9 @@ impl<S: Screen> Ui<S> {
 
     /// Seconds since the epoch; fixed in demo mode (the golden screenshots).
     pub(super) fn now(&self) -> f64 {
+        if let Some(t) = self.time_for_tests.get() {
+            return t;
+        }
         if let Some(d) = &self.opts.demo {
             if d.evening {
                 DEMO_NOW + DEMO_EVENING
@@ -824,7 +827,8 @@ impl<S: Screen> Ui<S> {
             |dt: i64| fixed.unwrap_or_else(|| local_hm(t + dt).0[..2].parse::<u32>().unwrap_or(0));
         let want = [-NIGHT_MARGIN_S, 0, NIGHT_MARGIN_S]
             .iter()
-            .any(|dt| is_night(hour(*dt), on, start, end));
+            .any(|dt| is_night(hour(*dt), on, start, end))
+            || self.sunrise.at().is_some();
         let mut m = self.motion.borrow_mut();
         let have = NIGHT_CLIPS.iter().any(|n| m.clips.contains_key(n));
         if want && !have && m.incoming.is_none() {

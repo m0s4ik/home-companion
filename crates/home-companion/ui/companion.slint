@@ -34,7 +34,7 @@ import { FindPage, SetupPage, WelcomePage } from "pages/setup.slint";
 import {
     HaChoicePage, HaDoneDialog, HaFailedDialog, HaPage, UnlinkDialog, UsagePage,
 } from "pages/ha.slint";
-import { HomePage, NightPage, QuietSigns, StartingPage } from "pages/home.slint";
+import { HomePage, NightPage, QuietSigns, StartingPage, Sunrise } from "pages/home.slint";
 import { HouseCameraPage } from "pages/house-camera.slint";
 import { IntercomDialog, IntercomRoomsPage } from "pages/intercom.slint";
 import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/brain.slint";
@@ -236,6 +236,8 @@ export component CompanionWindow inherits Window {
     Stage { }
 
     if AppState.starting && !AppState.conversation && !AppState.ringing: StartingPage { }
+
+    if AppState.night-home && AppState.sunrise > 0: Sunrise { t: AppState.sunrise; }
 
     if AppState.night-home: NightPage { }
 

@@ -538,6 +538,14 @@ pub struct Setup {
     pub alarm_at: Option<i64>,
     /// How long an alarm nobody stops rings (None: the core's own).
     pub alarm_ring: Option<Duration>,
+    /// How long the bell of an alarm rises (zero: it does not).
+    pub alarm_rise: Duration,
+    /// The volume chosen, in percent (None: no volume control).
+    pub volume: Option<u8>,
+    /// The time the core goes by (None: the real one).
+    pub clock: Option<home_companion::clock::Clock>,
+    /// The alarms kept in this file (None: in memory).
+    pub alarms: Option<std::path::PathBuf>,
     /// The timers kept in this file (None: in memory).
     pub timers: Option<std::path::PathBuf>,
     /// The body's state directory (None: no settings).
@@ -578,6 +586,10 @@ impl Setup {
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
+            alarm_rise: Duration::ZERO,
+            volume: None,
+            clock: None,
+            alarms: None,
             timers: None,
             state_dir: None,
             sealed: false,
@@ -632,6 +644,8 @@ impl Setup {
 pub struct Run {
     /// What the device told the others that hear the wake word.
     pub near: Vec<NearMsg>,
+    /// The highest peak that went to the speaker, 0 to 1 (with a volume, [`Setup::volume`]).
+    pub loudest: f32,
     pub record: Record,
     pub summary: Summary,
     pub views: Vec<Phase>,
@@ -746,6 +760,8 @@ pub fn run_setup(setup: Setup) -> Run {
         s.command(Command::On("white-noise".into()));
         s
     });
+    let volume_player = player.clone();
+    let loudest_player = player.clone();
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
     let (wake_thread, pump) = match setup.scripted_mic.clone() {
@@ -815,7 +831,11 @@ pub fn run_setup(setup: Setup) -> Run {
     if let Some(wire) = setup.brain {
         let _ = brain.1.set(wire(core_tx.clone()));
     }
-    let mut alarms = home_companion::alarms::Alarms::in_memory();
+    let clock = setup.clock.unwrap_or_default();
+    let mut alarms = match &setup.alarms {
+        Some(path) => home_companion::alarms::Alarms::load(path),
+        None => home_companion::alarms::Alarms::in_memory(),
+    };
     if setup.alarm {
         // Not in a minute's last seconds: the core must see the same one.
         let left = 60 - now_ms() / 1000 % 60;
@@ -865,13 +885,22 @@ pub fn run_setup(setup: Setup) -> Run {
         timers: match &setup.timers {
             Some(path) => {
                 let limit = cfg.timers.overdue_limit_seconds;
-                Timers::load(path, limit, home_companion::timers::now_unix()).0
+                Timers::load(path, limit, clock.now()).0
             }
             None => Timers::in_memory(),
         },
         alarms,
         settings: (setup.state_dir.as_deref()).map(home_companion::settings::Settings::in_dir),
-        volume: None,
+        volume: setup.volume.map(|p| {
+            let curve = home_companion::volume::Curve {
+                min_amp: 47,
+                max_amp: 85,
+                step: 5,
+            };
+            let out = home_companion::volume::Output::Memory(0);
+            home_companion::volume::Volume::with_output(curve, out, Some(p))
+                .mixed_by(&volume_player)
+        }),
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,
         reflexes,
@@ -891,10 +920,12 @@ pub fn run_setup(setup: Setup) -> Run {
         nearest: device.clone().map(|d| Box::new(d) as _),
     };
     let mut core_cfg = CoreConfig {
+        clock,
         locales_dir: repo.join("locales"),
         language: "it".into(),
         bell_repeats: 2,
         bell_gap: Duration::from_millis(200),
+        alarm_rise: setup.alarm_rise,
         ..Default::default()
     };
     if let Some(t) = setup.think_timeout {
@@ -918,6 +949,17 @@ pub fn run_setup(setup: Setup) -> Run {
     }
     let sound = UiEvent::ListenSound(setup.listen_sound);
     core_tx.send(CoreEvent::Ui(sound)).unwrap();
+    let loudest = setup.volume.map(|_| {
+        let (speaker, stop) = (loudest_player, pump_stop.clone());
+        std::thread::spawn(move || {
+            let mut top = 0f32;
+            while !stop.load(Ordering::SeqCst) {
+                top = top.max(speaker.output_level().peak);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            top
+        })
+    });
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {
@@ -956,6 +998,7 @@ pub fn run_setup(setup: Setup) -> Run {
     if let Some(p) = pump {
         p.join().unwrap();
     }
+    let loudest = loudest.map_or(0.0, |t| t.join().unwrap());
     ui.extend(ui_rx.try_iter());
     let views = ui
         .iter()
@@ -966,6 +1009,7 @@ pub fn run_setup(setup: Setup) -> Run {
         .collect();
     Run {
         near: device.map_or(Vec::new(), |d| d.sent.lock().unwrap().clone()),
+        loudest,
         record,
         summary,
         views,

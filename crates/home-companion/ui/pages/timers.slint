@@ -7,7 +7,7 @@ import { BareButton, Chip, PillButton, PrimaryButton, Stepper } from "../design/
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { AlarmLine, TimerLine } from "../design/lines.slint";
-import { Group, PageHeader, SectionTitle } from "../design/page.slint";
+import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { TimersState } from "../state/timers.slint";
@@ -29,6 +29,7 @@ export component TimersPage inherits Rectangle {
         width: Grid.col-width;
         height: Grid.page-height;
         content-height: max(self.height, timers-col.preferred-height);
+        viewport-y: TimersState.timers-at-end ? self.height - self.content-height : 0px;
         timers-col := VerticalLayout {
             alignment: start;
             spacing: 8px;
@@ -84,11 +85,67 @@ export component TimersPage inherits Rectangle {
                     time: a.time;
                     days: a.days;
                     on: a.on;
+                    snoozed: a.snoozed != "";
                     toggled(v) => {
                         TimersState.alarm-toggled(a.id, v);
                     }
                     delete => {
-                        TimersState.alarm-delete(a.id);
+                        if a.snoozed != "" {
+                            TimersState.timer-cancel(a.snoozed);
+                        } else {
+                            TimersState.alarm-delete(a.id);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            // How they ring, all of them.
+            Group {
+                height: 3 * 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    icon: Icons.timer-24;
+                    label: AppState.t.snooze;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 6px;
+                    font-size: Fit.text(28px);
+                    value: TimersState.snooze-text;
+                    step(d) => {
+                        TimersState.snooze-step(d);
+                    }
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.alarm-rising;
+                    on: TimersState.rising;
+                    toggled(v) => {
+                        TimersState.rising-toggled(v);
+                    }
+                }
+                Row {
+                    y: 2 * 76px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.weather-sunset-up-24;
+                    label: AppState.t.sunrise;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 2 * 76px + 6px;
+                    font-size: Fit.text(28px);
+                    value: TimersState.sunrise-text;
+                    step(d) => {
+                        TimersState.sunrise-step(d);
                     }
                 }
             }

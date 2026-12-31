@@ -282,7 +282,12 @@ impl<S: Screen> Ui<S> {
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
-        self.screen.set_clock(if d.night {
+        let minutes = 30 + (d.sunrise * 30.0) as u32;
+        let dawn = format!("{:02}:{:02}", 6 + minutes / 60, minutes % 60);
+        self.screen.set_sunrise(d.sunrise);
+        self.screen.set_clock(if d.sunrise > 0.0 {
+            &dawn
+        } else if d.night {
             "23:48"
         } else if d.evening {
             "19:10"
@@ -339,6 +344,7 @@ impl<S: Screen> Ui<S> {
                     days: crate::alarms::WEEKDAYS,
                     on: true,
                     rung_minute: 0,
+                    since: 0,
                 },
                 Alarm {
                     id: 2,
@@ -347,9 +353,21 @@ impl<S: Screen> Ui<S> {
                     days: crate::alarms::WEEKEND,
                     on: false,
                     rung_minute: 0,
+                    since: 0,
                 },
             ];
             desk.ringing = vec![(eggs.clone(), "timer".into())];
+            if d.alarm == "rings" {
+                desk.ringing = vec![("07:00".into(), "alarm".into())];
+            }
+            if d.alarm == "snoozed" {
+                desk.timers.pop();
+                desk.snoozed = vec![crate::timers::Snoozed {
+                    id: "c".into(),
+                    time: "14:20".into(),
+                    due_unix: DEMO_NOW + 300.0,
+                }];
+            }
             desk.ringing_since = Some(Instant::now() - Duration::from_secs(12));
             if d.cards {
                 desk.music = Some(MusicView {
@@ -498,6 +516,7 @@ impl<S: Screen> Ui<S> {
         }
         self.screen.set_more_at_end(d.more_end);
         self.screen.set_settings_at_end(d.settings_end);
+        self.screen.set_timers_at_end(d.alarm == "end");
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
         }

@@ -537,6 +537,7 @@ fn go<S: Screen>(
         bell_repeats: cfg.timers.bell_repeats,
         bell_gap: Duration::from_secs_f32(cfg.timers.bell_gap_seconds.max(0.0)),
         alarm_ring: Duration::from_secs(cfg.timers.alarm_ring_seconds),
+        clock: home_companion::clock::Clock::of_the_device(),
         fps: cfg.ui.fps,
         screenshot_dir: cfg.ui.screenshot_dir.clone().into(),
         sounds_dir: Some(std::path::Path::new(&cfg.character.dir).join("sounds")),

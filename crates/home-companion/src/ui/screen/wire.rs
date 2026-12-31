@@ -47,9 +47,11 @@ impl<S: Screen> Ui<S> {
         self.screen.on_false_wake_clicked(move || {
             let _ = tx.send(CoreEvent::Ui(UiEvent::FalseWake));
         });
-        let tx = self.core.clone();
+        let ui = Rc::downgrade(self);
         self.screen.on_suspend_confirmed(move || {
-            let _ = tx.send(CoreEvent::Ui(UiEvent::Suspend));
+            if let Some(ui) = ui.upgrade() {
+                ui.suspend();
+            }
         });
         let tx = self.core.clone();
         self.screen.on_tap(move || {
@@ -138,6 +140,10 @@ impl<S: Screen> Ui<S> {
         } else if page == "settings" {
             // The row's count of installed poses.
             self.render_poses();
+            // Suspend is on this page: the reminders as they are now ([`Ui::suspend`]).
+            if let Some(b) = &self.brain {
+                b.ask("jobs.list");
+            }
         }
         if page == UPDATING {
             let ui = Rc::downgrade(self);

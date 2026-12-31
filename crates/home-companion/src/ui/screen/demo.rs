@@ -125,13 +125,18 @@ pub struct Demo {
     /// `--state scheduled-…`: the house commands for later on their page, by name
     /// ([`later::demo`]; "end": the page scrolled to its end).
     pub scheduled: &'static str,
+    /// `--state ringing-alarm` ("rings"), `alarm-snoozed` ("snoozed"), `alarm-settings` ("end": the
+    /// timers and alarms page at its end).
+    pub alarm: &'static str,
+    /// `--state sunrise-start`, `-middle`, `-end`: how far the light before the alarm is.
+    pub sunrise: f32,
     /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
     /// one that did not run.
     pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 244] = [
+pub const DEMO_STATES: [&str; 250] = [
     "home",
     "cards",
     "cards-setup",
@@ -144,6 +149,12 @@ pub const DEMO_STATES: [&str; 244] = [
     "home-lost",
     "audio-down",
     "ringing",
+    "ringing-alarm",
+    "alarm-snoozed",
+    "alarm-settings",
+    "sunrise-start",
+    "sunrise-middle",
+    "sunrise-end",
     "reminder-due",
     "volume",
     "altro",
@@ -785,6 +796,15 @@ impl Demo {
                 night: true,
                 ..home.clone()
             },
+            "sunrise-start" | "sunrise-middle" | "sunrise-end" => Demo {
+                night: true,
+                sunrise: match s {
+                    "sunrise-start" => 0.2,
+                    "sunrise-middle" => 0.6,
+                    _ => 1.0,
+                },
+                ..home.clone()
+            },
             "widget"
             | "widget-weather"
             | "widget-weather-compact"
@@ -1189,6 +1209,19 @@ impl Demo {
             "usage-precise" => Demo {
                 usage_precise: true,
                 ..page("usage")
+            },
+            "ringing-alarm" => Demo {
+                phase: Phase::Ringing,
+                alarm: "rings",
+                ..home
+            },
+            "alarm-snoozed" => Demo {
+                alarm: "snoozed",
+                ..page("timers")
+            },
+            "alarm-settings" => Demo {
+                alarm: "end",
+                ..page("timers")
             },
             "suspend" => Demo {
                 dialog: "suspend",

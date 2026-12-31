@@ -3,8 +3,8 @@
 
 //! The whole device to sleep (Settings → Suspend, Andrea, 2026-11-04): a system suspend
 //! (s2idle, the only mode of the ThinkSmart View's kernel: under 0.5 W). Vol+ or Vol− wakes it,
-//! and so does the RTC: if a timer is pending or an alarm is on, an RTC alarm is set shortly before
-//! the first of them rings, so it still rings. Touch does not wake it, and nothing is heard while it sleeps.
+//! and so does the RTC: if a timer or a reminder is pending or an alarm is on, an RTC alarm is set
+//! shortly before the first of them, so it still rings. Touch does not wake it, and nothing is heard while it sleeps.
 //!
 //! The body writes `/sys/power/state` and `/sys/class/rtc/rtc0/wakealarm` itself, as user
 //! `home-companion` without polkit or sudo: packaging/home-companion.service gives group `home-companion` write access to both
@@ -27,17 +27,29 @@ pub const EARLY: f64 = 10.0;
 /// The shortest alarm (the kernel needs a moment to go to sleep).
 pub const MIN_ALARM: u64 = 5;
 
-/// When the next timer or alarm rings (seconds since the epoch), if any.
-pub fn next_ring(timers: &Timers, alarms: &Alarms, now: f64) -> Option<f64> {
-    let alarm = alarms.next_ring(now as i64).map(|t| t as f64);
+/// When the next timer or alarm rings, or the next reminder is due (`reminder`, the brain's), in
+/// seconds since the epoch, if any. An alarm with a sunrise counts from the start of it, if that
+/// is still to come (`sunrise`, minutes).
+pub fn next_ring(
+    timers: &Timers,
+    alarms: &Alarms,
+    sunrise: u32,
+    reminder: Option<f64>,
+    now: f64,
+) -> Option<f64> {
+    let alarm = alarms.next_ring(now as i64).map(|t| {
+        let light = t as f64 - sunrise as f64 * 60.0;
+        if light > now { light } else { t as f64 }
+    });
     timers
         .next_due()
         .into_iter()
         .chain(alarm)
+        .chain(reminder.filter(|t| *t > now))
         .min_by(f64::total_cmp)
 }
 
-/// Seconds from `now` to the RTC alarm for the next timer or alarm, which rings at `next_due`
+/// Seconds from `now` to the RTC alarm for the next of them, which rings at `next_due`
 /// (both seconds since the epoch); None without one.
 pub fn alarm_in(now: f64, next_due: Option<f64>) -> Option<u64> {
     let due = next_due.filter(|d| d.is_finite())?;
@@ -92,7 +104,7 @@ pub fn suspend(alarm: Option<u64>, dry: bool) -> Result<Duration, String> {
         open(WAKEALARM)?;
         match alarm {
             Some(n) => log::info!("suspend (dry run): would write \"+{n}\" to {WAKEALARM}"),
-            None => log::info!("suspend (dry run): no timer and no alarm, no RTC alarm"),
+            None => log::info!("suspend (dry run): no timer, alarm or reminder, no RTC alarm"),
         }
         log::info!("suspend (dry run): would write \"mem\" to {STATE}");
         return Ok(Duration::ZERO);
@@ -130,15 +142,29 @@ mod tests {
         // Seconds into the minute do not move it.
         let now = t as f64 + 20.5;
         let at = Some(t as f64 + 3600.0);
-        assert_eq!(next_ring(&timers, &alarms, now), at);
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), at);
         // With a timer too, the first of the two.
         timers.start_local(None, 7200, now);
-        assert_eq!(next_ring(&timers, &alarms, now), at);
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), at);
         timers.start_local(None, 60, now);
-        assert_eq!(next_ring(&timers, &alarms, now), Some(now + 60.0));
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), Some(now + 60.0));
+        // With a sunrise, at its start; if that is past, at the alarm.
+        let none = Timers::in_memory();
+        assert_eq!(
+            next_ring(&none, &alarms, 30, None, now),
+            at.map(|t| t - 1800.0)
+        );
+        assert_eq!(next_ring(&none, &alarms, 30, None, now + 1800.0), at);
         // An alarm that is off wakes nobody.
         alarms.set_on(id, false);
-        assert_eq!(next_ring(&Timers::in_memory(), &alarms, now), None);
+        assert_eq!(next_ring(&Timers::in_memory(), &alarms, 0, None, now), None);
+        // A reminder does, but not one whose time has passed.
+        let none = Timers::in_memory();
+        assert_eq!(
+            next_ring(&none, &alarms, 0, Some(now + 9.0), now),
+            Some(now + 9.0)
+        );
+        assert_eq!(next_ring(&none, &alarms, 0, Some(now - 9.0), now), None);
     }
 
     #[test]

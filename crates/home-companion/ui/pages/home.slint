@@ -68,6 +68,8 @@ export component StartingPage inherits Rectangle {
 // Night: the clock alone, dim, where it is by day; its one line under it. No gold, no
 // cards, no actions: a touch shows the home for a few seconds.
 export component NightPage inherits Rectangle {
+    // Lighter with the sunrise.
+    property <color> ink: Theme.text.mix(Theme.night, min(1, AppState.sunrise * 2));
     Text {
         x: Grid.col-x;
         y: 48px;
@@ -77,7 +79,7 @@ export component NightPage inherits Rectangle {
         font-size: Fit.text(160px);
         font-weight: 300;
         letter-spacing: -2px;
-        color: Theme.night;
+        color: root.ink;
         horizontal-alignment: center;
     }
     if AppState.night-line != "": HorizontalLayout {
@@ -93,17 +95,34 @@ export component NightPage inherits Rectangle {
                 width: 28px;
                 height: 28px;
                 source: AppState.night-alarm ? Icons.alarm-28 : Icons.timer-24;
-                color: Theme.night;
+                color: root.ink;
             }
         }
         Text {
             text: AppState.night-line;
             font-family: "Inter Tnum";
             font-size: Fit.text(34px);
-            color: Theme.night;
+            color: root.ink;
             vertical-alignment: center;
         }
     }
+}
+
+// The light before an alarm, under the night's clock: a sun that comes up behind the bottom edge of
+// the column, from a red glow to a pale gold that fills it; little of it falls on the character,
+// whose picture has its own dark ground.
+export component Sunrise inherits Rectangle {
+    // 0 = night, 1 = the alarm.
+    in property <float> t;
+    property <color> heart: root.t < 0.5 ? #ffa040.mix(#c04020, root.t * 2) : #fff0c8.mix(#ffa040, root.t * 2 - 1);
+    property <color> glow: root.t < 0.5 ? #d86030.mix(#702030, root.t * 2) : #ffb050.mix(#d86030, root.t * 2 - 1);
+    property <float> a: min(1, root.t * 2.5);
+    property <length> radius: 445px + 465px * root.t;
+    property <length> sun-x: Grid.col-cx;
+    property <length> sun-y: root.height + 60px * (1 - root.t);
+    background: @radial-gradient(circle root.radius at root.sun-x root.sun-y,
+        root.heart.with-alpha(root.a) 0%, root.heart.mix(root.glow, 0.5).with-alpha(root.a * 0.95) 29%,
+        root.glow.with-alpha(root.a * 0.8) 50%, root.glow.with-alpha(root.a * 0.3) 74%, root.glow.with-alpha(0) 100%);
 }
 
 // Home: the time, the context cards, the actions.

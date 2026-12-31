@@ -31,6 +31,12 @@ impl<S: Screen> Ui<S> {
                 .as_ref()
                 .map_or(CONVERSATION_MAX_DEFAULT, Settings::conversation_max),
         );
+        self.show_alarm_manner(
+            self.settings
+                .as_ref()
+                .map(Settings::alarms)
+                .unwrap_or_default(),
+        );
         let ui = Rc::downgrade(self);
         self.screen.on_language_chosen(move |_app, code| {
             if let Some(ui) = ui.upgrade() {
@@ -78,6 +84,16 @@ impl<S: Screen> Ui<S> {
                 model::commit(&*ui, Change::Night(on, start, end));
             }
         });
+    }
+
+    pub(super) fn show_alarm_manner(&self, m: Manner) {
+        let l = self.locale.borrow();
+        let minutes = |n: u32| l.text("n_minutes").replace("{n}", &n.to_string());
+        let sunrise = match m.sunrise {
+            0 => l.text("sunrise_off").to_string(),
+            n => minutes(n),
+        };
+        (self.screen).set_alarm_manner(m, &minutes(m.snooze), &sunrise);
     }
 
     /// The settings changed since the last write, written now.
@@ -379,6 +395,10 @@ impl<S: Screen> Ui<S> {
             Change::ConversationMax(times) => {
                 self.screen.set_conversation_max(times);
                 self.send(UiEvent::ConversationMax(times));
+            }
+            Change::Alarms(m) => {
+                self.show_alarm_manner(m);
+                self.send(UiEvent::Alarms(m));
             }
             Change::Lists(lists) => {
                 self.choice.borrow_mut().lists = lists.clone();

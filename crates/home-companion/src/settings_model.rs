@@ -228,6 +228,8 @@ pub enum Change {
     /// Home Assistant's entities for the widget (the player, the people) and what to check.
     WidgetHa(crate::ha::widgets::Want),
     Night(bool, u32, u32),
+    /// How the alarms wake somebody (on the screen only, by the alarms).
+    Alarms(crate::alarms::Manner),
     HomeCompact(bool),
     Language(String),
     Volume(u8),
@@ -609,6 +611,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Sensors(n, ids) => s.save_sensors(*n, ids),
         Change::WidgetHa(w) => s.save_widget_ha(w),
         Change::Night(on, start, end) => s.save_night(*on, *start, *end),
+        Change::Alarms(m) => s.save_alarms(*m),
         Change::HomeCompact(on) => s.save_home_compact(*on),
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),

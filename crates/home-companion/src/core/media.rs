@@ -282,6 +282,16 @@ impl Core {
             log::debug!("volume {r:?}: no volume control");
             return;
         };
+        if let VolumeRequest::Step { dir, .. } = r
+            && v.alarm_rings()
+        {
+            // For the alarm: heard at once, and on the bar.
+            v.step_alarm(dir);
+            let percent = v.alarm_percent();
+            log::info!(event = "alarm_volume", percent = percent as u64; "the alarm at {percent}%");
+            self.ui(UiCommand::Volume(percent));
+            return;
+        }
         let changed = v.apply(r, Instant::now());
         let percent = v.percent();
         self.ui(UiCommand::Volume(percent));

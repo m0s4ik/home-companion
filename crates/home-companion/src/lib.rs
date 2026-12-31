@@ -10,6 +10,7 @@ pub mod alarms;
 pub mod args;
 pub mod audio_down;
 pub mod brain_link;
+pub mod clock;
 pub mod config;
 pub mod conversation;
 pub mod core;

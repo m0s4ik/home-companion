@@ -107,6 +107,7 @@ impl<S: Screen> Ui<S> {
         self.screen.set_control_open(false);
         self.lock_away("screen off");
         log::info!(event = "screen_sleep", by; "screen: off (asked by {by})");
+        self.sunrise_over("screen off");
         self.motion.borrow_mut().awake.sleep(Instant::now());
         self.step();
     }
@@ -129,6 +130,9 @@ impl<S: Screen> Ui<S> {
         }
         self.panel.borrow_mut().keys_asleep = false;
         let now = Instant::now();
+        if matches!(why, WakeSource::Touch | WakeSource::Key(_)) {
+            self.sunrise_over("touch or key");
+        }
         if why == WakeSource::Touch {
             self.desk.borrow_mut().touched = Some(now);
             if self.screen.get_page() == "board" {
@@ -161,6 +165,7 @@ impl<S: Screen> Ui<S> {
             return;
         }
         log::info!(event = "screen_sleep"; "screen: to sleep (Vol+ and Vol- together)");
+        self.sunrise_over("screen off");
         // Put to sleep on purpose: no access dialog lights it up (the browser waits).
         self.panel.borrow_mut().keys_asleep = true;
         self.lock_away("to sleep");

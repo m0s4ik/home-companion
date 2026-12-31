@@ -35,12 +35,12 @@ export global AppState {
         chat-empty: "Nothing yet: say \"Okay Alfred\" and ask something.",
         timers-section: "TIMERS", alarms-section: "ALARMS",
         timers-empty: "No timers: say \"set a timer for 5 minutes\".", alarms-empty: "No alarms.",
-        minutes: "min", undo: "Undo", plus-minute: "+1 minute", timer-finished: "Timer finished",
+        minutes: "min", undo: "Undo", sunrise: "Light before the alarm", alarm-rising: "The sound rises slowly", snooze: "Snooze", timer-finished: "Timer finished",
         touch-to-stop: "Touch anywhere to stop", section-device: "DEVICE", brains: "Brains",
         save-conversations: "Keep conversations", volume: "Volume", screen: "Screen",
         info: "About", suspend: "Suspend", suspend-row: "Suspend Alfred",
         suspend-hint: "wakes with Vol+ / Vol–", suspend-question: "Suspend Alfred?",
-        suspend-text: "He won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by itself.",
+        suspend-text: "He won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes him.",
         night-mode: "Night mode", night-from: "From", night-to: "To",
         night-hint: "At night only the clock shows, dim. A touch shows the home.",
         setup-title: "Let's link Home Assistant", setup-subtitle: "It takes a minute, from your phone.",
@@ -93,6 +93,8 @@ export global AppState {
     in property <bool> night: false;
     in property <string> night-line: "";
     in property <bool> night-alarm: false;
+    // The light before an alarm, on the night's layout: 0 = night, 1 = morning.
+    in property <float> sunrise: 0;
     // A conversation.
     in property <string> heard: "";
     in property <string> answer: "Done: the living room blind is up. It is 14 degrees outside and cloudy.";

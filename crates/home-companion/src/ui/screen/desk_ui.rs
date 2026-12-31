@@ -54,9 +54,35 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
-        self.screen.on_snooze(move || {
+        self.screen.on_snoozed(move || {
             if let Some(ui) = ui.upgrade() {
                 ui.send(UiEvent::Snooze);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_snooze_step(move |by| {
+            if let Some(ui) = ui.upgrade() {
+                let mut m = ui.screen.get_alarm_manner();
+                m.snooze = crate::alarms::step(&crate::alarms::SNOOZES, m.snooze, by);
+                model::commit(&*ui, Change::Alarms(m));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_sunrise_step(move |by| {
+            if let Some(ui) = ui.upgrade() {
+                let mut m = ui.screen.get_alarm_manner();
+                m.sunrise = crate::alarms::step(&crate::alarms::SUNRISES, m.sunrise, by);
+                model::commit(&*ui, Change::Alarms(m));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_rising_toggled(move |rising| {
+            if let Some(ui) = ui.upgrade() {
+                let m = Manner {
+                    rising,
+                    ..ui.screen.get_alarm_manner()
+                };
+                model::commit(&*ui, Change::Alarms(m));
             }
         });
         let ui = Rc::downgrade(self);
@@ -86,6 +112,7 @@ impl<S: Screen> Ui<S> {
         self.refresh_chat();
         self.refresh_settings();
         self.refresh_tiles();
+        self.show_alarm_manner(self.screen.get_alarm_manner());
         self.refresh_ringing();
         self.render_usage();
         let l = self.locale.borrow();
@@ -139,7 +166,14 @@ impl<S: Screen> Ui<S> {
         let since = l
             .text("ready_since")
             .replace("{t}", &format!("{}:{:02}", since / 60, since % 60));
-        self.screen.set_ringing(&name, &since, kind == "alarm");
+        let alarm = kind == "alarm";
+        let snooze = if alarm {
+            let n = self.screen.get_alarm_manner().snooze.to_string();
+            l.text("snooze_for").replace("{n}", &n)
+        } else {
+            l.text("plus_minute").to_string()
+        };
+        self.screen.set_ringing(&name, &since, alarm, &snooze);
     }
 
     pub(super) fn refresh_timers(&self) {
@@ -163,19 +197,31 @@ impl<S: Screen> Ui<S> {
             .collect();
         self.screen.set_timer_rows(&rows);
         let d = self.desk.borrow();
-        let alarms: Vec<AlarmLineView> = d
-            .alarms
-            .iter()
+        // First those that rang and ring again, then the alarms by time of day.
+        let again = (d.snoozed.iter())
+            .filter(|s| !matches!(&d.undo, Some(Undo::Timer(id)) if *id == s.id))
+            .map(|s| AlarmLineView {
+                id: 0,
+                time: s.time.clone(),
+                days: snoozed_until(&l, s),
+                on: true,
+                snoozed: s.id.clone(),
+            });
+        let alarms = (d.alarms.iter())
             .filter(|a| !matches!(d.undo, Some(Undo::Alarm(id)) if id == a.id))
             .map(|a| AlarmLineView {
                 id: a.id,
                 time: a.time(),
                 days: crate::alarms::days_text(a.days, &l.days, |k| l.text(k).to_string()),
                 on: a.on,
-            })
-            .collect();
-        self.screen.set_alarm_rows(&alarms);
+                snoozed: String::new(),
+            });
+        self.screen
+            .set_alarm_rows(&again.chain(alarms).collect::<Vec<_>>());
         let undo = match &d.undo {
+            Some(Undo::Timer(id)) if d.snoozed.iter().any(|s| s.id == *id) => {
+                l.text("alarm_deleted")
+            }
             Some(Undo::Timer(_)) => l.text("timer_cancelled"),
             Some(Undo::Alarm(_)) => l.text("alarm_deleted"),
             Some(Undo::Note(_)) => l.text("note_removed"),
@@ -253,4 +299,10 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_tile_widgets(&line);
     }
+}
+
+/// "Snoozed, again at 07:10".
+pub(super) fn snoozed_until(l: &Locale, s: &crate::timers::Snoozed) -> String {
+    l.text("snoozed_until")
+        .replace("{t}", &local_hm(s.due_unix as i64).0)
 }

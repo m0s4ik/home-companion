@@ -287,7 +287,8 @@ its ring and the gold fill) and No stays a target that wins.
   try again; home after 6 s. A conversation is drawn over any page and leaves it as it was.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
-  stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
+  stop"; band "+1 minute" (each timer that rings again for a minute, with its own name; for an alarm "Snooze 10 min", as long as
+  chosen) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
 - **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
@@ -304,7 +305,9 @@ its ring and the gold fill) and No stays a target that wins.
   on the device (`<state_dir>/conversations.json`, mode 600), the last 7 days or 50 exchanges; Settings → "Keep
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
-  ALARMS rows (time, days, switch, delete); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
+  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
+  the alarm: off, 15 or 30 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
@@ -320,8 +323,8 @@ its ring and the gold fill) and No stays a target that wins.
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
   `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
-  itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
+  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes
+  him." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
 - **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not
@@ -428,6 +431,10 @@ its ring and the gold fill) and No stays a target that wins.
   animations ([characters/README.md](../characters/README.md)) it falls asleep (`fall_asleep`), then breathes once a
   minute (`sleeping`, nothing redraws in between), and a touch or the morning plays `wake_from_sleep` before the
   home. A touch shows the normal home for the awake time; the backlight never goes above the night levels.
+- **Light before the alarm** (off by default): the night's layout, by day too, and over it a sun that comes up behind the
+  bottom edge of the column: a dark red glow, then orange, at the alarm a pale gold that fills the column. The clock and
+  its line go from `night` to `text`. The character sleeps on; little of the glow falls on him. One step every five
+  seconds.
 - **Screen off**: Vol+ with Vol− (outside Home Assistant's view) puts the backlight to 0 until a touch, a key, the
   wake word or a finished timer; a key press that only wakes the screen is not a volume step.
 - **Volume**: a 360 x 56 HUD **top right**, next to the keys (on the ThinkSmart View, mounted at 270 degrees, they are

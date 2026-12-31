@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! Whether one can rely on the alarms, with a clock of the test's own: set right late, a device
+//! that was off, two at once, one during an answer, nobody but the device itself.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use common::*;
+use home_companion::alarms::{Alarms, EVERY_DAY, Manner};
+use home_companion::clock::Clock;
+use home_companion::core::{CoreEvent, Phase, UiCommand, UiEvent};
+use home_companion::timers::Timers;
+use home_companion::volume::VolumeRequest;
+use wyoming::fake_ha::{Scenario, Step};
+
+/// A clock that starts at `at`, and what the test does to it meanwhile.
+#[derive(Clone)]
+struct Fake {
+    at: Arc<AtomicI64>,
+    settled: Arc<AtomicBool>,
+    since: Arc<OnceLock<Instant>>,
+}
+
+impl Fake {
+    fn at(t: i64) -> Fake {
+        Fake {
+            at: Arc::new(AtomicI64::new(t)),
+            settled: Arc::new(AtomicBool::new(true)),
+            since: Default::default(),
+        }
+    }
+    fn unsettled(self) -> Fake {
+        self.settled.store(false, SeqCst);
+        self
+    }
+    /// It runs from the core's first look.
+    fn clock(&self) -> Clock {
+        let (me, settled) = (self.clone(), self.settled.clone());
+        Clock::new(
+            move || {
+                let t = me.since.get_or_init(Instant::now).elapsed().as_secs_f64();
+                me.at.load(SeqCst) as f64 + t
+            },
+            move || settled.load(SeqCst),
+        )
+    }
+    /// `ms` after its start, the network sets it: `by` seconds on, and to be believed.
+    fn set_right(&self, ms: u64, by: i64) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            while me
+                .since
+                .get()
+                .is_none_or(|t| t.elapsed() < Duration::from_millis(ms))
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            me.at.fetch_add(by, SeqCst);
+            me.settled.store(true, SeqCst);
+        });
+    }
+}
+
+/// Seven in the morning of some day, on the local clock.
+fn seven() -> i64 {
+    let mut a = Alarms::in_memory();
+    a.add(7, 0, 0);
+    a.next_ring(1_800_000_000).unwrap()
+}
+
+struct Files(PathBuf);
+
+impl Files {
+    /// The state of a device whose alarms (hour, minute, days) were set the evening before.
+    fn new(name: &str, alarms: &[(u8, u8, u8)]) -> Files {
+        let dir = std::env::temp_dir().join(format!("hc-clock-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = Files(dir);
+        let mut a = Alarms::load(&f.alarms());
+        for (h, m, days) in alarms {
+            a.add(*h, *m, *days);
+        }
+        a.due(seven() - 9 * 3600, 300);
+        f
+    }
+    fn alarms(&self) -> PathBuf {
+        self.0.join("alarms.json")
+    }
+    fn timers(&self) -> PathBuf {
+        self.0.join("timers.json")
+    }
+    fn setup(&self, clock: &Fake, scenario: Scenario, presses: Vec<Press>) -> Setup {
+        let mut s = Setup::new(scenario, presses);
+        s.alarms = Some(self.alarms());
+        s.timers = Some(self.timers());
+        s.clock = Some(clock.clock());
+        s
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn quiet(ms: u64) -> Scenario {
+    Scenario {
+        ping: false,
+        steps: vec![
+            Step::Connect,
+            Step::RunSatellite,
+            Step::Sleep { ms },
+            Step::Disconnect,
+        ],
+    }
+}
+
+fn passed(r: &Run) -> Vec<&str> {
+    r.ui.iter()
+        .filter_map(|c| match c {
+            UiCommand::AlarmPassed(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What rang, as the screen was told: the names of each ringing.
+fn rang(r: &Run) -> Vec<Vec<&str>> {
+    let mut all: Vec<Vec<&str>> = Vec::new();
+    for c in &r.ui {
+        if let UiCommand::Messages(m) = c
+            && !m.is_empty()
+        {
+            assert!(m.iter().all(|m| m.1 == "alarm"), "{m:?}");
+            let names: Vec<&str> = m.iter().map(|m| m.0.as_str()).collect();
+            if all.last() != Some(&names) {
+                all.push(names);
+            }
+        }
+    }
+    all
+}
+
+/// Switched off at 06:59:58, on again at 09:00: the device thinks that it is still 06:59.
+#[test]
+fn a_wrong_clock_at_the_start_rings_nothing() {
+    let f = Files::new("wrong", &[(7, 0, EVERY_DAY)]);
+    let c = Fake::at(seven() - 1).unsettled();
+    c.set_right(3000, 2 * 3600);
+    let r = run_setup(f.setup(&c, quiet(4500), vec![]));
+    assert!(rang(&r).is_empty(), "rang at nine: {:?}", r.views);
+    assert_eq!(passed(&r), ["07:00"]);
+    // Told: not a second time. And tomorrow's rings.
+    let c = Fake::at(seven() + 2 * 3600 + 60);
+    let r = run_setup(f.setup(&c, quiet(1500), vec![]));
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+    let next = Alarms::load(&f.alarms()).next_ring(seven() + 3 * 3600);
+    let c = Fake::at(next.unwrap());
+    let r = run_setup(f.setup(&c, quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// The clock is a minute behind when the network comes, two minutes past seven: it rings then.
+#[test]
+fn a_clock_set_right_in_time_loses_no_alarm() {
+    let f = Files::new("late", &[(7, 0, 0)]);
+    let c = Fake::at(seven() - 60).unsettled();
+    c.set_right(1200, 180);
+    let r = run_setup(f.setup(&c, quiet(3000), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+    assert!(passed(&r).is_empty());
+}
+
+/// A snoozed alarm of before the power went is no reason to ring two hours later.
+#[test]
+fn a_snoozed_alarm_does_not_ring_hours_late() {
+    let f = Files::new("snoozed", &[]);
+    let mut t = Timers::load(&f.timers(), 600, 0.0).0;
+    t.start_alarm("06:50".into(), seven() as f64);
+    drop(t);
+    let c = Fake::at(seven() - 30).unsettled();
+    c.set_right(1200, 2 * 3600);
+    let r = run_setup(f.setup(&c, quiet(3000), vec![]));
+    assert!(rang(&r).is_empty(), "{:?}", r.views);
+    assert_eq!(passed(&r), ["06:50"]);
+}
+
+/// The device was off, or asleep, at seven.
+#[test]
+fn an_alarm_missed_with_the_device_off_is_told_once() {
+    let f = Files::new("off", &[(7, 0, 0), (7, 30, EVERY_DAY)]);
+    let c = Fake::at(seven() + 3600);
+    let r = run_setup(f.setup(&c, quiet(1500), vec![]));
+    assert!(rang(&r).is_empty());
+    assert_eq!(passed(&r), ["07:00", "07:30"]);
+    let r = run_setup(f.setup(&Fake::at(seven() + 3700), quiet(1500), vec![]));
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+    // Off for the last two minutes only: it still wakes somebody.
+    let f = Files::new("short", &[(7, 0, 0)]);
+    let r = run_setup(f.setup(&Fake::at(seven() + 120), quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+#[test]
+fn two_alarms_of_the_same_minute_ring_together() {
+    let f = Files::new("two", &[(7, 0, 0), (7, 0, EVERY_DAY)]);
+    let presses = vec![press(When::View(Phase::Ringing), 1000, stop)];
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(5000), presses));
+    assert_eq!(rang(&r), [["07:00", "07:00"]]);
+    // One Stop for both.
+    let n = r.views.iter().filter(|p| **p == Phase::Ringing).count();
+    assert_eq!(r.views.last(), Some(&Phase::Offline), "{:?}", r.views);
+    assert_eq!(n, 1, "{:?}", r.views);
+}
+
+/// It waits for the end of the conversation, and is not lost.
+#[test]
+fn an_alarm_during_an_answer_rings_after_it() {
+    let f = Files::new("answer", &[(7, 0, 0)]);
+    let presses = vec![
+        press(When::View(Phase::Home), 100, talk),
+        press(When::View(Phase::Listening), 3000, stop),
+    ];
+    let mut s = f.setup(&Fake::at(seven() - 2), quiet(6000), presses);
+    s.listen_timeout = Some(Duration::from_secs(20));
+    let r = run_setup(s);
+    assert_eq!(rang(&r), [["07:00"]]);
+    let at = |p| r.views.iter().position(|v| *v == p).unwrap();
+    assert!(at(Phase::Listening) < at(Phase::Ringing), "{:?}", r.views);
+}
+
+/// No Home Assistant, no network: the bell is the device's own.
+#[test]
+fn an_alarm_rings_with_home_assistant_away() {
+    let f = Files::new("alone", &[(7, 0, 0)]);
+    let alone = Scenario {
+        ping: false,
+        steps: vec![Step::Sleep { ms: 3000 }],
+    };
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), alone, vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+    assert!(!r.views.contains(&Phase::Home), "{:?}", r.views);
+}
+
+/// The snoozed alarms, each time the screen was told: their names and when they ring again.
+fn snoozed(r: &Run) -> Vec<Vec<(&str, i64)>> {
+    r.ui.iter()
+        .filter_map(|c| match c {
+            UiCommand::Snoozed(l) => Some(
+                l.iter()
+                    .map(|s| (s.time.as_str(), s.due_unix as i64))
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+fn snooze() -> UiEvent {
+    UiEvent::Snooze
+}
+
+/// Snoozed: silent for the minutes chosen, then an alarm again and not a timer, whatever the
+/// program and the device did meanwhile. Two at once are both snoozed.
+#[test]
+fn a_snoozed_alarm_rings_again_as_an_alarm() {
+    let f = Files::new("snooze", &[(7, 0, 0), (7, 0, EVERY_DAY)]);
+    home_companion::settings::Settings::in_dir(&f.0).save_alarms(Manner {
+        snooze: 15,
+        ..Default::default()
+    });
+    let presses = vec![press(When::View(Phase::Ringing), 500, snooze)];
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(4000), presses);
+    s.state_dir = Some(f.0.clone());
+    let r = run_setup(s);
+    let told = snoozed(&r);
+    let [(a, at), (b, _)] = told.last().unwrap()[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!((a, b), ("07:00", "07:00"));
+    assert!((seven() + 900..seven() + 904).contains(&at), "{at}");
+    // No timer row, and no ticking of a timer's last seconds.
+    let rows = |r: &Run| {
+        r.ui.iter()
+            .any(|c| matches!(c, UiCommand::Timers(t) if !t.is_empty()))
+    };
+    assert!(!rows(&r));
+    // The program starts again just before: ringing, as an alarm, till it is stopped.
+    let presses = vec![press(When::View(Phase::Ringing), 1500, stop)];
+    let r = run_setup(f.setup(&Fake::at(at - 3), quiet(6500), presses));
+    assert_eq!(snoozed(&r)[0].len(), 2);
+    assert_eq!(rang(&r), [["07:00", "07:00"]]);
+    assert!(!rows(&r) && r.cues("tick") == 0);
+    assert!(snoozed(&r).last().unwrap().is_empty());
+    let r = run_setup(f.setup(&Fake::at(at + 60), quiet(1500), vec![]));
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+}
+
+/// The alarm deleted, or switched off: its snoozed ringing goes too.
+#[test]
+fn an_alarm_deleted_does_not_ring_again() {
+    let f = Files::new("deleted", &[(7, 0, EVERY_DAY)]);
+    let presses = vec![
+        press(When::View(Phase::Ringing), 500, snooze),
+        press(When::Ms(500), 0, || UiEvent::AlarmToggle(1, false)),
+    ];
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(4000), presses));
+    let told: Vec<usize> = snoozed(&r).iter().map(Vec::len).collect();
+    assert_eq!(told, [1, 0]);
+    assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
+}
+
+/// "+1 minute" on what rings: each timer again, by its own name.
+#[test]
+fn timers_that_ring_together_have_one_more_minute_each() {
+    let presses = vec![
+        press(When::View(Phase::Home), 100, || {
+            UiEvent::TimerStart(2, Some("Pasta".into()))
+        }),
+        press(When::Ms(0), 0, || {
+            UiEvent::TimerStart(2, Some("Eggs".into()))
+        }),
+        press(When::View(Phase::Ringing), 1500, snooze),
+    ];
+    let r = run_setup(Setup::new(quiet(6000), presses));
+    let last = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Timers(t) => Some(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>()),
+        _ => None,
+    });
+    let mut last = last.unwrap();
+    last.sort();
+    assert_eq!(last, ["Eggs", "Pasta"]);
+    assert!(snoozed(&r).is_empty());
+}
+
+/// The file of the version before, whose program was started again over seven: through the core.
+#[test]
+fn an_update_over_the_minute_of_an_alarm_does_not_silence_it() {
+    let f = Files::new("update", &[(7, 0, 0)]);
+    let text = std::fs::read_to_string(f.alarms()).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v[0].as_object_mut().unwrap().remove("since").unwrap();
+    std::fs::write(f.alarms(), v.to_string()).unwrap();
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(seven() as u64 - 3600);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(f.alarms())
+        .unwrap();
+    file.set_modified(at).unwrap();
+    let r = run_setup(f.setup(&Fake::at(seven() + 70), quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// No network for the four minutes and a clock two days behind; then the network comes, and the
+/// alarm of an hour later is still there.
+#[test]
+fn a_clock_behind_for_long_does_not_take_an_alarm_away() {
+    let f = Files::new("behind", &[(7, 0, 0)]);
+    let c = Fake::at(seven() - 3600 - 2 * 86400).unsettled();
+    c.set_right(1500, 2 * 86400);
+    let sure = c.settled.clone();
+    let mut s = f.setup(&c, quiet(3500), vec![]);
+    let clock = s.clock.take().unwrap();
+    s.clock = Some(Clock::new(move || clock.now(), || true).sure_when(move || sure.load(SeqCst)));
+    let r = run_setup(s);
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+    let r = run_setup(f.setup(&Fake::at(seven()), quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// The bell of an alarm begins soft and rises to its volume, which is not the lowest step the
+/// device was left at; then its words. A timer, after it, sounds as the device does.
+#[test]
+fn the_bell_of_an_alarm_rises() {
+    let presses = vec![
+        press(When::View(Phase::Ringing), 9500, stop),
+        press(When::Ms(300), 0, || UiEvent::TimerStart(1, None)),
+    ];
+    let f = Files::new("rises", &[(7, 0, 0)]);
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(15500), presses);
+    s.volume = Some(5);
+    s.alarm_rise = std::time::Duration::from_secs(4);
+    s.voice = true;
+    let r = run_setup(s);
+    let bells = &r.summary.bells;
+    let n = bells
+        .iter()
+        .position(|b| b.1 == 0.0)
+        .expect("it never rose");
+    assert!(
+        n >= 2 && bells[0].1 > -18.5 && bells[0].1 < -17.0,
+        "{bells:?}"
+    );
+    assert!(bells[..=n].windows(2).all(|w| w[0].1 < w[1].1), "{bells:?}");
+    assert!(bells[..=n].iter().all(|b| b.0 == 50), "{bells:?}");
+    assert_eq!(bells.last(), Some(&(5, 0.0)), "the timer: {bells:?}");
+    // The words of the alarm, once; then the timer's.
+    assert_eq!(r.said.len(), 2, "{:?}", r.said);
+}
+
+/// Not rising, by choice: the words, then the whole bell. A volume above the least stays.
+#[test]
+fn a_bell_that_does_not_rise() {
+    let f = Files::new("flat", &[(7, 0, 0)]);
+    home_companion::settings::Settings::in_dir(&f.0).save_alarms(Manner {
+        rising: false,
+        ..Default::default()
+    });
+    let presses = vec![press(When::View(Phase::Ringing), 1500, stop)];
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(4000), presses);
+    s.volume = Some(80);
+    s.alarm_rise = std::time::Duration::from_secs(4);
+    s.state_dir = Some(f.0.clone());
+    assert_eq!(run_setup(s).summary.bells, [(80, 0.0)]);
+}
+
+/// Vol- while it rings is the alarm's: softer at once, shown on the bar, and the volume chosen is
+/// back after it. A timer that rang already goes over to the alarm's volume.
+#[test]
+fn the_volume_keys_are_the_alarms_while_it_rings() {
+    let f = Files::new("keys", &[(7, 0, 0)]);
+    let clock = Fake::at(seven() - 4);
+    let since = clock.since.clone();
+    let presses = vec![
+        press(When::View(Phase::Home), 0, || UiEvent::TimerStart(1, None)),
+        press(When::View(Phase::Ringing), 9000, stop),
+    ];
+    let mut s = f.setup(&clock, quiet(12500), presses);
+    s.volume = Some(20);
+    s.alarm_rise = Duration::from_secs(30);
+    // The key, while the alarm rises.
+    s.brain = Some(Box::new(move |core| {
+        std::thread::spawn(move || {
+            while since.get().is_none_or(|t| t.elapsed().as_secs() < 7) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let down = VolumeRequest::Step {
+                dir: -1,
+                repeat: false,
+            };
+            core.send(CoreEvent::Volume(down)).unwrap();
+        });
+        Box::new(FakeBrain::default())
+    }));
+    let r = run_setup(s);
+    let levels: Vec<u8> = r.summary.bells.iter().map(|b| b.0).collect();
+    assert_eq!(levels.first(), Some(&20), "{levels:?}");
+    assert!(levels.contains(&50), "{levels:?}");
+    assert_eq!(levels.last(), Some(&45), "{levels:?}");
+    let bars: Vec<(bool, u8)> = (r.ui.iter())
+        .filter_map(|c| match c {
+            UiCommand::Volume(p) => Some((true, *p)),
+            UiCommand::VolumeNow(p) => Some((false, *p)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars, [(false, 20), (true, 45), (false, 20)]);
+}
+
+/// The mixer does not hold back the alarm as it does the rest: it is as loud as its volume.
+#[test]
+fn the_mixer_holds_back_the_rest_and_not_the_alarm() {
+    let peak = |volume| {
+        let f = Files::new(&format!("mix{volume}"), &[(7, 0, 0)]);
+        let presses = vec![press(When::View(Phase::Ringing), 2000, stop)];
+        let mut s = f.setup(&Fake::at(seven() - 1), quiet(4500), presses);
+        s.volume = Some(volume);
+        run_setup(s).loudest
+    };
+    let (low, high) = (peak(5), peak(50));
+    assert!(
+        high > 0.2 && (low / high - 1.0).abs() < 0.05,
+        "{low} {high}"
+    );
+}
