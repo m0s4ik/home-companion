@@ -189,6 +189,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The radio (radio_view.rs): it is what plays (the music's ways open its page), the Radio
     /// page.
     fn set_radio(&self, on: bool, p: &radio_view::RadioPage);
+    /// The radio and the background sounds are enabled on this device: More's Radio tile, with
+    /// this line while nothing plays, and the tabs Radio · Sounds.
+    fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str);
     /// The Stations page: its chips, its list.
     fn set_stations(&self, p: &radio_view::StationsPage);
     /// A short line over the Stations page ("" none).

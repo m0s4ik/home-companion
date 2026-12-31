@@ -26,6 +26,12 @@ macro_rules! methods {
             to.set_radio_favourites(model!(favs));
             to.set_radio_bar(p.bar.as_str().into());
         }
+        fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str) {
+            let to = self.global::<$m::RadioState>();
+            to.set_radio_offered(radio);
+            to.set_radio_tile(line.into());
+            self.global::<$m::SoundsState>().set_sounds_offered(sounds);
+        }
         fn set_stations(&self, p: &radio_view::StationsPage) {
             let to = self.global::<$m::RadioState>();
             let chips: Vec<slint::SharedString> =

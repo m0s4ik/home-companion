@@ -248,6 +248,15 @@ pub fn tile_line(on: usize, status: Option<&Status>, t: &dyn Fn(&str) -> String)
     join_dot([pages, radio.unwrap_or_default()])
 }
 
+/// More's Radio tile while nothing plays: "6 favourites", or that there is no station yet.
+pub fn silent_line(favourites: usize, t: &dyn Fn(&str) -> String) -> String {
+    match favourites {
+        0 => t("radio_none"),
+        1 => t("radio_tile_one"),
+        n => t("radio_tile_many").replace("{n}", &n.to_string()),
+    }
+}
+
 /// The Widgets page's line under Radio: "Jazz 24 and 5 more", or the widget's invitation
 /// ("Choose a station · Tap here").
 pub fn favourites_hint(favourites: &[Station], t: &dyn Fn(&str) -> String) -> String {

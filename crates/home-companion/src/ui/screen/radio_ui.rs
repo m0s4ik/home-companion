@@ -290,7 +290,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The Radio page and Settings' row Widgets.
+    /// The Radio page, More's tile and Settings' row Widgets.
     pub(super) fn refresh_radio(&self) {
         let l = self.locale.borrow();
         let t = |k: &str| l.text(k).to_string();
@@ -303,6 +303,8 @@ impl<S: Screen> Ui<S> {
         self.screen.set_alarm_sounds(&sounds);
         let line = radio_view::tile_line(self.widget_on.borrow().len(), r.status.as_ref(), &t);
         self.screen.set_tile_widgets(&line);
+        let line = radio_view::silent_line(r.favourites.len(), &t);
+        (self.screen).set_radio_offered(self.opts.radio, self.opts.sounds, &line);
         drop(r);
         drop(l);
         if self.screen.get_page() == "stations" {

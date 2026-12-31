@@ -148,6 +148,43 @@ fn more_never_scrolls() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The radio has its door while it is silent, and the sounds theirs beside it; another music
+/// takes the tile while it plays.
+#[test]
+fn the_radio_and_the_sounds_open_from_more() {
+    let (ui, dir, _rx) = linked("more-radio");
+    let w = &ui.screen;
+    ui.refresh_radio();
+    assert_eq!(w.radio().get_radio_tile(), "No station yet");
+    let l = ui.locale.borrow().clone();
+    ui.on_radio_event(crate::radio::Event::Favourites(samples::radio_favourites(
+        &l,
+    )));
+    assert_eq!(w.radio().get_radio_tile(), "6 favourites");
+    // Timers, Radio, Conversations, Settings: four large tiles.
+    let radio = (1000.0, 220.0);
+    assert_eq!(leads(&ui, "altro", radio), "radio");
+    assert_eq!(leads(&ui, "radio", (910.0, 64.0)), "sounds");
+    assert_eq!(leads(&ui, "sounds", BACK), "altro");
+    assert_eq!(leads(&ui, "sounds", (747.0, 64.0)), "radio");
+    assert_eq!(leads(&ui, "radio", BACK), "altro");
+    w.music().set_music_playing(true);
+    assert_eq!(leads(&ui, "altro", radio), "music");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With the radio off on the device there is no tile, and no tabs on the Sounds page.
+#[test]
+fn the_radio_turned_off_has_no_tile() {
+    let (ui, dir, _rx) = headless_ui_with("more-radio-off", false, |_| {});
+    ui.end_loading();
+    ui.show(Phase::Home);
+    ui.refresh_radio();
+    assert_eq!(leads(&ui, "altro", (1000.0, 220.0)), "chat");
+    assert_eq!(leads(&ui, "sounds", (747.0, 64.0)), "sounds", "no tabs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// More's Settings tile says when Home Assistant is not fine.
 #[test]
 fn the_settings_tile_tells_of_home_assistant() {

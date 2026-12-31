@@ -30,7 +30,9 @@ export component MorePage inherits Rectangle {
     // dense ones, four on the page: eight tiles, the most there should ever be. (Past
     // eight they scroll, Settings still last, with the fade at the bottom.)
     property <int> n-fixed: 3 + (BrainState.brain-present ? 2 : 0) + (ListsState.shopping-on ? 1 : 0);
-    property <bool> music-tile: MusicState.music-playing;
+    // The radio's tile stays while it is silent; another music takes its place while it plays.
+    property <bool> radio-tile: RadioState.radio-offered && (RadioState.radio-on || !MusicState.music-playing);
+    property <bool> music-tile: self.radio-tile || MusicState.music-playing;
     property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
     property <bool> compact: self.n-tiles > 4;
     property <bool> dense: self.n-tiles > 6;
@@ -38,7 +40,7 @@ export component MorePage inherits Rectangle {
     // Two columns across the desk column.
     property <length> tile-w: (Grid.col-width - 24px) / 2;
     // The order of use (Andrea, 2026-11-14): what runs and comes due first (timers,
-    // reminders, what plays), then the lists (shopping, memories), then conversations;
+    // reminders, the radio or what plays), then the lists (shopping, memories), then conversations;
     // Settings last, in the bottom right corner (a gap on its left when the
     // count is odd).
     property <int> i-timers: 0;
@@ -86,12 +88,12 @@ export component MorePage inherits Rectangle {
             width: root.tile-w;
             compact: root.compact;
             dense: root.dense;
-            icon: Icons.music-note-48;
-            label: AppState.t.music;
-            status: MusicState.music-title;
+            icon: root.radio-tile ? Icons.radio-48 : Icons.music-note-48;
+            label: root.radio-tile ? AppState.t.radio : AppState.t.music;
+            status: MusicState.music-playing ? MusicState.music-title : RadioState.radio-tile;
             clicked => {
                 RadioState.radio-back = "altro";
-                AppState.page = RadioState.radio-on ? "radio" : "music";
+                AppState.page = root.radio-tile ? "radio" : "music";
             }
         }
         Tile {
