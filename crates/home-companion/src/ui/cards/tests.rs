@@ -77,6 +77,7 @@ fn most_urgent_first_three_at_most() {
         link: Some(("Home Assistant non risponde".into(), "Riprovo".into())),
         setup: None,
         panel: None,
+        cameras: &[],
         messages: &msgs,
         mirror: None,
         ready: None,
@@ -365,4 +366,73 @@ fn the_panel_card_comes_after_the_status() {
     };
     let kinds: Vec<&str> = pick(&a, &w).iter().map(|c| c.kind).collect();
     assert_eq!(kinds, ["status", "panel", "answer"]);
+}
+
+/// The newest card with a camera comes first, its picture in two places when there are two.
+#[test]
+fn a_camera_card_takes_two_places() {
+    let t0 = Instant::now();
+    let door = |id: &str| {
+        CardEvent::Show(HaCard {
+            id: Some(id.into()),
+            text: id.into(),
+            camera: Some("camera.front_door".into()),
+            ..Default::default()
+        })
+    };
+    let mut c = HaCards::default();
+    c.apply(ha(Some("washing"), "washing", None), t0);
+    c.apply(door("gate"), t0);
+    c.apply(ha(Some("note"), "note", None), t0);
+    c.apply(door("door"), t0);
+    let texts = |c: &HaCards| -> Vec<String> { c.views("").into_iter().map(|v| v.1).collect() };
+    assert_eq!(texts(&c), ["door", "washing", "gate", "note"]);
+    assert_eq!(c.cameras(), [true, false, true, false]);
+
+    let (of, more) = words();
+    let w = CardWords {
+        of: &of,
+        more_timers: &more,
+        paused: "P",
+    };
+    let (views, cameras) = (c.views(""), c.cameras());
+    let a = Alive {
+        ha: &views,
+        cameras: &cameras,
+        ..Default::default()
+    };
+    let shown = |a: &Alive, max| -> Vec<(String, bool, bool)> {
+        pick_n(a, &w, max)
+            .into_iter()
+            .map(|c| (c.text, c.camera, c.tall))
+            .collect()
+    };
+    let card = |t: &str, camera, tall| (t.to_string(), camera, tall);
+    // One picture at a time: the other camera's card is as any other.
+    assert_eq!(
+        shown(&a, 4),
+        [
+            card("door", true, true),
+            card("washing", false, false),
+            card("gate", true, false)
+        ]
+    );
+    assert_eq!(shown(&a, 3).len(), 2);
+    // One place left by what is more urgent: the card without its picture.
+    let urgent = Alive {
+        status: Some(("s".into(), "s".into())),
+        setup: Some(("u".into(), "u".into())),
+        ..a
+    };
+    assert_eq!(shown(&urgent, 3)[2], card("door", true, false));
+
+    // The OK is of the card shown there.
+    assert_eq!(c.nth(0).and_then(|k| k.id.as_deref()), Some("door"));
+    let gate = c.nth(2).cloned().unwrap();
+    assert_eq!(c.position(&gate), Some(2));
+    assert_eq!(c.take_nth(0).and_then(|k| k.id), Some("door".into()));
+    assert_eq!(texts(&c), ["gate", "washing", "note"]);
+    assert_eq!(c.position(&gate), Some(0));
+    c.apply(CardEvent::Dismiss("gate".into()), t0);
+    assert_eq!(c.position(&gate), None);
 }

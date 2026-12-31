@@ -38,9 +38,13 @@ macro_rules! methods {
                     left: c.left.as_str().into(),
                     remaining: c.remaining,
                     paused: c.paused,
+                    camera: c.camera,
+                    tall: c.tall,
                 })
                 .collect();
-            self.global::<$m::HomeState>().set_cards(model!(v))
+            let state = self.global::<$m::HomeState>();
+            state.set_cards_slots(cards.iter().map(CardView::slots).sum::<usize>() as i32);
+            state.set_cards(model!(v))
         }
         fn set_widget(&self, w: &widgets::Shown) {
             let state = self.global::<$m::HomeState>();

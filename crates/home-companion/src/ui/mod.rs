@@ -16,6 +16,7 @@ pub mod cards;
 pub mod control;
 pub mod fit;
 pub mod house;
+pub mod house_camera;
 pub mod intercom_view;
 pub mod keycombo;
 pub mod lamp;

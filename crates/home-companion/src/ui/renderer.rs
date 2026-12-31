@@ -27,7 +27,7 @@ use super::Screen;
 use super::backlight::WakeSource;
 use super::fit;
 use super::platform_fb::{self, Framebuffer, Output, VtGuard};
-use super::screen::{Ui, UiOptions, save_png};
+use super::screen::{Ui, UiOptions};
 use super::touch::{TouchEvent, TouchKind};
 
 /// After a remote tap, how long before the next remote event is judged (what the tap opened is
@@ -367,6 +367,8 @@ pub struct UiContext {
     )>,
     /// The setup of Home Assistant (crate::ha::setup): Settings → Home Assistant.
     pub ha_setup: Option<crate::ha::setup::Setup>,
+    /// Home Assistant's cameras, for the cards that have one.
+    pub cameras: Option<crate::ha::still::Cameras>,
     /// Whether Home Assistant is connected to the satellite.
     pub presence: crate::ha::presence::Presence,
     pub fps: u32,
@@ -431,6 +433,9 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
         ui.set_presence(ctx.presence);
         if let Some(s) = ctx.ha_setup {
             ui.set_ha_setup(s);
+        }
+        if let Some(c) = ctx.cameras {
+            ui.set_cameras(c);
         }
         let (exit_after, screenshot, stop) =
             (ctx.exit_after, ctx.screenshot.clone(), ctx.stop_requested);
@@ -558,7 +563,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
                     log::warn!(event = "core_gone"; "the core stopped: closing the screen too");
                 }
                 if let Some(path) = &screenshot {
-                    if let Err(e) = save_png(&ui.screen, path) {
+                    if let Err(e) = ui.save_png(path) {
                         log::error!("screenshot {}: {e}", path.display());
                     }
                 }
@@ -605,6 +610,7 @@ pub fn run<S: Screen>(p: Prepared<S>, ctx: UiContext) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::screen::save_png;
     use std::sync::mpsc;
 
     #[test]

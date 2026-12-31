@@ -13,6 +13,7 @@ pub(super) mod chat;
 pub(super) mod control;
 pub(super) mod ha;
 pub(super) mod home;
+pub(super) mod house_camera;
 pub(super) mod intercom;
 pub(super) mod lists;
 pub(super) mod mirror;
@@ -53,6 +54,7 @@ pub(crate) mod by_name {
         app: AppState,
         board: BoardState,
         home: HomeState,
+        house_camera: HouseCameraState,
         widget_pages: WidgetPagesState,
         panel: PanelState,
         pin: PinState,

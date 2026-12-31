@@ -272,6 +272,7 @@ impl<S: Screen> Ui<S> {
             shopping,
             messages: &reminders,
             ha: &ha_cards,
+            cameras: &d.ha_cards.cameras(),
             timers: &timers,
             // The sound of a mirrored screen is not music: no card for it.
             music: d.music.as_ref().filter(|_| d.mirror.is_none()).map(|m| {
@@ -296,9 +297,19 @@ impl<S: Screen> Ui<S> {
         let picked = cards::pick_n(&alive, &cw, self.max_cards());
         *self.card_kinds.borrow_mut() = picked.iter().map(|c| c.kind).collect();
         self.screen.set_cards(&picked);
+        self.house_camera.borrow_mut().on_home = picked
+            .iter()
+            .position(|c| c.tall)
+            .and_then(|i| self.ha_card_at(i))
+            .and_then(|c| c.camera);
         drop(d);
         drop(l);
         self.refresh_widget();
+    }
+
+    /// The places the home's cards take.
+    fn cards_slots(&self) -> usize {
+        self.card_kinds.borrow().len() + usize::from(self.house_camera.borrow().on_home.is_some())
     }
 
     /// The widget's pages from the data as it is now, offered to the turn with the slots the
@@ -309,10 +320,7 @@ impl<S: Screen> Ui<S> {
         let slots = if on.is_empty() {
             0
         } else {
-            widgets::size(
-                self.max_cards()
-                    .saturating_sub(self.card_kinds.borrow().len()),
-            )
+            widgets::size(self.max_cards().saturating_sub(self.cards_slots()))
         };
         let l = self.locale.borrow();
         let d = self.desk.borrow();

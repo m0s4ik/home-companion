@@ -359,6 +359,75 @@ pub fn radio_list(l: &Locale) -> Vec<Station> {
     v
 }
 
+/// What the sample camera sees: nobody's door, drawn here. A wall in the evening, a door with its
+/// lamp, someone in a cap with a parcel.
+pub fn doorstep(w: u32, h: u32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    let inside = |x: f32, y: f32, (l, t, r, b): (f32, f32, f32, f32)| {
+        (l..r).contains(&x) && (t..b).contains(&y)
+    };
+    let round = |x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32| {
+        ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2) < 1.0
+    };
+    let colour = |x: f32, y: f32| -> [f32; 3] {
+        let person = 1.04;
+        if inside(x, y, (0.86, 0.60, 1.20, 0.80)) {
+            // The parcel, its tape down the middle.
+            return if (x - person).abs() < 0.02 {
+                [201.0, 178.0, 138.0]
+            } else {
+                [156.0, 112.0, 68.0]
+            };
+        }
+        if y < 0.29 && round(x, y, person, 0.29, 0.085, 0.10)
+            || inside(x, y, (person - 0.13, 0.27, person + 0.085, 0.295))
+        {
+            return [44.0, 74.0, 104.0];
+        }
+        if round(x, y, person, 0.32, 0.075, 0.10) {
+            return [214.0, 170.0, 138.0];
+        }
+        if y > 0.42 && round(x, y, person, 0.75, 0.22, 0.34) {
+            return [62.0, 100.0, 136.0];
+        }
+        if y > 0.88 {
+            return [92.0, 88.0, 84.0];
+        }
+        if inside(x, y, (0.26, 0.10, 0.70, 0.88)) {
+            if round(x, y, 0.64, 0.52, 0.018, 0.018) {
+                return [214.0, 180.0, 104.0];
+            }
+            let panel =
+                inside(x, y, (0.32, 0.17, 0.59, 0.45)) || inside(x, y, (0.32, 0.54, 0.59, 0.81));
+            return if panel {
+                [58.0, 86.0, 74.0]
+            } else {
+                [74.0, 108.0, 92.0]
+            };
+        }
+        if round(x, y, 0.80, 0.16, 0.025, 0.045) {
+            return [255.0, 232.0, 178.0];
+        }
+        // The wall, warmer near the lamp.
+        let glow = (1.0 - ((x - 0.80).powi(2) + (y - 0.16).powi(2)).sqrt() / 0.9).max(0.0);
+        [104.0 + 84.0 * glow, 96.0 + 66.0 * glow, 94.0 + 34.0 * glow]
+    };
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for i in 0..(w * h) as usize {
+        // Heights of the picture; four looks a pixel.
+        let mut sum = [0.0f32; 3];
+        for k in 0..4 {
+            let x = (i as u32 % w) as f32 + 0.25 + 0.5 * (k % 2) as f32;
+            let y = (i as u32 / w) as f32 + 0.25 + 0.5 * (k / 2) as f32;
+            let c = colour(x / h as f32, y / h as f32);
+            (0..3).for_each(|n| sum[n] += c[n] / 4.0);
+        }
+        out.extend([sum[0] as u8, sum[1] as u8, sum[2] as u8, 255]);
+    }
+    let size = (w as usize, h as usize);
+    let radius = super::house_camera_ui::RADIUS * crate::ui::fit::scale();
+    crate::ui::picture::reduce_rgba(&out, size, size, radius)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

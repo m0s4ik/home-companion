@@ -55,6 +55,7 @@ mod dnd_ui;
 mod figure;
 mod ha_ui;
 mod home_ui;
+mod house_camera_ui;
 mod hub_ui;
 mod intercom_ui;
 mod later_ui;
@@ -92,7 +93,7 @@ pub use home_ui::{
     ANSWER_CARD, NOTICE_AGAIN, NOTICE_AGAIN_FOR, NOTICE_AGAIN_LATER, NOTICE_BRIGHT, PAGE_IDLE,
 };
 use later_ui::scheduled_tile;
-use light_ui::give_back_memory;
+pub(super) use light_ui::give_back_memory;
 pub use lists_ui::SHOP_UNDO;
 use mirror_ui::load_cover;
 pub use mirror_ui::{MIRROR_CHROME, MIRROR_NO_FRAME, music_view};
@@ -394,6 +395,8 @@ pub struct Ui<S: Screen> {
     /// A countdown asked (by voice) that starts once the conversation is over and the mirror shows.
     cam_count_wanted: Cell<bool>,
     cam_used: Cell<Instant>,
+    /// The cameras of the house, from Home Assistant (house_camera_ui.rs).
+    house_camera: RefCell<house_camera_ui::HouseCameraUi>,
     /// The gallery: the photos listed (newest first), their thumbnails coming from a thread, the
     /// one shown whole.
     /// Updates (update.rs): the checking thread (None: no checking) and the page's timer.
@@ -747,6 +750,7 @@ impl<S: Screen> Ui<S> {
             camera: has_camera,
             photo_rx: RefCell::new(None),
             photo_timer: Timer::default(),
+            house_camera: RefCell::default(),
             cam_live: RefCell::new(None),
             cam_timer: Timer::default(),
             cam_seq: Cell::new(0),
@@ -987,6 +991,7 @@ impl<S: Screen> Ui<S> {
             crate::signals::request_restart();
         }
         self.poll_house();
+        self.poll_house_camera();
         self.poll_poses();
         self.sounds_pads_settle();
         let mut added = false;
@@ -1360,6 +1365,7 @@ impl<S: Screen> Ui<S> {
                 self.lock_away("suspended");
                 self.screen.set_settings_open(false);
                 self.motion.borrow_mut().awake.sleep(Instant::now());
+                self.house_camera_drop();
                 self.step();
             }
             UiCommand::Resumed => {
@@ -1456,7 +1462,7 @@ impl<S: Screen> Ui<S> {
             UiCommand::ReflexDone => self.nod(),
             UiCommand::Usage(v) => self.show_usage(&v),
             UiCommand::Screenshot(path) => {
-                if let Err(e) = save_png(&self.screen, &path) {
+                if let Err(e) = self.save_png(&path) {
                     log::warn!("screenshot: {e}");
                 }
             }

@@ -618,13 +618,14 @@ impl<S: Screen> Ui<S> {
         self.render_house();
     }
 
-    /// Home Assistant's view at what the brain asked (a dashboard, a camera).
+    /// Home Assistant's view at what the brain asked (a dashboard, a camera). Without a view a
+    /// camera has its own page (house_camera_ui.rs).
     pub(super) fn show_view(&self, v: brain_link::View) {
         if !self.ha_linked.get() {
             log::info!(event = "show_view", shown = false; "brain: {v:?} not shown: not linked to Home Assistant");
             return;
         }
-        if !super::super::webview::present() {
+        if !super::super::webview::present() && matches!(v, brain_link::View::Path(_)) {
             log::info!(event = "show_view", shown = false; "brain: {v:?} not shown: no Home Assistant view here");
             return;
         }

@@ -5,6 +5,7 @@
 
 import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
 import { InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
+import { HouseCameraCard } from "../design/house-camera.slint";
 import { Icons } from "../design/icons.slint";
 import { SoundsNotice } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
@@ -15,6 +16,7 @@ import { BoardState } from "../state/board.slint";
 import { ControlState } from "../state/control.slint";
 import { HaState } from "../state/ha.slint";
 import { HomeState } from "../state/home.slint";
+import { HouseCameraState } from "../state/house-camera.slint";
 import { IntercomState } from "../state/intercom.slint";
 import { MirrorState } from "../state/mirror.slint";
 import { MusicState } from "../state/music.slint";
@@ -241,7 +243,22 @@ export component HomePage inherits Rectangle {
         spacing: Grid.card-gap;
         alignment: start;
         for c[i] in HomeState.cards: Rectangle {
-            height: Grid.card-height;
+            height: c.tall ? 2 * Grid.card-height + Grid.card-gap : Grid.card-height;
+            if c.tall: HouseCameraCard {
+                picture: HouseCameraState.picture;
+                shown: HouseCameraState.shown;
+                frame-width: HouseCameraState.card-width;
+                frame-height: HouseCameraState.card-height;
+                title: c.title;
+                text: c.text;
+                action: AppState.t.ok;
+                action-clicked => {
+                    HomeState.message-ok(i);
+                }
+                tapped => {
+                    HouseCameraState.open(i);
+                }
+            }
             if c.kind == "timer": TimerCard {
                 name: c.title;
                 detail: c.text;
@@ -269,7 +286,7 @@ export component HomePage inherits Rectangle {
                     MusicState.music-next();
                 }
             }
-            if c.kind != "timer" && c.kind != "music": InfoCard {
+            if c.kind != "timer" && c.kind != "music" && !c.tall: InfoCard {
                 icon: c.kind == "done" || c.kind == "done-undo" ? (AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
                     : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
                     : c.kind == "setup" ? Icons.view-dashboard-32
@@ -314,7 +331,9 @@ export component HomePage inherits Rectangle {
                     }
                 }
                 tapped => {
-                    if (c.kind == "more") {
+                    if (c.camera) {
+                        HouseCameraState.open(i);
+                    } else if (c.kind == "more") {
                         AppState.page = "timers";
                     } else if (c.kind == "setup" || c.kind == "link") {
                         HaState.ha-fix();
@@ -346,7 +365,7 @@ export component HomePage inherits Rectangle {
         x: Grid.col-x;
         // One column: right under the last card, with the cards' own gap (without cards, in the
         // first one's place under the date). What is left stays free above the action band.
-        y: Grid.cards-y + HomeState.cards.length * (Grid.card-height + Grid.card-gap);
+        y: Grid.cards-y + HomeState.cards-slots * (Grid.card-height + Grid.card-gap);
         // Two sizes only, the same for every page (widgets::size): one line as a card, or
         // the whole of its slots (three), its content from the top; the dots inside.
         height: HomeState.widget-slots <= 1 ? Grid.card-height

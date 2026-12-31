@@ -57,10 +57,14 @@ export component PageHeader inherits Rectangle {
         font-size: Fit.text(34px);
         color: Theme.text;
         vertical-alignment: center;
+        // A title someone else wrote may be long: it ends before the Wi-Fi sign and the clock.
+        property <length> room: root.width - self.x - (root.clock != "" ? clock-text.width + 64px : 0px);
+        width: min(self.preferred-width, self.room);
+        overflow: elide;
     }
     back-touch := TouchArea {
         x: -16px;
-        width: 80px + title-text.preferred-width;
+        width: 80px + title-text.width;
         height: 64px;
         enabled: root.back-shown;
         clicked => {

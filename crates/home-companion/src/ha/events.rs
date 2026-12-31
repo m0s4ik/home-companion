@@ -16,6 +16,7 @@
 //!   seconds: 600         # optional: the card goes away by itself
 //!   device: Alfred       # optional: only the device with this name (default: every device)
 //!   pose: working        # optional: a pose of the character (downloaded, or its own by state) while the card shows
+//!   camera: camera.front_door   # optional: its picture on the card, a touch shows it larger
 //!   quiet: true          # optional: no sound and no waking the screen (an update of a card already shown)
 //! ```
 //!
@@ -52,6 +53,8 @@ pub struct HaCard {
     /// downloaded one (Settings → Poses) or one of its own by state name (`working`); only
     /// lowercase letters, digits, `-` and `_`.
     pub pose: Option<String>,
+    /// A camera of Home Assistant whose picture the card shows ([`super::still`]).
+    pub camera: Option<String>,
     /// No sound and no waking the screen: for a card sent again and again with fresh values (a
     /// temperature every minute) under the same `id`. The card shows and replaces as any other.
     pub quiet: bool,
@@ -123,6 +126,9 @@ pub fn parse(msg: &Value, device: &str) -> Option<CardEvent> {
                 .and_then(Value::as_u64)
                 .filter(|n| *n > 0),
             pose: s("pose").and_then(pose_name),
+            camera: s("camera")
+                .filter(|c| super::still::is_camera(c))
+                .map(String::from),
             quiet: data.get("quiet").and_then(Value::as_bool).unwrap_or(false),
         })),
         DISMISS_EVENT => Some(CardEvent::Dismiss(s("id")?.to_string())),
@@ -208,6 +214,7 @@ mod tests {
                 icon: Some("mdi:washing-machine".into()),
                 seconds: Some(600),
                 pose: None,
+                camera: None,
                 quiet: false,
             }))
         );
@@ -339,6 +346,37 @@ mod tests {
         ] {
             assert_eq!(pose(bad), None, "{bad:?}");
         }
+    }
+
+    /// Whatever could leave the path of the request: the card shows without a picture.
+    #[test]
+    fn a_camera_is_an_entity_id() {
+        let camera = |c: Value| {
+            let m = event(CARD_EVENT, json!({"text": "hi", "camera": c}));
+            let Some(CardEvent::Show(c)) = parse(&m, "Alfred") else {
+                panic!()
+            };
+            c.camera
+        };
+        assert_eq!(
+            camera(json!(" camera.front_door_2 ")),
+            Some("camera.front_door_2".into())
+        );
+        for bad in [
+            "",
+            "front_door",
+            "camera.",
+            "light.kitchen",
+            "camera.Front",
+            "camera.a/../../states",
+            "camera.a?token=x",
+            "camera.a\r\nHost: b",
+            "http://192.0.2.7/camera.a",
+            &format!("camera.{}", "x".repeat(256)),
+        ] {
+            assert_eq!(camera(json!(bad)), None, "{bad:?}");
+        }
+        assert_eq!(camera(json!(["camera.front_door"])), None);
     }
 
     #[test]

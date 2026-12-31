@@ -165,10 +165,20 @@ fn reduce(
     size: (usize, usize),
     radius: f32,
 ) -> SharedPixelBuffer<Rgba8Pixel> {
+    let from = (src.width() as usize, src.height() as usize);
+    reduce_rgba(src.as_bytes(), from, size, radius)
+}
+
+/// The same of `from` pixels (RGBA, row after row) that are in no Slint buffer.
+pub(super) fn reduce_rgba(
+    src: &[u8],
+    from: (usize, usize),
+    size: (usize, usize),
+    radius: f32,
+) -> SharedPixelBuffer<Rgba8Pixel> {
     let (w, h) = size;
     let mut out = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32);
-    let from = (src.width() as usize, src.height() as usize);
-    Reducer::cover(from, size).draw(src.as_bytes(), out.make_mut_bytes(), 0..w, 0..h);
+    Reducer::cover(from, size).draw(src, out.make_mut_bytes(), 0..w, 0..h);
     if radius > 0.0 {
         let r = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
         for (i, p) in out.make_mut_slice().iter_mut().enumerate() {

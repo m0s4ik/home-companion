@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// A camera of the house as large as a page takes (the card's text stays on the card). Only to look:
+// nothing here opens or moves anything.
+
+import { PrimaryButton } from "../design/buttons.slint";
+import { HouseCameraFrame } from "../design/house-camera.slint";
+import { Icons } from "../design/icons.slint";
+import { PageHeader } from "../design/page.slint";
+import { Grid } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { HouseCameraState } from "../state/house-camera.slint";
+
+export component HouseCameraPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: HouseCameraState.title;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    HouseCameraFrame {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.page-y;
+        width: HouseCameraState.page-width;
+        height: HouseCameraState.page-height;
+        picture: HouseCameraState.picture;
+        shown: HouseCameraState.shown;
+        note: HouseCameraState.note;
+    }
+    if HouseCameraState.has-card: PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.check-44;
+        label: AppState.t.ok;
+        clicked => {
+            HouseCameraState.ok();
+        }
+    }
+}

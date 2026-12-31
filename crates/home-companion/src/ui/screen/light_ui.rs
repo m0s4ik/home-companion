@@ -113,7 +113,7 @@ impl<S: Screen> Ui<S> {
 }
 
 /// Freed sheets are many small blocks: glibc keeps them for later unless asked (`malloc_trim`).
-pub(super) fn give_back_memory() {
+pub(in crate::ui) fn give_back_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: malloc_trim only releases free heap memory; no pointer is involved.
     unsafe {

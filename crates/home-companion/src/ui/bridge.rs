@@ -180,6 +180,7 @@ macro_rules! impl_screen {
             state::music::methods!($m);
             state::control::methods!($m);
             state::camera::methods!($m);
+            state::house_camera::methods!($m);
             state::update::methods!($m);
             state::poses::methods!($m);
             state::mirror::methods!($m);

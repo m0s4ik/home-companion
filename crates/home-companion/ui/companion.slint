@@ -35,6 +35,7 @@ import {
     HaChoicePage, HaDoneDialog, HaFailedDialog, HaPage, UnlinkDialog, UsagePage,
 } from "pages/ha.slint";
 import { HomePage, NightPage, QuietSigns, StartingPage } from "pages/home.slint";
+import { HouseCameraPage } from "pages/house-camera.slint";
 import { IntercomDialog, IntercomRoomsPage } from "pages/intercom.slint";
 import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/brain.slint";
 import { MirrorPage } from "pages/mirror.slint";
@@ -90,6 +91,7 @@ export { PosesState, PoseRow } from "state/poses.slint";
 export { UpdateState, UpdateStep } from "state/update.slint";
 export { AskState } from "state/ask.slint";
 export { IntercomState } from "state/intercom.slint";
+export { HouseCameraState } from "state/house-camera.slint";
 export { CameraState } from "state/camera.slint";
 export { TimersState, TimerRow, AlarmRow } from "state/timers.slint";
 export { ChatState, ChatRow } from "state/chat.slint";
@@ -248,6 +250,8 @@ export component CompanionWindow inherits Window {
     if AppState.desk && AppState.desk-page == "altro": MorePage { }
 
     if AppState.desk && AppState.desk-page == "camera": CameraPage { }
+
+    if AppState.desk && AppState.desk-page == "house-camera": HouseCameraPage { }
 
     if AppState.desk && AppState.desk-page == "photo": PhotoPage { }
 
