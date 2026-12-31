@@ -296,7 +296,7 @@ brain_off = "{name}'s brain is not active"
 brain_no_key = "The brain has no API key yet"
 brain_status = "{facts} memories · model {model}"
 tidy_line = "Tidied tonight at {t}"
-tile_settings = "Voice, screen, widgets, Home Assistant"
+tile_settings = "Voice, screen, widgets, HA"
 tidy_none = "No tidy-up yet"
 
 # Reminders and morning briefing

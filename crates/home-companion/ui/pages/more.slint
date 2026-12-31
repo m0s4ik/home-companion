@@ -90,7 +90,8 @@ export component MorePage inherits Rectangle {
             dense: root.dense;
             icon: root.radio-tile ? Icons.radio-48 : Icons.music-note-48;
             label: root.radio-tile ? AppState.t.radio : AppState.t.music;
-            status: MusicState.music-playing ? MusicState.music-title : RadioState.radio-tile;
+            status: !root.radio-tile ? MusicState.music-title
+                : RadioState.radio-on ? RadioState.radio-now.name : RadioState.radio-tile;
             clicked => {
                 RadioState.radio-back = "altro";
                 AppState.page = root.radio-tile ? "radio" : "music";

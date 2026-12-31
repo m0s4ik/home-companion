@@ -194,12 +194,12 @@ fn the_settings_tile_tells_of_home_assistant() {
         ui.screen.settings().get_tile_settings().to_string()
     };
     ui.ha_linked.set(false);
-    assert_eq!(tile(), "Home Assistant · Not linked");
+    assert_eq!(tile(), "HA · Not linked");
     ui.ha_linked.set(true);
     ui.link_state.set(ha_ui::Link::Away);
-    assert_eq!(tile(), "Home Assistant · Not answering");
+    assert_eq!(tile(), "HA · Not answering");
     ui.ha_page.borrow_mut().attention = true;
-    assert_eq!(tile(), "Home Assistant · Needs a look");
+    assert_eq!(tile(), "HA · Needs a look");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

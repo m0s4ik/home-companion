@@ -303,7 +303,7 @@ its ring and the gold fill) and No stays a target that wins.
   favourites", or the station on; it is **Music** while something else plays, and opens the Music page), Shopping (when a
   list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations, and
   Settings last in the bottom right corner; each says what is going on there, and Settings says it when Home Assistant
-  is not fine ("Home Assistant · Not answering"). A new function gets a tile only while it is alive, or a tab on the
+  is not fine ("HA · Not answering"). A new function gets a tile only while it is alive, or a tab on the
   page of a tile it belongs to (Scheduled · Notes, Radio · Sounds), or none; what is set up goes to Settings. With more
   than four tiles they become compact (two columns, the icon left of the words), with more than six dense (four rows on
   the page). HA stays in the left slot, Talk in the middle.

@@ -293,7 +293,7 @@ brain_off = "Il cervello di {name} non è attivo"
 brain_no_key = "Il cervello non ha ancora una chiave API"
 brain_status = "{facts} ricordi · modello {model}"
 tidy_line = "Riordinati stanotte alle {t}"
-tile_settings = "Voce, schermo, widget, Home Assistant"
+tile_settings = "Voce, schermo, widget, HA"
 tidy_none = "Ancora nessun riordino"
 
 # Reminders and morning briefing

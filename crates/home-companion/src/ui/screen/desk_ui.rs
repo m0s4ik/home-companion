@@ -345,8 +345,8 @@ impl<S: Screen> Ui<S> {
         // What is inside; Home Assistant's state instead when it is not fine.
         let settings = match self.ha_line() {
             "ha_connected" => l.text("tile_settings").to_string(),
-            "ha_attention" => format!("Home Assistant · {}", l.text("cc_check")),
-            key => format!("Home Assistant · {}", l.text(key)),
+            "ha_attention" => format!("{} · {}", l.text("ha_short"), l.text("cc_check")),
+            key => format!("{} · {}", l.text("ha_short"), l.text(key)),
         };
         self.screen.set_tiles(&chat, &parts.join(" · "), &settings);
         let line = super::super::radio_view::tile_line(
