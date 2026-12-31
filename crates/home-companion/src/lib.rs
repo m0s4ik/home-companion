@@ -88,6 +88,9 @@ pub mod signals {
             let mut sa: libc::sigaction = std::mem::zeroed();
             sa.sa_sigaction = on_signal as *const () as usize;
             libc::sigemptyset(&mut sa.sa_mask);
+            // A wait that a signal cut short would go on as if it were over: the screen's for the frame
+            // before, and the next one is then refused (EBUSY) and ends the program.
+            sa.sa_flags = libc::SA_RESTART;
             for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
                 libc::sigaction(sig, &sa, std::ptr::null_mut());
             }
@@ -110,6 +113,40 @@ pub mod signals {
     /// True once per SIGUSR1.
     pub fn take_wake() -> bool {
         WAKE.swap(false, Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::thread::JoinHandleExt;
+
+        #[test]
+        fn a_signal_does_not_cut_a_wait_short() {
+            install();
+            let (from, mut to) = std::io::pipe().unwrap();
+            let waits = std::thread::spawn(move || {
+                let mut b = 0u8;
+                // SAFETY: one byte into a local; `from` is open until the end of the thread.
+                unsafe { libc::read(from.as_raw_fd(), (&raw mut b).cast(), 1) }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            // SAFETY: the thread is not joined yet; the rest puts back what a terminal expects.
+            unsafe {
+                libc::pthread_kill(waits.as_pthread_t(), libc::SIGUSR1);
+                for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(sig, libc::SIG_DFL);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            std::io::Write::write_all(&mut to, b"x").unwrap();
+            assert_eq!(
+                waits.join().unwrap(),
+                1,
+                "the read ended before there was anything"
+            );
+            assert!(take_wake());
+        }
     }
 }
 
