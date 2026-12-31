@@ -433,7 +433,7 @@ else
         if awk '/^[[:space:]]*\[/ { s = $0; gsub(/[[:space:]]/, "", s) }
             s ~ /^\[update\]/ && /^[[:space:]]*check[[:space:]]*=[[:space:]]*false/ { f = 1 }
             END { exit !f }' "$ETC/home-companion.toml"; then
-            warn "[update] check = false in $ETC/home-companion.toml: Settings -> Info does not look for new versions by itself; remove the line to have them announced"
+            warn "[update] check = false in $ETC/home-companion.toml: Settings -> About does not look for new versions by itself; remove the line to have them announced"
         fi
         AIRPLAY_STATE=$(airplay_state)
         case "${AIRPLAY:-$AIRPLAY_STATE}" in
@@ -911,7 +911,7 @@ cat <<EOF
 home-companion $BUNDLE_VERSION is $( [ -n "$DRY" ] && echo "ready to be installed (dry run)" || echo installed).
 
 Next:
-  1. On the device's screen: Altro -> Home Assistant shows a QR code. Open it with a phone logged in
+  1. On the device's screen: More -> Settings -> Home Assistant shows a QR code. Open it with a phone logged in
      to Home Assistant and confirm: the device links itself and sets up the rest in Home Assistant
      (the Wyoming satellite, its tools over MCP, the conversation agent, the voice pipeline), then
      shows what it did. By hand instead: Settings -> Devices & services -> Add integration ->

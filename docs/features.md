@@ -101,7 +101,8 @@ answers on the screen and out loud. "Stop" or "basta" interrupts him, and **"Oka
 he thinks, interrupts him and listens to you again (not while he says his own name, or words very like it); "repeat" says the last answer again; after a
 question of his, a "no thanks" closes it.
 
-Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > **Listening sound**:
+Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > Language and
+voice > **Listening sound**:
 always, automatic, never). The screen always shows it at once.
 
 If he woke up by mistake, **False alarm** next to Stop ends it and keeps that recording on the device, to train
@@ -171,7 +172,7 @@ Where timers and other cards leave it a single line, a tap on the line opens the
 arrow or by itself after a minute. A message that was not played when it came waits there, still to be heard. The last
 message is kept in memory only, for twelve hours at most. The rooms appear by themselves, and go when their device is
 removed from Home Assistant; with no other device in the house the widget says so. It is turned off, like the others,
-in More → Widgets.
+in Settings → Widgets.
 
 Everything goes through Home Assistant, so the two devices may be on different networks. Any voice satellite can
 hear announcements and messages; replies and calls need home-companion at both ends.
@@ -210,7 +211,7 @@ An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minute
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
 like, a landscape comes up behind Alfred in the 15 or 30 minutes before: the stars go, the sun rises over the hills, and when the alarm rings he wakes up and takes off his nightcap. It leaves a card if
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
-right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
+right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Advanced → Suspend) is in preview.
 
 **Good morning after the alarm** (in preview, off by default, under the alarms; it needs Alfred's AI): stop an alarm
 between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card:
@@ -291,7 +292,7 @@ exist because the clocks go forward that night is refused, and you are asked for
 
 ## 🔒 Only its own room
 
-For a device in a child's room. **Settings → Only its own room** keeps his voice commands to the room the device is in
+For a device in a child's room. **Settings → Advanced → Only its own room** keeps his voice commands to the room the device is in
 (its area in Home Assistant):
 
 - what is in that room works as always: lights at once, a blind after the yes;
@@ -360,10 +361,10 @@ a red "Microphone off" over the clock and Alfred's lamp, and the control centre'
 What you tell Alfred to remember ("remember that the boiler is in the cellar") is kept **on the device** and tidied
 at night; "forget that…" or one tap on More → Memories forgets a memory, another tap forgets everything. Alfred keeps
 only standing facts said by you (never what was done today, nor dates), and a name he heard only once waits under
-"To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Keep
-conversations).
+"To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Language
+and voice → Keep conversations).
 
-Alfred listens again by himself when his answer is a question. With **Settings → Conversation mode** (off by default)
+Alfred listens again by himself when his answer is a question. With **Settings → Language and voice → Conversation mode** (off by default)
 he also does after any other answer of Home Assistant he speaks (not after a reflex, which he answers by himself),
 for a few seconds and without the wake word, so you can go on talking; a
 window nobody speaks in closes without a sound. "Times in a row", shown under it while it is on (1 to 10, 3 at
@@ -452,7 +453,7 @@ controls come with a tap. On the Echo Show 5 there is the music only.
 
 ## 🎶 Music Assistant (preview)
 
-Switched on in **Settings → Music Assistant** (off by default, no restart), the device is one of
+Switched on in **Settings → Advanced → Music Assistant** (off by default, no restart), the device is one of
 [Music Assistant](https://www.music-assistant.io)'s players, alone or in a group with others, in time with them.
 Music Assistant finds it by itself. The first time a server wants to play, Alfred shows its name and asks: only a
 Yes touched on the screen lets it in, no answer is a no, and a server that got a no does not ask again for an hour.
@@ -538,7 +539,7 @@ over MCP, Alfred's agent under your AI and his voice pipeline. Nothing to type, 
 
 ## 🎛️ The Home Assistant page
 
-More → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
+Settings → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
 text-to-speech and the voice among those your Home Assistant has. **Model** says which model of that AI he uses and
 changes it: the list is the one Home Assistant offers, with the one it recommends first. An AI that gives no list
 (OpenAI: there the model is typed in Home Assistant) shows the one in use and the recommended one. Instructions, tools,

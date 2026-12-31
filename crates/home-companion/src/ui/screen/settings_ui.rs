@@ -460,13 +460,6 @@ impl<S: Screen> Ui<S> {
         self.refresh_player();
         let l = self.locale.borrow();
         let (on, start, end) = self.desk.borrow().night;
-        let ha = if !self.ha_linked.get() {
-            l.text("ha_not_linked")
-        } else if self.link_state.get() == ha_ui::Link::Away {
-            l.text("ha_not_answering")
-        } else {
-            l.text("ha_connected")
-        };
         let screen = if on {
             l.text("night_on")
                 .replace("{from}", &format!("{start:02}"))
@@ -476,15 +469,19 @@ impl<S: Screen> Ui<S> {
         };
         self.screen
             .set_ha_linked(self.ha_linked.get() && self.ha_setup.borrow().is_some());
-        let ha = if self.ha_page.borrow().attention && self.ha_linked.get() {
-            l.text("ha_attention")
-        } else {
-            ha
+        let wake = match self.screen.get_wake_step() {
+            ..0 => "wake_less",
+            0 => "wake_normal",
+            1.. => "wake_more",
         };
         self.screen.set_settings_values(&SettingsView {
             language_name: l.name.clone(),
+            voice_summary: l
+                .text("settings_voice_value")
+                .replace("{language}", &l.name)
+                .replace("{wake}", &l.text(wake).to_lowercase()),
             brains: BRAIN.into(),
-            ha_status: ha.into(),
+            ha_status: l.text(self.ha_line()).into(),
             version: match self.updater.as_ref().and_then(|u| u.state().latest) {
                 Some(r) => l
                     .text("update_available_short")
@@ -500,5 +497,22 @@ impl<S: Screen> Ui<S> {
             night_start: start,
             night_end: end,
         });
+        drop(l);
+        // More's Settings tile says how Home Assistant is.
+        self.refresh_tiles();
+    }
+
+    /// How Home Assistant is, in a word or two (a key of the locales; "ha_connected": all fine):
+    /// its Settings row and More's tile. What needs fixing is on its page.
+    pub(super) fn ha_line(&self) -> &'static str {
+        if !self.ha_linked.get() {
+            "ha_not_linked"
+        } else if self.ha_page.borrow().attention {
+            "cc_check"
+        } else if self.link_state.get() == ha_ui::Link::Away {
+            "ha_not_answering"
+        } else {
+            "ha_connected"
+        }
     }
 }

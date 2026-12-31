@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The whole device to sleep (Settings → Suspend, Andrea, 2026-11-04): a system suspend
+//! The whole device to sleep (Settings → Advanced → Suspend, Andrea, 2026-11-04): a system suspend
 //! (s2idle, the only mode of the ThinkSmart View's kernel: under 0.5 W). Vol+ or Vol− wakes it,
 //! and so does the RTC: if a timer or a reminder is pending or an alarm is on, an RTC alarm is set
 //! shortly before the first of them, so it still rings. Touch does not wake it, and nothing is heard while it sleeps.

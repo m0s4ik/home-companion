@@ -342,8 +342,13 @@ impl<S: Screen> Ui<S> {
         if let Some((a, _)) = alarms.next_within(self.now() as i64, 24 * 60) {
             parts.push(l.text("tile_alarm").replace("{t}", &a.time()));
         }
-        // What is inside, not the language alone.
-        let settings = l.text("tile_settings").to_string();
+        // What is inside; Home Assistant's state instead when it is not fine. A device that never
+        // had it (the first start's "Later") is fine without.
+        let settings = match self.ha_line() {
+            "ha_connected" => l.text("tile_settings").to_string(),
+            "ha_not_linked" if !self.ha_configured() => l.text("tile_settings").to_string(),
+            key => format!("{} · {}", l.text("ha_short"), l.text(key)),
+        };
         self.screen.set_tiles(&chat, &parts.join(" · "), &settings);
         let line = super::super::radio_view::tile_line(
             self.widget_on.borrow().len(),

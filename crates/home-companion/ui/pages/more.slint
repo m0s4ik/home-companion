@@ -9,14 +9,14 @@ import { PageHeader, ScrollFade, Tile } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { BrainState } from "../state/brain.slint";
-import { HaState } from "../state/ha.slint";
 import { ListsState } from "../state/lists.slint";
 import { MusicState } from "../state/music.slint";
 import { RadioState } from "../state/radio.slint";
 import { SettingsState } from "../state/settings.slint";
+import { SoundsState } from "../state/sounds.slint";
 
-// "Altro": every place that is not alive right now, as tiles; Home Assistant stays in
-// the left slot, where it is on the home.
+// "Altro": every place that is used, as tiles, eight at most (docs/ui.md); what is set up is in
+// Settings. Home Assistant's view stays in the left slot, where it is on the home.
 export component MorePage inherits Rectangle {
     PageHeader {
         x: Grid.col-x;
@@ -28,10 +28,14 @@ export component MorePage inherits Rectangle {
         }
     }
     // Two columns; five or six tiles: three rows of compact ones. Seven or more: rows of
-    // dense ones, four on the page; past eight (what plays with everything else there)
-    // they scroll, Settings still last, with the fade at the bottom as Widgets.
-    property <int> n-fixed: 5 + (BrainState.brain-present ? 2 : 0) + (ListsState.shopping-on ? 1 : 0);
-    property <bool> music-tile: MusicState.music-playing;
+    // dense ones, four on the page: eight tiles, the most there should ever be. (Past
+    // eight they scroll, Settings still last, with the fade at the bottom.)
+    property <int> n-fixed: 3 + (BrainState.brain-present ? 2 : 0) + (ListsState.shopping-on ? 1 : 0);
+    // The radio's tile stays while it is silent (the Sounds page is a tab beside it; without the
+    // radio the tile is theirs); another music takes its place while it plays.
+    property <bool> radio-tile: RadioState.radio-offered && (RadioState.radio-on || !MusicState.music-playing);
+    property <bool> sounds-tile: !RadioState.radio-offered && SoundsState.sounds-offered && !MusicState.music-playing;
+    property <bool> music-tile: self.radio-tile || self.sounds-tile || MusicState.music-playing;
     property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
     property <bool> compact: self.n-tiles > 4;
     property <bool> dense: self.n-tiles > 6;
@@ -39,26 +43,21 @@ export component MorePage inherits Rectangle {
     // Two columns across the desk column.
     property <length> tile-w: (Grid.col-width - 24px) / 2;
     // The order of use (Andrea, 2026-11-14): what runs and comes due first (timers,
-    // reminders, what plays), then the lists (shopping, memories), then conversations and
-    // Home Assistant; Settings last, in the bottom right corner (a gap on its left when the
-    // count is odd).
+    // reminders, the radio or what plays), then the lists (shopping, memories), then conversations;
+    // Settings last, in the bottom right corner (the whole row when the count is odd).
     property <int> i-timers: 0;
     property <int> i-reminders: 1;
     property <int> i-music: 1 + (BrainState.brain-present ? 1 : 0);
     property <int> i-shopping: self.i-music + (self.music-tile ? 1 : 0);
     property <int> i-memories: self.i-shopping + (ListsState.shopping-on ? 1 : 0);
     property <int> i-chat: self.i-memories + (BrainState.brain-present ? 1 : 0);
-    property <int> i-ha: self.i-chat + 1;
-    property <int> i-widgets: self.i-ha + 1;
-    property <int> i-settings: self.n-tiles - 1 + mod(self.n-tiles, 2);
+    property <int> i-settings: self.n-tiles - 1;
     altro-flick := Flickable {
         x: Grid.col-x;
         y: Grid.page-y;
         width: Grid.col-width;
         height: Grid.band-y - 8px - Grid.page-y;
         content-height: max(self.height, 16px + (floor(root.i-settings / 2) + 1) * root.row-step + 4px);
-        // The demo's picture of the end (more-nine); a flick takes over.
-        viewport-y: SettingsState.more-at-end ? self.height - self.content-height : 0px;
         Tile {
             x: mod(root.i-chat, 2) * (root.tile-w + 24px);
             y: 16px + floor(root.i-chat / 2) * root.row-step;
@@ -91,18 +90,22 @@ export component MorePage inherits Rectangle {
             width: root.tile-w;
             compact: root.compact;
             dense: root.dense;
-            icon: Icons.music-note-48;
-            label: AppState.t.music;
-            status: MusicState.music-title;
+            icon: root.radio-tile ? Icons.radio-48 : root.sounds-tile ? Icons.waveform-48 : Icons.music-note-48;
+            label: root.radio-tile ? AppState.t.radio : root.sounds-tile ? AppState.t.sounds : AppState.t.music;
+            status: root.sounds-tile
+                ? (SoundsState.sounds-on-count > 0 ? SoundsState.sounds-bar : AppState.t.sounds-none)
+                : !root.radio-tile ? MusicState.music-title
+                : RadioState.radio-on ? RadioState.radio-now.name : RadioState.radio-tile;
             clicked => {
                 RadioState.radio-back = "altro";
-                AppState.page = RadioState.radio-on ? "radio" : "music";
+                SoundsState.sounds-back = "altro";
+                AppState.page = root.radio-tile ? "radio" : root.sounds-tile ? "sounds" : "music";
             }
         }
         Tile {
             x: mod(root.i-settings, 2) * (root.tile-w + 24px);
             y: 16px + floor(root.i-settings / 2) * root.row-step;
-            width: root.tile-w;
+            width: mod(root.n-tiles, 2) == 1 ? altro-flick.width : root.tile-w;
             compact: root.compact;
             dense: root.dense;
             icon: Icons.cog-48;
@@ -110,35 +113,6 @@ export component MorePage inherits Rectangle {
             status: SettingsState.tile-settings;
             clicked => {
                 AppState.page = "settings";
-            }
-        }
-        // The home's widgets: how many are on, and the radio while it is on.
-        Tile {
-            x: mod(root.i-widgets, 2) * (root.tile-w + 24px);
-            y: 16px + floor(root.i-widgets / 2) * root.row-step;
-            width: root.tile-w;
-            compact: root.compact;
-            dense: root.dense;
-            icon: Icons.widgets-48;
-            label: AppState.t.widgets;
-            status: SettingsState.tile-widgets;
-            clicked => {
-                AppState.page = "widgets";
-            }
-        }
-        // Home Assistant: the setup's checks (linked), else the QR code.
-        Tile {
-            x: mod(root.i-ha, 2) * (root.tile-w + 24px);
-            y: 16px + floor(root.i-ha / 2) * root.row-step;
-            width: root.tile-w;
-            compact: root.compact;
-            dense: root.dense;
-            icon: Icons.view-dashboard-48;
-            label: "Home Assistant";
-            status: HaState.ha-status;
-            clicked => {
-                AppState.page-back = "altro";
-                AppState.page = HaState.ha-linked ? "ha" : "setup";
             }
         }
         if BrainState.brain-present: Tile {

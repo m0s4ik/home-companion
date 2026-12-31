@@ -62,66 +62,10 @@ const fn on_panel(mut i: Item) -> Item {
     i
 }
 
-/// Every setting, in the order the panel shows them.
+/// Every setting, in the order the panel shows them: the groups as the rows of the screen's
+/// Settings.
 pub const ITEMS: &[Item] = &[
-    on_panel(item("widgets", "widgets_pages", "widgets", Kind::Multi)),
-    on_panel(item(
-        "widgets_every",
-        "widgets_every",
-        "widgets",
-        Kind::Choice,
-    )),
-    on_panel(item(
-        "widgets_currency",
-        "widgets_currency",
-        "widgets",
-        Kind::Choice,
-    )),
-    on_panel(item(
-        "check_openings",
-        "check_openings",
-        "widgets",
-        Kind::Bool,
-    )),
-    on_panel(item(
-        "check_batteries",
-        "check_batteries",
-        "widgets",
-        Kind::Bool,
-    )),
-    on_panel(item("night_on", "night_mode", "screen", Kind::Bool)),
-    on_panel(item(
-        "night_start",
-        "night_from",
-        "screen",
-        Kind::Int {
-            min: 0,
-            max: 23,
-            step: 1,
-        },
-    )),
-    on_panel(item(
-        "night_end",
-        "night_to",
-        "screen",
-        Kind::Int {
-            min: 0,
-            max: 23,
-            step: 1,
-        },
-    )),
-    on_panel(item("home_compact", "home_compact", "screen", Kind::Bool)),
     on_panel(item("language", "language", "voice", Kind::Choice)),
-    on_panel(item(
-        "volume",
-        "volume",
-        "voice",
-        Kind::Int {
-            min: 0,
-            max: 100,
-            step: 5,
-        },
-    )),
     on_panel(item(
         "wake_sensitivity",
         "wake_sensitivity",
@@ -151,6 +95,63 @@ pub const ITEMS: &[Item] = &[
             max: crate::settings::CONVERSATION_MAX_MAX as i64,
             step: 1,
         },
+    )),
+    on_panel(item(
+        "volume",
+        "volume",
+        "volume",
+        Kind::Int {
+            min: 0,
+            max: 100,
+            step: 5,
+        },
+    )),
+    on_panel(item("night_on", "night_mode", "screen", Kind::Bool)),
+    on_panel(item(
+        "night_start",
+        "night_from",
+        "screen",
+        Kind::Int {
+            min: 0,
+            max: 23,
+            step: 1,
+        },
+    )),
+    on_panel(item(
+        "night_end",
+        "night_to",
+        "screen",
+        Kind::Int {
+            min: 0,
+            max: 23,
+            step: 1,
+        },
+    )),
+    on_panel(item("home_compact", "home_compact", "screen", Kind::Bool)),
+    on_panel(item("widgets", "widgets_pages", "widgets", Kind::Multi)),
+    on_panel(item(
+        "widgets_every",
+        "widgets_every",
+        "widgets",
+        Kind::Choice,
+    )),
+    on_panel(item(
+        "widgets_currency",
+        "widgets_currency",
+        "widgets",
+        Kind::Choice,
+    )),
+    on_panel(item(
+        "check_openings",
+        "check_openings",
+        "widgets",
+        Kind::Bool,
+    )),
+    on_panel(item(
+        "check_batteries",
+        "check_batteries",
+        "widgets",
+        Kind::Bool,
     )),
     on_panel(item("lists", "lists_todo_label", "lists", Kind::Multi)),
     on_panel(item(
@@ -185,22 +186,22 @@ pub const ITEMS: &[Item] = &[
 /// The keys the browser panel may read and set: the list the security review looked at. A test
 /// compares it with the `panel` flags of [`ITEMS`].
 pub const PANEL_KEYS: &[&str] = &[
-    "widgets",
-    "widgets_every",
-    "widgets_currency",
-    "check_openings",
-    "check_batteries",
-    "night_on",
-    "night_start",
-    "night_end",
-    "home_compact",
     "language",
-    "volume",
     "wake_sensitivity",
     "listen_sound",
     "keep_conversations",
     "conversation_mode",
     "conversation_max",
+    "volume",
+    "night_on",
+    "night_start",
+    "night_end",
+    "home_compact",
+    "widgets",
+    "widgets_every",
+    "widgets_currency",
+    "check_openings",
+    "check_batteries",
     "lists",
     "calendars",
 ];
@@ -1028,21 +1029,21 @@ pub(crate) mod tests {
         let s = panel_schema(&h, &|k| format!("<{k}>"));
         let groups = s["groups"].as_array().unwrap();
         let keys: Vec<&str> = groups.iter().map(|g| g["key"].as_str().unwrap()).collect();
-        assert_eq!(keys, ["widgets", "screen", "voice", "lists"]);
-        assert_eq!(groups[0]["label"], "<panel_group_widgets>");
-        let every = &groups[0]["items"][1];
+        assert_eq!(keys, ["voice", "volume", "screen", "widgets", "lists"]);
+        assert_eq!(groups[0]["label"], "<panel_group_voice>");
+        let every = &groups[3]["items"][1];
         assert_eq!(every["kind"], "choice");
         assert_eq!(
             every["options"],
             json!([{"value": "20", "label": "20 s"}, {"value": "30", "label": "30 s"},
                    {"value": "60", "label": "1 min"}, {"value": "0", "label": "<widgets_by_hand>"}])
         );
-        let volume = &groups[2]["items"][1];
+        let volume = &groups[1]["items"][0];
         assert_eq!(volume["key"], "volume");
         assert_eq!(
             (volume["min"].as_i64(), volume["max"].as_i64()),
             (Some(0), Some(100))
         );
-        assert_eq!(groups[3]["items"][0]["options"][1]["label"], "Hardware");
+        assert_eq!(groups[4]["items"][0]["options"][1]["label"], "Hardware");
     }
 }

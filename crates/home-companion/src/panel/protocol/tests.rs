@@ -622,7 +622,7 @@ fn settings_and_shopping_with_a_session() {
         &mut s,
         json!({"op": "schema", "token": t, "lang": ["it-IT", "en"]}),
     );
-    assert_eq!(schema["groups"][1]["label"], "Schermo");
+    assert_eq!(schema["groups"][2]["label"], "Schermo");
     let r = call(
         &h,
         &mut s,

@@ -1034,7 +1034,7 @@ fn the_pictures_of_the_page_differ() {
     assert!(repair.5 && !repair.3 && !repair.2.is_empty());
     assert_eq!(shown("room-lock-on").0, "on");
     assert_eq!(shown("room-lock-new").0, "again");
-    let (ui, dir) = headless_demo("settings-end");
+    let (ui, dir) = headless_demo("settings-advanced");
     assert_eq!(ui.screen.pin().get_room_lock_summary(), "Off");
     done(&dir);
 }
@@ -1676,7 +1676,7 @@ fn the_pad_by_touch() {
     let w = &ui.screen;
     // A tile of More as a finger opens it: the layout's own page change, with its handlers.
     open(&ui, "altro");
-    tap(&ui, 1036.0, 556.0);
+    tap(&ui, 1036.0, 450.0);
     assert_eq!(
         (
             w.app().get_page(),

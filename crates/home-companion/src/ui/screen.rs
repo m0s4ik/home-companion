@@ -238,7 +238,7 @@ pub struct UiOptions {
     /// Show the setup page at start when not linked (the device, not the simulator); the
     /// first-start pages too.
     pub setup_at_start: bool,
-    /// Settings → Suspend is offered (suspend.rs, `available`; always in the simulator).
+    /// Settings → Advanced → Suspend is offered (suspend.rs, `available`; always in the simulator).
     pub can_suspend: bool,
     /// What the first start still has to ask (the language, Home Assistant's address).
     pub first_start: crate::settings::FirstStart,
@@ -544,7 +544,7 @@ pub struct Ui<S: Screen> {
     card_pose: RefCell<(Option<Look>, PosePictures)>,
     /// An announcement plays (UiCommand::Announcing): a pose stays on while it is said.
     announcing: Cell<bool>,
-    /// Settings → Poses: the downloads' thread (src/poses.rs), and what it said last.
+    /// Settings → Advanced → Poses: the downloads' thread (src/poses.rs), and what it said last.
     pose_downloads: Option<(
         Sender<crate::poses::Cmd>,
         RefCell<Receiver<crate::poses::Msg>>,
@@ -655,7 +655,7 @@ impl<S: Screen> Ui<S> {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
         };
-        // The widget's pages and interval (More → Widgets); the demos: all, 20 s.
+        // The widget's pages and interval (Settings → Widgets); the demos: all, 20 s.
         let (widget_on, widget_every) = match (&opts.demo, &settings) {
             (None, Some(s)) => s.widgets(),
             _ => (
@@ -708,7 +708,7 @@ impl<S: Screen> Ui<S> {
             }
             c
         });
-        // Settings → Poses: from the releases of the updates' repository, into the state.
+        // Settings → Advanced → Poses: from the releases of the updates' repository, into the state.
         let pose_downloads = opts_update
             .as_ref()
             .filter(|c| !demo && crate::update::valid_repo(&c.repo))

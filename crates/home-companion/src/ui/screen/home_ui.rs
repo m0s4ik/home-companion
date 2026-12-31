@@ -421,7 +421,7 @@ impl<S: Screen> Ui<S> {
         )
     }
 
-    /// More → Widgets as they are.
+    /// Settings → Widgets as they are.
     pub(super) fn refresh_widget_settings(&self) {
         let l = self.locale.borrow();
         let on = self.widget_on.borrow();
@@ -451,7 +451,7 @@ impl<S: Screen> Ui<S> {
         self.screen.set_widget_settings(&pages, every, &summary);
     }
 
-    /// The line under a page in More → Widgets: what it shows is chosen from the
+    /// The line under a page in Settings → Widgets: what it shows is chosen from the
     /// browser (and how many are chosen).
     fn widget_hint(&self, page: WidgetPage, l: &Locale) -> String {
         let kind = page.kind;
@@ -487,7 +487,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A switch of More → Widgets: the page joins or leaves the turn (and Next and
+    /// A switch of Settings → Widgets: the page joins or leaves the turn (and Next and
     /// Shopping go back to being cards when theirs is off); saved.
     pub(super) fn widget_toggled(&self, key: &str, on: bool) {
         let Some(kind) = WidgetPage::from_key(key) else {

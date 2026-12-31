@@ -19,29 +19,27 @@ export struct WhatRow {
 }
 
 export global SettingsState {
-    // The character's languages, each named in itself (Settings → Language).
+    // The character's languages, each named in itself (Settings → Language and voice → Language).
     in property <[LanguageRow]> languages: [
         { code: "en", name: "English", selected: true },
         { code: "it", name: "Italiano", selected: false },
     ];
-    // Where Settings → Language goes back to: Settings, or the page that opened it (the link
+    // Where the Language page goes back to: Language and voice, or the page that opened it (the link
     // page, the first start's Home Assistant page).
-    in-out property <string> language-back: "settings";
+    in-out property <string> language-back: "voice";
     // Altro: what is going on in each place.
     in property <string> tile-chat: "";
     in property <string> tile-timers: "";
     in property <string> tile-settings: "";
-    // More opens scrolled to its end (the demo's more-nine only).
-    in property <bool> more-at-end;
-    in property <bool> settings-at-end;
-    // "Suspend" in Settings: hidden by the body on a device it may not put to sleep.
+    // "Suspend" in Settings → Advanced: hidden by the body on a device it may not put to sleep.
     in property <bool> suspend-shown: true;
-    // More's Widgets tile: "5 on the home · Radio on air".
+    // The row Widgets: "5 on the home · Radio on air".
     in property <string> tile-widgets: "";
     in property <string> tile-shopping: "";
     in property <string> tile-memories: "";
     in property <string> tile-reminders: "";
-    // Settings.
+    // Settings: its row Language and voice ("English · answers: normal").
+    in property <string> voice-summary: "";
     in property <string> language-name: "English";
     in property <string> brains: "Home Assistant";
     in property <string> version: "";
@@ -50,7 +48,7 @@ export global SettingsState {
     in property <int> wake-step: 0;
     // Settings → the sound that says he listens: 0 always, 1 automatic, 2 never.
     in property <int> listen-step: 1;
-    // Settings → conversation mode: he listens again after every spoken answer.
+    // Settings → Language and voice → Conversation mode: he listens again after every spoken answer.
     in property <bool> conversation-mode: false;
     // … and how many times in a row before the wake word is needed again.
     in property <int> conversation-max: 3;

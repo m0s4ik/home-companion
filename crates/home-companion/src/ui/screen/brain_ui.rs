@@ -259,7 +259,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// Settings → Suspend: the core sets the alarm that wakes the device, and only the screen knows
+    /// Settings → Advanced → Suspend: the core sets the alarm that wakes the device, and only the screen knows
     /// the reminders.
     pub(super) fn suspend(&self) {
         let now = self.now() as i64;

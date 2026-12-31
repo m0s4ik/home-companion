@@ -29,7 +29,8 @@ pub struct Demo {
     pub music_off: bool,
     pub night: bool,
     pub starting: bool,
-    /// The Home Assistant page: 1 = a run in progress, 2 = "All set".
+    /// The Home Assistant page: 1 = a run in progress, 2 = "All set"… 7 = its Settings row, with
+    /// something to fix.
     pub ha: u8,
     /// Home Assistant answers but does not find the satellite.
     pub lost: bool,
@@ -105,9 +106,9 @@ pub struct Demo {
     /// `--state card-pose`: Home Assistant's card asks for a pose (the character's own
     /// "satisfied").
     pub card_pose: bool,
-    /// `--state settings-conversation`: Settings with conversation mode on.
+    /// `--state settings-conversation`: Language and voice with conversation mode on.
     pub conversation_mode: bool,
-    /// `--state widget-radio*`, `radio`, `stations`, `more-widgets`: the sample favourites (2),
+    /// `--state widget-radio*`, `radio`, `stations`, `more-full`: the sample favourites (2),
     /// the first of them on air (1); none (0, `widget-radio-empty*`).
     pub radio: u8,
     /// How many favourites the radio's sample has (`--state widget-radio-1`, `radio-3`…); None:
@@ -115,11 +116,7 @@ pub struct Demo {
     pub radio_count: Option<usize>,
     /// The sample favourites with names as long as the real ones get (`…-long`).
     pub radio_long: bool,
-    /// `--state more-nine`: More scrolled to its end.
-    pub more_end: bool,
-    /// Settings scrolled to its last row.
-    pub settings_end: bool,
-    /// `--state settings-end-no-suspend`: as on a device that cannot be suspended.
+    /// `--state settings-advanced-no-suspend`: as on a device that cannot be suspended.
     pub no_suspend: bool,
     /// `--state widget-sounds`, `sounds`: the background sounds, rain and the fireplace on
     /// with the sleep timer at 42 minutes.
@@ -139,7 +136,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 261] = [
+pub const DEMO_STATES: [&str; 264] = [
     "home",
     "cards",
     "cards-setup",
@@ -173,8 +170,12 @@ pub const DEMO_STATES: [&str; 261] = [
     "chat",
     "timers",
     "settings",
-    "settings-end",
-    "settings-end-no-suspend",
+    "settings-radio",
+    "settings-voice",
+    "settings-volume",
+    "settings-advanced",
+    "settings-advanced-no-suspend",
+    "settings-ha-check",
     "language",
     "screen",
     "music",
@@ -361,8 +362,7 @@ pub const DEMO_STATES: [&str; 261] = [
     "intercom-alone",
     "widget-sounds",
     "sounds",
-    "more-widgets",
-    "more-nine",
+    "more-full",
     "settings-anim-in",
     "settings-anim-hold",
     "settings-anim-out",
@@ -510,7 +510,7 @@ impl Demo {
             },
             "settings-conversation" => Demo {
                 conversation_mode: true,
-                ..page("settings")
+                ..page("voice")
             },
             "ha-next" => Demo {
                 v02: "next",
@@ -1023,24 +1023,27 @@ impl Demo {
                 sounds: true,
                 ..page("sounds")
             },
-            "more-widgets" => Demo {
+            // Everything there is, and the radio on: the most tiles More has.
+            "more-full" => Demo {
                 radio: 1,
                 ..page("altro")
             },
-            // Nine tiles (what plays with everything else): More scrolls, Settings last.
-            "settings-end" => Demo {
-                settings_end: true,
+            // The row Widgets with the radio on air.
+            "settings-radio" => Demo {
+                radio: 1,
                 ..page("settings")
             },
-            "settings-end-no-suspend" => Demo {
-                settings_end: true,
+            // Home Assistant linked, something of its setup to fix.
+            "settings-ha-check" => Demo {
+                ha: 7,
+                ..page("settings")
+            },
+            "settings-voice" => page("voice"),
+            "settings-volume" => page("volume"),
+            "settings-advanced" => page("advanced"),
+            "settings-advanced-no-suspend" => Demo {
                 no_suspend: true,
-                ..page("settings")
-            },
-            "more-nine" => Demo {
-                radio: 1,
-                more_end: true,
-                ..page("altro")
+                ..page("advanced")
             },
             // The settings animation, a frame of each part: the toolbox out, the spanner held,
             // both on their way back (on the home).
@@ -1306,7 +1309,7 @@ impl Demo {
             },
             "suspend" => Demo {
                 dialog: "suspend",
-                ..page("settings")
+                ..page("advanced")
             },
             "new-timer" => Demo {
                 dialog: "new-timer",

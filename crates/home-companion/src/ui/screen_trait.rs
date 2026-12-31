@@ -68,7 +68,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_cards(&self, cards: &[CardView]);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
-    /// More → Widgets: every page in the turn's order (kind, label, on, the line
+    /// Settings → Widgets: every page in the turn's order (kind, label, on, the line
     /// under it), the interval in seconds (0 = by hand), and the Screen page's line ("3 on").
     fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str);
     fn on_widget_toggled(&self, f: impl Fn(String, bool) + 'static);
@@ -107,7 +107,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
-    /// Settings → Music Assistant and its row.
+    /// Settings → Advanced → Music Assistant and its row.
     fn set_player(&self, p: &PlayerView);
     /// The question of a new server: its name; whether its buttons answer yet.
     fn set_player_ask(&self, name: &str);
@@ -125,7 +125,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The PIN pad, wherever it is open, and its keys ("0".."9", "delete", "cancel").
     fn set_pin(&self, p: &PinView);
     fn on_pin_key(&self, f: impl Fn(String) + 'static);
-    /// Settings → Only its own room, its Settings row, and its buttons ("on", "off", "change",
+    /// Settings → Advanced → Only its own room, its Settings row, and its buttons ("on", "off", "change",
     /// "repair", "check").
     fn set_room_lock_page(&self, p: &RoomLockView);
     fn on_room_lock_action(&self, f: impl Fn(String) + 'static);
@@ -184,20 +184,20 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_intercom_page(&self, s: &intercom_view::IntercomSource);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
-    /// More's Widgets tile: "5 on the home · Radio on air".
+    /// Settings' row Widgets: "5 on the home · Radio on air".
     fn set_tile_widgets(&self, line: &str);
     /// The radio (radio_view.rs): it is what plays (the music's ways open its page), the Radio
     /// page.
     fn set_radio(&self, on: bool, p: &radio_view::RadioPage);
+    /// The radio and the background sounds are enabled on this device: More's Radio tile, with
+    /// this line while nothing plays, and the tabs Radio · Sounds.
+    fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str);
     /// The Stations page: its chips, its list.
     fn set_stations(&self, p: &radio_view::StationsPage);
     /// A short line over the Stations page ("" none).
     fn set_radio_notice(&self, line: &str);
-    /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
-    fn set_more_at_end(&self, end: bool);
-    fn set_settings_at_end(&self, end: bool);
     fn set_timers_at_end(&self, end: bool);
-    /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
+    /// Settings → Advanced → Suspend, the row: only where the body may suspend the device (suspend.rs).
     fn set_suspend_shown(&self, shown: bool);
     /// The radio's controls, anywhere: (action, key or index), see ui/state/radio.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
@@ -254,7 +254,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The install under way keeps its page: no arrow.
     fn set_update_held(&self, held: bool);
     fn on_update_check(&self, f: impl Fn() + 'static);
-    /// Settings → Poses: a row per pose of the catalogue.
+    /// Settings → Advanced → Poses: a row per pose of the catalogue.
     fn set_pose_rows(&self, rows: &[PoseRowData]);
     /// What is going on (looking, downloading, a failure); "" = nothing to say.
     fn set_poses_state(&self, s: &str);
@@ -322,7 +322,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_message_ok(&self, f: impl Fn(usize) + 'static);
     fn on_language_chosen(&self, f: impl Fn(&Self, String) + 'static);
     fn on_home_assistant_clicked(&self, f: impl Fn() + 'static);
-    /// Settings → Suspend, confirmed.
+    /// Settings → Advanced → Suspend, confirmed.
     fn on_suspend_confirmed(&self, f: impl Fn() + 'static);
     fn on_screenshot_requested(&self, f: impl Fn(&Self) + 'static);
     /// A control of the screen was pressed (the tap sound).
@@ -450,7 +450,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_listen_step(&self, step: i32);
     fn get_listen_step(&self) -> i32;
     fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
-    /// Settings → conversation mode (he listens again after every spoken answer).
+    /// Settings → Language and voice → Conversation mode (he listens again after every spoken answer).
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;
     fn on_conversation_mode_changed(&self, f: impl Fn(bool) + 'static);

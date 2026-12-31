@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// Settings → Music Assistant, and the question of a server that wants to play here. What plays is on
+// Settings → Advanced → Music Assistant, and the question of a server that wants to play here. What plays is on
 // the music page.
 
 import { PillButton } from "../design/buttons.slint";
@@ -21,7 +21,7 @@ export component PlayerPage inherits Rectangle {
         title: AppState.t.music-assistant;
         clock: AppState.clock;
         back => {
-            AppState.page = "settings";
+            AppState.page = "advanced";
         }
     }
     Flickable {

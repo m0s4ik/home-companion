@@ -93,7 +93,7 @@ you downloaded (below), looked for first, or one of the character's own by its s
 `link`, `nod`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
 and `_`; any other name, and the card shows alone.
 
-**Settings → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
+**Settings → Advanced → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
 release of `[update] repo` (the updates' repository, from the root-owned configuration only) whose tag starts with
 `poses-` lists them in its `poses.json` (drafts and pre-releases are skipped); a switch per pose of the character
 downloads it (every file checked against its size and SHA-256) into `/var/lib/home-companion/poses/<character>/`, or

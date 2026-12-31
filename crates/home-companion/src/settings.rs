@@ -465,7 +465,7 @@ impl Settings {
         self.save_logged("airplay", on.into());
     }
 
-    /// Settings → Music Assistant; None: never touched, as the configuration says (`[sendspin] enabled`).
+    /// Settings → Advanced → Music Assistant; None: never touched, as the configuration says (`[sendspin] enabled`).
     /// Here and not in the configuration, which a version without it would refuse.
     pub fn music_assistant(&self) -> Option<bool> {
         self.flag("music_assistant")

@@ -6,7 +6,7 @@
 import { WeatherHero, WidgetRow } from "../design/widget-data.slint";
 import { ForecastRow } from "../design/ha-parts.slint";
 
-// More → Widgets: one page of the widget, in the turn's order.
+// Settings → Widgets: one page of the widget, in the turn's order.
 export struct WidgetPage {
     key: string,
     label: string,
@@ -61,7 +61,7 @@ export global HomeState {
     in property <bool> widget-tappable: true;
     callback widget-tapped();
     callback widget-swiped(int);
-    // More → Widgets: every page in the turn's order with its switch, the interval
+    // Settings → Widgets: every page in the turn's order with its switch, the interval
     // in seconds (0 = by hand), the Screen page's line.
     in property <[WidgetPage]> widget-pages: [];
     in property <int> widget-every: 20;

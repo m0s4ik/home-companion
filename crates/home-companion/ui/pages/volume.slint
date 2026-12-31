@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Settings → Volume.
+
+import { Icons } from "../design/icons.slint";
+import { LevelBar } from "../design/levels.slint";
+import { PageHeader } from "../design/page.slint";
+import { Grid } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+
+// The device's volume: the same bar, and the same request, as the control center's. What else
+// has a volume of its own goes under it.
+export component VolumePage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.volume;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "settings";
+        }
+    }
+    LevelBar {
+        x: Grid.col-x;
+        y: Grid.page-y + 16px;
+        width: Grid.col-width;
+        icon: ControlState.volume == 0 ? Icons.volume-off-28
+            : ControlState.volume >= 67 ? Icons.volume-high-28
+            : ControlState.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        level: ControlState.volume;
+        value: ControlState.volume + "%";
+        changed(v) => {
+            ControlState.control-volume(v);
+        }
+    }
+}

@@ -46,7 +46,7 @@ pub const MAX_PAGE_NAME: usize = 24;
 pub const HOLD: Duration = Duration::from_secs(60);
 /// The turn's default interval.
 pub const DEFAULT_EVERY: Duration = Duration::from_secs(20);
-/// The choices of More → Widgets, "Change every": seconds, 0 = by hand only.
+/// The choices of Settings → Widgets, "Change every": seconds, 0 = by hand only.
 pub const EVERY_CHOICES: [u32; 4] = [20, 30, 60, 0];
 /// Points of a row's curve at most.
 pub const CURVE_POINTS: usize = 32;
@@ -731,7 +731,7 @@ fn data_from(
         .unwrap_or_default()
 }
 
-/// A page in More → Widgets.
+/// A page in Settings → Widgets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageSetting {
     pub page: Page,

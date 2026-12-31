@@ -17,7 +17,7 @@ ok = "OK"
 settings = "Impostazioni"
 language = "Lingua"
 starting = "Mi preparo…"
-# Settings → Suspend: the whole device to sleep ({name} = the character\'s name)
+# Settings → Advanced → Suspend: the whole device to sleep ({name} = the character\'s name)
 suspend = "Sospendi"
 cancel = "Annulla"
 
@@ -103,8 +103,11 @@ n_minutes = "{n} min"
 timer_finished = "Timer finito"
 alarm = "Sveglia"
 touch_to_stop = "Un tocco ovunque per fermare"
-section_device = "DISPOSITIVO"
 brains = "Cervelli"
+settings_voice = "Lingua e voce"
+settings_voice_value = "{language} · risponde: {wake}"
+settings_advanced = "Avanzate"
+settings_advanced_value = "Music Assistant, stanza, pose"
 save_conversations = "Salva le conversazioni"
 volume = "Volume"
 screen = "Schermo"
@@ -121,7 +124,7 @@ home_compact = "Home compatta"
 false_wake = "Falso allarme"
 home_compact_off = "3 schede"
 home_compact_on = "4 schede"
-# More → Widgets (the home's widget).
+# Settings → Widgets (the home's widget).
 widgets = "Widget"
 widgets_every = "Cambia ogni"
 widgets_by_hand = "A mano"
@@ -290,7 +293,7 @@ brain_off = "Il cervello di {name} non è attivo"
 brain_no_key = "Il cervello non ha ancora una chiave API"
 brain_status = "{facts} ricordi · modello {model}"
 tidy_line = "Riordinati stanotte alle {t}"
-tile_settings = "Lingua, schermo, volume"
+tile_settings = "Voce, schermo, widget, HA"
 tidy_none = "Ancora nessun riordino"
 
 # Reminders and morning briefing
@@ -782,7 +785,8 @@ check_openings = "Da controllare: porte e finestre aperte"
 check_batteries = "Da controllare: batterie sotto il 20%"
 panel_group_widgets = "Widget"
 panel_group_screen = "Schermo"
-panel_group_voice = "Voce e conversazioni"
+panel_group_voice = "Lingua e voce"
+panel_group_volume = "Volume"
 panel_group_lists = "Liste e calendari"
 lists_todo_label = "Liste mostrate"
 lists_calendars_label = "Calendari mostrati"
@@ -962,7 +966,7 @@ panel_ask_title = "Accesso dal browser"
 panel_ask_text = "Un dispositivo chiede di configurare {name}. Consenta solo se la sua pagina mostra questo codice."
 panel_allow = "Consenti"
 panel_refuse = "Rifiuta"
-# Impostazioni > Music Assistant: il dispositivo fra i suoi lettori, e la domanda di un server nuovo.
+# Impostazioni > Avanzate > Music Assistant: il dispositivo fra i suoi lettori, e la domanda di un server nuovo.
 music_assistant = "Music Assistant"
 music_assistant_hint = "Acceso, {name} è uno dei lettori di Music Assistant: la sua musica suona qui, da sola o insieme alle altre stanze. In anteprima."
 music_assistant_ready = "Music Assistant lo trova da solo, fra i suoi lettori: «{player}»."
@@ -972,7 +976,7 @@ music_assistant_nobody = "Ancora nessuno. La prima volta che un Music Assistant 
 music_assistant_forget = "Dimentica"
 music_assistant_ask_title = "Può suonare musica qui?"
 music_assistant_ask_text = "Un Music Assistant della rete di casa vuole usare l'altoparlante di {name}. Senza risposta è un no."
-# Impostazioni > Solo la sua stanza: la voce del dispositivo tenuta a una stanza, il resto dietro
+# Impostazioni > Avanzate > Solo la sua stanza: la voce del dispositivo tenuta a una stanza, il resto dietro
 # un PIN scritto sullo schermo (room_lock.rs), e il tastierino ovunque si apre.
 room_lock = "Solo la sua stanza"
 room_lock_intro = "Quando è attiva, qui {name} a voce agisce solo in questa stanza. Le cose del resto della casa, le impostazioni e Home Assistant chiedono un PIN di 4 cifre su questo schermo. Il PIN non si accetta mai a voce."
@@ -1106,7 +1110,7 @@ panel_fact_seen_text = "Un avviso in alto dice chi lo controlla; «Interrompi» 
 panel_fact_private = "Il privato resta privato"
 panel_fact_private_text = "Fotocamera, foto e codici d'accesso non arrivano mai qui."
 
-# Impostazioni → Pose (src/poses.rs): pose in più del personaggio da scaricare, per le schede di Home Assistant.
+# Impostazioni → Avanzate → Pose (src/poses.rs): pose in più del personaggio da scaricare, per le schede di Home Assistant.
 poses_title = "Pose"
 poses_intro = "Pose in più del personaggio, mostrate quando una scheda di Home Assistant ne chiede una (campo pose). Attivane una per scaricarla."
 poses_check = "Controlla di nuovo"
@@ -1210,7 +1214,7 @@ panel_board_remove_page = "Togli la pagina"
 panel_board_remove_widget = "Togli il widget"
 panel_board_edit_in = "Le sue caselle si scelgono nella"
 
-# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, More's Widgets tile.
+# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, Settings' row Widgets.
 widget_radio = "Radio"
 widget_radio_invite = "Scelga una stazione"
 widget_radio_invite_text = "Tocchi qui"
@@ -1248,6 +1252,8 @@ radio_not_saved = "Non è stato possibile salvare le preferite."
 radio_none = "Ancora nessuna stazione"
 radio_none_text = "Sceglile in Tutte le stazioni."
 radio_and_more = "{name} e altre {n}"
+radio_tile_one = "1 preferita"
+radio_tile_many = "{n} preferite"
 radio_tile_on_air = "Radio in onda"
 radio_tile_paused = "Radio in pausa"
 radio_tile_failed = "Radio non raggiungibile"

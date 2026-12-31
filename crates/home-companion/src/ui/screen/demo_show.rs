@@ -554,11 +554,13 @@ impl<S: Screen> Ui<S> {
             }
             self.refresh_sounds();
         }
-        self.screen.set_more_at_end(d.more_end);
-        self.screen.set_settings_at_end(d.settings_end);
         self.screen.set_timers_at_end(d.alarm == "end");
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
+        }
+        if d.ha == 7 {
+            self.ha_linked.set(true);
+            self.ha_page.borrow_mut().attention = true;
         }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
@@ -773,7 +775,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_later(&v);
             self.screen.set_scheduled_at_end(d.scheduled == "end");
         }
-        if matches!(d.page, "poses" | "settings") {
+        if matches!(d.page, "poses" | "advanced") {
             self.render_poses_demo();
         }
         if d.page == "ha" || d.page == "ha-pick" {

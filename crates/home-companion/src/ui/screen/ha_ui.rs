@@ -779,9 +779,9 @@ impl<S: Screen> Ui<S> {
                     log::info!(event = "ha_setup"; "unlinked: what the body made is removed, the link too");
                     self.ha_linked.set(false);
                     settings = true;
-                    // Back to Altro: the Home Assistant tile says "not linked" and opens the QR code.
+                    // Back to Settings: the Home Assistant row says "not linked" and opens the QR code.
                     if self.screen.get_page() == "ha" {
-                        self.screen.set_page("altro");
+                        self.screen.set_page("settings");
                     }
                 }
             }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Poses to download (Settings → Poses): extra poses of the character (taking the washing out,
+//! Poses to download (Settings → Advanced → Poses): extra poses of the character (taking the washing out,
 //! at the barbecue), which Home Assistant's cards show with `pose: <name>` as they show the
 //! character's own (README, "From your automations"). A card looks for a downloaded pose first.
 //!
@@ -324,7 +324,7 @@ pub enum Msg {
 }
 
 /// The thread that reads the catalogue of `repo` and installs the poses of `character` in
-/// `dir`. It waits for the screen's first `Refresh` (when Settings → Poses opens).
+/// `dir`. It waits for the screen's first `Refresh` (when Settings → Advanced → Poses opens).
 pub fn spawn(repo: String, character: String, dir: PathBuf) -> (Sender<Cmd>, Receiver<Msg>) {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (tx, rx) = channel();

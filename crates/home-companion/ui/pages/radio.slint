@@ -7,12 +7,13 @@ import { Feedback, Icon, PillButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { MusicBar, MusicOffPill } from "../design/levels.slint";
 import { PageHeader, ScrollFade, Separator } from "../design/page.slint";
-import { StationCell, StationTile } from "../design/stations.slint";
+import { RadioTabs, StationCell, StationTile } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { ControlState } from "../state/control.slint";
 import { MusicState } from "../state/music.slint";
 import { RadioState } from "../state/radio.slint";
+import { SoundsState } from "../state/sounds.slint";
 
 // Radio: the station on (or the one the button would start), large; the first six
 // favourites; the bar of the Music page. One page for the radio: while it is what plays,
@@ -26,6 +27,15 @@ export component RadioPage inherits Rectangle {
         clock: AppState.clock;
         back => {
             AppState.page = RadioState.radio-back;
+        }
+    }
+    if RadioState.radio-offered && SoundsState.sounds-offered: RadioTabs {
+        sounds: false;
+        radio-label: AppState.t.radio;
+        sounds-label: AppState.t.sounds;
+        chosen => {
+            SoundsState.sounds-back = RadioState.radio-back;
+            AppState.page = "sounds";
         }
     }
     if !RadioState.radio-empty: Rectangle {
