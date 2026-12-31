@@ -10,8 +10,9 @@
 //! and voice chosen on the Home Assistant page), `wake_sensitivity = "more"` (how readily the
 //! character answers to his wake word: less, normal, more), `listen_sound = "never"` (the sound
 //! that says he listens: always, auto, never), `conversation_mode = true` (he listens again after
-//! every spoken answer, not only after a question of his) and `conversation_max = 3` (how many
-//! times in a row).
+//! every spoken answer, not only after a question of his), `conversation_max = 3` (how many
+//! times in a row), `voice_offset = 1` (his voice, in steps from the volume) and `night_cap = 30`
+//! (what it is held under at night, in percent; 0 nothing).
 
 mod widgets;
 
@@ -255,6 +256,33 @@ impl Settings {
         if let Err(e) = self.save("volume", (percent as i64).into()) {
             log::warn!("{}: {e}", self.path.display());
         }
+    }
+
+    /// Settings → Volume: his voice, in steps from the volume (0: the same).
+    pub fn voice_offset(&self) -> i8 {
+        let v = self.number("voice_offset").unwrap_or(0);
+        let most = i64::from(crate::volume::VOICE_STEPS);
+        v.clamp(-most, most) as i8
+    }
+
+    pub fn save_voice_offset(&self, steps: i8) {
+        self.save_logged("voice_offset", i64::from(steps).into());
+    }
+
+    /// Settings → Volume: what his voice is held under at night, in percent (0: nothing).
+    pub fn night_cap(&self) -> u8 {
+        (self.number("night_cap"))
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| crate::volume::NIGHT_CAPS.contains(v))
+            .unwrap_or(0)
+    }
+
+    pub fn save_night_cap(&self, percent: u8) {
+        self.save_logged("night_cap", i64::from(percent).into());
+    }
+
+    fn number(&self, key: &str) -> Option<i64> {
+        self.table()?.get(key)?.as_integer()
     }
 
     /// Where the user left "Casa"'s home button: (edge, offset), unchecked.

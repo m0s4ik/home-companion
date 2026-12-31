@@ -296,6 +296,7 @@ impl Core {
         let changed = v.apply(r, Instant::now());
         let percent = v.percent();
         self.ui(UiCommand::Volume(percent));
+        self.tell_cap();
         // A beep at the new level; also at a fresh press at the end of the range (nothing
         // changed, but the press is heard), never for Home Assistant's own changes.
         let fresh = matches!(r, VolumeRequest::Step { repeat: false, .. });
@@ -315,7 +316,29 @@ impl Core {
             if let Some(b) = self.volume_beep.take() {
                 self.d.player.stop(b);
             }
-            self.volume_beep = Some(self.d.player.play(&self.cues.volume));
+            // At the volume the bar shows, not at his voice's.
+            self.volume_beep = Some(self.d.player.for_rest().play(&self.cues.volume));
+        }
+    }
+
+    /// His voice under the cap chosen for the night, while it is night (Settings → Screen). Not
+    /// while an alarm rings, whose output would move too: the night often ends as one begins. The
+    /// next minute sees to it.
+    pub(super) fn hold_for_the_night(&mut self) {
+        let cap = (self.night_cap > 0 && self.night()).then_some(self.night_cap);
+        if let Some(v) = self.d.volume.as_mut().filter(|v| !v.alarm_rings()) {
+            v.set_cap(cap);
+        }
+        self.tell_cap();
+    }
+
+    /// Whether the keys took the cap away, to the screen when it changes.
+    fn tell_cap(&mut self) {
+        let lifted = self.d.volume.as_ref().is_some_and(|v| v.cap_lifted());
+        if lifted != self.cap_lifted {
+            self.cap_lifted = lifted;
+            log::info!(event = "night_cap_lifted", on = lifted; "his voice at night: {}", if lifted { "as by day until morning, the keys said" } else { "the cap holds again" });
+            self.ui(UiCommand::NightCapLifted(lifted));
         }
     }
 

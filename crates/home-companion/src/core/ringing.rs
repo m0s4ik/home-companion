@@ -193,10 +193,11 @@ impl Core {
         self.rise = None;
     }
 
-    /// The speaker for the ringing: an alarm's has its own volume, raised from now on.
+    /// The speaker for the ringing: an alarm's has its own volume, raised from now on; a timer's is
+    /// that of the music, which nothing holds back at night.
     pub(super) fn ring_player(&mut self) -> audio::Player {
         if self.alarm_until.is_none() {
-            return self.d.player.clone();
+            return self.d.player.for_rest();
         }
         if let Some(v) = &mut self.d.volume {
             v.alarm_sounds();

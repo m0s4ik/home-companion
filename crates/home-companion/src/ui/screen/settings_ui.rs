@@ -133,6 +133,8 @@ impl<S: Screen> model::Host for Ui<S> {
         let hub = self.hub_tx.borrow().is_some();
         Some(match key {
             "volume" => json!(self.volume.get()),
+            "voice_offset" => json!(self.voice_offset.get()),
+            "night_cap" => json!(model::cap_key(self.night_cap.get())),
             "language" => json!(self.locale.borrow().code),
             "widgets" => json!(
                 self.widget_on
@@ -372,6 +374,14 @@ impl<S: Screen> Ui<S> {
                 self.volume.set(p);
                 let r = crate::volume::VolumeRequest::Set(p);
                 let _ = self.core.send(CoreEvent::Volume(r));
+            }
+            Change::VoiceOffset(steps) => {
+                self.voice_offset.set(steps);
+                self.send(UiEvent::VoiceOffset(steps));
+            }
+            Change::NightCap(percent) => {
+                self.night_cap.set(percent);
+                self.send(UiEvent::NightCap(percent));
             }
             Change::WakeSensitivity(s) => {
                 self.screen.set_wake_step(s.step());

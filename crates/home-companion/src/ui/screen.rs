@@ -372,6 +372,11 @@ pub struct Ui<S: Screen> {
     lux_seq: Cell<u32>,
     /// The percentage on the HUD.
     volume: Cell<u8>,
+    /// Settings → Volume: his voice in steps from it, what it is held under at night (0: nothing),
+    /// and whether the volume keys took that away until morning.
+    voice_offset: Cell<i8>,
+    night_cap: Cell<u8>,
+    cap_lifted: Cell<bool>,
     /// The weather from Home Assistant (None = no real data: the box is hidden).
     weather: RefCell<Option<Weather>>,
     desk: RefCell<Desk>,
@@ -651,6 +656,8 @@ impl<S: Screen> Ui<S> {
             _ => History::in_memory(),
         };
         let night = settings.as_ref().map_or((true, 23, 7), Settings::night);
+        let voice_offset = settings.as_ref().map_or(0, Settings::voice_offset);
+        let night_cap = settings.as_ref().map_or(0, Settings::night_cap);
         let compact = match &opts.demo {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
@@ -747,6 +754,9 @@ impl<S: Screen> Ui<S> {
             auto: RefCell::new(opts_auto),
             lux_seq: Cell::new(0),
             volume: Cell::new(0),
+            voice_offset: Cell::new(voice_offset),
+            night_cap: Cell::new(night_cap),
+            cap_lifted: Cell::new(false),
             weather: RefCell::new(None),
             desk: RefCell::new(Desk {
                 night,
@@ -1412,6 +1422,10 @@ impl<S: Screen> Ui<S> {
                         data: crate::ha::events::conversation_data(state, trigger, handled_by),
                     });
                 }
+            }
+            UiCommand::NightCapLifted(on) => {
+                self.cap_lifted.set(on);
+                self.refresh_settings();
             }
             UiCommand::Suspending => {
                 self.remote_suspended(true);

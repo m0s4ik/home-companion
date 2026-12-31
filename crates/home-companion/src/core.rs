@@ -415,6 +415,11 @@ pub struct Core {
     bell: Option<SourceId>,
     /// The beep of the last volume step (a new step replaces it).
     volume_beep: Option<SourceId>,
+    /// What his voice is held under at night (0: nothing), whether the keys took that away as the
+    /// screen was last told, and the minute the night was last looked at (since the epoch).
+    night_cap: u8,
+    cap_lifted: bool,
+    night_looked: i64,
     ringing: Vec<String>,
     /// A due reminder is full screen (UiEvent::Notice).
     noticing: bool,
@@ -609,6 +614,12 @@ impl Core {
             .as_ref()
             .map(|_| crate::nearest::Nearest::new(crate::ha::ws::random_u64(), &cfg.wake_name));
         let ma_on = d.sendspin.is_some();
+        // Whatever the core plays is his voice or a sound of his, but for what asks for another
+        // speaker (an alarm, a timer's bell, the volume keys).
+        let d = Deps {
+            player: d.player.for_voice(),
+            ..d
+        };
         Core {
             words,
             cfg,
@@ -620,6 +631,9 @@ impl Core {
             next_id: 1,
             bell: None,
             volume_beep: None,
+            night_cap: 0,
+            cap_lifted: false,
+            night_looked: 0,
             ringing: Vec::new(),
             noticing: false,
             error_until: None,
@@ -732,6 +746,10 @@ impl Core {
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             self.watch.manner = s.alarms();
+            self.night_cap = s.night_cap();
+            if let Some(v) = &mut self.d.volume {
+                v.set_voice_steps(s.voice_offset());
+            }
             self.morning.given = s.good_morning();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
@@ -1376,6 +1394,12 @@ impl Core {
             self.cue("tick");
         }
         self.save_volume(Duration::from_secs(1));
+        // The night begins and ends on the minute.
+        let minute = unix as i64 / 60;
+        if minute != self.night_looked {
+            self.night_looked = minute;
+            self.hold_for_the_night();
+        }
         if self.phase == Phase::Error && self.error_until.is_some_and(|t| now >= t) {
             self.error_until = None;
             self.go_idle();

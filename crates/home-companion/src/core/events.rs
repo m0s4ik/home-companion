@@ -91,6 +91,11 @@ pub enum UiEvent {
     ConversationMode(bool),
     /// Settings → how many of its windows may follow one another.
     ConversationMax(u32),
+    /// Settings → Volume: his voice so many steps over the rest, or under it (the screen saves it).
+    VoiceOffset(i8),
+    /// Settings → Volume: what his voice is held under at night, in percent (0: nothing; the
+    /// screen saves it).
+    NightCap(u8),
     /// Timer e sveglie: a new timer of this many seconds (a local one).
     /// Seconds and what it is for, when said.
     TimerStart(u64, Option<String>),
@@ -295,6 +300,9 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
+    /// The volume keys took the night's cap away from his voice, until the night is over (true),
+    /// or it holds again.
+    NightCapLifted(bool),
     /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
     /// muted here.
     Music(Option<crate::airplay::NowPlaying>),

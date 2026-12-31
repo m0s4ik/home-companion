@@ -79,6 +79,17 @@ impl Core {
                 log::info!(event = "conversation_max", times = n; "conversation mode: {n} in a row at most");
                 self.follow_up_max = n;
             }
+            UiEvent::VoiceOffset(steps) => {
+                log::info!(event = "voice_offset", steps = steps; "his voice: {steps:+} steps from the volume");
+                if let Some(v) = &mut self.d.volume {
+                    v.set_voice_steps(steps);
+                }
+            }
+            UiEvent::NightCap(percent) => {
+                log::info!(event = "night_cap", percent = percent; "his voice at night: {percent}% at most (0: as by day)");
+                self.night_cap = percent;
+                self.hold_for_the_night();
+            }
             UiEvent::ControlTile(k) => self.on_control_tile(&k),
             UiEvent::MusicToggle if self.radio_is_music() => {
                 self.radio_command(crate::radio::Command::Toggle)
