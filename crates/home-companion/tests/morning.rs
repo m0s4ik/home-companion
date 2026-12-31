@@ -136,6 +136,47 @@ fn said_after_an_alarm_stopped_by_touch() {
     assert!(!r.ui.iter().any(told));
 }
 
+/// Two alarms the same morning: one good morning, and its words asked for once, also after a restart
+/// in between. A voice that asks has it all the same.
+#[test]
+fn once_a_day() {
+    let (mut s, f) = setup("once", 7, true, Some(100), 10_000);
+    let timers = f.0.join("timers.json");
+    let at = Alarms::load(&f.0.join("alarms.json"))
+        .next_ring(1_800_000_000)
+        .unwrap() as f64;
+    let second = |after: f64| {
+        let mut t = home_companion::timers::Timers::load(&timers, 600, at).0;
+        t.snooze_alarm("07:05".into(), 1, at + after);
+    };
+    second(5.0);
+    s.timers = Some(timers.clone());
+    s.presses = vec![press(RINGS, 300, stop), press(RINGS, 300, stop)];
+    let r = run_setup(s);
+    let rings = r.views.iter().filter(|v| **v == Phase::Ringing).count();
+    assert_eq!((rings, cards(&r).len()), (2, 1), "{:?}", r.views);
+    assert_eq!(r.port("briefing.now").len(), 1);
+
+    let again = |says: Option<&'static str>| {
+        second(1.0);
+        let (mut s, _other) = setup("once-again", 7, true, Some(100), 6500);
+        s.alarms = None;
+        s.timers = Some(timers.clone());
+        s.state_dir = Some(f.0.clone());
+        let Some(says) = says else {
+            s.presses = vec![press(RINGS, 300, stop)];
+            return run_setup(s);
+        };
+        s.wakes.push((RINGS, 300));
+        s.checked = true;
+        run_setup(s.utts(vec![Utt::says(says)]))
+    };
+    let r = again(None);
+    assert!(r.views.contains(&Phase::Ringing) && cards(&r).is_empty());
+    assert!(r.port("briefing.now").is_empty());
+    assert_eq!(cards(&again(Some("buongiorno"))).len(), 1);
+}
+
 /// Words later than six seconds, or no voice: only the card.
 #[test]
 fn a_card_when_it_cannot_be_said_in_time() {

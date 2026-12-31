@@ -6,7 +6,7 @@
 //! (`briefing.now`), asked for shortly before the alarm rings, the time is said here. They are said
 //! only if they are ready within a few seconds; later, or with no voice, they are a card on the
 //! home. An alarm that is snoozed, skipped, moved or that nobody stops gives none: what was asked
-//! for it is thrown away.
+//! for it is thrown away. Once a day after an alarm; whenever a voice asks for it.
 
 use super::*;
 use crate::alarms::Now;
@@ -29,6 +29,8 @@ pub(super) struct Morning {
     asked: Option<Asked>,
     wanted: Option<Wanted>,
     last_id: i64,
+    /// The local day of the last one given in the morning (also before a restart).
+    pub(super) given: String,
 }
 
 /// The day's words, asked of the brain.
@@ -72,11 +74,16 @@ impl Core {
         }
     }
 
+    /// Today's was given: a second alarm gives none, a voice that asks always has it.
+    fn morning_done(&self) -> bool {
+        self.morning.given == crate::usage::local_day(self.now() as i64)
+    }
+
     fn morning_needed(&self) -> bool {
         if self.morning.wanted.is_some() {
             return true;
         }
-        if !self.watch.manner.morning || !self.watch.settled() {
+        if !self.watch.manner.morning || self.morning_done() || !self.watch.settled() {
             return false;
         }
         let now = self.now();
@@ -121,7 +128,7 @@ impl Core {
 
     /// Somebody stopped an alarm, and it stays stopped.
     pub(super) fn alarm_stopped(&mut self) {
-        if !self.watch.manner.morning || !is_morning(self.now()) {
+        if !self.watch.manner.morning || !is_morning(self.now()) || self.morning_done() {
             return;
         }
         let hello = self.good_morning();
@@ -269,6 +276,13 @@ impl Core {
     /// Its card, and the brain knows: today's summary is not given twice.
     fn morning_given(&mut self, text: String, said: bool) {
         log::info!(event = "morning_card", said = said; "good morning on the screen");
+        let now = self.now();
+        if is_morning(now) && !self.morning_done() {
+            self.morning.given = crate::usage::local_day(now as i64);
+            if let Some(s) = &self.d.settings {
+                s.save_good_morning(&self.morning.given);
+            }
+        }
         self.ui(UiCommand::Morning { text, said });
         self.brain_send(crate::brain_link::briefing_done());
     }

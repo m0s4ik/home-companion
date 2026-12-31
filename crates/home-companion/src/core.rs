@@ -732,6 +732,7 @@ impl Core {
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             self.watch.manner = s.alarms();
+            self.morning.given = s.good_morning();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
             }

@@ -338,6 +338,18 @@ impl Settings {
         self.save_logged("alarms", t.into());
     }
 
+    /// The local day of the last good morning (core/morning.rs; "" = none).
+    pub fn good_morning(&self) -> String {
+        let day = self
+            .table()
+            .and_then(|t| Some(t.get("good_morning")?.as_str()?.to_string()));
+        day.unwrap_or_default()
+    }
+
+    pub fn save_good_morning(&self, day: &str) {
+        self.save_logged("good_morning", day.into());
+    }
+
     /// Settings → "Salva le conversazioni" (history.rs); on by default.
     pub fn keep_conversations(&self) -> bool {
         self.flag("keep_conversations").unwrap_or(true)
