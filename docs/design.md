@@ -456,12 +456,14 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
 - **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
   was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
   `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the
-  time"). The hour the clocks skip in spring counts as long after midnight as on any other day (02:30 rings at 03:30);
+  time"). A file of a version that did not write this counts from when it was last written, so an update over the minute
+  of an alarm does not silence it, and none rings for a time before it was made. The hour the clocks skip in spring counts as long after midnight as on any other day (02:30 rings at 03:30);
   the one they show twice in autumn rings the first time.
 - **A clock not to be believed** (`clock.rs`): a device without a battery for its clock starts with the time it was
   switched off. Until the kernel (or timesyncd) says that the clock was set from the network, at most four minutes after the
   start of the device, no alarm rings or is missed; then they are judged as above. Without a network the clock it has is
-  used from then on: an alarm late is better than none. Reminders need no such wait: a clock that is behind makes them
+  used from then on: an alarm late is better than none. What was judged by such a clock is judged again when the network
+  sets it (`Alarms::clock_is`), so the days it jumps over are no missed alarms. Reminders need no such wait: a clock that is behind makes them
   late, and the brain delivers or tells the late ones when it is set right.
 - Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
   `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then

@@ -21,6 +21,7 @@ pub const HOLD: Duration = Duration::from_secs(240);
 pub struct Clock {
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
     settled: Arc<dyn Fn() -> bool + Send + Sync>,
+    sure: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl std::fmt::Debug for Clock {
@@ -41,15 +42,25 @@ impl Clock {
         now: impl Fn() -> f64 + Send + Sync + 'static,
         settled: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Clock {
+        let settled = Arc::new(settled);
         Clock {
             now: Arc::new(now),
-            settled: Arc::new(settled),
+            settled: settled.clone(),
+            sure: settled,
+        }
+    }
+
+    /// When it is not only the best there is.
+    pub fn sure_when(self, sure: impl Fn() -> bool + Send + Sync + 'static) -> Clock {
+        Clock {
+            sure: Arc::new(sure),
+            ..self
         }
     }
 
     /// The wall clock of a device that may have just started.
     pub fn of_the_device() -> Clock {
-        Clock::new(crate::timers::now_unix, settled)
+        Clock::new(crate::timers::now_unix, settled).sure_when(synchronized)
     }
 
     pub fn now(&self) -> f64 {
@@ -58,6 +69,11 @@ impl Clock {
 
     pub fn settled(&self) -> bool {
         (self.settled)()
+    }
+
+    /// Set from the network, not only waited for long enough.
+    pub fn sure(&self) -> bool {
+        (self.sure)()
     }
 }
 

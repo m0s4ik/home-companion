@@ -10,6 +10,8 @@ use super::*;
 pub(super) struct Watch {
     /// The clock can be believed (crate::clock); once it can, it stays so.
     settled: bool,
+    /// It was set from the network (Clock::sure): it stays so too.
+    sure: bool,
     /// The last look: the wall clock and the steady one, to see the time jump.
     looked: Option<(f64, Instant)>,
     pub(super) manner: crate::alarms::Manner,
@@ -59,6 +61,8 @@ impl Core {
             jumped = true;
             log::info!(event = "clock_settled"; "the clock can be believed: the alarms go by it");
         }
+        self.watch.sure = self.watch.sure || self.cfg.clock.sure();
+        (self.d.alarms).clock_is(self.watch.sure, jumped, now as i64);
         if jumped {
             let ring = self.cfg.alarm_ring.as_secs_f64();
             for time in self.d.timers.alarms_over(now, ring, &self.ringing) {

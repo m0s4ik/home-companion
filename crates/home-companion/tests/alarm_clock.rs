@@ -335,6 +335,41 @@ fn a_timer_has_one_more_minute() {
     assert!(snoozed(&r).is_empty());
 }
 
+/// The file of the version before, whose program was started again over seven: through the core.
+#[test]
+fn an_update_over_the_minute_of_an_alarm_does_not_silence_it() {
+    let f = Files::new("update", &[(7, 0, 0)]);
+    let text = std::fs::read_to_string(f.alarms()).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v[0].as_object_mut().unwrap().remove("since").unwrap();
+    std::fs::write(f.alarms(), v.to_string()).unwrap();
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(seven() as u64 - 3600);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(f.alarms())
+        .unwrap();
+    file.set_modified(at).unwrap();
+    let r = run_setup(f.setup(&Fake::at(seven() + 70), quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// No network for the four minutes and a clock two days behind; then the network comes, and the
+/// alarm of an hour later is still there.
+#[test]
+fn a_clock_behind_for_long_does_not_take_an_alarm_away() {
+    let f = Files::new("behind", &[(7, 0, 0)]);
+    let c = Fake::at(seven() - 3600 - 2 * 86400).unsettled();
+    c.set_right(1500, 2 * 86400);
+    let sure = c.settled.clone();
+    let mut s = f.setup(&c, quiet(3500), vec![]);
+    let clock = s.clock.take().unwrap();
+    s.clock = Some(Clock::new(move || clock.now(), || true).sure_when(move || sure.load(SeqCst)));
+    let r = run_setup(s);
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+    let r = run_setup(f.setup(&Fake::at(seven()), quiet(1500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
 /// The bell of an alarm begins soft and rises to its volume, which is not the lowest step the
 /// device was left at; then its words. A timer, after it, sounds as the device does.
 #[test]

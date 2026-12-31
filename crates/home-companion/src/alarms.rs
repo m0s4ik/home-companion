@@ -6,6 +6,7 @@
 //! a timer: when one is due the core starts a local timer that is already over. Kept in
 //! `<state_dir>/alarms.json`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -27,9 +28,14 @@ pub struct Alarm {
     #[serde(default)]
     pub rung_minute: i64,
     /// Since when it is looked after (seconds since the epoch): what came before is no missed
-    /// alarm. 0 = from the next look on (new, or switched on).
-    #[serde(default)]
+    /// alarm. 0 = from the next look on (new, or switched on); less than 0 = a version without it
+    /// wrote the file, then ([`Alarms::load`]).
+    #[serde(default = "not_said")]
     pub since: i64,
+}
+
+fn not_said() -> i64 {
+    -1
 }
 
 impl Alarm {
@@ -195,6 +201,10 @@ const FROM_THE_FUTURE: i64 = 3600;
 pub struct Alarms {
     list: Vec<Alarm>,
     path: Option<PathBuf>,
+    /// The clock is only the best there is ([`Alarms::clock_is`]).
+    doubt: bool,
+    /// What `since` and `rung_minute` were of the alarms first looked at with such a clock, by id.
+    before: HashMap<u32, (i64, i64)>,
 }
 
 impl Alarms {
@@ -205,20 +215,33 @@ impl Alarms {
 
     /// A copy of a list (the screen's, to find the next one).
     pub fn from_list(list: Vec<Alarm>) -> Alarms {
-        Alarms { list, path: None }
+        Alarms {
+            list,
+            ..Default::default()
+        }
     }
 
     pub fn load(path: &Path) -> Alarms {
-        let list = match std::fs::read_to_string(path) {
+        let mut list: Vec<Alarm> = match std::fs::read_to_string(path) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
                 log::warn!("{}: {e}: alarms ignored", path.display());
                 Vec::new()
             }),
             Err(_) => Vec::new(),
         };
+        // The version before did not say since when it looked after them, but it wrote the file each
+        // time one was made, switched on or rang: nothing before that is a missed one.
+        let written = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        let written = written
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(1, |t| t.as_secs().max(1) as i64);
+        for a in list.iter_mut().filter(|a| a.since == not_said()) {
+            a.since = -written;
+        }
         Alarms {
             list,
             path: Some(path.to_path_buf()),
+            ..Default::default()
         }
     }
 
@@ -247,13 +270,17 @@ impl Alarms {
         if let Some(a) = self.list.iter_mut().find(|a| a.id == id) {
             a.on = on;
             a.since = 0;
+            self.before.remove(&id);
             self.save();
         }
     }
 
     pub fn remove(&mut self, id: u32) -> Option<Alarm> {
         let i = self.list.iter().position(|a| a.id == id)?;
-        let a = self.list.remove(i);
+        let mut a = self.list.remove(i);
+        if let Some((since, _)) = self.before.remove(&id) {
+            a.since = since;
+        }
         self.save();
         Some(a)
     }
@@ -267,6 +294,34 @@ impl Alarms {
         }
     }
 
+    /// How far the clock can be believed: for sure (set from the network), or as the best there is
+    /// (`sure` false: a device that found no network); `moved`: it has just jumped. An alarm that says
+    /// it was looked after later than now shows that it is behind. What was judged by such a clock is
+    /// judged again by the right one: the time in between did not pass, and is no missed alarm.
+    pub fn clock_is(&mut self, sure: bool, moved: bool, now: i64) {
+        self.doubt = !sure;
+        if !(sure || moved) || self.before.is_empty() {
+            return;
+        }
+        for (id, (since, rung)) in std::mem::take(&mut self.before) {
+            let Some(a) = self.list.iter_mut().find(|a| a.id == id) else {
+                continue;
+            };
+            let later = since.max(rung * 60) > now + FROM_THE_FUTURE;
+            if a.rung_minute * 60 > now {
+                a.rung_minute = 0;
+            }
+            if sure && later {
+                // It was that clock, ahead, that was wrong.
+                a.since = 0;
+            } else {
+                a.since = since;
+                a.rung_minute = a.rung_minute.max(rung);
+            }
+        }
+        self.save();
+    }
+
     /// The alarms whose time came since they were last looked at: they ring, or they are missed if
     /// that was more than `late` seconds ago (each is told once, and only its last time). A one-off
     /// alarm turns itself off either way. `now` must be a clock to believe (crate::clock).
@@ -275,9 +330,19 @@ impl Alarms {
         let mut changed = false;
         for a in self.list.iter_mut().filter(|a| a.on) {
             let mut seen = a.since.max(a.rung_minute * 60);
-            if a.since == 0 || seen > now + FROM_THE_FUTURE {
-                // New, on again, or of a version that did not say since when: from this minute.
-                a.since = now - now.rem_euclid(60) - 1;
+            if a.since <= 0 || seen > now + FROM_THE_FUTURE {
+                if self.doubt {
+                    self.before.insert(a.id, (a.since, a.rung_minute));
+                }
+                // New or on again: from this minute. Of a version that did not say since when: also what
+                // still rings, if that version did not see it.
+                let minute = now - now.rem_euclid(60) - 1;
+                a.since = match -a.since {
+                    written if written > 0 && written <= now => {
+                        minute.min(written.max(now - late - 1))
+                    }
+                    _ => minute,
+                };
                 if a.rung_minute * 60 > now + FROM_THE_FUTURE {
                     a.rung_minute = 0;
                 }
@@ -323,7 +388,16 @@ impl Alarms {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let r = serde_json::to_string_pretty(&self.list)
+        // What a doubtful clock hides is not lost with a restart.
+        let mut list = self.list.clone();
+        for a in &mut list {
+            if let Some((since, rung)) = self.before.get(&a.id)
+                && (*since).max(*rung * 60) > a.since
+            {
+                a.since = (*since).max(*rung * 60);
+            }
+        }
+        let r = serde_json::to_string_pretty(&list)
             .map_err(std::io::Error::other)
             .and_then(|text| crate::keep::write(path, &text, false));
         if let Err(e) = r {
@@ -445,6 +519,48 @@ mod tests {
         assert_eq!(a.due(t, LATE), Due::default());
     }
 
+    /// No network, and a clock three days behind: the alarms go by it, but when the right time comes
+    /// nothing is missed that was not, and the one-off alarm rings at its own.
+    #[test]
+    fn a_clock_behind_loses_no_alarm() {
+        let t = on(3, 7, 0);
+        let mut a = Alarms::in_memory();
+        let once = a.add(7, 0, 0);
+        a.due(t - 9 * 3600, LATE);
+        let false_now = t - 9 * 3600 - 3 * 86400;
+        a.clock_is(false, true, false_now);
+        assert_eq!(a.due(false_now, LATE), Due::default());
+        let new = a.add(8, 0, 0);
+        assert_eq!(a.due(false_now + 1, LATE), Due::default());
+        // The network. (The clock is set a moment before it is known to be right, or together.)
+        let mut b = Alarms::from_list(a.list().to_vec());
+        b.before = a.before.clone();
+        b.clock_is(false, true, t - 7200);
+        assert_eq!(b.due(t - 7200, LATE), Due::default());
+        for mut a in [a, b] {
+            a.clock_is(true, false, t - 7199);
+            assert_eq!(a.due(t - 7199, LATE), Due::default());
+            assert_eq!(a.due(t, LATE).rings[0].id, once);
+            assert_eq!(a.due(t + 3600, LATE).rings[0].id, new);
+        }
+    }
+
+    /// The same with its time passed meanwhile: missed, and told. By the wrong clock it rings too.
+    #[test]
+    fn a_clock_behind_still_rings_and_tells() {
+        let t = on(3, 7, 0);
+        let mut a = Alarms::in_memory();
+        a.add(7, 0, EVERY_DAY);
+        a.due(t - 9 * 3600, LATE);
+        let false_seven = t - 3 * 86400;
+        a.clock_is(false, true, false_seven - 60);
+        assert_eq!(a.due(false_seven - 60, LATE), Due::default());
+        assert_eq!(a.due(false_seven, LATE).rings.len(), 1);
+        a.clock_is(true, true, t + 3600);
+        assert_eq!(a.due(t + 3600, LATE).missed.len(), 1);
+        assert_eq!(a.due(t + 3601, LATE), Due::default());
+    }
+
     #[test]
     fn the_file_of_another_version() {
         let dir =
@@ -452,14 +568,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("alarms.json");
-        // Rung a month ago, off since then, on again: nothing was missed.
+        // Set, and written, an hour before its time or `written` seconds after it.
         let t = on(0, 7, 0);
-        let old = format!(
-            r#"[{{"id":1,"hour":7,"minute":0,"days":127,"on":true,"rung_minute":{}}}]"#,
-            t / 60 - 30 * 1440
-        );
-        std::fs::write(&path, old).unwrap();
-        let mut a = Alarms::load(&path);
+        let old = |days: u8, written: i64| {
+            let old = format!(r#"[{{"id":1,"hour":7,"minute":0,"days":{days},"on":true}}]"#);
+            std::fs::write(&path, old).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs((t + written) as u64);
+            let f = std::fs::File::options().write(true).open(&path).unwrap();
+            f.set_modified(at).unwrap();
+            Alarms::load(&path)
+        };
+        // Its minute passed while the update started the program again: it rings.
+        for days in [0, EVERY_DAY] {
+            let mut a = old(days, -3600);
+            assert_eq!(a.due(t + 90, LATE).rings.len(), 1);
+            assert_eq!(a.due(t + 91, LATE), Due::default());
+        }
+        // Made after its minute, for tomorrow: not today.
+        assert_eq!(old(0, 70).due(t + 90, LATE), Due::default());
+        // Hours ago: who knows whether it was on. And a file with a time to come says nothing.
+        assert_eq!(old(EVERY_DAY, -3600).due(t + 3600, LATE), Due::default());
+        assert_eq!(old(0, 86400).due(t + 90, LATE).rings.len(), 0);
+        // A new one of this version, not looked at yet, has nothing before it, also after a restart.
+        std::fs::remove_file(&path).unwrap();
+        Alarms::load(&path).add(7, 0, 0);
+        assert_eq!(Alarms::load(&path).due(t + 90, LATE), Due::default());
+
+        let mut a = old(EVERY_DAY, 3600);
         assert_eq!(a.due(t + 3600, LATE), Due::default());
         // From here on it is known, also after a restart.
         let mut a = Alarms::load(&path);
