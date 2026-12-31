@@ -256,6 +256,8 @@ reflex_music_pause = "Pausing."
 reflex_music_play = "Playing again."
 reflex_music_next = "Next track."
 reflex_music_previous = "Previous track."
+reflex_music_timer = "The music goes off in {minutes} minutes."
+reflex_music_stays = "The music stays on."
 reflex_no_music = "Nothing is playing."
 
 # home-companion-brain: the "Ricordi" page, reminder cards, the shopping list (strings drafted with Gemini, reviewed)

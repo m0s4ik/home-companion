@@ -707,11 +707,8 @@ impl Core {
                 };
                 // A bare "stop" silences what sounds, as the Stop key at home: the music first,
                 // else the background sounds (all off, their own confirmation).
-                let music_sounds = self.d.radio.as_ref().is_some_and(|r| r.sounding())
-                    || self.d.music.as_ref().is_some_and(|m| m.playing())
-                    || self.sendspin_sounds();
                 if remote == Remote::Pause
-                    && !music_sounds
+                    && !self.music_plays()
                     && self.d.sounds.as_ref().is_some_and(|s| s.sounding())
                 {
                     log::info!(event = "sounds_stop", by = "reflex"; "\"stop\" with only the background sounds: all off");
@@ -744,6 +741,15 @@ impl Core {
                 }
             }
             Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
+            Reflex::MusicTimer { minutes } => {
+                let key = match (self.set_music_timer(*minutes), minutes) {
+                    (false, _) => "reflex_no_music",
+                    (true, Some(_)) => "reflex_music_timer",
+                    (true, None) => "reflex_music_stays",
+                };
+                let minutes = minutes.unwrap_or(0).to_string();
+                self.reflex_text(key, &[("minutes", &minutes)])
+            }
             Reflex::SoundOn { .. }
             | Reflex::SoundOff { .. }
             | Reflex::SoundsOff
@@ -837,7 +843,9 @@ impl Core {
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {
                 Some("done")
             }
-            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff | Reflex::MusicTimer { .. } => {
+                Some("done")
+            }
             // The intercom has its own.
             Reflex::IntercomReply | Reflex::IntercomHangUp => None,
             Reflex::SoundOn { .. }

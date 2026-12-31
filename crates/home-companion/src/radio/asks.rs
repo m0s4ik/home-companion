@@ -30,6 +30,8 @@ pub enum Ask {
     Play(Option<String>),
     Stop,
     Status,
+    /// The music off after so many minutes; 0: it stays on.
+    Timer(u32),
 }
 
 /// A `radio` event: its id and what it asks (None: not one, or malformed).
@@ -47,6 +49,10 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
         "play" => Ask::Play(name),
         "stop" => Ask::Stop,
         "status" => Ask::Status,
+        "timer" => {
+            let m = v.get("minutes").and_then(Value::as_u64)?;
+            Ask::Timer(m.min(crate::core::MAX_MUSIC_TIMER as u64) as u32)
+        }
         _ => return None,
     };
     Some((id, ask))
@@ -180,11 +186,12 @@ fn started(radio: &Radio, station: &Station, from: &str, wait: Duration, asked_a
 
 /// Does what the brain asked and returns the result (blocks for the directory and the start,
 /// [`SEARCH_WAIT`] and [`START_WAIT`] at most: run it on a thread of its own). `act` hands a
-/// command to the core.
+/// command to the core, `timer` the music's timer (false: nothing plays).
 pub fn answer(
     radio: &Radio,
     ask: &Ask,
     act: &dyn Fn(Command),
+    timer: &dyn Fn(Option<u32>) -> bool,
     waits: (Duration, Duration),
 ) -> Value {
     let (search_wait, start_wait) = waits;
@@ -196,6 +203,10 @@ pub fn answer(
     };
     match ask {
         Ask::Status => status_result(radio),
+        Ask::Timer(m) => match timer((*m > 0).then_some(*m)) {
+            true => json!({"timer_minutes": m}),
+            false => json!({"error": "nothing_plays"}),
+        },
         Ask::Stop => {
             let on = radio.is_on();
             if on {
@@ -244,8 +255,13 @@ pub fn answer(
 
 /// The body's radio subscription to the brain, on threads of its own: every `radio` event is
 /// answered on a short thread (a search takes a second or two), with `radio.result`.
-pub fn start(radio: Radio, act: impl Fn(Command) + Send + Sync + 'static, path: PathBuf) {
-    let act = std::sync::Arc::new(act);
+pub fn start(
+    radio: Radio,
+    act: impl Fn(Command) + Send + Sync + 'static,
+    timer: impl Fn(Option<u32>) -> bool + Send + Sync + 'static,
+    path: PathBuf,
+) {
+    let act = std::sync::Arc::new((act, timer));
     let p = path.clone();
     crate::brain_link::subscribe_only(path, &["radio"], move |v| {
         let Some((id, ask)) = parse(&v) else { return };
@@ -254,7 +270,7 @@ pub fn start(radio: Radio, act: impl Fn(Command) + Send + Sync + 'static, path: 
             .name("radio-ask".into())
             .spawn(move || {
                 log::info!(event = "radio_ask", id = id; "radio: the brain asks {ask:?}");
-                let r = answer(&radio, &ask, &|c| act(c), (SEARCH_WAIT, START_WAIT));
+                let r = answer(&radio, &ask, &|c| act.0(c), &|m| act.1(m), (SEARCH_WAIT, START_WAIT));
                 log::info!(event = "radio_ask_done", id = id; "radio: answered {r}");
                 let req = result_request(id, r);
                 if crate::brain_link::request_within(&p, &req, Duration::from_secs(2)).is_none() {
@@ -402,7 +418,11 @@ mod tests {
         let rc = r.clone();
         let act = move |c| rc.command(c);
         let waits = (Duration::from_secs(5), Duration::from_secs(8));
-        let ask = |a: Ask| answer(&r, &a, &act, waits);
+        let ask = |a: Ask| answer(&r, &a, &act, &|m| m != Some(30), waits);
+        // The music's timer is the core's: it says whether anything plays.
+        assert_eq!(ask(Ask::Timer(60)), json!({"timer_minutes": 60}));
+        assert_eq!(ask(Ask::Timer(0)), json!({"timer_minutes": 0}));
+        assert_eq!(ask(Ask::Timer(30)), json!({"error": "nothing_plays"}));
         let st = ask(Ask::Status);
         assert_eq!(
             (st["state"].clone(), st["favourites"].clone()),
@@ -473,7 +493,7 @@ mod tests {
         };
         let waits = (Duration::from_secs(5), Duration::from_secs(5));
         for ask in [Ask::Play(None), Ask::Play(Some("example fm".into()))] {
-            let a = answer(&r, &ask, &act, waits);
+            let a = answer(&r, &ask, &act, &|_| false, waits);
             assert_eq!(a["playing"], "Radio Example FM", "{ask:?}: {a}");
             std::fs::write(dir.join("fail"), "").unwrap();
             r.command(Command::Stop);
@@ -498,14 +518,20 @@ mod tests {
         let act = move |c| rc.command(c);
         let waits = (Duration::from_millis(200), Duration::from_secs(2));
         assert_eq!(
-            answer(&r, &Ask::Play(None), &act, waits),
+            answer(&r, &Ask::Play(None), &act, &|_| false, waits),
             json!({"error": "no_station"})
         );
         let (r2, _a2, dir2) = radio_with("slow2", &[], &format!("sleep 1; {JAZZ}"));
         let rc2 = r2.clone();
         let act2 = move |c| rc2.command(c);
         assert_eq!(
-            answer(&r2, &Ask::Play(Some("jazz".into())), &act2, waits),
+            answer(
+                &r2,
+                &Ask::Play(Some("jazz".into())),
+                &act2,
+                &|_| false,
+                waits
+            ),
             json!({"error": "offline"})
         );
         std::thread::sleep(Duration::from_millis(1500));
@@ -531,6 +557,7 @@ mod tests {
                 (8, Ask::Play(None)),
                 (9, Ask::Stop),
                 (10, Ask::Status),
+                (21, Ask::Timer(45)),
             ]
         );
         assert_eq!(

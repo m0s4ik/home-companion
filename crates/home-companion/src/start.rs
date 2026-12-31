@@ -282,11 +282,16 @@ pub fn answer_alarms(core_tx: &Sender<CoreEvent>) {
 
 /// The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
 pub fn answer_radio(r: &Radio, core_tx: &Sender<CoreEvent>) {
-    let tx = core_tx.clone();
+    let (tx, tx2) = (core_tx.clone(), core_tx.clone());
     home_companion::radio::asks::start(
         r.clone(),
         move |c| {
             let _ = tx.send(CoreEvent::Ui(UiEvent::Radio(c)));
+        },
+        move |minutes| {
+            let (done, said) = std::sync::mpsc::channel();
+            let _ = tx2.send(CoreEvent::MusicTimer(minutes, done));
+            said.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
         },
         home_companion::brain_link::socket_path(),
     );

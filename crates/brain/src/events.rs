@@ -22,7 +22,7 @@
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
-//! | `radio` | `id`, `action` (`play`, `stop`, `status`), `name` (with `play`, optional) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
+//! | `radio` | `id`, `action` (`play`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
 //! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
@@ -222,14 +222,6 @@ pub fn upcoming(items: &[Upcoming]) -> Value {
     json!({"event": "upcoming", "items": items})
 }
 
-/// The radio tool's question to the body (radio.rs): it answers with `radio.result` and `id`.
-pub fn radio(id: i64, action: &str, name: Option<&str>) -> Value {
-    match name {
-        Some(n) => json!({"event": "radio", "id": id, "action": action, "name": n}),
-        None => json!({"event": "radio", "id": id, "action": action}),
-    }
-}
-
 /// The intercom tool's question to the body (intercom.rs): it answers with `intercom.result`.
 pub fn intercom(id: i64, action: &str, to: &[String], room: &str) -> Value {
     json!({"event": "intercom", "id": id, "action": action, "to": to, "room": room})
@@ -301,10 +293,10 @@ mod tests {
                     created: 1_794_153_600,
                 },
             ]),
-            radio(7, "play", Some("Jazz Example")),
-            radio(8, "play", None),
-            radio(9, "stop", None),
-            radio(10, "status", None),
+            crate::radio::Action::Play(Some("Jazz Example".into())).event(7),
+            crate::radio::Action::Play(None).event(8),
+            crate::radio::Action::Stop.event(9),
+            crate::radio::Action::Status.event(10),
             crate::sounds::Action::On("rain".into()).event(11),
             crate::sounds::Action::Timer(30).event(12),
             crate::sounds::Action::List.event(13),
@@ -391,6 +383,7 @@ mod tests {
             crate::alarms::Action::SkipNext.event(18),
             crate::alarms::Action::Snooze(Some(20)).event(19),
             crate::alarms::Action::Snooze(None).event(20),
+            crate::radio::Action::Timer(45).event(21),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

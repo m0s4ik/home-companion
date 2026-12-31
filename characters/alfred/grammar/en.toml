@@ -116,6 +116,14 @@ good_night = ["good night", "goodnight", "good night alfred", "goodnight alfred"
 radio_on = ["radio", "play the radio", "turn on the radio", "turn the radio on"]
 radio_next = ["change station", "change the station", "next station"]
 radio_off = ["stop the radio", "turn off the radio", "turn the radio off"]
+# Whatever music plays, off in half an hour, an hour or an hour and a half ({sleep}); and not any more.
+music_timer = [
+    "turn off the radio in {sleep}",
+    "turn the radio off in {sleep}",
+    "turn off the music in {sleep}",
+    "turn the music off in {sleep}",
+]
+music_stays = ["leave the radio on", "leave the music on"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: half an hour, an hour, an hour and a half; the screen's 30/60/90).
 # No "turn on/off {sound:the}": "turn off the fireplace" may be the house (a stove): those go to Home

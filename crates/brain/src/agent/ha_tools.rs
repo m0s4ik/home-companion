@@ -122,13 +122,9 @@ impl Brain {
             .filter(|h| h.subscribers_of("radio") > 0)
             .ok_or("the device's radio is not available (turned off on the device, or the device is not connected)")?;
         let id = self.next_id();
-        let name = match &action {
-            Action::Play(n) => n.as_deref(),
-            _ => None,
-        };
         self.radio_wait.expect(id);
-        hub.broadcast(&[crate::events::radio(id, action.name(), name)]);
-        log::info!(event = "brain_radio", action = action.name(), named = name.is_some(); "radio: {} to the device", action.name());
+        hub.broadcast(&[action.event(id)]);
+        log::info!(event = "brain_radio", action = action.name(); "radio: {} to the device", action.name());
         match self.radio_wait.wait(id, action.wait()) {
             Some(r) => crate::radio::fact(&action, &r),
             None => Err("the device did not answer in time: nothing was changed".into()),

@@ -915,6 +915,39 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// The music off after a while, whichever it is, and not any more; "the radio off" is still at once.
+    #[test]
+    fn the_music_off_after_a_while() {
+        let timer = |minutes| Some(Command::MusicTimer { minutes });
+        let it = alfred("it");
+        for (p, c) in [
+            ("spegni la radio fra mezz'ora", timer(Some(30))),
+            ("spegni la musica tra un'ora", timer(Some(60))),
+            ("spegni la musica fra novanta minuti", timer(Some(90))),
+            ("lascia accesa la radio", timer(None)),
+            ("spegni la radio", Some(Command::RadioOff)),
+            ("spegni i suoni fra mezz'ora", Some(Command::SoundsTimer { minutes: 30 })),
+            // Not offered, or the house's: Home Assistant's.
+            ("spegni la radio fra dieci minuti", None),
+            ("lascia accesa la luce", None),
+            ("spegni la luce fra mezz'ora", None),
+            ("lascia accesa", None),
+        ] {
+            assert_eq!(it.command(p), c, "{p}");
+        }
+        let en = alfred("en");
+        for (p, c) in [
+            ("turn off the radio in half an hour", timer(Some(30))),
+            ("turn the music off in an hour", timer(Some(60))),
+            ("leave the radio on", timer(None)),
+            ("turn off the radio", Some(Command::RadioOff)),
+            ("leave the light on", None),
+            ("turn off the light in half an hour", None),
+        ] {
+            assert_eq!(en.command(p), c, "{p}");
+        }
+    }
+
     /// The background sounds by voice in Italian and English: one on or off by any of its
     /// names, all off, the sleep timer at the screen's choices only; Dutch and German have none.
     #[test]

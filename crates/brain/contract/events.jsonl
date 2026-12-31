@@ -41,3 +41,4 @@
 {"event":"alarms","id":18,"action":"skip_next"}
 {"event":"alarms","id":19,"action":"snooze","minutes":20}
 {"event":"alarms","id":20,"action":"snooze"}
+{"event":"radio","id":21,"action":"timer","minutes":45}

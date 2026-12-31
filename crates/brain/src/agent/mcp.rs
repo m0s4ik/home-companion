@@ -145,12 +145,14 @@ impl Brain {
                           the public station directory (not added to the favourites); without a name \
                           ('metti la radio', 'turn on the radio') the one heard last. action stop: \
                           the radio off. action status: what is playing and the favourites, to \
-                          answer 'cosa sta suonando?'. Only when the user asked for the radio or a \
+                          answer 'cosa sta suonando?'. action timer: whatever music plays goes off in \
+                          minutes ('spegni la radio fra 45 minuti'), 0 = it stays on. Only when the user asked for the radio or a \
                           station; never home_control or media players for this. Say the result in \
                           a few words.",
             parameters: obj(
                 json!({
-                    "action": {"type": "string", "enum": ["play", "stop", "status"]},
+                    "action": {"type": "string", "enum": ["play", "stop", "status", "timer"]},
+                    "minutes": {"type": "integer", "minimum": 0, "maximum": crate::radio::MAX_TIMER_MINUTES, "description": "with timer"},
                     "name": {"type": "string", "description": "the station's name as the user said it; omit for the last one heard"}
                 }),
                 &["action"],

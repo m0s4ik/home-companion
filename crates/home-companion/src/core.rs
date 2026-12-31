@@ -36,6 +36,7 @@ mod intercom;
 mod late;
 mod listen_sound;
 mod media;
+mod music_timer;
 mod nearest;
 mod questions;
 mod reflexes;
@@ -52,6 +53,7 @@ use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
 use answers::{AfterAnswer, after_answer, live_speech_over};
 pub use media::radio_now_playing;
+pub use music_timer::MAX_MUSIC_TIMER;
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
 pub use sendspin::sendspin_events;
@@ -119,6 +121,8 @@ pub struct CoreConfig {
     pub alarm_ring: Duration,
     /// How long the bell of an alarm takes to rise to its volume (if so chosen).
     pub alarm_rise: Duration,
+    /// How long a minute of the music's timer lasts (shorter in the tests).
+    pub music_minute: Duration,
     /// The time the timers and the alarms go by.
     pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
@@ -159,6 +163,7 @@ impl Default for CoreConfig {
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
             alarm_rise: ringing::RISE,
+            music_minute: Duration::from_secs(60),
             clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
@@ -451,6 +456,8 @@ pub struct Core {
     airplay_leaving: bool,
     /// Its switch.
     ma_on: bool,
+    /// The music goes off then (core/music_timer.rs).
+    music_timer: Option<music_timer::MusicTimer>,
     /// The music last sent to the screen.
     music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
@@ -626,6 +633,7 @@ impl Core {
             ma: Default::default(),
             airplay_leaving: false,
             ma_on,
+            music_timer: None,
             music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,
@@ -745,6 +753,9 @@ impl Core {
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.music_timer_deadline() {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -774,6 +785,7 @@ impl Core {
             if self.held_deadline().is_some_and(|d| now >= d) {
                 self.intercom_sync();
             }
+            self.music_timer_step();
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
                 self.ring_wait = None;
@@ -819,6 +831,9 @@ impl Core {
             CoreEvent::Radio(e) => self.on_radio(e),
             CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
             CoreEvent::Ask(id, a) => self.on_ask(id, a),
+            CoreEvent::MusicTimer(minutes, done) => {
+                let _ = done.send(self.set_music_timer(minutes));
+            }
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
@@ -1308,6 +1323,7 @@ impl Core {
             r.expire(now);
         }
         self.sendspin_expire(now);
+        self.music_timer_ends();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,

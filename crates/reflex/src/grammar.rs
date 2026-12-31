@@ -121,6 +121,11 @@ pub enum Command {
     RadioNext,
     /// The radio off ("spegni la radio"); AirPlay's music is left alone.
     RadioOff,
+    /// The music that plays, the radio too, off in so many minutes (one of [`SLEEP_MINUTES`]);
+    /// None: it stays on ("lascia accesa la radio").
+    MusicTimer {
+        minutes: Option<u32>,
+    },
     /// One background sound on, by its key ("metti la pioggia": `rain`); the others stay.
     SoundOn {
         sound: String,
@@ -439,7 +444,8 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             sound: only_sound(&b)?,
         },
         "sounds_off" => plain(&b, Command::SoundsOff)?,
-        "sounds_timer" => match b {
+        "music_stays" => plain(&b, Command::MusicTimer { minutes: None })?,
+        "sounds_timer" | "music_timer" => match b {
             Bound {
                 duration: Some(d),
                 time: None,
@@ -447,8 +453,12 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 name: None,
                 sound: None,
             } if d % 60 == 0 && SLEEP_MINUTES.contains(&((d / 60) as u32)) => {
-                Command::SoundsTimer {
-                    minutes: (d / 60) as u32,
+                let minutes = (d / 60) as u32;
+                match name {
+                    "music_timer" => Command::MusicTimer {
+                        minutes: Some(minutes),
+                    },
+                    _ => Command::SoundsTimer { minutes },
                 }
             }
             _ => return Err("needs a {sleep} only".into()),

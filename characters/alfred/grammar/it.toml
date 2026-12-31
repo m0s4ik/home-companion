@@ -208,6 +208,14 @@ good_night = ["buonanotte", "buona notte"]
 radio_on = ["radio", "metti la radio", "accendi la radio"]
 radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
 radio_off = ["ferma la radio", "spegni la radio"]
+# Whatever music plays, off in half an hour, an hour or an hour and a half ({sleep}); and not any more.
+music_timer = [
+    "spegni la radio fra {sleep}",
+    "spegni la radio tra {sleep}",
+    "spegni la musica fra {sleep}",
+    "spegni la musica tra {sleep}",
+]
+music_stays = ["lascia accesa la radio", "lascia accesa la musica"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: mezz'ora, un'ora, un'ora e mezza; the screen's 30/60/90 minutes).
 # No "accendi/spegni {sound:the}": "accendi il camino", "spegni il vento" may be the house (a stove, a

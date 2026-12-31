@@ -513,7 +513,7 @@ mod tests {
         assert_eq!((hub.subscribers(), hub.subscribers_of("radio")), (1, 1));
         hub.broadcast(&[
             crate::events::timer(60, None),
-            crate::events::radio(3, "stop", None),
+            crate::radio::Action::Stop.event(3),
         ]);
         drop(hub);
         let mut got = String::new();

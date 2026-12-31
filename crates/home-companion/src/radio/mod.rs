@@ -334,11 +334,18 @@ struct St {
     /// Every start, pause or stop: reports of an older session are dropped.
     generation: u64,
     ducked: bool,
+    /// How loud it is under its own level as its timer runs out (1 = as it is).
+    fade: f32,
     /// Since when the status is paused or failed.
     idle_since: Option<std::time::Instant>,
 }
 
 impl St {
+    /// The session's gain, with `duck` the one under the character's voice.
+    fn gain(&self, duck: f32) -> f32 {
+        self.fade * if self.ducked { duck } else { 1.0 }
+    }
+
     /// Keeps `idle_since` with the state: set when it becomes paused or failed, gone otherwise.
     fn note_idle(&mut self) {
         let idle = self
@@ -454,6 +461,7 @@ impl Radio {
                 session: None,
                 generation: 0,
                 ducked: false,
+                fade: 1.0,
                 idle_since: None,
             }),
             jobs: Mutex::new(Some(tx)),
@@ -557,7 +565,18 @@ impl Radio {
         if st.ducked != on {
             st.ducked = on;
             if let Some(s) = &st.session {
-                s.set_gain(if on { self.0.duck } else { 1.0 });
+                s.set_gain(st.gain(self.0.duck));
+            }
+        }
+    }
+
+    /// Softer as its timer runs out (the core's): 1 as it is, 0 silent. The next station too.
+    pub fn fade(&self, level: f32) {
+        let mut st = lock(&self.0.st);
+        if st.fade != level {
+            st.fade = level;
+            if let Some(s) = &st.session {
+                s.set_gain(st.gain(self.0.duck));
             }
         }
     }
@@ -725,7 +744,7 @@ impl Radio {
         if st.generation != generation {
             return;
         }
-        let gain = if st.ducked { self.0.duck } else { 1.0 };
+        let gain = st.gain(self.0.duck);
         st.session = Some(player::Session::start(
             station.url.clone(),
             self.0.player.clone(),

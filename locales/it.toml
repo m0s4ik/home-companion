@@ -253,6 +253,8 @@ reflex_music_pause = "Metto in pausa."
 reflex_music_play = "Riprendo la musica."
 reflex_music_next = "Brano successivo."
 reflex_music_previous = "Brano precedente."
+reflex_music_timer = "Spengo la musica fra {minutes} minuti."
+reflex_music_stays = "La musica resta accesa."
 reflex_no_music = "Non sta suonando niente."
 
 # home-companion-brain: the "Ricordi" page, reminder cards, the shopping list (strings drafted with Gemini, reviewed)

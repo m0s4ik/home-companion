@@ -644,10 +644,8 @@ impl Core {
                 // background sounds (off, with their fade). In a conversation it touches neither.
                 if let Some(r) = self.d.radio.as_ref().filter(|r| r.sounding()) {
                     r.command(crate::radio::Command::Pause);
-                } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
-                    m.mute();
-                } else if self.sendspin_sounds() {
-                    self.sendspin_remote(crate::airplay::Remote::Pause);
+                } else if self.quiet_music() {
+                    log::info!(event = "music_stop", by = "stop"; "Stop at home: the music is silent");
                 } else if let Some(s) = self.d.sounds.as_ref().filter(|s| s.sounding()) {
                     log::info!(event = "sounds_stop", by = "stop"; "Stop at home: the background sounds off");
                     s.command(crate::sounds::Command::AllOff);
