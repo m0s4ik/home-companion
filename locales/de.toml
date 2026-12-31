@@ -93,6 +93,10 @@ save_conversations = "Gespräche speichern"
 volume = "Lautstärke"
 screen = "Bildschirm"
 info = "Info"
+settings_voice = "Sprache und Stimme"
+settings_voice_value = "{language} · reagiert: {wake}"
+settings_advanced = "Erweitert"
+settings_advanced_value = "Music Assistant, Raum, Posen"
 suspend_row = "{name} in den Ruhezustand"
 suspend_hint = "Weckt mit Vol+ oder Vol–"
 suspend_question = "{name} in den Ruhezustand versetzen?"
@@ -857,7 +861,7 @@ panel_ask_title = "Zugriff über den Browser"
 panel_ask_text = "Ein Gerät möchte {name} einrichten. Erlauben Sie es nur, wenn seine Seite diesen Code zeigt."
 panel_allow = "Erlauben"
 panel_refuse = "Ablehnen"
-# Einstellungen > Nur der eigene Raum: die Stimme des Geräts auf einen Raum beschränkt, der Rest
+# Einstellungen > Erweitert > Nur der eigene Raum: die Stimme des Geräts auf einen Raum beschränkt, der Rest
 # hinter einer PIN auf dem Bildschirm (room_lock.rs), und das Tastenfeld überall, wo es aufgeht.
 room_lock = "Nur der eigene Raum"
 room_lock_intro = "Wenn an, handelt {name} hier per Stimme nur in diesem Raum. Alles andere im Haus, die Einstellungen und Home Assistant verlangen eine vierstellige PIN auf diesem Bildschirm. Die PIN wird nie per Stimme angenommen."
@@ -966,7 +970,7 @@ panel_fact_seen_text = "Ein Hinweis oben sagt, wer steuert; «Stopp» am Gerät 
 panel_fact_private = "Privates bleibt privat"
 panel_fact_private_text = "Kamera, Fotos und Zugangscodes erreichen diese Seite nie."
 
-# Einstellungen → Posen (src/poses.rs): weitere Posen der Figur zum Herunterladen, für die Karten von Home Assistant.
+# Einstellungen → Erweitert → Posen (src/poses.rs): weitere Posen der Figur zum Herunterladen, für die Karten von Home Assistant.
 poses_title = "Posen"
 poses_intro = "Weitere Posen der Figur, gezeigt, solange eine Karte von Home Assistant eine verlangt (pose). Schalten Sie eine ein, um sie herunterzuladen."
 poses_check = "Erneut suchen"
@@ -1174,6 +1178,8 @@ radio_not_saved = "Die Favoriten konnten nicht gespeichert werden."
 radio_none = "Noch kein Sender"
 radio_none_text = "Wählen Sie welche unter Alle Sender."
 radio_and_more = "{name} und {n} weitere"
+radio_tile_one = "1 Favorit"
+radio_tile_many = "{n} Favoriten"
 radio_tile_on_air = "Radio läuft"
 radio_tile_paused = "Radio pausiert"
 radio_tile_failed = "Radio nicht erreichbar"

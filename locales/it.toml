@@ -17,7 +17,7 @@ ok = "OK"
 settings = "Impostazioni"
 language = "Lingua"
 starting = "Mi preparo…"
-# Settings → Suspend: the whole device to sleep ({name} = the character\'s name)
+# Settings → Advanced → Suspend: the whole device to sleep ({name} = the character\'s name)
 suspend = "Sospendi"
 cancel = "Annulla"
 
@@ -966,7 +966,7 @@ panel_ask_title = "Accesso dal browser"
 panel_ask_text = "Un dispositivo chiede di configurare {name}. Consenta solo se la sua pagina mostra questo codice."
 panel_allow = "Consenti"
 panel_refuse = "Rifiuta"
-# Impostazioni > Music Assistant: il dispositivo fra i suoi lettori, e la domanda di un server nuovo.
+# Impostazioni > Avanzate > Music Assistant: il dispositivo fra i suoi lettori, e la domanda di un server nuovo.
 music_assistant = "Music Assistant"
 music_assistant_hint = "Acceso, {name} è uno dei lettori di Music Assistant: la sua musica suona qui, da sola o insieme alle altre stanze. In anteprima."
 music_assistant_ready = "Music Assistant lo trova da solo, fra i suoi lettori: «{player}»."
@@ -976,7 +976,7 @@ music_assistant_nobody = "Ancora nessuno. La prima volta che un Music Assistant 
 music_assistant_forget = "Dimentica"
 music_assistant_ask_title = "Può suonare musica qui?"
 music_assistant_ask_text = "Un Music Assistant della rete di casa vuole usare l'altoparlante di {name}. Senza risposta è un no."
-# Impostazioni > Solo la sua stanza: la voce del dispositivo tenuta a una stanza, il resto dietro
+# Impostazioni > Avanzate > Solo la sua stanza: la voce del dispositivo tenuta a una stanza, il resto dietro
 # un PIN scritto sullo schermo (room_lock.rs), e il tastierino ovunque si apre.
 room_lock = "Solo la sua stanza"
 room_lock_intro = "Quando è attiva, qui {name} a voce agisce solo in questa stanza. Le cose del resto della casa, le impostazioni e Home Assistant chiedono un PIN di 4 cifre su questo schermo. Il PIN non si accetta mai a voce."
@@ -1110,7 +1110,7 @@ panel_fact_seen_text = "Un avviso in alto dice chi lo controlla; «Interrompi» 
 panel_fact_private = "Il privato resta privato"
 panel_fact_private_text = "Fotocamera, foto e codici d'accesso non arrivano mai qui."
 
-# Impostazioni → Pose (src/poses.rs): pose in più del personaggio da scaricare, per le schede di Home Assistant.
+# Impostazioni → Avanzate → Pose (src/poses.rs): pose in più del personaggio da scaricare, per le schede di Home Assistant.
 poses_title = "Pose"
 poses_intro = "Pose in più del personaggio, mostrate quando una scheda di Home Assistant ne chiede una (campo pose). Attivane una per scaricarla."
 poses_check = "Controlla di nuovo"

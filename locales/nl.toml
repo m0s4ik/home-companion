@@ -17,7 +17,7 @@ ok = "OK"
 settings = "Instellingen"
 language = "Taal"
 starting = "Even opstarten…"
-# Settings → Suspend: the whole device to sleep ({name} = the character\'s name)
+# Settings → Advanced → Suspend: the whole device to sleep ({name} = the character\'s name)
 suspend = "Slaapstand"
 cancel = "Annuleren"
 
@@ -97,6 +97,10 @@ save_conversations = "Gesprekken bewaren"
 volume = "Volume"
 screen = "Scherm"
 info = "Over"
+settings_voice = "Taal en stem"
+settings_voice_value = "{language} · reageert: {wake}"
+settings_advanced = "Geavanceerd"
+settings_advanced_value = "Music Assistant, kamer, poses"
 suspend_row = "{name} in slaapstand"
 suspend_hint = "Wakker met Vol+ of Vol–"
 suspend_question = "{name} in slaapstand zetten?"
@@ -887,7 +891,7 @@ panel_ask_title = "Toegang via de browser"
 panel_ask_text = "Een apparaat wil {name} instellen. Sta het alleen toe als de pagina ervan deze code toont."
 panel_allow = "Toestaan"
 panel_refuse = "Weigeren"
-# Instellingen > Alleen de eigen kamer: de stem van het apparaat beperkt tot één kamer, de rest
+# Instellingen > Geavanceerd > Alleen de eigen kamer: de stem van het apparaat beperkt tot één kamer, de rest
 # achter een pincode op het scherm (room_lock.rs), en het toetsenblok overal waar het opent.
 room_lock = "Alleen de eigen kamer"
 room_lock_intro = "Als dit aan staat, doet {name} hier met de stem alleen iets in deze kamer. Alles elders in huis, de instellingen en Home Assistant vragen een pincode van 4 cijfers op dit scherm. De pincode wordt nooit met de stem aangenomen."
@@ -996,7 +1000,7 @@ panel_fact_seen_text = "Bovenaan staat wie bedient; «Stop» op het apparaat be�
 panel_fact_private = "Privé blijft privé"
 panel_fact_private_text = "De camera, de foto's en toegangscodes komen nooit op deze pagina."
 
-# Instellingen → Poses (src/poses.rs): extra poses van het personage om te downloaden, voor de kaarten van Home Assistant.
+# Instellingen → Geavanceerd → Poses (src/poses.rs): extra poses van het personage om te downloaden, voor de kaarten van Home Assistant.
 poses_title = "Poses"
 poses_intro = "Extra poses van het personage, getoond zolang een kaart van Home Assistant erom vraagt (pose). Zet er een aan om hem te downloaden."
 poses_check = "Opnieuw kijken"
@@ -1204,6 +1208,8 @@ radio_not_saved = "De favorieten konden niet worden opgeslagen."
 radio_none = "Nog geen zender"
 radio_none_text = "Kies er een paar bij Alle zenders."
 radio_and_more = "{name} en nog {n}"
+radio_tile_one = "1 favoriet"
+radio_tile_many = "{n} favorieten"
 radio_tile_on_air = "Radio speelt"
 radio_tile_paused = "Radio gepauzeerd"
 radio_tile_failed = "Radio niet bereikbaar"
