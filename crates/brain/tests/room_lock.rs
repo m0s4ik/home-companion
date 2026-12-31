@@ -273,7 +273,7 @@ fn another_room_only_with_the_pin() {
     assert_eq!(
         ev[0],
         json!({"event": "confirm", "id": q, "text": "To turn off Living room light, the PIN is needed.",
-            "names": ["Living room light"], "expires_at": 1_794_150_060, "needs": "pin"})
+            "names": ["Living room light"], "expires_at": 1_794_150_060, "needs": "pin", "undo": false})
     );
     let a = r.answer(q, true, "pin");
     assert_eq!(a["ok"], true, "{a}");

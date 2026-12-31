@@ -12,7 +12,7 @@ use std::sync::Arc;
 use brain::agent::Brain;
 use brain::clock::{ManualClock, local, parse_rfc3339};
 use brain::control::Hub;
-use brain::question::{ASK_MS, CONFIRM_DELAY_MS, PIN_MS, SAY_NOTHING};
+use brain::question::{CONFIRM_DELAY_MS, EVENT_MS, PIN_MS, SAY_NOTHING};
 use common::*;
 use serde_json::{Value, json};
 
@@ -132,7 +132,9 @@ fn nothing_is_written_before_the_yes() {
     assert_eq!(asked["text"], text);
     assert_eq!(asked["names"], json!(["Dentist"]));
     assert_eq!(asked["later"], true, "the calendar may take its time");
-    r.advance(ASK_MS - 1000);
+    assert_eq!(asked["undo"], false, "nothing takes it back");
+    assert_eq!(asked["expires_at"], NOW + 45);
+    r.advance(EVENT_MS - 1000);
     assert!(r.written().is_empty());
     r.answer(id, true, "screen");
     let want = json!({"entity_id": "calendar.family", "summary": "Dentist",
@@ -175,7 +177,7 @@ fn a_no_silence_or_the_stop_word_write_nothing() {
     r.answer(id, false, "screen");
     r.answer(id, true, "screen");
     let id = r.dentist();
-    r.advance(ASK_MS + 1000);
+    r.advance(EVENT_MS + 1000);
     r.answer(id, true, "screen");
     let id = r.dentist();
     r.say("yes", Some(id));
@@ -317,6 +319,7 @@ fn home_assistant_says_no_or_the_calendar_is_gone() {
     let all = r.ev.drain();
     assert_eq!(all.len(), 1, "{all:?}");
     assert_eq!(all[0]["failed"], json!(["Dentist"]));
+    assert_eq!(all[0]["unsure"], Value::Null, "it said no");
     // Unavailable between the question and the yes: Home Assistant would answer "done".
     let mut r = R::one("gone");
     let id = r.dentist();
@@ -346,6 +349,119 @@ fn the_agenda_is_read_again_after_writing() {
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["event"], "agenda");
     assert_eq!(changed[0]["items"][0]["calendar_name"], "Family");
+}
+
+/// In the turn of the yes the model calls again with other words, another hour, no day at all:
+/// it is told about the one that was asked, before its seconds are over and after.
+#[test]
+fn the_turn_of_the_yes_asks_nothing_new() {
+    let mut r = R::one("again-other");
+    let id = r.dentist();
+    r.ev.drain();
+    r.say("yes", Some(id));
+    let others = [
+        json!({"title": "Dentist appointment", "start": "2026-11-12T15:00"}),
+        json!({"title": "Dentist", "start": "2026-11-12T16:00"}),
+        json!({"title": "", "start": ""}),
+    ];
+    for args in &others {
+        let (a, err) = r.add(args.clone());
+        assert!(!err && a["state"] == "confirming", "{a}");
+        assert_eq!(a["say"], SAY_NOTHING);
+    }
+    r.advance(CONFIRM_DELAY_MS);
+    for args in &others {
+        let (a, err) = r.add(args.clone());
+        assert!(!err && a["added"] == true, "{a}");
+        assert_eq!(a["start"], "2026-11-12 15:00", "as it was written");
+    }
+    let asked = r.ev.drain();
+    assert!(
+        asked
+            .iter()
+            .all(|e| e["event"] != "confirm" && e["event"] != "later"),
+        "{asked:?}"
+    );
+    assert_eq!(r.written().len(), 1);
+    // A no is one too.
+    let id = r.dentist();
+    r.say("no", Some(id));
+    let (a, _) = r.add(others[1].clone());
+    assert_eq!(a["state"], "answered_no", "{a}");
+    // A yes that is not enough: the PIN is still waited for.
+    r.b.set_room_lock(Some("kids_room")).unwrap();
+    let id = r.dentist();
+    r.ev.drain();
+    r.say("yes", Some(id));
+    let (a, _) = r.add(others[0].clone());
+    assert_eq!(
+        (&a["state"], &a["asked"]["id"]),
+        (&json!("waiting"), &json!(id))
+    );
+    assert!(r.ev.drain().is_empty());
+    assert_eq!(r.written().len(), 1);
+}
+
+/// The hour is this device's: with another time zone in Home Assistant it would be the wrong one.
+#[test]
+fn another_time_zone_is_refused() {
+    let mut r = R::one("zone");
+    *r.f.zone.lock().unwrap() = Some("+0545");
+    r.say("put the dentist in the calendar on Thursday at 3 pm", None);
+    for start in ["2026-11-12T15:00", "2026-11-12"] {
+        let (a, err) = r.add(json!({"title": "Dentist", "start": start}));
+        assert!(
+            err && a["error"].as_str().unwrap().contains("time zone"),
+            "{a}"
+        );
+    }
+    assert!(r.ev.drain().is_empty(), "nothing asked");
+    *r.f.zone.lock().unwrap() = None;
+    r.dentist();
+}
+
+/// Home Assistant takes too long to answer: the calendar is read again, and says whether it is
+/// there; if not, nobody knows.
+#[test]
+fn an_answer_that_does_not_come_is_not_a_no() {
+    for there in [true, false] {
+        let mut r = R::one(if there { "late-there" } else { "late" });
+        r.b.set_calendar_wait(300);
+        let id = r.dentist();
+        r.ev.drain();
+        let calendar = r.f.calendar.clone();
+        *r.f.during.lock().unwrap() = Some((
+            "create_event",
+            Box::new(move || {
+                if there {
+                    *calendar.lock().unwrap() = json!({"calendar.family": {"events": [
+                        {"start": utc("2026-11-12T15:00"), "end": utc("2026-11-12T16:00"),
+                         "summary": "Dentist"}]}});
+                }
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }),
+        ));
+        r.say("yes", Some(id));
+        r.advance(CONFIRM_DELAY_MS);
+        assert_eq!(r.written().len(), 1, "once");
+        let all = r.ev.drain();
+        let done = all.iter().find(|e| e["event"] == "confirm_done").unwrap();
+        let (a, _) = r.add(json!({"title": "Dentist", "start": "2026-11-12T15:00"}));
+        if there {
+            assert_eq!(done["failed"], json!([]));
+            assert_eq!(done["unsure"], Value::Null);
+            assert!(all.iter().any(|e| e["event"] == "changed"));
+            assert_eq!(a["added"], true);
+        } else {
+            assert_eq!(
+                (&done["failed"], &done["unsure"]),
+                (&json!(["Dentist"]), &json!(true))
+            );
+            assert_eq!(a["added"], Value::Null, "{a}");
+            assert!(a["say"].as_str().unwrap().contains("look"), "{a}");
+        }
+        assert_eq!(r.written().len(), 1);
+    }
 }
 
 /// The domain is not opened to the other tools.

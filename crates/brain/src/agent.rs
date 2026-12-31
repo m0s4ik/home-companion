@@ -46,6 +46,8 @@ pub use upkeep::parse_tidy;
 use upkeep::{external, local_time_text};
 
 pub struct Brain {
+    /// How long an appointment may take to be written (ms, [`calendars::WRITE`]): the tests wait less.
+    calendar_wait_ms: std::sync::atomic::AtomicU64,
     cfg: Config,
     /// The time of the questions, the turns and the undo (tests drive it by hand).
     clock: Arc<dyn Clock>,
@@ -656,6 +658,7 @@ impl Brain {
             entities: Mutex::new(None),
             hub: std::sync::OnceLock::new(),
             chosen_lists: Mutex::new(Vec::new()),
+            calendar_wait_ms: (calendars::WRITE.as_millis() as u64).into(),
             chosen_calendars: Mutex::new(Vec::new()),
             upcoming: Mutex::new(UpcomingState::default()),
             seq: std::sync::atomic::AtomicI64::new(now_ms() % 1_000_000),
@@ -846,6 +849,13 @@ impl Brain {
             log::info!(event = "brain_language", language = lang; "language {lang} (from the body)");
             *l = Some(lang.to_string());
         }
+    }
+
+    /// Less than [`calendars::WRITE`] for an appointment to be written, for the tests.
+    #[doc(hidden)]
+    pub fn set_calendar_wait(&self, ms: u64) {
+        self.calendar_wait_ms
+            .store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The `todo.*` lists and `calendar.*` entities chosen on the body's screen (each token

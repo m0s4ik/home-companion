@@ -10,9 +10,12 @@
 
 use super::*;
 use crate::calendar::{self, Calendar, NewEvent, Span};
+use crate::later::Repeat;
 
 /// How long Home Assistant may take to write an appointment: the calendar may be on the internet.
-const WRITE: Duration = Duration::from_secs(25);
+/// With the reads before and after, less than the screen waits (its `WORKING_WAIT_S`).
+pub(super) const WRITE: Duration = Duration::from_secs(20);
+const LOOK_AGAIN: Duration = Duration::from_secs(8);
 
 pub(super) fn spec() -> ToolSpec {
     ToolSpec {
@@ -95,10 +98,10 @@ impl Brain {
                 .ok()?
         };
         let names = lock(&self.upcoming).names.clone();
-        let agenda = calendar::agenda_from(&v, &names, at);
+        let (agenda, more) = calendar::agenda_from(&v, &names, at);
         Some((
             calendar::to_event(&calendar::upcoming_from(&v, at)),
-            crate::events::agenda(&agenda),
+            crate::events::agenda(&agenda, more),
         ))
     }
 
@@ -134,12 +137,21 @@ impl Brain {
 
     /// `calendar_add`: the appointment, checked, becomes a question. Nothing is written here.
     pub(super) fn calendar_add(&self, args: &Value) -> Result<Value, String> {
+        // The model calls again after the yes, maybe with other words or another hour.
+        if let Some(known) = self.answered_event() {
+            return Ok(known);
+        }
         let get = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let now = self.now_ms() / 1000;
         let title = calendar::new_title(get("title"))?;
         let span = Span::parse(get("start"), get("end"), now, &planned::zone)?;
         let all = self.calendars()?;
         let into = calendar::pick(&all, get("calendar"))?;
+        // An hour of this device's clock is written: it must be the home's.
+        let ha = self.ha().ok_or("Home Assistant is not configured")?;
+        let (start, _) = span.moments(&planned::zone);
+        self.their_zone(ha, start, Repeat::Once)
+            .map_err(|e| e.text)?;
         let new = NewEvent {
             calendar: into.id.clone(),
             calendar_name: into.name.clone(),
@@ -167,9 +179,37 @@ impl Brain {
         Ok(r)
     }
 
+    /// The appointment whose question the open turn answers: whatever the model asks for in it is
+    /// that one, never a new question. Not when the sentence is no answer ("at four, rather").
+    fn answered_event(&self) -> Option<Value> {
+        let turn = self.open_turn()?;
+        let id = turn.answers?;
+        let words = self.answer_words(false).classify(&turn.text).is_some();
+        self.known(|q, _| {
+            q.id == id
+                && matches!(q.then, Then::Event(_))
+                && (words || !matches!(q.state, State::Open | State::Expired { .. }))
+        })
+    }
+
+    /// Whether the appointment is in its calendar now.
+    fn event_there(&self, ha: &Ha, new: &NewEvent) -> bool {
+        let (start, end) = new.span.moments(&planned::zone);
+        let cmd = json!({"type": "call_service", "domain": "calendar", "service": "get_events",
+            "service_data": {"start_date_time": crate::later::utc_text(start),
+                "end_date_time": crate::later::utc_text(end)},
+            "return_response": true, "target": {"entity_id": [new.calendar]}});
+        ha.call(cmd, LOOK_AGAIN).is_ok_and(|v| new.is_in(&v))
+    }
+
     /// The question of an appointment was answered yes (or with its PIN): it is written, once,
-    /// whatever Home Assistant answers. Its title if it was not.
-    pub(super) fn event_answered(&self, ha: &Ha, new: &NewEvent, pass: Pass) -> Vec<String> {
+    /// whatever Home Assistant answers. Its title if it was not, and whether that is not sure.
+    pub(super) fn event_answered(
+        &self,
+        ha: &Ha,
+        new: &NewEvent,
+        pass: Pass,
+    ) -> (Vec<String>, bool) {
         // The room lock came on in between: a yes is not enough any more.
         let may = match self.room_lock() {
             Some(_) if pass != Pass::Pin => Err(PIN_NOTE.to_string()),
@@ -182,10 +222,21 @@ impl Brain {
                 .then_some(())
                 .ok_or_else(|| "it takes no events now".to_string())
         });
+        let mut late = false;
         let written = there.and_then(|()| {
             let cmd = json!({"type": "call_service", "domain": "calendar",
                 "service": "create_event", "service_data": new.service_data()});
-            ha.call(cmd, WRITE)
+            let wait = self
+                .calendar_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed);
+            ha.call(cmd, Duration::from_millis(wait)).or_else(|e| {
+                late = e == crate::ha::LATE;
+                if late && self.event_there(ha, new) {
+                    log::info!(event = "brain_calendar_add"; "no answer in time, and it is there");
+                    return Ok(Value::Null);
+                }
+                Err(e)
+            })
         });
         // Read again also when it failed: an answer that did not come says nothing.
         lock(&self.upcoming).again();
@@ -201,11 +252,11 @@ impl Brain {
                     None,
                     false,
                 )]);
-                Vec::new()
+                (Vec::new(), false)
             }
             Err(e) => {
                 log::warn!(event = "brain_calendar_add", calendar = new.calendar.as_str(); "not written in {}: {e}", new.calendar);
-                vec![new.title.clone()]
+                (vec![new.title.clone()], late)
             }
         }
     }

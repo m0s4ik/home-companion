@@ -75,6 +75,7 @@ pub fn tidy(s: &str, max: usize) -> String {
 
 /// The events of a `calendar.get_events` answer (`{"response": {"calendar.x": {"events": […]}}}`,
 /// or the inner map) still to come or running at `now` that begin before `until`, soonest first.
+/// One without a title has "".
 fn events_in(result: &Value, now: i64, until: i64) -> Vec<Event> {
     let by_calendar = result.get("response").unwrap_or(result);
     let mut out = Vec::new();
@@ -98,7 +99,7 @@ fn events_in(result: &Value, now: i64, until: i64) -> Vec<Event> {
                 e.get("summary").and_then(Value::as_str).unwrap_or(""),
                 MAX_TITLE,
             );
-            if title.is_empty() || end <= now || start >= until {
+            if end <= now || start >= until {
                 continue;
             }
             out.push(Event {
@@ -115,25 +116,31 @@ fn events_in(result: &Value, now: i64, until: i64) -> Vec<Event> {
     out
 }
 
-/// The "next" card's.
+/// The "next" card's: only those that say what they are.
 pub fn upcoming_from(result: &Value, now: i64) -> Vec<Event> {
     let mut out = events_in(result, now, now + HORIZON_HOURS * 3600);
+    out.retain(|e| !e.title.is_empty());
     out.truncate(MAX_EVENTS);
     out
 }
 
 /// The agenda's: to the end of the sixth day after today, on the local calendar. `names`: what
-/// the calendars are called, by entity id.
-pub fn agenda_from(result: &Value, names: &HashMap<String, String>, now: i64) -> Vec<Event> {
+/// the calendars are called, by entity id. And whether there are more than [`MAX_AGENDA`].
+pub fn agenda_from(
+    result: &Value,
+    names: &HashMap<String, String>,
+    now: i64,
+) -> (Vec<Event>, bool) {
     let last = clock::local(now).day + AGENDA_DAYS;
     let mut out = events_in(result, now, now + (AGENDA_DAYS + 1) * DAY);
     out.retain(|e| clock::local(e.start).day < last);
+    let more = out.len() > MAX_AGENDA;
     out.truncate(MAX_AGENDA);
     for e in &mut out {
         let name = names.get(&e.calendar).map_or("", String::as_str);
         e.calendar_name = tidy(name, MAX_NAME);
     }
-    out
+    (out, more)
 }
 
 /// When a new appointment is.
@@ -203,6 +210,19 @@ impl Span {
         }
     }
 
+    /// From when to when (unix seconds): whole days from their first midnight to the one after
+    /// the last.
+    pub fn moments(&self, zone: Zone) -> (i64, i64) {
+        let midnight = |day: i64| {
+            let t = day * DAY - zone(day * DAY);
+            day * DAY - zone(t)
+        };
+        match *self {
+            Span::Timed { start, end } => (start, end),
+            Span::Days { first, last } => (midnight(first), midnight(last + 1)),
+        }
+    }
+
     /// The start for the model: `2027-01-07 15:00`, or the date alone.
     pub fn start_text(&self) -> String {
         match *self {
@@ -246,6 +266,23 @@ impl NewEvent {
         }
         v
     }
+
+    /// Whether a `calendar.get_events` answer has it: what it is, and its start.
+    pub fn is_in(&self, result: &Value) -> bool {
+        let events = result
+            .get("response")
+            .unwrap_or(result)
+            .get(&self.calendar)
+            .and_then(|c| c["events"].as_array());
+        events.into_iter().flatten().any(|e| {
+            let start = e["start"].as_str().unwrap_or("");
+            let same_start = match self.span {
+                Span::Days { first, .. } => start == later::date(first),
+                Span::Timed { start: s, .. } => when(start) == Some((s, false)),
+            };
+            same_start && tidy(e["summary"].as_str().unwrap_or(""), usize::MAX) == self.title
+        })
+    }
 }
 
 /// One of Home Assistant's calendars.
@@ -272,7 +309,9 @@ impl Calendar {
 }
 
 /// The calendar a new appointment goes in: the one called `wanted` (the words of its name, or its
-/// entity id), or the only one that takes events. The question says which it is.
+/// entity id), or the only one that takes events when none was named: a name that is not there is
+/// an error, never another calendar. The question says which it is, by its name: so one whose
+/// name another has too is not chosen.
 pub fn pick<'a>(all: &'a [Calendar], wanted: &str) -> Result<&'a Calendar, String> {
     let words = |s: &str| -> Vec<String> {
         let mut w: Vec<String> = s
@@ -305,6 +344,8 @@ pub fn pick<'a>(all: &'a [Calendar], wanted: &str) -> Result<&'a Calendar, Strin
         None if asked.is_empty() => Vec::new(),
         None => {
             let exact: Vec<_> = all.iter().filter(|c| words(&c.name) == asked).collect();
+            let takes: Vec<_> = exact.iter().copied().filter(|c| c.writable).collect();
+            let exact = if takes.is_empty() { exact } else { takes };
             let near = |c: &&Calendar| {
                 let own = words(&c.name);
                 asked.iter().all(|w| own.contains(w))
@@ -315,14 +356,29 @@ pub fn pick<'a>(all: &'a [Calendar], wanted: &str) -> Result<&'a Calendar, Strin
             }
         }
     };
+    let twin = |c: &Calendar| {
+        let same = |o: &&&Calendar| o.id != c.id && o.name.to_lowercase() == c.name.to_lowercase();
+        open.iter().any(|o| same(&o))
+    };
     match (called.as_slice(), open.as_slice()) {
+        ([one, ..], _) if one.writable && twin(one) => Err(format!(
+            "two calendars are called {}, and the user could not tell which one is meant: nothing \
+             was written. Tell them to give one another name in Home Assistant, or to leave only \
+             one chosen on this device",
+            one.name
+        )),
         ([one], _) if one.writable => Ok(one),
         ([one], _) => Err(format!(
             "{} cannot be written to: nothing was written. These can: {}",
             one.name,
             names()
         )),
-        ([], [only]) => Ok(only),
+        ([], [only]) if asked.is_empty() => Ok(only),
+        ([], _) if !asked.is_empty() => Err(format!(
+            "calendar: there is none called that: nothing was written. Ask the user which one, \
+             then call again with it: {}",
+            names()
+        )),
         _ => Err(format!(
             "calendar: which one? Ask the user, then call again with it: {}",
             names()
@@ -381,6 +437,9 @@ mod tests {
                 {"start": "2026-11-09", "end": "2026-11-10", "summary": "Birthday"}
             ]}
         }});
+        // The agenda has the one without a title too.
+        let all = agenda_from(&r, &HashMap::new(), now).0;
+        assert!(all.iter().any(|e| e.title.is_empty()));
         let v = upcoming_from(&r, now);
         let titles: Vec<&str> = v.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles.len(), 2, "{v:?}");
@@ -406,12 +465,14 @@ mod tests {
                 "start": later::utc_text(now + i * step), "end": later::utc_text(now + i * step + 1800),
                 "summary": format!("e{i:03}")})).collect::<Vec<_>>()}})
         };
-        let v = agenda_from(&of(200, 3600), &names, now);
+        let (v, more) = agenda_from(&of(200, 3600), &names, now);
+        assert!(more);
         assert_eq!(v.len(), MAX_AGENDA);
         assert!(v.windows(2).all(|w| w[0].start <= w[1].start));
         assert_eq!(v[0].calendar_name, "Casa nostra");
         // Today and six more days, whatever the hour is now; not one of the eighth.
-        let v = agenda_from(&of(18, 12 * 3600), &names, now);
+        let (v, more) = agenda_from(&of(18, 12 * 3600), &names, now);
+        assert!(!more && !agenda_from(&of(40, 60), &names, now).1);
         let days: Vec<i64> = v.iter().map(|e| clock::local(e.start).day).collect();
         let today = clock::local(now).day;
         assert_eq!((days[0], *days.last().unwrap()), (today, today + 6));
@@ -420,7 +481,7 @@ mod tests {
             {"start": later::date(today + 6), "end": later::date(today + 7), "summary": "Last"},
             {"start": later::date(today + 7), "end": later::date(today + 8), "summary": "Eighth"},
             {"start": later::date(today - 2), "end": later::date(today + 1), "summary": "Running"}]}});
-        let v = agenda_from(&day, &names, now);
+        let (v, _) = agenda_from(&day, &names, now);
         let titles: Vec<&str> = v.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["Running", "Last"]);
         assert!(v[1].all_day && clock::local(v[1].start).minute == 0);
@@ -506,6 +567,34 @@ mod tests {
     }
 
     #[test]
+    fn it_is_found_again_in_its_calendar() {
+        let of = |start: &str| NewEvent {
+            calendar: "calendar.family".into(),
+            calendar_name: "Family".into(),
+            title: "Dentist".into(),
+            span: Span::parse(start, "", NOW, &rome).unwrap(),
+        };
+        let there = |start: &str, title: &str| {
+            json!({"response": {"calendar.family": {"events": [
+                {"start": "2027-01-01", "end": "2027-01-02", "summary": "Holiday"},
+                {"start": start, "end": "", "summary": title}]}}})
+        };
+        let timed = of("2027-01-07T15:00");
+        assert!(timed.is_in(&there("2027-01-07T15:00:00+01:00", "Dentist ")));
+        assert!(!timed.is_in(&there("2027-01-07T16:00:00+01:00", "Dentist")));
+        assert!(!timed.is_in(&there("2027-01-07T15:00:00+01:00", "Dinner")));
+        assert!(!timed.is_in(&there("2027-01-07", "Dentist")));
+        let whole = of("2027-01-07");
+        assert!(whole.is_in(&there("2027-01-07", "Dentist")));
+        assert!(!whole.is_in(&there("2027-01-08", "Dentist")) && !whole.is_in(&json!({})));
+        let (a, b) = whole.span.moments(&rome);
+        assert_eq!(
+            (later::utc_text(a), b - a),
+            ("2027-01-06T23:00:00+00:00".into(), DAY)
+        );
+    }
+
+    #[test]
     fn absurd_times_are_refused() {
         for (start, end) in [
             ("", ""),
@@ -568,6 +657,25 @@ mod tests {
         assert_eq!(id(&two, "Anna"), Ok("calendar.work".into()));
         assert!(id(&two, "lavoro").is_err());
         assert!(id(&two, "palestra").is_err());
+        // Named and not there: not the only one there is.
+        let e = id(&one, "palestra").unwrap_err();
+        assert!(e.contains("Famiglia") && e.contains("none called"), "{e}");
+        // The question could not say which: neither, also by its id.
+        let twins = [
+            cal("calendar.a", "Famiglia", true),
+            cal("calendar.b", "famiglia", true),
+            cal("calendar.work", "Lavoro", true),
+        ];
+        for w in ["famiglia", "calendar.b"] {
+            assert!(id(&twins, w).unwrap_err().contains("two calendars"), "{w}");
+        }
+        assert_eq!(id(&twins, "lavoro"), Ok("calendar.work".into()));
+        // One of the two only shows: the other.
+        let half = [
+            cal("calendar.a", "Famiglia", false),
+            cal("calendar.b", "Famiglia", true),
+        ];
+        assert_eq!(id(&half, "famiglia"), Ok("calendar.b".into()));
         // What it says of itself.
         let of = |v: Value| Calendar::new("calendar.x".into(), "X", &v).writable;
         assert!(of(
