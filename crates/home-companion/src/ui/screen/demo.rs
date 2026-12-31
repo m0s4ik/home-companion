@@ -137,7 +137,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 270] = [
+pub const DEMO_STATES: [&str; 272] = [
     "home",
     "cards",
     "cards-setup",
@@ -406,6 +406,8 @@ pub const DEMO_STATES: [&str; 270] = [
     "recipe-step-timer",
     "recipe-step-long",
     "recipe-last",
+    "recipe-step-scroll",
+    "recipe-finished",
     "home-recipe-card",
     "altro-recipe",
 ];
@@ -904,7 +906,8 @@ impl Demo {
                 page(DEMO_STATES.into_iter().find(|x| *x == s)?)
             }
             "recipe-ingredients" | "recipe-step" | "recipe-step-timer" | "recipe-step-long"
-            | "recipe-last" | "home-recipe-card" | "altro-recipe" => Demo {
+            | "recipe-last" | "recipe-step-scroll" | "recipe-finished" | "home-recipe-card"
+            | "altro-recipe" => Demo {
                 recipe: DEMO_STATES.into_iter().find(|x| *x == s)?,
                 ..page(match s {
                     "home-recipe-card" => "home",

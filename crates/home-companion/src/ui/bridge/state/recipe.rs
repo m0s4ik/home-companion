@@ -9,15 +9,13 @@ macro_rules! methods {
             let state = self.global::<$m::RecipeState>();
             state.set_title(v.title.as_str().into());
             state.set_view(v.view.into());
-            state.set_servings(v.servings.as_str().into());
+            state.set_about(v.about.as_str().into());
             state.set_can_add(v.can_add);
             state.set_begun(v.begun);
             state.set_count(v.count.as_str().into());
             state.set_text(v.text.as_str().into());
             state.set_progress(v.progress);
             state.set_last(v.last);
-            state.set_timer(v.timer.as_str().into());
-            state.set_timer_runs(v.timer_runs);
             let rows: Vec<$m::RecipeRow> = (v.rows.iter())
                 .map(|(name, amount, added)| $m::RecipeRow {
                     name: name.as_str().into(),
@@ -28,6 +26,11 @@ macro_rules! methods {
             if let Some(m) = rewrite(&state.get_rows(), rows) {
                 state.set_rows(m);
             }
+        }
+        fn set_recipe_timer(&self, text: &str, runs: bool) {
+            let state = self.global::<$m::RecipeState>();
+            state.set_timer(text.into());
+            state.set_timer_runs(runs);
         }
         fn set_recipe_tile(&self, line: &str) {
             self.global::<$m::RecipeState>().set_tile(line.into())
@@ -46,9 +49,6 @@ macro_rules! methods {
         }
         fn set_reading(&self, on: bool) {
             self.global::<$m::AppState>().set_reading(on)
-        }
-        fn get_reading(&self) -> bool {
-            self.global::<$m::AppState>().get_reading()
         }
     };
 }

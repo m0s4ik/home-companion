@@ -1338,6 +1338,7 @@ impl<S: Screen> Ui<S> {
                 self.show(p)
             }
             UiCommand::Recipe(what) => self.recipe_do(what),
+            UiCommand::RecipeTimer { step, id } => self.recipe_timer_started(step, id),
             UiCommand::Heard(s) => {
                 if !s.trim().is_empty() {
                     self.desk.borrow_mut().heard = s.clone();
@@ -1362,7 +1363,7 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().timers = rows;
                 self.refresh_home();
                 self.refresh_timers();
-                self.render_recipe();
+                self.recipe_timers();
             }
             UiCommand::Alarms(list) => {
                 self.desk.borrow_mut().alarms = list;

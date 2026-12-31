@@ -106,9 +106,7 @@ impl<S: Screen> Ui<S> {
             });
         }
         self.page_motion();
-        if page != recipe_ui::PAGE {
-            self.recipe_left();
-        }
+        self.recipe_page_is(page);
         if matches!(page, "radio" | "stations") && !self.opts.radio
             || page == "sounds" && !self.opts.sounds
         {

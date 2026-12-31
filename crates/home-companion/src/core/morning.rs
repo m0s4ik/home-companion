@@ -53,7 +53,7 @@ struct Wanted {
 /// Words of his own, asked of the voice.
 pub(super) struct Line {
     pub(super) voice: u64,
-    words: String,
+    pub(super) words: String,
     pub(super) speech: Option<Speech>,
 }
 
@@ -133,7 +133,7 @@ impl Core {
             return;
         }
         let hello = self.good_morning();
-        let hello = self.own_line(hello);
+        let hello = self.own_line(hello, true);
         self.morning_wanted(SAID_WITHIN, hello);
     }
 
@@ -173,12 +173,16 @@ impl Core {
         self.reflex_text("reflex_good_morning", &[("time", &time)])
     }
 
-    /// Asked of the voice (None: there is none).
-    pub(super) fn own_line(&mut self, words: String) -> Option<Line> {
+    /// Asked of the voice (None: there is none); `keep`: in its cache, for another time.
+    pub(super) fn own_line(&mut self, words: String, keep: bool) -> Option<Line> {
         let v = self.d.voice.as_ref()?;
         let voice = self.next_voice_id;
         self.next_voice_id += 1;
-        v.say(voice, &words, self.ha.is_connected());
+        let online = self.ha.is_connected();
+        match keep {
+            true => v.say(voice, &words, online),
+            false => v.say_once(voice, &words, online),
+        }
         Some(Line {
             voice,
             words,
@@ -233,7 +237,7 @@ impl Core {
             return;
         }
         if w.day.is_none() {
-            let line = self.own_line(text);
+            let line = self.own_line(text, true);
             if let Some(w) = &mut self.morning.wanted {
                 w.day = line;
             }

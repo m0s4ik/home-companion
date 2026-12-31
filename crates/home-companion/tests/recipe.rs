@@ -25,11 +25,17 @@ fn open_with_minutes() -> UiEvent {
         timer: true,
     }
 }
+fn step(words: &str) -> UiEvent {
+    UiEvent::RecipeSay {
+        words: words.into(),
+        step: true,
+    }
+}
 fn say() -> UiEvent {
-    UiEvent::RecipeSay(STEP.into())
+    step(STEP)
 }
 fn say_next() -> UiEvent {
-    UiEvent::RecipeSay("Servite.".into())
+    step("Servite.")
 }
 
 fn setup(ms: u64, presses: Vec<Press>) -> Setup {
@@ -163,4 +169,61 @@ fn without_a_voice_the_done_sound() {
     let r = run_setup(s);
     assert_eq!((asked(&r).len(), r.cues("done")), (0, 1));
     assert!(!r.views.contains(&Phase::Speaking));
+}
+
+/// One tap after the other: only the step where they stop is asked of the voice; left before
+/// that, none.
+#[test]
+fn quick_taps_ask_for_one_voice() {
+    let taps = |last: fn() -> UiEvent| {
+        vec![
+            press(When::View(Phase::Home), 0, open),
+            press(When::Ms(100), 0, say_next),
+            press(When::Ms(200), 0, say_next),
+            press(When::Ms(300), 0, say),
+            press(When::Ms(400), 0, last),
+        ]
+    };
+    assert_eq!(run_setup(setup(2500, taps(say))).said, [STEP]);
+    let left = run_setup(setup(2000, taps(|| UiEvent::RecipeQuiet)));
+    assert!(left.said.is_empty() && !left.views.contains(&Phase::Speaking));
+}
+
+/// A timer does not wait for the end of a step, and the step is not said again after it. (An
+/// alarm the same: alarm_clock.rs.)
+#[test]
+fn a_timer_cuts_a_step() {
+    let start = || UiEvent::TimerStart(2, Some("Pasta".into()));
+    let mut s = setup(
+        6000,
+        vec![
+            press(When::View(Phase::Home), 0, open),
+            press(When::Ms(100), 0, say),
+            press(When::View(Phase::Speaking), 0, start),
+        ],
+    );
+    s.speech = Some(Duration::from_secs(20));
+    let r = run_setup(s);
+    let views: Vec<Phase> = (r.views.iter().copied())
+        .filter(|v| matches!(v, Phase::Speaking | Phase::Ringing))
+        .collect();
+    assert_eq!(views[..2], [Phase::Speaking, Phase::Ringing]);
+    assert_eq!(r.said.iter().filter(|w| *w == STEP).count(), 1);
+    assert_eq!(r.outcomes()[0], ("recipe".into(), "stopped".into()));
+}
+
+/// "Avanti" with a question on the screen may be its yes: not the recipe's.
+#[test]
+fn with_a_question_waiting_next_is_not_the_recipes() {
+    let ask = || UiEvent::Question(5, "Chiudo la tapparella?".into());
+    let mut s = setup(
+        4000,
+        vec![
+            press(When::View(Phase::Home), 0, open),
+            press(When::Ms(50), 0, ask),
+        ],
+    );
+    s.wakes.push((When::View(Phase::Home), 300));
+    s.checked = true;
+    assert_eq!(asked(&run_setup(s.utts(vec![Utt::says("avanti")]))), []);
 }

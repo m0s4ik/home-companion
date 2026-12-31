@@ -55,6 +55,11 @@ pub struct VoiceReply {
 pub trait VoiceLink: Send {
     /// Asks for `text` said aloud; `online` = Home Assistant may be asked (else the cache only).
     fn say(&self, id: u64, text: &str, online: bool);
+    /// The same for words that are not said again another day (a recipe's step): they do not take
+    /// the place of the short phrases in the cache, nor wear the flash.
+    fn say_once(&self, id: u64, text: &str, online: bool) {
+        self.say(id, text, online)
+    }
     /// Puts `text` in the cache ahead of time (nothing is answered): a phrase that may be said
     /// at once a moment later ("Chiudo la tapparella." after a yes) is not 1.5 s late then.
     fn prepare(&self, _text: &str) {}
@@ -276,6 +281,8 @@ struct Request {
     id: u64,
     text: String,
     online: bool,
+    /// Looked for in the cache, and kept there.
+    cache: bool,
     /// Only into the cache: no reply.
     prepare: bool,
 }
@@ -312,6 +319,17 @@ impl VoiceLink for Voice {
             id,
             text: text.to_string(),
             online,
+            cache: true,
+            prepare: false,
+        });
+    }
+
+    fn say_once(&self, id: u64, text: &str, online: bool) {
+        let _ = self.tx.send(Request {
+            id,
+            text: text.to_string(),
+            online,
+            cache: false,
             prepare: false,
         });
     }
@@ -321,6 +339,7 @@ impl VoiceLink for Voice {
             id: 0,
             text: text.to_string(),
             online: true,
+            cache: true,
             prepare: true,
         });
     }
@@ -329,7 +348,7 @@ impl VoiceLink for Voice {
 fn make(cfg: &VoiceConfig, cache: &Cache, r: &Request) -> Option<Speech> {
     let target = TtsTarget::load(&cfg.state_dir)?;
     let key = cache_key(&target, &r.text);
-    if let Some(s) = cache.get(&key) {
+    if let Some(s) = r.cache.then(|| cache.get(&key)).flatten() {
         log::debug!("voice: {:?} from the cache", r.text);
         return Some(s);
     }
@@ -353,7 +372,9 @@ fn make(cfg: &VoiceConfig, cache: &Cache, r: &Request) -> Option<Speech> {
         event = "reflex_voice", ms = t0.elapsed().as_millis() as u64, engine = target.engine.as_str();
         "{:?} made by {} in {} ms", r.text, target.engine, t0.elapsed().as_millis()
     );
-    if let Err(e) = cache.put(&key, &s) {
+    if r.cache
+        && let Err(e) = cache.put(&key, &s)
+    {
         log::warn!(event = "reflex_voice"; "cache: {e}");
     }
     Some(s)
@@ -549,6 +570,10 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(5)).unwrap().speech,
             None
         );
+        // Words for once have nothing to do with the cache.
+        v.say_once(4, "Timer annullato.", false);
+        let r = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!((r.id, r.speech), (4, None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

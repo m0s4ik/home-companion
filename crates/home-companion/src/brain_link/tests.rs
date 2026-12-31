@@ -72,6 +72,7 @@ const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
 /// The brain's examples (crates/brain/contract) parse into what the screen expects.
 #[test]
 fn contract_events_parse() {
+    use crate::ui::recipe::Asked;
     // The radio's, the sounds', the intercom's and the timers' events go to their own subscriptions
     // (radio/asks.rs, sounds/asks.rs, intercom.rs and alarm_asks.rs test them).
     let got: Vec<BrainMsg> = contract(include_str!("../../../brain/contract/events.jsonl"))
@@ -211,13 +212,15 @@ fn contract_events_parse() {
             BrainMsg::Later(Later::NotAsked {
                 question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
             }),
-            BrainMsg::Recipe(Some(crate::ui::recipe::sample(
+            BrainMsg::Recipe(Asked::Show(crate::ui::recipe::sample(
                 "Risotto",
                 "4 people",
                 "Rice=320 g|Salt",
                 "Toast the rice.=2|Serve.",
             ))),
-            BrainMsg::Recipe(None),
+            BrainMsg::Recipe(Asked::Close),
+            BrainMsg::Recipe(Asked::Next),
+            BrainMsg::Recipe(Asked::Back),
         ]
     );
     for unknown in [

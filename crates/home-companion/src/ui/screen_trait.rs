@@ -391,6 +391,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_shop_done(&self, f: impl Fn(String) + 'static);
     /// The recipe's page (recipe_ui.rs), and where its back goes.
     fn set_recipe(&self, v: &RecipeView);
+    /// "Timer 10 min", or (`runs`) what is left of it ("" = nothing to wait for in this step).
+    fn set_recipe_timer(&self, text: &str, runs: bool);
     /// Its tile in More ("" = none).
     fn set_recipe_tile(&self, line: &str);
     fn set_recipe_back(&self, page: &str);
@@ -400,7 +402,6 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_ingredient_tapped(&self, f: impl Fn(usize) + 'static);
     /// The character reads the page aloud: it stays, no conversation takes its place.
     fn set_reading(&self, on: bool);
-    fn get_reading(&self) -> bool;
     /// Settings → Home Assistant.
     fn set_ha_page(&self, v: &HaPageView);
     /// Linked: the Home Assistant row of Settings opens its page, else the QR code.

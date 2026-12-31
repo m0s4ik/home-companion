@@ -1347,6 +1347,9 @@ panel_sounds_credits_help = "The recordings come from Blanket, the GNOME app (so
 
 # A recipe, one step at a time
 recipe_ai = "Written by the AI: check amounts and cooking times"
+recipe_ai_short = "By the AI: check amounts and times"
+recipe_added = "on the list"
+recipe_add_hint_to = "tap what you are missing: it goes on \"{list}\""
 recipe_add_hint = "tap what you are missing: it goes on the shopping list"
 recipe_start = "Start"
 recipe_go_on = "Go on"

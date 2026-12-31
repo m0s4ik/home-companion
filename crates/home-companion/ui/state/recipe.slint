@@ -16,7 +16,8 @@ export global RecipeState {
     in property <string> tile: "";
     // What the page shows: "ingredients", "step" or "finished".
     in property <string> view: "ingredients";
-    in property <string> servings: "";
+    // For how many, and what a tap on an ingredient does.
+    in property <string> about: "";
     in property <[RecipeRow]> rows: [];
     // There is a shopping list: a tap on an ingredient puts it there.
     in property <bool> can-add: false;

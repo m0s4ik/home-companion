@@ -146,7 +146,20 @@ impl Core {
             }
             UiEvent::Snooze => self.snooze(),
             UiEvent::RecipeState { open, timer } => self.recipe_state(open, timer),
-            UiEvent::RecipeSay(words) => self.recipe_say(words),
+            UiEvent::RecipeSay { words, step } => self.recipe_say(words, step),
+            UiEvent::RecipeQuiet => self.recipe_quiet(),
+            UiEvent::RecipeTimer {
+                step,
+                seconds,
+                name,
+            } => {
+                let now = self.now();
+                let id = self.d.timers.start_local(Some(name), seconds, now);
+                log::info!(event = "timer_started", id = id.as_str(), seconds = seconds, by = "recipe"; "timer {id}: {seconds} s (recipe)");
+                // Before its row, which the screen looks for by this id.
+                self.ui(UiCommand::RecipeTimer { step, id });
+                self.refresh_rows(true);
+            }
             UiEvent::Alarms(m) => {
                 log::info!(event = "alarm_manner"; "alarms: {m:?}");
                 self.watch.manner = m;

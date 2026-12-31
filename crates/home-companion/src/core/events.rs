@@ -148,14 +148,25 @@ pub enum UiEvent {
     Player(crate::sendspin::FromScreen),
     /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
     Intercom(crate::intercom::Cmd),
-    /// A recipe is open on the screen or not any more, and whether the step shown has minutes to
+    /// A recipe is open on the screen and in use, or not any more, and whether the step shown has minutes to
     /// wait: its reflexes are only for then.
     RecipeState {
         open: bool,
         timer: bool,
     },
-    /// Words of the recipe's page to be said, a step just shown; "" = nothing more is said.
-    RecipeSay(String),
+    /// Words of the recipe's page to be said: a `step` just shown, or a phrase of the character's.
+    RecipeSay {
+        words: String,
+        step: bool,
+    },
+    /// Nothing more of the recipe is said, also what was about to be.
+    RecipeQuiet,
+    /// The timer of the recipe's `step`: answered with UiCommand::RecipeTimer.
+    RecipeTimer {
+        step: usize,
+        seconds: u64,
+        name: String,
+    },
 }
 
 pub enum CoreEvent {
@@ -353,6 +364,11 @@ pub enum UiCommand {
     Mirror(Option<MirrorInfo>),
     /// Something for the recipe that is open.
     Recipe(RecipeDo),
+    /// The timer of a recipe's step runs, by this id.
+    RecipeTimer {
+        step: usize,
+        id: String,
+    },
 }
 
 /// What a voice asks of the recipe on the screen (UiCommand::Recipe).

@@ -945,8 +945,8 @@ enum HouseEvent {
     BrainGone,
     View(brain_link::View),
     Photo,
-    /// A recipe, or the one open closed.
-    Recipe(Option<super::super::recipe::Recipe>),
+    /// A recipe, or something of the one open.
+    Recipe(super::super::recipe::Asked),
 }
 
 /// The nightly tidy-up's line on the "Ricordi" page.

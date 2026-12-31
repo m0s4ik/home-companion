@@ -3,14 +3,80 @@
 
 // A recipe, read from the stove: its ingredients, then one step at a time, as large as it fits.
 
-import { BareButton, Chip, Disc, Feedback, Icon, PillButton, PrimaryButton } from "../design/buttons.slint";
+import { BareButton, Disc, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { PageHeader, ScrollFade } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { RecipeRow, RecipeState } from "../state/recipe.slint";
 
-// An ingredient and how much of it; a tap puts it on the shopping list, once.
+// Ingredients, the timer, Close: under the step, as tall for a finger on the small panel as on the
+// large one.
+component RecipeKey inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> with-icon: false;
+    in property <bool> lit: false;
+    callback clicked();
+    border-radius: self.height / 2;
+    background: root.lit ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
+    border-width: 2px;
+    border-color: root.lit ? Theme.accent : Theme.text.with-alpha(0.28);
+    HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        if root.with-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 32px;
+                height: 32px;
+                source: root.icon;
+                color: root.lit ? Theme.accent : Theme.text;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: Fit.text(28px);
+            font-weight: 500;
+            color: root.lit ? Theme.accent : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// "Written by the AI": on every view with something of the recipe in it.
+component ByTheAi inherits Rectangle {
+    in property <string> words;
+    out property <length> wide: 36px + line.preferred-width;
+    height: 32px;
+    Icon {
+        x: 0;
+        y: 2px;
+        width: 28px;
+        height: 28px;
+        source: Icons.information-28;
+        color: Theme.warn;
+    }
+    line := Text {
+        x: 36px;
+        width: parent.width - self.x;
+        height: parent.height;
+        text: root.words;
+        font-size: Fit.text(24px);
+        color: Theme.warn;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// An ingredient and how much of it; a tap puts it on the shopping list, once: then the row says
+// that it is there, and is not a button any more.
 component IngredientRow inherits Rectangle {
     in property <RecipeRow> item;
     in property <bool> can-add;
@@ -38,11 +104,21 @@ component IngredientRow inherits Rectangle {
     name := Text {
         x: root.can-add ? 72px : 24px;
         y: (parent.height - self.preferred-height) / 2;
-        width: amount.x - self.x - 16px;
+        width: (root.item.added ? there.x : amount.x) - self.x - 16px;
         text: root.item.name;
         font-size: Fit.text(28px);
         color: Theme.text;
         wrap: word-wrap;
+    }
+    there := Text {
+        visible: root.item.added;
+        x: amount.x - (root.item.amount == "" ? 0px : 20px) - self.width;
+        width: self.preferred-width;
+        height: parent.height;
+        text: AppState.t.recipe-added;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
     }
     amount := Text {
         x: parent.width - 24px - self.width;
@@ -69,31 +145,17 @@ component Ingredients inherits Rectangle {
         x: Grid.col-x;
         y: 104px;
         width: Grid.col-width;
-        text: RecipeState.servings != "" && RecipeState.can-add ? RecipeState.servings + " · " + AppState.t.recipe-add-hint
-            : RecipeState.can-add ? AppState.t.recipe-add-hint : RecipeState.servings;
+        text: RecipeState.about;
         font-size: Fit.text(24px);
         color: Theme.text-2;
         overflow: elide;
     }
     // Never scrolled away: a model wrote it.
-    Icon {
+    ByTheAi {
         x: Grid.col-x;
-        y: 142px;
-        width: 28px;
-        height: 28px;
-        source: Icons.information-28;
-        color: Theme.warn;
-    }
-    Text {
-        x: Grid.col-x + 40px;
-        y: 142px;
-        width: Grid.col-width - 40px;
-        height: 28px;
-        text: AppState.t.recipe-ai;
-        font-size: Fit.text(20px);
-        color: Theme.warn;
-        vertical-alignment: center;
-        overflow: elide;
+        y: 140px;
+        width: Grid.col-width;
+        words: AppState.t.recipe-ai;
     }
     flick := Flickable {
         x: Grid.col-x;
@@ -142,11 +204,20 @@ component Ingredients inherits Rectangle {
 
 component Steps inherits Rectangle {
     property <bool> finished: RecipeState.view == "finished";
-    property <length> room: 540px - 16px - 172px;
+    // The small panel's pixels are smaller to the finger.
+    property <length> key-h: Fit.scale < 1 ? 88px : 80px;
+    property <length> key-y: Grid.band-y - 16px - self.key-h;
+    property <length> room: self.key-y - 16px - 172px;
+    if !root.finished: ByTheAi {
+        x: Grid.col-x + Grid.col-width - self.width;
+        y: 106px;
+        width: min(self.wide, Grid.col-width - 220px);
+        words: AppState.t.recipe-ai-short;
+    }
     Text {
         x: Grid.col-x;
         y: 104px;
-        width: Grid.col-width;
+        width: root.finished ? Grid.col-width : 204px;
         text: RecipeState.count;
         font-size: Fit.text(28px);
         font-weight: 500;
@@ -201,31 +272,65 @@ component Steps inherits Rectangle {
         width: Grid.col-width;
         more: flick.content-y + flick.content-height > flick.height + 4px;
     }
+    // It goes on: a tap shows the rest.
+    if flick.content-y + flick.content-height > flick.height + 4px: Rectangle {
+        x: Grid.col-x + (Grid.col-width - self.width) / 2;
+        y: flick.y + flick.height - self.height + 8px;
+        width: 160px;
+        height: 64px;
+        Disc {
+            x: (parent.width - self.width) / 2;
+            y: 8px;
+            width: 48px;
+            height: 48px;
+            fill: Theme.accent-deep;
+            ring: Theme.accent;
+            Icon {
+                x: 10px;
+                y: 10px;
+                width: 28px;
+                height: 28px;
+                source: Icons.chevron-down-28;
+                color: Theme.accent;
+            }
+        }
+        TouchArea {
+            clicked => {
+                Feedback.tap();
+                flick.content-y = max(flick.height - flick.content-height, flick.content-y - flick.height * 0.7);
+            }
+        }
+    }
     property <length> pill-w: (Grid.col-width - 32px) / 3;
-    PillButton {
+    RecipeKey {
         x: Grid.col-x;
-        y: 540px;
+        y: root.key-y;
         width: root.pill-w;
+        height: root.key-h;
         label: AppState.t.recipe-ingredients;
         clicked => {
             RecipeState.recipe-action("ingredients");
         }
     }
     // The step's timer: gold while it runs, and then a tap opens the timers.
-    if RecipeState.timer != "": Chip {
+    if RecipeState.timer != "": RecipeKey {
         x: Grid.col-x + root.pill-w + 16px;
-        y: 540px;
+        y: root.key-y;
         width: root.pill-w;
+        height: root.key-h;
         label: RecipeState.timer;
-        chosen: RecipeState.timer-runs;
+        icon: Icons.timer-32;
+        with-icon: RecipeState.timer-runs;
+        lit: RecipeState.timer-runs;
         clicked => {
             RecipeState.recipe-action("timer");
         }
     }
-    if !root.finished: PillButton {
+    if !root.finished: RecipeKey {
         x: Grid.col-x + 2 * (root.pill-w + 16px);
-        y: 540px;
+        y: root.key-y;
         width: root.pill-w;
+        height: root.key-h;
         label: AppState.t.close;
         clicked => {
             RecipeState.recipe-action("close");

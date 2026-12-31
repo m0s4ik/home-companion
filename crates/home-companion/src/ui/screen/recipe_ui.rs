@@ -9,7 +9,7 @@
 use super::*;
 use crate::core::RecipeDo;
 use crate::ui::RecipeView;
-use crate::ui::recipe::{self, At, Reading, Recipe};
+use crate::ui::recipe::{self, Asked, At, Reading, Recipe};
 
 pub(super) const PAGE: &str = "recipe";
 
@@ -21,6 +21,9 @@ pub(super) struct RecipeUi {
     open: Option<Reading>,
     /// What the core was last told (UiEvent::RecipeState).
     told: (bool, bool),
+    /// The step whose timer was asked of the core, until its id comes: a second tap meanwhile is
+    /// not a second timer.
+    starting: Option<usize>,
 }
 
 impl<S: Screen> Ui<S> {
@@ -35,7 +38,7 @@ impl<S: Screen> Ui<S> {
                     ui.recipe_go(Reading::list);
                 }
                 "repeat" => ui.recipe_say(),
-                "stop" => ui.send(UiEvent::RecipeSay(String::new())),
+                "stop" => ui.send(UiEvent::RecipeQuiet),
                 "timer" => ui.recipe_timer(false),
                 "close" => ui.recipe_close(),
                 a => log::warn!("recipe: unknown action {a:?}"),
@@ -67,16 +70,25 @@ impl<S: Screen> Ui<S> {
         self.recipe_changed(false);
     }
 
-    /// The brain's event: a recipe takes the place of the one open; None: the page closes.
-    pub(super) fn recipe_event(&self, r: Option<Recipe>) {
-        let Some(r) = r else {
-            self.recipe_close();
-            return;
+    /// The brain's event: a recipe takes the place of the one open, unless it is the same.
+    pub(super) fn recipe_event(&self, asked: Asked) {
+        let r = match asked {
+            Asked::Show(r) => r,
+            Asked::Next => return self.recipe_do(RecipeDo::Next),
+            Asked::Back => return self.recipe_do(RecipeDo::Back),
+            Asked::Close => return self.recipe_close(),
         };
         log::info!(event = "recipe", steps = r.steps.len(), ingredients = r.ingredients.len(); "a recipe from the brain");
-        self.send(UiEvent::RecipeSay(String::new()));
+        self.send(UiEvent::RecipeQuiet);
         self.drop_recipe_undo();
-        self.recipe.borrow_mut().open = Some(Reading::new(r, self.now() as i64));
+        {
+            let now = self.now() as i64;
+            let mut ui = self.recipe.borrow_mut();
+            if !ui.open.as_mut().is_some_and(|o| o.again(&r, now)) {
+                ui.open = Some(Reading::new(r, now));
+                ui.starting = None;
+            }
+        }
         self.recipe_changed(true);
         self.recipe_page();
     }
@@ -153,7 +165,7 @@ impl<S: Screen> Ui<S> {
         self.recipe_changed(true);
         if self.recipe_at() == Some(At::Ingredients) {
             // They are read, not heard; a step still being said is not on the page any more.
-            self.send(UiEvent::RecipeSay(String::new()));
+            self.send(UiEvent::RecipeQuiet);
         } else {
             self.recipe_say();
         }
@@ -174,29 +186,87 @@ impl<S: Screen> Ui<S> {
     }
 
     fn recipe_say(&self) {
-        self.send(UiEvent::RecipeSay(self.recipe_words()));
+        let step = matches!(self.recipe_at(), Some(At::Step(_)));
+        self.send(UiEvent::RecipeSay {
+            words: self.recipe_words(),
+            step,
+        });
     }
 
-    /// The name of the shown step's timer ("Risotto, step 3"), and its minutes.
-    fn recipe_step_timer(&self) -> Option<(String, u64)> {
+    /// The shown step's place, its minutes, and the name its timer has ("Risotto, step 3").
+    fn recipe_step_timer(&self) -> Option<(usize, u64, String)> {
         let r = self.recipe.borrow();
         let open = r.open.as_ref()?;
+        let At::Step(step) = open.at() else {
+            return None;
+        };
         let minutes = open.shown()?.minutes?;
         let name = (self.locale.borrow().text("recipe_timer_name"))
             .replace("{i}", &open.number().to_string())
             .replace("{title}", &open.short_title());
-        Some((name, minutes))
+        Some((step, minutes, name))
+    }
+
+    /// What is left of the timer of `step`, if it runs.
+    fn recipe_timer_left(&self, step: usize) -> Option<String> {
+        let r = self.recipe.borrow();
+        let id = r.open.as_ref()?.timer(step)?;
+        let d = self.desk.borrow();
+        d.timers.iter().find(|t| t.id == id).map(|t| t.left.clone())
+    }
+
+    /// The core started the timer of `step`.
+    pub(super) fn recipe_timer_started(&self, step: usize, id: String) {
+        {
+            let mut ui = self.recipe.borrow_mut();
+            // Another recipe came meanwhile: the timer runs, it is not of a step of this one.
+            if ui.starting.take_if(|s| *s == step).is_none() {
+                return;
+            }
+            let Some(open) = ui.open.as_mut() else { return };
+            open.timer_started(step, id);
+        }
+        self.recipe_save();
+    }
+
+    /// The timers changed, or a second went by.
+    pub(super) fn recipe_timers(&self) {
+        let over = {
+            let mut r = self.recipe.borrow_mut();
+            let Some(open) = r.open.as_mut() else { return };
+            let d = self.desk.borrow();
+            open.timers_left(|id| d.timers.iter().any(|t| t.id == id))
+        };
+        if over {
+            self.recipe_save();
+        }
+        if self.screen.get_page() == PAGE {
+            self.render_recipe_timer();
+        }
+    }
+
+    fn render_recipe_timer(&self) {
+        let (text, runs) = match self.recipe_step_timer() {
+            None => (String::new(), false),
+            Some((step, minutes, _)) => match self.recipe_timer_left(step) {
+                Some(left) => (left, true),
+                None => {
+                    let l = self.locale.borrow();
+                    let n = minutes.to_string();
+                    (l.text("recipe_timer").replace("{n}", &n), false)
+                }
+            },
+        };
+        self.screen.set_recipe_timer(&text, runs);
     }
 
     /// The timer of the step shown: started, or (it runs already) the timers' page; by voice the
     /// answer is said.
     fn recipe_timer(&self, by_voice: bool) {
-        let Some((name, minutes)) = self.recipe_step_timer() else {
+        let Some((step, minutes, name)) = self.recipe_step_timer() else {
             return;
         };
-        let left = (self.desk.borrow().timers.iter())
-            .find(|t| t.name == name)
-            .map(|t| t.left.clone());
+        let left = self.recipe_timer_left(step);
         let l = self.locale.borrow();
         let said = match (&left, minutes) {
             (Some(left), _) => (l.text("reflex_timer_left_named"))
@@ -207,12 +277,21 @@ impl<S: Screen> Ui<S> {
         };
         drop(l);
         if left.is_none() {
-            self.send(UiEvent::TimerStart(minutes * 60, Some(name)));
+            if self.recipe.borrow_mut().starting.replace(step) != Some(step) {
+                self.send(UiEvent::RecipeTimer {
+                    step,
+                    seconds: minutes * 60,
+                    name,
+                });
+            }
         } else if !by_voice {
             self.screen.set_page("timers");
         }
         if by_voice {
-            self.send(UiEvent::RecipeSay(said));
+            self.send(UiEvent::RecipeSay {
+                words: said,
+                step: false,
+            });
         }
     }
 
@@ -247,7 +326,8 @@ impl<S: Screen> Ui<S> {
         if let Some(p) = self.recipe_path() {
             let _ = std::fs::remove_file(p);
         }
-        self.send(UiEvent::RecipeSay(String::new()));
+        self.recipe.borrow_mut().starting = None;
+        self.send(UiEvent::RecipeQuiet);
         self.recipe_changed(false);
         if self.screen.get_page() == PAGE {
             self.screen.set_page("home");
@@ -274,18 +354,31 @@ impl<S: Screen> Ui<S> {
 
     /// After every change: kept, drawn, told to the core.
     fn recipe_changed(&self, save: bool) {
-        if save
-            && let (Some(p), Some(open)) = (self.recipe_path(), &self.recipe.borrow().open)
+        if save {
+            self.recipe_save();
+        }
+        self.render_recipe();
+        self.refresh_home();
+        self.recipe_tell();
+    }
+
+    fn recipe_save(&self) {
+        if let (Some(p), Some(open)) = (self.recipe_path(), &self.recipe.borrow().open)
             && let Err(e) = open.save(&p)
         {
             log::warn!("recipe: {}: {e}", p.display());
         }
-        self.render_recipe();
-        self.refresh_home();
-        let now = (
-            self.recipe.borrow().open.is_some(),
-            self.recipe_step_timer().is_some(),
-        );
+    }
+
+    /// The core is told whether the recipe's words are for it: a recipe is open and in use.
+    pub(super) fn recipe_tell(&self) {
+        let used = {
+            let now = self.now() as i64;
+            let shown = self.screen.get_page() == PAGE;
+            let r = self.recipe.borrow();
+            r.open.as_ref().is_some_and(|o| shown || o.in_use(now))
+        };
+        let now = (used, used && self.recipe_step_timer().is_some());
         if std::mem::replace(&mut self.recipe.borrow_mut().told, now) != now {
             let (open, timer) = now;
             self.send(UiEvent::RecipeState { open, timer });
@@ -293,7 +386,6 @@ impl<S: Screen> Ui<S> {
     }
 
     pub(super) fn render_recipe(&self) {
-        let timer = self.recipe_step_timer();
         let r = self.recipe.borrow();
         let l = self.locale.borrow();
         let tile = r.open.as_ref().map(|open| {
@@ -304,9 +396,15 @@ impl<S: Screen> Ui<S> {
         self.screen.set_recipe_tile(&tile.unwrap_or_default());
         let Some(open) = &r.open else { return };
         let d = self.desk.borrow();
-        let left = (timer.as_ref())
-            .and_then(|(name, _)| d.timers.iter().find(|t| t.name == *name))
-            .map(|t| t.left.clone());
+        let lists = d.shopping.as_deref().unwrap_or(&[]);
+        // More lists than one: which of them.
+        let hint = match lists {
+            [] => String::new(),
+            [_] => l.text("recipe_add_hint").to_string(),
+            [first, ..] => l.text("recipe_add_hint_to").replace("{list}", &first.name),
+        };
+        let about = [open.recipe.servings.as_str(), &hint];
+        let about: Vec<&str> = about.into_iter().filter(|s| !s.is_empty()).collect();
         let total = open.recipe.steps.len();
         let at = open.at();
         let text = match (at, open.shown()) {
@@ -322,23 +420,19 @@ impl<S: Screen> Ui<S> {
                 At::Step(_) => "step",
                 At::Finished => "finished",
             },
-            servings: open.recipe.servings.clone(),
+            about: about.join(" · "),
             rows: ingredients
                 .map(|(i, x)| (x.name.clone(), x.amount.clone(), open.added(i)))
                 .collect(),
-            can_add: d.shopping.as_ref().is_some_and(|v| !v.is_empty()),
+            can_add: !lists.is_empty(),
             begun: open.begun(),
             count: recipe_count(&l, open),
             text,
             progress: open.number() as f32 / total as f32,
             last: at == At::Step(total - 1),
-            timer_runs: left.is_some(),
-            timer: match (left, timer) {
-                (Some(left), _) => left,
-                (None, Some((_, n))) => l.text("recipe_timer").replace("{n}", &n.to_string()),
-                _ => String::new(),
-            },
         });
+        drop((r, l, d));
+        self.render_recipe_timer();
     }
 
     /// The card on the home: "Recipe: Risotto", "Step 3 of 8".
@@ -350,10 +444,12 @@ impl<S: Screen> Ui<S> {
         Some((title, recipe_count(&l, open)))
     }
 
-    /// The page is on the screen, and somebody used it in the last [`RECIPE_LIT`].
+    /// The page is on the screen, and somebody used it in the last [`RECIPE_LIT`]. A finished one
+    /// is a page as the others.
     pub(super) fn recipe_lit(&self, now: Instant) -> bool {
         let touched = self.desk.borrow().touched;
         self.screen.get_page() == PAGE
+            && self.recipe_at() != Some(At::Finished)
             && touched.is_some_and(|t| now.duration_since(t) < RECIPE_LIT)
     }
 
@@ -362,6 +458,7 @@ impl<S: Screen> Ui<S> {
         let now = self.now() as i64;
         let over = (self.recipe.borrow().open.as_ref()).is_some_and(|r| r.over(now));
         if !over {
+            self.recipe_tell();
             return;
         }
         log::info!(event = "recipe_over"; "the recipe was left alone: closed");
@@ -375,19 +472,30 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// Another page: a step being said belongs to the one that was left.
-    pub(super) fn recipe_left(&self) {
-        if self.screen.get_reading() {
-            self.send(UiEvent::RecipeSay(String::new()));
+    /// Another page is shown: a step being said, or whose voice is still to come, belongs to the
+    /// one that was left.
+    pub(super) fn recipe_page_is(&self, page: &str) {
+        if self.recipe.borrow().open.is_none() {
+            return;
         }
+        if page == PAGE {
+            // Opened from its card or its tile: used again.
+            self.render_recipe();
+        } else {
+            self.send(UiEvent::RecipeQuiet);
+        }
+        self.recipe_tell();
     }
 
     /// The demos' recipe at `step` (0: the ingredients), whatever the state's files say.
-    pub(super) fn recipe_demo(&self, r: Recipe, step: usize) {
+    pub(super) fn recipe_demo(&self, r: Recipe, step: usize, timer: Option<&str>) {
         let mut open = Reading::new(r, self.now() as i64);
         open.add(1);
         for _ in 0..step {
             open.next();
+        }
+        if let Some(id) = timer {
+            open.timer_started(step - 1, id.into());
         }
         self.recipe.borrow_mut().open = Some(open);
         self.render_recipe();

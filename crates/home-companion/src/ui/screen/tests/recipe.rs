@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 
 use super::*;
 use crate::core::RecipeDo;
-use crate::ui::recipe::{FILE, Reading, Recipe, sample};
+use crate::ui::recipe::{Asked, FILE, Reading, Recipe, sample};
 use crate::ui::screen::recipe_ui::{PAGE, RECIPE_LIT};
 
 type Shown = Rc<Ui<crate::ui::sw::CompanionWindow>>;
@@ -26,15 +26,33 @@ fn told(rx: &Receiver<CoreEvent>) -> Vec<UiEvent> {
     rx.try_iter()
         .filter_map(|e| match e {
             CoreEvent::Ui(
-                e @ (UiEvent::RecipeSay(_) | UiEvent::RecipeState { .. } | UiEvent::TimerStart(..)),
+                e @ (UiEvent::RecipeSay { .. }
+                | UiEvent::RecipeQuiet
+                | UiEvent::RecipeState { .. }
+                | UiEvent::RecipeTimer { .. }
+                | UiEvent::TimerStart(..)),
             ) => Some(e),
             _ => None,
         })
         .collect()
 }
 
+const QUIET: UiEvent = UiEvent::RecipeQuiet;
+
+/// A step, said and then forgotten by the voice's cache.
 fn say(s: &str) -> UiEvent {
-    UiEvent::RecipeSay(s.into())
+    UiEvent::RecipeSay {
+        words: s.into(),
+        step: true,
+    }
+}
+
+/// A phrase of the character's.
+fn phrase(s: &str) -> UiEvent {
+    UiEvent::RecipeSay {
+        words: s.into(),
+        step: false,
+    }
 }
 
 fn touch(ui: &Shown, action: &str) {
@@ -48,7 +66,7 @@ fn count(ui: &Shown) -> String {
 fn opened(name: &str) -> (Shown, PathBuf, Receiver<CoreEvent>) {
     let (ui, dir, rx) = headless_ui_rx(name);
     ui.apply(UiCommand::View(Phase::Home));
-    ui.recipe_event(Some(risotto()));
+    ui.recipe_event(Asked::Show(risotto()));
     let _ = told(&rx);
     (ui, dir, rx)
 }
@@ -57,11 +75,11 @@ fn opened(name: &str) -> (Shown, PathBuf, Receiver<CoreEvent>) {
 fn the_event_opens_the_page_and_each_step_is_said() {
     let (ui, dir, rx) = headless_ui_rx("recipe-steps");
     ui.apply(UiCommand::View(Phase::Home));
-    ui.recipe_event(Some(risotto()));
+    ui.recipe_event(Asked::Show(risotto()));
     assert_eq!(ui.screen.get_page(), PAGE);
     assert_eq!(ui.screen.recipe().get_view(), "ingredients");
     let open = |timer| UiEvent::RecipeState { open: true, timer };
-    assert_eq!(told(&rx), [say(""), open(false)]);
+    assert_eq!(told(&rx), [QUIET, open(false)]);
     touch(&ui, "next");
     assert_eq!(told(&rx), [say("Toast the rice.")]);
     assert_eq!(count(&ui), "Step 1 of 3");
@@ -75,7 +93,7 @@ fn the_event_opens_the_page_and_each_step_is_said() {
     touch(&ui, "next");
     assert_eq!(ui.screen.recipe().get_view(), "finished");
     let end = "That was the last step: it is ready. Enjoy your meal!";
-    assert_eq!(told(&rx), [open(false), say("Serve."), say(end)]);
+    assert_eq!(told(&rx), [open(false), say("Serve."), phrase(end)]);
     // Before the first step there are the ingredients: shown, and by voice not in silence.
     for _ in 0..3 {
         touch(&ui, "back");
@@ -84,7 +102,7 @@ fn the_event_opens_the_page_and_each_step_is_said() {
     ui.apply(UiCommand::Recipe(RecipeDo::Back));
     assert_eq!(ui.screen.recipe().get_view(), "ingredients");
     let here = "Here are the ingredients. Say \"next step\" to go on.";
-    assert_eq!(told(&rx), [say(""), say(here)]);
+    assert_eq!(told(&rx), [QUIET, phrase(here)]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -115,6 +133,12 @@ fn an_ingredient_goes_on_the_first_list_once() {
         "{}",
         sent.len()
     );
+    // Which list, when there are more.
+    let about = ui.screen.recipe().get_about();
+    assert_eq!(
+        about,
+        "4 people · tap what you are missing: it goes on \"todo.food\""
+    );
     let ticked = slint::Model::row_data(&ui.screen.recipe().get_rows(), 0);
     assert!(ticked.is_some_and(|r| r.added));
     let _ = std::fs::remove_dir_all(dir);
@@ -132,27 +156,107 @@ fn the_timer_of_a_step() {
     let _ = told(&rx);
     touch(&ui, "timer");
     let name = "Risotto, step 2";
-    let start = UiEvent::TimerStart(16 * 60, Some(name.into()));
-    assert_eq!(told(&rx), std::slice::from_ref(&start));
-    ui.apply(UiCommand::Recipe(RecipeDo::Timer));
-    let set = say("Timer for 16 minutes started.");
-    assert_eq!(told(&rx), [start, set]);
-    // It runs: what is left, and a tap opens the timers.
-    ui.apply(UiCommand::Timers(vec![TimerView {
-        id: "local-0".into(),
+    let start = UiEvent::RecipeTimer {
+        step: 1,
+        seconds: 16 * 60,
         name: name.into(),
-        left: "15:59".into(),
+    };
+    assert_eq!(told(&rx), [start]);
+    // Again before the core answered: one timer only.
+    ui.apply(UiCommand::Recipe(RecipeDo::Timer));
+    assert_eq!(told(&rx), [phrase("Timer for 16 minutes started.")]);
+    let row = |id: &str, left: &str| TimerView {
+        id: id.into(),
+        name: name.into(),
+        left: left.into(),
         fraction: 1.0,
         paused: false,
         due_unix: 0.0,
-    }]));
+    };
+    // One of the same name that is not its own.
+    ui.apply(UiCommand::Timers(vec![row("local-7", "15:59")]));
+    assert!(!ui.screen.recipe().get_timer_runs());
+    ui.apply(UiCommand::RecipeTimer {
+        step: 1,
+        id: "local-0".into(),
+    });
+    ui.apply(UiCommand::Timers(vec![row("local-0", "15:59")]));
     assert_eq!(ui.screen.recipe().get_timer(), "15:59");
     assert!(ui.screen.recipe().get_timer_runs());
     ui.apply(UiCommand::Recipe(RecipeDo::Timer));
-    assert_eq!(told(&rx), [say("Risotto, step 2: 15:59 left.")]);
+    assert_eq!(told(&rx), [phrase("Risotto, step 2: 15:59 left.")]);
+    // The id is in the file: after a restart it is still this step's.
+    let kept = Reading::load(&dir.join(FILE), now_unix() as i64).unwrap();
+    assert_eq!(kept.timer(1), Some("local-0"));
+    // On another page the seconds go by without a word to it.
     touch(&ui, "timer");
     assert_eq!(ui.screen.get_page(), "timers");
-    assert_eq!(told(&rx), []);
+    ui.on_page("timers");
+    assert_eq!(told(&rx), [QUIET]);
+    ui.apply(UiCommand::Timers(vec![row("local-0", "15:58")]));
+    assert_eq!(ui.screen.recipe().get_timer(), "15:59");
+    ui.screen.set_page(PAGE);
+    ui.on_page(PAGE);
+    assert_eq!(ui.screen.recipe().get_timer(), "15:58");
+    // Over: the id may go to another timer, which is not the step's.
+    ui.apply(UiCommand::Timers(vec![]));
+    ui.apply(UiCommand::Timers(vec![row("local-0", "03:00")]));
+    assert_eq!(ui.screen.recipe().get_timer(), "Timer 16 min");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The brain's own "next" and "back" (words the reflexes do not know, other languages), and the
+/// same recipe sent again.
+#[test]
+fn the_brain_turns_the_page() {
+    let (ui, dir, rx) = opened("recipe-brain");
+    ui.recipe_event(Asked::Next);
+    ui.recipe_event(Asked::Next);
+    assert_eq!(count(&ui), "Step 2 of 3");
+    ui.recipe_event(Asked::Back);
+    assert_eq!(count(&ui), "Step 1 of 3");
+    touch(&ui, "next");
+    ui.recipe_event(Asked::Show(risotto()));
+    assert_eq!(count(&ui), "Step 2 of 3");
+    assert_eq!(ui.screen.recipe().get_view(), "step");
+    ui.recipe_event(Asked::Close);
+    let _ = told(&rx);
+    // None open: nothing.
+    ui.recipe_event(Asked::Next);
+    assert_eq!(
+        (ui.screen.get_page().as_str(), told(&rx).len()),
+        ("home", 0)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Its words are for the AI again two hours after the last use, unless the page is there; the
+/// card stays. Finished: not a bright page, and gone in ten minutes.
+#[test]
+fn its_words_and_its_end() {
+    let (ui, dir, rx) = opened("recipe-in-use");
+    let open = |open| UiEvent::RecipeState { open, timer: false };
+    let start = now_unix();
+    ui.time_for_tests.set(Some(start));
+    touch(&ui, "next");
+    ui.screen.set_page("home");
+    ui.on_page("home");
+    let _ = told(&rx);
+    ui.time_for_tests.set(Some(start + 2.0 * 3600.0 + 5.0));
+    ui.tick_clock();
+    assert_eq!(told(&rx), [open(false)]);
+    assert!(ui.recipe_card().is_some());
+    ui.screen.set_page(PAGE);
+    ui.on_page(PAGE);
+    assert_eq!(told(&rx), [open(true)]);
+    for _ in 0..3 {
+        touch(&ui, "next");
+    }
+    assert_eq!(ui.screen.recipe().get_view(), "finished");
+    assert!(!ui.recipe_lit(Instant::now()));
+    ui.time_for_tests.set(Some(start + 2.0 * 3600.0 + 700.0));
+    ui.tick_clock();
+    assert!(ui.recipe_card().is_none() && !dir.join(FILE).exists());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -181,12 +285,10 @@ fn a_conversation_leaves_it_where_it_was() {
         (PAGE, "Step 2 of 3".into())
     );
     assert_eq!(told(&rx), []);
-    // Another page while a step is read: it stops.
-    ui.apply(UiCommand::Recipe(RecipeDo::Reading));
-    ui.apply(UiCommand::View(Phase::Speaking));
+    // Another page: the step being said stops, or the one whose voice is still to come.
     ui.screen.set_page("home");
     ui.on_page("home");
-    assert_eq!(told(&rx), [say("")]);
+    assert_eq!(told(&rx), [QUIET]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -264,7 +366,7 @@ fn closed_and_taken_back() {
         open: false,
         timer: false,
     };
-    assert_eq!(told(&rx), [say(""), closed]);
+    assert_eq!(told(&rx), [QUIET, closed]);
     assert_eq!(ui.screen.timers().get_undo_text(), "Recipe closed");
     ui.screen.timers().invoke_undo_clicked();
     assert_eq!(
@@ -274,10 +376,10 @@ fn closed_and_taken_back() {
     assert!(dir.join(FILE).exists());
     // A new one while the last is waiting for its Undo: no way back over it.
     touch(&ui, "close");
-    ui.recipe_event(Some(risotto()));
+    ui.recipe_event(Asked::Show(risotto()));
     assert_eq!(ui.screen.timers().get_undo_text(), "");
     // Closed by the model.
-    ui.recipe_event(None);
+    ui.recipe_event(Asked::Close);
     assert_eq!(ui.screen.get_page(), "home");
     let _ = std::fs::remove_dir_all(dir);
 }

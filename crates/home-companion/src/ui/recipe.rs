@@ -6,7 +6,7 @@
 //! (crates/brain/src/agent/recipe.rs); here they are checked again, and a recipe that breaks one is
 //! not taken at all.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -23,6 +23,10 @@ pub const MAX_MINUTES: u64 = 600;
 pub const MAX_BYTES: usize = 20 * 1024;
 /// A recipe nobody touched for so long (seconds) is over.
 pub const KEPT_FOR: i64 = 12 * 3600;
+/// One that was finished goes this soon.
+pub const FINISHED_FOR: i64 = 600;
+/// Its reflexes are only for this long after it was used, or while its page is shown.
+pub const IN_USE_FOR: i64 = 2 * 3600;
 /// Its timers are named after it, with so much of its title.
 const TIMER_TITLE: usize = 20;
 
@@ -136,6 +140,15 @@ impl Recipe {
     }
 }
 
+/// What the brain asks (the `recipe` event).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    Show(Recipe),
+    Next,
+    Back,
+    Close,
+}
+
 /// What the page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum At {
@@ -156,6 +169,8 @@ pub struct Reading {
     listing: bool,
     /// The ingredients put on the shopping list.
     added: BTreeSet<usize>,
+    /// The timers of its steps that run, by step: their ids.
+    timers: BTreeMap<usize, String>,
     /// When it came, and the last time it was used (seconds since the epoch).
     opened: i64,
     touched: i64,
@@ -168,9 +183,31 @@ impl Reading {
             step: 0,
             listing: true,
             added: BTreeSet::new(),
+            timers: BTreeMap::new(),
             opened: now,
             touched: now,
         }
+    }
+
+    /// The model sent again the recipe that is open (asked twice, or by mistake to change step):
+    /// the reader stays where he is, what was added stays added. False: it is another one, or
+    /// this one was finished.
+    pub fn again(&mut self, r: &Recipe, now: i64) -> bool {
+        let same = r.title == self.recipe.title && r.steps == self.recipe.steps;
+        if !same || self.step >= self.recipe.steps.len() {
+            return false;
+        }
+        let had: BTreeSet<&str> = (self.added.iter())
+            .filter_map(|i| Some(self.recipe.ingredients.get(*i)?.name.as_str()))
+            .collect();
+        let now_there = r.ingredients.iter().enumerate();
+        self.added = now_there
+            .filter(|(_, x)| had.contains(x.name.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        self.recipe = r.clone();
+        self.touch(now);
+        true
     }
 
     pub fn at(&self) -> At {
@@ -231,13 +268,39 @@ impl Reading {
         self.added.insert(i).then_some(words)
     }
 
+    /// The id of the step's timer, if it runs.
+    pub fn timer(&self, step: usize) -> Option<&str> {
+        self.timers.get(&step).map(String::as_str)
+    }
+
+    pub fn timer_started(&mut self, step: usize, id: String) {
+        self.timers.insert(step, id);
+    }
+
+    /// Those that are over are forgotten: their ids go to other timers. Whether any was.
+    pub fn timers_left(&mut self, runs: impl Fn(&str) -> bool) -> bool {
+        let before = self.timers.len();
+        self.timers.retain(|_, id| runs(id));
+        self.timers.len() != before
+    }
+
     pub fn touch(&mut self, now: i64) {
         self.touched = now;
     }
 
-    /// Nobody used it for [`KEPT_FOR`]. A clock gone back (not set yet at start) is no reason.
+    /// Nobody used it for [`KEPT_FOR`], or for [`FINISHED_FOR`] past its last step. A clock gone
+    /// back (not set yet at start) is no reason.
     pub fn over(&self, now: i64) -> bool {
-        now - self.touched >= KEPT_FOR
+        let kept = match self.at() {
+            At::Finished => FINISHED_FOR,
+            _ => KEPT_FOR,
+        };
+        now.saturating_sub(self.touched) >= kept
+    }
+
+    /// Used in the last [`IN_USE_FOR`].
+    pub fn in_use(&self, now: i64) -> bool {
+        now.saturating_sub(self.touched) < IN_USE_FOR
     }
 
     /// Of its title, what its timers are named with.
@@ -253,7 +316,7 @@ impl Reading {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let v = json!({
             "recipe": self.recipe.to_json(), "step": self.step, "listing": self.listing,
-            "added": self.added, "opened": self.opened, "touched": self.touched,
+            "added": self.added, "timers": self.timers, "opened": self.opened, "touched": self.touched,
         });
         crate::keep::write(path, &v.to_string(), true)
     }
@@ -274,6 +337,7 @@ impl Reading {
                 .filter_map(|i| Some(i.as_u64()? as usize))
                 .filter(|i| *i < ingredients)
                 .collect(),
+            timers: serde_json::from_value(v.get("timers")?.clone()).ok()?,
             opened: v.get("opened")?.as_i64()?,
             touched: v.get("touched")?.as_i64()?,
             recipe,
@@ -392,12 +456,21 @@ mod tests {
         r.next();
         r.next();
         r.add(1);
+        r.timer_started(1, "local-3".into());
         r.touch(2000);
         r.save(&path).unwrap();
         assert_eq!(Reading::load(&path, 2000 + KEPT_FOR - 1), Some(r.clone()));
         assert_eq!(Reading::load(&path, 2000 + KEPT_FOR), None);
         // The clock not set yet at start.
         assert_eq!(Reading::load(&path, 0), Some(r));
+        // Times nobody could have written: no sum of theirs goes over.
+        for touched in [i64::MIN, i64::MAX] {
+            let mut far = Reading::new(risotto(), 0);
+            far.touch(touched);
+            far.save(&path).unwrap();
+            let _ = (Reading::load(&path, i64::MAX), Reading::load(&path, -2));
+            let _ = far.in_use(i64::MAX);
+        }
         // The largest recipe there may be still fits its file.
         let big = Recipe {
             steps: vec![
@@ -418,6 +491,50 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(Reading::load(&path, 0), None);
+    }
+
+    #[test]
+    fn finished_it_goes_sooner_and_unused_its_words_are_free() {
+        let mut r = Reading::new(risotto(), 0);
+        assert!(r.in_use(IN_USE_FOR - 1) && !r.in_use(IN_USE_FOR));
+        assert!(!r.over(IN_USE_FOR));
+        for _ in 0..4 {
+            r.next();
+        }
+        assert_eq!(r.at(), At::Finished);
+        assert!(!r.over(FINISHED_FOR - 1) && r.over(FINISHED_FOR));
+    }
+
+    #[test]
+    fn the_same_recipe_again_keeps_its_place() {
+        let mut r = Reading::new(risotto(), 0);
+        r.next();
+        r.next();
+        r.add(0);
+        let mut same = risotto();
+        // The model wrote the ingredients in another order.
+        same.ingredients.reverse();
+        assert!(r.again(&same, 5));
+        assert_eq!(r.at(), At::Step(1));
+        assert!(r.added(1) && !r.added(0));
+        let mut other = risotto();
+        other.steps[0].text = "Toast the rice well.".into();
+        assert!(!r.again(&other, 6));
+        // Finished: cooked again from the start.
+        r.next();
+        r.next();
+        assert!(!r.again(&same, 7));
+    }
+
+    #[test]
+    fn a_step_knows_its_timer_by_its_id() {
+        let mut r = Reading::new(risotto(), 0);
+        r.timer_started(0, "local-0".into());
+        r.timer_started(1, "local-1".into());
+        assert_eq!((r.timer(1), r.timer(2)), (Some("local-1"), None));
+        assert!(!r.timers_left(|_| true));
+        assert!(r.timers_left(|id| id == "local-1"));
+        assert_eq!((r.timer(0), r.timer(1)), (None, Some("local-1")));
     }
 
     #[test]

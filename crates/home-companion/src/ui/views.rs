@@ -351,7 +351,8 @@ pub struct RecipeView {
     pub title: String,
     /// "ingredients", "step" or "finished".
     pub view: &'static str,
-    pub servings: String,
+    /// For how many, and what a tap on an ingredient does.
+    pub about: String,
     /// (name, amount, on the shopping list).
     pub rows: Vec<(String, String, bool)>,
     /// There is a shopping list to put them on.
@@ -363,7 +364,4 @@ pub struct RecipeView {
     pub text: String,
     pub progress: f32,
     pub last: bool,
-    /// "Timer 10 min" or what is left of it ("" = none in this step).
-    pub timer: String,
-    pub timer_runs: bool,
 }
