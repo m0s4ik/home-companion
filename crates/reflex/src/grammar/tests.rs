@@ -1364,6 +1364,21 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// The phrases of the spoken test set, as words: a `p` is a command, an `n` is not.
+    #[test]
+    fn the_test_set_is_right_about_the_grammar() {
+        for (lang, set) in [
+            ("it", include_str!("../../fixtures/phrases-it.tsv")),
+            ("en", include_str!("../../fixtures/phrases-en.tsv")),
+        ] {
+            let g = alfred(lang);
+            for l in set.lines().filter(|l| l.starts_with(['p', 'n'])) {
+                let (id, text) = l.split_once('\t').unwrap();
+                assert_eq!(g.command(text).is_some(), id.starts_with('p'), "{lang} {id} {text}");
+            }
+        }
+    }
+
     #[test]
     fn alfred_grammars_stay_small() {
         // Vosk compiles the phrase list at start: keep it within reach of the device.
