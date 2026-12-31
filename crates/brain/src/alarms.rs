@@ -15,6 +15,7 @@
 //! | of `timer_change` | `{"name", "left_s", "paused"}` |
 //! | `list` | `{"alarms": [...]}` |
 //! | `cancel`, `skip_next` | `{"done": "gone"\|"skipped"\|"already_skipped"\|"stopped"\|"not_again", "time", "date"}` (`date` with the first three) |
+//! | `set_radio` (the `alarm` tool, with the radio) | `{"set": "07:00", "station": name or null}` (null: none to play, the bell) |
 //! | `snooze` | `{"snoozed_minutes": N}` |
 //!
 //! or `{"error": "no_timer"|"no_alarm"|"no_clock"|"nothing_rang"}`, `no_alarm` with the `alarms`
@@ -41,6 +42,8 @@ pub enum Action {
         name: Option<String>,
     },
     List,
+    /// A new alarm (hour, minute, days) that wakes with the radio.
+    SetRadio(u8, u8, u8),
     /// The alarm at this time.
     Cancel(u8, u8),
     SkipNext,
@@ -124,6 +127,12 @@ impl Action {
                 e["time"] = json!(format!("{h:02}:{m:02}"));
                 e
             }
+            Action::SetRadio(h, m, days) => {
+                let mut e = alarms("set_radio");
+                e["time"] = json!(format!("{h:02}:{m:02}"));
+                e["days"] = json!(days);
+                e
+            }
             Action::SkipNext => alarms("skip_next"),
             Action::Snooze(minutes) => {
                 let mut e = alarms("snooze");
@@ -199,18 +208,22 @@ fn alarms(r: &Value) -> Option<String> {
                 let v = a.get(k).and_then(Value::as_str).unwrap_or("");
                 crate::safety::sanitize(v, 40)
             };
+            let with = match a.get("station") {
+                Some(_) => format!(" with the radio ({})", s("station")),
+                None => String::new(),
+            };
             if a.get("rings_again").is_some() {
                 return format!("{} snoozed, rings again at {}", s("time"), s("rings_again"));
             }
             let days = days(a.get("days").and_then(Value::as_u64).unwrap_or(0));
             if days.is_empty() {
-                return format!("{} once, on {}", s("time"), s("next"));
+                return format!("{} once, on {}{with}", s("time"), s("next"));
             }
             let skips = match a.get("skips") {
                 Some(_) => format!(", skipped on {}", s("skips")),
                 None => String::new(),
             };
-            format!("{} {days}{skips}, next on {}", s("time"), s("next"))
+            format!("{} {days}{skips}, next on {}{with}", s("time"), s("next"))
         })
         .collect();
     (!all.is_empty()).then(|| all.join("; "))
@@ -245,6 +258,15 @@ pub fn fact(r: &Value) -> Result<Value, String> {
         return Ok(json!(match alarms(r) {
             Some(all) => format!("Alarms on: {all}."),
             None => "No alarm is on.".into(),
+        }));
+    }
+    if r.get("set").is_some() {
+        let time = s("set");
+        return Ok(json!(match r.get("station").and_then(Value::as_str) {
+            Some(_) => format!("The {time} alarm is set and wakes with {}.", s("station")),
+            None => format!(
+                "The {time} alarm is set, but with the bell: the device has no radio station to play. Say so."
+            ),
         }));
     }
     if let Some(m) = r.get("snoozed_minutes").and_then(Value::as_i64) {
@@ -322,6 +344,32 @@ mod tests {
         ] {
             assert!(ask(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_alarm_with_the_radio() {
+        let e = Action::SetRadio(7, 5, 31).event(9);
+        let sent =
+            json!({"event": "alarms", "id": 9, "action": "set_radio", "time": "07:05", "days": 31});
+        assert_eq!(e, sent);
+        let said = |station: Value| fact(&json!({"set": "07:05", "station": station})).unwrap();
+        assert_eq!(
+            said(json!("Example FM")),
+            "The 07:05 alarm is set and wakes with Example FM."
+        );
+        assert!(
+            said(Value::Null)
+                .as_str()
+                .unwrap()
+                .contains("with the bell")
+        );
+        let one = json!({"alarms": [{"time": "07:05", "days": 0, "next": "2027-01-15", "station": "Example FM"}]});
+        assert_eq!(
+            fact(&one),
+            Ok(json!(
+                "Alarms on: 07:05 once, on 2027-01-15 with the radio (Example FM)."
+            ))
+        );
     }
 
     #[test]

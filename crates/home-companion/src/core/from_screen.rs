@@ -149,10 +149,8 @@ impl Core {
                 log::info!(event = "alarm_manner"; "alarms: {m:?}");
                 self.watch.manner = m;
             }
-            UiEvent::AlarmSave(h, m, days) => {
-                let id = self.d.alarms.add(h, m, days);
-                log::info!(event = "alarm_set", id = id, days = days; "alarm {h:02}:{m:02} set");
-                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            UiEvent::AlarmSave(h, m, days, sound) => {
+                self.set_alarm((h, m), days, sound, "screen");
             }
             UiEvent::AlarmToggle(id, on) => {
                 self.d.alarms.set_on(id, on);

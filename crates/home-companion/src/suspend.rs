@@ -24,12 +24,14 @@ pub const STATE: &str = "/sys/power/state";
 pub const WAKEALARM: &str = "/sys/class/rtc/rtc0/wakealarm";
 /// The device is up this long before a timer is due (resume, Wi-Fi, the screen).
 pub const EARLY: f64 = 10.0;
+/// And this much longer before an alarm that wakes with a station: the Wi-Fi has to be there.
+const RADIO_EARLY: f64 = 35.0;
 /// The shortest alarm (the kernel needs a moment to go to sleep).
 pub const MIN_ALARM: u64 = 5;
 
 /// When the next timer or alarm rings, or the next reminder is due (`reminder`, the brain's), in
 /// seconds since the epoch, if any. An alarm with a sunrise counts from the start of it, if that
-/// is still to come (`sunrise`, minutes).
+/// is still to come (`sunrise`, minutes); one that wakes with a station, a little earlier.
 pub fn next_ring(
     timers: &Timers,
     alarms: &Alarms,
@@ -37,13 +39,18 @@ pub fn next_ring(
     reminder: Option<f64>,
     now: f64,
 ) -> Option<f64> {
+    let early = |radio: bool| if radio { RADIO_EARLY } else { 0.0 };
     let alarm = alarms.next_ring(now as i64).map(|t| {
         let light = t as f64 - sunrise as f64 * 60.0;
         if light > now { light } else { t as f64 }
     });
+    let radio = (alarms.coming(now as i64))
+        .filter(|(a, _)| a.station.is_some())
+        .map(|(_, t)| t as f64 - RADIO_EARLY);
     timers
-        .next_due()
+        .next_due_early(early)
         .into_iter()
+        .chain(radio)
         .chain(alarm)
         .chain(reminder.filter(|t| *t > now))
         .min_by(f64::total_cmp)
@@ -165,6 +172,32 @@ mod tests {
             Some(now + 9.0)
         );
         assert_eq!(next_ring(&none, &alarms, 0, Some(now - 9.0), now), None);
+    }
+
+    /// 45 seconds before the alarm, in all.
+    #[test]
+    fn an_alarm_with_a_station_wakes_the_device_earlier() {
+        let t = 1_800_000_000;
+        let n = Now::at(t + 3600);
+        let station = crate::radio::Station::from_url("https://radio.example/a");
+        let mut alarms = Alarms::in_memory();
+        alarms.add_with(n.hour as u8, n.minute as u8, 0, station.clone());
+        let (now, at) = (t as f64 + 20.0, t as f64 + 3600.0);
+        let none = Timers::in_memory();
+        assert_eq!(next_ring(&none, &alarms, 0, None, now), Some(at - 35.0));
+        assert_eq!(
+            alarm_in(now, next_ring(&none, &alarms, 0, None, now)),
+            Some(3535)
+        );
+        // The light comes first; an alarm of the bell just before it, too.
+        assert_eq!(next_ring(&none, &alarms, 30, None, now), Some(at - 1800.0));
+        // Snoozed, the same.
+        let mut timers = Timers::in_memory();
+        let id = timers.snooze_alarm("07:00".into(), 600, now);
+        let bell = Alarms::in_memory();
+        assert_eq!(next_ring(&timers, &bell, 0, None, now), Some(now + 600.0));
+        timers.wakes_with(&id, station);
+        assert_eq!(next_ring(&timers, &bell, 0, None, now), Some(now + 565.0));
     }
 
     #[test]

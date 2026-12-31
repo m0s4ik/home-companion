@@ -915,6 +915,32 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// An alarm that wakes with the radio, every five minutes; any other time is not a reflex.
+    #[test]
+    fn an_alarm_with_the_radio() {
+        let set = |hour, minute| Some(Command::AlarmSetRadio { hour, minute });
+        let it = alfred("it");
+        for (p, c) in [
+            ("svegliami alle sette con la radio", set(7, 0)),
+            ("svegliami alle sei e mezza con la radio", set(6, 30)),
+            ("svegliami alle sette e venticinque con la radio", set(7, 25)),
+            ("svegliami alle sette meno un quarto con la radio", set(6, 45)),
+            ("svegliami alle sette", Some(Command::AlarmSet { hour: 7, minute: 0 })),
+            ("svegliami alle sette e ventisei con la radio", None),
+            ("svegliami con la radio", None),
+        ] {
+            assert_eq!(it.command(p), c, "{p}");
+        }
+        let en = alfred("en");
+        for (p, c) in [
+            ("wake me up at seven with the radio", set(7, 0)),
+            ("wake me up at half past six with the radio", set(6, 30)),
+            ("wake me up at seven", Some(Command::AlarmSet { hour: 7, minute: 0 })),
+        ] {
+            assert_eq!(en.command(p), c, "{p}");
+        }
+    }
+
     /// The music off after a while, whichever it is, and not any more; "the radio off" is still at once.
     #[test]
     fn the_music_off_after_a_while() {

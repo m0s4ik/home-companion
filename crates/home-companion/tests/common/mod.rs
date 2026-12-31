@@ -566,6 +566,8 @@ pub struct Setup {
     pub other: Option<OtherDevice>,
     /// The device has a radio; how an alarm's station is played (the tests shorten it).
     pub radio: Option<home_companion::radio::player::Opts>,
+    /// The station that radio played last.
+    pub radio_last: Option<home_companion::radio::Station>,
     /// The way to it never comes up (Home Assistant refuses it).
     pub refused: bool,
 }
@@ -605,6 +607,7 @@ impl Setup {
             other: None,
             refused: false,
             radio: None,
+            radio_last: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -880,11 +883,23 @@ pub fn run_setup(setup: Setup) -> Run {
         true => FakeDevice::out_of_reach(&core_tx, says),
         false => FakeDevice::new(&core_tx, says),
     });
+    let radio_settings = setup.radio_last.as_ref().map(|last| {
+        let dir = std::env::temp_dir().join(format!(
+            "hc-radio-last-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = home_companion::settings::Settings::in_dir(&dir);
+        s.save_radio_favourites(std::slice::from_ref(last));
+        s
+    });
     let radio = setup.radio.as_ref().map(|opts| {
         home_companion::radio::Radio::with_parts(
             &Default::default(),
             player.clone(),
-            None,
+            radio_settings,
             opts.clone(),
             home_companion::feeds::http::Curl::with_program("false"),
             |_| {},

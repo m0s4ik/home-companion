@@ -46,7 +46,9 @@ mod talking;
 mod wake;
 mod waking;
 use answers::AFTER_TRANSCRIPT;
-pub use events::{CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent};
+pub use events::{
+    AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent, WakesWith,
+};
 use reflexes::MORNING_HOUR;
 pub use reflexes::RadioPlan;
 use wake::CHECK_FRAMES;

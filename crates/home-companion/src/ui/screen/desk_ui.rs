@@ -45,9 +45,12 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
-        self.screen.on_alarm_save(move |h, m, days| {
+        self.screen.on_alarm_save(move |h, m, days, sound| {
             if let Some(ui) = ui.upgrade() {
-                ui.send(UiEvent::AlarmSave(h, m, days));
+                let station = (sound.checked_sub(1))
+                    .and_then(|i| ui.radio.borrow().favourites.get(i).cloned());
+                let sound = station.map_or(AlarmSound::Bell, |s| AlarmSound::Station(Box::new(s)));
+                ui.send(UiEvent::AlarmSave(h, m, days, sound));
             }
         });
         let ui = Rc::downgrade(self);
@@ -186,6 +189,17 @@ impl<S: Screen> Ui<S> {
             l.text("plus_minute").to_string()
         };
         self.screen.set_ringing(&name, &since, alarm, &snooze);
+        let radio = d
+            .wakes_with
+            .as_ref()
+            .map_or_else(String::new, |w| match w.bell {
+                true => l
+                    .text("alarm_radio_failed")
+                    .replace("{station}", &w.station),
+                false => w.station.clone(),
+            });
+        let plays = d.wakes_with.as_ref().is_some_and(|w| !w.bell);
+        self.screen.set_ringing_radio(&radio, plays);
     }
 
     pub(super) fn refresh_timers(&self) {
@@ -226,7 +240,13 @@ impl<S: Screen> Ui<S> {
             .map(|a| AlarmLineView {
                 id: a.id,
                 time: a.time(),
-                days: crate::alarms::days_text(a.days, &l.days, |k| l.text(k).to_string()),
+                days: {
+                    let days = crate::alarms::days_text(a.days, &l.days, |k| l.text(k).to_string());
+                    match &a.station {
+                        Some(s) => format!("{days} · {}", s.name),
+                        None => days,
+                    }
+                },
                 on: a.on,
                 snoozed: String::new(),
                 skipped: a.skipped(now).map_or_else(String::new, |at| {

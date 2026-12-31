@@ -99,6 +99,8 @@ alarm_set = [
     "svegliami {time}",
     "sveglia {time}",
 ]
+# In steps of five minutes ({time:five}); any other time is for the assistant.
+alarm_set_radio = ["svegliami {time:five} con la radio"]
 alarm_cancel = ["annulla la sveglia", "togli la sveglia", "cancella la sveglia", "spegni la sveglia"]
 # With their own time in steps of five minutes ({time:of}: "delle sette e mezza"): an alarm that is there has one.
 alarm_cancel_at = ["cancella la sveglia {time:of}"]

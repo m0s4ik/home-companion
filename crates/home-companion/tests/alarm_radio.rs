@@ -229,6 +229,12 @@ fn the_bell_came(r: &Run, name: &str, (from, to): (f32, f32)) {
     );
     assert_eq!(r.views.last(), Some(&Phase::Ringing), "{name}");
     assert!(r.loudest > 0.01, "{name}: {}", r.loudest);
+    // The screen says why it is the bell.
+    let told = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::WakesWith(w) => Some(w.as_ref().map(|w| w.bell)),
+        _ => None,
+    });
+    assert_eq!(told, Some((name != "later").then_some(true)), "{name}");
 }
 
 #[test]
@@ -448,6 +454,75 @@ fn a_false_wake_over_a_station_is_a_snooze() {
     s.listen_timeout = Some(Duration::from_secs(3));
     let r = run_setup(s.utts(vec![Utt::silent()]));
     assert!(r.views.contains(&Phase::Listening) && again(&r).is_empty());
+}
+
+/// Set by voice, by the brain or on the screen: with the station "radio" would start, with the one
+/// chosen; with none to start the bell, and it is said.
+#[test]
+fn an_alarm_set_with_the_radio() {
+    use home_companion::alarm_asks::Ask;
+    use home_companion::core::{AlarmSound, CoreEvent};
+    let run = |name, last: Option<Station>, screen: fn() -> UiEvent| {
+        let f = Files::new(name, &[]);
+        let mut s = f.setup(
+            seven() - 9 * 3600,
+            6000,
+            vec![press(When::Ms(300), 0, screen)],
+        );
+        s.wake = true;
+        s.radio_last = last;
+        s.brain = Some(Box::new(|tx| {
+            let _ = tx.send(CoreEvent::Ask(1, Ask::SetRadio(9, 0, 31)));
+            Box::new(FakeBrain::default())
+        }));
+        let r = run_setup(s.utts(vec![Utt::says("svegliami alle sette e mezza con la radio")]));
+        let set: Vec<_> = Alarms::load(&f.0.join("alarms.json"))
+            .list()
+            .iter()
+            .map(|a| (a.time(), a.days, a.station.as_ref().map(|s| s.name.clone())))
+            .collect();
+        (r, set)
+    };
+    let fm = || Some("Example FM".to_string());
+    let time = |t: &str| t.to_string();
+    let (r, set) = run("set", Some(station(9)), || {
+        let jazz = Station {
+            name: "Jazz Example".into(),
+            ..station(9)
+        };
+        UiEvent::AlarmSave(8, 0, 3, AlarmSound::Station(Box::new(jazz)))
+    });
+    assert_eq!(
+        set,
+        [
+            (time("07:30"), 0, fm()),
+            (time("08:00"), 3, Some("Jazz Example".into())),
+            (time("09:00"), 31, fm()),
+        ]
+    );
+    assert_eq!(r.answers(), ["Sveglia alle 07:30 con Example FM."]);
+    let told = &r.port("alarms.result")[0]["result"];
+    assert_eq!(
+        *told,
+        serde_json::json!({"set": "09:00", "station": "Example FM"})
+    );
+
+    let (r, set) = run("set-none", None, || {
+        UiEvent::AlarmSave(8, 0, 3, AlarmSound::Bell)
+    });
+    assert_eq!(
+        set,
+        [
+            (time("07:30"), 0, None),
+            (time("08:00"), 3, None),
+            (time("09:00"), 31, None),
+        ]
+    );
+    assert_eq!(
+        r.answers(),
+        ["Sveglia alle 07:30 con la campana: non c'è una stazione radio da far suonare."]
+    );
+    assert!(r.port("alarms.result")[0]["result"]["station"].is_null());
 }
 
 /// The radio turned off on the device: the bell.

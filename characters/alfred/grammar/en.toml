@@ -48,6 +48,8 @@ timer_add = ["add {whole_duration} to the timer", "add {whole_duration} to the {
 timer_pause = ["pause the timer", "pause the {name:bare} timer"]
 timer_resume = ["resume the timer", "resume the {name:bare} timer"]
 alarm_set = ["set an alarm {time}", "set the alarm {time}", "wake me up {time}", "alarm {time}"]
+# In steps of five minutes ({time:five}); any other time is for the assistant.
+alarm_set_radio = ["wake me up {time:five} with the radio"]
 alarm_cancel = ["cancel the alarm", "delete the alarm", "turn off the alarm"]
 # With their own time in steps of five minutes ({time:of}): an alarm that is there has one.
 alarm_cancel_at = ["cancel the alarm {time:of}"]

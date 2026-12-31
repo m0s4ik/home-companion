@@ -58,6 +58,11 @@ pub enum Command {
         hour: u8,
         minute: u8,
     },
+    /// The same, waking with the radio ("svegliami alle sette con la radio").
+    AlarmSetRadio {
+        hour: u8,
+        minute: u8,
+    },
     /// Cancel the next alarm; one that repeats is skipped once.
     AlarmCancel,
     /// The same for the one at this time ("cancella la sveglia delle sette"), which may be twelve
@@ -255,7 +260,7 @@ fn table_key<'a>(t: &'a str, slot: &str) -> &'a str {
 
 /// A template with every slot replaced by each of its spoken forms. Slots: `{duration}`,
 /// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{snooze}` (those of
-/// [`SNOOZE_MINUTES`]), `{time}`, `{time:of}` (as an alarm is named by its time), `{percent}`,
+/// [`SNOOZE_MINUTES`]), `{time}`, `{time:of}` (as an alarm is named by its time), `{time:five}` (every five minutes), `{percent}`,
 /// `{name:<key>}` (the timer names that have that form; one name per template),
 /// `{sound:<key>}` (the background sounds that have that form; one per template).
 fn expand(
@@ -331,6 +336,14 @@ fn expand(
         "{time:of}",
         slots
             .times_of
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(None, Some(*v), None)))
+            .collect(),
+    );
+    cross(
+        "{time:five}",
+        slots
+            .times_five
             .iter()
             .map(|(s, v)| (s.clone(), bind(None, Some(*v), None)))
             .collect(),
@@ -506,7 +519,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             },
             _ => return Err("takes a {snooze} only".into()),
         },
-        "alarm_set" | "alarm_cancel_at" => match b {
+        "alarm_set" | "alarm_set_radio" | "alarm_cancel_at" => match b {
             Bound {
                 time: Some((hour, minute)),
                 duration: None,
@@ -514,6 +527,13 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 name: None,
                 sound: None,
             } if name == "alarm_cancel_at" => Command::AlarmCancelAt { hour, minute },
+            Bound {
+                time: Some((hour, minute)),
+                duration: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } if name == "alarm_set_radio" => Command::AlarmSetRadio { hour, minute },
             Bound {
                 time: Some((hour, minute)),
                 duration: None,

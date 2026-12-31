@@ -274,10 +274,15 @@ impl Timers {
 
     /// When the next active timer rings (seconds since the epoch), if any.
     pub fn next_due(&self) -> Option<f64> {
+        self.next_due_early(|_| 0.0)
+    }
+
+    /// The same, each `early` seconds before: given whether it wakes with a station.
+    pub fn next_due_early(&self, early: impl Fn(bool) -> f64) -> Option<f64> {
         self.list
             .iter()
             .filter(|t| t.active && !t.finished_locally)
-            .map(|t| t.due_unix)
+            .map(|t| t.due_unix - early(t.station.is_some()))
             .min_by(f64::total_cmp)
     }
 

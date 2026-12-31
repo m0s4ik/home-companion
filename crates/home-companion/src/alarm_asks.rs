@@ -17,6 +17,8 @@ use crate::timers::Change;
 pub enum Ask {
     /// The timer of this name (None: the one that rings first).
     Timer(Change, Option<String>),
+    /// A new one on these days that wakes with the radio.
+    SetRadio(u8, u8, u8),
     /// The alarms that are on.
     List,
     /// The one at this time is not to ring its next time.
@@ -44,10 +46,15 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
             Ask::Timer(change, s("name").map(|n| n.chars().take(40).collect()))
         }
         ("alarms", "list") => Ask::List,
-        ("alarms", "cancel") => {
+        ("alarms", action @ ("cancel" | "set_radio")) => {
             let (h, m) = s("time")?.split_once(':')?;
             let (h, m) = (h.parse().ok()?, m.parse().ok()?);
-            (h < 24 && m < 60).then_some(Ask::Cancel(h, m))?
+            let days = v.get("days").and_then(Value::as_u64).unwrap_or(0) as u8;
+            let ask = match action {
+                "cancel" => Ask::Cancel(h, m),
+                _ => Ask::SetRadio(h, m, days & crate::alarms::EVERY_DAY),
+            };
+            (h < 24 && m < 60).then_some(ask)?
         }
         ("alarms", "skip_next") => Ask::SkipNext,
         ("alarms", "snooze") => Ask::Snooze(match v.get("minutes") {
@@ -105,6 +112,7 @@ mod tests {
                 (18, Ask::SkipNext),
                 (19, Ask::Snooze(Some(20))),
                 (20, Ask::Snooze(None)),
+                (22, Ask::SetRadio(7, 0, 31)),
             ]
         );
         for bad in [

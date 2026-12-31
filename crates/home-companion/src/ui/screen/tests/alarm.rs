@@ -39,6 +39,70 @@ fn rows(ui: &Ui<crate::ui::sw::CompanionWindow>) -> Vec<(String, String, String)
         .collect()
 }
 
+/// New alarm: the bell, or one of the favourite stations; the row and the ringing page name it.
+#[test]
+fn a_new_alarm_wakes_with_a_station() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (ui, dir, rx) = headless_ui_rx("alarm-station");
+    let tap = |x: f32, y: f32| {
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        let w = ui.screen.window();
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+    };
+    let saved = || {
+        (asked(&rx).into_iter()).find_map(|e| match e {
+            UiEvent::AlarmSave(.., sound) => Some(sound),
+            _ => None,
+        })
+    };
+    let open = || {
+        ui.screen.set_dialog("");
+        slint::platform::update_timers_and_animations();
+        ui.screen.set_dialog("new-alarm");
+        slint::platform::update_timers_and_animations();
+    };
+    let favs = samples::radio_favourites(&ui.locale.borrow());
+    ui.on_radio_event(crate::radio::Event::Favourites(favs.clone()));
+    open();
+    tap(976.0, 595.0);
+    assert_eq!(saved(), Some(AlarmSound::Bell));
+    open();
+    tap(776.0, 487.0);
+    tap(976.0, 595.0);
+    let jazz = favs[0].clone();
+    assert_eq!(saved(), Some(AlarmSound::Station(Box::new(jazz.clone()))));
+    // The next one starts from the bell.
+    open();
+    tap(976.0, 595.0);
+    assert_eq!(saved(), Some(AlarmSound::Bell));
+
+    let mut all = crate::alarms::Alarms::in_memory();
+    all.add_with(7, 0, 31, Some(jazz.clone()));
+    ui.apply(UiCommand::Alarms(all.list().to_vec()));
+    ui.refresh_timers();
+    assert!(rows(&ui)[0].1.ends_with(&format!(" · {}", jazz.name)));
+    let t = ui.screen.timers();
+    let wakes = |bell| {
+        ui.apply(UiCommand::WakesWith(Some(crate::core::WakesWith {
+            station: jazz.name.clone(),
+            bell,
+        })));
+        (
+            t.get_ringing_radio().to_string(),
+            t.get_ringing_radio_plays(),
+        )
+    };
+    assert_eq!(wakes(false), (jazz.name.clone(), true));
+    let failed = format!("{} cannot be heard: the bell", jazz.name);
+    assert_eq!(wakes(true), (failed, false));
+    ui.apply(UiCommand::WakesWith(None));
+    assert_eq!(t.get_ringing_radio(), "");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// What rings says on its button when it rings again, and the button asks for it.
 #[test]
 fn the_ringing_page_says_how_long_the_snooze_is() {

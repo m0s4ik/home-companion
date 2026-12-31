@@ -49,6 +49,39 @@ enum Quieted {
 }
 
 impl Core {
+    /// A new alarm; the station it wakes with, if it has one.
+    pub(super) fn set_alarm(
+        &mut self,
+        (hour, minute): (u8, u8),
+        days: u8,
+        sound: AlarmSound,
+        by: &str,
+    ) -> Option<String> {
+        let station = match sound {
+            AlarmSound::Bell => None,
+            AlarmSound::Station(s) => Some(*s),
+            AlarmSound::Radio => self.d.radio.as_ref().and_then(|r| r.resume_target()),
+        };
+        let id = self.d.alarms.add_with(hour, minute, days, station);
+        let set = self.d.alarms.list().iter().find(|a| a.id == id);
+        let station = set.and_then(|a| a.station.as_ref()).map(|s| s.name.clone());
+        log::info!(event = "alarm_set", id = id, days = days, by = by, radio = station.is_some(); "alarm {hour:02}:{minute:02} set ({by})");
+        self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+        station
+    }
+
+    /// "Svegliami alle sette con la radio": with no station to play it is the bell, and he says so.
+    pub(super) fn radio_alarm_reflex(&mut self, hour: u8, minute: u8) -> String {
+        let time = format!("{hour:02}:{minute:02}");
+        match self.set_alarm((hour, minute), 0, AlarmSound::Radio, "reflex") {
+            Some(name) => self.reflex_text(
+                "reflex_alarm_set_radio",
+                &[("time", &time), ("station", &name)],
+            ),
+            None => self.reflex_text("reflex_alarm_set_no_radio", &[("time", &time)]),
+        }
+    }
+
     /// The timer of this name, or the one that rings first, is changed. None: there is none.
     fn change_timer(&mut self, change: Change, name: Option<&str>) -> Option<Changed> {
         let now = self.now();
@@ -351,6 +384,9 @@ impl Core {
         let day = crate::usage::local_day;
         let alarms = coming.into_iter().map(|(a, at)| {
             let mut v = json!({"time": a.time(), "days": a.days, "next": day(at)});
+            if let Some(s) = &a.station {
+                v["station"] = json!(s.name);
+            }
             if let Some(skip) = a.skipped(now) {
                 v["skips"] = json!(day(skip));
             }
@@ -367,6 +403,10 @@ impl Core {
                 }
                 None => json!({"error": "no_timer"}),
             },
+            Ask::SetRadio(h, m, days) => {
+                let station = self.set_alarm((h, m), days, AlarmSound::Radio, "brain");
+                json!({"set": format!("{h:02}:{m:02}"), "station": station})
+            }
             Ask::List => json!({"alarms": self.alarms_told()}),
             Ask::Cancel(h, m) => self.quiet_told(Which::Exactly(h, m)),
             Ask::SkipNext => self.quiet_told(Which::Coming),

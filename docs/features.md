@@ -194,6 +194,12 @@ Everything can be changed by voice too: "add five minutes to the timer", "pause 
 time: its row says so, and a touch there, or Undo, has it ring all the same. Said over the bell, after his name, "snooze"
 or "another ten minutes" has it ring again.
 
+An alarm can wake you with **a radio station** instead of the bell (in preview): choose one of your favourites under
+"Wakes you with" when you make it, or say "wake me up at seven with the radio" for the one played last. The station rises
+as the bell does, and says nothing over it; if it is not heard within eight seconds, or goes silent, the bell rings
+in its place, at the alarm's volume. A touch on Stop ends it; "stop", said over a station, snoozes it, for somebody on the
+radio may have said it.
+
 An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
 like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if

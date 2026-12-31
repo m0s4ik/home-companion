@@ -167,7 +167,7 @@ impl Core {
         } else if self.radio_wakes() {
             // A timer over the station is only on the card; an alarm without one wants the bell.
             if !matches!(self.waking_wanted(), Waking::Radio(_)) {
-                self.bell_instead("another alarm has the bell");
+                self.bell_instead(super::waking::OTHER_ALARM);
             }
         } else if self.bell.is_none() && !waiting {
             self.say_ringing();

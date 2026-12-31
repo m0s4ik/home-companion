@@ -34,7 +34,7 @@ use super::{
 };
 use crate::alarms::{Alarm, Manner};
 use crate::brain_link::{self, BrainLink, BrainMsg, Upcoming};
-use crate::core::{CoreEvent, MirrorInfo, Phase, UiCommand, UiEvent};
+use crate::core::{AlarmSound, CoreEvent, MirrorInfo, Phase, UiCommand, UiEvent};
 use crate::ha::hub::{HubCmd, HubMsg};
 use crate::ha::weather::Weather;
 use crate::history::History;
@@ -282,6 +282,8 @@ struct Desk {
     alarms: Vec<Alarm>,
     /// Those that rang and ring again.
     snoozed: Vec<crate::timers::Snoozed>,
+    /// The station of the alarm that rings.
+    wakes_with: Option<crate::core::WakesWith>,
     undo: Option<Undo>,
     /// The sentence heard in the conversation going on, and the answer.
     heard: String,
@@ -1459,6 +1461,10 @@ impl<S: Screen> Ui<S> {
                 self.show_music();
                 self.screen.set_music_cover(cover, paused);
                 self.refresh_home();
+            }
+            UiCommand::WakesWith(w) => {
+                self.desk.borrow_mut().wakes_with = w;
+                self.refresh_ringing();
             }
             UiCommand::MusicTimer(t) => self.show_music_timer(t),
             UiCommand::MusicSpectrum(b, p) => self.screen.set_music_spectrum(&b, &p),

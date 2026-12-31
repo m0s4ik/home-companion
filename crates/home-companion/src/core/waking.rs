@@ -49,6 +49,9 @@ pub struct RadioRang {
     pub bell: Option<(f32, &'static str)>,
 }
 
+/// Why the bell comes over a station that plays: an alarm that has none rings too.
+pub(super) const OTHER_ALARM: &str = "another alarm has the bell";
+
 /// How often a station that wakes is looked after, and gets louder.
 const LOOK: Duration = Duration::from_millis(200);
 
@@ -120,15 +123,20 @@ impl Core {
             }
         });
         let now = Instant::now();
+        let name = r.station.name.clone();
         r.playing = Some(Playing {
             session,
             failed,
             since: now,
             heard: (0, now),
         });
-        log::info!(event = "alarm_radio", percent = percent as u64; "the alarm wakes with {}", r.station.name);
+        self.ui(UiCommand::WakesWith(Some(WakesWith {
+            station: name.clone(),
+            bell: false,
+        })));
+        log::info!(event = "alarm_radio", percent = percent as u64; "the alarm wakes with {name}");
         self.summary.radio_rings.push(RadioRang {
-            station: r.station.name.clone(),
+            station: name,
             percent,
             bell: None,
         });
@@ -190,6 +198,12 @@ impl Core {
         if let (Some(p), Some(rang)) = (&r.playing, self.summary.radio_rings.last_mut()) {
             rang.bell = Some((p.since.elapsed().as_secs_f32(), why));
         }
+        self.ui(UiCommand::WakesWith((why != OTHER_ALARM).then(|| {
+            WakesWith {
+                station: r.station.name.clone(),
+                bell: true,
+            }
+        })));
         hush_radio(*r);
         // It goes on rising from where it was; risen already, the bell comes before any word.
         if self.waking_gain() >= 1.0 {
@@ -200,7 +214,11 @@ impl Core {
 
     /// Nothing wakes any more.
     pub(super) fn end_waking(&mut self) {
-        if let Waking::Radio(r) = std::mem::take(&mut self.waking) {
+        let was = std::mem::take(&mut self.waking);
+        if !matches!(was, Waking::Bell) {
+            self.ui(UiCommand::WakesWith(None));
+        }
+        if let Waking::Radio(r) = was {
             hush_radio(*r);
         }
     }

@@ -64,6 +64,31 @@ export component RingingPage inherits Rectangle {
         color: Theme.text-2;
         horizontal-alignment: center;
     }
+    // The station that wakes, or that it is the bell in its place.
+    if TimersState.ringing-radio != "": HorizontalLayout {
+        x: Grid.col-cx - self.width / 2;
+        y: 400px;
+        width: min(self.preferred-width, Grid.col-width);
+        height: 40px;
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+            Icon {
+                y: 6px;
+                width: 28px;
+                height: 28px;
+                source: TimersState.ringing-radio-plays ? Icons.radio-28 : Icons.bell-32;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: TimersState.ringing-radio;
+            font-size: Fit.text(28px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
     Text {
         x: Grid.col-x;
         y: 548px;

@@ -1009,8 +1009,13 @@ impl Brain {
                     "every_day" => 0b1111111,
                     _ => 0,
                 };
+                let radio = call.args.get("radio").and_then(Value::as_bool) == Some(true);
                 match (hm, self.hub.get()) {
                     (None, _) => Err("time: HH:MM, 24 hours".into()),
+                    // The device says with which station, or that there is none.
+                    (Some((h, m)), Some(hub)) if radio && hub.subscribers_of("alarms") > 0 => {
+                        self.alarms(crate::alarms::Action::SetRadio(h, m, days))
+                    }
                     (Some((h, m)), Some(hub)) if hub.subscribers() > 0 => {
                         hub.broadcast(&[crate::events::alarm(h, m, days)]);
                         log::info!(event = "brain_alarm"; "alarm {h:02}:{m:02} to the device");

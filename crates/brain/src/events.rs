@@ -384,6 +384,7 @@ mod tests {
             crate::alarms::Action::Snooze(Some(20)).event(19),
             crate::alarms::Action::Snooze(None).event(20),
             crate::radio::Action::Timer(45).event(21),
+            crate::alarms::Action::SetRadio(7, 0, 31).event(22),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

@@ -16,6 +16,20 @@ macro_rules! methods {
             state.set_ringing_alarm(alarm);
             state.set_snooze_label(snooze.into());
         }
+        fn set_ringing_radio(&self, text: &str, plays: bool) {
+            let state = self.global::<$m::TimersState>();
+            state.set_ringing_radio(text.into());
+            state.set_ringing_radio_plays(plays);
+        }
+        fn set_alarm_sounds(&self, names: &[String]) {
+            let state = self.global::<$m::TimersState>();
+            let v: Vec<slint::SharedString> = names.iter().map(|s| s.into()).collect();
+            // At every change of the radio: the chips stay as they are under a finger.
+            if slint::Model::iter(&state.get_alarm_sounds()).eq(v.iter().cloned()) {
+                return;
+            }
+            state.set_alarm_sounds(model!(v));
+        }
         fn set_timer_rows(&self, rows: &[TimerLineView]) {
             let v: Vec<$m::TimerRow> = rows
                 .iter()
@@ -62,13 +76,14 @@ macro_rules! methods {
         fn on_undo_clicked(&self, f: impl Fn() + 'static) {
             self.global::<$m::TimersState>().on_undo_clicked(f)
         }
-        fn on_alarm_save(&self, f: impl Fn(u8, u8, u8) + 'static) {
+        fn on_alarm_save(&self, f: impl Fn(u8, u8, u8, usize) + 'static) {
             self.global::<$m::TimersState>()
-                .on_alarm_save(move |h, m, d| {
+                .on_alarm_save(move |h, m, d, sound| {
                     f(
                         h.clamp(0, 23) as u8,
                         m.clamp(0, 59) as u8,
                         d.clamp(0, 127) as u8,
+                        sound.max(0) as usize,
                     )
                 })
         }

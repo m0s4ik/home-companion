@@ -104,12 +104,14 @@ impl Brain {
             name: "alarm",
             description: "Set an alarm clock on the device: 'svegliami alle 7', 'metti una sveglia alle \
                           14:15'. It rings on the device and shows on the home. days: '' (once, the next \
-                          time that hour comes), 'weekdays', 'weekend' or 'every_day'. Not for reminders \
+                          time that hour comes), 'weekdays', 'weekend' or 'every_day'. radio: true only when the \
+                          user wants to wake with the radio ('svegliami alle 7 con la radio'). Not for reminders \
                           with a text (schedule) nor for durations (timer).",
             parameters: obj(
                 json!({
                     "time": {"type": "string", "description": "HH:MM, 24 hours"},
-                    "days": {"type": "string", "enum": ["once", "weekdays", "weekend", "every_day"]}
+                    "days": {"type": "string", "enum": ["once", "weekdays", "weekend", "every_day"]},
+                    "radio": {"type": "boolean"}
                 }),
                 &["time"],
             ),

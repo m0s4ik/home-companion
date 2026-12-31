@@ -39,6 +39,11 @@ export global TimersState {
     in property <string> sunrise-text: "Off";
     // An alarm rings, not a timer.
     in property <bool> ringing-alarm: false;
+    // The station that wakes ("" = the bell), or that it could not be heard.
+    in property <string> ringing-radio: "";
+    in property <bool> ringing-radio-plays: false;
+    // What a new alarm may wake with besides the bell (the favourite stations).
+    in property <[string]> alarm-sounds: [];
     in property <[TimerRow]> timer-rows: [];
     in property <[AlarmRow]> alarm-rows: [];
     // The days of the week, Monday first, one letter or two ("L", "M"…).
@@ -50,7 +55,8 @@ export global TimersState {
     callback timer-pause(string);
     callback timer-cancel(string);
     callback undo-clicked();
-    callback alarm-save(int, int, int);
+    // Hour, minute, days, what it wakes with.
+    callback alarm-save(int, int, int, int);
     callback alarm-toggled(int, bool);
     callback alarm-delete(int);
     // "Skipped" touched: it rings that time too.

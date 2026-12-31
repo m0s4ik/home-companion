@@ -27,6 +27,9 @@ pub struct Slots {
     /// named ("delle sette e mezza", "at half past seven"). Italian and English only. Without
     /// those that are only of the morning: who says "delle sette" may mean 19:00.
     pub times_of: Vec<(String, (u8, u8))>,
+    /// The `{time:five}` slot: the `times` in steps of five minutes, said as they are ("alle sette e
+    /// mezza"), for templates that have others like them. Italian and English only.
+    pub times_five: Vec<(String, (u8, u8))>,
 }
 
 /// How long a ringing alarm is put off by voice, in minutes: what the settings offer (the body's
@@ -277,6 +280,7 @@ fn italian() -> Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, it_number, "minuti"),
         snooze: snooze(it_number, "minuti"),
+        times_five: times_of(&t, &[], str::to_string),
         times_of: times_of(&t, &[" di mattina", " di notte"], |s| {
             // "alle sette", "all'una", "a mezzanotte".
             match (s.strip_prefix("all"), s.strip_prefix("a ")) {
@@ -417,6 +421,7 @@ fn english() -> Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, en_number, "minutes"),
         snooze: snooze(en_number, "minutes"),
+        times_five: times_of(&t, &[], str::to_string),
         times_of: times_of(&t, &[" in the morning"], str::to_string),
         durations: d,
         times: t,
@@ -616,6 +621,7 @@ fn dutch() -> Slots {
         sleep: sleep(&d, nl_number, "minuten"),
         snooze: snooze(nl_number, "minuten"),
         times_of: Vec::new(),
+        times_five: Vec::new(),
         durations: d,
         times: t,
         percents: p,
@@ -835,6 +841,7 @@ fn german() -> Slots {
         sleep: sleep(&d, de_number, "minuten"),
         snooze: snooze(de_number, "minuten"),
         times_of: Vec::new(),
+        times_five: Vec::new(),
         durations: d,
         times: t,
         percents: p,

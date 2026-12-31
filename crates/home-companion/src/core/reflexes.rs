@@ -669,12 +669,11 @@ impl Core {
             }
             Reflex::AlarmSet { hour, minute } => {
                 let (hour, minute) = (*hour, *minute);
-                let id = self.d.alarms.add(hour, minute, 0);
-                log::info!(event = "alarm_set", id = id, days = 0, by = "reflex"; "alarm {hour:02}:{minute:02} set (reflex)");
-                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+                self.set_alarm((hour, minute), 0, AlarmSound::Bell, "reflex");
                 let time = format!("{hour:02}:{minute:02}");
                 self.reflex_text("reflex_alarm_set", &[("time", &time)])
             }
+            Reflex::AlarmSetRadio { hour, minute } => self.radio_alarm_reflex(*hour, *minute),
             Reflex::AlarmCancel => self.quiet_reflex(Which::Next),
             Reflex::AlarmCancelAt { hour, minute } => self.quiet_reflex(Which::At(*hour, *minute)),
             Reflex::AlarmSkip => self.quiet_reflex(Which::Coming),
@@ -822,7 +821,7 @@ impl Core {
         let cue_name: Option<&'static str> = match &cmd {
             Reflex::Time => Some("time"),
             Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
-            Reflex::AlarmSet { .. } => Some("alarm_set"),
+            Reflex::AlarmSet { .. } | Reflex::AlarmSetRadio { .. } => Some("alarm_set"),
             Reflex::Snooze { .. } => Some("alarm_set"),
             Reflex::AlarmList => Some("done"),
             Reflex::TimerCancel { .. }

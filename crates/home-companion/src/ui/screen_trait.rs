@@ -157,6 +157,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_wave(&self, bars: &[f32]);
     /// What rings: its name, how long ago, whether an alarm, the button that rings it again later.
     fn set_ringing(&self, name: &str, since: &str, alarm: bool, snooze: &str);
+    /// The station that wakes, or (`plays` false) that it could not be heard; "": the bell's own.
+    fn set_ringing_radio(&self, text: &str, plays: bool);
+    /// What a new alarm may wake with besides the bell: the favourites' names.
+    fn set_alarm_sounds(&self, names: &[String]);
     /// The due reminder full screen (shown, title, its words, when it was for, "in 10 min").
     fn set_notice(&self, shown: bool, title: &str, text: &str, when: &str, later: &str);
     /// (kind, text): "sep", "user", "character".
@@ -326,7 +330,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_timer_cancel(&self, f: impl Fn(String) + 'static);
     fn on_undo_clicked(&self, f: impl Fn() + 'static);
     /// Hour, minute, days (bit 0 = Monday).
-    fn on_alarm_save(&self, f: impl Fn(u8, u8, u8) + 'static);
+    /// Hour, minute, days, and which of [`Screen::set_alarm_sounds`] (0: the bell).
+    fn on_alarm_save(&self, f: impl Fn(u8, u8, u8, usize) + 'static);
     fn on_alarm_toggled(&self, f: impl Fn(u32, bool) + 'static);
     /// "Skipped" touched: it rings that time too.
     fn on_alarm_unskip(&self, f: impl Fn(u32) + 'static);

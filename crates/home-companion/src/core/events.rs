@@ -5,6 +5,23 @@
 
 use super::*;
 
+/// What a new alarm wakes with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AlarmSound {
+    Bell,
+    Station(Box<crate::radio::Station>),
+    /// The station "radio" would start: the one on, the last one, the first favourite; with none
+    /// the bell.
+    Radio,
+}
+
+/// The station of an alarm that rings; `bell`: it could not be heard, and the bell rings instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakesWith {
+    pub station: String,
+    pub bell: bool,
+}
+
 /// What the screen sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiEvent {
@@ -86,7 +103,7 @@ pub enum UiEvent {
     /// How the alarms wake somebody (the screen saves it): from the next ringing on.
     Alarms(crate::alarms::Manner),
     /// A new alarm: hour, minute, days (bit 0 = Monday; 0 = once).
-    AlarmSave(u8, u8, u8),
+    AlarmSave(u8, u8, u8, AlarmSound),
     AlarmToggle(u32, bool),
     /// Delete an alarm (after the 5 s chip).
     AlarmDelete(u32),
@@ -292,6 +309,8 @@ pub enum UiCommand {
     Intercom(Option<crate::intercom::View>),
     /// What the intercom's widget shows: the other rooms, the last message.
     IntercomHome(crate::intercom::Home),
+    /// The station of the alarm that rings (None: the bell's own).
+    WakesWith(Option<WakesWith>),
     /// The music's timer (None: it plays on).
     MusicTimer(Option<super::MusicOff>),
     /// The music page's spectrum: band levels and peaks, 0..1.

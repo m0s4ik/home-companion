@@ -3,7 +3,7 @@
 
 // Timers and alarms, and the dialogs that make them.
 
-import { BareButton, Chip, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { BareButton, Chip, Feedback, Icon, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { AlarmLine, TimerLine } from "../design/lines.slint";
@@ -247,15 +247,57 @@ export component NewTimerDialog inherits Dialog {
     }
 }
 
+// What an alarm wakes with: a glyph and a name, as wide as the name (long ones end in "…").
+component SoundChip inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> chosen;
+    callback clicked();
+    width: 24px + 28px + 12px + min(name.preferred-width, 260px) + 24px;
+    height: 64px;
+    border-radius: 32px;
+    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
+    border-width: 2px;
+    border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
+    Icon {
+        x: 24px;
+        y: 18px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.chosen ? Theme.accent : Theme.text-2;
+    }
+    name := Text {
+        x: 64px;
+        width: parent.width - 88px;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.chosen ? Theme.accent : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
 export component NewAlarmDialog inherits Dialog {
     property <int> hour: 7;
     property <int> minute: 0;
     // Bit i (Monday = 0) set: the alarm rings that day.
     property <int> days: 31;
+    // What it wakes with: the bell, then the favourite stations.
+    property <int> sound: 0;
+    property <bool> sounds: TimersState.alarm-sounds.length > 0;
     title: AppState.t.new-alarm;
     cancel: AppState.t.cancel;
     confirm: AppState.t.save;
-    content-height: 64px + 24px + 64px;
+    content-height: 64px + 24px + 64px + (root.sounds ? 24px + 32px + 8px + 64px : 0px);
     Stepper {
         x: 48px;
         y: 0;
@@ -297,10 +339,50 @@ export component NewAlarmDialog inherits Dialog {
             root.days = root.days + (self.on ? -1 : 1) * pow(2, i);
         }
     }
+    if root.sounds: Text {
+        x: 48px;
+        y: 176px;
+        width: 672px - 96px;
+        height: 32px;
+        text: AppState.t.alarm-wakes-with;
+        font-size: Fit.text(22px);
+        color: Theme.text-3;
+        vertical-alignment: center;
+    }
+    // One row, scrolled sideways: as many as the favourites are.
+    if root.sounds: Flickable {
+        x: 2px;
+        y: 216px;
+        width: 672px - 4px;
+        height: 64px;
+        content-width: max(self.width, sounds-row.preferred-width);
+        sounds-row := HorizontalLayout {
+            spacing: 12px;
+            padding-left: 38px;
+            padding-right: 38px;
+            alignment: start;
+            SoundChip {
+                label: AppState.t.alarm-bell;
+                icon: Icons.bell-32;
+                chosen: root.sound == 0;
+                clicked => {
+                    root.sound = 0;
+                }
+            }
+            for s[i] in TimersState.alarm-sounds: SoundChip {
+                label: s;
+                icon: Icons.radio-28;
+                chosen: root.sound == i + 1;
+                clicked => {
+                    root.sound = i + 1;
+                }
+            }
+        }
+    }
     answered(yes) => {
         AppState.dialog = "";
         if (yes) {
-            TimersState.alarm-save(root.hour, root.minute, root.days);
+            TimersState.alarm-save(root.hour, root.minute, root.days, root.sound);
         }
     }
 }

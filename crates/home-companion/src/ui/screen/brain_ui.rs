@@ -520,7 +520,12 @@ impl<S: Screen> Ui<S> {
             self.send(UiEvent::DoNotDisturb(until));
         }
         for (h, m, days) in alarms {
-            self.send(UiEvent::AlarmSave(h, m, days));
+            self.send(UiEvent::AlarmSave(
+                h,
+                m,
+                days,
+                crate::core::AlarmSound::Bell,
+            ));
         }
         if events_seen && !home {
             self.refresh_home();

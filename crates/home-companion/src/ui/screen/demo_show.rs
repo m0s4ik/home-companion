@@ -376,7 +376,18 @@ impl<S: Screen> Ui<S> {
                 desk.alarms = all.list().to_vec();
             }
             desk.ringing = vec![(eggs.clone(), "timer".into())];
-            if d.alarm == "rings" {
+            if d.alarm == "radio" {
+                let l = self.locale.borrow();
+                desk.alarms[0].station = samples::radio_favourites(&l).into_iter().next();
+            }
+            if d.alarm == "rings-radio" {
+                let l = self.locale.borrow();
+                desk.wakes_with = Some(crate::core::WakesWith {
+                    station: samples::radio_favourites(&l).remove(0).name,
+                    bell: false,
+                });
+            }
+            if d.alarm.starts_with("rings") {
                 desk.ringing = vec![("07:00".into(), "alarm".into())];
             }
             if d.alarm == "snoozed" {

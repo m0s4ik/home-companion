@@ -138,7 +138,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 253] = [
+pub const DEMO_STATES: [&str; 256] = [
     "home",
     "cards",
     "cards-setup",
@@ -152,6 +152,9 @@ pub const DEMO_STATES: [&str; 253] = [
     "audio-down",
     "ringing",
     "ringing-alarm",
+    "ringing-alarm-radio",
+    "alarm-radio",
+    "new-alarm-radio",
     "alarm-snoozed",
     "alarm-skipped",
     "alarm-settings",
@@ -1229,6 +1232,22 @@ impl Demo {
                 phase: Phase::Ringing,
                 alarm: "rings",
                 ..home
+            },
+            // An alarm that wakes with a station: ringing, in the list, being made.
+            "ringing-alarm-radio" => Demo {
+                phase: Phase::Ringing,
+                alarm: "rings-radio",
+                ..home
+            },
+            "alarm-radio" => Demo {
+                alarm: "radio",
+                ..page("timers")
+            },
+            "new-alarm-radio" => Demo {
+                dialog: "new-alarm",
+                radio: 2,
+                alarm: "sounds",
+                ..page("timers")
             },
             "alarm-snoozed" => Demo {
                 alarm: "snoozed",
