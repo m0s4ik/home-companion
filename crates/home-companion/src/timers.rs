@@ -596,7 +596,7 @@ mod tests {
         assert!(t.rows(1000.0).is_empty() && t.named("07:00").is_empty());
         assert!(!t.in_final_seconds(1595.0) && t.next_timer().is_none());
         assert_eq!(t.next_due(), Some(1600.0));
-        assert_eq!(t.due(1600.0), [id.clone()]);
+        assert_eq!(t.due(1600.0), std::slice::from_ref(&id));
         t.mark_rung(&id);
         assert!(t.snoozed().is_empty(), "it rings");
     }

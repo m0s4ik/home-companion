@@ -984,10 +984,7 @@ fn an_alarm_in_a_call_rings_and_leaves_the_call() {
     // The other room hung up, not the Stop.
     assert_eq!(signals(&r), ["ringing", "accept"]);
     let s = shown(&r);
-    assert!(
-        matches!(s.last(), Some(None | Some(Shown::Ended { .. }))),
-        "{s:?}"
-    );
+    assert!(matches!(s.last(), Some(None | Some(Shown::Ended))), "{s:?}");
 }
 
 /// A timer rings: the message plays when it is silent again, not over the bell.
