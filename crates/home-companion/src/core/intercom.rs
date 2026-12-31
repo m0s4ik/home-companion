@@ -791,6 +791,7 @@ impl Core {
             || self.checking.is_some()
             || self.asking_voice.is_some()
             || self.bell.is_some()
+            || self.radio_wakes()
             || self.ring_speech.is_some()
         {
             return;

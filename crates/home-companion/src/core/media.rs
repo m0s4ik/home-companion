@@ -258,6 +258,7 @@ impl Core {
     pub(super) fn speaker_busy(&self) -> bool {
         self.phase.in_conversation()
             || self.bell.is_some()
+            || self.radio_wakes()
             || self.replay.is_some()
             || self.ring_speech.is_some()
             || self.conv.as_ref().is_some_and(|c| c.stream.is_some())

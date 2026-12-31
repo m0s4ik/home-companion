@@ -193,7 +193,12 @@ pub(crate) struct Shared {
     child: Mutex<Option<Child>>,
     stream: Mutex<Option<Arc<audio::Stream>>>,
     gain: AtomicU32,
+    /// The packets that went to the speaker and were not silence.
+    sounds: AtomicU32,
 }
+
+/// A packet whose loudest sample is under this is silence (-54 dB: no programme stays there).
+const SILENCE: f32 = 0.002;
 
 impl Shared {
     fn stopped(&self) -> bool {
@@ -233,6 +238,7 @@ impl Session {
             child: Mutex::new(None),
             stream: Mutex::new(None),
             gain: AtomicU32::new(gain.to_bits()),
+            sounds: AtomicU32::new(0),
         });
         let s = shared.clone();
         let report: Arc<dyn Fn(Report) + Send + Sync> = Arc::new(report);
@@ -249,6 +255,19 @@ impl Session {
         self.shared.gain.store(g.to_bits(), Ordering::Relaxed);
         if let Some(s) = lock(&self.shared.stream).as_ref() {
             s.set_gain(g);
+        }
+    }
+
+    /// How many packets it played that were not silence: it grows while the station is heard.
+    pub fn sounds(&self) -> u32 {
+        self.shared.sounds.load(Ordering::Relaxed)
+    }
+
+    /// Silence now, without waiting for the thread as [`Session::stop`] and dropping it do.
+    pub fn silence(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(s) = lock(&self.shared.stream).take() {
+            s.abort();
         }
     }
 
@@ -807,6 +826,9 @@ fn decode(
             }
             if stream.push(&pcm).is_err() {
                 return End::Stopped;
+            }
+            if samples.iter().any(|s| s.abs() >= SILENCE) {
+                shared.sounds.fetch_add(1, Ordering::Relaxed);
             }
             if playing_since.is_none() {
                 playing_since = Some(Instant::now());

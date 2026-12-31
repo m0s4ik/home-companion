@@ -3,6 +3,7 @@
 
 //! The timers and alarms that ring.
 
+use super::waking::Waking;
 use super::*;
 
 /// What the core keeps of the alarms besides their list.
@@ -44,7 +45,7 @@ const RISE_DB: f32 = 18.0;
 const ALARM_FLOOR: u8 = 50;
 
 /// How much under the alarm's volume its bell sounds `since` its start (dB), even steps to the ear.
-fn risen(since: Duration, rise: Duration) -> f32 {
+pub(super) fn risen(since: Duration, rise: Duration) -> f32 {
     if since >= rise {
         return 0.0;
     }
@@ -152,6 +153,7 @@ impl Core {
         if only_timers && self.alarm_until.is_some() {
             // From here on it sounds as an alarm, also if a timer was ringing.
             self.hush();
+            self.waking = self.waking_wanted();
             let lead =
                 (self.d.volume.as_mut()).map_or(Duration::ZERO, |v| v.alarm_begins(ALARM_FLOOR));
             let rise = match self.watch.manner.rising {
@@ -162,6 +164,11 @@ impl Core {
             // Softly the bell alone; the words once it has risen.
             self.rise = Some((at, rise));
             self.bell_at = Some(at);
+        } else if self.radio_wakes() {
+            // A timer over the station is only on the card; an alarm without one wants the bell.
+            if !matches!(self.waking_wanted(), Waking::Radio(_)) {
+                self.bell_instead("another alarm has the bell");
+            }
         } else if self.bell.is_none() && !waiting {
             self.say_ringing();
         }
@@ -178,6 +185,7 @@ impl Core {
         if let Some(s) = self.ring_speech.take() {
             s.abort();
         }
+        self.end_waking();
         self.ring_wait = None;
         self.bell_at = None;
         self.rise = None;
@@ -216,6 +224,9 @@ impl Core {
         self.speaking_text.clear();
         self.speaking_since = None;
         self.speaking_len = None;
+        if self.start_radio_ring() {
+            return;
+        }
         if self.bell.is_none() && self.phase == Phase::Ringing {
             let player = self.ring_player();
             let percent = self.d.volume.as_ref().map_or(100, |v| v.alarm_percent());

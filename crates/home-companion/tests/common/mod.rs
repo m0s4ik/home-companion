@@ -562,6 +562,8 @@ pub struct Setup {
     pub voice: bool,
     /// Another device hears the wake word too (None: the setting is off).
     pub other: Option<OtherDevice>,
+    /// The device has a radio; how an alarm's station is played (the tests shorten it).
+    pub radio: Option<home_companion::radio::player::Opts>,
     /// The way to it never comes up (Home Assistant refuses it).
     pub refused: bool,
 }
@@ -599,6 +601,7 @@ impl Setup {
             voice: false,
             other: None,
             refused: false,
+            radio: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -873,6 +876,16 @@ pub fn run_setup(setup: Setup) -> Run {
         true => FakeDevice::out_of_reach(&core_tx, says),
         false => FakeDevice::new(&core_tx, says),
     });
+    let radio = setup.radio.as_ref().map(|opts| {
+        home_companion::radio::Radio::with_parts(
+            &Default::default(),
+            player.clone(),
+            None,
+            opts.clone(),
+            home_companion::feeds::http::Curl::with_program("false"),
+            |_| {},
+        )
+    });
     let deps = Deps {
         presence,
         sender: server.sender(),
@@ -907,7 +920,7 @@ pub fn run_setup(setup: Setup) -> Run {
         music: None,
         sendspin: None,
         sendspin_start: None,
-        radio: None,
+        radio,
         sounds,
         voice: setup
             .voice
@@ -928,6 +941,13 @@ pub fn run_setup(setup: Setup) -> Run {
         alarm_rise: setup.alarm_rise,
         ..Default::default()
     };
+    if let Some(opts) = setup.radio {
+        // The tests' own times, unless they are the device's.
+        if opts.connect_deadline < core_cfg.alarm_radio.connect_deadline {
+            core_cfg.alarm_silence = Duration::from_secs(2);
+        }
+        core_cfg.alarm_radio = opts;
+    }
     if let Some(t) = setup.think_timeout {
         core_cfg.think_timeout = t;
     }

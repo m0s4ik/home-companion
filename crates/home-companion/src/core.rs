@@ -44,6 +44,7 @@ mod ringing;
 mod sendspin;
 mod talking;
 mod wake;
+mod waking;
 use answers::AFTER_TRANSCRIPT;
 pub use events::{CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent};
 use reflexes::MORNING_HOUR;
@@ -57,6 +58,7 @@ pub use music_timer::{MAX_MUSIC_TIMER, MusicOff};
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
 pub use sendspin::sendspin_events;
+pub use waking::RadioRang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HaLink {
@@ -121,6 +123,10 @@ pub struct CoreConfig {
     pub alarm_ring: Duration,
     /// How long the bell of an alarm takes to rise to its volume (if so chosen).
     pub alarm_rise: Duration,
+    /// How an alarm's station is played, and how long it has before the bell comes instead.
+    pub alarm_radio: crate::radio::player::Opts,
+    /// How long it may be silent.
+    pub alarm_silence: Duration,
     /// How long a minute of the music's timer lasts (shorter in the tests).
     pub music_minute: Duration,
     /// The time the timers and the alarms go by.
@@ -163,6 +169,8 @@ impl Default for CoreConfig {
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
             alarm_rise: ringing::RISE,
+            alarm_radio: waking::alarm_radio(),
+            alarm_silence: Duration::from_secs(5),
             music_minute: Duration::from_secs(60),
             clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
@@ -194,6 +202,8 @@ pub struct Summary {
     pub cues: Vec<&'static str>,
     /// Each time the bell began: the volume that sounded (percent) and how much under it (dB).
     pub bells: Vec<(u8, f32)>,
+    /// The alarms that woke with a station, or tried to.
+    pub radio_rings: Vec<RadioRang>,
     /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
     pub suspends: Vec<Option<u64>>,
 }
@@ -423,6 +433,8 @@ pub struct Core {
     last_rows: Vec<TimerView>,
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
+    /// What sounds of it (core/waking.rs).
+    waking: waking::Waking,
     watch: ringing::Watch,
     /// What was ringing when this conversation began (ringing.rs).
     rang: Vec<ringing::Rang>,
@@ -615,6 +627,7 @@ impl Core {
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
             alarm_until: None,
+            waking: Default::default(),
             watch: Default::default(),
             rang: Vec::new(),
             last_stats: Instant::now(),
@@ -756,6 +769,9 @@ impl Core {
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.radio_ring_deadline() {
+                until = until.min(d);
+            }
             if let Some(d) = self.music_timer_deadline() {
                 until = until.min(d);
             }
@@ -789,6 +805,7 @@ impl Core {
                 self.intercom_sync();
             }
             self.music_timer_step();
+            self.radio_ring_step();
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
                 self.ring_wait = None;
