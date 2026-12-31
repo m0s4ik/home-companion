@@ -246,6 +246,8 @@ pub struct Utt {
     /// `final_text` again).
     pub then: Vec<&'static str>,
     pub conf: f32,
+    /// How long the results take.
+    pub takes: Duration,
     /// The helper dies once it got this much audio.
     pub lost_at: Option<f32>,
 }
@@ -259,6 +261,7 @@ impl Utt {
             final_text: Some(text),
             then: Vec::new(),
             conf: 1.0,
+            takes: Duration::ZERO,
             lost_at: None,
         }
     }
@@ -270,6 +273,7 @@ impl Utt {
             final_text: Some(""),
             then: Vec::new(),
             conf: 1.0,
+            takes: Duration::ZERO,
             lost_at: None,
         }
     }
@@ -389,13 +393,22 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
                             end: a + (i + 1) as f32 * d,
                         })
                         .collect();
-                    emit(CoreEvent::Reflex(ReflexEvent::Result {
+                    let result = CoreEvent::Reflex(ReflexEvent::Result {
                         id,
                         endpoint: false,
                         text: text.to_string(),
                         words,
                         ms: 3.0,
-                    }));
+                    });
+                    if u.takes.is_zero() {
+                        emit(result);
+                    } else {
+                        let tx = self.tx.lock().unwrap().clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(u.takes);
+                            let _ = tx.send(result);
+                        });
+                    }
                 }
             }
             Request::Verify { id, .. } => {

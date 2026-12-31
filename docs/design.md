@@ -399,7 +399,8 @@ poses, colours, phrases and sounds at run time.
   *Never* leaves it to the screen; *Automatic*, the default, plays it after the wake word only to who stops there
   (`core/listen_sound.rs`). There it plays after 0.7 s of silence counted from the end of the name, about 1 s after the
   detection: as long a pause as the one that ends a sentence, so somebody who goes on is not talked over and the sound is
-  not in the recording, while who waits for a sign still gets it. When he opens the microphone himself, and for Talk, it
+  not in the recording, while who waits for a sign still gets it. After a sound too short to be somebody who goes on it
+  waits until the reflexes have said whether it was a word. When he opens the microphone himself, and for Talk, it
   plays at once: nobody has spoken yet. So it does with the device's own music on, which even lowered leaves no pause to
   hear. A television or people talking nearby are taken for somebody who goes on: no sound, only the screen; *Always* is
   for such a room. In all three the listening page and pose appear when the wake check has kept the

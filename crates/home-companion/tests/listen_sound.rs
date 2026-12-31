@@ -10,6 +10,7 @@ mod common;
 use common::*;
 use home_companion::core::Phase;
 use home_companion::settings::ListenSound::{self, Always, Auto, Never};
+use std::time::Duration;
 use wyoming::fake_ha::{Scenario, Step, answer_wav};
 
 const ALL: [ListenSound; 3] = ListenSound::ALL;
@@ -212,6 +213,39 @@ fn l09_with_his_own_music_it_does_not_wait() {
         answered(&r, s);
         assert_eq!(r.cues("wake"), cues, "{s:?}");
     }
+}
+
+/// A word shorter than what counts as somebody going on, after the end of the name: the reflexes
+/// say whether it was one.
+#[test]
+fn l10_a_short_word_after_the_name_has_no_sound_over_its_end() {
+    let short = [(0.0, 0.3), (0.5, 0.62)];
+    let r = run_setup(
+        Setup::new(quiet_house(), vec![])
+            .utts(vec![Utt {
+                takes: Duration::from_millis(60),
+                ..Utt::says("che ore sono").speech(&short)
+            }])
+            .sound(Auto)
+            .wake(),
+    );
+    clean(&r, Auto);
+    assert_eq!(r.outcomes(), [("wake".to_string(), "reflex".to_string())]);
+    assert_eq!(r.cues("wake"), 0);
+    // It was none: the sound, and the words after it.
+    let utt = Utt {
+        then: vec!["", "che tempo fa domani"],
+        takes: Duration::from_millis(60),
+        ..Utt::says("").speech(&[short[0], short[1], (1.6, 2.3), (3.2, 4.6)])
+    };
+    let r = run_setup(
+        Setup::new(house(command(1200)), vec![])
+            .utts(vec![utt])
+            .sound(Auto)
+            .wake(),
+    );
+    answered(&r, Auto);
+    assert_eq!(r.cues("wake"), 1);
 }
 
 /// The wake word over his answer, then a pause: the same.

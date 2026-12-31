@@ -55,11 +55,22 @@ impl Core {
         now
     }
 
-    /// The next samples of the utterance, before anything else looks at them.
+    /// The next samples of the utterance, once the reflexes have had them. After more than the end of
+    /// the name, a short word maybe, they are asked what it was: until they answer the pause goes on.
     pub(super) fn wait_for_cue(&mut self, samples: &[i16]) {
         let Some(pause) = self.cue_wait.as_mut().and_then(|w| w.push(samples)) else {
             return;
         };
+        let asked = |g: &Gate| {
+            let sound = g
+                .vad
+                .span()
+                .is_some_and(|(_, b)| b > reflex::vad::WAKE_TAIL_S);
+            sound && g.want.is_none() && g.st.as_ref().is_some_and(|st| st.end_sent())
+        };
+        if pause && self.gate.as_ref().is_some_and(asked) {
+            return;
+        }
         self.cue_wait = None;
         // Sent already, its speech over: nobody is listened to any more.
         let over = |g: &Gate| g.want.is_some_and(|w| w.over);

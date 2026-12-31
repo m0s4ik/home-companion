@@ -430,11 +430,14 @@ impl Core {
         if self.d.intercom.is_some() && self.said.len() < RETRY_KEEP_MAX * 2 {
             self.said.extend_from_slice(&f.samples);
         }
-        self.wait_for_cue(&f.samples);
         if self.gate.is_some() {
             self.on_mic_gated(&f);
+            if self.phase == Phase::Listening {
+                self.wait_for_cue(&f.samples);
+            }
             return;
         }
+        self.wait_for_cue(&f.samples);
         let Some(c) = &mut self.conv else { return };
         if let Some(rest) = &mut c.after_pause
             && rest.len() < RETRY_KEEP_MAX
