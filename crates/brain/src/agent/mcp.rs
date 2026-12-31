@@ -272,6 +272,7 @@ impl Brain {
                 ),
             });
             v.push(planned::spec());
+            v.push(calendars::spec());
         }
         v
     }

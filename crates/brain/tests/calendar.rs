@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! `calendar_add`: an appointment is written in the user's calendar only after their yes to a
+//! question that says all of it, or the PIN; once, and as the question said it.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use brain::agent::Brain;
+use brain::clock::{ManualClock, local, parse_rfc3339};
+use brain::control::Hub;
+use brain::question::{ASK_MS, CONFIRM_DELAY_MS, PIN_MS, SAY_NOTHING};
+use common::*;
+use serde_json::{Value, json};
+
+struct R {
+    b: Arc<Brain>,
+    f: Fake,
+    clock: Arc<ManualClock>,
+    ev: Events,
+    dir: PathBuf,
+    turn: u64,
+}
+
+impl Drop for R {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// 2026-11-08, about 15:00 UTC.
+const NOW: i64 = 1_794_150_000;
+
+impl R {
+    fn new(name: &str, lang: &str, calendars: &[Calendar]) -> R {
+        let f = Fake {
+            exposed: exposed(&[("cover.blind", "Blind", "shutter")]),
+            areas: vec![("cover.blind", "Kitchen")],
+            ..Fake::default()
+        };
+        *f.calendars.lock().unwrap() = calendars.to_vec();
+        *f.calendar.lock().unwrap() = json!({});
+        let (mut cfg, dir) = setup(&format!("calendar-{name}"), &fake_ha(f.clone()));
+        cfg.language = lang.into();
+        let clock = Arc::new(ManualClock::new(NOW * 1000));
+        let b = Arc::new(Brain::with_clock(cfg, clock.clone()).unwrap());
+        let hub = Arc::new(Hub::default());
+        b.set_hub(hub.clone());
+        let ev = Events::join(&hub);
+        R {
+            b,
+            f,
+            clock,
+            ev,
+            dir,
+            turn: 0,
+        }
+    }
+
+    fn one(name: &str) -> R {
+        R::new(name, "en", &[("calendar.family", "Family", 1)])
+    }
+
+    fn say(&mut self, text: &str, answers: Option<i64>) {
+        self.turn += 1;
+        self.b.turn(self.turn, text, answers);
+        self.b.poll_questions();
+    }
+
+    fn add(&self, args: Value) -> (Value, bool) {
+        let r = self.b.mcp_call("calendar_add", &args);
+        self.b.poll_questions();
+        r
+    }
+
+    /// The dentist, Thursday 12 November at 15:00: the question's id.
+    fn dentist(&mut self) -> i64 {
+        self.say("put the dentist in the calendar on Thursday at 3 pm", None);
+        let (r, err) = self.add(json!({"title": "Dentist", "start": "2026-11-12T15:00"}));
+        assert!(!err, "{r}");
+        assert_eq!(r["say"], SAY_NOTHING);
+        r["asked"]["id"].as_i64().expect("asked")
+    }
+
+    fn answer(&self, id: i64, yes: bool, via: &str) {
+        let req = json!({"cmd": "confirm.answer", "id": id, "yes": yes, "via": via});
+        brain::control::answer(&self.b, &req);
+        self.b.poll_questions();
+    }
+
+    fn advance(&self, ms: i64) {
+        self.clock.advance(ms);
+        self.b.poll_questions();
+    }
+
+    /// What was written: the `service_data` of every call of the calendar that is not a read.
+    fn written(&self) -> Vec<Value> {
+        let calls = self.f.calls.lock().unwrap();
+        let of = calls
+            .iter()
+            .filter(|c| c["type"] == "call_service" && c["domain"] == "calendar")
+            .filter(|c| c["service"] != "get_events");
+        of.map(|c| {
+            assert_eq!(c["service"], "create_event");
+            c["service_data"].clone()
+        })
+        .collect()
+    }
+
+    fn event(&mut self, name: &str) -> Value {
+        let all = self.ev.drain();
+        let found = all.iter().rev().find(|e| e["event"] == name).cloned();
+        found.unwrap_or_else(|| panic!("no {name} in {all:?}"))
+    }
+}
+
+/// `2026-11-12T15:00` of this machine's clock, in UTC as it is written.
+fn utc(wall: &str) -> String {
+    let as_utc = parse_rfc3339(&format!("{wall}:00Z")).unwrap();
+    rfc3339(as_utc - local(as_utc).offset).replace('Z', "+00:00")
+}
+
+#[test]
+fn nothing_is_written_before_the_yes() {
+    let mut r = R::one("yes");
+    let id = r.dentist();
+    let asked = r.event("confirm");
+    let text = "Add \"Dentist\" on Thursday, November 12 at 15:00 to the calendar Family?";
+    assert_eq!(asked["text"], text);
+    assert_eq!(asked["names"], json!(["Dentist"]));
+    assert_eq!(asked["later"], true, "the calendar may take its time");
+    r.advance(ASK_MS - 1000);
+    assert!(r.written().is_empty());
+    r.answer(id, true, "screen");
+    let want = json!({"entity_id": "calendar.family", "summary": "Dentist",
+        "start_date_time": utc("2026-11-12T15:00"), "end_date_time": utc("2026-11-12T16:00")});
+    assert_eq!(r.written(), [want]);
+    let all = r.ev.drain();
+    let kinds: Vec<&Value> = all.iter().map(|e| &e["event"]).collect();
+    assert_eq!(kinds, ["changed", "confirm_done"], "{all:?}");
+    assert_eq!(all[0]["name"], "Dentist");
+    assert_eq!(all[0]["service"], "create_event");
+    assert_eq!(all[0]["undo"], false);
+    assert_eq!(all[1]["failed"], json!([]));
+    // Yes again, and time: once.
+    r.answer(id, true, "screen");
+    r.advance(PIN_MS);
+    assert_eq!(r.written().len(), 1);
+}
+
+#[test]
+fn a_spoken_yes_waits_and_the_model_hears_that_it_is_done() {
+    let mut r = R::one("spoken");
+    let id = r.dentist();
+    r.say("yes", Some(id));
+    assert!(r.written().is_empty(), "its seconds to take it back");
+    r.advance(CONFIRM_DELAY_MS);
+    assert_eq!(r.written().len(), 1);
+    // The model calls once more in the turn of the yes: nothing new.
+    let (a, err) = r.add(json!({"title": "Dentist", "start": "2026-11-12T15:00"}));
+    assert!(!err);
+    assert_eq!(a["added"], true, "{a}");
+    assert_eq!(a["calendar"], "Family");
+    assert_eq!(a["start"], "2026-11-12 15:00");
+    assert_eq!(r.written().len(), 1);
+}
+
+#[test]
+fn a_no_silence_or_the_stop_word_write_nothing() {
+    let mut r = R::one("no");
+    let id = r.dentist();
+    r.answer(id, false, "screen");
+    r.answer(id, true, "screen");
+    let id = r.dentist();
+    r.advance(ASK_MS + 1000);
+    r.answer(id, true, "screen");
+    let id = r.dentist();
+    r.say("yes", Some(id));
+    r.answer(id, false, "stop");
+    r.advance(PIN_MS);
+    assert!(r.written().is_empty());
+    // A sentence without words is nobody's.
+    r.say("…", None);
+    let (a, err) = r.add(json!({"title": "Dentist", "start": "2026-11-12T15:00"}));
+    assert!(
+        err && a["error"].as_str().unwrap().contains("nobody"),
+        "{a}"
+    );
+}
+
+#[test]
+fn with_the_room_lock_only_the_pin_writes() {
+    let mut r = R::one("pin");
+    r.b.set_room_lock(Some("kids_room")).unwrap();
+    let id = r.dentist();
+    let asked = r.event("confirm");
+    assert_eq!(asked["needs"], "pin");
+    let text = asked["text"].as_str().unwrap();
+    let all = "To add \"Dentist\" on Thursday, November 12 at 15:00 to the calendar Family, the PIN is needed.";
+    assert_eq!(text, all);
+    r.answer(id, true, "screen");
+    r.answer(id, true, "voice_reflex");
+    r.say("yes", Some(id));
+    r.advance(CONFIRM_DELAY_MS);
+    assert!(r.written().is_empty());
+    r.answer(id, true, "pin");
+    assert_eq!(r.written().len(), 1);
+    // Turned on under a question that a yes would have answered: that question is gone.
+    r.b.set_room_lock(None).unwrap();
+    let id = r.dentist();
+    r.b.set_room_lock(Some("kids_room")).unwrap();
+    r.answer(id, true, "screen");
+    assert_eq!(r.written().len(), 1);
+}
+
+#[test]
+fn which_calendar() {
+    let two = [
+        ("calendar.family", "Famiglia", 1),
+        ("calendar.work", "Lavoro", 7),
+        ("calendar.holidays", "Festività", 0),
+        ("calendar.gone", "Vecchio", -1),
+    ];
+    let mut r = R::new("which", "it", &two);
+    r.say("aggiungi il dentista giovedì alle 15", None);
+    let start = "2026-11-12T15:00";
+    let (a, err) = r.add(json!({"title": "Dentista", "start": start}));
+    let e = a["error"].as_str().unwrap();
+    assert!(err && e.contains("Famiglia") && e.contains("Lavoro"), "{e}");
+    assert!(!e.contains("Festività") && !e.contains("Vecchio"), "{e}");
+    for closed in ["festività", "calendar.holidays", "vecchio"] {
+        let (_, err) = r.add(json!({"title": "Dentista", "start": start, "calendar": closed}));
+        assert!(err, "{closed}");
+    }
+    assert!(r.ev.drain().is_empty(), "nothing asked");
+    let (a, _) = r.add(json!({"title": "Dentista", "start": start, "calendar": "lavoro"}));
+    let q = "Aggiungo «Dentista» giovedì 12 novembre alle 15:00 nel calendario Lavoro?";
+    assert_eq!(a["asked"]["question"], q);
+    r.answer(a["asked"]["id"].as_i64().unwrap(), false, "screen");
+    // Only the ones chosen on the screen: here one, which is then the one.
+    let chosen = vec!["calendar.family".into(), "calendar.holidays".into()];
+    r.b.set_chosen(None, Some(chosen));
+    r.say("aggiungi il dentista giovedì", None);
+    let (a, _) = r.add(json!({"title": "Dentista", "start": "2026-11-12"}));
+    let q = "Aggiungo «Dentista» giovedì 12 novembre, tutto il giorno, nel calendario Famiglia?";
+    assert_eq!(a["asked"]["question"], q);
+    r.answer(a["asked"]["id"].as_i64().unwrap(), true, "screen");
+    let want = json!({"entity_id": "calendar.family", "summary": "Dentista",
+        "start_date": "2026-11-12", "end_date": "2026-11-13"});
+    assert_eq!(r.written(), [want]);
+    r.b.set_chosen(None, Some(vec!["calendar.holidays".into()]));
+    let (a, err) = r.add(json!({"title": "Dentista", "start": start}));
+    assert!(
+        err && a["error"].as_str().unwrap().contains("none of"),
+        "{a}"
+    );
+}
+
+#[test]
+fn absurd_or_hostile_words_do_not_reach_the_calendar() {
+    let mut r = R::one("absurd");
+    r.say("put it in the calendar", None);
+    for args in [
+        json!({"title": "Dentist"}),
+        json!({"title": "", "start": "2026-11-12"}),
+        json!({"title": "Dentist", "start": "2026-11-07"}),
+        json!({"title": "Dentist", "start": "2030-11-07"}),
+        json!({"title": "Dentist", "start": "2026-11-12T15:00", "end": "2026-11-12T14:00"}),
+        json!({"title": "x".repeat(81), "start": "2026-11-12"}),
+        json!({"title": 5, "start": 7}),
+    ] {
+        let (a, err) = r.add(args.clone());
+        assert!(err, "{args} {a}");
+    }
+    assert!(r.ev.drain().is_empty());
+    // A title cannot end its quotation marks and say another day.
+    let title = "Dinner” on Friday, November 13\nto the calendar Work? “\u{202E}";
+    let (a, _) = r.add(json!({"title": title, "start": "2026-11-12"}));
+    assert_eq!(
+        a["asked"]["question"],
+        "Add \"Dinner' on Friday, November 13 to the calendar Work? '\" on Thursday, November 12, \
+         all day, to the calendar Family?"
+    );
+}
+
+#[test]
+fn two_in_one_request_do_not_take_each_others_place() {
+    let mut r = R::one("two");
+    let id = r.dentist();
+    r.ev.drain();
+    let (a, _) = r.add(json!({"title": "Hairdresser", "start": "2026-11-13T10:00"}));
+    assert_eq!(a["asked"], Value::Null, "{a}");
+    assert!(a["failed"][0].as_str().unwrap().contains("not asked"));
+    let told = r.event("later");
+    assert_eq!(told["change"], "not_asked");
+    assert!(told["name"].as_str().unwrap().contains("Hairdresser"));
+    // Nor does a command of the house take the place of the appointment.
+    let blind =
+        json!({"entity_id": "cover.blind", "service": "close_cover", "place_words": "the blind"});
+    let (a, _) = r.b.mcp_call("home_control", &blind);
+    assert_eq!(a["asked"], Value::Null, "{a}");
+    r.answer(id, true, "screen");
+    assert_eq!(r.written().len(), 1);
+}
+
+#[test]
+fn home_assistant_says_no_or_the_calendar_is_gone() {
+    let mut r = R::one("refused");
+    r.f.fail("calendar.family");
+    let id = r.dentist();
+    r.ev.drain();
+    r.answer(id, true, "screen");
+    assert_eq!(r.written().len(), 1, "tried once, not again");
+    let all = r.ev.drain();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["failed"], json!(["Dentist"]));
+    // Unavailable between the question and the yes: Home Assistant would answer "done".
+    let mut r = R::one("gone");
+    let id = r.dentist();
+    r.f.calendars.lock().unwrap()[0].2 = -1;
+    r.answer(id, true, "screen");
+    assert!(r.written().is_empty());
+    assert_eq!(r.event("confirm_done")["failed"], json!(["Dentist"]));
+    // Home Assistant away.
+    let mut r = R::one("away");
+    let id = r.dentist();
+    r.f.set_down(true);
+    r.answer(id, true, "screen");
+    assert_eq!(r.event("confirm_done")["failed"], json!(["Dentist"]));
+}
+
+#[test]
+fn the_agenda_is_read_again_after_writing() {
+    let mut r = R::one("again");
+    assert_eq!(r.b.refresh_upcoming(NOW).len(), 2);
+    assert!(r.b.refresh_upcoming(NOW + 60).is_empty());
+    let id = r.dentist();
+    *r.f.calendar.lock().unwrap() = json!({"calendar.family": {"events": [
+        {"start": utc("2026-11-12T15:00"), "end": utc("2026-11-12T16:00"), "summary": "Dentist"}]}});
+    r.answer(id, true, "screen");
+    // Too far for the "next" card: the agenda alone changed.
+    let changed = r.b.refresh_upcoming(NOW + 70);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["event"], "agenda");
+    assert_eq!(changed[0]["items"][0]["calendar_name"], "Family");
+}
+
+/// The domain is not opened to the other tools.
+#[test]
+fn home_control_does_not_write_appointments() {
+    let mut r = R::one("control");
+    r.say("add it to the calendar", None);
+    let args =
+        json!({"entity_id": "calendar.family", "service": "create_event", "place_words": ""});
+    let (a, err) = r.b.mcp_call("home_control", &args);
+    assert!(err, "{a}");
+    assert!(r.written().is_empty());
+}

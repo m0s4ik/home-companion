@@ -188,11 +188,7 @@ impl Brain {
                     data["weather"] = json!(external(&v.to_string(), 1500));
                 }
             }
-            let cals = if self.cfg.briefing.calendars.is_empty() {
-                self.calendar_entities()
-            } else {
-                self.cfg.briefing.calendars.clone()
-            };
+            let cals = self.calendar_entities();
             if !cals.is_empty() {
                 let cmd = json!({"type": "call_service", "domain": "calendar", "service": "get_events",
                     "service_data": {"duration": {"hours": 24}}, "return_response": true,
@@ -340,16 +336,11 @@ impl Brain {
             .collect();
         // The board, whole.
         v.push(crate::events::notes(&self.notes_list()));
-        // The "next" card: read now when the last read is old, else the one we have.
+        // The "next" card and the agenda: read now when the last read is old, else the one we have.
         let _ = self.refresh_upcoming(now());
-        if let Some(u) = self
-            .upcoming
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .last
-            .clone()
         {
-            v.push(u);
+            let st = lock(&self.upcoming);
+            v.extend(st.last.iter().chain(&st.agenda).cloned());
         }
         // The question still open, as it was asked.
         if let Some(q) = lock(&self.questions).live.as_ref() {

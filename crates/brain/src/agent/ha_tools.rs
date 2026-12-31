@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The other tools that go through Home Assistant or the body: lists, calendars, views, the radio, the photos.
+//! The other tools that go through Home Assistant or the body: lists, views, the radio, the photos.
 
 use super::*;
 
 impl Brain {
-    /// The states of Home Assistant's entities of one domain: (entity id, friendly name).
-    fn states_of(&self, domain: &str) -> Result<Vec<(String, String)>, String> {
+    /// Home Assistant's entities of one domain: (entity id, friendly name, its state).
+    pub(super) fn states_in(&self, domain: &str) -> Result<Vec<(String, String, Value)>, String> {
         let ha = self.ha().ok_or("Home Assistant is not configured")?;
         let v = ha.call(json!({"type": "get_states"}), Duration::from_secs(10))?;
         let prefix = format!("{domain}.");
@@ -22,10 +22,16 @@ impl Brain {
                         .and_then(Value::as_str)
                         .filter(|n| !n.trim().is_empty())
                         .unwrap_or(id);
-                    (id.to_string(), name.trim().to_string())
+                    (id.to_string(), name.trim().to_string(), s.clone())
                 })
             })
             .collect())
+    }
+
+    /// The same without the states.
+    fn states_of(&self, domain: &str) -> Result<Vec<(String, String)>, String> {
+        let all = self.states_in(domain)?;
+        Ok(all.into_iter().map(|(id, name, _)| (id, name)).collect())
     }
 
     /// The `todo.*` list a list tool works on: the `list` argument (name or entity id) among
@@ -44,67 +50,6 @@ impl Brain {
             self.states_of("todo")?
         };
         crate::lists::pick(&known, &chosen, shopping, wanted)
-    }
-
-    /// The calendars to read: the chosen ones, or every `calendar.*` of Home Assistant.
-    pub(super) fn calendar_entities(&self) -> Vec<String> {
-        let chosen = self
-            .chosen_calendars
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if !chosen.is_empty() {
-            return chosen;
-        }
-        self.states_of("calendar")
-            .map(|v| v.into_iter().map(|(id, _)| id).collect())
-            .unwrap_or_default()
-    }
-
-    /// The `upcoming` event now: the events of the next 36 hours.
-    fn fetch_upcoming(&self, at: i64) -> Option<Value> {
-        let ha = self.ha().filter(|h| h.has_token())?;
-        let cals = if self.cfg.briefing.calendars.is_empty() {
-            self.calendar_entities()
-        } else {
-            self.cfg.briefing.calendars.clone()
-        };
-        if cals.is_empty() {
-            return Some(crate::calendar::to_event(&[]));
-        }
-        let cmd = json!({"type": "call_service", "domain": "calendar", "service": "get_events",
-            "service_data": {"duration": {"hours": crate::calendar::HORIZON_HOURS}},
-            "return_response": true, "target": {"entity_id": cals}});
-        match ha.call(cmd, Duration::from_secs(15)) {
-            Ok(v) => Some(crate::calendar::to_event(&crate::calendar::upcoming_from(
-                &v, at,
-            ))),
-            Err(e) => {
-                log::warn!(event = "brain_calendar"; "calendars: {e}");
-                None
-            }
-        }
-    }
-
-    /// Reads the calendars when the last read is 10 minutes old (or the choice changed) and
-    /// returns the `upcoming` event when it differs from the one sent last. Called every few
-    /// seconds from main.
-    pub fn refresh_upcoming(&self, at: i64) -> Option<Value> {
-        {
-            let st = self.upcoming.lock().unwrap_or_else(|e| e.into_inner());
-            if st.checked != 0 && at - st.checked < 600 {
-                return None;
-            }
-        }
-        let ev = self.fetch_upcoming(at)?;
-        let mut st = self.upcoming.lock().unwrap_or_else(|e| e.into_inner());
-        st.checked = at;
-        if st.last.as_ref() == Some(&ev) {
-            None
-        } else {
-            st.last = Some(ev.clone());
-            Some(ev)
-        }
     }
 
     /// The `radio` tool: the body is asked (a `radio` event to its radio's subscription) and its

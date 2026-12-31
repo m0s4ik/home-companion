@@ -19,8 +19,10 @@
 //! The same question comes before a command for a later time ([`Then::Schedule`]): the yes makes
 //! it, nothing is asked when its time comes. Taking some away ([`Then::Cancel`]) always asks: the
 //! model picks them and may pick the wrong one, the question says which they are, and to it
-//! "cancel" is a yes.
+//! "cancel" is a yes. A new appointment ([`Then::Event`]) always asks too: nothing can take it
+//! back from the user's calendar.
 
+use crate::calendar::NewEvent;
 use crate::house::Action;
 use crate::later::{Later, Timing};
 
@@ -38,7 +40,7 @@ pub const CLOCK_STEP_MS: i64 = 5_000;
 /// What the model is told when the question is on the screen.
 pub const SAY_NOTHING: &str = "nothing: the device asks the question and hears the answer itself; \
      you will not see the answer and nothing is pending for you. Every later request, even the same \
-     one, is a new call to home_control (or home_later, cancel_job)";
+     one, is a new call to home_control (or home_later, cancel_job, calendar_add)";
 
 /// What a question takes for a yes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,12 +78,21 @@ pub enum Then {
     Schedule(Timing),
     /// These commands for later are taken away, if they are still what the question said.
     Cancel(Vec<Later>),
+    /// This appointment is written in its calendar, once.
+    Event(NewEvent),
 }
 
 impl Then {
-    /// About a command for later: made or cancelled in Home Assistant, which takes its time.
-    pub fn for_later(&self) -> bool {
-        matches!(self, Then::Schedule(_) | Then::Cancel(_))
+    /// Home Assistant takes its time after the yes: a command for later made or cancelled, an
+    /// appointment written in a calendar that may be on the internet.
+    pub fn takes_long(&self) -> bool {
+        !matches!(self, Then::Do)
+    }
+
+    /// No other question may take its place in the same request, nor it another's: what it is
+    /// about would be lost without a word.
+    pub fn keeps_its_place(&self) -> bool {
+        matches!(self, Then::Cancel(_) | Then::Event(_))
     }
 
     /// Whether to cancel something: its answers are not those of the other questions.

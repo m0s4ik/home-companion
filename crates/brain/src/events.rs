@@ -14,13 +14,14 @@
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
 //! | `alarm` | `hour`, `minute`, `days` | a local alarm (days: bit 0 = Monday; 0 = once) |
 //! | `changed` | `id`, `entity_id`, `name`, `service`, `state` (or null), `undo` | a card "done" for a house command, with "Undo" when `undo` |
-//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes), `later` (true; absent = false), `cancels` (true; absent = false) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere. `later`: it is about a command for later, whose yes may take Home Assistant up to 30 s before its `confirm_done`. `cancels`: it is whether to take commands for later away: "cancel" said to it is a yes |
+//! | `confirm` | `id`, `text`, `names` (the full name of each device), `expires_at` (unix s, asked + 30 s; 60 s with `needs`), `needs` (`pin`; absent = a yes), `later` (true; absent = false), `cancels` (true; absent = false) | a Yes/No card; the answer goes back as `confirm.answer` (or as a `turn` that `answers` it). With `needs` = `pin` the card asks the PIN: only a right one, checked by the body, answers yes (`confirm.answer` with `via` = `pin`); any other yes is ignored, a no closes it from anywhere. `later`: it is about a command for later, or a new appointment, whose yes may take Home Assistant up to 30 s before its `confirm_done`. `cancels`: it is whether to take commands for later away: "cancel" said to it is a yes |
 //! | `confirm_pending` | `id`, `until_ms` (unix ms) | a spoken yes was heard: the commands run at `until_ms` unless a no (or the stop word) comes first |
 //! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it) | the question is over, exactly once per question; after a yes its `changed` events come first |
 //! | `later` | `change`: `set` (`id`, `name`, `when`, `repeat`, `pin`), `cancelled` (`id`, `name`), `missed` and `failed` (`id`, `name`, `when`, `repeat`), `not_set` and `not_cancelled` (`name`, `why`), `not_asked` (`name`) | a house command for later (agent/planned.rs). `set`: a card with its time and "Cancel" (`later.cancel`; it asks the PIN when `pin`). `cancelled`: that card, and the row of the list, go. `missed`, `failed`: a card without a sound: at `when` it did not run (Home Assistant was off), or Home Assistant refused it; told once, by the device that made it. `not_set`: after a yes, it was not made; `why` is one of the `code`s of `later.list` and `later.cancel` (control.rs), and the `confirm_done` that follows names its devices in `failed`. `not_cancelled`: the same for one that was to be taken away. `not_asked`: a question (`name`: its words) that was never asked, because another one was waiting for its answer: the user is told to ask again. With any of them, a list that is open is read again (`later.list`). What other devices make or cancel is not told |
 //! | `show_view` | `path` (a Home Assistant path) or `camera` (a `camera.*` entity) | opens Home Assistant's view there |
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
+//! | `agenda` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar`, `calendar_name` | the same for the agenda's page: today and the six days after it, at most 40; sent on subscribe and when they change |
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
 //! | `radio` | `id`, `action` (`play`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
@@ -95,7 +96,7 @@ pub fn confirm(
     if let Some(n) = needs.name() {
         v["needs"] = json!(n);
     }
-    if then.for_later() {
+    if then.takes_long() {
         v["later"] = json!(true);
     }
     if then.cancels() {
@@ -225,6 +226,18 @@ pub fn upcoming(items: &[Upcoming]) -> Value {
         })
         .collect();
     json!({"event": "upcoming", "items": items})
+}
+
+/// The agenda: today and the six days after it, soonest first.
+pub fn agenda(items: &[crate::calendar::Event]) -> Value {
+    let items: Vec<Value> = items
+        .iter()
+        .map(|e| {
+            json!({"start": e.start, "end": e.end, "all_day": e.all_day, "title": e.title,
+                   "calendar": e.calendar, "calendar_name": e.calendar_name})
+        })
+        .collect();
+    json!({"event": "agenda", "items": items})
 }
 
 /// The intercom tool's question to the body (intercom.rs): it answers with `intercom.result`.
@@ -393,6 +406,22 @@ mod tests {
             briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
             crate::alarms::Action::Stop.event(24),
             crate::alarms::Action::SkipTomorrow.event(25),
+            agenda(&[crate::calendar::Event {
+                start: 1_794_150_000,
+                end: 1_794_153_600,
+                all_day: false,
+                title: "Dentist".into(),
+                calendar: "calendar.family".into(),
+                calendar_name: "Family".into(),
+            }]),
+            changed(
+                48,
+                "calendar.family",
+                "Dentist",
+                "create_event",
+                None,
+                false,
+            ),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()

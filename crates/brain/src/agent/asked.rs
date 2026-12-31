@@ -284,6 +284,8 @@ impl Brain {
             }
             (Then::Schedule(_), None) => q.names.clone(),
             (Then::Cancel(commands), _) => self.cancel_answered(commands, &q.names, pass),
+            (Then::Event(new), Some(ha)) => self.event_answered(ha, new, pass),
+            (Then::Event(_), None) => q.names.clone(),
         };
         log::info!(event = "brain_gate", gate = "confirmed", via = via.name(), failed = failed.len(); "question {} carried out", q.id);
         let id = q.id;
@@ -388,7 +390,7 @@ impl Brain {
         {
             let mut qs = lock(&self.questions);
             let in_the_way = qs.live.as_ref().is_some_and(|old| {
-                (old.then.cancels() || q.then.cancels())
+                (old.then.keeps_its_place() || q.then.keeps_its_place())
                     && (matches!(old.state, State::Confirming { .. })
                         || (old.turn.is_some() && old.turn == turn))
             });
@@ -470,6 +472,11 @@ impl Brain {
                 }
                 _ => ("cancelled", "cancelled"),
             },
+            Then::Event(_) => match &q.state {
+                State::Executing { .. } => ("added", "being written now"),
+                State::Yes { failed, .. } if !failed.is_empty() => ("added", "not added"),
+                _ => ("added", "added"),
+            },
         };
         let mut r = json!({"state": match q.state.reported() {
             "done" => state,
@@ -493,6 +500,15 @@ impl Brain {
                 r["failed"] = json!(failed);
             }
             _ => {}
+        }
+        if let (Then::Event(new), true) = (&q.then, r.get(did).is_some()) {
+            // One, true or false once it is known, and as it was written.
+            match &q.state {
+                State::Yes { failed, .. } => r[did] = json!(failed.is_empty()),
+                _ => r[did] = Value::Null,
+            }
+            r["calendar"] = json!(new.calendar_name);
+            r["start"] = json!(new.span.start_text());
         }
         // When it was set for: maybe not what this call says.
         if let (Then::Schedule(timing), true) = (&q.then, r.get(did).is_some()) {
