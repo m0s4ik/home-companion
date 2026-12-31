@@ -391,6 +391,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_shop_done(&self, f: impl Fn(String) + 'static);
     /// The recipe's page (recipe_ui.rs), and where its back goes.
     fn set_recipe(&self, v: &RecipeView);
+    /// Its tile in More ("" = none).
+    fn set_recipe_tile(&self, line: &str);
     fn set_recipe_back(&self, page: &str);
     /// "next", "back", "repeat", "stop", "ingredients", "timer", "close".
     fn on_recipe_action(&self, f: impl Fn(String) + 'static);

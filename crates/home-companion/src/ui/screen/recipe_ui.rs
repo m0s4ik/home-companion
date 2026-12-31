@@ -295,8 +295,14 @@ impl<S: Screen> Ui<S> {
     pub(super) fn render_recipe(&self) {
         let timer = self.recipe_step_timer();
         let r = self.recipe.borrow();
-        let Some(open) = &r.open else { return };
         let l = self.locale.borrow();
+        let tile = r.open.as_ref().map(|open| {
+            (l.text("tile_recipe"))
+                .replace("{step}", &recipe_count(&l, open))
+                .replace("{title}", &open.recipe.title)
+        });
+        self.screen.set_recipe_tile(&tile.unwrap_or_default());
+        let Some(open) = &r.open else { return };
         let d = self.desk.borrow();
         let left = (timer.as_ref())
             .and_then(|(name, _)| d.timers.iter().find(|t| t.name == *name))

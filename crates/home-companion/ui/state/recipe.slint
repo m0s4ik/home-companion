@@ -12,6 +12,8 @@ export struct RecipeRow {
 
 export global RecipeState {
     in property <string> title: "";
+    // Its tile in More, "Step 3 of 8 · Risotto" ("" = no recipe is open).
+    in property <string> tile: "";
     // What the page shows: "ingredients", "step" or "finished".
     in property <string> view: "ingredients";
     in property <string> servings: "";

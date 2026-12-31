@@ -230,6 +230,7 @@ fn after_a_restart_there_is_its_card() {
         Some(("Recipe: Risotto".into(), "Step 2 of 3".into()))
     );
     assert!(ui.card_kinds.borrow().contains(&"recipe"));
+    assert_eq!(ui.screen.recipe().get_tile(), "Step 2 of 3 · Risotto");
     let state = UiEvent::RecipeState {
         open: true,
         timer: true,
@@ -244,6 +245,7 @@ fn after_a_restart_there_is_its_card() {
     // Hours later it goes by itself.
     ui.time_for_tests.set(Some(now_unix() + 13.0 * 3600.0));
     ui.tick_clock();
+    assert_eq!(ui.screen.recipe().get_tile(), "");
     assert!(ui.recipe_card().is_none() && !dir.join(FILE).exists());
     assert_eq!(ui.screen.get_page(), "home");
     let _ = std::fs::remove_dir_all(dir);

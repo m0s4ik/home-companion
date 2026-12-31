@@ -296,6 +296,7 @@ macro_rules! methods {
                 recipe_finish,
                 recipe_repeat,
                 recipe_ingredients,
+                recipe,
             );
             self.global::<$m::AppState>().set_t(w)
         }

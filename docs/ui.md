@@ -299,7 +299,8 @@ its ring and the gold fill) and No stays a target that wins.
   word end it. On the home it leaves a card like a reminder's ("Good morning", a sun, the words on one line, OK; a touch opens them whole in a pop-up with a cross), in the place
   of the brain's own summary of the day. Words not ready within 6 s of Stop, or no voice: only the card, with the chime.
 - **More**: what is used, **eight tiles at most, never a scroll**, in the order of use: Timers and alarms, Scheduled (when
-  the brain answers; "3 coming", reminders and house commands together), Radio (always, while the radio is enabled: "6
+  the brain answers; "3 coming", reminders and house commands together), Recipe (only while one is open: "Step 3 of 8 ·
+  Mushroom risotto"), Radio (always, while the radio is enabled: "6
   favourites", or the station on; it is **Music** while something else plays, and opens the Music page), Shopping (when a
   list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations, and
   Settings last in the bottom right corner; each says what is going on there, and Settings says it when Home Assistant

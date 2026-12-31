@@ -29,6 +29,9 @@ macro_rules! methods {
                 state.set_rows(m);
             }
         }
+        fn set_recipe_tile(&self, line: &str) {
+            self.global::<$m::RecipeState>().set_tile(line.into())
+        }
         fn set_recipe_back(&self, page: &str) {
             self.global::<$m::RecipeState>()
                 .set_recipe_back(page.into())
