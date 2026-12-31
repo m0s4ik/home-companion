@@ -8,13 +8,54 @@
 //! `ha_url = "http://ha.example:8123"` (Home Assistant picked on the first-start page
 //! when the configuration has no `[home_assistant] url`), `[assistant]` (the AI, speech-to-text
 //! and voice chosen on the Home Assistant page), `wake_sensitivity = "more"` (how readily the
-//! character answers to his wake word: less, normal, more), `conversation_mode = true` (he
-//! listens again after every spoken answer, not only after a question of his) and
-//! `conversation_max = 3` (how many times in a row).
+//! character answers to his wake word: less, normal, more), `listen_sound = "never"` (the sound
+//! that says he listens: always, auto, never), `conversation_mode = true` (he listens again after
+//! every spoken answer, not only after a question of his) and `conversation_max = 3` (how many
+//! times in a row).
 
 mod widgets;
 
 use std::path::{Path, PathBuf};
+
+/// Settings → the sound that says he listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ListenSound {
+    /// As soon as he listens: after the wake word, over the first words of who goes on.
+    Always,
+    /// After the wake word only to who stops there (core/listen_sound.rs); at once when he opens
+    /// the microphone himself, or for Talk: nobody has spoken yet.
+    #[default]
+    Auto,
+    /// Only the screen says it.
+    Never,
+}
+
+impl ListenSound {
+    pub const ALL: [ListenSound; 3] = [ListenSound::Always, ListenSound::Auto, ListenSound::Never];
+
+    /// The value in settings.toml.
+    pub fn key(self) -> &'static str {
+        match self {
+            ListenSound::Always => "always",
+            ListenSound::Auto => "auto",
+            ListenSound::Never => "never",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ListenSound> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// 0, 1, 2: the screen's stepper.
+    pub fn step(self) -> i32 {
+        self as i32
+    }
+
+    /// From the stepper's value, clamped.
+    pub fn from_step(step: i32) -> ListenSound {
+        Self::ALL[step.clamp(0, 2) as usize]
+    }
+}
 
 /// Settings → how readily the character answers to his wake word: a step around the cutoff the
 /// detector was made with (the configuration's `wake_word.cutoff`, else the model's manifest).
@@ -634,6 +675,17 @@ impl Settings {
 
     pub fn save_wake_sensitivity(&self, s: WakeSensitivity) {
         self.save_logged("wake_sensitivity", s.key().into());
+    }
+
+    /// Settings → the sound that says he listens; automatic by default.
+    pub fn listen_sound(&self) -> ListenSound {
+        self.table()
+            .and_then(|t| ListenSound::from_key(t.get("listen_sound")?.as_str()?))
+            .unwrap_or_default()
+    }
+
+    pub fn save_listen_sound(&self, s: ListenSound) {
+        self.save_logged("listen_sound", s.key().into());
     }
 
     /// `board.json`, next to settings.toml (the board's pages and custom widgets: ui/board.rs).

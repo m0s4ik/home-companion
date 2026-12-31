@@ -27,6 +27,10 @@ impl Core {
 
     pub(super) fn ring(&mut self, ids: Vec<String>) {
         let connected = self.ha_ready();
+        // A wake word said over an answer that ended meanwhile was not for this bell.
+        if self.checking.as_ref().is_some_and(|c| c.interrupts) {
+            self.cancel_check("ringing");
+        }
         for id in ids {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");

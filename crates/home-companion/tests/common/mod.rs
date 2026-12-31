@@ -21,6 +21,7 @@ use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, MicMode, Phase, Summary, UiCommand, UiEvent,
 };
 use home_companion::reflex::ReflexEvent;
+use home_companion::settings::ListenSound;
 use home_companion::timers::Timers;
 use serde_json::Value;
 use wyoming::fake_ha::{self, Record, Scenario};
@@ -245,6 +246,8 @@ pub struct Utt {
     /// `final_text` again).
     pub then: Vec<&'static str>,
     pub conf: f32,
+    /// How long the results take.
+    pub takes: Duration,
     /// The helper dies once it got this much audio.
     pub lost_at: Option<f32>,
 }
@@ -258,6 +261,7 @@ impl Utt {
             final_text: Some(text),
             then: Vec::new(),
             conf: 1.0,
+            takes: Duration::ZERO,
             lost_at: None,
         }
     }
@@ -269,6 +273,7 @@ impl Utt {
             final_text: Some(""),
             then: Vec::new(),
             conf: 1.0,
+            takes: Duration::ZERO,
             lost_at: None,
         }
     }
@@ -306,6 +311,7 @@ pub struct ScriptReflex {
     utts: Vec<Utt>,
     state: Mutex<ScriptState>,
     pub sent: Arc<Mutex<Vec<reflex::proto::Request>>>,
+    check_hears: &'static str,
 }
 
 #[derive(Default)]
@@ -387,22 +393,32 @@ impl home_companion::reflex::ReflexLink for ScriptReflex {
                             end: a + (i + 1) as f32 * d,
                         })
                         .collect();
-                    emit(CoreEvent::Reflex(ReflexEvent::Result {
+                    let result = CoreEvent::Reflex(ReflexEvent::Result {
                         id,
                         endpoint: false,
                         text: text.to_string(),
                         words,
                         ms: 3.0,
-                    }));
+                    });
+                    if u.takes.is_zero() {
+                        emit(result);
+                    } else {
+                        let tx = self.tx.lock().unwrap().clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(u.takes);
+                            let _ = tx.send(result);
+                        });
+                    }
                 }
             }
             Request::Verify { id, .. } => {
                 let tx = self.tx.lock().unwrap().clone();
+                let text = self.check_hears.to_string();
                 std::thread::spawn(move || {
                     std::thread::sleep(CHECK_TAKES);
                     let _ = tx.send(CoreEvent::Reflex(ReflexEvent::Verify {
                         id,
-                        text: "alfred".into(),
+                        text,
                         known: true,
                         ms: 3.0,
                     }));
@@ -502,11 +518,20 @@ pub struct Setup {
     pub listen_timeout: Option<Duration>,
     /// AirPlay music plays from the start (its "now playing" sent to the core).
     pub music: bool,
+    /// One of the device's own sounds (white noise) comes out of the speaker from the start.
+    pub noise: bool,
     /// The wake word is detected once, at the first home view.
     pub wake: bool,
     /// That detection is checked first ([`ScriptReflex`] hears the name): the audio heard
     /// meanwhile is in the utterance, before the listening cue.
     pub checked: bool,
+    /// The wake word again, later: after which event of its own (each after the previous), checked
+    /// first with [`Setup::checked`].
+    pub wakes: Vec<(When, u64)>,
+    /// What the wake check hears.
+    pub check_hears: &'static str,
+    /// Settings → the listening sound.
+    pub listen_sound: ListenSound,
     /// An alarm set once for this very minute.
     pub alarm: bool,
     /// An alarm set once for this minute (seconds since the epoch).
@@ -544,8 +569,12 @@ impl Setup {
             follow_up: None,
             listen_timeout: None,
             music: false,
+            noise: false,
             wake: false,
             checked: false,
+            wakes: Vec::new(),
+            check_hears: "okay alfred",
+            listen_sound: ListenSound::default(),
             alarm: false,
             alarm_at: None,
             alarm_ring: None,
@@ -574,6 +603,17 @@ impl Setup {
     pub fn checked_wake(mut self) -> Setup {
         self.checked = true;
         self.wake()
+    }
+    /// The wake word `wait_ms` after `on`, with the wake check.
+    pub fn wake_at(mut self, on: When, wait_ms: u64) -> Setup {
+        self.checked = true;
+        self.wakes.push((on, wait_ms));
+        self
+    }
+    /// With this listening sound.
+    pub fn sound(mut self, s: ListenSound) -> Setup {
+        self.listen_sound = s;
+        self
     }
     /// The reflexes play `utts`, and the microphone speaks them.
     pub fn utts(mut self, utts: Vec<Utt>) -> Setup {
@@ -699,6 +739,13 @@ pub fn run_setup(setup: Setup) -> Run {
     )
     .unwrap();
     let player = audio.player();
+    let sounds = setup.noise.then(|| {
+        use home_companion::sounds::{Command, Sounds, SoundsCfg};
+        let (cfg, none) = (SoundsCfg::default(), std::path::Path::new(""));
+        let s = Sounds::start(&cfg, none, audio.player(), None, |_| {});
+        s.command(Command::On("white-noise".into()));
+        s
+    });
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
     let (wake_thread, pump) = match setup.scripted_mic.clone() {
@@ -752,6 +799,7 @@ pub fn run_setup(setup: Setup) -> Run {
             utts,
             state: Mutex::new(ScriptState::default()),
             sent: Arc::new(Mutex::new(Vec::new())),
+            check_hears: setup.check_hears,
         })),
     };
     let reflexes = link.map(|link| {
@@ -831,7 +879,7 @@ pub fn run_setup(setup: Setup) -> Run {
         sendspin: None,
         sendspin_start: None,
         radio: None,
-        sounds: None,
+        sounds,
         voice: setup
             .voice
             .then(|| Box::new(said.clone()) as Box<dyn home_companion::voice::VoiceLink>),
@@ -868,6 +916,8 @@ pub fn run_setup(setup: Setup) -> Run {
             retry: Duration::from_secs(8),
         });
     }
+    let sound = UiEvent::ListenSound(setup.listen_sound);
+    core_tx.send(CoreEvent::Ui(sound)).unwrap();
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {
@@ -888,8 +938,12 @@ pub fn run_setup(setup: Setup) -> Run {
     let scenario = setup.scenario;
     let t0 = Instant::now();
     let ha = std::thread::spawn(move || fake_ha::run(addr, &scenario).unwrap());
-    let wake = setup.wake.then_some(checked);
-    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, wake, &ha, &brain);
+    let mut wakes = VecDeque::from(setup.wakes);
+    if setup.wake {
+        wakes.push_front((When::View(Phase::Home), 100));
+    }
+    let wakes = (wakes, checked);
+    let mut ui = drive(&ui_rx, &core_tx, &setup.presses, wakes, &ha, &brain);
     let record = ha.join().unwrap();
     // Let the last events settle (a bell ending, a phase change).
     std::thread::sleep(Duration::from_millis(300));
@@ -967,45 +1021,45 @@ fn wake_word(audio: Vec<i16>) -> CoreEvent {
     )
 }
 
-/// Watches the screen commands and injects the events; returns every command seen. `wake`: the
-/// wake word at the first home view, checked if with the microphone (which streams from then on,
-/// as the wake thread has it).
+/// Watches the screen commands and injects the events; returns every command seen. `wakes`: when
+/// the wake word is heard, checked if with the microphone (which streams from then on, as the wake
+/// thread has it).
 fn drive(
     ui: &Receiver<UiCommand>,
     core: &Sender<CoreEvent>,
     presses: &[Press],
-    mut wake: Option<Option<Arc<MicControl>>>,
+    (mut wakes, checked): (VecDeque<(When, u64)>, Option<Arc<MicControl>>),
     ha: &std::thread::JoinHandle<Record>,
     brain: &FakeBrain,
 ) -> Vec<UiCommand> {
     let mut seen = Vec::new();
     let mut next = 0;
-    let mut since = Instant::now();
+    let (mut since, mut woken) = (Instant::now(), Instant::now());
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline && !ha.is_finished() {
         let got = ui.recv_timeout(Duration::from_millis(10)).ok();
         if let Some(c) = &got {
             seen.push(c.clone());
         }
-        if got == Some(UiCommand::View(Phase::Home))
-            && let Some(checked) = wake.take()
-        {
-            std::thread::sleep(Duration::from_millis(100));
-            let audio = checked.as_ref().map_or(0, |_| 16_000);
-            core.send(wake_word(vec![0; audio])).unwrap();
-            if let Some(mic) = checked {
-                mic.set(MicMode::Stream);
-            }
-        }
-        let Some(p) = presses.get(next) else {
-            continue;
-        };
-        let due = match p.on {
+        let due = |on: When, since: Instant| match on {
             When::View(phase) => got == Some(UiCommand::View(phase)),
             When::Ms(ms) => since.elapsed() >= Duration::from_millis(ms),
             When::Port(cmd, n) => brain.count(cmd) >= n,
         };
-        if due {
+        if let Some((_, wait)) = wakes.front().copied().filter(|w| due(w.0, woken)) {
+            wakes.pop_front();
+            std::thread::sleep(Duration::from_millis(wait));
+            let audio = checked.as_ref().map_or(0, |_| 16_000);
+            if let Some(mic) = &checked {
+                mic.set(MicMode::Stream);
+            }
+            core.send(wake_word(vec![0; audio])).unwrap();
+            woken = Instant::now();
+        }
+        let Some(p) = presses.get(next) else {
+            continue;
+        };
+        if due(p.on, since) {
             std::thread::sleep(p.wait);
             core.send(CoreEvent::Ui((p.event)())).unwrap();
             next += 1;
@@ -1021,8 +1075,8 @@ fn drive(
             .collect::<Vec<_>>()
     );
     assert!(
-        wake.is_none(),
-        "no home view: the wake word was not injected"
+        wakes.is_empty(),
+        "the wake word was not injected: {wakes:?} left"
     );
     seen
 }

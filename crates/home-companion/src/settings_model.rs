@@ -13,7 +13,7 @@
 
 use serde_json::{Value, json};
 
-use crate::settings::{Settings, WakeSensitivity};
+use crate::settings::{ListenSound, Settings, WakeSensitivity};
 use crate::ui::widgets::{EVERY_CHOICES, Page as WidgetPage};
 
 /// What kind of value an item holds.
@@ -128,6 +128,7 @@ pub const ITEMS: &[Item] = &[
         "voice",
         Kind::Choice,
     )),
+    on_panel(item("listen_sound", "listen_sound", "voice", Kind::Choice)),
     on_panel(item(
         "keep_conversations",
         "save_conversations",
@@ -196,6 +197,7 @@ pub const PANEL_KEYS: &[&str] = &[
     "language",
     "volume",
     "wake_sensitivity",
+    "listen_sound",
     "keep_conversations",
     "conversation_mode",
     "conversation_max",
@@ -230,6 +232,7 @@ pub enum Change {
     Language(String),
     Volume(u8),
     WakeSensitivity(WakeSensitivity),
+    ListenSound(ListenSound),
     KeepConversations(bool),
     ConversationMode(bool),
     ConversationMax(u32),
@@ -333,6 +336,10 @@ pub fn options(
         .iter()
         .map(|s| (s.key().to_string(), word(&format!("wake_{}", s.key()))))
         .collect(),
+        "listen_sound" => ListenSound::ALL
+            .iter()
+            .map(|s| (s.key().to_string(), word(&format!("listen_{}", s.key()))))
+            .collect(),
         k => host.dynamic_options(k),
     }
 }
@@ -412,6 +419,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "language" => json!(s.language()?),
         "volume" => int(s.volume()? as i64),
         "wake_sensitivity" => json!(s.wake_sensitivity().key()),
+        "listen_sound" => json!(s.listen_sound().key()),
         "keep_conversations" => json!(s.keep_conversations()),
         "conversation_mode" => json!(s.conversation_mode()),
         "conversation_max" => int(s.conversation_max() as i64),
@@ -554,6 +562,11 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
                 .and_then(WakeSensitivity::from_key)
                 .ok_or(SetError::Invalid)?,
         ),
+        "listen_sound" => Change::ListenSound(
+            v.as_str()
+                .and_then(ListenSound::from_key)
+                .ok_or(SetError::Invalid)?,
+        ),
         "keep_conversations" => Change::KeepConversations(v.as_bool().unwrap_or(true)),
         "conversation_mode" => Change::ConversationMode(v.as_bool().unwrap_or(false)),
         "conversation_max" => Change::ConversationMax(
@@ -600,6 +613,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),
         Change::WakeSensitivity(w) => s.save_wake_sensitivity(*w),
+        Change::ListenSound(l) => s.save_listen_sound(*l),
         Change::KeepConversations(k) => s.save_keep_conversations(*k),
         Change::ConversationMode(on) => s.save_conversation_mode(*on),
         Change::ConversationMax(n) => s.save_conversation_max(*n),
@@ -840,6 +854,11 @@ pub(crate) mod tests {
                 Change::WakeSensitivity(WakeSensitivity::More),
             ),
             (
+                "listen_sound",
+                json!("never"),
+                Change::ListenSound(ListenSound::Never),
+            ),
+            (
                 "keep_conversations",
                 json!(false),
                 Change::KeepConversations(false),
@@ -902,6 +921,7 @@ pub(crate) mod tests {
         assert_eq!(s.language().as_deref(), Some("it"));
         assert_eq!(s.volume(), Some(35));
         assert_eq!(s.wake_sensitivity(), WakeSensitivity::More);
+        assert_eq!(s.listen_sound(), ListenSound::Never);
         assert!(!s.keep_conversations());
         assert!(s.conversation_mode());
         assert_eq!(s.conversation_max(), 5);
@@ -934,6 +954,8 @@ pub(crate) mod tests {
             ("conversation_max", json!(11)),
             ("language", json!("xx")),
             ("wake_sensitivity", json!("loud")),
+            ("listen_sound", json!("loud")),
+            ("listen_sound", json!(1)),
             ("widgets", json!(["next", "next"])),
             ("widgets", json!(["stocks"])),
             ("widgets_every", json!(20)),

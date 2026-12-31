@@ -3,6 +3,7 @@
 
 //! The wake word and the stop word: heard, checked, taken or dropped.
 
+use super::reflexes::{one_letter_away, word_spans};
 use super::*;
 
 impl Core {
@@ -56,27 +57,30 @@ impl Core {
             .map(|(id, _)| id)
     }
 
+    /// What the character is saying, since when, and how long it lasts: its own phrase (a reflex's
+    /// answer, a ringing timer's words) or Home Assistant's answer.
+    fn saying(&self) -> (String, Option<Instant>, Option<Duration>) {
+        if !self.speaking_text.is_empty() && self.speaking_since.is_some() {
+            (
+                self.speaking_text.clone(),
+                self.speaking_since,
+                self.speaking_len,
+            )
+        } else if let Some(c) = &self.conv {
+            (
+                c.answer.clone(),
+                c.first_sample_at.or(c.audio_start_at),
+                None,
+            )
+        } else {
+            (String::new(), None, None)
+        }
+    }
+
     pub(super) fn on_stop_word(&mut self, d: wakeword::Detection) {
         log::info!(event = "stop_word", name = d.name.as_str(), probability = d.probability as f64, phase = self.phase.name(); "stop word {} ({:.3}) in {}", d.name, d.probability, self.phase.name());
         if matches!(self.phase, Phase::Speaking | Phase::Ringing) {
-            // What the character is saying, since when, and how long it lasts: its own phrase
-            // (a reflex's answer, a ringing timer's words) or Home Assistant's answer.
-            let (text, since, len) =
-                if !self.speaking_text.is_empty() && self.speaking_since.is_some() {
-                    (
-                        self.speaking_text.clone(),
-                        self.speaking_since,
-                        self.speaking_len,
-                    )
-                } else if let Some(c) = &self.conv {
-                    (
-                        c.answer.clone(),
-                        c.first_sample_at.or(c.audio_start_at),
-                        None,
-                    )
-                } else {
-                    (String::new(), None, None)
-                };
+            let (text, since, len) = self.saying();
             if let Some(e) = echo_at(&d.name, &text, since.map(|t| t.elapsed()), len) {
                 self.save_echo(&d, &text, &e);
                 if e.ignored {
@@ -103,6 +107,60 @@ impl Core {
                     ));
                 }
             }
+        }
+    }
+
+    /// A wake word may stop what goes on: the user's own request being thought about, or its answer.
+    /// Not an announcement, a call, or a question that waits for a yes (being said, on the screen,
+    /// or answered a moment ago): the stop word and the screen's buttons are for those.
+    pub(super) fn interruptible(&self) -> bool {
+        matches!(self.phase, Phase::Thinking | Phase::Speaking)
+            && self.asking_voice.is_none()
+            && self.question.is_none()
+            && self.confirming_now().is_none()
+            && !self.intercom.in_call()
+            && self.conv.as_ref().is_some_and(|c| {
+                c.trigger != Trigger::Announcement && c.answering.is_none() && !c.policy.swallows()
+            })
+    }
+
+    /// The character speaks, and the wake word may be his own voice: his name is in what he says,
+    /// anywhere (when it is said is only an estimate, and a wrong one would have him wake himself),
+    /// or his words are not here yet.
+    fn may_say_his_name(&self) -> bool {
+        let phrase = self.cfg.wake_check.as_ref().map(|w| w.phrase.as_str());
+        let text = self.saying().0;
+        text.is_empty() || says_name(phrase.unwrap_or_default(), &text)
+    }
+
+    /// His voice silent while a wake word heard over it is checked: the microphone then hears only
+    /// who called, who may go straight on. It comes back if the check drops the detection.
+    pub(super) fn voice_down(&self, down: bool) {
+        let answer = self.conv.as_ref().and_then(|c| c.stream.as_ref());
+        for s in answer.into_iter().chain(&self.replay) {
+            s.set_gain(if down { 0.0 } else { 1.0 });
+        }
+    }
+
+    /// Nothing comes of a detection: the detector listens again.
+    pub(super) fn wake_over(&mut self) {
+        self.voice_down(false);
+        self.mic_idle();
+        self.d.mic.request_reset();
+    }
+
+    /// The wake word over the user's own request, or its answer: that ends as with the stop word,
+    /// and he listens. What waits for the end of a conversation (a bell) waits for the new one's.
+    fn interrupt(&mut self) {
+        let was = self.phase;
+        log::info!(event = "interrupted", phase = was.name(); "the wake word in {}: stopped, listening", was.name());
+        self.interrupting = true;
+        self.stop_conversation();
+        self.interrupting = false;
+        self.start_conversation(Trigger::Wake);
+        if self.phase == was && self.local_until.is_none() {
+            // It could not start (no Home Assistant).
+            self.go_idle();
         }
     }
 
@@ -220,13 +278,19 @@ impl Core {
         log::info!(event = "wake_word", name = d.name.as_str(), probability = d.probability as f64, at_s = d.at.as_secs_f64(); "wake word {} ({:.3})", d.name, d.probability);
         self.score_wake(&audio, room);
         let heard = Instant::now();
-        let answers = matches!(
-            self.phase,
-            Phase::Home | Phase::Offline | Phase::Error | Phase::Ringing
-        );
+        let interrupts = self.interruptible();
+        let answers = interrupts
+            || matches!(
+                self.phase,
+                Phase::Home | Phase::Offline | Phase::Error | Phase::Ringing
+            );
+        // Over a request or its answer a detection needs the check, and over his voice to be
+        // somebody else's. Without any helper he can still be called while he thinks.
+        let over_voice = interrupts && self.phase == Phase::Speaking;
+        let own_voice = over_voice && self.may_say_his_name();
         // The wake check: asked to the reflex helper, the detection waits for its answer
         // (on_wake_checked) with the frames that follow; nothing on the screen meanwhile.
-        if answers && self.checking.is_none() {
+        if answers && self.checking.is_none() && !own_voice {
             let ready = self.d.reflexes.as_ref().is_some_and(|r| r.link.ready());
             if ready
                 && !audio.is_empty()
@@ -241,10 +305,20 @@ impl Core {
                     until,
                     first: None,
                     kept: false,
+                    interrupts,
+                    over_voice,
                 });
+                self.voice_down(over_voice);
                 self.nearest_detected(heard, false, true);
                 return;
             }
+        }
+        let checks = self.d.reflexes.is_some() && self.cfg.wake_check.is_some();
+        if over_voice || (interrupts && checks) {
+            log::info!(event = "wake_word_ignored", own_voice = own_voice; "wake word over an answer ignored: {}", if own_voice { "it may be his own voice" } else { "it cannot be checked" });
+            self.nearest_busy(heard);
+            self.wake_over();
+            return;
         }
         self.nearest_unchecked(heard, d, answers);
     }
@@ -268,7 +342,9 @@ impl Core {
     /// The wake check's answer (or none in time: `heard` None): the detection stands when the
     /// name is heard, the phrase cannot be checked or the check did not answer. Without the name
     /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
-    /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard.
+    /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard. Where it
+    /// would throw an answer away only the name heard, or the phrase louder, will do; over the
+    /// character's own voice, only the phrase.
     pub(super) fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
         let Some(mut c) = self.checking.take_if(|c| !c.kept) else {
             return;
@@ -291,12 +367,16 @@ impl Core {
         } else {
             why
         };
-        let mut keep = heard.is_none()
-            || !known
-            || covered
-            || reflex::wake_check::heard_name(phrase, text)
+        let unsure = heard.is_none() || !known || covered;
+        let mut keep = (unsure && !c.interrupts)
+            || if c.over_voice {
+                reflex::wake_check::holds_phrase(phrase, text)
+            } else {
+                reflex::wake_check::heard_name(phrase, text)
+            }
             || louder.is_some_and(|t| reflex::wake_check::heard_phrase(phrase, t));
         if !keep
+            && known
             && louder.is_none()
             && let Some(l) = reflex::wake_check::louder(phrase, &c.audio)
         {
@@ -310,7 +390,7 @@ impl Core {
         }
         let dropped = self.wake_dropped.take();
         let others = |t| reflex::wake_check::other_words(t);
-        if !keep && !others(text) && !louder.is_some_and(others) {
+        if !keep && !c.interrupts && !others(text) && !louder.is_some_and(others) {
             let retry = self.cfg.wake_check.as_ref().map_or(WAKE_RETRY, |w| w.retry);
             if dropped.is_some_and(|at| c.asked.saturating_duration_since(at) <= retry) {
                 keep = true;
@@ -327,13 +407,15 @@ impl Core {
             louder.map_or(String::new(), |t| format!(", louder {t:?}"))
         );
         if keep {
+            if c.over_voice {
+                from_the_name_on(&mut c.frames);
+            }
             self.nearest_kept(c);
             return;
         }
         self.nearest_step(Instant::now(), crate::nearest::In::Checked { kept: false });
         self.save_dropped_wake(&c.det, text, louder);
-        self.mic_idle();
-        self.d.mic.request_reset();
+        self.wake_over();
     }
 
     /// The microphone went off, or Stop was pressed, while a detection was being checked: no
@@ -345,8 +427,7 @@ impl Core {
         log::info!(event = "wake_check_cancelled", why = why; "wake check cancelled: {why}");
         self.wake_dropped = None;
         self.nearest_step(Instant::now(), crate::nearest::In::Cancelled);
-        self.mic_idle();
-        self.d.mic.request_reset();
+        self.wake_over();
     }
 
     /// Until when the running wake check is waited for.
@@ -419,13 +500,13 @@ impl Core {
                 self.stop_bell();
                 self.start_conversation(Trigger::Wake);
             }
+            _ if self.interruptible() => self.interrupt(),
             _ => log::debug!("wake word ignored in {}", self.phase.name()),
         }
         // The wake thread already streams the frames after a detection: back to the detector
         // when no conversation listens to them.
         if self.phase != Phase::Listening {
-            self.mic_idle();
-            self.d.mic.request_reset();
+            self.wake_over();
             return;
         }
         if let Some(s) = self.wake_score.take() {
@@ -435,7 +516,8 @@ impl Core {
         // thread sends with the detection.
         if let Some(g) = self.gate.as_mut().filter(|g| g.buf.is_empty()) {
             let before = frames.len().max(crate::wake_thread::PRE_ROLL_FRAMES);
-            g.cue_s = (before * audio::FRAME_MS as usize) as f32 / 1000.0;
+            let at = (before * audio::FRAME_MS as usize) as f32 / 1000.0;
+            g.cue_s = g.cue_s.map(|_| at);
         }
         for f in frames {
             self.on_mic(f);
@@ -464,6 +546,40 @@ pub(super) struct Echo {
 pub(super) const ECHO_BEFORE_S: f32 = 2.0;
 
 pub(super) const ECHO_AFTER_S: f32 = 3.0;
+
+/// Of the frames from before a detection, those that may hold words said right after the name: the
+/// detector fires up to 0.1 s after it.
+const AFTER_NAME_FRAMES: usize = 5;
+
+/// The frames from a detection over his voice, without those from before the end of the name: they
+/// hold his voice, not yet silent, and nothing of what the user goes on to say.
+pub(super) fn from_the_name_on(frames: &mut Vec<CaptureFrame>) {
+    let his = crate::wake_thread::PRE_ROLL_FRAMES - AFTER_NAME_FRAMES;
+    frames.drain(..his.min(frames.len()));
+}
+
+/// The character's name (the last word of `phrase`, the wake phrase) can be heard in `text` said
+/// aloud: its beginning, in a word or across words ("al fresco", "al freddo" for "alfred"), or a word
+/// one letter away; or the phrase's, two words that begin as its two ("ok, alle tre").
+pub(super) fn says_name(phrase: &str, text: &str) -> bool {
+    let letters = |s: &str| -> String {
+        let s = s.to_lowercase();
+        s.chars().filter(|c| c.is_alphanumeric()).collect()
+    };
+    let start = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let name = letters(&reflex::wake_check::name(phrase));
+    let stem = start(&name, name.chars().count().saturating_sub(2).max(4));
+    let words: Vec<_> = word_spans(text).iter().map(|(_, w)| letters(w)).collect();
+    let first = phrase.split_whitespace().rev().nth(1).map(letters);
+    letters(text).contains(&stem)
+        || words.iter().any(|w| one_letter_away(w, &name))
+        || first.is_some_and(|f| {
+            let begin = |w: &str, as_: &str| w.starts_with(&start(as_, 2));
+            words
+                .windows(2)
+                .any(|w| begin(&w[0], &f) && begin(&w[1], &name))
+        })
+}
 
 /// Frames kept while a wake check runs (3 s; its two decodings take less than one together).
 pub(super) const CHECK_FRAMES: usize = 150;

@@ -147,7 +147,7 @@ impl Core {
         c.detection_at = Some(Instant::now());
         c.answering = answering;
         c.window = window;
-        self.cue("wake");
+        let cued = self.listen_cue(trigger);
         self.d.mic.set(MicMode::Stream);
         self.last_recording = None;
         self.conv_started_wall = Some(now_unix() as u64);
@@ -183,6 +183,9 @@ impl Core {
         if !ok {
             self.not_opened();
             return;
+        }
+        if let Some(g) = &mut self.gate {
+            g.cue_s = cued.then_some(0.0);
         }
         let listen = if window {
             self.cfg.follow_up_window
@@ -236,6 +239,8 @@ impl Core {
                 understood: false,
                 words_only,
                 answered: false,
+                transcribed: false,
+                voice: None,
             });
         }
         self.summary.detections_sent += 1;
@@ -427,8 +432,12 @@ impl Core {
         }
         if self.gate.is_some() {
             self.on_mic_gated(&f);
+            if self.phase == Phase::Listening {
+                self.wait_for_cue(&f.samples);
+            }
             return;
         }
+        self.wait_for_cue(&f.samples);
         let Some(c) = &mut self.conv else { return };
         if let Some(rest) = &mut c.after_pause
             && rest.len() < RETRY_KEEP_MAX
@@ -620,7 +629,12 @@ impl Core {
                         s.abort();
                     }
                 }
-                self.send_played();
+                // Its voice still comes: `played` at its end (on_previous_run, core/late.rs).
+                let id = self.conv.as_ref().map(|c| c.id);
+                let comes = |r: &Run| Some(r.conv) == id && r.voice.is_some();
+                if !self.run.as_ref().is_some_and(comes) {
+                    self.send_played();
+                }
                 self.close("stopped");
                 self.go_idle();
             }
@@ -673,10 +687,14 @@ impl Core {
         self.mic_muted || self.mic_switch_off
     }
 
-    /// Back to waiting for the wake word, or to nothing while the microphone is switched off.
+    /// Back to waiting for the wake word, or to nothing while the microphone is switched off. With a
+    /// wake word being checked the frames still come here: they are the conversation's, if it stands
+    /// (the answer it was said over may end meanwhile).
     pub(super) fn mic_idle(&self) {
         self.d.mic.set(if self.mic_off() {
             MicMode::Off
+        } else if self.checking.is_some() {
+            MicMode::Stream
         } else {
             MicMode::Wake
         });

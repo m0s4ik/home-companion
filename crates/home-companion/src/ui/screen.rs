@@ -39,7 +39,8 @@ use crate::ha::hub::{HubCmd, HubMsg};
 use crate::ha::weather::Weather;
 use crate::history::History;
 use crate::settings::{
-    CONVERSATION_MAX_DEFAULT, CONVERSATION_MAX_MAX, CONVERSATION_MAX_MIN, Settings, WakeSensitivity,
+    CONVERSATION_MAX_DEFAULT, CONVERSATION_MAX_MAX, CONVERSATION_MAX_MIN, ListenSound, Settings,
+    WakeSensitivity,
 };
 use crate::settings_model::{self as model, Change};
 

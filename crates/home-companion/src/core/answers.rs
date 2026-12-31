@@ -34,6 +34,7 @@ impl Core {
                     log::debug!("{peer} disconnected ({reason}) before run-satellite (a probe)");
                 }
                 self.stray_audio = false;
+                self.late.clear();
                 self.opening = None;
                 self.intercom_drop();
                 if let Some(r) = self.run.clone() {
@@ -81,20 +82,27 @@ impl Core {
     /// A message, once what it belongs to can be told (`pipeline`: of a run, or an announcement).
     pub(super) fn dispatch(&mut self, m: Message, pipeline: bool) {
         if pipeline {
+            let audio = matches!(
+                m,
+                Message::AudioStart { .. } | Message::AudioChunk { .. } | Message::AudioStop { .. }
+            );
+            // A message for the queue, also in the middle of a run.
+            let start = matches!(m, Message::AudioStart { .. });
+            let stray = audio && (self.stray_audio || (start && self.message_waits_here()));
+            if !stray && self.late_takes(&m) {
+                return;
+            }
             if let Some(r) = &mut self.run {
                 r.last_heard = Instant::now();
                 r.answered |= matches!(m, Message::Synthesize(_));
                 r.understood |= matches!(m, Message::Transcript(_) | Message::Synthesize(_));
             }
-            let audio = matches!(
-                m,
-                Message::AudioStart { .. } | Message::AudioChunk { .. } | Message::AudioStop { .. }
-            );
             let conv = self.conv.as_ref().map(|c| (c.id, c.trigger));
-            // A message for the queue, also in the middle of a run.
-            let start = matches!(m, Message::AudioStart { .. });
-            if audio && (self.stray_audio || (start && self.message_waits_here())) {
+            if stray {
                 return self.on_stray_audio(m);
+            }
+            if let Some(r) = &mut self.run {
+                r.voice = late::next_timestamp(r.voice, &m);
             }
             match (&self.run, conv) {
                 // The current conversation's run.
@@ -153,6 +161,9 @@ impl Core {
                 // Its speech-to-text started: no retry for a missing provider any more, the
                 // audio kept for one is not needed.
                 let current = self.run.as_ref().map(|r| r.conv);
+                if let Some(r) = &mut self.run {
+                    r.transcribed = true;
+                }
                 if let Some(c) = self.conv.as_mut().filter(|c| Some(c.id) == current) {
                     c.no_retry = true;
                     c.sent = Vec::new();
@@ -419,7 +430,7 @@ impl Core {
     /// What was being said here goes to it again, from its start, unless it was understood
     /// already (its command may have been carried out: not twice): then the conversation ends
     /// here, as no answer comes any more.
-    fn run_cancelled(&mut self) {
+    pub(super) fn run_cancelled(&mut self) {
         let Some(r) = self.run.clone() else { return };
         // An answer that has its words is on its way all the same.
         let coming = |c: &Conversation| c.audio_start_at.is_some();
@@ -512,6 +523,10 @@ impl Core {
                 }
                 self.wave.clear();
                 self.set_phase(Phase::Speaking);
+                if self.checking.is_some() {
+                    // Called while he thought: silent until that is known.
+                    self.voice_down(true);
+                }
             }
             Some(_) => log::debug!("audio-start during an announcement: ignored"),
             None => {

@@ -61,6 +61,17 @@ fn wake_sensitivity_steps_around_the_base() {
     assert_eq!(WakeSensitivity::from_key("loud"), None);
 }
 
+#[test]
+fn listen_sound_keys_and_steps() {
+    for s in ListenSound::ALL {
+        assert_eq!(ListenSound::from_key(s.key()), Some(s));
+        assert_eq!(ListenSound::from_step(s.step()), s);
+    }
+    assert_eq!(ListenSound::from_step(-1), ListenSound::Always);
+    assert_eq!(ListenSound::from_step(3), ListenSound::Never);
+    assert_eq!(ListenSound::from_key("loud"), None);
+}
+
 /// The screen, the core and the radio write at once: every change stays (m8 of the
 /// review).
 #[test]
@@ -549,6 +560,9 @@ fn saves_and_reads_back() {
     s.save_wake_sensitivity(WakeSensitivity::More);
     assert_eq!(s.wake_sensitivity(), WakeSensitivity::More);
     assert!(s.home_compact(), "the other keys stay");
+    assert_eq!(s.listen_sound(), ListenSound::Auto, "automatic by default");
+    s.save_listen_sound(ListenSound::Never);
+    assert_eq!(s.listen_sound(), ListenSound::Never);
     assert_eq!(s.night(), (true, 23, 7));
     s.save_night(false, 22, 6);
     assert_eq!(s.night(), (false, 22, 6));

@@ -419,6 +419,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_wake_step(&self, step: i32);
     fn get_wake_step(&self) -> i32;
     fn on_wake_step_changed(&self, f: impl Fn(i32) + 'static);
+    fn set_listen_step(&self, step: i32);
+    fn get_listen_step(&self) -> i32;
+    fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
     /// Settings → conversation mode (he listens again after every spoken answer).
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;

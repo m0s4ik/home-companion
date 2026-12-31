@@ -45,7 +45,7 @@ export component SettingsPage inherits Rectangle {
             }
             Group {
                 // "Times in a row" shows only with conversation mode on.
-                height: (SettingsState.conversation-mode ? 6 : 5) * 76px;
+                height: (SettingsState.conversation-mode ? 7 : 6) * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -87,9 +87,27 @@ export component SettingsPage inherits Rectangle {
                         SettingsState.wake-step-changed(max(-1, min(1, SettingsState.wake-step + d)));
                     }
                 }
-                // After every spoken answer the microphone opens again for a few seconds.
+                // The sound after his name: always, only to who stops there, never.
                 Row {
                     y: 228px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.listen-sound;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 228px + 6px;
+                    value-width: 200px;
+                    font-size: Fit.text(28px);
+                    value: SettingsState.listen-step < 1 ? AppState.t.listen-always : SettingsState.listen-step > 1 ? AppState.t.listen-never : AppState.t.listen-auto;
+                    step(d) => {
+                        SettingsState.listen-step-changed(max(0, min(2, SettingsState.listen-step + d)));
+                    }
+                }
+                // After every spoken answer the microphone opens again for a few seconds.
+                Row {
+                    y: 304px;
                     width: parent.width;
                     kind: "toggle";
                     icon: Icons.account-voice-28;
@@ -101,7 +119,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // How many times in a row he listens again before the wake word is needed.
                 Row {
-                    y: 304px;
+                    y: 380px;
                     width: parent.width;
                     visible: SettingsState.conversation-mode;
                     kind: "";
@@ -110,7 +128,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 Stepper {
                     x: parent.width - 16px - self.width;
-                    y: 304px + 6px;
+                    y: 380px + 6px;
                     visible: SettingsState.conversation-mode;
                     value-width: 200px;
                     font-size: Fit.text(28px);
@@ -121,7 +139,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // Extra poses of the character to download, for Home Assistant's cards.
                 Row {
-                    y: SettingsState.conversation-mode ? 380px : 304px;
+                    y: SettingsState.conversation-mode ? 456px : 380px;
                     width: parent.width;
                     icon: Icons.image-multiple-28;
                     label: AppState.t.poses-title;

@@ -20,7 +20,7 @@ use crate::alarms::{Alarm, Alarms};
 use crate::conversation::{AnswerPolicy, Conversation, Record, Swallow, Trigger};
 use crate::cues::Cues;
 use crate::reflex::{ReflexEvent, Reflexes};
-use crate::settings::{Settings, WakeSensitivity};
+use crate::settings::{ListenSound, Settings, WakeSensitivity};
 use crate::timers::{TimerView, Timers, now_unix};
 use crate::volume::{Volume, VolumeRequest};
 use reflex::Command as Reflex;
@@ -32,6 +32,8 @@ mod answers;
 mod events;
 mod from_screen;
 mod intercom;
+mod late;
+mod listen_sound;
 mod media;
 mod nearest;
 mod questions;
@@ -97,6 +99,9 @@ struct WakeChecking {
     /// It stands: the check is over, or there was none, and the other devices are waited for
     /// (crate::nearest).
     kept: bool,
+    /// Heard while he thought or spoke ([`Core::interruptible`]); over his own voice.
+    interrupts: bool,
+    over_voice: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -249,8 +254,9 @@ struct AskVoice {
 struct Gate {
     id: u64,
     buf: Vec<i16>,
-    /// Where the listening cue began, in seconds of `buf` ([`Core::wake_accepted`]).
-    cue_s: f32,
+    /// Where the listening cue began, in seconds of `buf` (None: not played;
+    /// core/listen_sound.rs).
+    cue_s: Option<f32>,
     vad: Vad,
     /// The verdict's memory (None: no helper; waiting for the previous run, or for speech in a
     /// window).
@@ -269,7 +275,7 @@ impl Gate {
         Gate {
             id,
             buf: Vec::with_capacity(16_000 * 4),
-            cue_s: 0.0,
+            cue_s: None,
             vad: Vad::new(),
             st: helper.then(rv::GateState::new),
             want: None,
@@ -322,6 +328,10 @@ struct Run {
     /// Its answer's words came (`synthesize`): their voice comes too, whatever Home Assistant
     /// does meanwhile.
     answered: bool,
+    /// Its speech-to-text started (`transcribe`): the transcript that comes is its own.
+    transcribed: bool,
+    /// Its answer's voice is coming: the timestamp of the next chunk (core/late.rs).
+    voice: Option<i64>,
 }
 
 impl Run {
@@ -466,6 +476,8 @@ pub struct Core {
     turns: Vec<Turn>,
     /// The conversation of the last run that ended (its words may follow its audio).
     last_run_conv: Option<u64>,
+    /// The runs given up of which something may still come (core/late.rs).
+    late: Vec<late::Late>,
     /// The last thing sent to Home Assistant was a sound without words after a question, and
     /// nobody has started a conversation since: another one is not sent, but to the brain's
     /// question ([`Self::release`]).
@@ -484,6 +496,11 @@ pub struct Core {
     last_wake: Option<(String, f32)>,
     /// A detection waiting for the wake check, and the next check's id.
     checking: Option<WakeChecking>,
+    /// A conversation is being stopped for a new one: not idle between them.
+    interrupting: bool,
+    /// The listening sound: when it plays, and the one waited with (core/listen_sound.rs).
+    listen_sound: ListenSound,
+    cue_wait: Option<listen_sound::CueWait>,
     /// This device among those that hear the same wake word (None: `Deps::nearest` is).
     nearest: Option<crate::nearest::Nearest>,
     /// When the device last stopped speaking.
@@ -610,6 +627,7 @@ impl Core {
             stray_audio: false,
             turns: Vec::new(),
             last_run_conv: None,
+            late: Vec::new(),
             wordless_sent: false,
             voice_wait: None,
             next_voice_id: 1,
@@ -618,6 +636,9 @@ impl Core {
             last_recording: None,
             last_wake: None,
             checking: None,
+            interrupting: false,
+            listen_sound: ListenSound::default(),
+            cue_wait: None,
             nearest,
             spoke_at: None,
             wake_score: None,
@@ -655,6 +676,7 @@ impl Core {
         if let Some(s) = &self.d.settings {
             self.mic_muted = s.mic_muted();
             self.airplay_on = s.airplay_on();
+            self.listen_sound = s.listen_sound();
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             if let Some(dir) = s.path.parent() {
@@ -802,6 +824,9 @@ impl Core {
 
     /// Back to waiting for the wake word.
     fn go_idle(&mut self) {
+        if self.interrupting {
+            return;
+        }
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;

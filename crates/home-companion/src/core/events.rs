@@ -68,6 +68,8 @@ pub enum UiEvent {
     /// Settings → how readily the character answers to his wake word: saved, and applied by the
     /// wake word thread before its next frame.
     WakeSensitivity(WakeSensitivity),
+    /// Settings → the sound that says he listens (the screen saves it).
+    ListenSound(ListenSound),
     /// Settings → "Conversation mode" switched (the screen saves it): from the next answer on.
     ConversationMode(bool),
     /// Settings → how many of its windows may follow one another.
@@ -358,6 +360,12 @@ impl MicControl {
 
     pub fn stop_listening(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    /// The stop words are wanted, and the microphone is on. Also while it streams: that is a wake
+    /// word being checked over what they stop.
+    pub fn hears_stop(&self) -> bool {
+        self.stop_listening() && self.mode() != MicMode::Off
     }
 
     pub fn set_sounding(&self, on: bool) {

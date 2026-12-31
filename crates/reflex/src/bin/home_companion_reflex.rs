@@ -707,7 +707,7 @@ fn replay(
             answering: false,
             cancels: false,
             asked: false,
-            cue_s: 0.0,
+            cue_s: Some(0.0),
             elapsed_s: pos,
         };
         let mut v = Verdict::Hold;

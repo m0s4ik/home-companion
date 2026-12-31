@@ -218,6 +218,85 @@ fn courtesy_questions_do_not_open_the_microphone() {
 }
 use super::*;
 
+/// The first moment (ms of the utterance) [`listen_sound::CueWait`] decides, and what.
+fn cue_wait(speech: &[(usize, usize)]) -> (usize, bool) {
+    let mut w = listen_sound::CueWait::new();
+    for ms in (0..5000).step_by(20) {
+        let loud = speech.iter().any(|(a, b)| (*a..*b).contains(&ms));
+        let amp = if loud { 3000 } else { 10 };
+        let f: Vec<i16> = (0..320)
+            .map(|i| if i % 8 < 4 { amp } else { -amp })
+            .collect();
+        if let Some(play) = w.push(&f) {
+            return (ms + 20, play);
+        }
+    }
+    panic!("never decided");
+}
+
+#[test]
+fn the_listening_sound_waits_for_a_pause() {
+    // Nothing, or the end of the name: a second after the detection (0.16 s in).
+    for tail in [&[][..], &[(0, 300)], &[(0, 460)]] {
+        let (ms, play) = cue_wait(tail);
+        assert!(play && (1140..=1180).contains(&ms), "{tail:?}: {ms}");
+    }
+    // Who goes on, also after a short breath.
+    for words in [&[(0, 2000)][..], &[(0, 300), (700, 1500)], &[(1000, 2000)]] {
+        assert!(!cue_wait(words).1, "{words:?}");
+    }
+    // A click is nobody: the pause begins again after it.
+    let (ms, play) = cue_wait(&[(0, 300), (800, 860)]);
+    assert!(play && (1560..=1580).contains(&ms), "{ms}");
+}
+
+#[test]
+fn his_voice_before_the_name_is_not_the_users() {
+    let frame = |index| audio::CaptureFrame {
+        index,
+        samples: vec![0; 320].into(),
+        level: audio::Level::of(&[0; 320]),
+    };
+    // The wake thread's frames from before the detection, then those heard during the check.
+    let pre = crate::wake_thread::PRE_ROLL_FRAMES as u64;
+    let mut frames: Vec<_> = (0..pre + 20).map(frame).collect();
+    wake::from_the_name_on(&mut frames);
+    // 0.1 s before the detection: "turn off the light" said straight on is whole.
+    assert_eq!(frames[0].index, pre - 5);
+    assert_eq!(frames.len(), 25);
+    let mut few = vec![frame(0)];
+    wake::from_the_name_on(&mut few);
+    assert!(few.is_empty());
+}
+
+#[test]
+fn his_name_in_what_he_says() {
+    let says = |text| wake::says_name("okay alfred", text);
+    for yes in [
+        "Sono Alfred.",
+        "Alfredo ha chiamato",
+        "ALFRED!",
+        "Mi chiamo Alfre",
+        "Porta il vino al freddo",
+        "Al. Fred.",
+        "Si cena al fresco",
+        "Ok, alle tre.",
+    ] {
+        assert!(says(yes), "{yes}");
+    }
+    for no in [
+        "",
+        "Sono le dieci.",
+        "Fa freddo",
+        "Metto un altro timer",
+        "Alle tre, ok",
+    ] {
+        assert!(!says(no), "{no}");
+    }
+    // No name known: everything may be it.
+    assert!(wake::says_name("", "Sono le dieci."));
+}
+
 #[test]
 fn a_stop_word_like_a_word_being_said_is_the_bodys_voice_near_that_word() {
     let secs = |s: f32| Some(Duration::from_secs_f32(s));

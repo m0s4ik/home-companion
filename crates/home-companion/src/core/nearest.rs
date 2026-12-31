@@ -99,6 +99,7 @@ impl Core {
             |t: Option<Instant>, d| t.is_some_and(|t| at.saturating_duration_since(t) <= d);
         let retry = self.cfg.wake_check.as_ref().map_or(WAKE_RETRY, |w| w.retry);
         let favoured = busy
+            || self.interruptible()
             || self.phase == Phase::Ringing
             || self.noticing
             || self.question.is_some()
@@ -131,10 +132,18 @@ impl Core {
                 until: at,
                 first: None,
                 kept: true,
+                interrupts: self.interruptible(),
+                over_voice: false,
             });
             self.nearest_detected(at, false, false);
             return;
         }
+        self.nearest_busy(at);
+        self.wake_accepted(d, Vec::new());
+    }
+
+    /// A detection this device does not take, but the others are told of.
+    pub(super) fn nearest_busy(&mut self, at: Instant) {
         // Thinking or speaking to somebody: who calls is likely the same person, and the others
         // must not answer instead. An announcement talks to nobody.
         if matches!(self.phase, Phase::Thinking | Phase::Speaking)
@@ -145,7 +154,6 @@ impl Core {
         {
             self.nearest_detected(at, true, false);
         }
-        self.wake_accepted(d, Vec::new());
     }
 
     /// The wake check kept a detection: it goes on now, or when it is known who answers.
@@ -178,8 +186,7 @@ impl Core {
             });
             let _ = std::fs::write(p.with_extension("json"), format!("{info:#}\n"));
         }
-        self.mic_idle();
-        self.d.mic.request_reset();
+        self.wake_over();
     }
 
     /// A better device answers too: this one stops listening, if it only listened so far.
