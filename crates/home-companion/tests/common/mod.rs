@@ -505,6 +505,8 @@ pub struct Setup {
     pub listen_timeout: Option<Duration>,
     /// AirPlay music plays from the start (its "now playing" sent to the core).
     pub music: bool,
+    /// One of the device's own sounds (white noise) comes out of the speaker from the start.
+    pub noise: bool,
     /// The wake word is detected once, at the first home view.
     pub wake: bool,
     /// That detection is checked first ([`ScriptReflex`] hears the name): the audio heard
@@ -554,6 +556,7 @@ impl Setup {
             follow_up: None,
             listen_timeout: None,
             music: false,
+            noise: false,
             wake: false,
             checked: false,
             wakes: Vec::new(),
@@ -723,6 +726,13 @@ pub fn run_setup(setup: Setup) -> Run {
     )
     .unwrap();
     let player = audio.player();
+    let sounds = setup.noise.then(|| {
+        use home_companion::sounds::{Command, Sounds, SoundsCfg};
+        let (cfg, none) = (SoundsCfg::default(), std::path::Path::new(""));
+        let s = Sounds::start(&cfg, none, audio.player(), None, |_| {});
+        s.command(Command::On("white-noise".into()));
+        s
+    });
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
     let (wake_thread, pump) = match setup.scripted_mic.clone() {
@@ -856,7 +866,7 @@ pub fn run_setup(setup: Setup) -> Run {
         sendspin: None,
         sendspin_start: None,
         radio: None,
-        sounds: None,
+        sounds,
         voice: setup
             .voice
             .then(|| Box::new(said.clone()) as Box<dyn home_companion::voice::VoiceLink>),

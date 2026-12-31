@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The listening sound: always, only after a pause, never (L01-L08), and that the rules on the
+//! The listening sound: always, only after a pause, never (L01-L10), and that the rules on the
 //! words after a pause hold with each. The core in-process against the fake Home Assistant, as in
 //! scenarios.rs; the microphone hears the sound where a device would.
 
@@ -195,6 +195,22 @@ fn l07_with_the_wake_check() {
         );
         answered(&r, Auto);
         assert_eq!(r.cues("wake"), cues, "{words:?}");
+    }
+}
+
+/// His own music in the microphone all along: nobody could hear a pause in it.
+#[test]
+fn l09_with_his_own_music_it_does_not_wait() {
+    for (s, cues) in [(Always, 1), (Auto, 1), (Never, 0)] {
+        let utt = Utt::says("che tempo fa domani").speech(&[(0.0, 2.4)]);
+        let mut setup = Setup::new(house(command(1200)), vec![])
+            .utts(vec![utt])
+            .sound(s)
+            .wake();
+        setup.noise = true;
+        let r = run_setup(setup);
+        answered(&r, s);
+        assert_eq!(r.cues("wake"), cues, "{s:?}");
     }
 }
 

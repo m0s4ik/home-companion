@@ -41,9 +41,12 @@ impl CueWait {
 impl Core {
     /// A conversation begins: its listening sound now, later ([`Self::wait_for_cue`]) or not at all.
     /// True: it played. Only the wake word is waited with: when he opens the microphone himself, or
-    /// for Talk, nobody has begun to speak, and the sound says when to.
+    /// for Talk, nobody has begun to speak, and the sound says when to. Nor with the device's own music
+    /// on, also lowered: it is a sound that goes on, and would be taken for somebody who does.
     pub(super) fn listen_cue(&mut self, trigger: Trigger) -> bool {
-        let waits = self.listen_sound == ListenSound::Auto && trigger == Trigger::Wake;
+        let waits = self.listen_sound == ListenSound::Auto
+            && trigger == Trigger::Wake
+            && !self.music_sounds();
         self.cue_wait = waits.then(CueWait::new);
         let now = !waits && self.listen_sound != ListenSound::Never;
         if now {
