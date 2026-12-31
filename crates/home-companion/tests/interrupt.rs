@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The wake word while the character thinks or speaks (I01-I13): it stops his answer and he
+//! The wake word while the character thinks or speaks (I01-I17): it stops his answer and he
 //! listens, except over his own name, an announcement, a call or a question that waits for a yes.
 //! The core in-process against the fake Home Assistant, as in scenarios.rs.
 
@@ -175,6 +175,21 @@ fn i06_without_a_check_he_still_hears_it_while_he_thinks() {
         pairs(&[("talk", "stopped"), ("wake", "played")])
     );
     assert_eq!(r.answers(), [NEW]);
+}
+
+#[test]
+fn i14_a_false_detection_while_he_thinks_leaves_the_answer() {
+    for hears in ["[unk]", ""] {
+        let parts = vec![hear("che tempo fa domani"), sleep(1800), answer(OLD)];
+        let mut setup = Setup::new(sc(parts), vec![TALK_AT_HOME])
+            .utts(vec![asks()])
+            .wake_at(When::Port("turn", 1), 100)
+            .wake_at(When::Ms(800), 0);
+        setup.check_hears = hears;
+        let r = run_setup(setup);
+        went_on(&r);
+        assert_eq!(r.answers(), [OLD]);
+    }
 }
 
 #[test]

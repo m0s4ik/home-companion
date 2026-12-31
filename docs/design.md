@@ -363,7 +363,9 @@ poses, colours, phrases and sounds at run time.
   - **While he thinks or speaks** it stops him, as the stop word does, and he listens (`Core::interruptible`). The old
     answer is neither heard nor shown, and Home Assistant gets the new request once the old run is over. Only the user's
     own request and its answer are stopped: not an announcement, a call, or an answer said with a question that waits for
-    a yes on the screen; the stop word is for those. Over a bell it stops the bell and he listens.
+    a yes on the screen; the stop word is for those. A false detection would throw the answer away, so the check has to
+    hear the name: no answer from it in time, music over it or a second call are not enough. While he thinks, a device
+    without the helper does without the check. Over a bell it stops the bell and he listens.
   - **The old answer is not taken for the new one** (`core/late.rs`): for a new run Home Assistant cancels the old one,
     but not the voice it is already sending, which goes on to its `audio-stop` among the new run's messages, and nothing
     says whose a message is. When a run is given up (its end is waited for 3 s) no answer counts before the new
@@ -373,8 +375,7 @@ poses, colours, phrases and sounds at run time.
   - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks a
     detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
     when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only
-    estimated. Else it needs the check, with the name heard in it: no helper, no answer in time, music over it or a
-    second call are not enough there. While the check runs (0.4 to 0.8 s) his voice is at a fifth, and the stop words
+    estimated. Else it needs the check, and without the helper is ignored. While the check runs (0.4 to 0.8 s) his voice is at a fifth, and the stop words
     are not listened for. The detector already ran while he spoke, so only the check is new, once per detection.
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the

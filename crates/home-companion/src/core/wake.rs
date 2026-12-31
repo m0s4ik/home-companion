@@ -285,7 +285,8 @@ impl Core {
                 self.phase,
                 Phase::Home | Phase::Offline | Phase::Error | Phase::Ringing
             );
-        // Over his own voice a detection needs the check, and to be somebody else's.
+        // Over a request or its answer a detection needs the check, and over his voice to be
+        // somebody else's. Without any helper he can still be called while he thinks.
         let over_voice = interrupts && self.phase == Phase::Speaking;
         let own_voice = over_voice && self.may_say_his_name();
         // The wake check: asked to the reflex helper, the detection waits for its answer
@@ -313,8 +314,9 @@ impl Core {
                 return;
             }
         }
-        if over_voice {
-            log::info!(event = "wake_word_ignored", own_voice = own_voice; "wake word while he speaks ignored: {}", if own_voice { "it may be his own voice" } else { "it cannot be checked" });
+        let checks = self.d.reflexes.is_some() && self.cfg.wake_check.is_some();
+        if over_voice || (interrupts && checks) {
+            log::info!(event = "wake_word_ignored", own_voice = own_voice; "wake word over an answer ignored: {}", if own_voice { "it may be his own voice" } else { "it cannot be checked" });
             self.nearest_busy(heard);
             self.wake_over();
             return;
@@ -341,8 +343,8 @@ impl Core {
     /// The wake check's answer (or none in time: `heard` None): the detection stands when the
     /// name is heard, the phrase cannot be checked or the check did not answer. Without the name
     /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
-    /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard. Over the
-    /// character's own voice only the name heard, or the phrase louder, will do.
+    /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard. Where it
+    /// would throw an answer away only the name heard, or the phrase louder, will do.
     pub(super) fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
         let Some(mut c) = self.checking.take_if(|c| !c.kept) else {
             return;
@@ -366,7 +368,7 @@ impl Core {
             why
         };
         let unsure = heard.is_none() || !known || covered;
-        let mut keep = (unsure && !c.over_voice)
+        let mut keep = (unsure && !c.interrupts)
             || reflex::wake_check::heard_name(phrase, text)
             || louder.is_some_and(|t| reflex::wake_check::heard_phrase(phrase, t));
         if !keep
@@ -384,7 +386,7 @@ impl Core {
         }
         let dropped = self.wake_dropped.take();
         let others = |t| reflex::wake_check::other_words(t);
-        if !keep && !c.over_voice && !others(text) && !louder.is_some_and(others) {
+        if !keep && !c.interrupts && !others(text) && !louder.is_some_and(others) {
             let retry = self.cfg.wake_check.as_ref().map_or(WAKE_RETRY, |w| w.retry);
             if dropped.is_some_and(|at| c.asked.saturating_duration_since(at) <= retry) {
                 keep = true;
