@@ -991,7 +991,7 @@ impl Core {
                 && Instant::now() < until
                 && self.phase == Phase::Ringing
             {
-                let s = self.d.player.open_stream(sp.format);
+                let s = self.ring_player().open_stream(sp.format);
                 if let Err(e) = s.push(&sp.pcm) {
                     log::warn!("ring voice: {e}");
                 }

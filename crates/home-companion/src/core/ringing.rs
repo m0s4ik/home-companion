@@ -29,8 +29,8 @@ const JUMP: f64 = 30.0;
 pub(super) const RISE: Duration = Duration::from_secs(30);
 /// How much softer than the alarm's volume it starts, in dB.
 const RISE_DB: f32 = 18.0;
-/// An alarm sounds at least at this volume (percent; its bell starts softer and rises to it): at
-/// the lowest step, 38 dB under the highest, it would wake nobody.
+/// An alarm, and nothing else, sounds at least at this volume (percent; its bell starts softer and
+/// rises to it): at the lowest step, 38 dB under the highest, it would wake nobody.
 const ALARM_FLOOR: u8 = 50;
 
 /// How much under the alarm's volume its bell sounds `since` its start (dB), even steps to the ear.
@@ -110,6 +110,7 @@ impl Core {
 
     pub(super) fn ring(&mut self, ids: Vec<String>) {
         let connected = self.ha_ready();
+        let only_timers = self.alarm_until.is_none();
         for id in ids {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
@@ -120,9 +121,6 @@ impl Core {
                 let left = (until - now).clamp(0.0, ring.as_secs_f64());
                 let end = Instant::now() + Duration::from_secs_f64(left);
                 self.alarm_until = self.alarm_until.max(Some(end));
-                if let Some(v) = &mut self.d.volume {
-                    v.set_floor(Some(ALARM_FLOOR));
-                }
             }
             if !self.ringing.contains(&id) {
                 self.ringing.push(id);
@@ -130,19 +128,49 @@ impl Core {
         }
         let waiting =
             self.ring_wait.is_some() || self.bell_at.is_some() || self.ring_speech.is_some();
-        if self.bell.is_none() && !waiting {
-            let rises = self.watch.manner.rising && !self.cfg.alarm_rise.is_zero();
-            if rises && self.alarm_until.is_some() {
-                // Softly the bell alone; the words once it has risen.
-                self.rise = Some(Instant::now());
-                self.bell_at = self.rise;
-            } else {
-                self.say_ringing();
-            }
+        if only_timers && self.alarm_until.is_some() {
+            // From here on it sounds as an alarm, also if a timer was ringing.
+            self.hush();
+            let lead =
+                (self.d.volume.as_mut()).map_or(Duration::ZERO, |v| v.alarm_begins(ALARM_FLOOR));
+            let rise = match self.watch.manner.rising {
+                true => self.cfg.alarm_rise,
+                false => Duration::ZERO,
+            };
+            let at = Instant::now() + lead;
+            // Softly the bell alone; the words once it has risen.
+            self.rise = Some((at, rise));
+            self.bell_at = Some(at);
+        } else if self.bell.is_none() && !waiting {
+            self.say_ringing();
         }
         self.show_ringing();
         self.refresh_rows(true);
         self.set_phase(Phase::Ringing);
+    }
+
+    /// What sounds of the ringing stops.
+    fn hush(&mut self) {
+        if let Some(b) = self.bell.take() {
+            self.d.player.stop(b);
+        }
+        if let Some(s) = self.ring_speech.take() {
+            s.abort();
+        }
+        self.ring_wait = None;
+        self.bell_at = None;
+        self.rise = None;
+    }
+
+    /// The speaker for the ringing: an alarm's has its own volume, raised from now on.
+    pub(super) fn ring_player(&mut self) -> audio::Player {
+        if self.alarm_until.is_none() {
+            return self.d.player.clone();
+        }
+        if let Some(v) = &mut self.d.volume {
+            v.alarm_sounds();
+        }
+        self.d.player.for_alarm()
     }
 
     /// First the words ("Il timer «Pasta» è finito"), then the bell; without a voice in time, the
@@ -168,13 +196,14 @@ impl Core {
         self.speaking_since = None;
         self.speaking_len = None;
         if self.bell.is_none() && self.phase == Phase::Ringing {
-            let percent = self.d.volume.as_ref().map_or(100, |v| v.sounding());
-            if let Some(since) = self.rise {
-                let db = risen(since.elapsed(), self.cfg.alarm_rise);
+            let player = self.ring_player();
+            let percent = self.d.volume.as_ref().map_or(100, |v| v.alarm_percent());
+            if let Some((since, rise)) = self.rise {
+                let db = risen(since.elapsed(), rise);
                 if db < 0.0 {
                     // One ring at a time, each louder.
                     self.summary.bells.push((percent, db));
-                    self.bell = Some(self.d.player.play(&self.cues.bell.softer(db)));
+                    self.bell = Some(player.play(&self.cues.bell.softer(db)));
                 } else {
                     self.rise = None;
                     self.say_ringing();
@@ -182,7 +211,7 @@ impl Core {
                 return;
             }
             self.summary.bells.push((percent, 0.0));
-            self.bell = Some(self.d.player.play_repeated(
+            self.bell = Some(player.play_repeated(
                 &self.cues.bell,
                 self.cfg.bell_repeats.max(1),
                 self.cfg.bell_gap,
@@ -249,26 +278,18 @@ impl Core {
     }
 
     pub(super) fn stop_bell(&mut self) {
-        if let Some(b) = self.bell.take() {
-            self.d.player.stop(b);
-        }
         self.clear_ringing();
     }
 
     /// The bell is over (stopped or played out): the rung timers are done.
     pub(super) fn clear_ringing(&mut self) {
-        if let Some(b) = self.bell.take() {
-            self.d.player.stop(b);
-        }
-        self.ring_wait = None;
-        self.bell_at = None;
+        self.hush();
         self.alarm_until = None;
-        self.rise = None;
-        if let Some(v) = &mut self.d.volume {
-            v.set_floor(None);
-        }
-        if let Some(s) = self.ring_speech.take() {
-            s.abort();
+        if let Some(v) = &mut self.d.volume
+            && v.alarm_over()
+        {
+            let percent = v.percent();
+            self.ui(UiCommand::VolumeNow(percent));
         }
         for id in std::mem::take(&mut self.ringing) {
             self.d.timers.remove(&id);

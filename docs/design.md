@@ -441,9 +441,11 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   of the ringing page. The alarm waits as a local timer that knows it is an alarm (`Timers::snooze_alarm`): it survives a
   restart, wakes a suspended device and rings as an alarm, but is no timer to the page, the ticking or the reflexes. It
   goes with its alarm when that is deleted or switched off.
-- **The sound of an alarm** is never softer than 50 % of the volume, 20 dB under the highest (`Volume::set_floor`; the
-  volume chosen stays as it is, and the keys go on working above that): at the lowest step, 38 dB under it, nobody would
-  wake. The bell starts 18 dB softer, so never under the lowest step, and rises to the volume in half a minute, one ring
+- **The sound of an alarm** (its bell and its words) starts from 50 % of the volume at least, 20 dB under the highest: at
+  the lowest step, 38 dB under it, nobody would wake. Nothing else gets louder: the output goes up for the alarm, and the
+  mixer holds back a call or the music by as much, a moment earlier (`Volume::alarm_begins`, `Player::for_alarm`). Gains
+  only ever lower, so the bell is not cut. While it rings Vol+ and Vol− change the alarm alone, down to the lowest step, and the
+  bar shows its volume; the volume chosen stays as it is, and is back after. The bell starts 18 dB softer, so never under the lowest step, and rises to the volume in half a minute, one ring
   at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
   of the device and do not rise.
 - **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where

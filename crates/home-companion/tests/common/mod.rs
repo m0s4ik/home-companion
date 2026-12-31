@@ -604,6 +604,8 @@ impl Setup {
 pub struct Run {
     /// What the device told the others that hear the wake word.
     pub near: Vec<NearMsg>,
+    /// The highest peak that went to the speaker, 0 to 1 (with a volume, [`Setup::volume`]).
+    pub loudest: f32,
     pub record: Record,
     pub summary: Summary,
     pub views: Vec<Phase>,
@@ -711,6 +713,8 @@ pub fn run_setup(setup: Setup) -> Run {
     )
     .unwrap();
     let player = audio.player();
+    let volume_player = player.clone();
+    let loudest_player = player.clone();
     let frames = audio.subscribe(16);
     let pump_stop = Arc::new(AtomicBool::new(false));
     let (wake_thread, pump) = match setup.scripted_mic.clone() {
@@ -847,6 +851,7 @@ pub fn run_setup(setup: Setup) -> Run {
             };
             let out = home_companion::volume::Output::Memory(0);
             home_companion::volume::Volume::with_output(curve, out, Some(p))
+                .mixed_by(&volume_player)
         }),
         wake_stats: Arc::new(Mutex::new(None)),
         stop_flag: None,
@@ -894,6 +899,17 @@ pub fn run_setup(setup: Setup) -> Run {
             retry: Duration::from_secs(8),
         });
     }
+    let loudest = setup.volume.map(|_| {
+        let (speaker, stop) = (loudest_player, pump_stop.clone());
+        std::thread::spawn(move || {
+            let mut top = 0f32;
+            while !stop.load(Ordering::SeqCst) {
+                top = top.max(speaker.output_level().peak);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            top
+        })
+    });
     let core = std::thread::spawn(move || Core::new(core_cfg, deps).run(core_rx));
     if setup.music {
         let now = home_companion::airplay::NowPlaying {
@@ -928,6 +944,7 @@ pub fn run_setup(setup: Setup) -> Run {
     if let Some(p) = pump {
         p.join().unwrap();
     }
+    let loudest = loudest.map_or(0.0, |t| t.join().unwrap());
     ui.extend(ui_rx.try_iter());
     let views = ui
         .iter()
@@ -938,6 +955,7 @@ pub fn run_setup(setup: Setup) -> Run {
         .collect();
     Run {
         near: device.map_or(Vec::new(), |d| d.sent.lock().unwrap().clone()),
+        loudest,
         record,
         summary,
         views,

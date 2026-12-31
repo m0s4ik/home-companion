@@ -514,8 +514,8 @@ pub struct Core {
     ring_speech: Option<audio::Stream>,
     /// The bell starts then (after the ringing's words).
     bell_at: Option<Instant>,
-    /// An alarm's bell rises since then; its words come when it has risen.
-    rise: Option<Instant>,
+    /// An alarm's bell rises since then, for so long (zero: not); its words come after.
+    rise: Option<(Instant, Duration)>,
     intercom: crate::intercom::Intercom,
     /// The window last sent to the screen.
     intercom_shown: Option<crate::intercom::View>,
@@ -1500,7 +1500,7 @@ impl Core {
         self.d.mic.set(MicMode::Off);
         self.save_volume(Duration::ZERO);
         if let Some(v) = &mut self.d.volume {
-            v.set_floor(None);
+            v.alarm_over();
         }
         self.stats_line();
         if let Some(m) = self.d.music.take() {

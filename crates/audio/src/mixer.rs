@@ -72,6 +72,8 @@ enum Done {
 
 struct Voice {
     id: SourceId,
+    /// Of a ringing alarm: it has a gain of its own ([`MixBus::set_gains`]).
+    alarm: bool,
     kind: Kind,
     /// Absolute output frame of its first sample (it starts at once if already past).
     start_at: u64,
@@ -98,6 +100,8 @@ struct State {
     pending: Vec<(SourceId, u64)>,
     acc: Vec<i32>,
     tmp: Vec<f32>,
+    /// The two gains at the end of the last period (None: 1.0 both).
+    gains_now: Option<[f32; 2]>,
     /// The timed streams that are over, for the next that adds a sound to free: their buffers are
     /// large, and that is not for the playback thread.
     over: Vec<Arc<TimedShared>>,
@@ -126,6 +130,9 @@ pub(crate) struct MixBus {
     state: Mutex<State>,
     cond: Condvar,
     volume: AtomicU32,
+    /// Of an alarm's sounds, and of everything else (f32 bits, 0..1).
+    alarm_gain: AtomicU32,
+    rest_gain: AtomicU32,
     out_rms: AtomicU32,
     out_peak: AtomicU32,
     next_id: AtomicU64,
@@ -140,6 +147,8 @@ impl MixBus {
             state: Mutex::new(State::default()),
             cond: Condvar::new(),
             volume: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()),
+            alarm_gain: AtomicU32::new(1f32.to_bits()),
+            rest_gain: AtomicU32::new(1f32.to_bits()),
             out_rms: AtomicU32::new((-120f32).to_bits()),
             out_peak: AtomicU32::new(0f32.to_bits()),
             next_id: AtomicU64::new(1),
@@ -177,6 +186,20 @@ impl MixBus {
         f32::from_bits(self.volume.load(Ordering::Relaxed))
     }
 
+    /// The gain of an alarm's sounds and of everything else: they never sound louder than the volume,
+    /// so nothing is cut. A change is ramped over one period.
+    pub fn set_gains(&self, alarm: f32, rest: f32) {
+        let bits = |g: f32| g.clamp(0.0, 1.0).to_bits();
+        self.alarm_gain.store(bits(alarm), Ordering::Relaxed);
+        self.rest_gain.store(bits(rest), Ordering::Relaxed);
+    }
+
+    /// The gains set last: an alarm's, the rest's.
+    pub fn gains(&self) -> (f32, f32) {
+        let gain = |g: &AtomicU32| f32::from_bits(g.load(Ordering::Relaxed));
+        (gain(&self.alarm_gain), gain(&self.rest_gain))
+    }
+
     pub fn output_level(&self) -> Level {
         Level {
             rms_dbfs: f32::from_bits(self.out_rms.load(Ordering::Relaxed)),
@@ -197,6 +220,7 @@ impl MixBus {
         times: u32,
         gap: Duration,
         at: Option<u64>,
+        alarm: bool,
     ) {
         let gap = (gap.as_secs_f64() * self.rate as f64).round() as usize;
         self.add(
@@ -209,10 +233,11 @@ impl MixBus {
                 gap_left: 0,
             },
             at,
+            alarm,
         );
     }
 
-    pub fn add_stream(&self, id: SourceId, shared: Arc<StreamShared>) {
+    pub fn add_stream(&self, id: SourceId, shared: Arc<StreamShared>, alarm: bool) {
         self.add(
             id,
             Kind::Stream {
@@ -221,6 +246,7 @@ impl MixBus {
                 gain_now: 1.0,
             },
             None,
+            alarm,
         );
     }
 
@@ -233,10 +259,11 @@ impl MixBus {
                 tail: 0.0,
             },
             None,
+            false,
         );
     }
 
-    fn add(&self, id: SourceId, kind: Kind, at: Option<u64>) {
+    fn add(&self, id: SourceId, kind: Kind, at: Option<u64>, alarm: bool) {
         let mut st = lock(&self.state);
         // Dropped after the lock.
         let _over = std::mem::take(&mut st.over);
@@ -249,6 +276,7 @@ impl MixBus {
         st.over.reserve(timed);
         st.voices.push(Voice {
             id,
+            alarm,
             kind,
             start_at,
             fade: None,
@@ -377,6 +405,7 @@ impl MixBus {
         let channels = channels.max(1);
         let frames = out.len() / channels;
         let min_start = self.stream_min_start();
+        let gains = <[f32; 2]>::from(self.gains());
         let mut res = Rendered::default();
         let mut st = lock(&self.state);
         let (p0, p1) = (st.pos, st.pos + frames as u64);
@@ -386,8 +415,10 @@ impl MixBus {
             acc,
             tmp,
             over,
+            gains_now,
             ..
         } = &mut *st;
+        let was = gains_now.replace(gains).unwrap_or(gains);
         acc.clear();
         acc.resize(frames, 0);
         tmp.clear();
@@ -422,6 +453,10 @@ impl MixBus {
                     ramp(&mut buf[..n], *gain_now, target);
                 }
                 *gain_now = target;
+            }
+            let k = usize::from(!v.alarm);
+            if gains[k] != 1.0 || was[k] != 1.0 {
+                ramp(&mut buf[..n], was[k], gains[k]);
             }
             if produced && v.first.is_none() {
                 v.first = Some(p0 + first as u64);
@@ -623,7 +658,14 @@ mod tests {
     fn clip_lands_on_requested_frame_and_ends_exactly() {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
-        m.add_clip(id, clip(vec![1000; 4800]), 1, Duration::ZERO, Some(30_000));
+        m.add_clip(
+            id,
+            clip(vec![1000; 4800]),
+            1,
+            Duration::ZERO,
+            Some(30_000),
+            false,
+        );
         let (out, ended, _) = run(&m, 96000, 960);
         assert_eq!(out.iter().position(|&s| s != 0), Some(30_000));
         assert_eq!(out.iter().rposition(|&s| s != 0), Some(34_799));
@@ -637,12 +679,36 @@ mod tests {
         );
     }
 
+    /// A call at the volume of before while an alarm sounds with a volume raised for it.
+    #[test]
+    fn an_alarm_and_the_rest_have_each_their_gain() {
+        let peak = |alarm: bool| {
+            let m = MixBus::new(48000, 0.8);
+            m.set_gains(1.0, 0.125);
+            let id = m.next_id();
+            m.add_clip(id, clip(vec![8000; 4800]), 1, Duration::ZERO, None, alarm);
+            run(&m, 9600, 480).0.into_iter().max().unwrap()
+        };
+        assert_eq!((peak(true), peak(false)), (6400, 800));
+        // A change does not click: it takes a period.
+        let m = MixBus::new(48000, 1.0);
+        let id = m.next_id();
+        m.add_clip(id, clip(vec![8000; 4800]), 1, Duration::ZERO, None, false);
+        let mut buf = vec![0i16; 480];
+        m.render(&mut buf, 1);
+        m.set_gains(1.0, 0.125);
+        m.render(&mut buf, 1);
+        assert!(buf[0] > 7900 && buf[479] < 1100, "{} {}", buf[0], buf[479]);
+        m.render(&mut buf, 1);
+        assert!(buf.iter().all(|s| *s == 1000));
+    }
+
     #[test]
     fn overlapping_clips_saturate() {
         let m = MixBus::new(48000, 1.0);
         for v in [i16::MAX, i16::MAX, i16::MAX, i16::MIN] {
             let id = m.next_id();
-            m.add_clip(id, clip(vec![v; 4800]), 1, Duration::ZERO, None);
+            m.add_clip(id, clip(vec![v; 4800]), 1, Duration::ZERO, None, false);
         }
         let mut buf = vec![0i16; 480 * 2];
         m.render(&mut buf, 2);
@@ -650,7 +716,14 @@ mod tests {
         let m = MixBus::new(48000, 1.0);
         for _ in 0..3 {
             let id = m.next_id();
-            m.add_clip(id, clip(vec![i16::MIN; 480]), 1, Duration::ZERO, None);
+            m.add_clip(
+                id,
+                clip(vec![i16::MIN; 480]),
+                1,
+                Duration::ZERO,
+                None,
+                false,
+            );
         }
         m.render(&mut buf, 2);
         assert!(buf.iter().all(|&s| s == i16::MIN));
@@ -661,7 +734,14 @@ mod tests {
     fn repeated_clip_with_gaps() {
         let m = MixBus::new(1000, 1.0);
         let id = m.next_id();
-        m.add_clip(id, clip(vec![5; 100]), 3, Duration::from_millis(1000), None);
+        m.add_clip(
+            id,
+            clip(vec![5; 100]),
+            3,
+            Duration::from_millis(1000),
+            None,
+            false,
+        );
         let (out, ended, _) = run(&m, 100_000, 64);
         let on: Vec<usize> = out
             .windows(2)
@@ -678,7 +758,7 @@ mod tests {
     fn volume_scales_the_mix() {
         let m = MixBus::new(48000, 0.5);
         let id = m.next_id();
-        m.add_clip(id, clip(vec![10000; 960]), 1, Duration::ZERO, None);
+        m.add_clip(id, clip(vec![10000; 960]), 1, Duration::ZERO, None, false);
         let mut buf = vec![0i16; 960];
         m.render(&mut buf, 1);
         assert!(buf.iter().all(|&s| s == 5000));
@@ -689,7 +769,7 @@ mod tests {
     fn stop_fades_and_reports_stopped_only() {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
-        m.add_clip(id, clip(vec![16000; 48000]), 1, Duration::ZERO, None);
+        m.add_clip(id, clip(vec![16000; 48000]), 1, Duration::ZERO, None, false);
         let mut buf = vec![0i16; 960];
         m.render(&mut buf, 1);
         m.stop(id);
@@ -711,7 +791,7 @@ mod tests {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
         let sh = Arc::new(StreamShared::default());
-        m.add_stream(id, sh.clone());
+        m.add_stream(id, sh.clone(), false);
         lock(&sh.buf).data.extend(std::iter::repeat_n(100.0, 2000));
         let mut buf = vec![0i16; 960];
         let r = m.render(&mut buf, 1);
@@ -735,7 +815,7 @@ mod tests {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
         let sh = Arc::new(StreamShared::default());
-        m.add_stream(id, sh.clone());
+        m.add_stream(id, sh.clone(), false);
         lock(&sh.buf).finished = true;
         let mut buf = vec![0i16; 960];
         let r = m.render(&mut buf, 1);
@@ -751,7 +831,7 @@ mod tests {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
         let sh = Arc::new(StreamShared::default());
-        m.add_stream(id, sh.clone());
+        m.add_stream(id, sh.clone(), false);
         lock(&sh.buf).data.extend(std::iter::repeat_n(7.0, 4800));
         let mut buf = vec![0i16; 960];
         for _ in 0..5 {
@@ -768,7 +848,7 @@ mod tests {
         let m = MixBus::new(48000, 1.0);
         let id = m.next_id();
         let sh = Arc::new(StreamShared::default());
-        m.add_stream(id, sh.clone());
+        m.add_stream(id, sh.clone(), false);
         lock(&sh.buf)
             .data
             .extend(std::iter::repeat_n(1000.0, 48000));

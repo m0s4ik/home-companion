@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 use common::*;
 use home_companion::alarms::{Alarms, EVERY_DAY, Manner};
 use home_companion::clock::Clock;
-use home_companion::core::{Phase, UiCommand, UiEvent};
+use home_companion::core::{CoreEvent, Phase, UiCommand, UiEvent};
 use home_companion::timers::Timers;
+use home_companion::volume::VolumeRequest;
 use wyoming::fake_ha::{Scenario, Step};
 
 /// A clock that starts at `at`, and what the test does to it meanwhile.
@@ -414,4 +415,64 @@ fn a_bell_that_does_not_rise() {
     s.alarm_rise = std::time::Duration::from_secs(4);
     s.state_dir = Some(f.0.clone());
     assert_eq!(run_setup(s).summary.bells, [(80, 0.0)]);
+}
+
+/// Vol- while it rings is the alarm's: softer at once, shown on the bar, and the volume chosen is
+/// back after it. A timer that rang already goes over to the alarm's volume.
+#[test]
+fn the_volume_keys_are_the_alarms_while_it_rings() {
+    let f = Files::new("keys", &[(7, 0, 0)]);
+    let clock = Fake::at(seven() - 4);
+    let since = clock.since.clone();
+    let presses = vec![
+        press(When::View(Phase::Home), 0, || UiEvent::TimerStart(1, None)),
+        press(When::View(Phase::Ringing), 9000, stop),
+    ];
+    let mut s = f.setup(&clock, quiet(12500), presses);
+    s.volume = Some(20);
+    s.alarm_rise = Duration::from_secs(30);
+    // The key, while the alarm rises.
+    s.brain = Some(Box::new(move |core| {
+        std::thread::spawn(move || {
+            while since.get().is_none_or(|t| t.elapsed().as_secs() < 7) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let down = VolumeRequest::Step {
+                dir: -1,
+                repeat: false,
+            };
+            core.send(CoreEvent::Volume(down)).unwrap();
+        });
+        Box::new(FakeBrain::default())
+    }));
+    let r = run_setup(s);
+    let levels: Vec<u8> = r.summary.bells.iter().map(|b| b.0).collect();
+    assert_eq!(levels.first(), Some(&20), "{levels:?}");
+    assert!(levels.contains(&50), "{levels:?}");
+    assert_eq!(levels.last(), Some(&45), "{levels:?}");
+    let bars: Vec<(bool, u8)> = (r.ui.iter())
+        .filter_map(|c| match c {
+            UiCommand::Volume(p) => Some((true, *p)),
+            UiCommand::VolumeNow(p) => Some((false, *p)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bars, [(false, 20), (true, 45), (false, 20)]);
+}
+
+/// The mixer does not hold back the alarm as it does the rest: it is as loud as its volume.
+#[test]
+fn the_mixer_holds_back_the_rest_and_not_the_alarm() {
+    let peak = |volume| {
+        let f = Files::new(&format!("mix{volume}"), &[(7, 0, 0)]);
+        let presses = vec![press(When::View(Phase::Ringing), 2000, stop)];
+        let mut s = f.setup(&Fake::at(seven() - 1), quiet(4500), presses);
+        s.volume = Some(volume);
+        run_setup(s).loudest
+    };
+    let (low, high) = (peak(5), peak(50));
+    assert!(
+        high > 0.2 && (low / high - 1.0).abs() < 0.05,
+        "{low} {high}"
+    );
 }

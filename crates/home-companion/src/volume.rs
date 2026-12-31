@@ -180,13 +180,32 @@ pub struct VolumeConfig {
     pub base_gain: f32,
 }
 
+/// An alarm that rings has a volume of its own. The output goes to the louder of the two, and what
+/// should be softer (a call, the music) is held back in the mix: it sounds as before.
+#[derive(Debug, Clone, Copy)]
+struct Alarm {
+    percent: u8,
+    /// The output is there; before that only the rest has been held back.
+    sounds: bool,
+    /// The keys have changed it.
+    stepped: bool,
+}
+
+/// The rest is held back in the mix this long before the output goes up: what was mixed before is
+/// still in the card's buffer (four periods of 20 ms), and would jump.
+pub const ALARM_LEAD: Duration = Duration::from_millis(150);
+
 /// The current volume and where it goes (owned by the core thread).
 pub struct Volume {
     curve: Curve,
     percent: u8,
-    /// While an alarm rings: what sounds is at least this loud ([`Volume::set_floor`]).
-    floor: Option<u8>,
+    /// The volume of the alarm that rings ([`Volume::alarm_begins`]).
+    alarm: Option<Alarm>,
+    /// The mix, where an alarm and the rest have each their gain (None: tests).
+    player: Option<Player>,
     out: Output,
+    /// The control's value written last.
+    written: Option<i64>,
     /// Changed and not saved yet (saved a second after the last change).
     dirty_since: Option<Instant>,
 }
@@ -213,7 +232,7 @@ impl Volume {
         };
         #[cfg(not(target_os = "linux"))]
         let out = gain();
-        Volume::with_output(cfg.curve, out, saved)
+        Volume::with_output(cfg.curve, out, saved).mixed_by(player)
     }
 
     pub fn with_output(curve: Curve, out: Output, saved: Option<u8>) -> Volume {
@@ -227,8 +246,10 @@ impl Volume {
         let mut v = Volume {
             curve,
             percent: 100,
-            floor: None,
+            alarm: None,
+            player: None,
             out,
+            written: None,
             dirty_since: None,
         };
         let found = v.read();
@@ -264,8 +285,43 @@ impl Volume {
         }
     }
 
+    /// The mix that holds back the rest while an alarm rings.
+    pub fn mixed_by(mut self, player: &Player) -> Volume {
+        self.player = Some(player.clone());
+        self
+    }
+
     fn write(&mut self) {
         let amp = self.amp();
+        // First what makes it softer, then what makes it louder.
+        if self.written.is_some_and(|w| amp > w) {
+            self.write_gains();
+            self.write_amp(amp);
+        } else {
+            self.write_amp(amp);
+            self.write_gains();
+        }
+        self.written = Some(amp);
+    }
+
+    fn write_gains(&self) {
+        let Some(p) = &self.player else { return };
+        let top = self.curve.amp(self.loudest());
+        let gain = |percent| 10f32.powf((self.db(self.curve.amp(percent)) - self.db(top)) / 20.0);
+        p.set_gains(gain(self.alarm_percent()), gain(self.percent));
+    }
+
+    /// The dB of a control's value (its steps are of one, where it does not say).
+    fn db(&self, amp: i64) -> f32 {
+        let db = match &self.out {
+            #[cfg(target_os = "linux")]
+            Output::Amp(a) => a.db(amp),
+            _ => None,
+        };
+        db.unwrap_or(amp as f32)
+    }
+
+    fn write_amp(&mut self, amp: i64) {
         match &mut self.out {
             #[cfg(target_os = "linux")]
             Output::Amp(a) => {
@@ -307,29 +363,76 @@ impl Volume {
         self.curve
     }
 
-    /// What sounds: the percentage, or the floor above it.
-    pub fn sounding(&self) -> u8 {
-        self.percent.max(self.floor.unwrap_or(0))
+    /// The volume of the alarm that rings (the chosen one, without).
+    pub fn alarm_percent(&self) -> u8 {
+        self.alarm.map_or(self.percent, |a| a.percent)
     }
 
-    /// The control's value written for what sounds.
+    pub fn alarm_rings(&self) -> bool {
+        self.alarm.is_some()
+    }
+
+    fn loudest(&self) -> u8 {
+        self.percent.max(self.alarm_percent())
+    }
+
+    /// The control's value for what sounds now.
     pub fn amp(&self) -> i64 {
-        self.curve.amp(self.sounding())
+        self.curve.amp(match self.alarm {
+            Some(a) if a.sounds => self.loudest(),
+            _ => self.percent,
+        })
     }
 
-    /// Nothing sounds softer than `floor` percent until it is taken off (None). The volume chosen
-    /// stays as it is, shown and saved.
-    pub fn set_floor(&mut self, floor: Option<u8>) {
-        let was = self.sounding();
-        self.floor = floor;
-        if self.sounding() != was {
-            self.write();
-            self.log(if floor.is_some() {
-                "raised for an alarm"
-            } else {
-                "as chosen again"
-            });
+    /// An alarm is about to ring, at `least` percent or at the volume chosen if that is more. Returns
+    /// how long to wait before [`Volume::alarm_sounds`] and its first sound.
+    pub fn alarm_begins(&mut self, least: u8) -> Duration {
+        let percent = self.percent.max(least);
+        self.alarm = Some(Alarm {
+            percent,
+            sounds: percent == self.percent,
+            stepped: false,
+        });
+        self.write_gains();
+        match percent == self.percent {
+            true => Duration::ZERO,
+            false => ALARM_LEAD,
         }
+    }
+
+    /// Its sounds come now.
+    pub fn alarm_sounds(&mut self) {
+        if let Some(a) = &mut self.alarm
+            && !a.sounds
+        {
+            a.sounds = true;
+            self.write();
+            self.log("raised for an alarm");
+        }
+    }
+
+    /// The alarm is over; true if the keys had changed its volume.
+    pub fn alarm_over(&mut self) -> bool {
+        let Some(a) = self.alarm.take() else {
+            return false;
+        };
+        self.write();
+        a.stepped
+    }
+
+    /// The keys while an alarm rings are for the alarm, down to the lowest step: who presses them is
+    /// awake. The volume chosen stays. Returns whether it changed.
+    pub fn step_alarm(&mut self, dir: i32) -> bool {
+        let Some(a) = &mut self.alarm else {
+            return false;
+        };
+        let new = self.curve.step_from(a.percent, dir);
+        if new == a.percent {
+            return false;
+        }
+        (a.percent, a.stepped) = (new, true);
+        self.write();
+        true
     }
 
     /// Applies a request; returns whether the level changed.
@@ -433,22 +536,71 @@ mod tests {
         assert_eq!(last, 61);
     }
 
+    /// What a call and the alarm sound like (percent), with what the output and the mix do to them.
+    fn heard(v: &Volume) -> (u8, u8) {
+        let (alarm, rest) = v.player.as_ref().unwrap().gains();
+        let percent = |gain: f32| {
+            let amp = v.memory().unwrap() as f32 + 20.0 * gain.log10();
+            assert!(
+                (amp - amp.round()).abs() < 0.01 && gain <= 1.0,
+                "{amp} {gain}"
+            );
+            C.percent(amp.round() as i64)
+        };
+        (percent(rest), percent(alarm))
+    }
+
+    fn mixed(percent: u8) -> (audio::Audio, Volume) {
+        let cfg = audio::AudioConfig {
+            backend: audio::Backend::Null,
+            ..Default::default()
+        };
+        let a = audio::Audio::start(&cfg, Box::new(|_| {})).unwrap();
+        let v = Volume::with_output(C, Output::Memory(61), Some(percent)).mixed_by(&a.player());
+        (a, v)
+    }
+
     #[test]
-    fn a_floor_leaves_the_volume_chosen() {
-        let mut v = Volume::with_output(C, Output::Memory(61), Some(5));
-        v.set_floor(Some(50));
-        assert_eq!((v.percent(), v.sounding()), (5, 50));
+    fn an_alarm_is_louder_and_a_call_is_not() {
+        let (_a, mut v) = mixed(5);
+        assert_eq!(v.alarm_begins(50), ALARM_LEAD);
+        // The rest is held back first: softer for a moment, never louder.
+        assert_eq!(v.memory(), Some(C.amp(5)));
+        assert!(v.player.as_ref().unwrap().gains().1 < 0.13);
+        v.alarm_sounds();
         assert_eq!(v.memory(), Some(C.amp(50)));
-        // The keys: nothing below it, more above it.
-        let now = Instant::now();
-        v.apply(VolumeRequest::Set(20), now);
-        assert_eq!(v.memory(), Some(C.amp(50)));
-        v.apply(VolumeRequest::Set(70), now);
-        assert_eq!(v.memory(), Some(C.amp(70)));
-        v.apply(VolumeRequest::Set(10), now);
-        assert_eq!(v.take_unsaved(now, Duration::ZERO), Some(10));
-        v.set_floor(None);
-        assert_eq!(v.memory(), Some(C.amp(10)));
+        assert_eq!(heard(&v), (5, 50));
+        // The volume set meanwhile (the AirPlay sender's slider) is not the alarm's.
+        v.apply(VolumeRequest::Set(20), Instant::now());
+        assert_eq!(heard(&v), (20, 50));
+        v.apply(VolumeRequest::Set(70), Instant::now());
+        assert_eq!(heard(&v), (70, 50));
+        assert!(!v.alarm_over());
+        assert_eq!((v.memory(), v.percent()), (Some(C.amp(70)), 70));
+        assert_eq!(v.player.as_ref().unwrap().gains(), (1.0, 1.0));
+        // Loud enough already: as it is.
+        assert_eq!(v.alarm_begins(50), Duration::ZERO);
+        assert_eq!(heard(&v), (70, 70));
+    }
+
+    #[test]
+    fn the_keys_are_the_alarms_while_it_rings() {
+        let (_a, mut v) = mixed(40);
+        assert!(!v.step_alarm(-1), "no alarm");
+        v.alarm_begins(50);
+        v.alarm_sounds();
+        for soft in [45, 40, 35] {
+            assert!(v.step_alarm(-1));
+            assert_eq!(heard(&v), (40, soft));
+        }
+        for _ in 0..10 {
+            v.step_alarm(-1);
+        }
+        assert_eq!(heard(&v), (40, 5));
+        assert!(!v.step_alarm(-1), "the lowest step");
+        assert!(v.alarm_over());
+        assert_eq!((v.percent(), v.memory()), (40, Some(C.amp(40))));
+        assert_eq!(v.take_unsaved(Instant::now(), Duration::ZERO), None);
     }
 
     #[test]
