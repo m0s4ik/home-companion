@@ -372,12 +372,18 @@ poses, colours, phrases and sounds at run time.
     transcript, and an old voice is swallowed to its end, known by its timestamps, with `played` sent for it. One that
     never ends holds nothing up. Not told apart: an old voice that begins only after the new transcript, with nothing
     before it to announce it.
-  - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks a
-    detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
-    when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only
-    estimated. Else it needs the check, and without the helper is ignored. While the check runs (0.4 to 0.8 s) his voice is silent, and the stop words
-    are listened for as before (the wake word's model rests meanwhile): a detection that is dropped leaves a hole that long in the answer. The detector already ran
-    while he spoke, so only the check is new, once per detection.
+  - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks
+    a detection is ignored when his name, or its beginning, is in what he says, also one letter away or across two words
+    ("al freddo", "al fresco"), or two words that begin as the phrase ("ok, alle tre"), or when his words are not known
+    yet (`says_name`): in the whole answer, because the moment a word is said is only estimated. Else it needs the
+    check, with the whole phrase heard in it and not the name alone, and without the helper is ignored. The model hears
+    almost his name in ordinary words: of 1348 readings of 670 Italian sentences in the voice he has (122 minutes),
+    detections 42, kept for the name alone 5, for the phrase 0. Of 160 readings of 40 sentences written to sound like it
+    ("ok, al prezzo di"), 26 with the name, 1 with both rules ("poche altre domande"). Heard straight from the voice,
+    not through a speaker and a microphone, and only in Italian. While the check runs (0.4 to 0.8 s) his voice is
+    silent, and the stop words are listened for as before (the wake word's model rests meanwhile): a detection that is
+    dropped leaves a hole that long in the answer. The detector already ran while he spoke, so only the check is new,
+    once per detection.
   - **His voice before the new sentence**: who goes straight on ("Okay Alfred, turn off the light") must not lose a
     word, so what is heard from 0.1 s before the detection is kept (it comes at most 0.1 s after the name, in the
     synthetic voices measured) and the rest is left out. What remains of him is about 0.2 s, until the silence comes out

@@ -129,9 +129,8 @@ impl Core {
     /// or his words are not here yet.
     fn may_say_his_name(&self) -> bool {
         let phrase = self.cfg.wake_check.as_ref().map(|w| w.phrase.as_str());
-        let name = reflex::wake_check::name(phrase.unwrap_or_default());
         let text = self.saying().0;
-        text.is_empty() || says_name(&name, &text)
+        text.is_empty() || says_name(phrase.unwrap_or_default(), &text)
     }
 
     /// His voice silent while a wake word heard over it is checked: the microphone then hears only
@@ -344,7 +343,8 @@ impl Core {
     /// name is heard, the phrase cannot be checked or the check did not answer. Without the name
     /// the audio is checked once more, louder, and stands with the whole phrase in it; also when
     /// it is the second in a few seconds ([`WAKE_RETRY`]), unless other words were heard. Where it
-    /// would throw an answer away only the name heard, or the phrase louder, will do.
+    /// would throw an answer away only the name heard, or the phrase louder, will do; over the
+    /// character's own voice, only the phrase.
     pub(super) fn on_wake_checked(&mut self, heard: Option<(&str, bool)>, ms: f64, why: &str) {
         let Some(mut c) = self.checking.take_if(|c| !c.kept) else {
             return;
@@ -369,7 +369,11 @@ impl Core {
         };
         let unsure = heard.is_none() || !known || covered;
         let mut keep = (unsure && !c.interrupts)
-            || reflex::wake_check::heard_name(phrase, text)
+            || if c.over_voice {
+                reflex::wake_check::holds_phrase(phrase, text)
+            } else {
+                reflex::wake_check::heard_name(phrase, text)
+            }
             || louder.is_some_and(|t| reflex::wake_check::heard_phrase(phrase, t));
         if !keep
             && known
@@ -554,18 +558,27 @@ pub(super) fn from_the_name_on(frames: &mut Vec<CaptureFrame>) {
     frames.drain(..his.min(frames.len()));
 }
 
-/// The character's name (`name`, the wake phrase's last word) can be heard in `text` said aloud: in
-/// a word, one letter away, or across words ("al freddo" for "alfred").
-pub(super) fn says_name(name: &str, text: &str) -> bool {
+/// The character's name (the last word of `phrase`, the wake phrase) can be heard in `text` said
+/// aloud: its beginning, in a word or across words ("al fresco", "al freddo" for "alfred"), or a word
+/// one letter away; or the phrase's, two words that begin as its two ("ok, alle tre").
+pub(super) fn says_name(phrase: &str, text: &str) -> bool {
     let letters = |s: &str| -> String {
         let s = s.to_lowercase();
         s.chars().filter(|c| c.is_alphanumeric()).collect()
     };
-    let name = letters(name);
-    letters(text).contains(&name)
-        || word_spans(text)
-            .iter()
-            .any(|(_, w)| one_letter_away(&letters(w), &name))
+    let start = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let name = letters(&reflex::wake_check::name(phrase));
+    let stem = start(&name, name.chars().count().saturating_sub(2).max(4));
+    let words: Vec<_> = word_spans(text).iter().map(|(_, w)| letters(w)).collect();
+    let first = phrase.split_whitespace().rev().nth(1).map(letters);
+    letters(text).contains(&stem)
+        || words.iter().any(|w| one_letter_away(w, &name))
+        || first.is_some_and(|f| {
+            let begin = |w: &str, as_: &str| w.starts_with(&start(as_, 2));
+            words
+                .windows(2)
+                .any(|w| begin(&w[0], &f) && begin(&w[1], &name))
+        })
 }
 
 /// Frames kept while a wake check runs (3 s; its two decodings take less than one together).

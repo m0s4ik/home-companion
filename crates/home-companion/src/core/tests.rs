@@ -271,7 +271,7 @@ fn his_voice_before_the_name_is_not_the_users() {
 
 #[test]
 fn his_name_in_what_he_says() {
-    let says = |text| wake::says_name("alfred", text);
+    let says = |text| wake::says_name("okay alfred", text);
     for yes in [
         "Sono Alfred.",
         "Alfredo ha chiamato",
@@ -279,10 +279,18 @@ fn his_name_in_what_he_says() {
         "Mi chiamo Alfre",
         "Porta il vino al freddo",
         "Al. Fred.",
+        "Si cena al fresco",
+        "Ok, alle tre.",
     ] {
         assert!(says(yes), "{yes}");
     }
-    for no in ["", "Sono le dieci.", "Fa freddo", "Metto un altro timer"] {
+    for no in [
+        "",
+        "Sono le dieci.",
+        "Fa freddo",
+        "Metto un altro timer",
+        "Alle tre, ok",
+    ] {
         assert!(!says(no), "{no}");
     }
     // No name known: everything may be it.

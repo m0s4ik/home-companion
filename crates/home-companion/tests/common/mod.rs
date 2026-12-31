@@ -573,7 +573,7 @@ impl Setup {
             wake: false,
             checked: false,
             wakes: Vec::new(),
-            check_hears: "alfred",
+            check_hears: "okay alfred",
             listen_sound: ListenSound::default(),
             alarm: false,
             alarm_at: None,

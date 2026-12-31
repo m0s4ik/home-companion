@@ -137,9 +137,10 @@ fn i03_his_own_name_does_not_wake_him() {
 }
 
 #[test]
-fn i04_over_his_voice_only_the_name_heard_will_do() {
-    // Other words, nothing at all: at home the second one in a few seconds would do.
-    for hears in ["[unk]", ""] {
+fn i04_over_his_voice_only_the_phrase_heard_will_do() {
+    // Other words, nothing at all: at home the second one in a few seconds would do. The name alone
+    // is found in ordinary sentences.
+    for hears in ["[unk]", "", "alfred"] {
         let mut setup = over(OLD, vec![sleep(1500)]).wake_at(When::Ms(700), 0);
         setup.check_hears = hears;
         went_on(&run_setup(setup));
