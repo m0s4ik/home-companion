@@ -211,6 +211,13 @@ fn contract_events_parse() {
             BrainMsg::Later(Later::NotAsked {
                 question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
             }),
+            BrainMsg::Recipe(Some(crate::ui::recipe::sample(
+                "Risotto",
+                "4 people",
+                "Rice=320 g|Salt",
+                "Toast the rice.=2|Serve.",
+            ))),
+            BrainMsg::Recipe(None),
         ]
     );
     for unknown in [

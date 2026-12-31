@@ -61,6 +61,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("timers", true),
     ("reminders", true),
     ("shopping", true),
+    ("recipe", true),
     ("notes", true),
     ("to-check", true),
     ("intercom", true),

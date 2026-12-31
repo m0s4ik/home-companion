@@ -439,6 +439,7 @@ impl<S: Screen> Ui<S> {
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
                 self.show_later();
+                self.render_recipe();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {

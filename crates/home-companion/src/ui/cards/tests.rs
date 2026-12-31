@@ -28,6 +28,28 @@ fn a_done_house_command_is_the_first_card() {
     );
 }
 
+/// The recipe left open comes before its timer, after what asks for attention.
+#[test]
+fn the_recipe_left_open() {
+    let timers = vec![timer("Risotto, step 4", "09:32")];
+    let msgs = [("Reminder".to_string(), "Dentist".to_string())];
+    let (of, more) = words();
+    let w = CardWords {
+        of: &of,
+        more_timers: &more,
+        paused: "Paused",
+    };
+    let a = Alive {
+        messages: &msgs,
+        recipe: Some(("Recipe: Risotto".into(), "Step 4 of 8".into())),
+        timers: &timers,
+        ..Default::default()
+    };
+    let c = pick(&a, &w);
+    assert_eq!(kinds(&c), ["reminder", "recipe", "timer"]);
+    assert_eq!(c[1].text, "Step 4 of 8");
+}
+
 fn timer(name: &str, left: &str) -> TimerView {
     TimerView {
         id: name.into(),
@@ -81,6 +103,7 @@ fn most_urgent_first_three_at_most() {
         messages: &msgs,
         mirror: None,
         ready: None,
+        recipe: None,
         timers: &timers,
         ha: &[],
         alarm: None,

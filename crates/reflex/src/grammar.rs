@@ -147,6 +147,16 @@ pub enum Command {
     SoundsTimer {
         minutes: u32,
     },
+    /// The recipe on the screen, only while one is open: its next step ("avanti").
+    RecipeNext,
+    /// The step before ("indietro").
+    RecipeBack,
+    /// A timer for the minutes of the step shown ("avvia il timer").
+    RecipeTimer,
+    /// The list of ingredients ("ingredienti").
+    RecipeIngredients,
+    /// The recipe is put away ("chiudi la ricetta").
+    RecipeClose,
 }
 
 pub use crate::slots::{SLEEP_MINUTES, SNOOZE_MINUTES};
@@ -450,6 +460,11 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "dnd_off" => plain(&b, Command::DoNotDisturbOff)?,
         "good_night" => plain(&b, Command::GoodNight)?,
         "good_morning" => plain(&b, Command::GoodMorning)?,
+        "recipe_next" => plain(&b, Command::RecipeNext)?,
+        "recipe_back" => plain(&b, Command::RecipeBack)?,
+        "recipe_timer" => plain(&b, Command::RecipeTimer)?,
+        "recipe_ingredients" => plain(&b, Command::RecipeIngredients)?,
+        "recipe_close" => plain(&b, Command::RecipeClose)?,
         "radio_on" => plain(&b, Command::RadioOn)?,
         "radio_next" => plain(&b, Command::RadioNext)?,
         "radio_off" => plain(&b, Command::RadioOff)?,

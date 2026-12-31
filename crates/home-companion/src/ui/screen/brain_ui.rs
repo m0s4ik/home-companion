@@ -472,6 +472,7 @@ impl<S: Screen> Ui<S> {
                 BrainMsg::LaterReply { req, answer } => later_replies.push((req, answer)),
                 BrainMsg::ShowView(v) => house_cards.push(HouseEvent::View(v)),
                 BrainMsg::TakePhoto => house_cards.push(HouseEvent::Photo),
+                BrainMsg::Recipe(r) => house_cards.push(HouseEvent::Recipe(r)),
                 BrainMsg::Notes(notes) => {
                     *self.board.borrow_mut() = notes;
                     notes_seen = true;
@@ -642,6 +643,10 @@ impl<S: Screen> Ui<S> {
             HouseEvent::BrainGone => self.house.borrow_mut().brain_gone(),
             HouseEvent::View(v) => {
                 self.show_view(v);
+                return;
+            }
+            HouseEvent::Recipe(r) => {
+                self.recipe_event(r);
                 return;
             }
             HouseEvent::Photo => {
@@ -903,7 +908,7 @@ impl<S: Screen> Ui<S> {
             Undo::Timer(id) => self.send(UiEvent::TimerCancel(id)),
             Undo::Alarm(id) => self.send(UiEvent::AlarmDelete(id)),
             Undo::Note(id) => self.brain_do(brain_link::note_delete(id)),
-            Undo::Quiet(_) => {}
+            Undo::Recipe(_) | Undo::Quiet(_) => {}
         }
         self.screen.set_undo("");
     }
@@ -940,6 +945,8 @@ enum HouseEvent {
     BrainGone,
     View(brain_link::View),
     Photo,
+    /// A recipe, or the one open closed.
+    Recipe(Option<super::super::recipe::Recipe>),
 }
 
 /// The nightly tidy-up's line on the "Ricordi" page.

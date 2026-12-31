@@ -155,6 +155,7 @@ impl<S: Screen> Ui<S> {
                         .then(|| lists::with_active(d.shopping.as_deref().unwrap_or(&[]), &active));
                 }
                 self.render_shopping();
+                self.render_recipe();
                 self.refresh_home();
             }
             HubMsg::Items { list, items } => {

@@ -159,6 +159,14 @@ sounds_timer = [
     "stop the sounds in {sleep}",
 ]
 
+# The recipe on the screen: only while one is open, else these go to Home Assistant. Never "next" or
+# "back" alone: too short, and the music's too.
+recipe_next = ["next step", "go on", "go to the next step"]
+recipe_back = ["previous step", "go back", "go back one step"]
+recipe_timer = ["start the timer", "start the step timer"]
+recipe_ingredients = ["show the ingredients", "ingredients"]
+recipe_close = ["close the recipe"]
+
 # The timers a name can be given by voice ("set a pasta timer for ten minutes"). A closed grammar
 # takes no free words, so the names are a list; edit it freely (label = what the screen shows).
 [timer_names]

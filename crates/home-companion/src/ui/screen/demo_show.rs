@@ -558,6 +558,45 @@ impl<S: Screen> Ui<S> {
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
         }
+        if !d.recipe.is_empty() {
+            let s = |k: &str| l.sample(k).to_string();
+            let mut r = super::super::recipe::sample(
+                &s("recipe_title"),
+                &s("recipe_servings"),
+                &s("recipe_items"),
+                &s("recipe_steps"),
+            );
+            let step = match d.recipe {
+                "recipe-ingredients" => 0,
+                "recipe-step" => 2,
+                "recipe-step-timer" => 4,
+                "recipe-last" => r.steps.len(),
+                _ => 3,
+            };
+            if d.recipe == "recipe-step-long" {
+                r.steps[2].text = s("recipe_long");
+            }
+            if d.recipe == "recipe-step-timer" {
+                let name = l.text("recipe_timer_name").replace("{i}", "4");
+                let mut desk = self.desk.borrow_mut();
+                desk.timers = vec![TimerView {
+                    id: "local-1".into(),
+                    name: name.replace("{title}", &r.title),
+                    left: "09:32".into(),
+                    fraction: 0.6,
+                    paused: false,
+                    due_unix: DEMO_NOW + 572.0,
+                }];
+            }
+            if d.recipe == "recipe-ingredients" {
+                self.desk.borrow_mut().shopping = Some(vec![ShopList {
+                    entity: "todo.groceries".into(),
+                    name: String::new(),
+                    items: Vec::new(),
+                }]);
+            }
+            self.recipe_demo(r, step);
+        }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {

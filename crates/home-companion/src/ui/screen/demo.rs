@@ -129,13 +129,15 @@ pub struct Demo {
     /// `--state sunrise-start`, `-early`, `-middle`, `-end`, `-ringing`…: how far the light before
     /// the alarm is.
     pub sunrise: Option<f32>,
+    /// `--state recipe-…`, `home-recipe-card`: the sample recipe, by the state's name.
+    pub recipe: &'static str,
     /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
     /// one that did not run.
     pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 263] = [
+pub const DEMO_STATES: [&str; 269] = [
     "home",
     "cards",
     "cards-setup",
@@ -399,6 +401,12 @@ pub const DEMO_STATES: [&str; 263] = [
     "camera-page",
     "camera-page-away",
     "camera-page-long",
+    "recipe-ingredients",
+    "recipe-step",
+    "recipe-step-timer",
+    "recipe-step-long",
+    "recipe-last",
+    "home-recipe-card",
 ];
 
 impl Demo {
@@ -894,6 +902,15 @@ impl Demo {
             | "setup" | "ha" | "memories" | "reminders" | "shopping" | "what" => {
                 page(DEMO_STATES.into_iter().find(|x| *x == s)?)
             }
+            "recipe-ingredients" | "recipe-step" | "recipe-step-timer" | "recipe-step-long"
+            | "recipe-last" | "home-recipe-card" => Demo {
+                recipe: DEMO_STATES.into_iter().find(|x| *x == s)?,
+                ..page(if s == "home-recipe-card" {
+                    "home"
+                } else {
+                    recipe_ui::PAGE
+                })
+            },
             "update" => page("update"),
             "updating" => page(UPDATING),
             "poses" => page("poses"),

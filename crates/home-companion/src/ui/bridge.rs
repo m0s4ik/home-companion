@@ -167,6 +167,7 @@ macro_rules! impl_screen {
             state::home::methods!($m);
             state::widget_pages::methods!($m);
             state::lists::methods!($m);
+            state::recipe::methods!($m);
             state::panel::methods!($m);
             state::ask::methods!($m);
             state::pin::methods!($m);

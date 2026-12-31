@@ -274,6 +274,7 @@ impl<S: Screen> Ui<S> {
             messages: &reminders,
             ha: &ha_cards,
             cameras: &d.ha_cards.cameras(),
+            recipe: self.recipe_card(),
             timers: &timers,
             // The sound of a mirrored screen is not music: no card for it.
             music: d.music.as_ref().filter(|_| d.mirror.is_none()).map(|m| {
@@ -904,6 +905,7 @@ impl<S: Screen> Ui<S> {
             self.refresh_night_line();
             self.refresh_tiles();
         }
+        self.tick_recipe();
         self.tick_room_lock(now, new_minute);
         // A page left alone goes home (not the setup page, not with a question open, not the
         // music page while there is music, not the board: like Home Assistant's view, it is
@@ -918,6 +920,7 @@ impl<S: Screen> Ui<S> {
             && page != "find-ha"
             && page != super::super::mirror::PAGE
             && page != "board"
+            && !self.recipe_lit(now)
             && !(page == "update" && self.update_going())
             && page != UPDATING
             && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))

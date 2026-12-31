@@ -77,6 +77,8 @@ pub enum BrainMsg {
     ShowView(View),
     /// The camera page with its countdown (`take_photo`).
     TakePhoto,
+    /// A recipe to read one step at a time; `None` = the one open is closed (`recipe`).
+    Recipe(Option<crate::ui::recipe::Recipe>),
     /// The calendar events for the "next" card, soonest first (`upcoming`).
     Upcoming(Vec<Upcoming>),
     /// The board's notes, all of them, oldest first (`notes`).
@@ -412,6 +414,17 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             _ => return None,
         },
         "take_photo" => BrainMsg::TakePhoto,
+        "recipe" => match str_of(&v, "action")?.as_str() {
+            "show" => match crate::ui::recipe::Recipe::from_event(&v) {
+                Some(r) => BrainMsg::Recipe(Some(r)),
+                None => {
+                    log::warn!(event = "recipe"; "a recipe that is not as it must be: not shown");
+                    return None;
+                }
+            },
+            "close" => BrainMsg::Recipe(None),
+            _ => return None,
+        },
         "upcoming" => BrainMsg::Upcoming(
             v.get("items")?
                 .as_array()?

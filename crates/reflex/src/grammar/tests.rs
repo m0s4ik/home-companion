@@ -1318,6 +1318,53 @@ Uova = { bare = "uova" }
     }
 
     #[test]
+    fn a_recipe_has_its_words_and_the_music_keeps_its_own() {
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "avanti", Command::RecipeNext),
+            (&it, "prossimo passo", Command::RecipeNext),
+            (&it, "indietro", Command::RecipeBack),
+            (&it, "avvia il timer", Command::RecipeTimer),
+            (&it, "ingredienti", Command::RecipeIngredients),
+            (&it, "chiudi la ricetta", Command::RecipeClose),
+            (&it, "passa alla prossima", Command::MusicNext),
+            (&it, "canzone successiva", Command::MusicNext),
+            (&it, "canzone precedente", Command::MusicPrevious),
+            (&it, "stazione successiva", Command::RadioNext),
+            (&en, "next step", Command::RecipeNext),
+            (&en, "go back", Command::RecipeBack),
+            (&en, "start the timer", Command::RecipeTimer),
+            (&en, "ingredients", Command::RecipeIngredients),
+            (&en, "close the recipe", Command::RecipeClose),
+            (&en, "next song", Command::MusicNext),
+            (&en, "go back to the previous song", Command::MusicPrevious),
+            (&en, "next station", Command::RadioNext),
+            (&en, "go ahead", Command::Yes),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            "avanti tutta",
+            "torna indietro di due canzoni",
+            "prossima",
+            "successiva",
+            "passo",
+            "vai avanti di dieci minuti",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "next",
+            "back",
+            "go",
+            "go back two songs",
+            "start the timer for the pasta",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
+    #[test]
     fn alfred_grammars_stay_small() {
         // Vosk compiles the phrase list at start: keep it within reach of the device.
         // (15 % more than in version 0.8 at the most).

@@ -703,12 +703,13 @@ pub fn next_hour(now: i64, gmtoff: i64, hour: u32) -> i64 {
 
 /// What the user can say, by group (Altro → "What to say"): the locale's keys of each group's
 /// title and examples, and its icon in ui/pages/more.slint.
-pub const WHAT_GROUPS: [(&str, &str); 7] = [
+pub const WHAT_GROUPS: [(&str, &str); 8] = [
     ("time", "timer"),
     ("alarms", "alarm"),
     ("reminders", "calendar-clock"),
     ("lists", "cart"),
     ("house", "view-dashboard"),
+    ("recipes", "chef-hat"),
     ("music", "music-note"),
     ("screen", "screen"),
 ];

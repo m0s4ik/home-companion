@@ -389,6 +389,16 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_memories_forget(&self, f: impl Fn() + 'static);
     fn on_job_cancel(&self, f: impl Fn(i64) + 'static);
     fn on_shop_done(&self, f: impl Fn(String) + 'static);
+    /// The recipe's page (recipe_ui.rs), and where its back goes.
+    fn set_recipe(&self, v: &RecipeView);
+    fn set_recipe_back(&self, page: &str);
+    /// "next", "back", "repeat", "stop", "ingredients", "timer", "close".
+    fn on_recipe_action(&self, f: impl Fn(String) + 'static);
+    /// An ingredient touched, by its place.
+    fn on_ingredient_tapped(&self, f: impl Fn(usize) + 'static);
+    /// The character reads the page aloud: it stays, no conversation takes its place.
+    fn set_reading(&self, on: bool);
+    fn get_reading(&self) -> bool;
     /// Settings → Home Assistant.
     fn set_ha_page(&self, v: &HaPageView);
     /// Linked: the Home Assistant row of Settings opens its page, else the QR code.

@@ -22,6 +22,7 @@ import { IntercomState } from "../state/intercom.slint";
 import { MirrorState } from "../state/mirror.slint";
 import { MusicState } from "../state/music.slint";
 import { RadioState } from "../state/radio.slint";
+import { RecipeState } from "../state/recipe.slint";
 import { SoundsState } from "../state/sounds.slint";
 import { WidgetPagesState } from "../state/widget-pages.slint";
 
@@ -298,6 +299,7 @@ export component HomePage inherits Rectangle {
                     : c.kind == "briefing" ? Icons.weather-sunny-32
                     : c.kind == "more" ? Icons.timer-32
                     : c.kind == "shopping" ? Icons.cart-32
+                    : c.kind == "recipe" ? Icons.chef-hat-32
                     : c.kind == "upcoming" ? Icons.calendar-clock-32
                     : c.kind == "alarm" ? Icons.alarm-32
                     : c.kind == "mirror" ? Icons.cast-connected-32
@@ -346,6 +348,9 @@ export component HomePage inherits Rectangle {
                     } else if (c.kind == "shopping") {
                         AppState.page-back = "home";
                         AppState.page = "shopping";
+                    } else if (c.kind == "recipe") {
+                        RecipeState.recipe-back = "home";
+                        AppState.page = "recipe";
                     } else if (c.kind == "alarm") {
                         AppState.page = "timers";
                     } else if (c.kind == "mirror") {

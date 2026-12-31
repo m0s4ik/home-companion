@@ -148,6 +148,14 @@ pub enum UiEvent {
     Player(crate::sendspin::FromScreen),
     /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
     Intercom(crate::intercom::Cmd),
+    /// A recipe is open on the screen or not any more, and whether the step shown has minutes to
+    /// wait: its reflexes are only for then.
+    RecipeState {
+        open: bool,
+        timer: bool,
+    },
+    /// Words of the recipe's page to be said, a step just shown; "" = nothing more is said.
+    RecipeSay(String),
 }
 
 pub enum CoreEvent {
@@ -343,6 +351,22 @@ pub enum UiCommand {
     /// None: the session is over, the page closes back to where it was. The frames themselves
     /// do not come this way (the transport sets the image on the UI thread).
     Mirror(Option<MirrorInfo>),
+    /// Something for the recipe that is open.
+    Recipe(RecipeDo),
+}
+
+/// What a voice asks of the recipe on the screen (UiCommand::Recipe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeDo {
+    Next,
+    Back,
+    /// The step shown, said again.
+    Repeat,
+    Timer,
+    Ingredients,
+    Close,
+    /// The words of its page begin to be said, until the next view: the page stays.
+    Reading,
 }
 
 /// A screen-mirroring session (UiCommand::Mirror).

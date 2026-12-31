@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The recipe read one step at a time (Rust: ui/recipe.rs, ui/screen/recipe_ui.rs).
+
+export struct RecipeRow {
+    name: string,
+    amount: string,
+    // On the shopping list.
+    added: bool,
+}
+
+export global RecipeState {
+    in property <string> title: "";
+    // What the page shows: "ingredients", "step" or "finished".
+    in property <string> view: "ingredients";
+    in property <string> servings: "";
+    in property <[RecipeRow]> rows: [];
+    // There is a shopping list: a tap on an ingredient puts it there.
+    in property <bool> can-add: false;
+    // Some steps were read already: the ingredients lead back to them.
+    in property <bool> begun: false;
+    // "Step 3 of 8", its text (or the words of the end), how far (0 to 1).
+    in property <string> count: "";
+    in property <string> text: "";
+    in property <float> progress: 0;
+    in property <bool> last: false;
+    // "Timer 10 min", or what is left of it ("" = nothing to wait for in this step).
+    in property <string> timer: "";
+    in property <bool> timer-runs: false;
+    // Where the page's back goes: "home" or "altro".
+    in-out property <string> recipe-back: "home";
+    // "next", "back", "repeat", "stop", "ingredients", "timer", "close".
+    callback recipe-action(string);
+    callback ingredient-tapped(int);
+}

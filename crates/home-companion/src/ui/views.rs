@@ -7,7 +7,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
     /// "status", "reminder" (due, with OK), "briefing" (the good morning), "timer", "more", "alarm", "upcoming" (the next
-    /// reminder), "shopping", "music", "answer".
+    /// reminder), "shopping", "music", "answer", "recipe" (the one left open).
     pub kind: &'static str,
     pub title: String,
     pub text: String,
@@ -344,3 +344,26 @@ pub struct MemoriesView {
 
 /// A row of Settings → Poses: name, label, value (its size), installed, being downloaded.
 pub type PoseRowData = (String, String, String, bool, bool);
+
+/// The recipe's page (screen/recipe_ui.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecipeView {
+    pub title: String,
+    /// "ingredients", "step" or "finished".
+    pub view: &'static str,
+    pub servings: String,
+    /// (name, amount, on the shopping list).
+    pub rows: Vec<(String, String, bool)>,
+    /// There is a shopping list to put them on.
+    pub can_add: bool,
+    /// The ingredients lead back to a step.
+    pub begun: bool,
+    /// "Step 3 of 8", its text, how far (0 to 1), the last one.
+    pub count: String,
+    pub text: String,
+    pub progress: f32,
+    pub last: bool,
+    /// "Timer 10 min" or what is left of it ("" = none in this step).
+    pub timer: String,
+    pub timer_runs: bool,
+}

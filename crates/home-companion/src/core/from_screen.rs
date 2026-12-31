@@ -145,6 +145,8 @@ impl Core {
                 self.refresh_rows(true);
             }
             UiEvent::Snooze => self.snooze(),
+            UiEvent::RecipeState { open, timer } => self.recipe_state(open, timer),
+            UiEvent::RecipeSay(words) => self.recipe_say(words),
             UiEvent::Alarms(m) => {
                 log::info!(event = "alarm_manner"; "alarms: {m:?}");
                 self.watch.manner = m;

@@ -369,7 +369,10 @@ impl Core {
             (Reflex::IntercomHangUp, _) if !self.intercom.in_call() => {
                 self.release(true, "no call")
             }
-            _ => self.act(cmd, heard),
+            _ => match self.not_for_recipe(&cmd) {
+                Some(why) => self.release(true, why),
+                None => self.act(cmd, heard),
+            },
         }
     }
 
@@ -560,6 +563,7 @@ impl Core {
         let mut replay_for: Option<Duration> = None;
         // The words said aloud when they differ from the screen's ("5 minuti" for "05:00").
         let mut spoken: Option<String> = None;
+        let repeat_step = cmd == Reflex::Repeat && self.repeats_recipe();
         let answer = match &cmd {
             Reflex::Time => {
                 let n = crate::alarms::Now::at(self.now() as i64);
@@ -768,6 +772,25 @@ impl Core {
                 self.intercom_do(acts);
                 String::new()
             }
+            // The screen goes to the step and asks to have it said.
+            Reflex::RecipeNext
+            | Reflex::RecipeBack
+            | Reflex::RecipeTimer
+            | Reflex::RecipeIngredients
+            | Reflex::RecipeClose => {
+                after.push(UiCommand::Recipe(match &cmd {
+                    Reflex::RecipeNext => RecipeDo::Next,
+                    Reflex::RecipeBack => RecipeDo::Back,
+                    Reflex::RecipeTimer => RecipeDo::Timer,
+                    Reflex::RecipeIngredients => RecipeDo::Ingredients,
+                    _ => RecipeDo::Close,
+                }));
+                String::new()
+            }
+            Reflex::Repeat if repeat_step => {
+                after.push(UiCommand::Recipe(RecipeDo::Repeat));
+                String::new()
+            }
             Reflex::Repeat => match self.tape.last(Instant::now()) {
                 Some(a) => {
                     let s = self.d.player.open_stream(a.format);
@@ -861,7 +884,9 @@ impl Core {
             | Reflex::SoundsOff
             | Reflex::SoundsTimer { .. } => Some("done"),
             // The voice itself is the answer; with nothing to repeat, the done sound.
-            Reflex::Repeat if replay_for.is_some() => None,
+            Reflex::Repeat if replay_for.is_some() || repeat_step => None,
+            Reflex::RecipeNext | Reflex::RecipeBack | Reflex::RecipeTimer => None,
+            Reflex::RecipeIngredients | Reflex::RecipeClose => Some("done"),
             Reflex::Repeat => Some("done"),
             // The volume keys' own tick already plays at the new level.
             Reflex::VolumeUp | Reflex::VolumeDown | Reflex::VolumeSet { .. } => None,
@@ -989,7 +1014,7 @@ impl Core {
 
     /// The voice of a reflex's answer: played if still awaited, else (late) dropped.
     pub(super) fn on_voice(&mut self, r: crate::voice::VoiceReply) {
-        if self.morning_voice(&r) {
+        if self.morning_voice(&r) || self.recipe_voice(&r) {
             return;
         }
         if self.asking_voice.as_ref().is_some_and(|a| a.voice == r.id) {

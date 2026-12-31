@@ -7,7 +7,7 @@
 //! asking for the user ("Complete" when an AI appeared, or something to fix: it opens the
 //! Home Assistant page), (2) messages that need an OK (one
 //! card, "1 di 3" when more wait), (2b) a screen mirroring the user left for the home (it
-//! reopens the mirrored screen), (3) timers, soonest first (at most two; more become one
+//! reopens the mirrored screen), (2c) the recipe left open (a tap reopens it), (3) timers, soonest first (at most two; more become one
 //! "+N timer" card that opens the timers page), (4) the next alarm within a day (it opens the
 //! timers and alarms page), (5) the next reminder of home-companion-brain (it opens
 //! Ricordi), (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes
@@ -54,6 +54,8 @@ pub struct Alive<'a> {
     pub ha: &'a [(String, String, &'static str)],
     /// Which of `ha` have a camera (shorter: the rest have none).
     pub cameras: &'a [bool],
+    /// The recipe left open: ("Recipe: Risotto", "Step 3 of 8"); a tap opens it again.
+    pub recipe: Option<(String, String)>,
     pub timers: &'a [TimerView],
     /// The next alarm within a day: ("Sveglia · domani 07:00", its days).
     pub alarm: Option<(String, String)>,
@@ -136,6 +138,9 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     }
     if let Some((t, x)) = &a.mirror {
         out.push(card("mirror", t, x));
+    }
+    if let Some((t, x)) = &a.recipe {
+        out.push(card("recipe", t, x));
     }
     let shown = if a.timers.len() > MAX_TIMER_CARDS {
         MAX_TIMER_CARDS - 1
