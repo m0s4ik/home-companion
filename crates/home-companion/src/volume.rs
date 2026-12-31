@@ -583,6 +583,72 @@ mod tests {
         assert_eq!(heard(&v), (70, 70));
     }
 
+    /// What the output and the mix are told: the control's value, the gain of an alarm, the gain of
+    /// the music.
+    fn told(v: &Volume) -> (i64, f32, f32) {
+        let (alarm, rest) = v.player.as_ref().unwrap().gains();
+        (v.memory().unwrap(), alarm, rest)
+    }
+
+    /// An alarm from its first moment to its last, at a volume chosen of 5, 20 and 70 %, with the keys
+    /// pressed: every number told.
+    fn an_alarm_from_start_to_end(mut set: impl FnMut(&mut Volume)) -> Vec<(i64, f32, f32)> {
+        let mut all = Vec::new();
+        for percent in [5, 20, 70] {
+            let (_a, mut v) = mixed(percent);
+            set(&mut v);
+            v.alarm_begins(50);
+            all.push(told(&v));
+            v.alarm_sounds();
+            all.push(told(&v));
+            v.step_alarm(1);
+            all.push(told(&v));
+            v.step_alarm(-1);
+            v.step_alarm(-1);
+            all.push(told(&v));
+            v.alarm_over();
+            all.push(told(&v));
+        }
+        all
+    }
+
+    /// The numbers of 0.8.0, written before the voice had a volume of its own: whatever is added to
+    /// the volume, an alarm sounds as loud as it did.
+    const ALARM_NUMBERS: [(i64, f32, f32); 15] = [
+        (47, 1.0, 0.12589255),
+        (65, 1.0, 0.12589255),
+        (67, 1.0, 0.1),
+        (63, 1.0, 0.15848932),
+        (47, 1.0, 1.0),
+        (53, 1.0, 0.25118864),
+        (65, 1.0, 0.25118864),
+        (67, 1.0, 0.19952624),
+        (63, 1.0, 0.31622776),
+        (53, 1.0, 1.0),
+        (73, 1.0, 1.0),
+        (73, 1.0, 1.0),
+        (75, 1.0, 0.7943282),
+        (73, 0.7943282, 1.0),
+        (73, 1.0, 1.0),
+    ];
+
+    #[test]
+    fn an_alarm_is_told_these_numbers() {
+        let now = an_alarm_from_start_to_end(|_| {});
+        same(&now, &ALARM_NUMBERS);
+    }
+
+    fn same(a: &[(i64, f32, f32)], b: &[(i64, f32, f32)]) {
+        assert_eq!(a.len(), b.len());
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            let near = |x: f32, y: f32| (x - y).abs() < 1e-4;
+            assert!(
+                a.0 == b.0 && near(a.1, b.1) && near(a.2, b.2),
+                "{i}: {a:?} {b:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_keys_are_the_alarms_while_it_rings() {
         let (_a, mut v) = mixed(40);
