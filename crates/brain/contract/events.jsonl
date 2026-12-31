@@ -46,3 +46,5 @@
 {"event":"briefing","id":23,"text":"Sunny, up to 24 degrees. The dentist at 15:00."}
 {"event":"alarms","id":24,"action":"stop"}
 {"event":"alarms","id":25,"action":"skip_tomorrow"}
+{"event":"recipe","action":"show","title":"Risotto","servings":"4 people","ingredients":[{"name":"Rice","amount":"320 g"},{"name":"Salt"}],"steps":[{"text":"Toast the rice.","minutes":2},{"text":"Serve."}]}
+{"event":"recipe","action":"close"}

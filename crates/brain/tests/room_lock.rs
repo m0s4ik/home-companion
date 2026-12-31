@@ -955,7 +955,7 @@ fn the_list_of_devices_says_pin() {
 }
 
 /// The events that stay on the device or between the companions: none is a command of the house.
-const OWN_EVENTS: [&str; 12] = [
+const OWN_EVENTS: [&str; 13] = [
     "notify",
     "timer",
     "timer_cancel",
@@ -968,6 +968,7 @@ const OWN_EVENTS: [&str; 12] = [
     "radio",
     "sounds",
     "intercom",
+    "recipe",
 ];
 
 /// No tool turns the lock off or answers its question, and none reaches the house by another

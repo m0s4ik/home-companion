@@ -34,6 +34,7 @@ mod intercom_tools;
 mod mcp;
 mod planned;
 mod recall;
+mod recipe;
 mod turns;
 mod upkeep;
 use asked::{ASK_ADD, ASK_NOTE, ASK_REMIND, ASK_REMOVE, asked_in};
@@ -984,6 +985,7 @@ impl Brain {
             },
             "show_view" => self.show_view(&call.args),
             "take_photo" => self.take_photo(),
+            "recipe" => self.recipe(&call.args),
             "announce" => self.announce_tool(&call.args),
             "intercom" => self.intercom(&call.args),
             "schedule" => self.schedule(&call.args),

@@ -128,6 +128,7 @@ const ACTION_TOOLS: &[&str] = &[
     "cancel_job",
     "list_jobs",
     "do_not_disturb",
+    "recipe",
     "show_view",
     "take_photo",
     "announce",

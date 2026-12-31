@@ -27,6 +27,7 @@
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
 //! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `skip_tomorrow`, `stop`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
 //! | `intercom` | `id`, `action` (`message`, `record`, `call`, `reply`, `hang_up`), `to` (`assist_satellite.*` entities; with message, record, call), `room` (what they are called) | only to subscriptions that asked for it (`"only":["intercom"]`): a message in the user's voice, a call, an answer; answered with `intercom.result` (intercom.rs) |
+//! | `recipe` | `action` (`show`, `close`); with `show`: `title`, `servings` (optional), `ingredients` (`name`, `amount` optional), `steps` (`text`, `minutes` optional) | the recipe's page, or that page closed. The text is plain and within the limits of agent/recipe.rs; the body checks them again |
 
 use serde_json::{Value, json};
 
@@ -56,6 +57,17 @@ pub fn dnd(on: bool, minutes: Option<i64>) -> Value {
 /// The day ahead in words, asked with `briefing.now` and this id.
 pub fn briefing(id: i64, text: &str) -> Value {
     json!({"event": "briefing", "id": id, "text": text})
+}
+
+/// A recipe as agent/recipe.rs cleaned it, for the screen.
+pub fn recipe_show(mut recipe: Value) -> Value {
+    recipe["event"] = json!("recipe");
+    recipe["action"] = json!("show");
+    recipe
+}
+
+pub fn recipe_close() -> Value {
+    json!({"event": "recipe", "action": "close"})
 }
 
 pub fn alarm(hour: u8, minute: u8, days: u8) -> Value {
@@ -393,6 +405,13 @@ mod tests {
             briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
             crate::alarms::Action::Stop.event(24),
             crate::alarms::Action::SkipTomorrow.event(25),
+            recipe_show(json!({
+                "title": "Risotto",
+                "servings": "4 people",
+                "ingredients": [{"name": "Rice", "amount": "320 g"}, {"name": "Salt"}],
+                "steps": [{"text": "Toast the rice.", "minutes": 2}, {"text": "Serve."}]
+            })),
+            recipe_close(),
         ];
         let lines: Vec<Value> = include_str!("../contract/events.jsonl")
             .lines()
