@@ -208,7 +208,7 @@ radio may have said it, and it rings again with the bell.
 
 An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
-like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if
+like, a landscape comes up behind Alfred in the 15 or 30 minutes before: the stars go, the sun rises over the hills, and when the alarm rings he wakes up and takes off his nightcap. It leaves a card if
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
 right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
 
@@ -227,7 +227,7 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 </p>
 <p align="center">
 <img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm, Good morning after the alarm"> <!-- state: alarm-settings -->
-<img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
+<img src="images/sunrise.png" width="400" alt="Before the alarm: the sun rises over the hills behind Alfred, who still sleeps, at 06:50 with the alarm at 07:00"> <!-- state: sunrise-middle -->
 </p>
 <p align="center">
 <img src="images/new-alarm-radio.png" width="400" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations"> <!-- state: new-alarm-radio -->

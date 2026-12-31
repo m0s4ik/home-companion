@@ -290,6 +290,8 @@ its ring and the gold fill) and No stays a target that wins.
   stop"; band "+1 minute" (each timer that rings again for a minute, with its own name; for an alarm "Snooze 10 min", as long as
   chosen) and Stop, with a ring that breathes.
   Under it the station of an alarm that wakes with one, or "Jazz Lane cannot be heard: the bell".
+  After a sunrise its landscape stays behind the page as long as it rings: all in `text`, the station on the hill under the
+  sun, no "Touch anywhere to stop" (a touch still does), and the character wakes up (`wake_from_sleep`) and waits.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
 - **Good morning** (in preview; `core/morning.rs`): after an alarm stopped between 4 and 12, or asked by voice, the
@@ -440,10 +442,13 @@ its ring and the gold fill) and No stays a target that wins.
   animations ([characters/README.md](../characters/README.md)) it falls asleep (`fall_asleep`), then breathes once a
   minute (`sleeping`, nothing redraws in between), and a touch or the morning plays `wake_from_sleep` before the
   home. A touch shows the normal home for the awake time; the backlight never goes above the night levels.
-- **Light before the alarm** (off by default): the night's layout, by day too, and over it a sun that comes up behind the
-  bottom edge of the column: a dark red glow, then orange, at the alarm a pale gold that fills the column. The clock and
-  its line go from `night` to `text`. The character sleeps on; little of the glow falls on him. One step every five
-  seconds.
+- **Light before the alarm** (off by default): the night's layout, by day too, and a landscape behind everything,
+  the stage included (`AppState.dawn`, painted by `ui/dawn.rs`): from the night's ground, without a jump, stars, a red
+  sky over three hills, the sun rising in the middle of the desk column, a blue morning at the alarm. The character
+  sleeps on, cut out, from the night's 60 % to full light, a warm edge on the side of the sun. The clock and its line go
+  from `night` to `text`: light ink at any hour, so the sky stays deep behind the words, the clouds under them, and
+  a test keeps the contrast (3:1 the large words, 4.5:1 the buttons' labels). One step every five seconds; between two of them only the
+  character's box is drawn. A character without a cut-out keeps its own ground, and the landscape begins beside it.
 - **Screen off**: Vol+ with Vol− (outside Home Assistant's view) puts the backlight to 0 until a touch, a key, the
   wake word or a finished timer; a key press that only wakes the screen is not a volume step.
 - **Volume**: a 360 x 56 HUD **top right**, next to the keys (on the ThinkSmart View, mounted at 270 degrees, they are
@@ -640,7 +645,7 @@ turn: about ten frames every 20 s; nothing moves between two turns), the board's
 arrows, a turn in 1.4 s, its angle from the clock so that a row made anew goes on from where it was; every frame with
 the GPU, every 33 ms with the software renderer, where a step is about a pixel and draws only the sign's box, 17 x 18
 pixels in a row of the Echo Show 5). Not allowed: blur, shadows, full-screen alpha animations
-(a static scrim behind a dialog is fine), animated font sizes, anything moving on the idle home but the character
+(a static scrim behind a dialog is fine; the sunrise before an alarm is one opaque picture, a new one every five seconds), animated font sizes, anything moving on the idle home but the character
 (and the widget's fade, once a turn).
 The night pose is dimmed once in Rust (no opacity layer).
 

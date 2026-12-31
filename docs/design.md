@@ -493,12 +493,17 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
   of the device and do not rise.
 - **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where
-  somebody else may sleep; `ui/screen/sunrise_ui.rs`): on the night's layout a sun comes up in warm colours while the
+  somebody else may sleep; `ui/screen/sunrise_ui.rs`): behind the night's layout the sun rises over a landscape while the
   backlight goes from dim to full, over the ceilings of the night and of do not disturb. It is worked out every second
   from the list of the alarms and drawn every five seconds, so an alarm deleted or moved takes it along. A touch, a
   volume key or the screen put to sleep ends it for the alarms it was for; a conversation or a page only hides it; over
-  Home Assistant's view, the board or a mirrored screen there is none. Its light stays while the alarm rings. A suspended
-  device wakes for its start.
+  Home Assistant's view, the board or a mirrored screen there is none. It stays while the alarm rings, and no longer: every
+  other page and the conversation have the plain ground the character is painted on. A suspended device wakes for its start.
+- **The landscape is painted by the body** (`ui/dawn.rs`), one opaque picture the size of the panel every five seconds: the
+  same with both renderers, no gradient in bands, 3 MB at 1280x800 that go with it. The poses and sheets have the
+  background painted in, and by night much of a dark coat is exactly its colour, so the character is cut out with a
+  sheet of its own (`cut` in character.toml), read in a thread when a sunrise begins and kept as runs. The light on
+  the character is a table per colour, worked out with each frame. Landscape and figure change in the same picture.
 - **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
   was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
   `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the
