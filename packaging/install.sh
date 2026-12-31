@@ -26,6 +26,7 @@ WEB_MESA_DROPIN=$UNITS/home-companion-web.service.d/mesa-gmem.conf
 MESA_GMEM_FIXED=26.3.0-2
 UDEV_RULE=/etc/udev/rules.d/99-home-companion-backlight.rules
 NFT_FILE=/etc/nftables.d/home-companion.nft
+FONTS_LINK=/usr/local/share/fonts/home-companion
 ARCH_LIBS=/usr/lib/aarch64-linux-gnu
 # Echo Show 5 only: what home-companion.service must not do there, and what the system does with the mute button
 ECHO_DROPIN=$UNITS/home-companion.service.d/echoshow.conf
@@ -75,7 +76,7 @@ usage: install.sh [options]
 Nothing is asked (but whether to keep an existing configuration): the language and Home Assistant's
 address are chosen on the device's screen at first start unless given here.
 
-  --language it|en|nl|de   the language
+  --language it|en|nl|de|ja   the language
   --name NAME           the device's name in Home Assistant and in the AirPlay menu (default Alfred)
   --ha-url URL          Home Assistant's address, http://host:8123
   --no-airplay          no AirPlay receiver (default: on when the system has the AirPlay runtime,
@@ -238,6 +239,7 @@ if [ -n "$UNINSTALL" ]; then
         run rm -f "$NFT_FILE"
         systemctl -q is-active nftables 2>/dev/null && run systemctl reload nftables
     fi
+    [ -L "$FONTS_LINK" ] && run rm -f "$FONTS_LINK"
     # the programs, and the copy of the ones before that the updater keeps (home-companion-update.sh, KEEP)
     for d in "$PREFIX" /var/lib/home-companion-update; do
         [ -e "$d" ] && run rm -rf "$d"
@@ -383,7 +385,7 @@ fi
 if [ "$CONFIG_MODE" = new ]; then
     # Nothing is asked: the language and Home Assistant's address are chosen on the device's screen at
     # first start unless given here; the name is the character's
-    case "$LANGUAGE" in "" | it | en | nl | de) ;; *) die "--language: it, en, nl or de, not $LANGUAGE" ;; esac
+    case "$LANGUAGE" in "" | it | en | nl | de | ja) ;; *) die "--language: it, en, nl, de or ja, not $LANGUAGE" ;; esac
     [ -n "$DEVICE_NAME" ] || DEVICE_NAME=Alfred
     case "$DEVICE_NAME" in *'"'* | *\\* | *'|'* | *'&'*) die "--name: no quotes, backslashes, | or &" ;; esac
     HA_URL=${HA_URL%/}
@@ -566,6 +568,12 @@ tree "$HERE/opt/locales" "$PREFIX/locales"
 # The background sounds (Ogg recordings with their credits), read beside the locales.
 if [ -d "$HERE/opt/sounds" ]; then
     tree "$HERE/opt/sounds" "$PREFIX/sounds"
+fi
+# The Japanese font, where fontconfig looks: a link, so that it goes back with the rest of $PREFIX.
+if [ -d "$HERE/opt/fonts" ]; then
+    tree "$HERE/opt/fonts" "$PREFIX/fonts"
+    run install -d -m 0755 "${FONTS_LINK%/*}"
+    run ln -sfn "$PREFIX/fonts" "$FONTS_LINK"
 fi
 # The board's icons (Material Design Icons), read beside the locales.
 if [ -d "$HERE/opt/icons" ]; then

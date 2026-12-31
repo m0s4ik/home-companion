@@ -305,9 +305,8 @@ impl<S: Screen> Ui<S> {
                         tm
                     };
                     format!(
-                        "{} {} · {hm}",
-                        tm.tm_mday,
-                        l.months[tm.tm_mon.clamp(0, 11) as usize]
+                        "{} · {hm}",
+                        l.day_month(tm.tm_mday as u32, tm.tm_mon.clamp(0, 11) as usize)
                     )
                 }
             }

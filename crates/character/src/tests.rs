@@ -55,10 +55,18 @@ fn repo_characters_are_valid() {
 }
 
 #[test]
+fn japanese_signs_only_in_japanese() {
+    for c in ['日', 'あ', 'ア', '。', '（', '−'] {
+        assert!(printable_in("ja", c) && !printable_in("en", c), "{c}");
+    }
+    assert!(printable_in("ja", 'A') && !printable_in("ja", '\n'));
+}
+
+#[test]
 fn alfred() {
     let c = load(&repo_characters().join("alfred")).unwrap();
     assert_eq!(c.pose_size, (1024, 1024));
-    assert_eq!(c.languages().collect::<Vec<_>>(), ["en", "it", "nl", "de"]);
+    assert_eq!(c.languages().collect::<Vec<_>>(), ["en", "it", "nl", "de", "ja"]);
     assert_eq!(c.phrases("it").listening, "La ascolto…");
     assert_eq!(c.phrases("nl").listening, "Ik luister…");
     assert_eq!(c.phrases("de").listening, "Ich höre zu…");

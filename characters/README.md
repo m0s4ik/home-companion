@@ -179,7 +179,7 @@ puts every frame on a light sky to be looked at.
 ## Text
 
 Phrases and names use only the characters the screen's fonts carry: Latin-1 (U+0020-U+00FF, which covers
-Italian, French, German, Spanish…) plus `…` `–` `—` `•`. For quotes use `«»` or `"`.
+Italian, French, German, Spanish…) plus `…` `–` `—` `•`; `[phrases.ja]` may use the Japanese signs too. For quotes use `«»` or `"`.
 
 ## Sounds
 

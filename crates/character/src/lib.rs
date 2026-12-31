@@ -455,6 +455,14 @@ pub fn printable(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}' | '…' | '–' | '—' | '•')
 }
 
+/// Characters a text in `lang` may use: the screen fonts', and for Japanese its own signs too, which
+/// the Japanese font carries (kana, the common ideographs, full-width forms).
+pub fn printable_in(lang: &str, c: char) -> bool {
+    printable(c)
+        || lang == "ja"
+            && matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}' | '−')
+}
+
 /// Loads `dir/character.toml` and checks every rule; `Err` lists all the problems.
 pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
     let mut errors = Vec::new();
@@ -494,19 +502,19 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
         ));
     }
 
-    let mut check_text = |what: &str, s: &str| {
+    let mut check_text = |what: &str, lang: &str, s: &str| {
         if s.trim().is_empty() {
             errors.push(format!("{what} is empty"));
         }
-        if let Some(c) = s.chars().find(|c| !printable(*c)) {
+        if let Some(c) = s.chars().find(|c| !printable_in(lang, *c)) {
             errors.push(format!(
                 "{what}: character {c:?} (U+{:04X}) is not in the screen fonts",
                 c as u32
             ));
         }
     };
-    check_text("name", &raw.name);
-    check_text("wake_word", &raw.wake_word);
+    check_text("name", "", &raw.name);
+    check_text("wake_word", "", &raw.wake_word);
     for (lang, p) in &raw.phrases {
         for (key, s) in [
             ("idle", &p.idle),
@@ -515,7 +523,7 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
             ("error", &p.error),
             ("offline", &p.offline),
         ] {
-            check_text(&format!("phrases.{lang}.{key}"), s);
+            check_text(&format!("phrases.{lang}.{key}"), lang, s);
         }
     }
     if raw.languages.is_empty() {

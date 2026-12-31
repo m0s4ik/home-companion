@@ -8,7 +8,7 @@ id = "alfred"
 name = "Alfred"
 license = "CC0-1.0"
 authors = ["Andrea Mattera"]
-languages = ["en", "it", "nl", "de"]
+languages = ["en", "it", "nl", "de", "ja"]
 wake_word = "Okay Alfred"
 
 # The figure stands in x 212-812 of the 1024x1024 poses; in the deck chair it is wider.
@@ -54,6 +54,13 @@ listening = "Ich höre zu…"
 thinking = "Ich überlege…"
 error = "Das habe ich nicht verstanden"
 offline = "Ich mache Pause: Ich erreiche das Haus nicht"
+
+[phrases.ja]
+idle = "Okay Alfred と話しかけてください"
+listening = "聞いています…"
+thinking = "考えています…"
+error = "聞き取れませんでした"
+offline = "Home Assistant に接続できません"
 
 # A butler: a man's voice, calm. Voice ids of Home Assistant's text-to-speech engines (OpenAI's
 # cedar, onyx, ash, echo; Google Gemini's charon, orus), tried in order; used until the user picks

@@ -100,7 +100,7 @@ else
         install -m 0755 "$BODIES/home-companion" "$BODIES/home-companion-software" "$B/opt/"
     fi
     echo '{}' >"$B/opt/icons/mdi.json"
-    cp -R "$SRC/characters" "$SRC/locales" "$SRC/sounds" "$B/opt/"
+    cp -R "$SRC/characters" "$SRC/locales" "$SRC/sounds" "$SRC/fonts" "$B/opt/"
     cp -R "$SRC/packaging" "$B/packaging"
     cp "$SRC/packaging/install.sh" "$B/install.sh"
     chmod +x "$B/install.sh"
@@ -220,6 +220,7 @@ is "the second time apt may remove nothing" grep -q 'apt-get install .*--no-remo
 rm "$T/bin/apt-get"
 is "the body with the GPU" cmp "$B/opt/home-companion" "$OPT/home-companion"
 is "UxPlay" test -x "$OPT/airplay/uxplay"
+is "the Japanese font, through its link" test -s /usr/local/share/fonts/home-companion/NotoSansJP-Regular-subset.otf
 is "the backlight's rule" test -e /etc/udev/rules.d/99-home-companion-backlight.rules
 is "iw installed" test -x /usr/sbin/iw
 isnt "no drop-in" test -e "$UNITS/home-companion.service.d"
@@ -232,6 +233,7 @@ CASE="ThinkSmart View, uninstall with the copy left on the device"
 stops "$OPT/install.sh" --yes
 says "only --uninstall"
 passes "$OPT/install.sh" --uninstall --purge
+isnt "no link to the font" test -L /usr/local/share/fonts/home-companion
 isnt "users gone" getent passwd home-companion
 isnt "programs gone" test -e "$OPT"
 isnt "configuration gone" test -e /etc/home-companion
