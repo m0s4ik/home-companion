@@ -29,6 +29,7 @@ use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
 mod answers;
+mod by_voice;
 mod events;
 mod from_screen;
 mod intercom;
@@ -813,6 +814,7 @@ impl Core {
             CoreEvent::Sendspin(e) => self.on_sendspin(e),
             CoreEvent::Radio(e) => self.on_radio(e),
             CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
+            CoreEvent::Ask(id, a) => self.on_ask(id, a),
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,

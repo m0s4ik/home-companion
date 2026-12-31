@@ -559,6 +559,9 @@ fn go<S: Screen>(
         .and_then(|start| start(volume.percent()));
     let radio = real.then(|| radio(cfg, &player, &core_tx)).flatten();
     let sounds = real.then(|| sounds(cfg, &player, &core_tx)).flatten();
+    if real {
+        answer_alarms(&core_tx);
+    }
     if let Some(s) = &sounds {
         answer_sounds(s, &core_tx);
     }

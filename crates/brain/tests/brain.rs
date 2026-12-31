@@ -1416,6 +1416,65 @@ fn the_radio_asks_the_body() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The timers' tool against a fake body: listed only while the body subscribes to its events, whose
+/// answer is what the agent says.
+#[test]
+fn the_timers_ask_the_body() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::net::UnixStream;
+    let (cfg, dir) = setup("timer-change", "");
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    let listed = |b: &Brain| b.mcp_tools().iter().any(|t| t.name == "timer_change");
+    let _screen = Screen::connect(&b, &dir);
+    assert!(!listed(&b), "an older body: no tool");
+    let path = dir.join("c.sock");
+    let mut sub = UnixStream::connect(&path).unwrap();
+    sub.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"timer_change\"]}\n")
+        .unwrap();
+    let mut events = std::io::BufReader::new(sub);
+    let mut line = String::new();
+    events.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ok\":true"), "{line}");
+    for _ in 0..100 {
+        if listed(&b) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(listed(&b));
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            if events.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let v: Value = serde_json::from_str(line.trim()).unwrap();
+            assert_eq!(v["event"], "timer_change");
+            let result = match v["name"].as_str() {
+                Some("Pasta") => json!({"name": "Pasta", "left_s": 480, "paused": false}),
+                _ => json!({"error": "no_timer"}),
+            };
+            let req = json!({"cmd": "alarms.result", "id": v["id"], "result": result});
+            let mut c = UnixStream::connect(&path).unwrap();
+            writeln!(c, "{req}").unwrap();
+            let mut ok = String::new();
+            std::io::BufReader::new(c).read_line(&mut ok).unwrap();
+            assert!(ok.contains("\"taken\":true"), "{ok}");
+        }
+    });
+    let args = json!({"action": "add", "seconds": 300, "name": "Pasta"});
+    let (r, err) = tool(&b, "timer_change", args);
+    assert_eq!(
+        (r, err),
+        (json!("Timer \"Pasta\": running, 8 min left."), false)
+    );
+    let (r, err) = tool(&b, "timer_change", json!({"action": "resume"}));
+    assert!(err && r.to_string().contains("no such timer"), "{r}");
+    let (r, err) = tool(&b, "timer_change", json!({"action": "add"}));
+    assert!(err && r.to_string().contains("seconds"), "{r}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The sounds tool against a fake body: listed only while the body's sounds subscribe, their
 /// subscription gets only the `sounds` events and answers with `sounds.result`; a sound is
 /// turned on only when the user asked for one.

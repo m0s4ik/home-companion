@@ -34,3 +34,5 @@
 {"event":"confirm","id":47,"text":"Remove Living room blind to 20%, tomorrow at 8:00?","names":["Living room blind to 20% (tomorrow at 8:00)"],"expires_at":1794150030,"later":true,"cancels":true}
 {"event":"later","change":"not_cancelled","name":"Living room blind to 20%","why":"gone"}
 {"event":"later","change":"not_asked","name":"Remove Living room blind to 20%, tomorrow at 8:00"}
+{"event":"timer_change","id":14,"action":"add","seconds":300,"name":"Pasta"}
+{"event":"timer_change","id":15,"action":"pause"}

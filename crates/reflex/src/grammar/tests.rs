@@ -1118,12 +1118,90 @@ Uova = { bare = "uova" }
         );
     }
 
+    /// More time, a pause and going on, of the timer or of one by name; what is near them stays what it
+    /// was, or Home Assistant's.
+    #[test]
+    fn a_timer_is_changed_by_voice() {
+        let add = |seconds, name: Option<&str>| Command::TimerAdd {
+            seconds,
+            name: name.map(Into::into),
+        };
+        let of = |name: &str| Some(name.to_string());
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "aggiungi cinque minuti al timer", add(300, None)),
+            (&it, "aggiungi un'ora e mezza al timer", add(5400, None)),
+            (
+                &it,
+                "aggiungi dieci minuti al timer della pasta",
+                add(600, Some("Pasta")),
+            ),
+            (
+                &it,
+                "metti in pausa il timer",
+                Command::TimerPause { name: None },
+            ),
+            (
+                &it,
+                "riprendi il timer del forno",
+                Command::TimerResume { name: of("Forno") },
+            ),
+            (&it, "metti in pausa", Command::MusicPause),
+            (&it, "riprendi", Command::MusicPlay),
+            (&it, "ferma il timer", Command::TimerCancel { name: None }),
+            (&en, "add five minutes to the timer", add(300, None)),
+            (
+                &en,
+                "add an hour to the oven timer",
+                add(3600, Some("Oven")),
+            ),
+            (
+                &en,
+                "pause the pasta timer",
+                Command::TimerPause { name: of("Pasta") },
+            ),
+            (&en, "resume the timer", Command::TimerResume { name: None }),
+            (&en, "pause", Command::MusicPause),
+            (&en, "resume", Command::MusicPlay),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            "togli due minuti al timer",
+            "aggiungi un minuto e dieci secondi al timer",
+            "aggiungi il latte alla lista",
+            "aggiungi dieci minuti",
+            "metti in pausa il film",
+            "metti in pausa la lavatrice",
+            "riprendi il film",
+            "riprendi il timer della luce",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "take two minutes off the timer",
+            "add milk to the list",
+            "add five minutes",
+            "pause the film",
+            "pause the vacuum",
+            "resume the vacuum",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
     #[test]
     fn alfred_grammars_stay_small() {
         // Vosk compiles the phrase list at start: keep it within reach of the device.
-        for lang in ["it", "en", "nl", "de"] {
+        // (15 % more than in version 0.8 at the most).
+        for (lang, most) in [
+            ("it", 34_400),
+            ("en", 20_000),
+            ("nl", 25_000),
+            ("de", 30_000),
+        ] {
             let n = alfred(lang).len();
             eprintln!("{lang}: {n} phrases");
-            assert!(n < 30_000, "{lang}: {n} phrases");
+            assert!(n < most, "{lang}: {n} phrases");
         }
     }

@@ -63,6 +63,17 @@ pub fn format_left(secs: f64) -> String {
     }
 }
 
+/// What the voice does to a timer that runs or is paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// So many seconds more.
+    Add(u64),
+    /// Or less ([`LEAST_LEFT`]).
+    Take(u64),
+    Pause,
+    Resume,
+}
+
 /// A timer made shorter keeps at least this many seconds.
 pub const LEAST_LEFT: f64 = 5.0;
 
@@ -288,6 +299,19 @@ impl Timers {
             .filter(|t| t.label().to_lowercase() == name.to_lowercase())
             .map(|t| t.id.clone())
             .collect()
+    }
+
+    /// The timer a change said aloud is for: of that name, or of any; the one that rings first, and
+    /// to go on the paused one with the least left. Never a snoozed alarm.
+    pub fn to_change(&self, name: Option<&str>, change: Change, now: f64) -> Option<String> {
+        let name = name.map(str::to_lowercase);
+        self.timers()
+            .filter(|t| (name.as_ref()).is_none_or(|n| t.label().to_lowercase() == *n))
+            .min_by(|a, b| {
+                let other = |t: &Timer| t.active == (change == Change::Resume);
+                (other(a).cmp(&other(b))).then(a.remaining(now).total_cmp(&b.remaining(now)))
+            })
+            .map(|t| t.id.clone())
     }
 
     pub fn mark_rung(&mut self, id: &str) {
@@ -683,6 +707,26 @@ mod tests {
         t.mark_rung("a");
         assert_eq!(t.add("a", 60, 6060.0), None, "it rings");
         assert_eq!(t.add("z", 60, 0.0), None);
+    }
+
+    #[test]
+    fn the_timer_the_voice_means() {
+        let mut t = Timers::in_memory();
+        t.snooze_alarm("07:00".into(), 10, 0.0);
+        assert_eq!(t.to_change(None, Change::Pause, 0.0), None);
+        let pasta = t.start_local(Some("Pasta".into()), 600, 0.0);
+        let eggs = t.start_local(Some("Eggs".into()), 300, 0.0);
+        let rice = t.start_local(Some("Rice".into()), 900, 0.0);
+        let means = |t: &Timers, name, c| t.to_change(name, c, 0.0);
+        assert_eq!(means(&t, None, Change::Add(60)), Some(eggs.clone()));
+        assert_eq!(means(&t, Some("pasta"), Change::Add(60)), Some(pasta));
+        assert_eq!(means(&t, Some("Tea"), Change::Add(60)), None);
+        // Of those that run, but to go on, of those that are paused.
+        t.set_paused(&eggs, true, 0.0);
+        t.set_paused(&rice, true, 0.0);
+        assert_ne!(means(&t, None, Change::Pause), Some(eggs.clone()));
+        assert_eq!(means(&t, None, Change::Resume), Some(eggs));
+        assert_eq!(means(&t, Some("rice"), Change::Take(60)), Some(rice));
     }
 
     /// A snoozed alarm is not to be put off for ever by what is meant for the timers.

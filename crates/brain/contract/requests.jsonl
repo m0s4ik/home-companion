@@ -25,3 +25,4 @@
 {"cmd":"later.cancel","id":"home_companion_later_1794150000000_0a1b2c3d","via":"screen"}
 {"cmd":"later.cancel","id":"home_companion_later_1794150000000_0a1b2c3d","via":"pin"}
 {"cmd":"listening"}
+{"cmd":"alarms.result","id":14,"result":{"left_s":480,"name":"Pasta","paused":false}}

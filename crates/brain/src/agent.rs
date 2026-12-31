@@ -102,6 +102,8 @@ pub struct Brain {
     radio_wait: crate::radio::Waiting,
     /// The sounds tool's questions to the body, waiting for their `sounds.result`.
     sounds_wait: crate::radio::Waiting,
+    /// The questions to the body about its timers, waiting for their `alarms.result`.
+    alarms_wait: crate::radio::Waiting,
     /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
     intercom_wait: crate::radio::Waiting,
     clips: crate::intercom::Clips,
@@ -646,6 +648,7 @@ impl Brain {
             residents: Mutex::new(None),
             radio_wait: crate::radio::Waiting::default(),
             sounds_wait: crate::radio::Waiting::default(),
+            alarms_wait: crate::radio::Waiting::default(),
             intercom_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
@@ -1035,6 +1038,7 @@ impl Brain {
                     _ => Err("the device's screen is not connected: the timer cannot start".into()),
                 }
             }
+            "timer_change" => crate::alarms::Action::timer(&call.args).and_then(|a| self.alarms(a)),
             "timer_cancel" => {
                 let all = call
                     .args

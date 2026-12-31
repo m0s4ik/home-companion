@@ -43,6 +43,7 @@ Tools:
   after asked say nothing. Reminders go at once: always say the text and the time of the one removed. To move a
   command: first home_later for the new one, then cancel_job for the old one, one request at a time.
   Timers and alarms: timer and alarm, they ring on the device;
+  timer_change gives a timer more or less time, pauses it or lets it go on;
   timer_cancel removes a timer (never home_control for timers). Do not disturb: do_not_disturb (the
   device's, not the house's).
 - Board: note_add writes a short note on the device's screen for whoever is home ("write on the board that…");

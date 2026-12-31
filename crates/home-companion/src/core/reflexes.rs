@@ -649,6 +649,18 @@ impl Core {
                     format!("{}.", items.join("; "))
                 }
             }
+            Reflex::TimerAdd { .. } | Reflex::TimerPause { .. } | Reflex::TimerResume { .. } => {
+                use crate::timers::Change;
+                let (change, name) = match &cmd {
+                    Reflex::TimerAdd { seconds, name } => (Change::Add(*seconds), name),
+                    Reflex::TimerPause { name } => (Change::Pause, name),
+                    Reflex::TimerResume { name } => (Change::Resume, name),
+                    _ => unreachable!(),
+                };
+                let (words, said) = self.timer_reflex(change, name.as_deref());
+                spoken = said;
+                words
+            }
             Reflex::AlarmSet { hour, minute } => {
                 let (hour, minute) = (*hour, *minute);
                 let id = self.d.alarms.add(hour, minute, 0);
@@ -813,7 +825,7 @@ impl Core {
         // Each reflex has its own sound: it is clear the body did it (Home Assistant answers aloud).
         let cue_name: Option<&'static str> = match &cmd {
             Reflex::Time => Some("time"),
-            Reflex::TimerStart { .. } => Some("timer_set"),
+            Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
             Reflex::AlarmSet { .. } => Some("alarm_set"),
             Reflex::TimerCancel { .. } | Reflex::AlarmCancel => Some("cancelled"),
             // Soft and low: the screen goes dark, the evening goes quiet.
@@ -822,6 +834,7 @@ impl Core {
             Reflex::TakePhoto => None,
             // The house card shows what follows (done, with Undo).
             Reflex::Yes => None,
+            Reflex::TimerPause { .. } | Reflex::TimerResume { .. } => Some("done"),
             Reflex::TimerLeft { .. } | Reflex::TimerList => Some("done"),
             Reflex::DoNotDisturb { .. } | Reflex::DoNotDisturbMorning | Reflex::DoNotDisturbOff => {
                 Some("done")

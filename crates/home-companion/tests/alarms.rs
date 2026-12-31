@@ -5,8 +5,10 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::*;
-use home_companion::core::{Phase, UiCommand, UiEvent};
+use home_companion::core::{CoreEvent, Phase, UiCommand, UiEvent};
 use wyoming::fake_ha::{Scenario, Step};
 
 /// Home Assistant connected for `ms`, nothing said.
@@ -133,6 +135,70 @@ fn a_timer_paused_here_does_not_ring_when_home_assistant_says() {
     let r = run(vec![started("Eggs"), ends("Eggs")], vec![]);
     assert_eq!(r.summary.rung, ["Eggs"]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// More time, a pause and going on by voice: of the timer that rings first, or of one by name; the
+/// brain's tool does the same and is told how much is left.
+#[test]
+fn timers_changed_by_voice() {
+    let start = |ms, event| press(When::Ms(ms), 0, event);
+    let mut s = Setup::new(
+        quiet(22_000),
+        vec![
+            start(0, || UiEvent::TimerStart(600, Some("Pasta".into()))),
+            start(0, || UiEvent::TimerStart(300, None)),
+        ],
+    )
+    .utts(vec![
+        Utt::says("aggiungi dieci minuti al timer"),
+        Utt::says("metti in pausa il timer della pasta"),
+        Utt::says("riprendi il timer del forno"),
+    ]);
+    s.voice = true;
+    s.wakes = vec![(When::View(Phase::Home), 100); 3];
+    s.brain = Some(Box::new(|tx| {
+        std::thread::spawn(move || {
+            use home_companion::{alarm_asks::Ask, timers::Change};
+            std::thread::sleep(Duration::from_millis(17_000));
+            for (id, ask) in [
+                (1, Ask::Timer(Change::Take(3600), Some("pasta".into()))),
+                (2, Ask::Timer(Change::Resume, None)),
+                (3, Ask::Timer(Change::Pause, Some("Rice".into()))),
+            ] {
+                let _ = tx.send(CoreEvent::Ask(id, ask));
+            }
+        });
+        Box::new(Nobody)
+    }));
+    let r = run_setup(s);
+    let said = r.answers();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[0].starts_with("Timer: ora mancano 14:"), "{said:?}");
+    assert!(
+        said[1].starts_with("Pasta in pausa, mancano 09:"),
+        "{said:?}"
+    );
+    assert_eq!(said[2], "Non c'è un timer «Forno».");
+    assert!(r.said[0].contains("14 minuti e"), "{:?}", r.said);
+    assert_eq!(r.summary.detections_sent, 0, "nothing for Home Assistant");
+    let told = r.port("alarms.result");
+    let of = |id: usize| told[id - 1]["result"].clone();
+    assert_eq!(
+        of(1),
+        serde_json::json!({"name": "Pasta", "left_s": 5, "paused": true})
+    );
+    assert_eq!(
+        (&of(2)["name"], &of(2)["paused"]),
+        (&"Pasta".into(), &false.into())
+    );
+    assert_eq!(of(3), serde_json::json!({"error": "no_timer"}));
+}
+
+/// A brain that takes everything and answers nothing.
+struct Nobody;
+
+impl home_companion::brain_link::BrainPort for Nobody {
+    fn send(&self, _: serde_json::Value) {}
 }
 
 /// The program starts again (a crash, an update, the power) while an alarm rings: it goes on for

@@ -269,6 +269,17 @@ pub fn answer_sounds(s: &Sounds, core_tx: &Sender<CoreEvent>) {
     );
 }
 
+/// The brain's tools for the timers: the core answers its events (alarm_asks.rs).
+pub fn answer_alarms(core_tx: &Sender<CoreEvent>) {
+    let tx = core_tx.clone();
+    home_companion::alarm_asks::start(
+        move |id, ask| {
+            let _ = tx.send(CoreEvent::Ask(id, ask));
+        },
+        home_companion::brain_link::socket_path(),
+    );
+}
+
 /// The brain's radio tool: the body answers its `radio` events (radio/asks.rs).
 pub fn answer_radio(r: &Radio, core_tx: &Sender<CoreEvent>) {
     let tx = core_tx.clone();

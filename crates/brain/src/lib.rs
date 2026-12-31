@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod aim;
+pub mod alarms;
 pub mod allow;
 pub mod calendar;
 pub mod clock;

@@ -159,6 +159,29 @@ impl Brain {
         }
     }
 
+    /// The `timer_change` tool: the body is asked, and its `alarms.result` becomes the fact the
+    /// agent says (alarms.rs).
+    pub(super) fn alarms(&self, action: crate::alarms::Action) -> Result<Value, String> {
+        let id = self.next_id();
+        let event = action.event(id);
+        let name = event["event"].as_str().unwrap_or("");
+        let hub = (self.hub.get())
+            .filter(|h| h.subscribers_of(name) > 0)
+            .ok_or("the device is not connected: nothing was changed")?;
+        self.alarms_wait.expect(id);
+        log::info!(event = "brain_alarms", tool = name; "{name}: to the device");
+        hub.broadcast(std::slice::from_ref(&event));
+        match self.alarms_wait.wait(id, crate::alarms::WAIT) {
+            Some(r) => crate::alarms::fact(&r),
+            None => Err("the device did not answer in time: it may not have been done".into()),
+        }
+    }
+
+    /// The body's `alarms.result` for the event `id`: true when the tool still waits.
+    pub fn alarms_result(&self, id: i64, result: Value) -> bool {
+        self.alarms_wait.deliver(id, result)
+    }
+
     /// The body's `sounds.result` for the `sounds` event `id`: true when the tool still waits.
     pub fn sounds_result(&self, id: i64, result: Value) -> bool {
         self.sounds_wait.deliver(id, result)

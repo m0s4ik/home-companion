@@ -955,10 +955,11 @@ fn the_list_of_devices_says_pin() {
 }
 
 /// The events that stay on the device or between the companions: none is a command of the house.
-const OWN_EVENTS: [&str; 10] = [
+const OWN_EVENTS: [&str; 11] = [
     "notify",
     "timer",
     "timer_cancel",
+    "timer_change",
     "alarm",
     "dnd",
     "notes",

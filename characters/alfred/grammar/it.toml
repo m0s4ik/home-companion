@@ -87,6 +87,10 @@ timer_left = [
     "quanto manca al timer {name:of}",
 ]
 timer_list = ["che timer ho", "quali timer ho", "che timer ci sono", "quali timer ci sono", "quanti timer ho", "elenca i timer"]
+# "Togli due minuti al timer" is not here: too near "togli il timer".
+timer_add = ["aggiungi {whole_duration} al timer", "aggiungi {whole_duration} al timer {name:of}"]
+timer_pause = ["metti in pausa il timer", "metti in pausa il timer {name:of}"]
+timer_resume = ["riprendi il timer", "riprendi il timer {name:of}"]
 alarm_set = [
     "metti la sveglia {time}",
     "metti una sveglia {time}",

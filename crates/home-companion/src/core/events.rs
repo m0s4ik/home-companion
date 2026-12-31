@@ -156,6 +156,8 @@ pub enum CoreEvent {
     Radio(crate::radio::Event),
     /// The background sounds: what is on, refusals (crate::sounds).
     Sounds(crate::sounds::Event),
+    /// The brain asks for its timers' tools (crate::alarm_asks), by the id of the question.
+    Ask(i64, crate::alarm_asks::Ask),
     /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
     Voice(crate::voice::VoiceReply),
     /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how

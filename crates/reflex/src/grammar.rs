@@ -37,6 +37,22 @@ pub enum Command {
     },
     /// Every running timer with its time left ("che timer ho?").
     TimerList,
+    /// So much more on the timer that rings first (None) or on the one with this name.
+    TimerAdd {
+        seconds: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Pause it.
+    TimerPause {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// A paused one goes on.
+    TimerResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// A one-time alarm at this time of day.
     AlarmSet {
         hour: u8,
@@ -402,7 +418,16 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         },
         "timer_cancel" if named(&b) => Command::TimerCancel { name: b.name },
         "timer_left" if named(&b) => Command::TimerLeft { name: b.name },
-        "timer_start" => match b {
+        "timer_pause" if named(&b) => Command::TimerPause { name: b.name },
+        "timer_resume" if named(&b) => Command::TimerResume { name: b.name },
+        "timer_start" | "timer_add" => match b {
+            Bound {
+                duration: Some(seconds),
+                time: None,
+                percent: None,
+                name: n,
+                sound: None,
+            } if name == "timer_add" => Command::TimerAdd { seconds, name: n },
             Bound {
                 duration: Some(seconds),
                 time: None,
@@ -442,7 +467,9 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             } => Command::VolumeSet { percent },
             _ => return Err("needs a {percent} only".into()),
         },
-        "timer_cancel" | "timer_left" => return Err("takes a {name:...} only".into()),
+        "timer_cancel" | "timer_left" | "timer_pause" | "timer_resume" => {
+            return Err("takes a {name:...} only".into());
+        }
         other => return Err(format!("unknown command {other:?}")),
     })
 }

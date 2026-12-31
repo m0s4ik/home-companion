@@ -58,15 +58,15 @@ fn contract(file: &str) -> Vec<Value> {
         .collect()
 }
 
-const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+const OWN: [&str; 4] = ["radio", "sounds", "intercom", "timer_change"];
 
 const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
 
 /// The brain's examples (crates/brain/contract) parse into what the screen expects.
 #[test]
 fn contract_events_parse() {
-    // The radio's, the sounds' and the intercom's events go to their own subscriptions
-    // (radio/asks.rs, sounds/asks.rs and intercom.rs test them).
+    // The radio's, the sounds', the intercom's and the timers' events go to their own subscriptions
+    // (radio/asks.rs, sounds/asks.rs, intercom.rs and alarm_asks.rs test them).
     let got: Vec<BrainMsg> = contract(include_str!("../../../brain/contract/events.jsonl"))
         .into_iter()
         .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
@@ -281,7 +281,9 @@ fn contract_requests_match() {
     assert_eq!(later_cancel(LATER, Via::Screen), req[24]);
     assert_eq!(later_cancel(LATER, Via::Pin), req[25]);
     assert_eq!(listening(), req[26]);
-    assert_eq!(req.len(), 27);
+    // The timers' answer (alarm_asks.rs tests it).
+    assert_eq!(req[27]["cmd"], "alarms.result");
+    assert_eq!(req.len(), 28);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

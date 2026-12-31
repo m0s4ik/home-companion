@@ -43,6 +43,10 @@ timer_left = [
     "how long is left on the {name:bare} timer",
 ]
 timer_list = ["what timers do i have", "what timers are running", "which timers are running", "list the timers", "list my timers"]
+# "Take two minutes off the timer" is not here: a word missed and the timer would be gone.
+timer_add = ["add {whole_duration} to the timer", "add {whole_duration} to the {name:bare} timer"]
+timer_pause = ["pause the timer", "pause the {name:bare} timer"]
+timer_resume = ["resume the timer", "resume the {name:bare} timer"]
 alarm_set = ["set an alarm {time}", "set the alarm {time}", "wake me up {time}", "alarm {time}"]
 alarm_cancel = ["cancel the alarm", "delete the alarm", "turn off the alarm"]
 volume_up = ["volume up", "turn the volume up", "turn it up", "louder"]

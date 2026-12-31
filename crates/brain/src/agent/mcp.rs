@@ -47,6 +47,24 @@ impl Brain {
                 &[],
             ),
         });
+        if (self.hub.get()).is_some_and(|h| h.subscribers_of("timer_change") > 0) {
+            v.push(ToolSpec {
+                name: "timer_change",
+                description: "Change a timer that is there on the device: action add ('aggiungi 5 minuti al \
+                              timer della pasta', '5 more minutes') or take ('togli due minuti al timer') \
+                              with seconds; pause; resume. name: as the user said it; omit it for the one \
+                              that rings first. Say the result, with the time left. Never timer_cancel \
+                              followed by a new timer for this.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": crate::alarms::CHANGES},
+                        "seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "with add and take"},
+                        "name": {"type": "string", "description": "the timer's name, when the user said one"}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
         v.push(ToolSpec {
             name: "do_not_disturb",
             description: "Do not disturb on the device: no sounds, no announcements, a dim screen, the \
