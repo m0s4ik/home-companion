@@ -47,8 +47,9 @@ impl<S: Screen> Ui<S> {
         let ui = Rc::downgrade(self);
         self.screen.on_alarm_save(move |h, m, days, sound| {
             if let Some(ui) = ui.upgrade() {
-                let station = (sound.checked_sub(1))
-                    .and_then(|i| ui.radio.borrow().favourites.get(i).cloned());
+                // One taken off the favourites meanwhile: the bell.
+                let favourites = ui.radio.borrow().favourites.clone();
+                let station = favourites.into_iter().find(|s| s.key() == sound);
                 let sound = station.map_or(AlarmSound::Bell, |s| AlarmSound::Station(Box::new(s)));
                 ui.send(UiEvent::AlarmSave(h, m, days, sound));
             }

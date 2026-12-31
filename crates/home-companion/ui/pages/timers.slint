@@ -303,8 +303,9 @@ export component NewAlarmDialog inherits Dialog {
     property <int> minute: 0;
     // Bit i (Monday = 0) set: the alarm rings that day.
     property <int> days: 31;
-    // What it wakes with: the bell, then the favourite stations.
-    property <int> sound: 0;
+    // What it wakes with: the bell (""), or the key of a favourite station. Not its place: the
+    // favourites may change under the dialog (the browser panel).
+    property <string> sound: "";
     property <bool> sounds: TimersState.alarm-sounds.length > 0;
     title: AppState.t.new-alarm;
     cancel: AppState.t.cancel;
@@ -376,17 +377,17 @@ export component NewAlarmDialog inherits Dialog {
             SoundChip {
                 label: AppState.t.alarm-bell;
                 icon: Icons.bell-32;
-                chosen: root.sound == 0;
+                chosen: root.sound == "";
                 clicked => {
-                    root.sound = 0;
+                    root.sound = "";
                 }
             }
-            for s[i] in TimersState.alarm-sounds: SoundChip {
-                label: s;
+            for s in TimersState.alarm-sounds: SoundChip {
+                label: s.name;
                 icon: Icons.radio-28;
-                chosen: root.sound == i + 1;
+                chosen: root.sound == s.key;
                 clicked => {
-                    root.sound = i + 1;
+                    root.sound = s.key;
                 }
             }
         }

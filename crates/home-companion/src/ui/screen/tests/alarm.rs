@@ -74,6 +74,23 @@ fn a_new_alarm_wakes_with_a_station() {
     tap(976.0, 595.0);
     let jazz = favs[0].clone();
     assert_eq!(saved(), Some(AlarmSound::Station(Box::new(jazz.clone()))));
+    // The favourites change under the dialog (the browser panel): the one chosen stays, whatever
+    // its place; one that is gone is the bell.
+    for (now, want) in [
+        (
+            favs.iter().rev().cloned().collect::<Vec<_>>(),
+            AlarmSound::Station(Box::new(jazz.clone())),
+        ),
+        (favs[1..].to_vec(), AlarmSound::Bell),
+    ] {
+        ui.on_radio_event(crate::radio::Event::Favourites(favs.clone()));
+        open();
+        tap(776.0, 487.0);
+        ui.on_radio_event(crate::radio::Event::Favourites(now));
+        tap(976.0, 595.0);
+        assert_eq!(saved(), Some(want));
+    }
+    ui.on_radio_event(crate::radio::Event::Favourites(favs.clone()));
     // The next one starts from the bell.
     open();
     tap(976.0, 595.0);

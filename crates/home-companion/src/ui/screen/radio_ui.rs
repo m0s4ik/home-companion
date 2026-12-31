@@ -297,8 +297,10 @@ impl<S: Screen> Ui<S> {
         let r = self.radio.borrow();
         let page = radio_view::radio_page(r.status.as_ref(), r.last.as_ref(), &r.favourites, &t);
         self.screen.set_radio(r.on(), &page);
-        let names: Vec<String> = r.favourites.iter().map(|s| s.name.clone()).collect();
-        self.screen.set_alarm_sounds(&names);
+        let sounds: Vec<_> = (r.favourites.iter())
+            .map(|s| (s.key().to_string(), s.name.clone()))
+            .collect();
+        self.screen.set_alarm_sounds(&sounds);
         let line = radio_view::tile_line(self.widget_on.borrow().len(), r.status.as_ref(), &t);
         self.screen.set_tile_widgets(&line);
         drop(r);

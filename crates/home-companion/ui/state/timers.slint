@@ -25,6 +25,12 @@ export struct AlarmRow {
     skipped: string,
 }
 
+// A station a new alarm may wake with: which it is, whatever its place in the list; its name.
+export struct AlarmSoundRow {
+    key: string,
+    name: string,
+}
+
 export global TimersState {
     // A finished timer: its name, how long ago ("Ready for 0:12").
     in property <string> ringing-name: "Pasta";
@@ -44,7 +50,7 @@ export global TimersState {
     in property <string> ringing-radio: "";
     in property <bool> ringing-radio-plays: false;
     // What a new alarm may wake with besides the bell (the favourite stations).
-    in property <[string]> alarm-sounds: [];
+    in property <[AlarmSoundRow]> alarm-sounds: [];
     in property <[TimerRow]> timer-rows: [];
     in property <[AlarmRow]> alarm-rows: [];
     // The days of the week, Monday first, one letter or two ("L", "M"…).
@@ -56,8 +62,8 @@ export global TimersState {
     callback timer-pause(string);
     callback timer-cancel(string);
     callback undo-clicked();
-    // Hour, minute, days, what it wakes with.
-    callback alarm-save(int, int, int, int);
+    // Hour, minute, days, the key of the station it wakes with ("" = the bell).
+    callback alarm-save(int, int, int, string);
     callback alarm-toggled(int, bool);
     callback alarm-delete(int);
     // "Skipped" touched: it rings that time too.
