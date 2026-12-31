@@ -294,7 +294,7 @@ its ring and the gold fill) and No stays a target that wins.
   card with an OK on the home.
 - **Good morning** (in preview; `core/morning.rs`): after an alarm stopped between 4 and 12, or asked by voice, the
   conversation view with "Good morning. It's 7:32." and the brain's words, said as an answer is; Stop, "stop" and the wake
-  word end it. On the home it leaves a card like a reminder's ("Good morning", the words on one line, OK), in the place
+  word end it. On the home it leaves a card like a reminder's ("Good morning", a sun, the words on one line, OK; a touch opens them whole in a pop-up with a cross), in the place
   of the brain's own summary of the day. Words not ready within 6 s of Stop, or no voice: only the card, with the chime.
 - **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
   house commands together), Music (while something plays; the radio's page while the radio is what plays), Shopping

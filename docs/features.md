@@ -189,18 +189,22 @@ they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, 
 resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
 Assistant sees the timers as the satellite's.
 
-Everything can be changed by voice too: "add five minutes to the timer", "pause the pasta timer", "what alarms do I have",
-"cancel the alarm at seven", "skip the next alarm", "don't wake me up tomorrow". An alarm that repeats only skips that
-time: its row says so, and a touch there, or Undo, has it ring all the same. Said over the bell, after his name, "snooze"
-or "another ten minutes" has it ring again. If nothing is understood after his name (silence, words he does not get, an
-error, Home Assistant away) the alarm is snoozed, not lost: it rings again after the snooze minutes, and the screen says
-when. A touch on Stop always ends it.
+Everything can be changed by voice too (in preview): "add five minutes to the timer", "pause the pasta timer", "what
+alarms do I have", "cancel the alarm at seven", "skip the next alarm", "don't wake me up tomorrow" (the day after; before
+four in the morning, the next 24 hours). An alarm that repeats only skips that time: its row says so, and a touch there,
+or Undo, has it ring all the same. Said over the bell, after his name, "snooze" or "another ten minutes" has it ring
+again.
+
+If nothing is understood after his name (silence, an error, Home Assistant away) the alarm is snoozed, not lost: it rings
+again after the snooze minutes, and the screen says when. An answer from your AI is not enough to stop it, for it may be
+answering the television: a command he knows ("stop", "what time is it"), something done in the house, or your AI told
+that you are awake ("I'm awake", "turn off the alarm") is. A touch on Stop always ends it.
 
 An alarm can wake you with **a radio station** instead of the bell (in preview): choose one of your favourites under
 "Wakes you with" when you make it, or say "wake me up at seven with the radio" for the one played last. The station rises
 as the bell does, and says nothing over it; if it is not heard within eight seconds, or goes silent, the bell rings
 in its place, at the alarm's volume. A touch on Stop ends it; "stop", said over a station, snoozes it, for somebody on the
-radio may have said it.
+radio may have said it, and it rings again with the bell.
 
 An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
@@ -209,8 +213,8 @@ nobody stopped it, or if its time came while the device was off; after a power c
 right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
 
 **Good morning after the alarm** (in preview, off by default, under the alarms; it needs Alfred's AI): stop an alarm
-between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card.
-Snooze, and it waits for the alarm you really get up with; "stop" or a touch cuts it short. If the words are not
+between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card:
+touch it to read it whole. Once a day, however many alarms you have. Snooze, and it waits for the alarm you really get up with; "stop" or a touch cuts it short. If the words are not
 ready within six seconds, or Home Assistant's voice cannot be reached, only the card comes. "Good morning", said to him
 at any hour, asks for it, with the setting off too.
 
@@ -466,7 +470,7 @@ minutes. A stream that is a file, not a live station, plays once and ends. Not w
 in the `[radio]` section of `/etc/home-companion/home-companion.toml` takes the radio off the screen, the widgets
 and the browser panel.
 
-Radio or music can go off by itself: 30, 60 or 90 minutes on the Radio page, or by voice, for AirPlay's and Music
+Radio or music can go off by itself (in preview): 30, 60 or 90 minutes on the Radio page, or by voice, for AirPlay's and Music
 Assistant's music too: "turn off the radio in half an hour", "leave the radio on" ("spegni la musica fra un'ora",
 "lascia accesa la radio"). The radio fades out; what is left is on the Radio and Music pages, with a cross to cancel it.
 
