@@ -911,7 +911,7 @@ cat <<EOF
 home-companion $BUNDLE_VERSION is $( [ -n "$DRY" ] && echo "ready to be installed (dry run)" || echo installed).
 
 Next:
-  1. On the device's screen: Altro -> Home Assistant shows a QR code. Open it with a phone logged in
+  1. On the device's screen: More -> Settings -> Home Assistant shows a QR code. Open it with a phone logged in
      to Home Assistant and confirm: the device links itself and sets up the rest in Home Assistant
      (the Wyoming satellite, its tools over MCP, the conversation agent, the voice pipeline), then
      shows what it did. By hand instead: Settings -> Devices & services -> Add integration ->

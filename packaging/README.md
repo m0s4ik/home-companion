@@ -123,7 +123,7 @@ What it does, in order (a step already done is skipped, so the same run is the u
    enabled` may change, on the Echo Show 5 (see "AirPlay").
 8. `ldd` on the installed binaries (a warning for a missing library), `systemctl enable` and start (or restart, on an
    upgrade; `home-companion-web` restarts with the body, `PartOf`).
-9. Prints the next step: Altro → Home Assistant on the screen shows the QR code; after the link the device sets up
+9. Prints the next step: More → Settings → Home Assistant on the screen shows the QR code; after the link the device sets up
    Home Assistant by itself (Wyoming satellite, MCP tools, agent, pipeline).
 
 `--uninstall` stops, disables and removes the units, the udev rule, the firewall file, `/opt/home-companion`
@@ -163,7 +163,7 @@ argument it tries that one; [tools/release/check-bundle.sh](../tools/release/che
 home-companion runs as the `home-companion` user, not root: `audio` for ALSA, `video` for `/dev/dri`, the framebuffer, the camera and (with
 the udev rule) the backlight, `render` for the camera's debayering on the GPU, `input` for touch and keys, `tty` plus `CAP_SYS_TTY_CONFIG` to switch the console to graphics
 mode while it draws. The accelerometer (`/sys/bus/iio/devices/*/in_accel_*_raw`) is readable by everybody.
-Settings → Suspend puts the whole device to sleep (s2idle; Vol+ or Vol− wakes it, touch does not): the body writes
+Settings → Advanced → Suspend puts the whole device to sleep (s2idle; Vol+ or Vol− wakes it, touch does not): the body writes
 `mem` to `/sys/power/state` itself, and before that `+N` to `/sys/class/rtc/rtc0/wakealarm` when a timer is pending
 or an alarm is on, so the RTC wakes the device 10 s before the first of them rings. No polkit and no sudo: a second `ExecStartPre=+` in the unit (like
 the governors) gives group `home-companion` write access to both files at every start (sysfs modes do not survive a reboot).
@@ -175,7 +175,7 @@ Screen behaviour (`[screen]` in the configuration, defaults shown by `home-compa
 conversation makes it bright (`active_brightness`) for `awake_seconds` (60), while the character plays its wake-up
 and idle animations. Every other screen is bright. Vol+ and Vol− pressed together outside "Casa" put the screen to
 sleep at once (backlight 0, home-companion still listening) until the next touch, key, movement or conversation; a key press that
-only wakes the screen (or the device, after Settings → Sospendi) does not change the volume. Without the udev rule the
+only wakes the screen (or the device, after Settings → Advanced → Suspend) does not change the volume. Without the udev rule the
 levels are only logged. To wake it by hand: `systemctl kill --kill-whom=main -s USR1 home-companion`; a screenshot of
 what is on the screen (Home Assistant's view included): `systemctl kill --kill-whom=main -s USR2 home-companion`, the PNG goes to
 `[ui] screenshot_dir` (`/var/lib/home-companion/screenshots`, the last 20 are kept). `--kill-whom=main`: the signal must not
@@ -339,7 +339,7 @@ each fact deletable; what it heard once, Right / Wrong; "Dimentica tutto"), the 
 knows (`memory.context`), which the body writes into Home Assistant as `sensor.<name>_memory` (see the README's memory section; two devices need
 different names, or they overwrite each other's state). The unit's `RuntimeDirectory` is group `home-companion-brain`, so
 the body's user is in that group (install.sh). Without the brain (no socket) the page
-says the brain is not active and the Altro tile is hidden.
+says the brain is not active and More's tile is hidden.
 
 Nightly tidy-up (`[memory] consolidate_at`, "03:30"; "" = off): with Home Assistant's AI task the brain merges facts that say the
 same thing, updates changed ones and retires the past ones, in one transaction (no model call when no fact changed
