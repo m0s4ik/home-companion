@@ -90,7 +90,7 @@ use figure::{
 pub use figure::{NIGHT_DIM, set_character, set_mouth};
 use home_ui::Notice;
 use home_ui::event_rows;
-pub(in crate::ui) use home_ui::short_date;
+pub(crate) use home_ui::short_date;
 pub use home_ui::{
     ANSWER_CARD, NOTICE_AGAIN, NOTICE_AGAIN_FOR, NOTICE_AGAIN_LATER, NOTICE_BRIGHT, PAGE_IDLE,
 };
@@ -268,6 +268,8 @@ enum Undo {
     Alarm(u32),
     /// A note of the board (the brain's id).
     Note(i64),
+    /// Alarms quieted by voice, already: "Undo" makes them ring again.
+    Quiet(crate::alarms::Undo),
 }
 
 /// What the desk shows besides the core's phase.
@@ -1327,6 +1329,7 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
             }
+            UiCommand::AlarmsQuiet(undo) => self.offer_undo(Undo::Quiet(undo), brain_ui::UNDO_SAID),
             UiCommand::Snoozed(list) => {
                 self.desk.borrow_mut().snoozed = list;
                 self.refresh_home();

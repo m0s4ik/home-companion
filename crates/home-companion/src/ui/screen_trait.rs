@@ -324,6 +324,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Hour, minute, days (bit 0 = Monday).
     fn on_alarm_save(&self, f: impl Fn(u8, u8, u8) + 'static);
     fn on_alarm_toggled(&self, f: impl Fn(u32, bool) + 'static);
+    /// "Skipped" touched: it rings that time too.
+    fn on_alarm_unskip(&self, f: impl Fn(u32) + 'static);
     fn on_alarm_delete(&self, f: impl Fn(u32) + 'static);
     fn on_snoozed(&self, f: impl Fn() + 'static);
     /// How the alarms wake somebody, and its minutes in words.

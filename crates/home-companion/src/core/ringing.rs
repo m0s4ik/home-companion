@@ -41,6 +41,12 @@ fn risen(since: Duration, rise: Duration) -> f32 {
     RISE_DB * (since.as_secs_f32() / rise.as_secs_f32() - 1.0)
 }
 
+impl Watch {
+    pub(super) fn settled(&self) -> bool {
+        self.settled
+    }
+}
+
 impl Core {
     /// The wall clock, seconds since the epoch.
     pub(super) fn now(&self) -> f64 {

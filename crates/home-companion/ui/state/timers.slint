@@ -21,6 +21,8 @@ export struct AlarmRow {
     on: bool,
     // One that rang and rings again, by the timer it waits as ("" = an alarm).
     snoozed: string,
+    // The time it does not ring ("Skipped Friday"; "" = none).
+    skipped: string,
 }
 
 export global TimersState {
@@ -51,6 +53,8 @@ export global TimersState {
     callback alarm-save(int, int, int);
     callback alarm-toggled(int, bool);
     callback alarm-delete(int);
+    // "Skipped" touched: it rings that time too.
+    callback alarm-unskip(int);
     // The page scrolled to its end (the screenshots).
     in property <bool> timers-at-end: false;
     // What rings, again later: a timer in a minute, an alarm after the minutes chosen.

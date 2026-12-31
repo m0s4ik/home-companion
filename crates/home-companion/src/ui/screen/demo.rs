@@ -125,7 +125,7 @@ pub struct Demo {
     /// `--state scheduled-…`: the house commands for later on their page, by name
     /// ([`later::demo`]; "end": the page scrolled to its end).
     pub scheduled: &'static str,
-    /// `--state ringing-alarm` ("rings"), `alarm-snoozed` ("snoozed"), `alarm-settings` ("end": the
+    /// `--state ringing-alarm` ("rings"), `alarm-snoozed` ("snoozed"), `alarm-skipped` ("skipped"), `alarm-settings` ("end": the
     /// timers and alarms page at its end).
     pub alarm: &'static str,
     /// `--state sunrise-start`, `-middle`, `-end`: how far the light before the alarm is.
@@ -136,7 +136,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 250] = [
+pub const DEMO_STATES: [&str; 251] = [
     "home",
     "cards",
     "cards-setup",
@@ -151,6 +151,7 @@ pub const DEMO_STATES: [&str; 250] = [
     "ringing",
     "ringing-alarm",
     "alarm-snoozed",
+    "alarm-skipped",
     "alarm-settings",
     "sunrise-start",
     "sunrise-middle",
@@ -1217,6 +1218,10 @@ impl Demo {
             },
             "alarm-snoozed" => Demo {
                 alarm: "snoozed",
+                ..page("timers")
+            },
+            "alarm-skipped" => Demo {
+                alarm: "skipped",
                 ..page("timers")
             },
             "alarm-settings" => Demo {

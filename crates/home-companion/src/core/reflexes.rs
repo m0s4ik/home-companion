@@ -676,20 +676,8 @@ impl Core {
                 self.reflex_text("reflex_alarm_cancelled", &[("time", &time)])
             }
             Reflex::AlarmCancel => {
-                let next = self
-                    .d
-                    .alarms
-                    .next_within(crate::alarms::Now::at(self.now() as i64), 24 * 60)
-                    .map(|(a, _)| a.clone());
-                match next {
-                    Some(a) if a.days == 0 => {
-                        self.d.alarms.remove(a.id);
-                        self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
-                        self.reflex_text("reflex_alarm_cancelled", &[("time", &a.time())])
-                    }
-                    Some(a) => self.reflex_text("reflex_alarm_repeats", &[("time", &a.time())]),
-                    None => self.reflex_text("reflex_no_alarm", &[]),
-                }
+                let next = self.d.alarms.next(self.now() as i64).map(|(a, _)| a.id);
+                self.quiet_reflex(next)
             }
             Reflex::VolumeUp | Reflex::VolumeDown => {
                 let dir = if cmd == Reflex::VolumeUp { 1 } else { -1 };

@@ -92,6 +92,7 @@ fn a_snoozed_alarm_is_shown_where_the_alarms_are() {
         on: true,
         rung_minute: 0,
         since: 0,
+        skip: 0,
     };
     ui.apply(UiCommand::Alarms(vec![alarm]));
     assert_eq!(rows(&ui).len(), 1);
@@ -119,6 +120,56 @@ fn a_snoozed_alarm_is_shown_where_the_alarms_are() {
     ui.screen.timers().invoke_timer_cancel("local-4".into());
     ui.remove_later(Undo::Alarm(9));
     assert_eq!(asked(&rx), [UiEvent::TimerCancel("local-4".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An alarm that skips a time says which, in its row, and a touch there takes it back; so does the
+/// chip after the command by voice, for one that is gone too. Neither asks anything by itself.
+#[test]
+fn a_skipped_alarm_says_so_and_can_be_taken_back() {
+    use crate::alarms::{Alarms, Now, Undo as Back};
+    use slint::Model;
+    let (ui, dir, rx) = headless_ui_rx("skipped");
+    let now = now_unix() as i64;
+    let at = Now::at(now + 3 * 86_400);
+    let mut a = Alarms::in_memory();
+    let id = a.add(at.hour as u8, at.minute as u8, crate::alarms::EVERY_DAY);
+    a.quiet(id, now);
+    let said = |a: &Alarms| {
+        ui.apply(UiCommand::Alarms(a.list().to_vec()));
+        let rows = ui.screen.timers().get_alarm_rows();
+        rows.row_data(0).unwrap().skipped.to_string()
+    };
+    let day = Now::at(a.list()[0].skipped(now).unwrap()).weekday;
+    let names = ui.locale.borrow().days.clone();
+    assert_eq!(said(&a), format!("Skipped {}", names[(day + 1) % 7]));
+    asked(&rx);
+    ui.screen.timers().invoke_alarm_unskip(id as i32);
+    let back = Back {
+        skipped: vec![id],
+        gone: vec![],
+    };
+    assert_eq!(asked(&rx), [UiEvent::AlarmsBack(back.clone())]);
+    a.unskip(id);
+    assert_eq!(said(&a), "");
+    // The chip.
+    let undo = || ui.screen.timers().get_undo_text().to_string();
+    ui.apply(UiCommand::AlarmsQuiet(back.clone()));
+    assert_eq!(undo(), "Alarm skipped");
+    ui.screen.timers().invoke_undo_clicked();
+    assert_eq!(
+        (undo(), asked(&rx)),
+        (String::new(), vec![UiEvent::AlarmsBack(back)])
+    );
+    let gone = Back {
+        skipped: vec![],
+        gone: a.list().to_vec(),
+    };
+    ui.apply(UiCommand::AlarmsQuiet(gone));
+    assert_eq!(undo(), "Alarm deleted");
+    // Another takes its place: what was done stays done.
+    ui.remove_later(Undo::Alarm(id));
+    assert!(asked(&rx).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 

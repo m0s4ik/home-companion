@@ -39,6 +39,7 @@ macro_rules! methods {
                     days: r.days.as_str().into(),
                     on: r.on,
                     snoozed: r.snoozed.as_str().into(),
+                    skipped: r.skipped.as_str().into(),
                 })
                 .collect();
             self.global::<$m::TimersState>().set_alarm_rows(model!(v))
@@ -74,6 +75,10 @@ macro_rules! methods {
         fn on_alarm_toggled(&self, f: impl Fn(u32, bool) + 'static) {
             self.global::<$m::TimersState>()
                 .on_alarm_toggled(move |id, on| f(id.max(0) as u32, on))
+        }
+        fn on_alarm_unskip(&self, f: impl Fn(u32) + 'static) {
+            self.global::<$m::TimersState>()
+                .on_alarm_unskip(move |id| f(id.max(0) as u32))
         }
         fn on_alarm_delete(&self, f: impl Fn(u32) + 'static) {
             self.global::<$m::TimersState>()

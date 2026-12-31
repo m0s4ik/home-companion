@@ -318,6 +318,84 @@ fn an_alarm_deleted_does_not_ring_again() {
     assert!(Timers::load(&f.timers(), 600, seven() as f64).0.is_empty());
 }
 
+/// A command said at home, the first time the home is shown.
+fn say(mut s: Setup, what: &'static str) -> Setup {
+    s.wake = true;
+    s.utts(vec![Utt::says(what)])
+}
+
+fn alarms(r: &Run) -> Vec<home_companion::alarms::Alarm> {
+    let last = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Alarms(l) => Some(l.clone()),
+        _ => None,
+    });
+    last.unwrap()
+}
+
+/// "Annulla la sveglia": the next one, however far. One that repeats only skips that time, a
+/// one-off one goes; the screen can take either back.
+#[test]
+fn an_alarm_cancelled_by_voice() {
+    let f = Files::new("cancel", &[(7, 0, EVERY_DAY)]);
+    let evening = seven() - 3600 - 10;
+    let run = |presses| {
+        let s = f.setup(&Fake::at(evening), quiet(8500), presses);
+        run_setup(say(s, "annulla la sveglia"))
+    };
+    let r = run(vec![]);
+    assert_eq!(alarms(&r)[0].skipped(evening), Some(seven()));
+    let said = &r.answers()[0];
+    assert_eq!(said, "Salto la sveglia: oggi 07:00. Solo per questa volta.");
+    // After a restart it is still skipped, and rings the day after.
+    let c = Fake::at(seven() - 1);
+    assert!(rang(&run_setup(f.setup(&c, quiet(2500), vec![]))).is_empty());
+    let c = Fake::at(seven() + 86_400 - 1);
+    assert_eq!(
+        rang(&run_setup(f.setup(&c, quiet(2500), vec![]))),
+        [["07:00"]]
+    );
+
+    // One that rings once, taken back with the chip.
+    let f = Files::new("cancel-once", &[(7, 0, 0)]);
+    let undo = press(When::View(Phase::Speaking), 1000, || {
+        UiEvent::AlarmsBack(home_companion::alarms::Undo {
+            skipped: vec![],
+            gone: vec![home_companion::alarms::Alarm {
+                id: 1,
+                hour: 7,
+                minute: 0,
+                days: 0,
+                on: true,
+                rung_minute: 0,
+                since: 0,
+                skip: 0,
+            }],
+        })
+    });
+    let s = f.setup(&Fake::at(evening), quiet(8500), vec![undo]);
+    let r = run_setup(say(s, "annulla la sveglia"));
+    assert_eq!(r.answers(), ["Tolta la sveglia delle 07:00."]);
+    assert!(r.ui.contains(&UiCommand::Alarms(vec![])));
+    let offered = r.ui.iter().any(
+        |c| matches!(c, UiCommand::AlarmsQuiet(u) if u.gone.len() == 1 && u.skipped.is_empty()),
+    );
+    assert!(offered);
+    assert_eq!(alarms(&r).len(), 1);
+}
+
+/// With a clock not to be believed yet nobody knows which time would be skipped.
+#[test]
+fn no_alarm_is_skipped_by_a_clock_in_doubt() {
+    let f = Files::new("doubt", &[(7, 0, EVERY_DAY)]);
+    let c = Fake::at(seven() - 3600).unsettled();
+    let r = run_setup(say(f.setup(&c, quiet(6000), vec![]), "annulla la sveglia"));
+    assert_eq!(
+        r.answers(),
+        ["L'ora non è ancora certa: la sveglia resta attiva."]
+    );
+    assert_eq!(Alarms::load(&f.alarms()).list()[0].skip, 0);
+}
+
 /// "+1 minute" on what rings: each timer again, by its own name.
 #[test]
 fn timers_that_ring_together_have_one_more_minute_each() {

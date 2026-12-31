@@ -45,6 +45,8 @@ pub struct AlarmLineView {
     pub time: String,
     pub days: String,
     pub on: bool,
+    /// The time it does not ring ("Skipped Friday"; "" = none).
+    pub skipped: String,
     /// Not the alarm itself but its next ringing, snoozed: what to cancel ("" = an alarm).
     pub snoozed: String,
 }

@@ -202,14 +202,9 @@ impl<S: Screen> Ui<S> {
             (title, desk_ui::snoozed_until(&l, s))
         });
         let next = crate::alarms::Alarms::from_list(d.alarms.clone())
-            .next_within(crate::alarms::Now::at(now), 24 * 60)
-            .map(|(a, minutes)| {
-                let at = now + minutes as i64 * 60;
-                let when = if local_hm(at).1 == local_hm(now).1 {
-                    w("when_today").replace("{t}", &a.time())
-                } else {
-                    w("when_tomorrow").replace("{t}", &a.time())
-                };
+            .next_within(now, 24 * 60)
+            .map(|(a, at)| {
+                let when = crate::alarms::when_text(&l, now, at);
                 // "Una volta" says nothing on a card: only repeating alarms show their days.
                 let days = if a.days == 0 {
                     String::new()
@@ -1029,7 +1024,7 @@ pub(super) fn event_rows(events: &[Upcoming], l: &Locale, now: i64) -> Vec<(Stri
         .collect()
 }
 
-pub(in crate::ui) fn short_date(l: &Locale, ts: i64) -> String {
+pub(crate) fn short_date(l: &Locale, ts: i64) -> String {
     let t = ts as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes into `tm` only.

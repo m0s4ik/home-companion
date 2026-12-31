@@ -36,7 +36,10 @@ impl<S: Screen> Ui<S> {
         self.screen.on_undo_clicked(move || {
             if let Some(ui) = ui.upgrade() {
                 ui.undo_timer.stop();
-                ui.desk.borrow_mut().undo = None;
+                let undo = ui.desk.borrow_mut().undo.take();
+                if let Some(Undo::Quiet(u)) = undo {
+                    ui.send(UiEvent::AlarmsBack(u));
+                }
                 ui.refresh_desk();
                 ui.refresh_notes();
             }
@@ -51,6 +54,15 @@ impl<S: Screen> Ui<S> {
         self.screen.on_alarm_toggled(move |id, on| {
             if let Some(ui) = ui.upgrade() {
                 ui.send(UiEvent::AlarmToggle(id, on));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_alarm_unskip(move |id| {
+            if let Some(ui) = ui.upgrade() {
+                ui.send(UiEvent::AlarmsBack(crate::alarms::Undo {
+                    skipped: vec![id],
+                    ..Default::default()
+                }));
             }
         });
         let ui = Rc::downgrade(self);
@@ -206,7 +218,9 @@ impl<S: Screen> Ui<S> {
                 days: snoozed_until(&l, s),
                 on: true,
                 snoozed: s.id.clone(),
+                skipped: String::new(),
             });
+        let now = self.now() as i64;
         let alarms = (d.alarms.iter())
             .filter(|a| !matches!(d.undo, Some(Undo::Alarm(id)) if id == a.id))
             .map(|a| AlarmLineView {
@@ -215,6 +229,10 @@ impl<S: Screen> Ui<S> {
                 days: crate::alarms::days_text(a.days, &l.days, |k| l.text(k).to_string()),
                 on: a.on,
                 snoozed: String::new(),
+                skipped: a.skipped(now).map_or_else(String::new, |at| {
+                    let day = crate::alarms::day_text(&l, now, at);
+                    l.text("alarm_skipped").replace("{d}", &day)
+                }),
             });
         self.screen
             .set_alarm_rows(&again.chain(alarms).collect::<Vec<_>>());
@@ -224,6 +242,8 @@ impl<S: Screen> Ui<S> {
             }
             Some(Undo::Timer(_)) => l.text("timer_cancelled"),
             Some(Undo::Alarm(_)) => l.text("alarm_deleted"),
+            Some(Undo::Quiet(u)) if u.gone.is_empty() => l.text("alarm_quiet"),
+            Some(Undo::Quiet(_)) => l.text("alarm_deleted"),
             Some(Undo::Note(_)) => l.text("note_removed"),
             None => "",
         };
@@ -285,8 +305,7 @@ impl<S: Screen> Ui<S> {
             );
         }
         let alarms = crate::alarms::Alarms::from_list(d.alarms.clone());
-        if let Some((a, _)) = alarms.next_within(crate::alarms::Now::at(self.now() as i64), 24 * 60)
-        {
+        if let Some((a, _)) = alarms.next_within(self.now() as i64, 24 * 60) {
             parts.push(l.text("tile_alarm").replace("{t}", &a.time()));
         }
         // What is inside, not the language alone.

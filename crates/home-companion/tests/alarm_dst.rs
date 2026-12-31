@@ -4,7 +4,7 @@
 //! The instant an alarm rings across the change of the clocks: a test of its own process, since
 //! the time zone is the process's.
 
-use home_companion::alarms::{Alarms, EVERY_DAY, Now};
+use home_companion::alarms::{Alarms, EVERY_DAY, Now, Quiet};
 
 #[test]
 fn an_alarm_rings_at_its_local_time_across_the_change_of_the_clocks() {
@@ -45,6 +45,30 @@ fn an_alarm_rings_at_its_local_time_across_the_change_of_the_clocks() {
     assert_eq!(Now::at(first + 3600).hour, 2, "shown again");
     assert_eq!(night.due(first + 3600, 300), Default::default());
     assert_eq!(night.next_ring(first), Some(first + 25 * 3600));
+
+    // Skipped on the nights the clocks change: that time only, whatever it is called, and once.
+    for (evening, hours) in [(spring, 3), (autumn, 3)] {
+        let mut night = Alarms::in_memory();
+        let id = night.add(2, 30, EVERY_DAY);
+        let seven = night.add(7, 0, EVERY_DAY);
+        night.due(evening, 300);
+        let at = evening + hours * 3600 + 1800;
+        let skips = |q| matches!(q, Some(Quiet::Skips(..)));
+        assert!(skips(night.quiet(id, evening)) && skips(night.quiet(seven, evening)));
+        assert_eq!(night.list()[0].skipped(evening), Some(at));
+        // Looked at every half hour until noon: nothing, and nothing missed.
+        for t in (evening..evening + 13 * 3600).step_by(1800) {
+            let d = night.due(t, 300);
+            assert!(
+                d.rings.is_empty() && d.missed.is_empty(),
+                "{:?}",
+                Now::at(t)
+            );
+        }
+        let next = night.next_ring(evening + 13 * 3600).unwrap();
+        assert_eq!((Now::at(next).hour, Now::at(next).minute), (2, 30));
+        assert_eq!(night.due(next, 300).rings.len(), 1);
+    }
 
     // Its days only: Sunday's alarm on a Sunday evening is a week away.
     let mut sunday = Alarms::in_memory();

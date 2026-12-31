@@ -161,6 +161,7 @@ impl Core {
                 }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
+            UiEvent::AlarmsBack(undo) => self.alarms_back(undo),
             UiEvent::NextReminder(at) => self.watch.reminder = at,
             UiEvent::Notice(on) => {
                 self.noticing = on;

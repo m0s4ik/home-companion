@@ -86,6 +86,10 @@ export component TimersPage inherits Rectangle {
                     days: a.days;
                     on: a.on;
                     snoozed: a.snoozed != "";
+                    skipped: a.skipped;
+                    unskip => {
+                        TimersState.alarm-unskip(a.id);
+                    }
                     toggled(v) => {
                         TimersState.alarm-toggled(a.id, v);
                     }

@@ -345,6 +345,7 @@ impl<S: Screen> Ui<S> {
                     on: true,
                     rung_minute: 0,
                     since: 0,
+                    skip: 0,
                 },
                 Alarm {
                     id: 2,
@@ -354,8 +355,14 @@ impl<S: Screen> Ui<S> {
                     on: false,
                     rung_minute: 0,
                     since: 0,
+                    skip: 0,
                 },
             ];
+            if d.alarm == "skipped" {
+                let mut all = crate::alarms::Alarms::from_list(std::mem::take(&mut desk.alarms));
+                all.quiet(1, DEMO_NOW as i64);
+                desk.alarms = all.list().to_vec();
+            }
             desk.ringing = vec![(eggs.clone(), "timer".into())];
             if d.alarm == "rings" {
                 desk.ringing = vec![("07:00".into(), "alarm".into())];

@@ -32,6 +32,10 @@ pub struct Alarm {
     /// wrote the file, then ([`Alarms::load`]).
     #[serde(default = "not_said")]
     pub since: i64,
+    /// The one time it does not ring, though it is on (minutes since the epoch; 0 = none). Only of
+    /// an alarm that repeats, and only while that time is still to come.
+    #[serde(default)]
+    pub skip: i64,
 }
 
 fn not_said() -> i64 {
@@ -48,11 +52,20 @@ impl Alarm {
         self.days == 0 || self.days & (1 << Now::at(at).weekday) != 0
     }
 
-    /// Its first time after `t` (seconds since the epoch).
+    fn skips(&self, at: i64) -> bool {
+        self.skip != 0 && self.days != 0 && at.div_euclid(60) == self.skip
+    }
+
+    /// The time still to come after `now` at which it does not ring.
+    pub fn skipped(&self, now: i64) -> Option<i64> {
+        (self.on && self.days != 0 && self.skip * 60 > now).then_some(self.skip * 60)
+    }
+
+    /// Its first time after `t` (seconds since the epoch) that it is not to skip.
     fn next_time(&self, t: i64) -> Option<i64> {
-        (0..=8)
+        (0..=DAYS_AHEAD)
             .filter_map(|d| local_time(t, d, self.hour, self.minute))
-            .find(|at| *at > t && self.rings_on(*at))
+            .find(|at| *at > t && self.rings_on(*at) && !self.skips(*at))
     }
 
     /// Its last time after `seen` and not after `now`; of a one-off alarm the first, the only one.
@@ -62,26 +75,14 @@ impl Alarm {
         }
         (0..=8)
             .filter_map(|d| local_time(now, -d, self.hour, self.minute))
-            .find(|at| *at <= now && self.rings_on(*at))
+            .find(|at| *at <= now && self.rings_on(*at) && !self.skips(*at))
             .filter(|at| *at > seen)
     }
-
-    /// Minutes from `now` until it rings next (`weekday` 0 = Monday, `minute_of_day`), if on.
-    pub fn minutes_until(&self, weekday: usize, minute_of_day: u32) -> Option<u32> {
-        if !self.on {
-            return None;
-        }
-        let at = self.hour as u32 * 60 + self.minute as u32;
-        (0..8u32)
-            .map(|d| d * 1440 + at)
-            .filter(|&m| m > minute_of_day)
-            .find(|&m| {
-                let day = (weekday + (m / 1440) as usize) % 7;
-                self.days == 0 || self.days & (1 << day) != 0
-            })
-            .map(|m| m - minute_of_day)
-    }
 }
+
+/// How far an alarm is looked for, in days: one that rings once a week and is skipped once is two
+/// weeks away.
+const DAYS_AHEAD: i32 = 15;
 
 /// How the alarms wake somebody (Timers and alarms, under the list; `[alarms]` of settings.toml).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,10 +145,6 @@ impl Now {
             minute: tm.tm_min as u32,
         }
     }
-
-    fn minute_of_day(&self) -> u32 {
-        self.hour * 60 + self.minute
-    }
 }
 
 /// `hour`:`minute` on the local clock, `days` after the day of `t` (seconds since the epoch). Once a
@@ -192,6 +189,26 @@ pub struct Due {
     pub rings: Vec<Alarm>,
     /// Their time passed too long ago to ring: the device was off, or its clock was wrong.
     pub missed: Vec<Alarm>,
+    /// The time some alarm was to skip is over: it rings again from now on.
+    pub skipped: bool,
+}
+
+/// What became of an alarm that is not to ring its next time ([`Alarms::quiet`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Quiet {
+    /// It rang only once: it is gone. When it would have rung.
+    Gone(Alarm, i64),
+    /// It repeats: it skips that time.
+    Skips(Alarm, i64),
+    /// It skips an earlier one already, and rings after that: nothing changed.
+    Already(Alarm, i64),
+}
+
+/// What makes the alarms quieted by voice ring again: the "Undo" on the screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Undo {
+    pub skipped: Vec<u32>,
+    pub gone: Vec<Alarm>,
 }
 
 /// An alarm that rang, or was seen, later than this after now was judged by a wrong clock.
@@ -260,6 +277,7 @@ impl Alarms {
             on: true,
             rung_minute: 0,
             since: 0,
+            skip: 0,
         });
         self.list.sort_by_key(|a| (a.hour, a.minute, a.id));
         self.save();
@@ -270,6 +288,7 @@ impl Alarms {
         if let Some(a) = self.list.iter_mut().find(|a| a.id == id) {
             a.on = on;
             a.since = 0;
+            a.skip = 0;
             self.before.remove(&id);
             self.save();
         }
@@ -285,11 +304,38 @@ impl Alarms {
         Some(a)
     }
 
-    /// Puts back an alarm removed by mistake (the "Annulla" chip).
-    pub fn restore(&mut self, a: Alarm) {
-        if !self.list.iter().any(|x| x.id == a.id) {
-            self.list.push(a);
-            self.list.sort_by_key(|a| (a.hour, a.minute, a.id));
+    /// Puts back an alarm removed by mistake (the "Annulla" chip), by another id if a new one has
+    /// taken its own.
+    pub fn restore(&mut self, mut a: Alarm) {
+        if self.list.iter().any(|x| x.id == a.id) {
+            a.id = self.list.iter().map(|a| a.id).max().unwrap_or(0) + 1;
+        }
+        self.list.push(a);
+        self.list.sort_by_key(|a| (a.hour, a.minute, a.id));
+        self.save();
+    }
+
+    /// The next time of this alarm after `now` passes in silence: a one-off alarm goes, one that
+    /// repeats skips it. `now` must be a clock to believe.
+    pub fn quiet(&mut self, id: u32, now: i64) -> Option<Quiet> {
+        let a = self.list.iter_mut().find(|a| a.id == id && a.on)?;
+        let at = a.next_time(now)?;
+        if a.days == 0 {
+            return self.remove(id).map(|a| Quiet::Gone(a, at));
+        }
+        if let Some(earlier) = a.skipped(now) {
+            return Some(Quiet::Already(a.clone(), earlier));
+        }
+        a.skip = at.div_euclid(60);
+        let a = a.clone();
+        self.save();
+        Some(Quiet::Skips(a, at))
+    }
+
+    /// The alarm skips nothing any more.
+    pub fn unskip(&mut self, id: u32) {
+        if let Some(a) = self.list.iter_mut().find(|a| a.id == id && a.skip != 0) {
+            a.skip = 0;
             self.save();
         }
     }
@@ -349,10 +395,24 @@ impl Alarms {
                 seen = a.since.max(a.rung_minute * 60);
                 changed = true;
             }
-            let Some(at) = a.last_time(seen, now) else {
+            let at = a.last_time(seen, now);
+            // The time to skip is over (what comes before it was looked at just now), or it is none
+            // that could have been asked for: written by a clock ahead.
+            if a.skip != 0 {
+                let over = a.skip * 60 <= now;
+                if over && a.days != 0 {
+                    a.rung_minute = a.rung_minute.max(a.skip);
+                    due.skipped = true;
+                }
+                if over || a.skip * 60 > now + i64::from(DAYS_AHEAD) * 86_400 {
+                    a.skip = 0;
+                    changed = true;
+                }
+            }
+            let Some(at) = at else {
                 continue;
             };
-            a.rung_minute = at.div_euclid(60);
+            a.rung_minute = a.rung_minute.max(at.div_euclid(60));
             a.on = a.days != 0;
             changed = true;
             if now - at <= late {
@@ -367,23 +427,29 @@ impl Alarms {
         due
     }
 
-    /// The next alarm within `within` minutes: (alarm, minutes until it rings).
-    pub fn next_within(&self, now: Now, within: u32) -> Option<(&Alarm, u32)> {
-        self.list
-            .iter()
-            .filter_map(|a| Some((a, a.minutes_until(now.weekday, now.minute_of_day())?)))
-            .filter(|(_, m)| *m <= within)
-            .min_by_key(|(_, m)| *m)
+    /// The next alarm to ring, and when (seconds since the epoch), if within `within` minutes of
+    /// `now`; of two at once the one-off one.
+    pub fn next_within(&self, now: i64, within: u32) -> Option<(&Alarm, i64)> {
+        self.next(now)
+            .filter(|(_, at)| at - now <= i64::from(within) * 60)
     }
 
     /// When the next alarm rings (seconds since the epoch), after the minute of `now`: its time
     /// on the local clock of that day, whatever the clocks do in between.
     pub fn next_ring(&self, now: i64) -> Option<i64> {
-        self.list
-            .iter()
+        self.next(now).map(|(_, at)| at)
+    }
+
+    /// The next alarm to ring, however far, and when.
+    pub fn next(&self, now: i64) -> Option<(&Alarm, i64)> {
+        self.coming(now).min_by_key(|(a, at)| (*at, a.days != 0))
+    }
+
+    /// Those that are on, each with its next time.
+    pub fn coming(&self, now: i64) -> impl Iterator<Item = (&Alarm, i64)> {
+        (self.list.iter())
             .filter(|a| a.on)
-            .filter_map(|a| a.next_time(now))
-            .min()
+            .filter_map(move |a| Some((a, a.next_time(now)?)))
     }
 
     fn save(&self) {
@@ -403,6 +469,29 @@ impl Alarms {
         if let Err(e) = r {
             log::warn!("{}: {e}: alarms not saved", path.display());
         }
+    }
+}
+
+/// "Today 07:00", "Tomorrow 07:00", "Friday 07:00"; a week or more away with the date.
+pub fn when_text(l: &locale::Locale, now: i64, at: i64) -> String {
+    let (time, day) = crate::ui::screen::local_hm(at);
+    let key = match day - crate::ui::screen::local_hm(now).1 {
+        0 => "when_today",
+        1 => "when_tomorrow",
+        _ => "when_day",
+    };
+    l.text(key)
+        .replace("{d}", &day_text(l, now, at))
+        .replace("{t}", &time)
+}
+
+/// "Friday"; a week or more away "Friday 8 Jan".
+pub fn day_text(l: &locale::Locale, now: i64, at: i64) -> String {
+    let name = (l.days.get((Now::at(at).weekday + 1) % 7)).map_or("", String::as_str);
+    if at - now < 6 * 86_400 {
+        name.to_string()
+    } else {
+        format!("{name} {}", crate::ui::screen::short_date(l, at))
     }
 }
 
@@ -428,14 +517,6 @@ pub fn days_text(days: u8, names: &[String], words: impl Fn(&str) -> String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(weekday: usize, hour: u32, minute: u32) -> Now {
-        Now {
-            weekday,
-            hour,
-            minute,
-        }
-    }
 
     /// Seconds after an alarm's time in which it still rings.
     const LATE: i64 = 300;
@@ -613,10 +694,160 @@ mod tests {
         let mut a = Alarms::in_memory();
         a.add(7, 0, WEEKDAYS);
         // Sunday 23:00: Monday 7:00 is 8 hours away.
-        let (alarm, m) = a.next_within(at(6, 23, 0), 12 * 60).unwrap();
-        assert_eq!((alarm.time(), m), ("07:00".to_string(), 480));
+        let sunday = on(6, 23, 0);
+        let (alarm, at) = a.next_within(sunday, 12 * 60).unwrap();
+        assert_eq!((alarm.time().as_str(), at), ("07:00", sunday + 8 * 3600));
+        assert!(a.next_within(sunday, 7 * 60).is_none());
         // Friday 23:00: the next is Monday.
-        assert!(a.next_within(at(4, 23, 0), 12 * 60).is_none());
+        assert!(a.next_within(on(4, 23, 0), 12 * 60).is_none());
+        // Two at the same time: the one-off one, whichever was made first.
+        a.add(7, 0, 0);
+        assert_eq!(a.next(sunday).unwrap().0.days, 0);
+        // Monday is skipped: Tuesday, and the one-off one goes first.
+        let one = a.next(sunday).unwrap().0.id;
+        assert!(matches!(a.quiet(one, sunday), Some(Quiet::Gone(..))));
+        assert!(matches!(a.quiet(1, sunday), Some(Quiet::Skips(..))));
+        assert!(a.next_within(sunday, 12 * 60).is_none());
+        assert_eq!(a.next_ring(sunday), Some(sunday + 32 * 3600));
+    }
+
+    /// Its next time in silence, the one after as ever: the skipped one is not missed either,
+    /// whether the device was on or off meanwhile.
+    #[test]
+    fn a_skipped_alarm_rings_the_time_after() {
+        let monday = on(0, 7, 0);
+        let evening = monday - 9 * 3600;
+        let mut a = Alarms::in_memory();
+        let id = a.add(7, 0, WEEKDAYS);
+        a.due(evening, LATE);
+        let Some(Quiet::Skips(_, at)) = a.quiet(id, evening) else {
+            panic!()
+        };
+        assert_eq!((at, a.list()[0].skipped(evening)), (monday, Some(monday)));
+        // Asked again: Tuesday's is not taken too, and Monday's stays skipped.
+        assert!(matches!(a.quiet(id, evening), Some(Quiet::Already(_, t)) if t == monday));
+        for at in [monday - 1, monday, monday + 1, monday + 3600] {
+            let mut a = Alarms::from_list(a.list().to_vec());
+            let d = a.due(at, LATE);
+            assert_eq!((d.rings.len(), d.missed.len()), (0, 0), "{}", at - monday);
+            assert_eq!(d.skipped, at >= monday);
+            assert_eq!(a.due(at + 60, LATE).rings.len(), 0);
+            assert_eq!(a.due(monday + 86_400, LATE).rings.len(), 1);
+        }
+        // Off from Sunday to Wednesday at eight: Wednesday's is the one missed.
+        let d = a.due(monday + 2 * 86_400 + 3600, LATE);
+        assert_eq!((d.rings.len(), d.missed.len()), (0, 1));
+        assert_eq!(a.list()[0].skip, 0);
+    }
+
+    /// Off since before the time skipped, with one unseen before it: that one is told, once.
+    #[test]
+    fn what_was_missed_before_the_skipped_one_is_told() {
+        let monday = on(0, 7, 0);
+        let mut a = Alarms::in_memory();
+        let id = a.add(7, 0, EVERY_DAY);
+        a.due(monday - 86_400 - 3600, LATE);
+        // Skipped by hand: Monday, with Sunday's never seen.
+        a.list[0].skip = monday / 60;
+        let d = a.due(monday + 60, LATE);
+        assert_eq!((d.rings.len(), d.missed.len()), (0, 1));
+        assert_eq!(a.due(monday + 120, LATE), Due::default());
+        assert_eq!(a.due(monday + 86_400, LATE).rings[0].id, id);
+    }
+
+    #[test]
+    fn once_a_week_skipped_is_two_weeks_away() {
+        let monday = on(0, 7, 0);
+        let mut a = Alarms::in_memory();
+        let id = a.add(7, 0, 1);
+        a.quiet(id, monday + 60);
+        let next = a.next_ring(monday + 60).unwrap();
+        assert_eq!((next - monday + 43_200) / 86_400, 14);
+    }
+
+    #[test]
+    fn a_skip_goes_with_the_switch_and_with_the_undo() {
+        let monday = on(0, 7, 0);
+        let mut a = Alarms::in_memory();
+        let id = a.add(7, 0, EVERY_DAY);
+        a.due(monday - 3600, LATE);
+        a.quiet(id, monday - 3600);
+        a.unskip(id);
+        assert_eq!(a.due(monday, LATE).rings.len(), 1);
+        a.quiet(id, monday + 60);
+        a.set_on(id, false);
+        assert_eq!(a.list()[0].skipped(monday + 60), None);
+        a.set_on(id, true);
+        assert_eq!(a.next_ring(monday + 60), Some(monday + 86_400));
+        // Off, it has nothing to skip.
+        a.set_on(id, false);
+        assert_eq!(a.quiet(id, monday + 60), None);
+    }
+
+    /// The clock was wrong when, or after, it was skipped: at the worst it rings.
+    #[test]
+    fn a_skip_and_a_clock_in_doubt() {
+        let monday = on(0, 7, 0);
+        let mut a = Alarms::in_memory();
+        let id = a.add(7, 0, EVERY_DAY);
+        a.due(monday - 3600, LATE);
+        // Three days behind after a restart, then right again: Monday's is still skipped.
+        a.quiet(id, monday - 3600);
+        let mut b = Alarms::from_list(a.list().to_vec());
+        let wrong = monday - 3600 - 3 * 86_400;
+        b.clock_is(false, true, wrong);
+        assert_eq!(b.due(wrong, LATE), Due::default());
+        b.clock_is(true, true, monday - 1800);
+        assert_eq!(b.due(monday, LATE).rings.len(), 0);
+        assert_eq!(b.due(monday + 86_400, LATE).rings.len(), 1);
+        // A month ahead it is long over; then the right clock: nobody knows any more, it rings.
+        let mut b = Alarms::from_list(a.list().to_vec());
+        b.clock_is(false, true, monday + 30 * 86_400);
+        b.due(monday + 30 * 86_400 + 7200, LATE);
+        b.clock_is(true, true, monday - 1800);
+        b.due(monday - 1800, LATE);
+        assert_eq!(b.due(monday, LATE).rings.len(), 1);
+        // A time to skip that no clock near this one can have written.
+        a.list[0].skip = (monday + 40 * 86_400) / 60;
+        a.due(monday - 60, LATE);
+        assert_eq!(a.list()[0].skip, 0);
+    }
+
+    /// The skip outlives a restart, before and after its time; the version before, which does not
+    /// know it, reads the file and rings.
+    #[test]
+    fn a_skip_in_the_file() {
+        let dir = std::env::temp_dir().join(format!("home-companion-skip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("alarms.json");
+        let monday = on(0, 7, 0);
+        let mut a = Alarms::load(&path);
+        let id = a.add(7, 0, EVERY_DAY);
+        a.due(monday - 3600, LATE);
+        a.quiet(id, monday - 3600);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(Alarms::load(&path).due(monday + 1, LATE).rings.len(), 0);
+        // Its time passed, and the program started again within the minutes an alarm rings late.
+        assert_eq!(Alarms::load(&path).due(monday + 30, LATE), Due::default());
+        assert_eq!(
+            Alarms::load(&path).due(monday + 86_400, LATE).rings.len(),
+            1
+        );
+
+        #[derive(Deserialize)]
+        struct Before {
+            on: bool,
+            since: i64,
+            rung_minute: i64,
+        }
+        let old: Vec<Before> = serde_json::from_str(&text).unwrap();
+        assert!(old[0].on && old[0].since < monday && old[0].rung_minute < monday / 60);
+        // And what that version writes has no skip.
+        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        v[0].as_object_mut().unwrap().remove("skip");
+        std::fs::write(&path, v.to_string()).unwrap();
+        assert_eq!(Alarms::load(&path).due(monday, LATE).rings.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -625,8 +856,11 @@ mod tests {
         let id = a.add(7, 0, EVERY_DAY);
         let gone = a.remove(id).unwrap();
         assert!(a.list().is_empty());
-        a.restore(gone);
+        a.restore(gone.clone());
         assert_eq!(a.list().len(), 1);
+        // Its id was given to a new one meanwhile.
+        a.restore(gone);
+        assert_eq!(a.list().iter().map(|a| a.id).collect::<Vec<_>>(), [1, 2]);
     }
 
     #[test]

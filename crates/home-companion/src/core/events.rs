@@ -90,6 +90,8 @@ pub enum UiEvent {
     AlarmToggle(u32, bool),
     /// Delete an alarm (after the 5 s chip).
     AlarmDelete(u32),
+    /// Alarms quieted by voice are to ring as before (the "Undo" chip, "skipped" touched).
+    AlarmsBack(crate::alarms::Undo),
     /// When the next reminder of the brain's is due (seconds since the epoch): a suspended device
     /// wakes for it.
     NextReminder(Option<i64>),
@@ -228,6 +230,8 @@ pub enum UiCommand {
     Timers(Vec<TimerView>),
     /// The alarms, by time of day.
     Alarms(Vec<Alarm>),
+    /// Alarms were quieted by voice just now: the chip that takes it back.
+    AlarmsQuiet(crate::alarms::Undo),
     /// The snoozed alarms, soonest first.
     Snoozed(Vec<Snoozed>),
     /// This alarm ("07:00") rang to its end and nobody stopped it.

@@ -853,13 +853,18 @@ impl<S: Screen> Ui<S> {
     /// A timer cancelled or an alarm deleted by touch: hidden at once, really gone after
     /// [`UNDO`] unless "Annulla" is pressed.
     pub(super) fn remove_later(&self, what: Undo) {
+        self.offer_undo(what, UNDO);
+    }
+
+    /// The chip with "Annulla", for so long.
+    pub(super) fn offer_undo(&self, what: Undo, long: Duration) {
         self.commit_undo();
         self.desk.borrow_mut().undo = Some(what);
         self.refresh_home();
         self.refresh_timers();
         self.refresh_notes();
         let ui = self.this.borrow().clone();
-        self.undo_timer.start(TimerMode::SingleShot, UNDO, move || {
+        self.undo_timer.start(TimerMode::SingleShot, long, move || {
             if let Some(ui) = ui.upgrade() {
                 ui.commit_undo();
             }
@@ -874,6 +879,7 @@ impl<S: Screen> Ui<S> {
             Undo::Timer(id) => self.send(UiEvent::TimerCancel(id)),
             Undo::Alarm(id) => self.send(UiEvent::AlarmDelete(id)),
             Undo::Note(id) => self.brain_do(brain_link::note_delete(id)),
+            Undo::Quiet(_) => {}
         }
         self.screen.set_undo("");
     }
@@ -932,6 +938,8 @@ const OVER_THE_VIEW: [&str; 3] = ["pin", "panel-ask", "remote-ask"];
 
 /// The "Annulla" chip after a timer or an alarm is removed.
 pub const UNDO: Duration = Duration::from_secs(5);
+/// The same after a command by voice, whose answer is on the screen first.
+pub const UNDO_SAID: Duration = Duration::from_secs(15);
 
 /// "In 10 min".
 pub const NOTICE_SNOOZE_MIN: i64 = 10;
