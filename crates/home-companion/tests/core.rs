@@ -759,8 +759,9 @@ fn the_music_goes_off_after_a_while() {
         assert!(!timer(Some(1)), "nothing plays");
     });
     assert!(
-        ui.iter()
-            .any(|c| *c == UiCommand::Radio(home_companion::radio::Event::Status(None)))
+        ui.contains(&UiCommand::Radio(home_companion::radio::Event::Status(
+            None
+        )))
     );
     radio().shutdown();
     let _ = std::fs::remove_dir_all(&favs.dir);
