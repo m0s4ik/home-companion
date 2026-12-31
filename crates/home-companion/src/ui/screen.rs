@@ -93,7 +93,7 @@ pub use home_ui::{
     ANSWER_CARD, NOTICE_AGAIN, NOTICE_AGAIN_FOR, NOTICE_AGAIN_LATER, NOTICE_BRIGHT, PAGE_IDLE,
 };
 use later_ui::scheduled_tile;
-use light_ui::give_back_memory;
+pub(super) use light_ui::give_back_memory;
 pub use lists_ui::SHOP_UNDO;
 use mirror_ui::load_cover;
 pub use mirror_ui::{MIRROR_CHROME, MIRROR_NO_FRAME, music_view};

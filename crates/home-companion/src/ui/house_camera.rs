@@ -57,9 +57,13 @@ impl Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let latest = Arc::new(Mutex::new(None));
         let (over, keep) = (stop.clone(), latest.clone());
+        // Where the stills are decoded, asked for here and not on the camera's thread: glibc gives
+        // back what is free at the end of the main arena, never of a thread's. What a smaller still
+        // does not use is never touched, so it costs nothing.
+        let rgba = Vec::with_capacity(still::MAX_PIXELS as usize * 4);
         let thread = std::thread::Builder::new()
             .name("house-camera".into())
-            .spawn(move || look(&cameras, &subject, &over, &keep))?;
+            .spawn(move || look(&cameras, &subject, rgba, &over, &keep))?;
         Ok(Watch {
             stop,
             latest,
@@ -84,7 +88,26 @@ fn lock(m: &Mutex<Option<Seen>>) -> MutexGuard<'_, Option<Seen>> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn look(cameras: &Cameras, subject: &Subject, stop: &AtomicBool, latest: &Mutex<Option<Seen>>) {
+/// The rounds, then what they used goes back to the system: glibc would keep it for later.
+fn look(
+    cameras: &Cameras,
+    subject: &Subject,
+    mut rgba: Vec<u8>,
+    stop: &AtomicBool,
+    latest: &Mutex<Option<Seen>>,
+) {
+    rounds(cameras, subject, &mut rgba, stop, latest);
+    drop(rgba);
+    super::screen::give_back_memory();
+}
+
+fn rounds(
+    cameras: &Cameras,
+    subject: &Subject,
+    rgba: &mut Vec<u8>,
+    stop: &AtomicBool,
+    latest: &Mutex<Option<Seen>>,
+) {
     let over = || stop.load(Ordering::Relaxed);
     let camera = subject.camera.as_str();
     let mut retry = Backoff::new(RETRY.0, RETRY.1);
@@ -93,7 +116,7 @@ fn look(cameras: &Cameras, subject: &Subject, stop: &AtomicBool, latest: &Mutex<
         let asked = Instant::now();
         let got = cameras
             .still(camera, subject.size, &over)
-            .and_then(|s| picture(&s, subject).map_err(NoStill::Away));
+            .and_then(|s| picture(&s, subject, rgba).map_err(NoStill::Away));
         if over() {
             return;
         }
@@ -132,14 +155,13 @@ fn look(cameras: &Cameras, subject: &Subject, stop: &AtomicBool, latest: &Mutex<
     }
 }
 
-/// The still whole in its frame, at the size it has there.
-fn picture(still: &[u8], subject: &Subject) -> Result<Picture, String> {
-    let whole = still::decode(still)?;
-    let from = whole.dimensions();
+/// The still whole in its frame, at the size it has there; `rgba`: where it is decoded.
+fn picture(still: &[u8], subject: &Subject, rgba: &mut Vec<u8>) -> Result<Picture, String> {
+    let from = still::decode(still, rgba)?;
     let to = fitted(from, subject.size);
     let pixels = |(w, h): (u32, u32)| (w as usize, h as usize);
     Ok(super::picture::reduce_rgba(
-        whole.as_raw(),
+        rgba,
         pixels(from),
         pixels(to),
         subject.radius,

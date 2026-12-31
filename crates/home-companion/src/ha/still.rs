@@ -85,9 +85,10 @@ impl Cameras {
     }
 }
 
-/// A still decoded: a JPEG or a PNG of [`MAX_PIXELS`] at most, its size read from its header first.
-pub fn decode(still: &[u8]) -> Result<image::RgbaImage, String> {
-    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+/// A still decoded into `rgba` (its memory used again from one to the next), and its size: a JPEG or
+/// a PNG of [`MAX_PIXELS`] at most, its size read from its header first.
+pub fn decode(still: &[u8], rgba: &mut Vec<u8>) -> Result<(u32, u32), String> {
+    use image::{ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
     let reader = ImageReader::new(Cursor::new(still))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -99,9 +100,34 @@ pub fn decode(still: &[u8]) -> Result<image::RgbaImage, String> {
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS {
         return Err(format!("{w}x{h}: too large to decode here"));
     }
-    DynamicImage::from_decoder(decoder)
-        .map(DynamicImage::into_rgba8)
-        .map_err(|e| e.to_string())
+    let pixels = w as usize * h as usize;
+    // As it comes, then made RGBA in the same place: not two whole pictures at a time.
+    let bytes = match decoder.color_type() {
+        ColorType::L8 => 1,
+        ColorType::Rgb8 => 3,
+        ColorType::Rgba8 => 4,
+        _ => {
+            let whole = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+            *rgba = whole.into_rgba8().into_raw();
+            return Ok((w, h));
+        }
+    };
+    rgba.resize(pixels * 4, 0);
+    decoder
+        .read_image(&mut rgba[..pixels * bytes])
+        .map_err(|e| e.to_string())?;
+    if bytes < 4 {
+        // From the last pixel: each one's place is not before where it is read.
+        for i in (0..pixels).rev() {
+            let at = i * bytes;
+            let (r, g, b) = match bytes {
+                1 => (rgba[at], rgba[at], rgba[at]),
+                _ => (rgba[at], rgba[at + 1], rgba[at + 2]),
+            };
+            rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Ok((w, h))
 }
 
 #[cfg(test)]

@@ -116,6 +116,10 @@ fn tmpdir(name: &str) -> std::path::PathBuf {
     d
 }
 
+fn size(still: &[u8]) -> Result<(u32, u32), String> {
+    decode(still, &mut Vec::new())
+}
+
 fn away(r: Result<Vec<u8>, NoStill>) -> String {
     match r {
         Err(NoStill::Away(why)) => why,
@@ -131,7 +135,7 @@ fn a_still_is_asked_with_the_token_and_both_sides() {
     let got = cameras
         .still("camera.front_door", (292, 164), &|| false)
         .unwrap();
-    assert_eq!(decode(&got).unwrap().dimensions(), (320, 180));
+    assert_eq!(size(&got).unwrap(), (320, 180));
     let req = ha.requests.lock().unwrap()[0].clone();
     assert!(
         req.starts_with(
@@ -192,23 +196,52 @@ fn a_slow_answer_is_given_up() {
 
 #[test]
 fn only_a_picture_of_a_size_we_can_hold_is_decoded() {
-    assert_eq!(
-        decode(&jpeg(1920, 1080)).unwrap().dimensions(),
-        (1920, 1080)
-    );
-    let e = decode(&jpeg(2560, 1440)).unwrap_err();
+    assert_eq!(size(&jpeg(1920, 1080)).unwrap(), (1920, 1080));
+    let e = size(&jpeg(2560, 1440)).unwrap_err();
     assert!(e.contains("2560x1440"), "{e}");
     // The header alone says it: 65500 x 65500 would be 17 GB.
     let mut huge = jpeg(16, 16);
-    let size = huge.windows(2).position(|w| w == [0xff, 0xc0]).unwrap() + 5;
-    huge[size..size + 4].copy_from_slice(&[0xff, 0xdc, 0xff, 0xdc]);
-    assert!(decode(&huge).unwrap_err().contains("65500x65500"));
+    let sides = huge.windows(2).position(|w| w == [0xff, 0xc0]).unwrap() + 5;
+    huge[sides..sides + 4].copy_from_slice(&[0xff, 0xdc, 0xff, 0xdc]);
+    assert!(size(&huge).unwrap_err().contains("65500x65500"));
     for not in [
         &b"<html>login</html>"[..],
         b"GIF89a\x01\x00\x01\x00\x00\x00\x00;",
         b"",
         &jpeg(320, 180)[..40],
     ] {
-        assert!(decode(not).is_err(), "{not:?}");
+        assert!(size(not).is_err(), "{not:?}");
     }
+}
+
+/// One after the other in the same memory, whatever the colours: the pixels are `image`'s own.
+#[test]
+fn stills_are_decoded_in_the_same_memory() {
+    use image::DynamicImage;
+    let png = |i: DynamicImage| {
+        let mut out = Cursor::new(Vec::new());
+        i.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    };
+    let colours = image::load_from_memory(&jpeg(320, 180)).unwrap();
+    let mut rgba = Vec::new();
+    let mut place = None;
+    for still in [
+        jpeg(320, 180),
+        jpeg(320, 180),
+        jpeg(160, 90),
+        png(colours.to_luma8().into()),
+        png(colours.to_rgb8().into()),
+        png(colours.to_rgba8().into()),
+    ] {
+        let (w, h) = decode(&still, &mut rgba).unwrap();
+        let whole = image::load_from_memory(&still).unwrap().into_rgba8();
+        assert_eq!((w, h), whole.dimensions());
+        assert!(rgba == whole.into_raw(), "{w}x{h}");
+        assert_eq!(*place.get_or_insert(rgba.as_ptr()), rgba.as_ptr());
+    }
+    // Others are made RGBA too.
+    let deep = png(colours.to_luma_alpha16().into());
+    decode(&deep, &mut rgba).unwrap();
+    assert_eq!(rgba.len(), 320 * 180 * 4);
 }

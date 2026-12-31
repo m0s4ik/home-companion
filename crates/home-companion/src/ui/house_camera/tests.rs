@@ -21,12 +21,12 @@ fn a_still_becomes_the_panels_picture() {
         size: (175, 98),
         radius: 9.6,
     };
-    let p = picture(&jpeg(480, 270), &subject).unwrap();
+    let p = picture(&jpeg(480, 270), &subject, &mut Vec::new()).unwrap();
     assert_eq!((p.width(), p.height()), (174, 98));
     let px = p.as_slice();
     // Its corners round, the rest opaque.
     assert_eq!((px[0].a, px[174 * 49 + 87].a), (0, 255));
-    assert!(picture(b"no picture", &subject).is_err());
+    assert!(picture(b"no picture", &subject, &mut Vec::new()).is_err());
 }
 
 /// What a round costs: `cargo test --release -p home-companion --lib -- --ignored --nocapture
@@ -59,12 +59,13 @@ fn house_camera_cost() {
             size: frame,
             radius: 16.0,
         };
+        let mut rgba = Vec::new();
         // The peak of this size only.
         std::fs::write("/proc/self/clear_refs", "5").unwrap();
         let before = resident().0;
         let t = Instant::now();
         for _ in 0..20 {
-            picture(&still, &subject).unwrap();
+            picture(&still, &subject, &mut rgba).unwrap();
         }
         let ms = t.elapsed().as_secs_f64() * 1e3 / 20.0;
         let (after, peak) = resident();
@@ -75,4 +76,48 @@ fn house_camera_cost() {
             after.saturating_sub(before)
         );
     }
+}
+
+/// The memory of a card's life, a full HD camera behind it, alone in its process and on its main
+/// thread, as the screen is: `cargo test --release -p home-companion --lib -- --ignored --exact
+/// --nocapture --test-threads=1 ui::house_camera::tests::house_camera_memory`.
+#[test]
+#[ignore = "a measure"]
+fn house_camera_memory() {
+    let rss = || {
+        let s = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = s.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let dir = std::env::temp_dir().join(format!("house-camera-memory-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ha =
+        crate::ha::still::tests::FakeCameras::start(crate::ha::still::tests::picture(1920, 1080));
+    let subject = Subject {
+        camera: "camera.front_door".into(),
+        size: (529, 298),
+        radius: 9.6,
+    };
+    println!("before: {} KB", rss());
+    for card in 1..=5 {
+        let w = Watch::start(ha.cameras(&dir), subject.clone()).unwrap();
+        let (mut shown, mut most, t) = (None, 0, Instant::now());
+        while t.elapsed() < Duration::from_secs(5) {
+            if let Some(Seen::Picture(p)) = w.take() {
+                shown = Some(p);
+            }
+            most = most.max(rss());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(shown.is_some());
+        println!("card {card}: {most} KB at most, {} KB between two", rss());
+        drop((w, shown));
+        std::thread::sleep(Duration::from_millis(500));
+        println!("card {card} closed: {} KB", rss());
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
