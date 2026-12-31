@@ -14,6 +14,7 @@ pub mod camera;
 pub mod capture;
 pub mod cards;
 pub mod control;
+pub mod dawn;
 pub mod fit;
 pub mod house;
 pub mod house_camera;

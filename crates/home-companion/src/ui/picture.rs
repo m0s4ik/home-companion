@@ -279,6 +279,15 @@ pub fn reduce_sheet(sheet: &Sheet, w: u32, h: u32) -> Sheet {
     }
 }
 
+/// A grey picture of `from` on `to` pixels, as [`reduce_sheet`] does the frames it covers.
+pub fn reduce_grey(grey: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    let size = |(w, h): (u32, u32)| (w as usize, h as usize);
+    let src: Vec<u8> = grey.iter().flat_map(|c| [*c, 0, 0, 255]).collect();
+    let mut out = vec![0; size(to).0 * size(to).1 * 4];
+    Reducer::new(size(from), size(to)).draw(&src, &mut out, 0..size(to).0, 0..size(to).1);
+    out.chunks_exact(4).map(|p| p[0]).collect()
+}
+
 /// The first and the last column a change touches.
 fn columns(d: &Delta, width: usize) -> Option<(usize, usize)> {
     d.runs

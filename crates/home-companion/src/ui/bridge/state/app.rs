@@ -325,6 +325,13 @@ macro_rules! methods {
         fn set_sunrise(&self, t: f32) {
             self.global::<$m::AppState>().set_sunrise(t)
         }
+        fn set_dawn(&self, i: Image) {
+            self.global::<$m::AppState>().set_dawn(i)
+        }
+        fn get_column(&self) -> (f32, f32) {
+            let grid = self.global::<$m::Grid>();
+            (grid.get_col_x(), grid.get_col_cx())
+        }
         fn set_heard(&self, s: &str) {
             self.global::<$m::AppState>().set_heard(s.into())
         }

@@ -98,6 +98,7 @@ export component PageHeader inherits Rectangle {
 // link and first-start pages). Right-aligned in its own width.
 export component CornerClock inherits Rectangle {
     in property <string> clock;
+    in property <color> ink: Theme.text-2;
     width: 240px;
     height: 64px;
     if Status.wifi-level >= 0 && root.clock != "": Icon {
@@ -106,7 +107,7 @@ export component CornerClock inherits Rectangle {
         width: 28px;
         height: 28px;
         source: Status.wifi-icon(Status.wifi-level, false);
-        color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
+        color: Status.wifi-level == 0 ? Theme.danger : root.ink;
     }
     corner-text := Text {
         x: parent.width - self.width;
@@ -115,7 +116,7 @@ export component CornerClock inherits Rectangle {
         text: root.clock;
         font-family: "Inter Tnum";
         font-size: Fit.text(28px);
-        color: Theme.text-2;
+        color: root.ink;
         vertical-alignment: center;
     }
 }

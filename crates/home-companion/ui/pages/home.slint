@@ -109,23 +109,6 @@ export component NightPage inherits Rectangle {
     }
 }
 
-// The light before an alarm, under the night's clock: a sun that comes up behind the bottom edge of
-// the column, from a red glow to a pale gold that fills it; little of it falls on the character,
-// whose picture has its own dark ground.
-export component Sunrise inherits Rectangle {
-    // 0 = night, 1 = the alarm.
-    in property <float> t;
-    property <color> heart: root.t < 0.5 ? #ffa040.mix(#c04020, root.t * 2) : #fff0c8.mix(#ffa040, root.t * 2 - 1);
-    property <color> glow: root.t < 0.5 ? #d86030.mix(#702030, root.t * 2) : #ffb050.mix(#d86030, root.t * 2 - 1);
-    property <float> a: min(1, root.t * 2.5);
-    property <length> radius: 445px + 465px * root.t;
-    property <length> sun-x: Grid.col-cx;
-    property <length> sun-y: root.height + 60px * (1 - root.t);
-    background: @radial-gradient(circle root.radius at root.sun-x root.sun-y,
-        root.heart.with-alpha(root.a) 0%, root.heart.mix(root.glow, 0.5).with-alpha(root.a * 0.95) 29%,
-        root.glow.with-alpha(root.a * 0.8) 50%, root.glow.with-alpha(root.a * 0.3) 74%, root.glow.with-alpha(0) 100%);
-}
-
 // Home: the time, the context cards, the actions.
 export component HomePage inherits Rectangle {
     // On the compact home high on the screen, so the band below holds four cards.
@@ -571,6 +554,7 @@ export component HomePage inherits Rectangle {
 // Do not disturb and the microphone off: quiet lines over the clock (and over the
 // night's clock), side by side when both are on.
 export component QuietSigns inherits HorizontalLayout {
+    property <color> dim: Theme.text.mix(Theme.night, min(1, AppState.sunrise * 2));
     x: Grid.col-cx - self.width / 2;
     y: 12px;
     width: min(self.preferred-width, Grid.col-width);
@@ -583,14 +567,14 @@ export component QuietSigns inherits HorizontalLayout {
             width: 28px;
             height: 28px;
             source: Icons.bell-off-28;
-            color: AppState.night-home ? Theme.night : Theme.text-3;
+            color: AppState.night-home ? root.dim : Theme.text-3;
         }
     }
     // 24 px: a state to see from across the room.
     if ControlState.dnd: Text {
         text: ControlState.dnd-line;
         font-size: Fit.text(24px);
-        color: AppState.night-home ? Theme.night : Theme.text-2;
+        color: AppState.night-home ? root.dim : Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -604,13 +588,13 @@ export component QuietSigns inherits HorizontalLayout {
             width: 28px;
             height: 28px;
             source: Icons.microphone-off-32;
-            color: AppState.night-home ? Theme.night : Theme.danger;
+            color: AppState.night-home ? root.dim : Theme.danger;
         }
     }
     if ControlState.mic-off: Text {
         text: ControlState.mic-off-line;
         font-size: Fit.text(24px);
-        color: AppState.night-home ? Theme.night : Theme.danger;
+        color: AppState.night-home ? root.dim : Theme.danger;
         vertical-alignment: center;
         overflow: elide;
     }

@@ -95,6 +95,10 @@ export global AppState {
     in property <bool> night-alarm: false;
     // The light before an alarm, on the night's layout: 0 = night, 1 = morning.
     in property <float> sunrise: 0;
+    // Its landscape, behind the character and everything (empty: the plain ground); what is written
+    // on it is light.
+    in property <image> dawn;
+    out property <bool> dawn-shown: root.dawn.width > 0;
     // A conversation.
     in property <string> heard: "";
     in property <string> answer: "Done: the living room blind is up. It is 14 degrees outside and cloudy.";

@@ -292,10 +292,10 @@ impl<S: Screen> Ui<S> {
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
-        let minutes = 30 + (d.sunrise * 30.0) as u32;
+        let minutes = 30 + (d.sunrise.unwrap_or(0.0) * 30.0 + 0.01) as u32;
         let dawn = format!("{:02}:{:02}", 6 + minutes / 60, minutes % 60);
-        self.screen.set_sunrise(d.sunrise);
-        self.screen.set_clock(if d.sunrise > 0.0 {
+        self.screen.set_sunrise(d.sunrise.unwrap_or(0.0));
+        self.screen.set_clock(if d.sunrise.is_some() {
             &dawn
         } else if d.night {
             "23:48"
@@ -684,6 +684,11 @@ impl<S: Screen> Ui<S> {
         self.screen.set_still(true);
         if let Some((clip, _)) = d.frame {
             self.demo_clip(clip);
+        }
+        if let Some(at) = d.sunrise {
+            self.demo_clip("sleeping");
+            self.sunrise.hold(at);
+            self.sunrise_cut();
         }
         if d.starting {
             // The start-up screen: as `show` draws it while the loading animation plays.

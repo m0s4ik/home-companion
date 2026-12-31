@@ -154,6 +154,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Night mode: on, its one line ("" none), whether that line is an alarm.
     fn set_night(&self, on: bool, line: &str, alarm: bool);
     fn set_sunrise(&self, t: f32);
+    /// The landscape of the sunrise, behind everything (`Image::default()`: none).
+    fn set_dawn(&self, i: Image);
+    /// The left edge of the desk column and its middle, in layout pixels.
+    fn get_column(&self) -> (f32, f32);
     fn set_heard(&self, s: &str);
     fn set_answer(&self, s: &str);
     fn set_wave(&self, bars: &[f32]);

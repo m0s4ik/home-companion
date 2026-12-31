@@ -188,7 +188,11 @@ impl<S: Screen> Ui<S> {
             .first()
             .cloned()
             .unwrap_or_else(|| ("Timer".into(), "timer".into()));
-        let since = d.ringing_since.map_or(0, |t| t.elapsed().as_secs());
+        // A picture says the same however long its sheets took to read.
+        let since = match self.opts.demo {
+            Some(_) => 12,
+            None => d.ringing_since.map_or(0, |t| t.elapsed().as_secs()),
+        };
         let since = l
             .text("ready_since")
             .replace("{t}", &format!("{}:{:02}", since / 60, since % 60));

@@ -633,6 +633,7 @@ impl<S: Screen> Ui<S> {
             playhead: None,
             fade_from: None,
             shown: Show::Pose,
+            lit: None,
             awake: Awake::new(opts.screen.awake_seconds),
             backlight: Backlight::open(if demo { "" } else { &opts.screen.backlight }),
             loading_until: loading
@@ -1141,6 +1142,8 @@ impl<S: Screen> Ui<S> {
                 None => self.backlight_to(level),
             }
         }
+        self.sunrise_cut();
+        self.draw_dawn(show);
         self.present(show);
         self.draw_lamp(now);
         if moving && !self.frame_timer.running() {
@@ -1174,9 +1177,20 @@ impl<S: Screen> Ui<S> {
         let t = Instant::now();
         let mut guard = self.motion.borrow_mut();
         let m = &mut *guard;
-        if show == m.shown {
+        // In front of the sunrise there is no still pose: a frame can be cut out.
+        let dawn = self.sunrise.cut_out();
+        let show = match show {
+            Show::Pose if dawn.is_some() => Show::Frame {
+                clip: "sleeping",
+                index: 0,
+            },
+            s => s,
+        };
+        let relit = m.lit != dawn;
+        if show == m.shown && !relit {
             return;
         }
+        m.lit = dawn;
         let (clip, index, step) = match show {
             Show::Frame { clip, index } => (clip, index, None),
             Show::Fade { clip, index, step } => (clip, index, Some(step)),
@@ -1217,7 +1231,7 @@ impl<S: Screen> Ui<S> {
         }
         m.shown = show;
         let p = m.playhead.as_mut().expect("set above");
-        let changed = p.seek(index) || new_clip || step.is_some();
+        let changed = p.seek(index) || new_clip || step.is_some() || relit;
         if !changed {
             return;
         }
@@ -1231,6 +1245,12 @@ impl<S: Screen> Ui<S> {
             let buf =
                 SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&blended, c.width(), c.height());
             self.screen.set_frame(Image::from_rgba8(buf));
+            m.presented += 1;
+            m.present_time += t.elapsed();
+            return;
+        }
+        if let Some(cut) = (self.sunrise).figure(&c, index, &p.pixels, self.character.background) {
+            self.screen.set_frame(Image::from_rgba8(cut));
             m.presented += 1;
             m.present_time += t.elapsed();
             return;

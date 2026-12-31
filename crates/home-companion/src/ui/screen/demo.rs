@@ -130,15 +130,16 @@ pub struct Demo {
     /// `--state ringing-alarm` ("rings"), `alarm-snoozed` ("snoozed"), `alarm-skipped` ("skipped"), `alarm-settings` ("end": the
     /// timers and alarms page at its end).
     pub alarm: &'static str,
-    /// `--state sunrise-start`, `-middle`, `-end`: how far the light before the alarm is.
-    pub sunrise: f32,
+    /// `--state sunrise-start`, `-early`, `-middle`, `-end`, `-ringing`…: how far the light before
+    /// the alarm is.
+    pub sunrise: Option<f32>,
     /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
     /// one that did not run.
     pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 258] = [
+pub const DEMO_STATES: [&str; 261] = [
     "home",
     "cards",
     "cards-setup",
@@ -161,8 +162,11 @@ pub const DEMO_STATES: [&str; 258] = [
     "good-morning",
     "good-morning-read",
     "sunrise-start",
+    "sunrise-early",
     "sunrise-middle",
     "sunrise-end",
+    "sunrise-ringing",
+    "sunrise-ringing-radio",
     "reminder-due",
     "volume",
     "altro",
@@ -806,14 +810,42 @@ impl Demo {
                 night: true,
                 ..home.clone()
             },
-            "sunrise-start" | "sunrise-middle" | "sunrise-end" => Demo {
+            "sunrise-start" | "sunrise-early" | "sunrise-middle" | "sunrise-end" => Demo {
                 night: true,
-                sunrise: match s {
-                    "sunrise-start" => 0.2,
-                    "sunrise-middle" => 0.6,
+                sunrise: Some(match s {
+                    "sunrise-start" => 0.0,
+                    "sunrise-early" => 1.0 / 3.0,
+                    "sunrise-middle" => 2.0 / 3.0,
                     _ => 1.0,
-                },
+                }),
                 ..home.clone()
+            },
+            "sunrise-ringing" | "sunrise-ringing-radio" => Demo {
+                sunrise: Some(1.0),
+                frame: Some(("wake_from_sleep", 79)),
+                ..Demo::parse(
+                    s.strip_prefix("sunrise-")?
+                        .replace("ringing", "ringing-alarm")
+                        .as_str(),
+                )?
+            },
+            // Any moment of it, for a film: `sunrise-at-620-7`, thousandths and the frame asleep;
+            // `sunrise-wakes-7`, the frame waking up.
+            _ if s.starts_with("sunrise-at-") => {
+                let (at, frame) = s.strip_prefix("sunrise-at-")?.split_once('-')?;
+                Demo {
+                    night: true,
+                    sunrise: Some(at.parse::<f32>().ok()? / 1000.0),
+                    frame: Some(("sleeping", frame.parse().ok()?)),
+                    ..home.clone()
+                }
+            }
+            _ if s.starts_with("sunrise-wakes-") => Demo {
+                frame: Some((
+                    "wake_from_sleep",
+                    s.strip_prefix("sunrise-wakes-")?.parse().ok()?,
+                )),
+                ..Demo::parse("sunrise-ringing")?
             },
             "widget"
             | "widget-weather"

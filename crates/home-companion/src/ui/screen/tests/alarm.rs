@@ -327,13 +327,22 @@ fn good_morning_is_chosen_and_shown() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+type Made = (
+    Rc<Ui<crate::ui::sw::CompanionWindow>>,
+    PathBuf,
+    std::sync::mpsc::Receiver<CoreEvent>,
+);
+type Dawn = (i64, Rc<Ui<crate::ui::sw::CompanionWindow>>, PathBuf);
+
 /// 07:00 of a Monday, local time, and a screen at 06:29 of it with the alarms given and a sunrise
 /// of half an hour. (The hour stays noon: no night mode.)
-fn before_dawn(
-    test: &str,
-    alarms: &[(u8, u8, u8)],
-) -> (i64, Rc<Ui<crate::ui::sw::CompanionWindow>>, PathBuf) {
-    let (ui, dir) = headless_ui(test);
+fn before_dawn(test: &str, alarms: &[(u8, u8, u8)]) -> Dawn {
+    dawn_of(|| headless_ui_rx(test), alarms)
+}
+
+/// The same with the screen that `new` makes.
+fn dawn_of(new: impl FnOnce() -> Made, alarms: &[(u8, u8, u8)]) -> Dawn {
+    let (ui, dir, _) = new();
     let mut seven = 1_800_000_000 / 60 * 60;
     let at = |t| crate::alarms::Now::at(t);
     while (at(seven).weekday, at(seven).hour, at(seven).minute) != (0, 7, 0) {
@@ -514,5 +523,148 @@ fn the_sunrise_is_chosen() {
     assert_eq!(asked(&rx).last(), Some(&UiEvent::Alarms(m)));
     ui.flush_settings();
     assert_eq!(Settings::in_dir(&dir).alarms(), m);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The landscape is behind everything, or nothing of it is: a figure cut out on the plain ground,
+/// or one on its dark plate before the landscape, is never seen. True: it is there.
+fn landscape(ui: &Ui<crate::ui::sw::CompanionWindow>) -> bool {
+    let dawn = ui.screen.app().get_dawn().size().width > 0;
+    let frame = slint::ComponentHandle::global::<crate::ui::sw::StageState>(&ui.screen).get_frame();
+    let corner = frame.to_rgba8().map(|f| f.as_slice()[0].a);
+    if dawn {
+        assert_eq!(corner, Some(0), "cut out");
+    } else {
+        assert_ne!(corner, Some(0), "whole");
+    }
+    dawn
+}
+
+/// Cut out on the screen, and the clips of the night all come from their thread.
+fn all_read(ui: &Ui<crate::ui::sw::CompanionWindow>) -> bool {
+    let clips = &ui.motion.borrow().clips;
+    ui.sunrise.cut_out().is_some() && clips.contains_key("wake_from_sleep")
+}
+
+/// 06:45 of an alarm at seven, the animations on and read.
+fn at_dawn(test: &str) -> Dawn {
+    let alfred = character::load(&character::repo_characters().join("alfred")).unwrap();
+    let new = || headless_ui_of(test, alfred, true, true, None, |_| {});
+    let (seven, ui, dir) = dawn_of(new, &[(7, 0, 127)]);
+    let t = seven - 15 * MINUTE;
+    let until = Instant::now() + Duration::from_secs(120);
+    while !(all_read(&ui) && landscape(&ui)) {
+        assert!(Instant::now() < until, "nothing cut out");
+        std::thread::sleep(Duration::from_millis(20));
+        ui.poll();
+        look(&ui, t);
+        landscape(&ui);
+    }
+    (seven, ui, dir)
+}
+
+/// Behind the night's clock, painted again every five seconds; behind the alarm it has come up
+/// for, with the character waking up; gone with what comes after it.
+#[test]
+fn the_landscape_stays_while_the_alarm_rings() {
+    let (seven, ui, dir) = at_dawn("dawn-rings");
+    let picture = |ui: &Ui<crate::ui::sw::CompanionWindow>| {
+        ui.screen
+            .app()
+            .get_dawn()
+            .to_rgb8()
+            .unwrap()
+            .as_slice()
+            .as_ptr()
+    };
+    let t = seven - 5 * MINUTE;
+    look(&ui, t);
+    let first = picture(&ui);
+    look(&ui, t + 3);
+    assert_eq!(picture(&ui), first, "nothing new for three seconds");
+    look(&ui, t + 5);
+    assert_ne!(picture(&ui), first);
+    for after in [
+        Phase::Home,
+        Phase::Listening,
+        Phase::Speaking,
+        Phase::Offline,
+    ] {
+        look(&ui, seven - 1);
+        assert!(landscape(&ui), "before {after:?}");
+        ui.apply(UiCommand::View(Phase::Ringing));
+        look(&ui, seven);
+        assert!(landscape(&ui));
+        assert!(!ui.screen.app().get_night(), "the alarm's page");
+        assert!(matches!(
+            ui.motion.borrow().shown,
+            Show::Frame {
+                clip: "wake_from_sleep",
+                ..
+            }
+        ));
+        look(&ui, seven + 40);
+        assert!(landscape(&ui), "while it rings");
+        ui.apply(UiCommand::View(after));
+        assert!(!landscape(&ui), "{after:?}");
+        look(&ui, seven + 41);
+        assert!(!landscape(&ui), "{after:?}");
+        // An alarm not understood rings on, on the plain ground.
+        ui.apply(UiCommand::View(Phase::Ringing));
+        look(&ui, seven + 42);
+        assert!(!landscape(&ui));
+        ui.apply(UiCommand::View(Phase::Home));
+        look(&ui, seven + 43);
+        assert!(!landscape(&ui) && ui.sunrise.at().is_none());
+        assert!(ui.sunrise.empty(), "let go");
+        // The next morning again.
+        ui.sunrise.forget();
+        let until = Instant::now() + Duration::from_secs(120);
+        while !all_read(&ui) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+            ui.poll();
+            look(&ui, seven - 2);
+            // The frame timer's.
+            ui.step();
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A touch, a key, the screen put to sleep, a page: the landscape goes in the same picture.
+#[test]
+fn the_landscape_goes_with_the_sunrise() {
+    let (seven, ui, dir) = at_dawn("dawn-over");
+    let t = seven - 14 * MINUTE;
+    ui.screen.set_page("timers");
+    look(&ui, t);
+    assert!(!landscape(&ui));
+    ui.screen.set_page("home");
+    look(&ui, t + 1);
+    look(&ui, t + 2);
+    // Also a timer that rings in the middle of it, and after it the light goes on or not, whole.
+    ui.wake(WakeSource::Touch);
+    assert!(!landscape(&ui));
+    look(&ui, t + 6);
+    assert!(!landscape(&ui) && ui.sunrise.at().is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A character without a cut-out, or still: on its plate, the landscape beside it.
+#[test]
+fn a_sunrise_without_a_cut_out() {
+    let (seven, ui, dir) = before_dawn("dawn-plate", &[(7, 0, 127)]);
+    look(&ui, seven - MINUTE);
+    let b = ui.screen.app().get_dawn().to_rgb8().unwrap();
+    let plate = ui.character.background;
+    let (first, last) = (b.as_slice()[0], b.as_slice()[b.width() as usize - 1]);
+    assert_eq!([first.r, first.g, first.b], [plate.0, plate.1, plate.2]);
+    assert!(last.b > 100, "{last:?}");
+    ui.apply(UiCommand::View(Phase::Ringing));
+    look(&ui, seven);
+    assert!(ui.screen.app().get_dawn().size().width > 0);
+    ui.apply(UiCommand::View(Phase::Home));
+    assert_eq!(ui.screen.app().get_dawn().size().width, 0);
     let _ = std::fs::remove_dir_all(dir);
 }

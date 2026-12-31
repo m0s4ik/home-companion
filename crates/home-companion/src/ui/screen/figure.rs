@@ -508,6 +508,10 @@ impl<S: Screen> Ui<S> {
             p
         };
         let prev = self.view.replace(p);
+        if prev == Phase::Ringing && self.phase.get() != Phase::Ringing {
+            // At once, not at the next second: the page after the alarm's has the plain ground.
+            self.sunrise_over("ringing");
+        }
         {
             let mut m = self.motion.borrow_mut();
             if m.loading_until.is_some() && p != Phase::Offline {
@@ -601,6 +605,8 @@ impl<S: Screen> Ui<S> {
         }
         match p {
             Phase::Home if night => Mode::Night,
+            // Over its sunrise he wakes up with it.
+            Phase::Ringing if self.sunrise.cut_out().is_some() => Mode::Rise,
             Phase::Home => {
                 // The home's pose (a card's, or the moment's: idle on the settings and More
                 // pages unless a job or the link asks), else the page's own animation.
@@ -781,7 +787,7 @@ impl<S: Screen> Ui<S> {
     /// The panel pixels of an animation's frames, where the layout is scaled (None: as they are).
     /// Those of a scene fitted to the stage are reduced with it (stage.rs); the others need no pose
     /// read to know.
-    fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
+    pub(super) fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
         if super::super::fit::scale() == 1.0 {
             return None;
         }
@@ -941,6 +947,8 @@ pub(super) struct Motion {
     /// The picture a clip fades in over (`Show::Fade`): what was on screen when it started.
     pub(super) fade_from: Option<Vec<u8>>,
     pub(super) shown: Show,
+    /// The sunrise the frame on the screen is cut out for.
+    pub(super) lit: Option<f32>,
     pub(super) awake: Awake,
     pub(super) backlight: Backlight,
     /// Start-up: until when the loading animation may play (None = over).
