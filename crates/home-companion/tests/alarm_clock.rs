@@ -781,6 +781,24 @@ fn the_agent_stops_what_rang() {
     assert_eq!(run("agent-list", &one, Ask::List).1, 1);
 }
 
+/// A house command said over the bell and done by the brain itself, then its answer, or none.
+#[test]
+fn a_house_command_done_keeps_it_stopped() {
+    let f = Files::new("house", &[(7, 0, EVERY_DAY)]);
+    let s = f.setup(&Fake::at(seven() - 1), quiet(9000), vec![]);
+    let mut s = over_the_bell(s, Utt::says("accendi la luce"));
+    s.brain = Some(Box::new(|tx| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(5000));
+            // The conversation of the run's first wake word.
+            let _ = tx.send(CoreEvent::Ui(UiEvent::SentenceDone(1)));
+        });
+        Box::new(Nobody)
+    }));
+    let r = run_setup(s);
+    assert!(snoozed(&r).is_empty(), "{:?}", r.outcomes());
+}
+
 /// "+1 minute" on what rings: each timer again, by its own name.
 #[test]
 fn timers_that_ring_together_have_one_more_minute_each() {

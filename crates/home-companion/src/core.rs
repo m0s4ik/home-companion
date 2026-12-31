@@ -1162,6 +1162,10 @@ impl Core {
             }
             first
         });
+        if first {
+            // Something was done, and it was no alarm's bell that did it.
+            self.rang_heard();
+        }
         if first && self.dinged.is_none() {
             self.success_cue();
         }
