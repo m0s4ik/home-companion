@@ -371,6 +371,7 @@ fn an_alarm_cancelled_by_voice() {
                 rung_minute: 0,
                 since: 0,
                 skip: 0,
+                station: None,
             }],
         })
     });

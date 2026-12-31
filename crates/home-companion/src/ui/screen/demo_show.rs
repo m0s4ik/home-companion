@@ -356,6 +356,7 @@ impl<S: Screen> Ui<S> {
                     rung_minute: 0,
                     since: 0,
                     skip: 0,
+                    station: None,
                 },
                 Alarm {
                     id: 2,
@@ -366,6 +367,7 @@ impl<S: Screen> Ui<S> {
                     rung_minute: 0,
                     since: 0,
                     skip: 0,
+                    station: None,
                 },
             ];
             if d.alarm == "skipped" {

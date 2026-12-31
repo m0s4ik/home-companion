@@ -93,6 +93,7 @@ fn a_snoozed_alarm_is_shown_where_the_alarms_are() {
         rung_minute: 0,
         since: 0,
         skip: 0,
+        station: None,
     };
     ui.apply(UiCommand::Alarms(vec![alarm]));
     assert_eq!(rows(&ui).len(), 1);

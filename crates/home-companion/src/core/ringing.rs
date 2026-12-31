@@ -27,6 +27,8 @@ pub(super) struct Rang {
     /// As the timer's; an alarm's is its time.
     pub(super) name: Option<String>,
     pub(super) alarm: bool,
+    /// An alarm's, if it wakes with one.
+    pub(super) station: Option<crate::radio::Station>,
 }
 
 /// The time jumped if the wall clock moved this much more, or less, than the steady one (which
@@ -101,7 +103,8 @@ impl Core {
             let found = self.d.alarms.due(now as i64, late);
             for a in &found.rings {
                 log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
-                self.d.timers.start_alarm(a.time(), now);
+                let id = self.d.timers.start_alarm(a.time(), now);
+                self.d.timers.wakes_with(&id, a.station.clone());
             }
             for a in &found.missed {
                 self.tell_passed(a.time());
@@ -326,6 +329,7 @@ impl Core {
             .map(|t| Rang {
                 name: t.name.clone(),
                 alarm: t.alarm,
+                station: t.station.clone(),
             })
             .collect()
     }
@@ -363,12 +367,19 @@ impl Core {
     pub(super) fn ring_again(&mut self, rang: Vec<Rang>, minutes: Option<u32>) -> Option<u64> {
         let now = self.now();
         let mut first = None;
-        for Rang { name, alarm } in rang {
+        for Rang {
+            name,
+            alarm,
+            station,
+        } in rang
+        {
             let or = if alarm { self.watch.manner.snooze } else { 1 };
             let seconds = u64::from(minutes.unwrap_or(or)) * 60;
             first = Some(first.map_or(seconds, |f: u64| f.min(seconds)));
             let id = if alarm {
-                (self.d.timers).snooze_alarm(name.unwrap_or_default(), seconds, now)
+                let id = (self.d.timers).snooze_alarm(name.unwrap_or_default(), seconds, now);
+                self.d.timers.wakes_with(&id, station);
+                id
             } else {
                 self.d.timers.start_local(name, seconds, now)
             };

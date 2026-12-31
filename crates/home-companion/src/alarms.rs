@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::radio::Station;
+
 /// Monday to Friday, as the `days` bits (bit 0 = Monday … bit 6 = Sunday).
 pub const WEEKDAYS: u8 = 0b001_1111;
 pub const WEEKEND: u8 = 0b110_0000;
@@ -36,6 +38,23 @@ pub struct Alarm {
     /// an alarm that repeats, and only while that time is still to come.
     #[serde(default)]
     pub skip: i64,
+    /// It wakes with this station, as it was when the alarm was set (None: the bell).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "station_or_bell"
+    )]
+    pub station: Option<Station>,
+}
+
+/// A station that cannot be read, or used, is no reason to lose an alarm: it rings with the bell.
+pub(crate) fn station_or_bell<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Station>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Station>(v)
+        .ok()
+        .and_then(Station::cleaned))
 }
 
 fn not_said() -> i64 {
@@ -268,6 +287,11 @@ impl Alarms {
     }
 
     pub fn add(&mut self, hour: u8, minute: u8, days: u8) -> u32 {
+        self.add_with(hour, minute, days, None)
+    }
+
+    /// One that wakes with a station.
+    pub fn add_with(&mut self, hour: u8, minute: u8, days: u8, station: Option<Station>) -> u32 {
         let id = self.list.iter().map(|a| a.id).max().unwrap_or(0) + 1;
         self.list.push(Alarm {
             id,
@@ -278,6 +302,7 @@ impl Alarms {
             rung_minute: 0,
             since: 0,
             skip: 0,
+            station: station.and_then(Station::cleaned),
         });
         self.list.sort_by_key(|a| (a.hour, a.minute, a.id));
         self.save();
@@ -888,5 +913,47 @@ mod tests {
         assert_eq!(days_text(0, &names, w), "once");
         assert_eq!(days_text(0b000_0101, &names, w), "lun mer");
         assert_eq!(days_text(0b100_0000, &names, w), "dom");
+    }
+
+    /// The station is the alarm's own copy; one that cannot be read is no reason to lose the list.
+    #[test]
+    fn an_alarm_keeps_its_station_and_a_bad_one_is_the_bell() {
+        let dir = std::env::temp_dir().join(format!("hc-alarm-station-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("alarms.json");
+        let st = Station {
+            name: "Example FM".into(),
+            url: "https://radio.example/fm".into(),
+            ..Default::default()
+        };
+        let mut a = Alarms::load(&path);
+        a.add_with(7, 0, 0, Some(st.clone()));
+        a.add(8, 0, 0);
+        let no_use = Station {
+            url: "file:///etc/passwd".into(),
+            ..st.clone()
+        };
+        a.add_with(9, 0, 0, Some(no_use));
+        let stations = |a: &Alarms| -> Vec<Option<Station>> {
+            a.list().iter().map(|a| a.station.clone()).collect()
+        };
+        assert_eq!(stations(&a), [Some(st.clone()), None, None]);
+        assert_eq!(stations(&Alarms::load(&path)), [Some(st), None, None]);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.matches("station").count(), 1, "older versions' file");
+        for bad in [
+            "7",
+            "null",
+            "[]",
+            r#"{"url": 3}"#,
+            r#"{"name": "x", "url": "ftp://x"}"#,
+        ] {
+            let file =
+                format!(r#"[{{"id":1,"hour":7,"minute":0,"days":0,"on":true,"station":{bad}}}]"#);
+            std::fs::write(&path, file).unwrap();
+            assert_eq!(stations(&Alarms::load(&path)), [None], "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

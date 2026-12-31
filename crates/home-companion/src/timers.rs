@@ -33,6 +33,13 @@ pub struct Timer {
     /// does not know, so the end it announces is not this one ([`Timers::ends_elsewhere`]).
     #[serde(default)]
     pub changed_here: bool,
+    /// The station of an alarm that wakes with one: also after a snooze, or a restart.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::alarms::station_or_bell"
+    )]
+    pub station: Option<crate::radio::Station>,
 }
 
 impl Timer {
@@ -205,6 +212,7 @@ impl Timers {
             alarm: false,
             rings_until: None,
             changed_here: false,
+            station: None,
         });
         self.save();
     }
@@ -236,6 +244,7 @@ impl Timers {
                     alarm: false,
                     rings_until: None,
                     changed_here: false,
+                    station: None,
                 });
                 true
             }
@@ -401,6 +410,16 @@ impl Timers {
             self.save();
         }
         id
+    }
+
+    /// The alarm `id` wakes with this station (None: the bell).
+    pub fn wakes_with(&mut self, id: &str, station: Option<crate::radio::Station>) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id && t.alarm)
+            && t.station != station
+        {
+            t.station = station;
+            self.save();
+        }
     }
 
     /// The snoozed alarms, soonest first (not one that is due and waits for a conversation to end).
@@ -628,6 +647,8 @@ mod tests {
         let path = dir.join("timers.json");
         let (mut t, _) = Timers::load(&path, 600, 0.0);
         let a = t.start_alarm("07:00".into(), 1000.0);
+        let station = crate::radio::Station::from_url("https://radio.example/a");
+        t.wakes_with(&a, station.clone());
         assert_eq!(t.alarm_rings(&a, 1300.0), Some(1300.0));
         t.mark_rung(&a);
         let plain = t.start_local(None, 0, 1000.0);
@@ -636,6 +657,7 @@ mod tests {
         // Two minutes in: due again, until the same end; the timer that rang is gone.
         let (mut t, _) = Timers::load(&path, 600, 1120.0);
         assert!(t.is_alarm(&a) && t.take_missed().is_empty());
+        assert_eq!(t.get(&a).unwrap().station, station);
         assert_eq!(t.due(1120.0), std::slice::from_ref(&a));
         assert_eq!(t.alarm_rings(&a, 1420.0), Some(1300.0));
         t.mark_rung(&a);
