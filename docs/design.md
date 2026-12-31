@@ -364,6 +364,12 @@ poses, colours, phrases and sounds at run time.
     answer is neither heard nor shown, and Home Assistant gets the new request once the old run is over. Only the user's
     own request and its answer are stopped: not an announcement, a call, or an answer said with a question that waits for
     a yes on the screen; the stop word is for those. Over a bell it stops the bell and he listens.
+  - **The old answer is not taken for the new one** (`core/late.rs`): for a new run Home Assistant cancels the old one,
+    but not the voice it is already sending, which goes on to its `audio-stop` among the new run's messages, and nothing
+    says whose a message is. When a run is given up (its end is waited for 3 s) no answer counts before the new
+    transcript, and an old voice is swallowed to its end, known by its timestamps, with `played` sent for it. One that
+    never ends holds nothing up. Not told apart: an old voice that begins only after the new transcript, with nothing
+    before it to announce it.
   - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks a
     detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
     when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only

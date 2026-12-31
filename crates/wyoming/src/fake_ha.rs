@@ -108,6 +108,12 @@ pub enum Step {
     SendWav {
         path: PathBuf,
     },
+    /// The same as fast as it plays, while the next steps go on: the voice of a run cancelled
+    /// meanwhile. `end`: its `audio-stop` comes, too.
+    StreamWav {
+        path: PathBuf,
+        end: bool,
+    },
     /// Expect `played`; the first one sets `audio_stop_to_played_ms`.
     ExpectPlayed {
         timeout_ms: u64,
@@ -699,6 +705,52 @@ fn run_step(addr: SocketAddr, step: &Step, state: &Shared, live: &mut Option<Liv
         Step::SendWav { path } => {
             let l = need_live(live, state, "send-wav")?;
             send_audio(l, state, path, true, false).map(|_| ())
+        }
+        Step::StreamWav { path, end } => {
+            let l = need_live(live, state, "stream-wav")?;
+            let (format, pcm) =
+                read_wav(path).map_err(|e| failed(state, format!("{}: {e}", path.display())))?;
+            // Begun before the next step, whenever the thread runs.
+            let start = Message::AudioStart {
+                format,
+                timestamp: Some(0),
+            };
+            let mut st = lock(state);
+            write(&l.writer, &start).map_err(|e| failed(state, e.to_string()))?;
+            sent(&mut st, &start);
+            drop(st);
+            let (writer, stop, state, end) =
+                (l.writer.clone(), l.stop.clone(), state.clone(), *end);
+            l.threads.push(std::thread::spawn(move || {
+                let mut timestamp = Some(0);
+                let mut voice = Vec::new();
+                for chunk in pcm.chunks(AUDIO_CHUNK_BYTES) {
+                    let audio = chunk.to_vec();
+                    voice.push(Message::AudioChunk {
+                        format,
+                        timestamp,
+                        audio,
+                    });
+                    timestamp = timestamp.map(|t| t + format.millis(chunk.len()));
+                }
+                if end {
+                    voice.push(Message::AudioStop { timestamp });
+                }
+                for m in voice {
+                    let mut st = lock(&state);
+                    if stop.load(Ordering::SeqCst) || write(&writer, &m).is_err() {
+                        return;
+                    }
+                    st.stops_pending += u32::from(matches!(m, Message::AudioStop { .. }));
+                    sent(&mut st, &m);
+                    drop(st);
+                    if let Message::AudioChunk { audio, .. } = &m {
+                        let ms = format.millis(audio.len()) as u64;
+                        std::thread::sleep(Duration::from_millis(ms));
+                    }
+                }
+            }));
+            Ok(())
         }
         Step::ExpectPlayed { timeout_ms } => {
             let l = need_live(live, state, "expect-played")?;

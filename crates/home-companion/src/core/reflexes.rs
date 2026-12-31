@@ -432,7 +432,7 @@ impl Core {
         if let Some(r) = self.run.as_ref().filter(|r| r.quiet(Instant::now())) {
             let conv = r.conv;
             log::info!(event = "previous_run_quiet", conversation = conv, quiet_s = r.last_heard.elapsed().as_secs_f64(), asked = r.asked_at.is_some(); "Home Assistant's run of conversation {conv} is quiet: over");
-            self.run_over("quiet");
+            self.give_up_run("quiet");
             return;
         }
         if let Some(r) = &self.run {
@@ -442,7 +442,9 @@ impl Core {
             let conv = r.conv;
             log::warn!(event = "previous_run_cap", conversation = conv, waited_s = w.since.elapsed().as_secs_f64(); "Home Assistant's run of conversation {conv} never ended: a new one anyway");
             self.end_turn(conv, "");
-            self.run = None;
+            // Its end calls this again.
+            self.give_up_run("cap");
+            return;
         }
         let Some(g) = self.gate.take() else { return };
         self.send_release(g, w.over, w.why);

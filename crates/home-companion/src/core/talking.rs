@@ -239,6 +239,8 @@ impl Core {
                 understood: false,
                 words_only,
                 answered: false,
+                transcribed: false,
+                voice: None,
             });
         }
         self.summary.detections_sent += 1;
@@ -624,7 +626,12 @@ impl Core {
                         s.abort();
                     }
                 }
-                self.send_played();
+                // Its voice still comes: `played` at its end (on_previous_run, core/late.rs).
+                let id = self.conv.as_ref().map(|c| c.id);
+                let comes = |r: &Run| Some(r.conv) == id && r.voice.is_some();
+                if !self.run.as_ref().is_some_and(comes) {
+                    self.send_played();
+                }
                 self.close("stopped");
                 self.go_idle();
             }

@@ -32,6 +32,7 @@ mod answers;
 mod events;
 mod from_screen;
 mod intercom;
+mod late;
 mod listen_sound;
 mod media;
 mod nearest;
@@ -327,6 +328,10 @@ struct Run {
     /// Its answer's words came (`synthesize`): their voice comes too, whatever Home Assistant
     /// does meanwhile.
     answered: bool,
+    /// Its speech-to-text started (`transcribe`): the transcript that comes is its own.
+    transcribed: bool,
+    /// Its answer's voice is coming: the timestamp of the next chunk (core/late.rs).
+    voice: Option<i64>,
 }
 
 impl Run {
@@ -471,6 +476,8 @@ pub struct Core {
     turns: Vec<Turn>,
     /// The conversation of the last run that ended (its words may follow its audio).
     last_run_conv: Option<u64>,
+    /// The runs given up of which something may still come (core/late.rs).
+    late: Vec<late::Late>,
     /// The last thing sent to Home Assistant was a sound without words after a question, and
     /// nobody has started a conversation since: another one is not sent, but to the brain's
     /// question ([`Self::release`]).
@@ -620,6 +627,7 @@ impl Core {
             stray_audio: false,
             turns: Vec::new(),
             last_run_conv: None,
+            late: Vec::new(),
             wordless_sent: false,
             voice_wait: None,
             next_voice_id: 1,
