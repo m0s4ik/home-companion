@@ -21,6 +21,7 @@ impl Core {
                 _ => {}
             },
             UiEvent::Stop => {
+                self.rang_heard();
                 let trigger = self.conv.as_ref().map(|c| c.trigger);
                 if stop_is_a_false_wake(self.phase, trigger) {
                     // Andrea, 2026-11-15: Stop right after the wake word means it woke by mistake.

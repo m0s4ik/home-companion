@@ -438,6 +438,9 @@ pub struct Core {
     watch: ringing::Watch,
     /// What was ringing when this conversation began (ringing.rs).
     rang: Vec<ringing::Rang>,
+    /// The wake word was heard over a station that woke, and no words yet: it may have been the
+    /// station's own voice.
+    rang_unheard: bool,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -630,6 +633,7 @@ impl Core {
             waking: Default::default(),
             watch: Default::default(),
             rang: Vec::new(),
+            rang_unheard: false,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),

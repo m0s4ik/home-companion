@@ -544,6 +544,7 @@ impl Core {
     /// A reflex: done by the body, answered on the screen with the done sound.
     fn act(&mut self, cmd: Reflex, heard: &str) {
         self.gate = None;
+        self.rang_heard();
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;

@@ -91,6 +91,7 @@ impl Core {
             }
         }
         match self.phase {
+            Phase::Ringing if self.radio_wakes() => self.snooze_the_station("stop word"),
             // Thinking: a wrong transcript on the screen; the answer is dropped (the pipeline
             // itself cannot be cancelled).
             Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(),

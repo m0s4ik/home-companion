@@ -556,6 +556,8 @@ pub struct Setup {
     pub held: bool,
     /// The stop word is said once, as soon as it is listened for.
     pub stop_word: bool,
+    /// And this long after that, in milliseconds.
+    pub stop_word_after: u64,
     /// The brain itself (None: only what it is sent is recorded).
     pub brain: Option<Wire>,
     /// There is a voice: what it says is in [`Run::said`].
@@ -597,6 +599,7 @@ impl Setup {
             sealed: false,
             held: false,
             stop_word: false,
+            stop_word_after: 0,
             brain: None,
             voice: false,
             other: None,
@@ -860,6 +863,7 @@ pub fn run_setup(setup: Setup) -> Run {
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
                 if mic.stop_listening() {
+                    std::thread::sleep(Duration::from_millis(setup.stop_word_after));
                     let _ = tx.send(CoreEvent::StopWord(wakeword::Detection {
                         name: "stop_alfred".into(),
                         probability: 0.98,

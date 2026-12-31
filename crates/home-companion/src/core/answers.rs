@@ -339,6 +339,9 @@ impl Core {
         if swallowed {
             return;
         }
+        if !text.trim().is_empty() {
+            self.rang_heard();
+        }
         if self.phase == Phase::Listening {
             self.end_listening();
         }

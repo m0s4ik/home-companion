@@ -376,6 +376,80 @@ fn two_alarms_and_a_timer() {
     the_bell_came(&r, "later", (0.5, 3.5));
 }
 
+/// When the alarm rings again, in minutes after seven: as last told to the screen.
+fn again(r: &Run) -> Vec<i64> {
+    let told = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Snoozed(l) => Some(l.clone()),
+        _ => None,
+    });
+    (told.unwrap_or_default().iter())
+        .map(|s| (s.due_unix as i64 - seven()) / 60)
+        .collect()
+}
+
+/// The stop word is said by nobody in the room, for all the device knows: the station is silent,
+/// and the alarm comes back. Over the bell, its own or in the station's place, it is over.
+#[test]
+fn the_stop_word_over_a_station_is_a_snooze() {
+    let run = |name, station, ms| {
+        let f = Files::new(name, &[station]);
+        let mut s = f.setup(seven() - 1, 5000, vec![]);
+        s.stop_word = true;
+        s.stop_word_after = ms;
+        run_setup(s)
+    };
+    let server = Server::new(Does::Plays);
+    let r = run("word-station", Some(server.station()), 1000);
+    assert_eq!(again(&r), [10]);
+    assert_ne!(r.views.last(), Some(&Phase::Ringing));
+    assert!(r.summary.bells.is_empty());
+
+    let r = run("word-bell", None, 1000);
+    assert!(again(&r).is_empty() && !r.summary.bells.is_empty());
+    assert_ne!(r.views.last(), Some(&Phase::Ringing));
+
+    let deaf = Server::new(Does::NotFound);
+    let r = run("word-reserve", Some(deaf.station()), 2500);
+    assert!(r.summary.radio_rings[0].bell.is_some());
+    assert!(again(&r).is_empty(), "the bell's rule");
+    assert_ne!(r.views.last(), Some(&Phase::Ringing));
+}
+
+/// The wake word over a station with no words after it: a false one, the alarm comes back. Any
+/// word, or a touch on Stop, and it is over; "Talk" by touch is somebody.
+#[test]
+fn a_false_wake_over_a_station_is_a_snooze() {
+    let server = Server::new(Does::Plays);
+    let run = |name, station, what: Utt, presses| {
+        let f = Files::new(name, &[station]);
+        let mut s = f.setup(seven() - 1, 9000, presses);
+        s.wakes = vec![(When::View(Phase::Ringing), 1000)];
+        s.checked = true;
+        s.listen_timeout = Some(Duration::from_secs(3));
+        run_setup(s.utts(vec![what]))
+    };
+    let st = || Some(server.station());
+    let r = run("wake-silent", st(), Utt::silent(), vec![]);
+    assert!(r.views.contains(&Phase::Listening), "{:?}", r.views);
+    assert_eq!(again(&r), [10], "{:?}", r.views);
+    let r = run("wake-words", st(), Utt::says("che ore sono"), vec![]);
+    assert!(again(&r).is_empty(), "{:?}", r.answers());
+    let r = run("wake-five", st(), Utt::says("altri cinque minuti"), vec![]);
+    assert_eq!(again(&r), [5]);
+    let presses = vec![press(When::View(Phase::Listening), 300, stop)];
+    let r = run("wake-stop", st(), Utt::silent(), presses);
+    assert!(again(&r).is_empty());
+    let r = run("wake-bell", None, Utt::silent(), vec![]);
+    assert!(again(&r).is_empty(), "the bell as before");
+
+    let f = Files::new("talk", &[st()]);
+    let presses = vec![press(When::View(Phase::Ringing), 1000, talk)];
+    let mut s = f.setup(seven() - 1, 8000, presses);
+    s.listen_timeout = Some(Duration::from_secs(3));
+    let r = run_setup(s.utts(vec![Utt::silent()]));
+    assert!(r.views.contains(&Phase::Listening) && again(&r).is_empty());
+}
+
 /// The radio turned off on the device: the bell.
 #[test]
 fn without_a_radio_it_is_the_bell() {

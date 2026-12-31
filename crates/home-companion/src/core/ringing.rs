@@ -349,15 +349,40 @@ impl Core {
     /// is over ([`Core::rang_is_over`]), for "snooze" and "five more minutes".
     pub(super) fn talk_over_the_bell(&mut self, trigger: Trigger) {
         let rang = self.what_rings();
+        let unheard = trigger == Trigger::Wake && self.radio_wakes();
         self.stop_bell();
         self.start_conversation(trigger);
         self.rang = rang;
+        self.rang_unheard = unheard;
+    }
+
+    /// Somebody did speak, or touched Stop: what rang was stopped by a person.
+    pub(super) fn rang_heard(&mut self) {
+        self.rang_unheard = false;
+    }
+
+    /// The stop word over a station that wakes: somebody on the radio may have said it, so the
+    /// alarm is not over, it rings again after the minutes chosen (the home and the page say
+    /// when). A touch on Stop ends it.
+    pub(super) fn snooze_the_station(&mut self, why: &str) {
+        let alarms = self.what_rings().into_iter().filter(|r| r.alarm).collect();
+        log::info!(event = "alarm_radio_snoozed", by = why; "{why} over the alarm's station: it rings again");
+        self.stop_bell();
+        self.ring_again(alarms, None);
     }
 
     /// Nothing is said any more about what rang: it stays stopped, whatever was said or understood,
-    /// an alarm too. The one place that decides it.
+    /// an alarm too. The one place that decides it. But an alarm that woke with a station rings
+    /// again if not one word was said after the wake word.
     pub(super) fn rang_is_over(&mut self) {
         if !self.rang.is_empty() && !self.phase.in_conversation() {
+            if std::mem::take(&mut self.rang_unheard) {
+                log::info!(event = "alarm_radio_snoozed", by = "false_wake"; "no words after the wake word over the alarm's station: it rings again");
+                let mut alarms = std::mem::take(&mut self.rang);
+                alarms.retain(|r| r.alarm);
+                self.ring_again(alarms, None);
+                return;
+            }
             log::info!(event = "rang_over", n = self.rang.len(); "what rang before the conversation stays stopped");
             self.rang.clear();
         }
