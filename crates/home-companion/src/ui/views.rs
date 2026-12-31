@@ -71,6 +71,20 @@ pub struct SettingsView {
     pub night_end: u32,
 }
 
+/// Settings → Volume, under the device's own (state/settings.slint).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VolumeMoreView {
+    pub voice_label: String,
+    pub voice: String,
+    pub test_label: String,
+    pub test: String,
+    pub cap_label: String,
+    pub cap_to: String,
+    pub cap: u8,
+    pub note: String,
+    pub summary: String,
+}
+
 /// Settings → Info, updates, in the screen's words.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UpdateView {

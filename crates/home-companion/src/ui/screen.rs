@@ -30,7 +30,7 @@ use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
-    UpdateView,
+    UpdateView, VolumeMoreView,
 };
 use crate::alarms::{Alarm, Manner};
 use crate::brain_link::{self, BrainLink, BrainMsg, Upcoming};

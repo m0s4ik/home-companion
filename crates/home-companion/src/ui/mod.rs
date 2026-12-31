@@ -50,7 +50,7 @@ pub use screen_trait::Screen;
 pub use views::{
     AlarmLineView, CardView, HaLine, HaPageView, IntercomWindow, MemoriesView, MemoryLine,
     MusicView, PinView, PlayerView, PoseRowData, RoomLockView, SettingsView, TimerLineView,
-    UpdateStepView, UpdateView, UsageView,
+    UpdateStepView, UpdateView, UsageView, VolumeMoreView,
 };
 
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, VecModel};

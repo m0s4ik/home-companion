@@ -52,7 +52,7 @@ export component SettingsPage inherits Rectangle {
             width: parent.width;
             icon: Icons.volume-high-28;
             label: AppState.t.volume;
-            value: ControlState.volume + "%";
+            value: ControlState.volume + "%" + SettingsState.volume-more.summary;
             clicked => {
                 AppState.page = "volume";
             }

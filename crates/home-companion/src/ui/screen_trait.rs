@@ -445,6 +445,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
+    /// Settings → Volume: his voice and the night's limit.
+    fn set_volume_more(&self, v: &VolumeMoreView);
+    fn on_volume_voice_step(&self, f: impl Fn(i32) + 'static);
+    fn on_volume_voice_test(&self, f: impl Fn() + 'static);
+    fn on_volume_cap_on(&self, f: impl Fn(bool) + 'static);
+    fn on_volume_cap_step(&self, f: impl Fn(i32) + 'static);
     /// Settings → how readily the character answers to his wake word (-1 less, 0, 1 more).
     fn set_wake_step(&self, step: i32);
     fn get_wake_step(&self) -> i32;

@@ -8,6 +8,9 @@ use super::*;
 /// Settings changed within this are written together.
 const SETTINGS_WRITE_AFTER: Duration = Duration::from_secs(1);
 
+/// The night's limit when it is switched on.
+const NIGHT_CAP_FIRST: u8 = 30;
+
 impl<S: Screen> Ui<S> {
     /// What the settings show now, and what a change of them does.
     pub(super) fn wire_settings(self: &Rc<Self>) {
@@ -65,6 +68,37 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_volume_voice_step(move |d| {
+            if let Some(ui) = ui.upgrade() {
+                let most = crate::volume::VOICE_STEPS as i32;
+                let steps = (ui.voice_offset.get() as i32 + d).clamp(-most, most);
+                model::commit(&*ui, Change::VoiceOffset(steps as i8));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_voice_test(move || {
+            if let Some(ui) = ui.upgrade() {
+                let said = ui.locale.borrow().text("volume_test_say").to_string();
+                ui.send(UiEvent::Say(said));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_cap_on(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::NightCap(if on { NIGHT_CAP_FIRST } else { 0 }));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_cap_step(move |d| {
+            if let Some(ui) = ui.upgrade() {
+                // The first one is "no limit": the switch's.
+                let caps = &crate::volume::NIGHT_CAPS[1..];
+                let at = caps.iter().position(|c| *c == ui.night_cap.get());
+                let to = (at.unwrap_or(0) as i32 + d).clamp(0, caps.len() as i32 - 1);
+                model::commit(&*ui, Change::NightCap(caps[to as usize]));
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_conversation_mode_changed(move |on| {
             if let Some(ui) = ui.upgrade() {
                 model::commit(&*ui, Change::ConversationMode(on));
@@ -83,6 +117,40 @@ impl<S: Screen> Ui<S> {
             if let Some(ui) = ui.upgrade() {
                 model::commit(&*ui, Change::Night(on, start, end));
             }
+        });
+    }
+
+    /// Settings → Volume: his voice and the night's limit, and their words on the row of Settings.
+    pub(super) fn refresh_volume_more(&self) {
+        let l = self.locale.borrow();
+        let (steps, cap) = (self.voice_offset.get(), self.night_cap.get());
+        let voice = match steps {
+            0 => "0".to_string(),
+            n => format!("{n:+}").replace('-', "−"),
+        };
+        let mut summary = String::new();
+        if steps != 0 {
+            summary += &l.text("volume_summary_voice").replace("{n}", &voice);
+        }
+        if cap > 0 {
+            let p = cap.to_string();
+            summary += &l.text("volume_summary_cap").replace("{percent}", &p);
+        }
+        let note = match cap > 0 && self.cap_lifted.get() {
+            true => "volume_cap_lifted",
+            false => "volume_voice_help",
+        };
+        let name = &self.character.name;
+        self.screen.set_volume_more(&VolumeMoreView {
+            voice_label: word(&l, "volume_voice", name),
+            voice,
+            test_label: word(&l, "volume_test_label", name),
+            test: l.text("volume_test").into(),
+            cap_label: l.text("volume_night_cap").into(),
+            cap_to: l.text("volume_night_cap_to").into(),
+            cap,
+            note: l.text(note).into(),
+            summary,
         });
     }
 
@@ -378,10 +446,12 @@ impl<S: Screen> Ui<S> {
             Change::VoiceOffset(steps) => {
                 self.voice_offset.set(steps);
                 self.send(UiEvent::VoiceOffset(steps));
+                self.refresh_volume_more();
             }
             Change::NightCap(percent) => {
                 self.night_cap.set(percent);
                 self.send(UiEvent::NightCap(percent));
+                self.refresh_volume_more();
             }
             Change::WakeSensitivity(s) => {
                 self.screen.set_wake_step(s.step());
@@ -484,6 +554,7 @@ impl<S: Screen> Ui<S> {
             0 => "wake_normal",
             1.. => "wake_more",
         };
+        self.refresh_volume_more();
         self.screen.set_settings_values(&SettingsView {
             language_name: l.name.clone(),
             voice_summary: l

@@ -519,6 +519,12 @@ impl<S: Screen> Ui<S> {
         if !d.player.is_empty() {
             self.demo_player(d.player);
         }
+        if d.night_cap {
+            self.voice_offset.set(1);
+            self.night_cap.set(30);
+            self.cap_lifted.set(true);
+            self.refresh_volume_more();
+        }
         if !d.room_lock.is_empty() {
             self.demo_room_lock(d.room_lock);
         }

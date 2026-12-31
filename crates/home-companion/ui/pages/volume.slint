@@ -3,15 +3,17 @@
 
 // Settings → Volume.
 
+import { PillButton, Stepper } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { LevelBar } from "../design/levels.slint";
-import { PageHeader } from "../design/page.slint";
-import { Grid } from "../design/tokens.slint";
+import { Group, PageHeader, Row } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { ControlState } from "../state/control.slint";
+import { SettingsState } from "../state/settings.slint";
 
-// The device's volume: the same bar, and the same request, as the control center's. What else
-// has a volume of its own goes under it.
+// The device's volume: the same bar, and the same request, as the control center's. Under it
+// his voice, against the rest, and how loud it may be at night.
 export component VolumePage inherits Rectangle {
     PageHeader {
         x: Grid.col-x;
@@ -34,5 +36,83 @@ export component VolumePage inherits Rectangle {
         changed(v) => {
             ControlState.control-volume(v);
         }
+    }
+    rows := Group {
+        x: Grid.col-x;
+        y: Grid.page-y + 128px;
+        width: Grid.col-width;
+        height: (SettingsState.volume-more.cap > 0 ? 4 : 3) * 76px;
+        Row {
+            y: 0;
+            width: parent.width;
+            first: true;
+            kind: "";
+            icon: Icons.account-voice-28;
+            label: SettingsState.volume-more.voice-label;
+        }
+        Stepper {
+            x: parent.width - 16px - self.width;
+            y: 6px;
+            value-width: 120px;
+            font-size: Fit.text(28px);
+            value: SettingsState.volume-more.voice;
+            step(d) => {
+                SettingsState.volume-voice-step(d);
+            }
+        }
+        // A sentence of his at the volume chosen, over the music too.
+        Row {
+            y: 76px;
+            width: parent.width;
+            kind: "";
+            icon: Icons.play-28;
+            label: SettingsState.volume-more.test-label;
+        }
+        PillButton {
+            x: parent.width - 16px - self.width;
+            y: 76px + 6px;
+            width: 200px;
+            label: SettingsState.volume-more.test;
+            clicked => {
+                SettingsState.volume-voice-test();
+            }
+        }
+        Row {
+            y: 152px;
+            width: parent.width;
+            kind: "toggle";
+            icon: Icons.weather-night-28;
+            label: SettingsState.volume-more.cap-label;
+            on: SettingsState.volume-more.cap > 0;
+            toggled(v) => {
+                SettingsState.volume-cap-on(v);
+            }
+        }
+        if SettingsState.volume-more.cap > 0: Row {
+            y: 228px;
+            width: parent.width;
+            kind: "";
+            icon: Icons.volume-low-28;
+            label: SettingsState.volume-more.cap-to;
+        }
+        if SettingsState.volume-more.cap > 0: Stepper {
+            x: parent.width - 16px - self.width;
+            y: 228px + 6px;
+            value-width: 120px;
+            font-size: Fit.text(28px);
+            value: SettingsState.volume-more.cap + "%";
+            step(d) => {
+                SettingsState.volume-cap-step(d);
+            }
+        }
+    }
+    Text {
+        x: Grid.col-x + 28px;
+        y: rows.y + rows.height + 16px;
+        width: Grid.col-width - 56px;
+        text: SettingsState.volume-more.note;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        wrap: word-wrap;
     }
 }

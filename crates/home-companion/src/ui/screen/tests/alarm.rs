@@ -723,3 +723,44 @@ fn home_assistant_hears_of_the_alarms() {
     assert_eq!((s.len(), &s[1].2), (2, &None));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Settings → Volume: every control of his voice and of the night's limit reaches the core and the
+/// page, and stops at its ends.
+#[test]
+fn the_volume_page_is_heard() {
+    let (ui, dir, rx) = headless_ui_rx("volume-page");
+    let page = || ui.screen.settings();
+    asked(&rx);
+    for _ in 0..5 {
+        page().invoke_volume_voice_step(1);
+    }
+    let up = asked(&rx);
+    assert_eq!(up[..3], [1, 2, 3].map(UiEvent::VoiceOffset));
+    assert!(
+        !up.iter()
+            .any(|e| matches!(e, UiEvent::VoiceOffset(n) if *n > 3))
+    );
+    assert_eq!(page().get_volume_more().voice, "+3");
+    page().invoke_volume_voice_test();
+    assert!(matches!(&asked(&rx)[..], [UiEvent::Say(s)] if s.contains("voice")));
+
+    page().invoke_volume_cap_on(true);
+    page().invoke_volume_cap_step(-1);
+    page().invoke_volume_cap_step(-1);
+    let caps: Vec<_> = (asked(&rx).into_iter())
+        .filter_map(|e| match e {
+            UiEvent::NightCap(p) => Some(p),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(caps[..2], [30, 20]);
+    let more = page().get_volume_more();
+    assert_eq!(more.cap, 20);
+    assert_eq!(more.summary, " · voice +3 · night max 20%");
+    // Lifted with the keys, and it says until when.
+    ui.apply(UiCommand::NightCapLifted(true));
+    assert!(page().get_volume_more().note.contains("until morning"));
+    page().invoke_volume_cap_on(false);
+    assert_eq!(page().get_volume_more().cap, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
