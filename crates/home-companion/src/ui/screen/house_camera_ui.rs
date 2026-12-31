@@ -109,8 +109,13 @@ impl<S: Screen> Ui<S> {
         match of {
             Of::Card(c) => {
                 let title = c.title.clone().unwrap_or_else(any);
-                // Its buttons are on the home, and stand for the OK.
-                let ok = c.buttons.is_empty() || !self.card_buttons_shown();
+                // Its buttons are on the home, and stand for the OK; not once one of them did nothing.
+                let failed = {
+                    let d = self.desk.borrow();
+                    let why = d.ha_cards.failed();
+                    (d.ha_cards.position(c)).is_some_and(|n| why[n].is_some())
+                };
+                let ok = failed || c.buttons.is_empty() || !self.card_buttons_shown();
                 self.screen.set_house_camera_page(&title, ok);
             }
             Of::Voice(id) => {
@@ -119,6 +124,14 @@ impl<S: Screen> Ui<S> {
                 let name = name.filter(|n| !n.is_empty()).unwrap_or_else(any);
                 self.screen.set_house_camera_page(&name, false);
             }
+        }
+    }
+
+    /// The page's words and OK again, if it is a card's.
+    pub(super) fn house_camera_retitle(&self) {
+        let page = self.house_camera.borrow().page.clone();
+        if let Some(of @ Of::Card(_)) = &page {
+            self.house_camera_title(of);
         }
     }
 

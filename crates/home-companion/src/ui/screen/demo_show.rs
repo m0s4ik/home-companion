@@ -51,7 +51,7 @@ impl<S: Screen> Ui<S> {
                 ]);
             }
             what if what.starts_with("home-card-") => {
-                use crate::ha::events::{CardButton, CardEvent, HaCard};
+                use crate::ha::events::{CardButton, CardEvent, HaCard, NotFired};
                 let urgent = what == "home-card-urgent";
                 let words = l.sample("card_buttons").split('|');
                 let card = HaCard {
@@ -83,7 +83,14 @@ impl<S: Screen> Ui<S> {
                         .collect(),
                     ..Default::default()
                 };
-                (self.desk.borrow_mut().ha_cards).apply(CardEvent::Show(card), Instant::now());
+                let (now, cards) = (Instant::now(), &mut self.desk.borrow_mut().ha_cards);
+                cards.apply(CardEvent::Show(card), now);
+                if matches!(what, "home-card-asked" | "home-card-failed")
+                    && let Some(ask) = cards.ask(0, 1, now)
+                    && what == "home-card-failed"
+                {
+                    cards.answered(ask, Err(NotFired::Refused));
+                }
             }
             what if what.starts_with("camera-card") || what.starts_with("camera-page") => {
                 let title = l.sample(if what.ends_with("-long") {

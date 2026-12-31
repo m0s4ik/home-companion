@@ -31,7 +31,8 @@ event_data:
 ```
 
 The card plays the soft reminder sound by day and goes away with its OK. `home_companion_card_dismiss` with an `id`
-takes a card away.
+takes a card away. **Without an `id` every event is a new card**: give one to what may be sent again. Words are plain and on one
+line: line breaks become spaces, and `*`, `#`, `_` and backticks are left out.
 
 A card that is sent again and again with fresh values under the same `id` (the barbecue's probes every minute, the hot
 tub warming up) takes `quiet: true`: it replaces the card in its place without the sound and without waking the screen.
@@ -108,13 +109,14 @@ the newest 500 releases (the device looks through them page by page).
 
 **`urgent: true`** is for what cannot wait (water on the floor, a freezer left open): the card comes before the others with
 the alert icon, wakes the screen and plays its own three notes also at night and with do not disturb on, at the device's
-volume. It calls once: sent again with the same `id` it is an update. While an alarm rings it only shows.
+volume. It calls once: sent again with the same `id` it is an update, and two urgent cards call at least a minute apart,
+whoever sends them (the second one shows without a sound). While an alarm rings it only shows.
 **`sound: doorbell`** plays a ding-dong instead of the reminder's sound; `none` wakes the screen without a sound. Both keep
 quiet at night and with do not disturb, unless the card is `urgent`.
 
 **`buttons`** ask for an answer. Each has an `id` (lowercase letters, digits, `-` and `_`, 40 at most) and a `label` of up to
-16 characters. A touch takes the card away and fires `home_companion_card_action` with the card's `id` and the button's as
-`action`; what happens then is your automation's. For example, the washing machine that asks to be told again:
+16 characters. A touch fires `home_companion_card_action` with the card's `id` and the button's as `action`, and the card goes
+once Home Assistant has it; what happens then is your automation's. For example, the washing machine that asks to be told again:
 
 ```yaml
 automation:
@@ -143,10 +145,14 @@ automation:
 ```
 
 The buttons are for fingers only: no sentence touches them, and a "yes" said to Alfred is not for them. A card with
-buttons has no OK, and `seconds` and `home_companion_card_dismiss` take it away as any other. With Home Assistant away the
-card stays and says so. On a device [kept to its room](features.md#-only-its-own-room) the card shows without its buttons,
-with the OK. **Do not tie a button to a lock, an alarm, a gate or a garage door**: whoever stands in front of the screen can
-touch it, and nothing asks who they are.
+buttons has no OK, and `seconds` and `home_companion_card_dismiss` take it away as any other. If Home Assistant is away,
+does not answer within five seconds or refuses (events are for administrators: the user of the QR link must be one), the
+card stays, says so, and has an OK that takes it away from the screen without telling anybody; the touch is not sent
+later. The buttons are back once Home Assistant is, or when the card is sent again. With `camera` they are beside the
+picture: keep the labels short, one word each if there are three. Where other cards leave it one place only, a card with
+buttons shows its words alone, and the buttons when there is room. On a device [kept to its
+room](features.md#-only-its-own-room) the card shows without its buttons, with the OK. **Do not tie a button to a lock, an
+alarm, a gate or a garage door**: whoever stands in front of the screen can touch it, and nothing asks who they are.
 
 The screen can be put to sleep and woken the same way, for example from a presence sensor:
 

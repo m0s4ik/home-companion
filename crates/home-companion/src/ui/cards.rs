@@ -19,7 +19,7 @@
 use std::time::{Duration, Instant};
 
 use super::CardView;
-use crate::ha::events::{CardEvent, HaCard};
+use crate::ha::events::{CARD_ACTION_WAIT, CardButton, CardEvent, HaCard, NotFired};
 use crate::timers::TimerView;
 
 pub const MAX_CARDS: usize = 3;
@@ -57,6 +57,8 @@ pub struct Alive<'a> {
     pub cameras: &'a [bool],
     /// The buttons' words of each of `ha` (shorter: the rest have none).
     pub buttons: &'a [Vec<String>],
+    /// Which button of each of `ha` was touched and waits for Home Assistant (shorter: none).
+    pub asked: &'a [Option<usize>],
     pub timers: &'a [TimerView],
     /// The next alarm within a day: ("Sveglia · domani 07:00", its days).
     pub alarm: Option<(String, String)>,
@@ -102,6 +104,7 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         tall: false,
         picture: false,
         buttons: Vec::new(),
+        asked: None,
     };
     if let Some((t, x, undo)) = &a.done {
         out.push(card(if *undo { "done-undo" } else { "done" }, t, x));
@@ -137,6 +140,7 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
             camera,
             picture: camera,
             buttons: a.buttons.get(i).cloned().unwrap_or_default(),
+            asked: a.asked.get(i).copied().flatten(),
             ..card(kind, t, x)
         });
     }
@@ -251,10 +255,50 @@ pub fn icon_kind(icon: Option<&str>) -> &'static str {
 /// At most this many cards from Home Assistant are kept (the oldest go first).
 pub const MAX_HA_CARDS: usize = 6;
 
+/// Two urgent cards call at least this far apart, whoever sends them: an automation gone wrong, or a
+/// sensor that comes and goes, does not keep the house awake.
+pub const URGENT_EVERY: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone)]
 struct HaEntry {
     card: HaCard,
     expires: Option<Instant>,
+    /// Which card it is, for a touch on it: another once its buttons are others.
+    serial: u64,
+    asked: Asked,
+}
+
+/// A touch on a card's button, until Home Assistant has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Asked {
+    No,
+    Waiting {
+        ask: u64,
+        button: usize,
+        until: Instant,
+    },
+    /// It says so, with an OK of its own in place of the buttons. A late "done" still counts.
+    Failed {
+        ask: u64,
+        why: NotFired,
+    },
+}
+
+impl HaEntry {
+    fn failed(&self) -> Option<NotFired> {
+        match self.asked {
+            Asked::Failed { why, .. } => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The buttons it shows.
+    fn buttons(&self) -> &[CardButton] {
+        match self.asked {
+            Asked::Failed { .. } => &[],
+            _ => &self.card.buttons,
+        }
+    }
 }
 
 /// The cards Home Assistant sent and that are still on: a card with the id of one already
@@ -262,8 +306,10 @@ struct HaEntry {
 #[derive(Debug, Default)]
 pub struct HaCards {
     items: Vec<HaEntry>,
-    /// The card whose button was touched with Home Assistant away, by its id: it says so.
-    unsent: Option<String>,
+    /// The last serial, or ask, given.
+    last: u64,
+    /// When an urgent card last called.
+    urgent_at: Option<Instant>,
 }
 
 impl HaCards {
@@ -271,12 +317,12 @@ impl HaCards {
     pub fn apply(&mut self, ev: CardEvent, now: Instant) -> bool {
         match ev {
             CardEvent::Show(card) => {
-                if card.id.is_some() && card.id == self.unsent {
-                    self.unsent = None;
-                }
-                let entry = HaEntry {
+                self.last += 1;
+                let mut entry = HaEntry {
                     expires: card.seconds.map(|s| now + Duration::from_secs(s)),
                     card,
+                    serial: self.last,
+                    asked: Asked::No,
                 };
                 let same = entry.card.id.as_ref().and_then(|id| {
                     self.items
@@ -284,7 +330,16 @@ impl HaCards {
                         .position(|e| e.card.id.as_ref() == Some(id))
                 });
                 match same {
-                    Some(i) => self.items[i] = entry,
+                    Some(i) => {
+                        let old = &self.items[i];
+                        if old.card.buttons == entry.card.buttons {
+                            entry.serial = old.serial;
+                            if old.failed().is_none() {
+                                entry.asked = old.asked;
+                            }
+                        }
+                        self.items[i] = entry;
+                    }
                     None => {
                         self.items.push(entry);
                         if self.items.len() > MAX_HA_CARDS {
@@ -327,26 +382,109 @@ impl HaCards {
         all
     }
 
-    /// An urgent card of this id is there already: it has called for attention.
-    pub fn urgent_already(&self, id: Option<&str>) -> bool {
-        id.is_some() && (self.items.iter()).any(|e| e.card.urgent && e.card.id.as_deref() == id)
+    /// An urgent card of this id comes: whether it calls for attention. Not if it is there already,
+    /// nor within [`URGENT_EVERY`] of the last that did.
+    pub fn urgent_calls(&mut self, id: Option<&str>, now: Instant) -> bool {
+        let there = |e: &HaEntry| e.card.urgent && e.card.id.as_deref() == id;
+        let calls = !(id.is_some() && self.items.iter().any(there))
+            && (self.urgent_at).is_none_or(|t| now.duration_since(t) >= URGENT_EVERY);
+        if calls {
+            self.urgent_at = Some(now);
+        }
+        calls
     }
 
-    /// A button of this card was touched with Home Assistant away (None: it is back).
-    pub fn set_unsent(&mut self, id: Option<String>) {
-        self.unsent = id;
+    /// As if the last urgent call had been a minute ago.
+    #[cfg(test)]
+    pub fn urgent_long_ago(&mut self) {
+        self.urgent_at = self.urgent_at.map(|t| t - URGENT_EVERY);
     }
 
-    /// Which of the cards shown that is.
-    pub fn unsent(&self) -> Option<usize> {
-        let id = self.unsent.as_deref()?;
-        (self.order().into_iter()).position(|i| self.items[i].card.id.as_deref() == Some(id))
+    /// Button `button` of the `n`th card shown was touched: the number of its question to Home
+    /// Assistant. None: it is not there, or one waits already.
+    pub fn ask(&mut self, n: usize, button: usize, now: Instant) -> Option<u64> {
+        let i = *self.order().get(n)?;
+        let e = &mut self.items[i];
+        if e.asked != Asked::No || button >= e.card.buttons.len() {
+            return None;
+        }
+        self.last += 1;
+        e.asked = Asked::Waiting {
+            ask: self.last,
+            button,
+            until: now + CARD_ACTION_WAIT,
+        };
+        Some(self.last)
+    }
+
+    /// What became of a question: done, its card goes; if not, it stays and says why. True if what is
+    /// shown changed.
+    pub fn answered(&mut self, id: u64, done: Result<(), NotFired>) -> bool {
+        let of = |e: &HaEntry| matches!(e.asked, Asked::Waiting { ask, .. } | Asked::Failed { ask, .. } if ask == id);
+        let Some(i) = self.items.iter().position(of) else {
+            return false;
+        };
+        match done {
+            Ok(()) => drop(self.items.remove(i)),
+            Err(why) => self.items[i].asked = Asked::Failed { ask: id, why },
+        }
+        true
+    }
+
+    /// Home Assistant is back: the buttons too. Lost: what waited for it has no answer.
+    pub fn link(&mut self, up: bool) {
+        for e in &mut self.items {
+            e.asked = match e.asked {
+                Asked::Failed { .. } if up => Asked::No,
+                Asked::Waiting { ask, .. } if !up => Asked::Failed {
+                    ask,
+                    why: NotFired::Away,
+                },
+                other => other,
+            };
+        }
+    }
+
+    /// Those that waited too long say so; true if there were any.
+    pub fn give_up(&mut self, now: Instant) -> bool {
+        let mut any = false;
+        for e in &mut self.items {
+            if let Asked::Waiting { ask, until, .. } = e.asked
+                && until <= now
+            {
+                let why = NotFired::Away;
+                e.asked = Asked::Failed { ask, why };
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Why the button of each of [`HaCards::views`] did nothing, where one did.
+    pub fn failed(&self) -> Vec<Option<NotFired>> {
+        let all = self.order().into_iter();
+        all.map(|i| self.items[i].failed()).collect()
+    }
+
+    /// The button of each that waits.
+    pub fn asked(&self) -> Vec<Option<usize>> {
+        let one = |i: usize| match self.items[i].asked {
+            Asked::Waiting { button, .. } => Some(button),
+            _ => None,
+        };
+        self.order().into_iter().map(one).collect()
+    }
+
+    /// Which card each is.
+    pub fn serials(&self) -> Vec<u64> {
+        let all = self.order().into_iter();
+        all.map(|i| self.items[i].serial).collect()
     }
 
     /// The buttons' words of [`HaCards::views`].
     pub fn buttons(&self) -> Vec<Vec<String>> {
         let words = |i: usize| {
-            let all = self.items[i].card.buttons.iter();
+            let all = self.items[i].buttons().iter();
             all.map(|b| b.label.clone()).collect()
         };
         self.order().into_iter().map(words).collect()

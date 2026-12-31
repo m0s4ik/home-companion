@@ -278,6 +278,7 @@ export component HomePage inherits Rectangle {
                 title: c.title;
                 text: c.text;
                 buttons: c.buttons;
+                asked: c.asked;
                 button-clicked(n) => {
                     HomeState.card-action(i, n);
                 }
@@ -296,6 +297,7 @@ export component HomePage inherits Rectangle {
                 text: c.text;
                 action: AppState.t.ok;
                 buttons: c.buttons;
+                asked: c.asked;
                 action-clicked => {
                     HomeState.message-ok(i);
                 }

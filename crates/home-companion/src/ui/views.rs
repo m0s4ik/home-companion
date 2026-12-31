@@ -22,6 +22,8 @@ pub struct CardView {
     pub picture: bool,
     /// The words on its buttons, in place of the OK; drawn when it is `tall`.
     pub buttons: Vec<String>,
+    /// The one touched, while Home Assistant is told: none answers to a finger meanwhile.
+    pub asked: Option<usize>,
 }
 
 impl CardView {

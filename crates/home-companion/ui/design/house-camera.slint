@@ -55,6 +55,7 @@ export component HouseCameraCard inherits Card {
     in property <string> action;
     // In place of the action.
     in property <[string]> buttons;
+    in property <int> asked: -1;
     callback action-clicked();
     callback button-clicked(int);
     height: 2 * Grid.card-height + Grid.card-gap;
@@ -101,6 +102,7 @@ export component HouseCameraCard inherits Card {
         y: parent.height - 12px - self.height;
         width: root.width - self.x - 12px;
         labels: root.buttons;
+        asked: root.asked;
         clicked(n) => {
             root.button-clicked(n);
         }

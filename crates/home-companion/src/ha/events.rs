@@ -24,8 +24,9 @@
 //!     - {id: later, label: In an hour}
 //! ```
 //!
-//! A touch on a button takes the card away and fires `home_companion_card_action` ([`card_action_data`]).
-//! The body calls nothing by itself: what a button does is the automation's.
+//! A touch on a button fires `home_companion_card_action` ([`card_action_data`]) and, once Home
+//! Assistant has it, takes the card away. The body calls nothing by itself: what a button does is the
+//! automation's.
 //!
 //! `home_companion_card_dismiss` with `id` takes a card away.
 //!
@@ -46,9 +47,12 @@ pub const CARD_EVENT: &str = "home_companion_card";
 pub const DISMISS_EVENT: &str = "home_companion_card_dismiss";
 /// The event type the body fires when the user taps OK on one of Home Assistant's cards.
 pub const CARD_OK_EVENT: &str = "home_companion_card_ok";
-/// The event type the body fires when the user touches a button of a card, news for this long.
+/// The event type the body fires when the user touches a button of a card.
 pub const CARD_ACTION_EVENT: &str = "home_companion_card_action";
-pub const CARD_ACTION_FRESH: Duration = Duration::from_secs(60);
+/// The card waits this long for Home Assistant to say that it has the event, and says that it has not.
+pub const CARD_ACTION_WAIT: Duration = Duration::from_secs(5);
+/// Later than this the event is not sent: less than the wait, so none goes after the card has said no.
+pub const CARD_ACTION_FRESH: Duration = Duration::from_secs(4);
 pub const SCREEN_EVENT: &str = "home_companion_screen";
 /// The event type the body fires when a conversation starts and ends.
 pub const CONVERSATION_EVENT: &str = "home_companion_conversation";
@@ -102,6 +106,15 @@ pub struct CardButton {
     pub label: String,
 }
 
+/// Why Home Assistant does not have an event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NotFired {
+    /// It is away, or did not answer in time.
+    Away,
+    /// It fires events for administrators only.
+    Refused,
+}
+
 /// What an event asks.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CardEvent {
@@ -132,12 +145,21 @@ fn pose_name(s: &str) -> Option<String> {
     .then(|| s.to_string())
 }
 
+/// Plain words on one line, `max` letters at most: the marks of a text made for elsewhere (an AI's
+/// Markdown) would be read as they are.
 fn clipped(s: &str, max: usize) -> String {
-    let s = s.trim();
+    let marks = |c: char| matches!(c, '*' | '#' | '_' | '`');
+    let bare = s.replace(marks, "");
+    let s = bare.split_whitespace().collect::<Vec<_>>().join(" ");
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", s[..i].trim_end()),
-        None => s.to_string(),
+        None => s,
     }
+}
+
+/// [`clipped`], if there is any word in it.
+fn words(s: &str, max: usize) -> Option<String> {
+    Some(clipped(s, max)).filter(|s| !s.is_empty())
 }
 
 /// The buttons of a card's data: those that are not well made, and those after the third, are left out.
@@ -149,7 +171,7 @@ fn buttons(data: &Value) -> Vec<CardButton> {
         };
         Some(CardButton {
             id: pose_name(s("id")?)?,
-            label: clipped(s("label")?, MAX_LABEL),
+            label: words(s("label")?, MAX_LABEL)?,
         })
     };
     let all = data.get("buttons").and_then(Value::as_array);
@@ -180,8 +202,8 @@ pub fn parse(msg: &Value, device: &str) -> Option<CardEvent> {
     match ev.get("event_type")?.as_str()? {
         CARD_EVENT => Some(CardEvent::Show(HaCard {
             id: s("id").map(String::from),
-            title: s("title").map(|t| clipped(t, MAX_TITLE)),
-            text: clipped(s("text")?, MAX_TEXT),
+            title: s("title").and_then(|t| words(t, MAX_TITLE)),
+            text: words(s("text")?, MAX_TEXT)?,
             icon: s("icon")
                 .filter(|i| i.starts_with("mdi:"))
                 .map(String::from),
@@ -494,6 +516,17 @@ mod tests {
                 .buttons
                 .is_empty()
         );
+
+        // Plain words on one line, whoever wrote them; nothing left, nothing shown.
+        let c = card(
+            json!({"id": "x", "title": "# Bins", "text": "**Glass**\n\ttonight, `at` _nine_ ",
+            "buttons": [b("a", "*Out*\nnow"), b("b", "**")]}),
+        );
+        assert_eq!(c.title.as_deref(), Some("Bins"));
+        assert_eq!(c.text, "Glass tonight, at nine");
+        assert_eq!(made(&c), [("a".into(), "Out now".into())]);
+        let empty = json!({"event": {"event_type": CARD_EVENT, "data": {"text": "**\n"}}});
+        assert_eq!(parse(&empty, "Alfred"), None);
 
         let sound = |v: Value| card(json!({"text": "t", "sound": v})).sound;
         assert_eq!(sound(json!("doorbell")), CardSound::Doorbell);

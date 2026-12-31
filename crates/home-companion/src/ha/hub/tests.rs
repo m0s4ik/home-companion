@@ -593,6 +593,13 @@ fn a_call_while_offline_fails_at_once_and_the_rest_waits() {
             data: json!({}),
         })
         .unwrap();
+    let ask = |id| HubCmd::Ask {
+        id,
+        event_type: "home_companion_card_action".into(),
+        data: json!({}),
+        until: Instant::now() + Duration::from_secs(4),
+    };
+    cmd_tx.send(ask(4)).unwrap();
     cmd_tx.send(HubCmd::Catalog).unwrap();
     let mut backlog = VecDeque::new();
     assert!(drain_offline(&cmd_rx, &mut backlog, &tx));
@@ -604,6 +611,8 @@ fn a_call_while_offline_fails_at_once_and_the_rest_waits() {
             ..
         })
     ));
+    let done = Err(events::NotFired::Away);
+    assert_eq!(rx.try_recv(), Ok(HubMsg::Fired { id: 4, done }));
     assert_eq!(backlog, [HubCmd::Quiet(true), HubCmd::Catalog]);
     drop(cmd_tx);
     assert!(
@@ -666,6 +675,47 @@ fn an_event_too_late_is_not_sent() {
     tx.send(fresh("ringing", -1)).unwrap();
     tx.send(fresh("snoozed", 60)).unwrap();
     assert_eq!(fired()["state"], "snoozed");
+
+    // A card's button: whoever asked is told, too late too, and then it is not sent.
+    let ask = |id, late: bool| HubCmd::Ask {
+        id,
+        event_type: "home_companion_card_action".into(),
+        data: json!({"id": "washing", "action": id}),
+        until: match late {
+            true => Instant::now() - Duration::from_millis(1),
+            false => Instant::now() + Duration::from_secs(4),
+        },
+    };
+    let answer = || {
+        loop {
+            let m = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if let HubMsg::Fired { id, done } = m {
+                break (id, done);
+            }
+        }
+    };
+    tx.send(ask(1, true)).unwrap();
+    assert_eq!(answer(), (1, Err(events::NotFired::Away)));
+    for (n, success, done) in [
+        (2, true, Ok(())),
+        (3, false, Err(events::NotFired::Refused)),
+    ] {
+        tx.send(ask(n, false)).unwrap();
+        let m = loop {
+            let m = read_frame(&mut s, &mut buf);
+            if m["type"] == "fire_event" {
+                break m;
+            }
+        };
+        let data = json!({"id": "washing", "action": n, "device": "Alfred"});
+        assert_eq!(m["event_data"], data);
+        let error = json!({"code": "unauthorized", "message": "Unauthorized"});
+        send(
+            &mut s,
+            &json!({"id": m["id"], "type": "result", "success": success, "error": error}),
+        );
+        assert_eq!(answer(), (n, done));
+    }
     drop((tx, rx));
     let _ = std::fs::remove_dir_all(&dir);
 }

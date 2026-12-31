@@ -32,6 +32,8 @@ export struct CardRow {
     picture: bool,
     // Up to three words, each a button in place of the OK; drawn on a `tall` card.
     buttons: [string],
+    // The one touched, while Home Assistant is told (-1: none).
+    asked: int,
 }
 
 export global HomeState {

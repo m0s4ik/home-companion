@@ -134,8 +134,10 @@ export component InfoCard inherits Card {
 }
 
 // The buttons of a card, side by side from the right, all as wide: a word too long for its own is cut.
+// `asked`: the one touched keeps its colour, the others step back, until it is known what became of it.
 export component CardButtons inherits Rectangle {
     in property <[string]> labels;
+    in property <int> asked: -1;
     callback clicked(int);
     property <length> gap: 12px;
     property <length> each: min(300px, (root.width - (root.labels.length - 1) * root.gap) / max(1, root.labels.length));
@@ -146,12 +148,15 @@ export component CardButtons inherits Rectangle {
         height: 64px;
         border-radius: self.height / 2;
         border-width: 2px;
-        border-color: Theme.text.with-alpha(0.28);
-        background: touch.pressed ? Theme.surface-2 : transparent;
+        border-color: root.asked == n ? Theme.accent : Theme.text.with-alpha(root.asked < 0 ? 0.28 : 0.12);
+        background: touch.pressed || root.asked == n ? Theme.surface-2 : transparent;
         accessible-role: button;
         accessible-label: label;
+        accessible-enabled: root.asked < 0;
         accessible-action-default => {
-            root.clicked(n);
+            if (root.asked < 0) {
+                root.clicked(n);
+            }
         }
         Text {
             x: 14px;
@@ -160,12 +165,13 @@ export component CardButtons inherits Rectangle {
             text: label;
             font-size: Fit.text(24px);
             font-weight: 500;
-            color: Theme.text;
+            color: root.asked < 0 ? Theme.text : root.asked == n ? Theme.accent : Theme.text-3;
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
         }
         touch := TouchArea {
+            enabled: root.asked < 0;
             clicked => {
                 Feedback.tap();
                 root.clicked(n);
@@ -182,6 +188,7 @@ export component ButtonsCard inherits Card {
     in property <string> title;
     in property <string> text;
     in property <[string]> buttons;
+    in property <int> asked: -1;
     callback button-clicked(int);
     height: 2 * Grid.card-height + Grid.card-gap;
     Icon {
@@ -217,6 +224,7 @@ export component ButtonsCard inherits Card {
         y: parent.height - 12px - self.height;
         width: parent.width - 24px;
         labels: root.buttons;
+        asked: root.asked;
         clicked(n) => {
             root.button-clicked(n);
         }

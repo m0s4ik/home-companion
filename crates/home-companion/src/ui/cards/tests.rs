@@ -79,6 +79,7 @@ fn most_urgent_first_three_at_most() {
         panel: None,
         cameras: &[],
         buttons: &[],
+        asked: &[],
         messages: &msgs,
         mirror: None,
         ready: None,

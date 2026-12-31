@@ -137,7 +137,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 268] = [
+pub const DEMO_STATES: [&str; 270] = [
     "home",
     "cards",
     "cards-setup",
@@ -405,6 +405,8 @@ pub const DEMO_STATES: [&str; 268] = [
     "home-card-buttons",
     "home-card-urgent",
     "home-card-buttons-locked",
+    "home-card-asked",
+    "home-card-failed",
     "settings-volume-night",
 ];
 
@@ -508,6 +510,8 @@ impl Demo {
             "home-card-buttons"
             | "home-card-urgent"
             | "home-card-buttons-locked"
+            | "home-card-asked"
+            | "home-card-failed"
             | "camera-card"
             | "camera-card-away"
             | "camera-card-long"

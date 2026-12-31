@@ -51,6 +51,7 @@ macro_rules! methods {
                             .map(|b| b.as_str().into())
                             .collect::<Vec<slint::SharedString>>()
                     ),
+                    asked: c.asked.map_or(-1, |n| n as i32),
                 })
                 .collect();
             let state = self.global::<$m::HomeState>();

@@ -446,6 +446,8 @@ pub struct Ui<S: Screen> {
     choice: RefCell<Choice>,
     /// The kinds of the cards on the home, in order (what an OK on card `i` means).
     card_kinds: RefCell<Vec<&'static str>>,
+    /// The same cards as they were drawn, for the touches on Home Assistant's.
+    card_spots: RefCell<Vec<home_ui::Spot>>,
     /// The setup of Home Assistant (crate::ha::setup) and what its page shows.
     ha_setup: RefCell<Option<crate::ha::setup::Setup>>,
     ha_page: RefCell<ha_ui::HaPage>,
@@ -805,6 +807,7 @@ impl<S: Screen> Ui<S> {
             hub_tx: RefCell::new(None),
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
+            card_spots: RefCell::new(Vec::new()),
             ha_setup: RefCell::new(None),
             ha_page: RefCell::new(ha_ui::HaPage::default()),
             usage_estimate: RefCell::new(None),
