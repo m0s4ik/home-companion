@@ -299,7 +299,8 @@ its ring and the gold fill) and No stays a target that wins.
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
   ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
-  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
+  the alarm: off, 15 or 30 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
@@ -422,6 +423,10 @@ its ring and the gold fill) and No stays a target that wins.
   animations ([characters/README.md](../characters/README.md)) it falls asleep (`fall_asleep`), then breathes once a
   minute (`sleeping`, nothing redraws in between), and a touch or the morning plays `wake_from_sleep` before the
   home. A touch shows the normal home for the awake time; the backlight never goes above the night levels.
+- **Light before the alarm** (off by default): the night's layout, by day too, and over it a sun that comes up behind the
+  bottom edge of the column: a dark red glow, then orange, at the alarm a pale gold that fills the column. The clock and
+  its line go from `night` to `text`. The character sleeps on; little of the glow falls on him. One step every five
+  seconds.
 - **Screen off**: Vol+ with Vol− (outside Home Assistant's view) puts the backlight to 0 until a touch, a key, the
   wake word or a finished timer; a key press that only wakes the screen is not a volume step.
 - **Volume**: a 360 x 56 HUD **top right**, next to the keys (on the ThinkSmart View, mounted at 270 degrees, they are

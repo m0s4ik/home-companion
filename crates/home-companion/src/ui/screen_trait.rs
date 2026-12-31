@@ -151,6 +151,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_still(&self, still: bool);
     /// Night mode: on, its one line ("" none), whether that line is an alarm.
     fn set_night(&self, on: bool, line: &str, alarm: bool);
+    fn set_sunrise(&self, t: f32);
     fn set_heard(&self, s: &str);
     fn set_answer(&self, s: &str);
     fn set_wave(&self, bars: &[f32]);
@@ -318,8 +319,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_alarm_delete(&self, f: impl Fn(u32) + 'static);
     fn on_snoozed(&self, f: impl Fn() + 'static);
     /// How the alarms wake somebody, and its minutes in words.
-    fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str);
+    fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str, sunrise: &str);
     fn get_alarm_manner(&self) -> crate::alarms::Manner;
+    fn on_sunrise_step(&self, f: impl Fn(i32) + 'static);
     fn on_rising_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_snooze_step(&self, f: impl Fn(i32) + 'static);
     fn on_notice_ok(&self, f: impl Fn() + 'static);

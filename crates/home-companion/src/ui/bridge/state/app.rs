@@ -95,6 +95,7 @@ macro_rules! methods {
                 undo,
                 snooze,
                 alarm_rising,
+                sunrise,
                 timer_finished,
                 touch_to_stop,
                 section_device,
@@ -313,6 +314,9 @@ macro_rules! methods {
             state.set_night(on);
             state.set_night_line(line.into());
             state.set_night_alarm(alarm);
+        }
+        fn set_sunrise(&self, t: f32) {
+            self.global::<$m::AppState>().set_sunrise(t)
         }
         fn set_heard(&self, s: &str) {
             self.global::<$m::AppState>().set_heard(s.into())

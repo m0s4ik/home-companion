@@ -868,9 +868,10 @@ impl<S: Screen> Ui<S> {
         if self.desk.borrow_mut().ha_cards.expire(now) {
             self.refresh_home();
         }
+        let lighter = self.tick_sunrise();
         if self.update_night(now) {
             self.show(self.phase.get());
-        } else if !self.frame_timer.running() {
+        } else if lighter || !self.frame_timer.running() {
             self.step();
         }
         let (wday, day, month, hour, minute) = local_now();

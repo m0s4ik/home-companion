@@ -79,7 +79,11 @@ impl<S: Screen> Ui<S> {
     pub(super) fn show_alarm_manner(&self, m: Manner) {
         let l = self.locale.borrow();
         let minutes = |n: u32| l.text("n_minutes").replace("{n}", &n.to_string());
-        self.screen.set_alarm_manner(m, &minutes(m.snooze));
+        let sunrise = match m.sunrise {
+            0 => l.text("sunrise_off").to_string(),
+            n => minutes(n),
+        };
+        (self.screen).set_alarm_manner(m, &minutes(m.snooze), &sunrise);
     }
 
     /// The settings changed since the last write, written now.

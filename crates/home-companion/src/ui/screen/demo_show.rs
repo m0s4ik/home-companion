@@ -250,7 +250,12 @@ impl<S: Screen> Ui<S> {
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
-        self.screen.set_clock(if d.night {
+        let minutes = 30 + (d.sunrise * 30.0) as u32;
+        let dawn = format!("{:02}:{:02}", 6 + minutes / 60, minutes % 60);
+        self.screen.set_sunrise(d.sunrise);
+        self.screen.set_clock(if d.sunrise > 0.0 {
+            &dawn
+        } else if d.night {
             "23:48"
         } else if d.evening {
             "19:10"

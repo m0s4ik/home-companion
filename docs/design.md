@@ -446,6 +446,13 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   wake. The bell starts 18 dB softer, so never under the lowest step, and rises to the volume in half a minute, one ring
   at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
   of the device and do not rise.
+- **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where
+  somebody else may sleep; `ui/screen/sunrise_ui.rs`): on the night's layout a sun comes up in warm colours while the
+  backlight goes from dim to full, over the ceilings of the night and of do not disturb. It is worked out every second
+  from the list of the alarms and drawn every five seconds, so an alarm deleted or moved takes it along. A touch, a
+  volume key or the screen put to sleep ends it for the alarms it was for; a conversation or a page only hides it; over
+  Home Assistant's view, the board or a mirrored screen there is none. Its light stays while the alarm rings. A suspended
+  device wakes for its start.
 - **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
   was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
   `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the

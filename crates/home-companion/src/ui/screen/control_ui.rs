@@ -173,7 +173,7 @@ impl<S: Screen> Ui<S> {
             let m = self.motion.borrow();
             m.awake.is_awake(now) || m.loading_until.is_some()
         };
-        let shown = night
+        let shown = (night || self.sunrise.at().is_some())
             && !awake
             && matches!(self.view.get(), Phase::Home | Phase::Offline)
             && self.screen.get_page() == "home";

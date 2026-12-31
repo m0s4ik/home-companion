@@ -68,6 +68,14 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_sunrise_step(move |by| {
+            if let Some(ui) = ui.upgrade() {
+                let mut m = ui.screen.get_alarm_manner();
+                m.sunrise = crate::alarms::step(&crate::alarms::SUNRISES, m.sunrise, by);
+                model::commit(&*ui, Change::Alarms(m));
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_rising_toggled(move |rising| {
             if let Some(ui) = ui.upgrade() {
                 let m = Manner {

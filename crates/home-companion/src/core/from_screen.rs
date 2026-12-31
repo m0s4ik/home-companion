@@ -263,7 +263,13 @@ impl Core {
         }
         let now = self.now();
         let reminder = self.watch.reminder.map(|t| t as f64);
-        let next = crate::suspend::next_ring(&self.d.timers, &self.d.alarms, reminder, now);
+        let next = crate::suspend::next_ring(
+            &self.d.timers,
+            &self.d.alarms,
+            self.watch.manner.sunrise,
+            reminder,
+            now,
+        );
         let alarm = crate::suspend::alarm_in(now, next);
         let dry = crate::suspend::dry_run();
         log::info!(

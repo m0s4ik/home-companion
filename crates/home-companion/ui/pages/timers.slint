@@ -103,7 +103,7 @@ export component TimersPage inherits Rectangle {
             }
             // How they ring, all of them.
             Group {
-                height: 2 * 76px;
+                height: 3 * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -130,6 +130,22 @@ export component TimersPage inherits Rectangle {
                     on: TimersState.rising;
                     toggled(v) => {
                         TimersState.rising-toggled(v);
+                    }
+                }
+                Row {
+                    y: 2 * 76px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.weather-sunset-up-24;
+                    label: AppState.t.sunrise;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 2 * 76px + 6px;
+                    font-size: Fit.text(28px);
+                    value: TimersState.sunrise-text;
+                    step(d) => {
+                        TimersState.sunrise-step(d);
                     }
                 }
             }

@@ -28,9 +28,19 @@ pub const EARLY: f64 = 10.0;
 pub const MIN_ALARM: u64 = 5;
 
 /// When the next timer or alarm rings, or the next reminder is due (`reminder`, the brain's), in
-/// seconds since the epoch, if any.
-pub fn next_ring(timers: &Timers, alarms: &Alarms, reminder: Option<f64>, now: f64) -> Option<f64> {
-    let alarm = alarms.next_ring(now as i64).map(|t| t as f64);
+/// seconds since the epoch, if any. An alarm with a sunrise counts from the start of it, if that
+/// is still to come (`sunrise`, minutes).
+pub fn next_ring(
+    timers: &Timers,
+    alarms: &Alarms,
+    sunrise: u32,
+    reminder: Option<f64>,
+    now: f64,
+) -> Option<f64> {
+    let alarm = alarms.next_ring(now as i64).map(|t| {
+        let light = t as f64 - sunrise as f64 * 60.0;
+        if light > now { light } else { t as f64 }
+    });
     timers
         .next_due()
         .into_iter()
@@ -132,22 +142,29 @@ mod tests {
         // Seconds into the minute do not move it.
         let now = t as f64 + 20.5;
         let at = Some(t as f64 + 3600.0);
-        assert_eq!(next_ring(&timers, &alarms, None, now), at);
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), at);
         // With a timer too, the first of the two.
         timers.start_local(None, 7200, now);
-        assert_eq!(next_ring(&timers, &alarms, None, now), at);
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), at);
         timers.start_local(None, 60, now);
-        assert_eq!(next_ring(&timers, &alarms, None, now), Some(now + 60.0));
+        assert_eq!(next_ring(&timers, &alarms, 0, None, now), Some(now + 60.0));
+        // With a sunrise, at its start; if that is past, at the alarm.
+        let none = Timers::in_memory();
+        assert_eq!(
+            next_ring(&none, &alarms, 30, None, now),
+            at.map(|t| t - 1800.0)
+        );
+        assert_eq!(next_ring(&none, &alarms, 30, None, now + 1800.0), at);
         // An alarm that is off wakes nobody.
         alarms.set_on(id, false);
-        assert_eq!(next_ring(&Timers::in_memory(), &alarms, None, now), None);
+        assert_eq!(next_ring(&Timers::in_memory(), &alarms, 0, None, now), None);
         // A reminder does, but not one whose time has passed.
         let none = Timers::in_memory();
         assert_eq!(
-            next_ring(&none, &alarms, Some(now + 9.0), now),
+            next_ring(&none, &alarms, 0, Some(now + 9.0), now),
             Some(now + 9.0)
         );
-        assert_eq!(next_ring(&none, &alarms, Some(now - 9.0), now), None);
+        assert_eq!(next_ring(&none, &alarms, 0, Some(now - 9.0), now), None);
     }
 
     #[test]

@@ -85,18 +85,24 @@ macro_rules! methods {
         fn on_snoozed(&self, f: impl Fn() + 'static) {
             self.global::<$m::TimersState>().on_snoozed(f)
         }
-        fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str) {
+        fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str, sunrise: &str) {
             let state = self.global::<$m::TimersState>();
             state.set_snooze(m.snooze as i32);
             state.set_snooze_text(snooze.into());
             state.set_rising(m.rising);
+            state.set_sunrise(m.sunrise as i32);
+            state.set_sunrise_text(sunrise.into());
         }
         fn get_alarm_manner(&self) -> crate::alarms::Manner {
             let state = self.global::<$m::TimersState>();
             crate::alarms::Manner {
                 snooze: state.get_snooze().max(0) as u32,
                 rising: state.get_rising(),
+                sunrise: state.get_sunrise().max(0) as u32,
             }
+        }
+        fn on_sunrise_step(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::TimersState>().on_sunrise_step(f)
         }
         fn on_rising_toggled(&self, f: impl Fn(bool) + 'static) {
             self.global::<$m::TimersState>().on_rising_toggled(f)

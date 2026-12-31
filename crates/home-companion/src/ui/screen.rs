@@ -71,6 +71,7 @@ pub mod samples;
 mod settings_ui;
 mod setup_ui;
 mod sounds_ui;
+mod sunrise_ui;
 mod update_ui;
 mod wire;
 pub use brain_ui::{NOTICE_SNOOZE_MIN, UNDO};
@@ -466,6 +467,10 @@ pub struct Ui<S: Screen> {
     /// The local hour the night's schedule reads instead of the clock (the tests, so that their
     /// outcome never depends on when they run; None: the clock).
     hour_for_tests: Cell<Option<u32>>,
+    /// The tests' wall clock, seconds since the epoch.
+    time_for_tests: Cell<Option<f64>>,
+    /// The light before an alarm.
+    sunrise: sunrise_ui::Sunrise,
     /// The sensors' last 24 hours, by entity.
     ha_curves: RefCell<HashMap<String, crate::ha::widgets::Curve>>,
     /// The board's notes (the brain's `notes` event), oldest first.
@@ -798,6 +803,8 @@ impl<S: Screen> Ui<S> {
             // The lib's tests live at noon from the start, whatever the clock says (the night's
             // schedule changes what shows and what may be asked between 23:00 and 07:00).
             hour_for_tests: Cell::new(if cfg!(test) { Some(12) } else { None }),
+            time_for_tests: Cell::new(None),
+            sunrise: Default::default(),
             widget_quotes: RefCell::new(widget_quotes),
             widget_currency: RefCell::new(widget_currency),
             widget_cities: RefCell::new(widget_cities),
@@ -1080,6 +1087,7 @@ impl<S: Screen> Ui<S> {
     pub fn step(&self) {
         let now = Instant::now();
         let night = self.desk.borrow().night_now;
+        let sunrise = self.sunrise.at();
         let (show, moving) = {
             let mut m = self.motion.borrow_mut();
             // "Casa" or a mirrored screen covers the home: the character stays still, the
@@ -1100,21 +1108,28 @@ impl<S: Screen> Ui<S> {
             if let Some(p) = self.desk.borrow().brightness_manual {
                 levels = manual_levels(self.opts.screen.levels, p);
             }
+            let full = levels.active;
             // Night, or do not disturb: the night's ceiling (the view excepted).
             if (night || self.dnd_on()) && !casa {
                 levels = levels.min(self.opts.screen.night_levels);
             }
             let level = if m.awake.is_asleep() && !casa {
                 0
+            } else if sunrise.is_some() && self.view.get() == Phase::Ringing {
+                // The light the sunrise came to.
+                full
             } else {
                 levels.level(dim_home, awake)
             };
-            (show, (m.seq.moving_now(now, awake), level))
+            (show, (m.seq.moving_now(now, awake), level, full))
         };
-        let (moving, level) = moving;
+        let (moving, level, full) = moving;
         if self.opts.demo.is_none() {
             super::backlight::set_screen_off(level == 0);
-            self.backlight_to(level);
+            match sunrise.filter(|_| level > 0 && self.desk.borrow().night_shown) {
+                Some(at) => self.sunrise_light(level, full, at),
+                None => self.backlight_to(level),
+            }
         }
         self.present(show);
         self.draw_lamp(now);
@@ -1376,7 +1391,11 @@ impl<S: Screen> Ui<S> {
             }
             UiCommand::Resumed => {
                 self.remote_suspended(false);
-                self.wake(WakeSource::Resume);
+                if self.woken_for_sunrise() {
+                    self.motion.borrow_mut().awake.end_sleep();
+                } else {
+                    self.wake(WakeSource::Resume);
+                }
                 self.screen.window().request_redraw();
             }
             UiCommand::NoticeStop => {

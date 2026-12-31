@@ -16,7 +16,7 @@ mod widgets;
 
 use std::path::{Path, PathBuf};
 
-use crate::alarms::{Manner, SNOOZES};
+use crate::alarms::{Manner, SNOOZES, SUNRISES};
 
 /// Settings → how readily the character answers to his wake word: a step around the cutoff the
 /// detector was made with (the configuration's `wake_word.cutoff`, else the model's manifest).
@@ -278,6 +278,7 @@ impl Settings {
         };
         let d = Manner::default();
         Manner {
+            sunrise: one_of("sunrise", &SUNRISES, d.sunrise),
             snooze: one_of("snooze", &SNOOZES, d.snooze),
             rising: (t.get("rising").and_then(|v| v.as_bool())).unwrap_or(d.rising),
         }
@@ -290,6 +291,7 @@ impl Settings {
             .unwrap_or_default();
         t.insert("snooze".into(), (m.snooze as i64).into());
         t.insert("rising".into(), m.rising.into());
+        t.insert("sunrise".into(), (m.sunrise as i64).into());
         self.save_logged("alarms", t.into());
     }
 

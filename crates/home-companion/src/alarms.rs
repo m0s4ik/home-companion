@@ -84,16 +84,20 @@ pub struct Manner {
     pub snooze: u32,
     /// The bell starts soft and rises to the volume of the alarm.
     pub rising: bool,
+    /// The screen turns light this many minutes before (0 = no).
+    pub sunrise: u32,
 }
 
 /// The minutes to choose from.
 pub const SNOOZES: [u32; 3] = [5, 10, 15];
+pub const SUNRISES: [u32; 3] = [0, 15, 30];
 
 impl Default for Manner {
     fn default() -> Manner {
         Manner {
             snooze: 10,
             rising: true,
+            sunrise: 0,
         }
     }
 }
