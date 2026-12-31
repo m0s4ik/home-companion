@@ -523,6 +523,10 @@ impl Core {
                 }
                 self.wave.clear();
                 self.set_phase(Phase::Speaking);
+                if self.checking.is_some() {
+                    // Called while he thought: silent until that is known.
+                    self.voice_down(true);
+                }
             }
             Some(_) => log::debug!("audio-start during an announcement: ignored"),
             None => {

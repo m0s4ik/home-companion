@@ -251,6 +251,25 @@ fn the_listening_sound_waits_for_a_pause() {
 }
 
 #[test]
+fn his_voice_before_the_name_is_not_the_users() {
+    let frame = |index| audio::CaptureFrame {
+        index,
+        samples: vec![0; 320].into(),
+        level: audio::Level::of(&[0; 320]),
+    };
+    // The wake thread's frames from before the detection, then those heard during the check.
+    let pre = crate::wake_thread::PRE_ROLL_FRAMES as u64;
+    let mut frames: Vec<_> = (0..pre + 20).map(frame).collect();
+    wake::from_the_name_on(&mut frames);
+    // 0.1 s before the detection: "turn off the light" said straight on is whole.
+    assert_eq!(frames[0].index, pre - 5);
+    assert_eq!(frames.len(), 25);
+    let mut few = vec![frame(0)];
+    wake::from_the_name_on(&mut few);
+    assert!(few.is_empty());
+}
+
+#[test]
 fn his_name_in_what_he_says() {
     let says = |text| wake::says_name("alfred", text);
     for yes in [

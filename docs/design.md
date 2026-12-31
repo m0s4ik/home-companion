@@ -375,8 +375,14 @@ poses, colours, phrases and sounds at run time.
   - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks a
     detection is ignored when his name is in what he says, also one letter away or across two words ("al freddo"), or
     when his words are not known yet (`says_name`): in the whole answer, because the moment a word is said is only
-    estimated. Else it needs the check, and without the helper is ignored. While the check runs (0.4 to 0.8 s) his voice is at a fifth, and the stop words
-    are not listened for. The detector already ran while he spoke, so only the check is new, once per detection.
+    estimated. Else it needs the check, and without the helper is ignored. While the check runs (0.4 to 0.8 s) his voice is silent, and the stop words
+    are not listened for: a detection that is dropped leaves a hole that long in the answer. The detector already ran
+    while he spoke, so only the check is new, once per detection.
+  - **His voice before the new sentence**: who goes straight on ("Okay Alfred, turn off the light") must not lose a
+    word, so what is heard from 0.1 s before the detection is kept (it comes at most 0.1 s after the name, in the
+    synthetic voices measured) and the rest is left out. What remains of him is about 0.2 s, until the silence comes out
+    of the speaker, and the room's echo: less sound than begins a command for Home Assistant (0.3 s), and for the
+    reflexes it is in the end of the name (`WAKE_TAIL_S`).
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.

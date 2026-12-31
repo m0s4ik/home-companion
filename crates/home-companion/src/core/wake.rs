@@ -134,12 +134,12 @@ impl Core {
         text.is_empty() || says_name(&name, &text)
     }
 
-    /// His voice down while a wake word heard over it is checked: who called is heard better, and
-    /// knows at once. It comes back if the check drops the detection.
-    fn voice_down(&self, down: bool) {
+    /// His voice silent while a wake word heard over it is checked: the microphone then hears only
+    /// who called, who may go straight on. It comes back if the check drops the detection.
+    pub(super) fn voice_down(&self, down: bool) {
         let answer = self.conv.as_ref().and_then(|c| c.stream.as_ref());
         for s in answer.into_iter().chain(&self.replay) {
-            s.set_gain(if down { CHECKED_GAIN } else { 1.0 });
+            s.set_gain(if down { 0.0 } else { 1.0 });
         }
     }
 
@@ -403,6 +403,9 @@ impl Core {
             louder.map_or(String::new(), |t| format!(", louder {t:?}"))
         );
         if keep {
+            if c.over_voice {
+                from_the_name_on(&mut c.frames);
+            }
             self.nearest_kept(c);
             return;
         }
@@ -540,8 +543,16 @@ pub(super) const ECHO_BEFORE_S: f32 = 2.0;
 
 pub(super) const ECHO_AFTER_S: f32 = 3.0;
 
-/// The character's voice while a wake word heard over it is checked.
-const CHECKED_GAIN: f32 = 0.2;
+/// Of the frames from before a detection, those that may hold words said right after the name: the
+/// detector fires up to 0.1 s after it.
+const AFTER_NAME_FRAMES: usize = 5;
+
+/// The frames from a detection over his voice, without those from before the end of the name: they
+/// hold his voice, not yet silent, and nothing of what the user goes on to say.
+pub(super) fn from_the_name_on(frames: &mut Vec<CaptureFrame>) {
+    let his = crate::wake_thread::PRE_ROLL_FRAMES - AFTER_NAME_FRAMES;
+    frames.drain(..his.min(frames.len()));
+}
 
 /// The character's name (`name`, the wake phrase's last word) can be heard in `text` said aloud: in
 /// a word, one letter away, or across words ("al freddo" for "alfred").

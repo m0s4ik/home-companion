@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The wake word while the character thinks or speaks (I01-I17): it stops his answer and he
+//! The wake word while the character thinks or speaks (I01-I14): it stops his answer and he
 //! listens, except over his own name, an announcement, a call or a question that waits for a yes.
 //! The core in-process against the fake Home Assistant, as in scenarios.rs.
 
