@@ -3,6 +3,7 @@
 
 //! The commands the body understands by itself: judged, held or sent on, and done.
 
+use super::by_voice::Which;
 use super::*;
 
 /// The words of `language` in `dir` (None: no such folder, the keys are said; tests).
@@ -353,6 +354,10 @@ impl Core {
                 | Reflex::SoundsTimer { .. },
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
+            // Nothing was ringing: "rimanda" is about something else.
+            (Reflex::Snooze { .. }, _) if self.rang.is_empty() => {
+                self.release(true, "nothing was ringing")
+            }
             // Nobody to answer, no call to close: the words are for Home Assistant.
             (Reflex::IntercomReply, _) if !self.intercom.can_reply(Instant::now()) => {
                 self.release(true, "nobody to answer")
@@ -669,16 +674,12 @@ impl Core {
                 let time = format!("{hour:02}:{minute:02}");
                 self.reflex_text("reflex_alarm_set", &[("time", &time)])
             }
-            // The one that just rang and is to ring again, before those of tomorrow.
-            Reflex::AlarmCancel if !self.d.timers.snoozed().is_empty() => {
-                let time = self.d.timers.snoozed()[0].time.clone();
-                self.drop_snoozed(&time);
-                self.reflex_text("reflex_alarm_cancelled", &[("time", &time)])
-            }
-            Reflex::AlarmCancel => {
-                let next = self.d.alarms.next(self.now() as i64).map(|(a, _)| a.id);
-                self.quiet_reflex(next)
-            }
+            Reflex::AlarmCancel => self.quiet_reflex(Which::Next),
+            Reflex::AlarmCancelAt { hour, minute } => self.quiet_reflex(Which::At(*hour, *minute)),
+            Reflex::AlarmSkip => self.quiet_reflex(Which::Coming),
+            Reflex::AlarmSkipTomorrow => self.quiet_reflex(Which::Tomorrow),
+            Reflex::AlarmList => self.alarm_list_reflex(),
+            Reflex::Snooze { minutes } => self.snooze_reflex(*minutes),
             Reflex::VolumeUp | Reflex::VolumeDown => {
                 let dir = if cmd == Reflex::VolumeUp { 1 } else { -1 };
                 // Two steps: a spoken "alza" should be heard.
@@ -815,7 +816,13 @@ impl Core {
             Reflex::Time => Some("time"),
             Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
             Reflex::AlarmSet { .. } => Some("alarm_set"),
-            Reflex::TimerCancel { .. } | Reflex::AlarmCancel => Some("cancelled"),
+            Reflex::Snooze { .. } => Some("alarm_set"),
+            Reflex::AlarmList => Some("done"),
+            Reflex::TimerCancel { .. }
+            | Reflex::AlarmCancel
+            | Reflex::AlarmCancelAt { .. }
+            | Reflex::AlarmSkip
+            | Reflex::AlarmSkipTomorrow => Some("cancelled"),
             // Soft and low: the screen goes dark, the evening goes quiet.
             Reflex::Silence | Reflex::No | Reflex::ScreenOff | Reflex::GoodNight => Some("silence"),
             // The countdown ticks on the camera page.

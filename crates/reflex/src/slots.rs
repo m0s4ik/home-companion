@@ -21,6 +21,34 @@ pub struct Slots {
     /// The `{sleep}` slot: the background sounds' sleep timer, only the [`SLEEP_MINUTES`]
     /// ("mezz'ora", "un'ora", "novanta minuti").
     pub sleep: Vec<(String, u64)>,
+    /// The `{snooze}` slot: [`SNOOZE_MINUTES`] ("dieci minuti").
+    pub snooze: Vec<(String, u64)>,
+    /// The `{time:of}` slot: the `times` in steps of five minutes, as an alarm that is there is
+    /// named ("delle sette e mezza", "at half past seven"). Italian and English only. Without
+    /// those that are only of the morning: who says "delle sette" may mean 19:00.
+    pub times_of: Vec<(String, (u8, u8))>,
+}
+
+/// How long a ringing alarm is put off by voice, in minutes: what the settings offer (the body's
+/// `alarms::SNOOZES`, a test there keeps them the same).
+pub const SNOOZE_MINUTES: [u32; 3] = [5, 10, 15];
+
+fn snooze(number: fn(u32) -> String, minutes: &str) -> Vec<(String, u64)> {
+    (SNOOZE_MINUTES.iter())
+        .map(|m| (format!("{} {minutes}", number(*m)), *m as u64 * 60))
+        .collect()
+}
+
+/// The times in steps of five minutes (none that ends in `morning`), with `name` for how each is said of an alarm.
+fn times_of(
+    times: &[(String, (u8, u8))],
+    morning: &[&str],
+    name: impl Fn(&str) -> String,
+) -> Vec<(String, (u8, u8))> {
+    (times.iter())
+        .filter(|(s, (h, m))| m % 5 == 0 && !(*h < 12 && morning.iter().any(|p| s.ends_with(p))))
+        .map(|(s, t)| (name(s), *t))
+        .collect()
 }
 
 /// The background sounds' sleep timer by voice: the choices the screen offers (the body's
@@ -248,6 +276,15 @@ fn italian() -> Slots {
     Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, it_number, "minuti"),
+        snooze: snooze(it_number, "minuti"),
+        times_of: times_of(&t, &[" di mattina", " di notte"], |s| {
+            // "alle sette", "all'una", "a mezzanotte".
+            match (s.strip_prefix("all"), s.strip_prefix("a ")) {
+                (Some(rest), _) => format!("dell{rest}"),
+                (_, Some(rest)) => format!("di {rest}"),
+                _ => s.to_string(),
+            }
+        }),
         durations: d,
         times: t,
         percents: p,
@@ -379,6 +416,8 @@ fn english() -> Slots {
     Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, en_number, "minutes"),
+        snooze: snooze(en_number, "minutes"),
+        times_of: times_of(&t, &[" in the morning"], str::to_string),
         durations: d,
         times: t,
         percents: p,
@@ -575,6 +614,8 @@ fn dutch() -> Slots {
     Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, nl_number, "minuten"),
+        snooze: snooze(nl_number, "minuten"),
+        times_of: Vec::new(),
         durations: d,
         times: t,
         percents: p,
@@ -792,6 +833,8 @@ fn german() -> Slots {
     Slots {
         whole_durations: whole(&d),
         sleep: sleep(&d, de_number, "minuten"),
+        snooze: snooze(de_number, "minuten"),
+        times_of: Vec::new(),
         durations: d,
         times: t,
         percents: p,

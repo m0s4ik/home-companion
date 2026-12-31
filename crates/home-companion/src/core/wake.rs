@@ -496,10 +496,7 @@ impl Core {
         self.last_wake = Some((d.name.clone(), d.probability));
         match self.phase {
             Phase::Home | Phase::Offline | Phase::Error => self.start_conversation(Trigger::Wake),
-            Phase::Ringing => {
-                self.stop_bell();
-                self.start_conversation(Trigger::Wake);
-            }
+            Phase::Ringing => self.talk_over_the_bell(Trigger::Wake),
             _ if self.interruptible() => self.interrupt(),
             _ => log::debug!("wake word ignored in {}", self.phase.name()),
         }

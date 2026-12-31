@@ -689,6 +689,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The minutes the voice knows are those of the settings.
+    #[test]
+    fn the_snooze_said_and_chosen() {
+        assert_eq!(SNOOZES, reflex::grammar::SNOOZE_MINUTES);
+    }
+
     #[test]
     fn next_alarm_within_hours() {
         let mut a = Alarms::in_memory();

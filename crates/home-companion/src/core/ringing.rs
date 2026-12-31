@@ -21,6 +21,14 @@ pub(super) struct Watch {
     pub(super) reminder: Option<i64>,
 }
 
+/// A timer or an alarm that was ringing when the user began to talk.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Rang {
+    /// As the timer's; an alarm's is its time.
+    pub(super) name: Option<String>,
+    pub(super) alarm: bool,
+}
+
 /// The time jumped if the wall clock moved this much more, or less, than the steady one (which
 /// stands still while the device sleeps), in seconds.
 const JUMP: f64 = 30.0;
@@ -312,28 +320,62 @@ impl Core {
         }
     }
 
+    fn what_rings(&self) -> Vec<Rang> {
+        (self.ringing.iter())
+            .filter_map(|id| self.d.timers.get(id))
+            .map(|t| Rang {
+                name: t.name.clone(),
+                alarm: t.alarm,
+            })
+            .collect()
+    }
+
+    /// The wake word, or Talk, over what rings: it stops, and is remembered until the conversation
+    /// is over ([`Core::rang_is_over`]), for "snooze" and "five more minutes".
+    pub(super) fn talk_over_the_bell(&mut self, trigger: Trigger) {
+        let rang = self.what_rings();
+        self.stop_bell();
+        self.start_conversation(trigger);
+        self.rang = rang;
+    }
+
+    /// Nothing is said any more about what rang: it stays stopped, whatever was said or understood,
+    /// an alarm too. The one place that decides it.
+    pub(super) fn rang_is_over(&mut self) {
+        if !self.rang.is_empty() && !self.phase.in_conversation() {
+            log::info!(event = "rang_over", n = self.rang.len(); "what rang before the conversation stays stopped");
+            self.rang.clear();
+        }
+    }
+
     /// "Snooze", "+1 minute": what rings stops, and each rings again as what it is.
     pub(super) fn snooze(&mut self) {
         if self.phase != Phase::Ringing {
             return;
         }
-        let rang: Vec<(Option<String>, bool)> = (self.ringing.iter())
-            .filter_map(|id| self.d.timers.get(id))
-            .map(|t| (t.name.clone(), t.alarm))
-            .collect();
+        let rang = self.what_rings();
         self.stop_bell();
+        self.ring_again(rang, None);
+    }
+
+    /// Each rings again as what it is after so many minutes; None: a timer in one, an alarm after
+    /// those chosen. After how long the first does, in seconds.
+    pub(super) fn ring_again(&mut self, rang: Vec<Rang>, minutes: Option<u32>) -> Option<u64> {
         let now = self.now();
-        for (name, alarm) in rang {
-            let (id, seconds) = if alarm {
-                let s = self.watch.manner.snooze as u64 * 60;
-                let name = name.unwrap_or_default();
-                (self.d.timers.snooze_alarm(name, s, now), s)
+        let mut first = None;
+        for Rang { name, alarm } in rang {
+            let or = if alarm { self.watch.manner.snooze } else { 1 };
+            let seconds = u64::from(minutes.unwrap_or(or)) * 60;
+            first = Some(first.map_or(seconds, |f: u64| f.min(seconds)));
+            let id = if alarm {
+                (self.d.timers).snooze_alarm(name.unwrap_or_default(), seconds, now)
             } else {
-                (self.d.timers.start_local(name, 60, now), 60)
+                self.d.timers.start_local(name, seconds, now)
             };
             log::info!(event = "timer_snoozed", id = id.as_str(), alarm = alarm, seconds = seconds; "{id} rings again in {seconds} s");
         }
         self.refresh_rows(true);
+        first
     }
 
     /// The alarm of this time is gone, or off: it does not ring again if it was snoozed.

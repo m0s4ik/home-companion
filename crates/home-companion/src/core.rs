@@ -419,6 +419,8 @@ pub struct Core {
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
     watch: ringing::Watch,
+    /// What was ringing when this conversation began (ringing.rs).
+    rang: Vec<ringing::Rang>,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -605,6 +607,7 @@ impl Core {
             last_rows: Vec::new(),
             alarm_until: None,
             watch: Default::default(),
+            rang: Vec::new(),
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -718,6 +721,7 @@ impl Core {
         let mut next_tick = Instant::now() + second;
         let mut next_wave = Instant::now() + frame;
         while !self.quit {
+            self.rang_is_over();
             let now = Instant::now();
             let mut until = next_tick;
             if self.phase.in_conversation() {

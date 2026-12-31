@@ -17,10 +17,7 @@ impl Core {
                 Phase::Home | Phase::Offline | Phase::Error => {
                     self.start_conversation(Trigger::Talk)
                 }
-                Phase::Ringing => {
-                    self.stop_bell();
-                    self.start_conversation(Trigger::Talk);
-                }
+                Phase::Ringing => self.talk_over_the_bell(Trigger::Talk),
                 _ => {}
             },
             UiEvent::Stop => {

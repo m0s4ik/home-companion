@@ -100,6 +100,13 @@ alarm_set = [
     "sveglia {time}",
 ]
 alarm_cancel = ["annulla la sveglia", "togli la sveglia", "cancella la sveglia", "spegni la sveglia"]
+# With their own time in steps of five minutes ({time:of}: "delle sette e mezza"): an alarm that is there has one.
+alarm_cancel_at = ["cancella la sveglia {time:of}"]
+alarm_skip = ["salta la prossima sveglia"]
+alarm_skip_tomorrow = ["domani non svegliarmi", "non svegliarmi domani"]
+alarm_list = ["che sveglie ho", "a che ora è la sveglia"]
+# What was ringing, again later; said when nothing was, it is for Home Assistant. {snooze}: 5, 10 or 15 minutes.
+snooze = ["rimanda", "rimanda la sveglia", "posticipa la sveglia", "rimanda di {snooze}", "ancora {snooze}", "altri {snooze}"]
 volume_up = ["alza il volume", "alza", "più forte", "volume più alto"]
 volume_down = ["abbassa il volume", "abbassa", "più piano", "volume più basso"]
 volume_set = ["metti il volume al {percent}", "metti il volume a {percent}", "volume al {percent}", "volume a {percent}"]

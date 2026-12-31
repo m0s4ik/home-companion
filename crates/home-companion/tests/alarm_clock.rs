@@ -396,6 +396,186 @@ fn no_alarm_is_skipped_by_a_clock_in_doubt() {
     assert_eq!(Alarms::load(&f.alarms()).list()[0].skip, 0);
 }
 
+/// The wake word over the bell, and these words.
+fn over_the_bell(mut s: Setup, what: Utt) -> Setup {
+    s.wakes = vec![(When::View(Phase::Ringing), 500)];
+    s.utts(vec![what])
+}
+
+/// The commands said one after the other at home, and what was answered.
+fn said_at_home(f: &Files, at: i64, all: &[&'static str]) -> (Run, Vec<String>) {
+    let ms = 1500 + 7000 * all.len() as u64;
+    let mut s = f.setup(&Fake::at(at), quiet(ms), vec![]);
+    s.wakes = vec![(When::View(Phase::Home), 100); all.len()];
+    let r = run_setup(s.utts(all.iter().map(|w| Utt::says(w)).collect()));
+    let answers = r.answers();
+    (r, answers)
+}
+
+/// "Ok Alfred" stops the bell, "rimanda" has it ring again: after the minutes chosen, or those
+/// said. With nothing understood it stays stopped, as with anything else.
+#[test]
+fn an_alarm_snoozed_by_voice() {
+    let run = |name, what| {
+        let f = Files::new(name, &[(7, 0, EVERY_DAY)]);
+        let s = f.setup(&Fake::at(seven() - 1), quiet(6500), vec![]);
+        run_setup(over_the_bell(s, what))
+    };
+    let due = |r: &Run| -> Vec<i64> {
+        let last = snoozed(r).pop().unwrap_or_default();
+        last.iter().map(|(_, at)| (at - seven()) / 60).collect()
+    };
+    let r = run("voice-snooze", Utt::says("rimanda la sveglia"));
+    assert_eq!(due(&r), [10]);
+    assert_eq!(r.answers(), ["Suona di nuovo fra 10 minuti."]);
+    assert_eq!(r.summary.detections_sent, 0, "nothing for Home Assistant");
+    let r = run("voice-five", Utt::says("altri cinque minuti"));
+    assert_eq!(due(&r), [5]);
+    for (name, what) in [
+        ("voice-nothing", Utt::silent()),
+        ("voice-time", Utt::says("che ore sono")),
+    ] {
+        let r = run(name, what);
+        assert_eq!(rang(&r).len(), 1);
+        assert!(snoozed(&r).is_empty(), "{name}");
+    }
+    // Over the bell "the alarm" is the one that rang: tomorrow's rings.
+    let r = run("voice-stop", Utt::says("spegni la sveglia"));
+    assert_eq!(r.answers(), ["La sveglia delle 07:00 è ferma."]);
+    assert_eq!(alarms(&r)[0].skip, 0);
+    let r = run(
+        "voice-stop-at",
+        Utt::says("cancella la sveglia delle sette"),
+    );
+    assert_eq!(r.answers(), ["La sveglia delle 07:00 è ferma."]);
+}
+
+/// With nothing that rang "rimanda" is for Home Assistant, also a conversation later.
+#[test]
+fn snooze_with_nothing_that_rang() {
+    let f = Files::new("nothing-rang", &[(7, 0, 0)]);
+    let mut s = f.setup(&Fake::at(seven() - 1), quiet(15_000), vec![]);
+    s.wakes = vec![(When::View(Phase::Ringing), 500), (When::Ms(10_000), 0)];
+    let r = run_setup(s.utts(vec![Utt::says("che ore sono"), Utt::says("rimanda")]));
+    assert!(snoozed(&r).is_empty(), "{:?}", r.views);
+    assert_eq!(r.summary.detections_sent, 1, "{:?}", r.outcomes());
+}
+
+/// "Five more minutes" over a timer that rings: that one, by its name, and not the one that runs.
+#[test]
+fn a_timer_that_rang_goes_on() {
+    let start = |event| press(When::Ms(0), 0, event);
+    let mut s = Setup::new(
+        quiet(9000),
+        vec![
+            start(|| UiEvent::TimerStart(2, Some("Pasta".into()))),
+            start(|| UiEvent::TimerStart(3000, Some("Forno".into()))),
+        ],
+    );
+    s = over_the_bell(s, Utt::says("aggiungi cinque minuti al timer"));
+    let r = run_setup(s);
+    assert_eq!(r.answers(), ["Pasta: ora mancano 05:00."]);
+    let rows = r.ui.iter().rev().find_map(|c| match c {
+        UiCommand::Timers(t) => Some(t.iter().map(|t| t.name.clone()).collect::<Vec<_>>()),
+        _ => None,
+    });
+    assert_eq!(rows.unwrap(), ["Pasta", "Forno"]);
+}
+
+/// The alarms asked for and cancelled by their time.
+#[test]
+fn alarms_listed_and_cancelled_by_their_time() {
+    let set = [
+        (7, 0, EVERY_DAY),
+        (7, 0, 0),
+        (19, 30, EVERY_DAY),
+        (6, 45, 0),
+    ];
+    let f = Files::new("by-time", &set);
+    let evening = seven() - 9 * 3600;
+    let (r, said) = said_at_home(
+        &f,
+        evening,
+        &[
+            "che sveglie ho",
+            "cancella la sveglia delle sette",
+            "cancella la sveglia delle sette e mezza",
+            "cancella la sveglia delle otto",
+        ],
+    );
+    assert_eq!(
+        said,
+        [
+            "domani 06:45; 07:00 tutti i giorni; domani 07:00; 19:30 tutti i giorni.",
+            "Tolta la sveglia delle 07:00.",
+            "Salto la sveglia: domani 19:30. Solo per questa volta.",
+            "Non c'è una sveglia alle 08:00.",
+        ]
+    );
+    let left = alarms(&r);
+    let left: Vec<_> = (left.iter())
+        .map(|a| (a.time(), a.days, a.skip != 0))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            ("06:45".to_string(), 0, false),
+            ("07:00".to_string(), EVERY_DAY, false),
+            ("19:30".to_string(), EVERY_DAY, true),
+        ]
+    );
+}
+
+/// "Domani non svegliarmi": all those of the next 24 hours, one that rings once too; the day after
+/// they ring. "Salta la prossima" takes them one at a time.
+#[test]
+fn alarms_skipped_by_voice() {
+    let set = [(7, 0, EVERY_DAY), (7, 30, 0), (21, 0, EVERY_DAY)];
+    let f = Files::new("tomorrow", &set);
+    let evening = seven() - 9 * 3600 + 60;
+    let (_, said) = said_at_home(
+        &f,
+        evening,
+        &[
+            "salta la prossima sveglia",
+            "domani non svegliarmi",
+            "domani non svegliarmi",
+        ],
+    );
+    assert_eq!(
+        said,
+        [
+            "Salto la sveglia: domani 07:00. Solo per questa volta.",
+            "Niente sveglia: domani 07:30, domani 21:00.",
+            "Nessuna sveglia suona nelle prossime 24 ore.",
+        ]
+    );
+    let r = run_setup(f.setup(&Fake::at(seven() - 1), quiet(2500), vec![]));
+    assert!(rang(&r).is_empty() && passed(&r).is_empty());
+    let r = run_setup(f.setup(&Fake::at(seven() + 86_400 - 1), quiet(2500), vec![]));
+    assert_eq!(rang(&r), [["07:00"]]);
+}
+
+/// One that is to ring again is the next: skipped, or cancelled, it goes and the others stay.
+#[test]
+fn a_snoozed_alarm_is_the_next_one() {
+    for what in [
+        "salta la prossima sveglia",
+        "annulla la sveglia",
+        "cancella la sveglia delle sette",
+    ] {
+        let f = Files::new("snoozed-next", &[(7, 0, EVERY_DAY)]);
+        let mut t = Timers::load(&f.timers(), 600, 0.0).0;
+        t.snooze_alarm("07:00".into(), 600, seven() as f64);
+        drop(t);
+        assert_eq!(Alarms::load(&f.alarms()).due(seven(), 300).rings.len(), 1);
+        let (r, said) = said_at_home(&f, seven() + 60, &[what]);
+        assert_eq!(said, ["Tolta la sveglia delle 07:00."], "{what}");
+        assert!(snoozed(&r).last().unwrap().is_empty());
+        assert_eq!(Alarms::load(&f.alarms()).list()[0].skip, 0);
+    }
+}
+
 /// "+1 minute" on what rings: each timer again, by its own name.
 #[test]
 fn timers_that_ring_together_have_one_more_minute_each() {

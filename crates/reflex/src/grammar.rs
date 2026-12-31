@@ -58,8 +58,25 @@ pub enum Command {
         hour: u8,
         minute: u8,
     },
-    /// Cancel the next alarm.
+    /// Cancel the next alarm; one that repeats is skipped once.
     AlarmCancel,
+    /// The same for the one at this time ("cancella la sveglia delle sette"), which may be twelve
+    /// hours later (19:00).
+    AlarmCancelAt {
+        hour: u8,
+        minute: u8,
+    },
+    /// The next alarm does not ring this time; the ones after it do.
+    AlarmSkip,
+    /// The same for all those of the next 24 hours ("domani non svegliarmi").
+    AlarmSkipTomorrow,
+    /// The alarms that are on ("che sveglie ho?").
+    AlarmList,
+    /// What was ringing rings again after this long; None: as long as usual.
+    Snooze {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+    },
     VolumeUp,
     VolumeDown,
     VolumeSet {
@@ -120,7 +137,7 @@ pub enum Command {
     },
 }
 
-pub use crate::slots::SLEEP_MINUTES;
+pub use crate::slots::{SLEEP_MINUTES, SNOOZE_MINUTES};
 
 /// One word of a Vosk result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,7 +249,8 @@ fn table_key<'a>(t: &'a str, slot: &str) -> &'a str {
 }
 
 /// A template with every slot replaced by each of its spoken forms. Slots: `{duration}`,
-/// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{time}`, `{percent}`,
+/// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{snooze}` (those of
+/// [`SNOOZE_MINUTES`]), `{time}`, `{time:of}` (as an alarm is named by its time), `{percent}`,
 /// `{name:<key>}` (the timer names that have that form; one name per template),
 /// `{sound:<key>}` (the background sounds that have that form; one per template).
 fn expand(
@@ -268,7 +286,7 @@ fn expand(
         name: None,
         sound: None,
     };
-    let durations = ["{duration}", "{whole_duration}", "{sleep}"];
+    let durations = ["{duration}", "{whole_duration}", "{sleep}", "{snooze}"];
     if durations.iter().filter(|d| t.contains(**d)).count() > 1 {
         return Err(format!("{t:?}: two durations"));
     }
@@ -294,6 +312,22 @@ fn expand(
             .sleep
             .iter()
             .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
+            .collect(),
+    );
+    cross(
+        "{snooze}",
+        slots
+            .snooze
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
+            .collect(),
+    );
+    cross(
+        "{time:of}",
+        slots
+            .times_of
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(None, Some(*v), None)))
             .collect(),
     );
     cross(
@@ -373,6 +407,9 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "time" => plain(&b, Command::Time)?,
         "timer_list" => plain(&b, Command::TimerList)?,
         "alarm_cancel" => plain(&b, Command::AlarmCancel)?,
+        "alarm_skip" => plain(&b, Command::AlarmSkip)?,
+        "alarm_skip_tomorrow" => plain(&b, Command::AlarmSkipTomorrow)?,
+        "alarm_list" => plain(&b, Command::AlarmList)?,
         "volume_up" => plain(&b, Command::VolumeUp)?,
         "volume_down" => plain(&b, Command::VolumeDown)?,
         "volume_max" => plain(&b, Command::VolumeSet { percent: 100 })?,
@@ -447,7 +484,26 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             } => Command::DoNotDisturb { seconds: duration },
             _ => return Err("takes a {whole_duration} only".into()),
         },
-        "alarm_set" => match b {
+        "snooze" => match b {
+            Bound {
+                duration,
+                time: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } => Command::Snooze {
+                minutes: duration.map(|d| (d / 60) as u32),
+            },
+            _ => return Err("takes a {snooze} only".into()),
+        },
+        "alarm_set" | "alarm_cancel_at" => match b {
+            Bound {
+                time: Some((hour, minute)),
+                duration: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } if name == "alarm_cancel_at" => Command::AlarmCancelAt { hour, minute },
             Bound {
                 time: Some((hour, minute)),
                 duration: None,

@@ -49,6 +49,14 @@ timer_pause = ["pause the timer", "pause the {name:bare} timer"]
 timer_resume = ["resume the timer", "resume the {name:bare} timer"]
 alarm_set = ["set an alarm {time}", "set the alarm {time}", "wake me up {time}", "alarm {time}"]
 alarm_cancel = ["cancel the alarm", "delete the alarm", "turn off the alarm"]
+# With their own time in steps of five minutes ({time:of}): an alarm that is there has one.
+alarm_cancel_at = ["cancel the alarm {time:of}"]
+# Never a bare "skip": it is the music's.
+alarm_skip = ["skip the next alarm"]
+alarm_skip_tomorrow = ["don't wake me up tomorrow", "don't wake me tomorrow"]
+alarm_list = ["what alarms do i have", "what time is my alarm"]
+# What was ringing, again later; said when nothing was, it is for Home Assistant. {snooze}: 5, 10 or 15 minutes.
+snooze = ["snooze", "snooze the alarm", "snooze for {snooze}", "another {snooze}"]
 volume_up = ["volume up", "turn the volume up", "turn it up", "louder"]
 volume_down = ["volume down", "turn the volume down", "turn it down", "quieter"]
 volume_set = ["set the volume to {percent}", "volume {percent}", "volume to {percent}"]

@@ -5,6 +5,7 @@
 
 use serde_json::{Value, json};
 
+use super::ringing::Rang;
 use super::*;
 use crate::alarm_asks::Ask;
 use crate::alarms::Quiet;
@@ -17,13 +18,56 @@ struct Changed {
     paused: bool,
 }
 
-/// The clock is not to be believed yet.
-struct NoClock;
+/// The alarms a command said aloud is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Which {
+    /// "The alarm": the one that has just rung, else the next one.
+    Next,
+    /// The next one to ring ("salta la prossima sveglia").
+    Coming,
+    /// The one at this time, or twelve hours later.
+    At(u8, u8),
+    /// All those of the next 24 hours.
+    Tomorrow,
+}
+
+/// What became of them.
+#[derive(Debug)]
+enum Quieted {
+    /// It was ringing until a moment ago, by its time: it is stopped, and nothing else is changed.
+    Stopped(String),
+    /// It was to ring again: not any more.
+    Snoozed(String),
+    /// At least one.
+    Done(Vec<Quiet>),
+    None,
+    NoneAt(String),
+    /// The clock is not to be believed yet: nothing changed.
+    NoClock,
+}
 
 impl Core {
     /// The timer of this name, or the one that rings first, is changed. None: there is none.
     fn change_timer(&mut self, change: Change, name: Option<&str>) -> Option<Changed> {
         let now = self.now();
+        // One that was ringing until a moment ago has nothing left: it starts from what is added.
+        let named = |r: &Rang| {
+            let label = r.name.as_deref().unwrap_or("Timer").to_lowercase();
+            !r.alarm && name.is_none_or(|n| n.to_lowercase() == label)
+        };
+        if let Change::Add(s) = change
+            && let Some(i) = self.rang.iter().position(named)
+        {
+            let r = self.rang.remove(i);
+            let id = self.d.timers.start_local(r.name, s, now);
+            log::info!(event = "timer_changed", id = id.as_str(), left_s = s; "what rang goes on as {id}: {s} s");
+            self.refresh_rows(true);
+            return Some(Changed {
+                name: self.d.timers.get(&id)?.label(),
+                left: s as f64,
+                paused: false,
+            });
+        }
         let id = self.d.timers.to_change(name, change, now)?;
         let left = match change {
             Change::Add(s) => self.d.timers.add(&id, s as i64, now),
@@ -64,47 +108,191 @@ impl Core {
         (words(&left), Some(words(&self.said_duration(t.left))))
     }
 
-    /// An alarm's next time passes in silence ([`Alarms::quiet`]), and the screen offers to take it
-    /// back. None: there is no such alarm, or (with `Err`) the clock may be wrong: which time
-    /// would be skipped, nobody knows, and it is better that it rings.
-    fn quiet_alarm(&mut self, id: Option<u32>) -> Result<Option<Quiet>, NoClock> {
+    /// The alarms meant are not to ring their next time ([`Alarms::quiet`]), and the screen offers to
+    /// take it back.
+    fn quiet_alarms(&mut self, which: Which) -> Quieted {
         let now = self.now() as i64;
-        let repeats = |id| (self.d.alarms.list().iter()).any(|a| a.id == id && a.days != 0);
-        if !self.watch.settled() && id.is_some_and(repeats) {
-            return Err(NoClock);
+        let time = |(h, m): (u8, u8)| format!("{h:02}:{m:02}");
+        let at = match which {
+            Which::At(h, m) => Some(self.alarm_time_meant(h, m)),
+            _ => None,
+        };
+        // The one that has just been stopped, by the wake word: it is that one that is meant, and not
+        // tomorrow's.
+        let rang = (self.rang.iter()).find(|r| {
+            r.alarm && (at.is_none() || r.name == at.map(time)) && !matches!(which, Which::Tomorrow)
+        });
+        if let Some(r) = rang.filter(|_| which != Which::Coming) {
+            return Quieted::Stopped(r.name.clone().unwrap_or_default());
         }
-        let done = id.and_then(|id| self.d.alarms.quiet(id, now));
+        // The one that is to ring again, before the next ones.
+        let snoozed = (self.d.timers.snoozed().into_iter())
+            .find(|s| at.is_none_or(|at| s.time == time(at)))
+            .filter(|_| which != Which::Tomorrow);
+        if let Some(s) = snoozed {
+            self.drop_snoozed(&s.time);
+            return Quieted::Snoozed(s.time);
+        }
+        // Which day it is, and so which time would be skipped, nobody knows yet: better that it
+        // rings.
+        let settled = self.watch.settled();
+        let coming = || self.d.alarms.coming(now);
+        let ids: Vec<u32> = match which {
+            Which::Tomorrow if !settled => return Quieted::NoClock,
+            Which::Tomorrow => coming()
+                .filter(|(_, at)| at - now <= 24 * 3600)
+                .map(|(a, _)| a.id)
+                .collect(),
+            Which::At(..) => coming()
+                .filter(|(a, _)| at == Some((a.hour, a.minute)))
+                .min_by_key(|(a, at)| (a.days != 0, *at))
+                .map(|(a, _)| a.id)
+                .into_iter()
+                .collect(),
+            Which::Next | Which::Coming => self
+                .d
+                .alarms
+                .next(now)
+                .map(|(a, _)| a.id)
+                .into_iter()
+                .collect(),
+        };
+        let repeats = |a: &Alarm| ids.contains(&a.id) && a.days != 0;
+        if !settled && self.d.alarms.list().iter().any(repeats) {
+            return Quieted::NoClock;
+        }
+        let done: Vec<Quiet> = (ids.into_iter())
+            .filter_map(|id| self.d.alarms.quiet(id, now))
+            .collect();
         let mut undo = crate::alarms::Undo::default();
-        match &done {
-            Some(Quiet::Gone(a, _)) => undo.gone.push(a.clone()),
-            Some(Quiet::Skips(a, _)) => undo.skipped.push(a.id),
-            _ => return Ok(done),
+        for q in &done {
+            match q {
+                Quiet::Gone(a, _) => undo.gone.push(a.clone()),
+                Quiet::Skips(a, _) => undo.skipped.push(a.id),
+                Quiet::Already(..) => {}
+            }
         }
-        log::info!(event = "alarm_quiet", id = id, by = "voice"; "alarm not to ring its next time: {done:?}");
-        self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
-        self.ui(UiCommand::AlarmsQuiet(undo));
-        Ok(done)
+        if undo != Default::default() {
+            log::info!(event = "alarm_quiet", by = "voice"; "alarms not to ring their next time: {done:?}");
+            self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            self.ui(UiCommand::AlarmsQuiet(undo));
+        }
+        match (done.is_empty(), at) {
+            (true, Some(at)) => Quieted::NoneAt(time(at)),
+            (true, None) => Quieted::None,
+            _ => Quieted::Done(done),
+        }
     }
 
-    /// The answer of a reflex that wants this alarm quiet.
-    pub(super) fn quiet_reflex(&mut self, id: Option<u32>) -> String {
-        let now = self.now() as i64;
-        let when = |me: &Self, at| {
-            (me.words.as_ref()).map_or_else(String::new, |l| crate::alarms::when_text(l, now, at))
+    /// The time an alarm is named by: "delle sette" with none at 7:00 is the one at 19:00.
+    fn alarm_time_meant(&self, hour: u8, minute: u8) -> (u8, u8) {
+        let there = |h: u8| {
+            let time = format!("{h:02}:{minute:02}");
+            self.rang
+                .iter()
+                .any(|r| r.alarm && r.name.as_ref() == Some(&time))
+                || self.d.timers.snoozed().iter().any(|s| s.time == time)
+                || (self.d.alarms.list().iter()).any(|a| a.on && (a.hour, a.minute) == (h, minute))
         };
-        match self.quiet_alarm(id) {
-            Ok(Some(Quiet::Gone(a, _))) => {
-                self.reflex_text("reflex_alarm_cancelled", &[("time", &a.time())])
+        let evening = (1..12).contains(&hour) && !there(hour) && there(hour + 12);
+        (if evening { hour + 12 } else { hour }, minute)
+    }
+
+    /// "Tomorrow 07:00", in the words of the screen.
+    fn when(&self, at: i64) -> String {
+        let now = self.now() as i64;
+        (self.words.as_ref()).map_or_else(String::new, |l| crate::alarms::when_text(l, now, at))
+    }
+
+    /// The answer of a reflex that wants alarms quiet.
+    pub(super) fn quiet_reflex(&mut self, which: Which) -> String {
+        let (key, arg, value) = match self.quiet_alarms(which) {
+            Quieted::Stopped(time) => ("reflex_alarm_stopped", "time", time),
+            Quieted::Snoozed(time) => ("reflex_alarm_cancelled", "time", time),
+            Quieted::NoneAt(time) => ("reflex_no_alarm_at", "time", time),
+            Quieted::NoClock => ("reflex_alarm_no_clock", "", String::new()),
+            Quieted::None if which == Which::Tomorrow => {
+                ("reflex_no_alarm_tomorrow", "", String::new())
             }
-            Ok(Some(Quiet::Skips(_, at))) => {
-                self.reflex_text("reflex_alarm_skipped", &[("when", &when(self, at))])
+            Quieted::None => ("reflex_no_alarm", "", String::new()),
+            Quieted::Done(all) if which == Which::Tomorrow => {
+                let times: Vec<String> = (all.iter())
+                    .filter_map(|q| match q {
+                        Quiet::Gone(_, at) | Quiet::Skips(_, at) => Some(self.when(*at)),
+                        Quiet::Already(..) => None,
+                    })
+                    .collect();
+                ("reflex_alarms_quiet", "when", times.join(", "))
             }
-            Ok(Some(Quiet::Already(_, at))) => {
-                self.reflex_text("reflex_alarm_already_skipped", &[("when", &when(self, at))])
+            Quieted::Done(all) => match &all[0] {
+                Quiet::Gone(a, _) => ("reflex_alarm_cancelled", "time", a.time()),
+                Quiet::Skips(_, at) => ("reflex_alarm_skipped", "when", self.when(*at)),
+                Quiet::Already(_, at) => ("reflex_alarm_already_skipped", "when", self.when(*at)),
+            },
+        };
+        self.reflex_text(key, &[(arg, &value)])
+    }
+
+    /// The alarms that are on, those to ring again first, then by when they ring.
+    pub(super) fn alarm_list_reflex(&mut self) -> String {
+        let now = self.now() as i64;
+        let again = self.d.timers.snoozed().into_iter().map(|s| {
+            let t = crate::ui::screen::local_hm(s.due_unix as i64).0;
+            let until = self.reflex_text("snoozed_until", &[("t", &t)]);
+            format!("{} ({})", s.time, until.to_lowercase())
+        });
+        let mut coming: Vec<(&Alarm, i64)> = self.d.alarms.coming(now).collect();
+        coming.sort_by_key(|(_, at)| *at);
+        let alarms = coming.into_iter().map(|(a, at)| {
+            if a.days == 0 {
+                return self.when(at);
             }
-            Ok(None) => self.reflex_text("reflex_no_alarm", &[]),
-            Err(NoClock) => self.reflex_text("reflex_alarm_no_clock", &[]),
+            let mut item = format!("{} {}", a.time(), self.days_said(a.days));
+            if let (Some(skip), Some(l)) = (a.skipped(now), &self.words) {
+                let day = crate::alarms::day_text(l, now, skip);
+                let skipped = self.reflex_text("alarm_skipped", &[("d", &day)]);
+                item += &format!(" ({})", skipped.to_lowercase());
+            }
+            item
+        });
+        let items: Vec<String> = again.chain(alarms).collect();
+        if items.is_empty() {
+            return self.reflex_text("reflex_no_alarm", &[]);
         }
+        format!("{}.", items.join("; "))
+    }
+
+    /// The days of an alarm as they are said: "every day", "Monday, Wednesday".
+    fn days_said(&self, days: u8) -> String {
+        use crate::alarms::{EVERY_DAY, WEEKDAYS, WEEKEND};
+        let key = match days {
+            EVERY_DAY => "say_every_day",
+            WEEKDAYS => "say_weekdays",
+            WEEKEND => "say_weekend",
+            _ => {
+                let names = self.words.as_ref().map_or(&[][..], |l| &l.days);
+                let on: Vec<&str> = (0..7)
+                    .filter(|i| days & (1 << i) != 0)
+                    .filter_map(|i| names.get((i + 1) % 7).map(String::as_str))
+                    .collect();
+                return on.join(", ");
+            }
+        };
+        self.reflex_text(key, &[])
+    }
+
+    /// What rang rings again: after how many seconds. None: nothing was ringing.
+    fn snooze_what_rang(&mut self, minutes: Option<u32>) -> Option<u64> {
+        let rang = std::mem::take(&mut self.rang);
+        self.ring_again(rang, minutes)
+    }
+
+    pub(super) fn snooze_reflex(&mut self, minutes: Option<u32>) -> String {
+        let Some(s) = self.snooze_what_rang(minutes) else {
+            return String::new();
+        };
+        let d = self.said_duration(s as f64);
+        self.reflex_text("reflex_snoozed", &[("duration", &d)])
     }
 
     /// "Undo" on the screen, or "skipped" touched: they ring as before.

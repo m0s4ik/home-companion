@@ -1190,6 +1190,72 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// The alarms by voice, and what sounds like them and is somebody else's.
+    #[test]
+    fn alarms_by_voice() {
+        let at = |hour, minute| Command::AlarmCancelAt { hour, minute };
+        let snooze = |minutes| Command::Snooze { minutes };
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "cancella la sveglia", Command::AlarmCancel),
+            (&it, "cancella la sveglia delle sette", at(7, 0)),
+            (&it, "cancella la sveglia delle sette e mezza", at(7, 30)),
+            (&it, "cancella la sveglia delle otto meno dieci", at(7, 50)),
+            (&it, "cancella la sveglia delle sette di sera", at(19, 0)),
+            (&it, "cancella la sveglia dell'una e un quarto", at(1, 15)),
+            (&it, "cancella la sveglia di mezzogiorno", at(12, 0)),
+            (&it, "salta la prossima sveglia", Command::AlarmSkip),
+            (&it, "domani non svegliarmi", Command::AlarmSkipTomorrow),
+            (&it, "che sveglie ho", Command::AlarmList),
+            (&it, "a che ora è la sveglia", Command::AlarmList),
+            (&it, "rimanda", snooze(None)),
+            (&it, "ancora dieci minuti", snooze(Some(10))),
+            (&it, "altri cinque minuti", snooze(Some(5))),
+            (&en, "cancel the alarm at seven", at(7, 0)),
+            (&en, "cancel the alarm at half past seven", at(7, 30)),
+            (&en, "cancel the alarm at seven in the evening", at(19, 0)),
+            (&en, "cancel the alarm at seven oh five", at(7, 5)),
+            (&en, "skip the next alarm", Command::AlarmSkip),
+            (&en, "don't wake me up tomorrow", Command::AlarmSkipTomorrow),
+            (&en, "what alarms do i have", Command::AlarmList),
+            (&en, "snooze", snooze(None)),
+            (&en, "snooze for fifteen minutes", snooze(Some(15))),
+            (&en, "skip song", Command::MusicNext),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            // Who says these means the morning's one, and may not be given the evening's.
+            "cancella la sveglia delle sette di mattina",
+            "cancella la sveglia delle sette e tre",
+            "ancora venti minuti",
+            "ancora",
+            "altri due minuti",
+            "rimanda la riunione",
+            "salta la prossima",
+            "salta la prossima riunione",
+            "non svegliarmi",
+            "domani non svegliare i bambini",
+            "disattiva l'allarme",
+            "salta l'allarme",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "cancel the alarm at seven in the morning",
+            "cancel the alarm at seven oh three",
+            "skip",
+            "skip the alarm",
+            "ten more minutes",
+            "another minute",
+            "disarm the alarm",
+            "turn off the alarm system",
+            "don't wake me",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
     #[test]
     fn alfred_grammars_stay_small() {
         // Vosk compiles the phrase list at start: keep it within reach of the device.
