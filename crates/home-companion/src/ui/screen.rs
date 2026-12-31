@@ -655,7 +655,7 @@ impl<S: Screen> Ui<S> {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
         };
-        // The widget's pages and interval (More → Widgets); the demos: all, 20 s.
+        // The widget's pages and interval (Settings → Widgets); the demos: all, 20 s.
         let (widget_on, widget_every) = match (&opts.demo, &settings) {
             (None, Some(s)) => s.widgets(),
             _ => (

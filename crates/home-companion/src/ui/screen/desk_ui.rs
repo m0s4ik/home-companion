@@ -342,8 +342,12 @@ impl<S: Screen> Ui<S> {
         if let Some((a, _)) = alarms.next_within(self.now() as i64, 24 * 60) {
             parts.push(l.text("tile_alarm").replace("{t}", &a.time()));
         }
-        // What is inside, not the language alone.
-        let settings = l.text("tile_settings").to_string();
+        // What is inside; Home Assistant's state instead when it is not fine.
+        let settings = match self.ha_line() {
+            "ha_connected" => l.text("tile_settings").to_string(),
+            "ha_attention" => format!("Home Assistant · {}", l.text("cc_check")),
+            key => format!("Home Assistant · {}", l.text(key)),
+        };
         self.screen.set_tiles(&chat, &parts.join(" · "), &settings);
         let line = super::super::radio_view::tile_line(
             self.widget_on.borrow().len(),

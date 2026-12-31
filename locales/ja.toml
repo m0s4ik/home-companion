@@ -95,7 +95,6 @@ plus_minute = "+1分"
 timer_finished = "タイマー終了"
 alarm = "アラーム"
 touch_to_stop = "画面に触れると停止します"
-section_device = "デバイス"
 brains = "頭脳"
 save_conversations = "会話を保存"
 volume = "音量"
@@ -113,7 +112,7 @@ home_compact = "コンパクト表示"
 false_wake = "誤検出"
 home_compact_off = "カード3枚"
 home_compact_on = "カード4枚"
-# More → Widgets (the home's widget).
+# Settings → Widgets (the home's widget).
 widgets = "ウィジェット"
 widgets_every = "切り替え間隔"
 widgets_by_hand = "手動"
@@ -350,7 +349,7 @@ widget_away = "外出中"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = "."
 number_group = ","
-# More → Widgets: the line under a page.
+# Settings → Widgets: the line under a page.
 widgets_hint_browser = "「設定 > ブラウザーからのアクセス」で"
 widgets_hint_notes = "音声、または「設定 > ブラウザーからのアクセス」で"
 widgets_hint_quotes = "{n}件を選択"
@@ -1172,7 +1171,7 @@ panel_board_remove_page = "ページを削除"
 panel_board_remove_widget = "ウィジェットを削除"
 panel_board_edit_in = "タイルの選択先："
 
-# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, More's Widgets tile.
+# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, Settings' row Widgets.
 widget_radio = "ラジオ"
 widget_radio_invite = "放送局を選ぶ"
 widget_radio_invite_text = "ここをタップ"

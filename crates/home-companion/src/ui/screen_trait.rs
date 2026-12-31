@@ -68,7 +68,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_cards(&self, cards: &[CardView]);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
-    /// More → Widgets: every page in the turn's order (kind, label, on, the line
+    /// Settings → Widgets: every page in the turn's order (kind, label, on, the line
     /// under it), the interval in seconds (0 = by hand), and the Screen page's line ("3 on").
     fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str);
     fn on_widget_toggled(&self, f: impl Fn(String, bool) + 'static);
@@ -184,7 +184,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_intercom_page(&self, s: &intercom_view::IntercomSource);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
-    /// More's Widgets tile: "5 on the home · Radio on air".
+    /// Settings' row Widgets: "5 on the home · Radio on air".
     fn set_tile_widgets(&self, line: &str);
     /// The radio (radio_view.rs): it is what plays (the music's ways open its page), the Radio
     /// page.
@@ -193,11 +193,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_stations(&self, p: &radio_view::StationsPage);
     /// A short line over the Stations page ("" none).
     fn set_radio_notice(&self, line: &str);
-    /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
-    fn set_more_at_end(&self, end: bool);
-    fn set_settings_at_end(&self, end: bool);
     fn set_timers_at_end(&self, end: bool);
-    /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
+    /// Settings → Advanced → Suspend, the row: only where the body may suspend the device (suspend.rs).
     fn set_suspend_shown(&self, shown: bool);
     /// The radio's controls, anywhere: (action, key or index), see ui/state/radio.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);

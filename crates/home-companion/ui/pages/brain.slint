@@ -110,6 +110,30 @@ component DeletableRow inherits Rectangle {
     }
 }
 
+// A page of More's Scheduled tile among its tabs.
+component ScheduledTab inherits Chip {
+    in property <string> page;
+    in property <string> here;
+    width: 220px;
+    chosen: root.page == root.here;
+    clicked => {
+        AppState.page = root.page;
+    }
+}
+
+// Scheduled · Notes: the pages behind one tile of More, which has no room for more. Another page
+// is another line here; `here` is the page they are on.
+component ScheduledTabs inherits HorizontalLayout {
+    in property <string> here;
+    x: Grid.col-x;
+    y: Grid.page-y;
+    height: 64px;
+    spacing: 12px;
+    alignment: start;
+    ScheduledTab { page: "reminders"; here: root.here; label: AppState.t.scheduled; }
+    ScheduledTab { page: "notes"; here: root.here; label: BrainState.notes-title; }
+}
+
 // The board's notes: a row each, removed with a second touch (Undo for 5 s); written
 // by voice or from the browser (the line under them says so). Reached from the widget or
 // from the reminders' chips.
@@ -123,24 +147,8 @@ export component NotesPage inherits Rectangle {
             AppState.page = AppState.page-back == "notes" ? "home" : AppState.page-back;
         }
     }
-    HorizontalLayout {
-        x: Grid.col-x;
-        y: Grid.page-y;
-        height: 64px;
-        spacing: 12px;
-        alignment: start;
-        Chip {
-            width: 220px;
-            label: AppState.t.scheduled;
-            clicked => {
-                AppState.page = "reminders";
-            }
-        }
-        Chip {
-            width: 220px;
-            label: BrainState.notes-title;
-            chosen: true;
-        }
+    ScheduledTabs {
+        here: "notes";
     }
     notes-flick := Flickable {
         x: Grid.col-x;
@@ -389,25 +397,8 @@ export component RemindersPage inherits Rectangle {
             AppState.page = AppState.page-back;
         }
     }
-    // Scheduled · Notes: the board lives next to them (Altro has no room).
-    HorizontalLayout {
-        x: Grid.col-x;
-        y: Grid.page-y;
-        height: 64px;
-        spacing: 12px;
-        alignment: start;
-        Chip {
-            width: 220px;
-            label: AppState.t.scheduled;
-            chosen: true;
-        }
-        Chip {
-            width: 220px;
-            label: BrainState.notes-title;
-            clicked => {
-                AppState.page = "notes";
-            }
-        }
+    ScheduledTabs {
+        here: "reminders";
     }
     rem-flick := Flickable {
         x: Grid.col-x;

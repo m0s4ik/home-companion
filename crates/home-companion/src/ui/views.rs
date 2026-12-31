@@ -55,6 +55,8 @@ pub struct AlarmLineView {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsView {
     pub language_name: String,
+    /// The row Language and voice: "English · answers: normal".
+    pub voice_summary: String,
     pub brains: String,
     pub ha_status: String,
     pub version: String,

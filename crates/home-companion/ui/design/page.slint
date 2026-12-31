@@ -185,7 +185,7 @@ export component Row inherits Rectangle {
         source: root.icon;
         color: Theme.text-2;
     }
-    Text {
+    label-text := Text {
         x: root.icon.width > 0 ? 72px : 28px;
         // A choice has nothing but its check at the end: long names (a model's) keep the rest.
         width: parent.width - self.x - (root.kind == "check" && root.value == "" ? 72px : 140px);
@@ -200,7 +200,8 @@ export component Row inherits Rectangle {
         : root.switch || root.kind == "busy" ? 116px : 64px;
     if root.value != "": Text {
         x: parent.width - root.end - self.width;
-        width: min(self.preferred-width, 320px);
+        // What the label leaves, on a row that is wide enough for more than 320 px.
+        width: min(self.preferred-width, max(320px, parent.width - label-text.x - label-text.preferred-width - root.end - 24px));
         height: parent.height;
         text: root.value;
         font-size: Fit.text(24px);

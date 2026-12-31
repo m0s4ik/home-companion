@@ -84,8 +84,11 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     // itself when there is none (update_ui.rs, `watch_update`). The Updates page asks for the PIN.
     ("updating", true),
     ("settings", false),
+    ("voice", false),
     ("language", false),
+    ("volume", false),
     ("screen", false),
+    ("advanced", false),
     ("widgets", false),
     ("poses", false),
     ("usage", false),

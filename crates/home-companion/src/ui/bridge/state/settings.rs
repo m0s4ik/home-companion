@@ -20,14 +20,8 @@ macro_rules! methods {
             self.global::<$m::SettingsState>()
                 .set_tile_widgets(line.into());
         }
-        fn set_settings_at_end(&self, end: bool) {
-            self.global::<$m::SettingsState>().set_settings_at_end(end);
-        }
         fn set_suspend_shown(&self, shown: bool) {
             self.global::<$m::SettingsState>().set_suspend_shown(shown);
-        }
-        fn set_more_at_end(&self, end: bool) {
-            self.global::<$m::SettingsState>().set_more_at_end(end);
         }
         fn set_tiles(&self, chat: &str, timers: &str, settings: &str) {
             let state = self.global::<$m::SettingsState>();
@@ -38,6 +32,8 @@ macro_rules! methods {
         fn set_settings_values(&self, v: &SettingsView) {
             self.global::<$m::SettingsState>()
                 .set_language_name(v.language_name.as_str().into());
+            self.global::<$m::SettingsState>()
+                .set_voice_summary(v.voice_summary.as_str().into());
             self.global::<$m::SettingsState>()
                 .set_brains(v.brains.as_str().into());
             self.global::<$m::HaState>()

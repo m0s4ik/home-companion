@@ -617,9 +617,7 @@ impl<S: Screen> Ui<S> {
                     Look::Own(State::Idle) if SETTINGS_PAGES.contains(&page.as_str()) => {
                         Mode::Settings
                     }
-                    Look::Own(State::Idle) if matches!(page.as_str(), "altro" | "widgets") => {
-                        Mode::More
-                    }
+                    Look::Own(State::Idle) if page.as_str() == "altro" => Mode::More,
                     // The first start's pages: at work on the laptop, as while the Home
                     // Assistant page checks.
                     Look::Own(State::Idle) if matches!(page.as_str(), "welcome" | "find-ha") => {
@@ -1010,8 +1008,12 @@ const LAZY_CLIPS: [&[&str]; 5] = [
 ];
 
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 8] = [
+const SETTINGS_PAGES: [&str; 12] = [
     "settings",
+    "voice",
+    "volume",
+    "widgets",
+    "advanced",
     "language",
     "screen",
     "panel",
@@ -1030,7 +1032,7 @@ pub(super) fn lazy_clip(name: &str) -> bool {
 /// Home Assistant page): no card's pose there, and of the moment's only the link and a job
 /// (`Ui::home_state`).
 fn paged(page: &str) -> bool {
-    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "widgets" | "ha")
+    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "ha")
 }
 
 /// How long before and after the night hours its animations are kept.

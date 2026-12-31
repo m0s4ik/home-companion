@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// More → Widgets, and the pages the widget opens: markets, sensors, cities.
+// Settings → Widgets, and the pages the widget opens: markets, sensors, cities.
 
 import { Chip, PrimaryButton, Stepper } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
@@ -14,7 +14,7 @@ import { RadioState } from "../state/radio.slint";
 import { SoundsState } from "../state/sounds.slint";
 import { WidgetPagesState } from "../state/widget-pages.slint";
 
-// More → Widgets: the interval, then a switch per page of the home's widget in the
+// Settings → Widgets: the interval, then a switch per page of the home's widget in the
 // turn's order (what each shows is chosen from the browser: a line under it says so; the
 // radio's stations on the device: a tap on its row opens them); the list scrolls.
 export component WidgetsPage inherits Rectangle {
@@ -24,7 +24,7 @@ export component WidgetsPage inherits Rectangle {
         title: AppState.t.widgets;
         clock: AppState.clock;
         back => {
-            AppState.page = "altro";
+            AppState.page = "settings";
         }
     }
     widgets-flick := Flickable {

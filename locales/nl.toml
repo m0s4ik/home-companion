@@ -92,7 +92,6 @@ plus_minute = "+1 minuut"
 timer_finished = "Timer afgelopen"
 alarm = "Wekker"
 touch_to_stop = "Raak het scherm aan om te stoppen"
-section_device = "APPARAAT"
 brains = "Breinen"
 save_conversations = "Gesprekken bewaren"
 volume = "Volume"
@@ -110,7 +109,7 @@ home_compact = "Compact startscherm"
 false_wake = "Vals alarm"
 home_compact_off = "3 kaarten"
 home_compact_on = "4 kaarten"
-# More → Widgets (the home's widget).
+# Settings → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Wisselt elke"
 widgets_by_hand = "Met de hand"
@@ -350,7 +349,7 @@ widget_away = "weg"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = ","
 number_group = "."
-# More → Widgets: the line under a page.
+# Settings → Widgets: the line under a page.
 widgets_hint_browser = "bij Instellingen > Toegang via de browser"
 widgets_hint_notes = "Met de stem, of bij Instellingen > Toegang via de browser"
 widgets_hint_quotes = "{n} gekozen"

@@ -103,8 +103,11 @@ n_minutes = "{n} min"
 timer_finished = "Timer finished"
 alarm = "Alarm"
 touch_to_stop = "Touch anywhere to stop"
-section_device = "DEVICE"
 brains = "Brains"
+settings_voice = "Language and voice"
+settings_voice_value = "{language} · answers: {wake}"
+settings_advanced = "Advanced"
+settings_advanced_value = "Music Assistant, room, poses"
 save_conversations = "Keep conversations"
 volume = "Volume"
 screen = "Screen"
@@ -121,7 +124,7 @@ home_compact = "Compact home"
 false_wake = "False alarm"
 home_compact_off = "3 cards"
 home_compact_on = "4 cards"
-# More → Widgets (the home's widget).
+# Settings → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Change every"
 widgets_by_hand = "By hand"
@@ -293,7 +296,7 @@ brain_off = "{name}'s brain is not active"
 brain_no_key = "The brain has no API key yet"
 brain_status = "{facts} memories · model {model}"
 tidy_line = "Tidied tonight at {t}"
-tile_settings = "Language, screen, volume"
+tile_settings = "Voice, screen, widgets, Home Assistant"
 tidy_none = "No tidy-up yet"
 
 # Reminders and morning briefing
@@ -383,7 +386,7 @@ widget_away = "away"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = "."
 number_group = ","
-# More → Widgets: the line under a page.
+# Settings → Widgets: the line under a page.
 widgets_hint_browser = "in Settings > Access from the browser"
 widgets_hint_notes = "By voice, or in Settings > Access from the browser"
 widgets_hint_quotes = "{n} chosen"
@@ -1222,7 +1225,7 @@ panel_board_remove_page = "Remove page"
 panel_board_remove_widget = "Remove widget"
 panel_board_edit_in = "Its tiles are chosen in"
 
-# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, More's Widgets tile.
+# The radio (ui/radio_view.rs): the widget, the Radio page, the Stations page, Settings' row Widgets.
 widget_radio = "Radio"
 widget_radio_invite = "Choose a station"
 widget_radio_invite_text = "Tap here"

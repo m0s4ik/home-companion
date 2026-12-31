@@ -270,7 +270,7 @@ fn home_assistant_data_in_the_widget() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// More → Widgets, touched where a finger would: each switch takes its page
+/// Settings → Widgets, touched where a finger would: each switch takes its page
 /// out of the turn (and Next and Shopping back to cards), the stepper changes the interval,
 /// both saved.
 #[test]

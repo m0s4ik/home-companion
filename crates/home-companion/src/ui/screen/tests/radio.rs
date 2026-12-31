@@ -143,7 +143,7 @@ fn radio_controls_reach_the_core() {
     );
     // The music's ways lead to the Radio page while the radio is what plays.
     assert!(w.radio().get_radio_on());
-    // More's tile says it.
+    // Settings' row Widgets says it.
     ui.refresh_tiles();
     assert!(
         w.settings().get_tile_widgets().contains("Radio on air"),
@@ -255,7 +255,7 @@ fn radio_volume_follows_the_device() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stations opened from More → Widgets goes back to Widgets, from the Radio page back to
+/// Stations opened from Settings → Widgets goes back to Widgets, from the Radio page back to
 /// the Radio page; a page's own `page-back` is not touched (M2 of the review).
 #[test]
 fn back_from_stations_goes_where_it_came_from() {
@@ -396,7 +396,7 @@ fn the_empty_radio_widget_opens_the_stations() {
     ui.on_page("stations");
     tap_on(w, 440.0, 64.0);
     assert_eq!(w.get_page(), "home");
-    // Its row in More → Widgets says the same.
+    // Its row in Settings → Widgets says the same.
     ui.refresh_widget_settings();
     let pages = w.home().get_widget_pages();
     let radio = (0..slint::Model::row_count(&pages))

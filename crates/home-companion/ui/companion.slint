@@ -50,12 +50,13 @@ import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pag
 import { RadioPage, StationsPage } from "pages/radio.slint";
 import { NoticePage, RingingPage } from "pages/ringing.slint";
 import { RoomLockPage } from "pages/room-lock.slint";
-import { LanguagePage, ScreenPage, SettingsPage, SuspendDialog } from "pages/settings.slint";
+import { AdvancedPage, LanguagePage, ScreenPage, SettingsPage, SuspendDialog, VoicePage } from "pages/settings.slint";
 import { ChooseListsPage, ShoppingPage } from "pages/lists.slint";
 import { SoundsPage } from "pages/sounds.slint";
 import { Stage } from "pages/stage.slint";
 import { NewAlarmDialog, NewTimerDialog, TimersPage, UndoChip } from "pages/timers.slint";
 import { UpdateDialog, UpdatePage, UpdateResultDialog, UpdatingPage } from "pages/update.slint";
+import { VolumePage } from "pages/volume.slint";
 import { CityPage, ForecastPage, TrendsPage, WidgetsPage } from "pages/widgets.slint";
 import { AppState } from "state/app.slint";
 import { AskState } from "state/ask.slint";
@@ -274,7 +275,13 @@ export component CompanionWindow inherits Window {
 
     if AppState.desk && AppState.desk-page == "settings": SettingsPage { }
 
-    // ---- Settings → Only its own room.
+    if AppState.desk && AppState.desk-page == "voice": VoicePage { }
+
+    if AppState.desk && AppState.desk-page == "volume": VolumePage { }
+
+    if AppState.desk && AppState.desk-page == "advanced": AdvancedPage { }
+
+    // ---- Settings → Advanced → Only its own room.
     if AppState.desk && AppState.desk-page == "room-lock": RoomLockPage {
         clock: AppState.clock;
         t: {
@@ -300,7 +307,7 @@ export component CompanionWindow inherits Window {
         message: PinState.pin-message;
         message-bad: PinState.pin-message-bad;
         back => {
-            AppState.page = "settings";
+            AppState.page = "advanced";
         }
         action(what) => {
             PinState.room-lock-action(what);
@@ -492,7 +499,8 @@ export component CompanionWindow inherits Window {
     control := ControlCenter { }
 
     // ---- The volume HUD, next to the keys (top right at 270 degrees), over everything.
-    if ControlState.volume-shown: VolumeHud {
+    // Not over the Volume page, whose bar says it.
+    if ControlState.volume-shown && !(AppState.desk && AppState.desk-page == "volume"): VolumeHud {
         x: Grid.col-x + Grid.col-width - self.width;
         y: 16px;
         level: ControlState.volume;

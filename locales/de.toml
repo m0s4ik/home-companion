@@ -88,7 +88,6 @@ plus_minute = "+1 Minute"
 timer_finished = "Timer abgelaufen"
 alarm = "Wecker"
 touch_to_stop = "Zum Beenden irgendwo tippen"
-section_device = "GERÄT"
 brains = "Gehirn"
 save_conversations = "Gespräche speichern"
 volume = "Lautstärke"
@@ -106,7 +105,7 @@ home_compact = "Kompakter Start"
 false_wake = "Fehlalarm"
 home_compact_off = "3 Karten"
 home_compact_on = "4 Karten"
-# More → Widgets (the home's widget).
+# Settings → Widgets (the home's widget).
 widgets = "Widgets"
 widgets_every = "Wechselt alle"
 widgets_by_hand = "Von Hand"
@@ -337,7 +336,7 @@ widget_away = "unterwegs"
 # Numbers on the screen: the decimal separator and the thousands' one.
 number_decimal = ","
 number_group = "."
-# More → Widgets: the line under a page.
+# Settings → Widgets: the line under a page.
 widgets_hint_browser = "Einstellungen > Zugriff über den Browser"
 widgets_hint_notes = "Per Stimme oder Einstellungen > Zugriff über den Browser"
 widgets_hint_quotes = "{n} gewählt"

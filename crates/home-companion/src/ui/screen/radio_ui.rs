@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The screen's side of the radio (crate::radio, drawn through ui/radio_view.rs): the widget's
-//! radio page, the Radio page, the Stations page, More's Widgets tile.
+//! radio page, the Radio page, the Stations page, Settings' row Widgets.
 //!
 //! - **What it knows** comes as `UiCommand::Radio` events: the status, the favourites after a
 //!   change (at the start they are read from the settings), the Stations page's lists (each
@@ -290,7 +290,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The Radio page and More's Widgets tile.
+    /// The Radio page and Settings' row Widgets.
     pub(super) fn refresh_radio(&self) {
         let l = self.locale.borrow();
         let t = |k: &str| l.text(k).to_string();

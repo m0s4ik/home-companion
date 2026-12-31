@@ -232,7 +232,7 @@ pub fn source(
     }
 }
 
-/// More's Widgets tile: "5 on the home · Radio on air" (the pages on, and the radio while it
+/// Settings' row Widgets: "5 on the home · Radio on air" (the pages on, and the radio while it
 /// is on: "Radio paused", …).
 pub fn tile_line(on: usize, status: Option<&Status>, t: &dyn Fn(&str) -> String) -> String {
     let pages = if on == 0 {
