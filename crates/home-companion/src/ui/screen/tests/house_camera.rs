@@ -359,3 +359,13 @@ fn a_suspend_takes_the_picture_away() {
     assert!(!d.shown());
     d.until("one of now", Door::shown);
 }
+
+/// Opened by voice long after the last touch, the page is not left at the next second.
+#[test]
+fn by_voice_the_page_stays() {
+    let d = Door::new("voice-stays", picture(480, 270));
+    d.ui.desk.borrow_mut().touched = None;
+    d.ui.view_by_voice(View::Camera("camera.front_door".into()));
+    d.ui.tick_clock();
+    assert_eq!(d.page(), "house-camera");
+}

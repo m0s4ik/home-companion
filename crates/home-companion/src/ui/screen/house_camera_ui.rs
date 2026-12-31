@@ -85,6 +85,8 @@ impl<S: Screen> Ui<S> {
     pub(super) fn house_camera_by_voice(&self, camera: String) {
         if is_camera(&camera) {
             self.wake(WakeSource::Conversation);
+            // As a page opened by touch: it stays its minute (PAGE_IDLE).
+            self.desk.borrow_mut().touched = Some(Instant::now());
             self.screen.set_control_open(false);
             self.house_camera_page(Of::Voice(camera));
         }
