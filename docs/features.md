@@ -416,6 +416,58 @@ Assistant's own, Bring!, ...), and the home's next card reads your `calendar.*` 
 "Lists and calendars" has a switch for each; all of them are used until you switch some off, and several lists make
 a section each on the Shopping page.
 
+## 🗓️ The agenda (preview)
+
+The page **Agenda** shows the appointments of today and the six days after, from Home Assistant's calendars: a title for
+each day, then the hour (or "all day"), what it is and whose calendar. It is read only and holds 40
+appointments at most; when there are more, a line at the end says so. One that lasts several days is on each of them, and one
+whose title the calendar keeps to itself is shown as "Busy".
+It opens with a touch on the home's card of the next appointment, or by voice, with no AI: "show the calendar", "open the
+calendar", "show my agenda" (Italian: "apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"). What there is on a
+day ("what do I have tomorrow?") is a question for your assistant.
+
+The calendars are the ones chosen in *Lists and calendars* (none ticked: all of them), read every ten minutes. When Home
+Assistant does not answer, the page keeps the last appointments it had and says since when it has not been answering; after a restart without
+Home Assistant it says that it is not answering. Nothing of the calendars is written on the device. With *Only its own room*
+the page, and the notice set on it, are behind the PIN; the home's card of the next appointment stays. The page is never shown on
+the remote screen.
+
+### An appointment by voice (preview)
+
+"Add the dentist on Thursday at three" is for your assistant (the AI), through the tool `calendar_add` of
+`home-companion-brain`. It never writes by itself: Alfred always asks first, with the weekday, the date, the hour and the
+calendar in the question (*Add "Dentist" on Thursday, January 7 at 15:00 to the calendar Family?*). Yes and No are on the
+screen, or said; without an answer in 45 seconds nothing is written. Once it is being
+written there is no Cancel: Alfred cannot take an appointment back. On a device held to its room the question takes the
+PIN instead of a yes.
+
+- It lasts an hour, or the whole day, unless you say when it ends. An appointment cannot be in the past, more than two years
+  away or longer than two weeks.
+- With several calendars that can be written, and none named, the assistant asks which one. A name that is not there is never
+  replaced by another calendar, and of two with the same name neither is chosen: give one another name in Home Assistant.
+- The device and Home Assistant must have the same time zone, or the appointment is refused.
+- When Home Assistant takes too long to answer, Alfred looks in the calendar: if the appointment is there, it was added; if not,
+  the card says that it is not known, and to look at the agenda. It is never sent twice.
+- It adds and nothing else: changing and deleting an appointment is done in Home Assistant.
+
+A calendar that Home Assistant can write in is needed: Google, CalDAV, or a **Local Calendar**, which needs no account. In Home
+Assistant: *Settings → Devices & services → Add integration → Local Calendar*, give it a name ("Family"), and it is there.
+Calendars that are read only (holidays, a subscribed address) show on the page, and an appointment is refused.
+
+### A notice before an appointment (preview)
+
+At the end of the page, **Notice before**: off (as it is at first), 5, 10, 15, 30 or 60 minutes; also in the browser panel, under
+the lists and calendars. A card with the hour and the title comes on the home, with the reminders' sound, and goes away with
+OK or five minutes after the start. Once for each appointment, never for the all-day ones. At night the card comes alone, the
+screen stays dark; with do not disturb, while an alarm rings or during a conversation there is no sound. After a restart, an
+appointment that is already near gets its card without a sound. One that is moved or cancelled takes its card away.
+
+In `settings.toml`: `agenda_notice = 10` (minutes; 0 or missing: off).
+
+<p align="center">
+<img src="images/agenda.png" width="400" alt="The agenda: today, tomorrow and the days after, each appointment with its hour and its calendar"> <!-- state: agenda -->
+</p>
+
 ## 📊 Home Assistant on the screen
 
 Your Home Assistant dashboard full screen, kept loaded in the background so it opens at once. The gold button, or

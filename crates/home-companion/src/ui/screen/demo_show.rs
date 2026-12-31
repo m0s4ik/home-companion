@@ -742,6 +742,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_cards(&shown);
             // The widget in the slots these cards leave (refresh_home is skipped for them).
             *self.card_kinds.borrow_mut() = shown.iter().map(|c| c.kind).collect();
+            self.cards_slots.set(shown.iter().map(|c| c.slots()).sum());
             self.refresh_widget();
         }
         if d.notice {

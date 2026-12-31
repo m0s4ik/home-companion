@@ -40,6 +40,8 @@ fn notice(ui: &Ui0) -> Option<usize> {
 #[test]
 fn the_page_follows_the_calendars() {
     let (ui, dir, _rx) = headless_ui_rx("agenda-page");
+    // At noon: near midnight an hour's appointment is on two days.
+    ui.time_for_tests.set(Some(1_798_804_800.0));
     ui.end_loading();
     let w = &ui.screen;
     open(&ui, PAGE);

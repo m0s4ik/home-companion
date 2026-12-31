@@ -325,6 +325,19 @@ fn good_morning_is_chosen_and_shown() {
         assert_eq!(ui.desk.borrow().reminders, [(-1, title.clone(), text)]);
         assert_eq!(asked(&rx).contains(&UiEvent::Reminder), !said);
     }
+    // Said aloud, its words are his last answer too: they are on the home once.
+    let long = "Rain all day. ".repeat(20);
+    ui.end_loading();
+    let kinds = || ui.card_kinds.borrow().clone();
+    ui.apply(UiCommand::Answer(long.clone()));
+    ui.refresh_home();
+    assert!(kinds().contains(&"answer"), "{:?}", kinds());
+    ui.apply(UiCommand::Morning {
+        text: long,
+        said: true,
+    });
+    ui.refresh_home();
+    assert!(kinds().contains(&"briefing") && !kinds().contains(&"answer"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

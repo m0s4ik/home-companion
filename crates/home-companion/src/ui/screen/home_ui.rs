@@ -381,6 +381,8 @@ impl<S: Screen> Ui<S> {
             answer: d
                 .last_answer
                 .as_ref()
+                // The good morning just said has its own card, with the same words.
+                .filter(|(a, _)| d.reminders.first().is_none_or(|r| r.2 != *a))
                 .map(|(a, _)| (w("last_answer"), a.clone())),
             next_in_widget: on.contains(&WidgetKind::Next.into()),
             shopping_in_widget: on.contains(&WidgetKind::Shopping.into()),
