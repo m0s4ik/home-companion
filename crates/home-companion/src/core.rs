@@ -28,6 +28,7 @@ use reflex::proto::Request as ReflexRequest;
 use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
+mod alarm_events;
 mod answers;
 mod by_voice;
 mod events;
@@ -46,6 +47,7 @@ mod sendspin;
 mod talking;
 mod wake;
 mod waking;
+use crate::ha::events::{AlarmFact, by};
 use answers::AFTER_TRANSCRIPT;
 pub use events::{
     AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent, WakesWith,
@@ -764,6 +766,7 @@ impl Core {
         self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
         for time in self.d.timers.take_missed() {
             log::warn!(event = "alarm_missed", restart = true; "alarm {time} rang to its end while the program was not running");
+            self.tell_alarm(&time, AlarmFact::Missed { rang: true });
             self.ui(UiCommand::AlarmMissed(time));
         }
         if let Some(v) = &self.d.volume {
@@ -1183,7 +1186,7 @@ impl Core {
         });
         if first {
             // Something was done, and it was no alarm's bell that did it.
-            self.rang_heard();
+            self.rang_heard(by::VOICE);
         }
         if first && self.dinged.is_none() {
             self.success_cue();
@@ -1366,6 +1369,7 @@ impl Core {
         let now = Instant::now();
         self.d.mic.set_sounding(self.sounding());
         self.ring_due();
+        self.tell_next_alarm();
         self.intercom_tick(now);
         self.nearest_here(now);
         self.refresh_rows(false);

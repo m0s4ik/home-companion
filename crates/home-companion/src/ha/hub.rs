@@ -58,6 +58,13 @@ pub enum HubCmd {
     SetLists(Vec<String>),
     /// An event for Home Assistant's bus (`fire_event`, needs an admin user); `device` is added.
     Fire { event_type: String, data: Value },
+    /// The same for what is news only now (an alarm that rings, a button touched): past `until` it is
+    /// thrown away, not sent when Home Assistant is back.
+    FireFresh {
+        event_type: String,
+        data: Value,
+        until: Instant,
+    },
     /// What the home's widget wants of Home Assistant (widgets.rs).
     SetWidgets(super::widgets::Want),
     /// The catalogue again (the browser panel opened its widget section): every five minutes
@@ -643,7 +650,17 @@ fn session(
                         .map_err(lost)?;
                     log::info!(event = "ha_shopping"; "item removed from the browser panel");
                 }
-                Ok(HubCmd::Fire { event_type, data }) => {
+                Ok(HubCmd::FireFresh {
+                    event_type, until, ..
+                }) if until <= Instant::now() => {
+                    log::info!(event = "ha_fire_late"; "{event_type}: too late to be news, not sent");
+                }
+                Ok(
+                    HubCmd::Fire { event_type, data }
+                    | HubCmd::FireFresh {
+                        event_type, data, ..
+                    },
+                ) => {
                     let id = take_id();
                     fire_ids.push(id);
                     if fire_ids.len() > 16 {

@@ -612,6 +612,64 @@ fn a_call_while_offline_fails_at_once_and_the_rest_waits() {
     );
 }
 
+/// What is news only now goes at once with the link up, waits for it a while, and too late is thrown
+/// away: the rest that waited is sent.
+#[test]
+fn an_event_too_late_is_not_sent() {
+    let dir = std::env::temp_dir().join(format!("home-companion-hub-late-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    std::fs::write(dir.join("ha-token"), "tok\n").unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let auth = Arc::new(auth::Auth::new(&url, &dir.join("ha-token"), &dir));
+    let (rx, tx, _) = spawn(
+        HubConfig {
+            url,
+            auth,
+            device: "Alfred".into(),
+            lists: vec![],
+        },
+        no_stop,
+    )
+    .unwrap();
+    let fresh = |state: &str, seconds: i64| {
+        let now = Instant::now();
+        HubCmd::FireFresh {
+            event_type: "home_companion_alarm".into(),
+            data: json!({"state": state}),
+            until: match u64::try_from(seconds) {
+                Ok(s) => now + Duration::from_secs(s),
+                Err(_) => now - Duration::from_millis(1),
+            },
+        }
+    };
+    // Before Home Assistant answers: an old one, a missed alarm, one just now.
+    tx.send(fresh("ringing", -1)).unwrap();
+    tx.send(HubCmd::Fire {
+        event_type: "home_companion_alarm".into(),
+        data: json!({"state": "missed"}),
+    })
+    .unwrap();
+    tx.send(fresh("stopped", 60)).unwrap();
+    let (mut s, mut buf) = accept_ha(&l);
+    let mut fired = || {
+        loop {
+            let m = read_frame(&mut s, &mut buf);
+            if m["type"] == "fire_event" {
+                break m["event_data"].clone();
+            }
+        }
+    };
+    assert_eq!(fired(), json!({"state": "missed", "device": "Alfred"}));
+    assert_eq!(fired(), json!({"state": "stopped", "device": "Alfred"}));
+    // The link up.
+    tx.send(fresh("ringing", -1)).unwrap();
+    tx.send(fresh("snoozed", 60)).unwrap();
+    assert_eq!(fired()["state"], "snoozed");
+    drop((tx, rx));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The fake Home Assistant's side up to the first subscriptions (render_template, the
 /// card and screen events).
 fn accept_ha(l: &TcpListener) -> (TcpStream, Vec<u8>) {

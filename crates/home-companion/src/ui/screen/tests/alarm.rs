@@ -4,6 +4,7 @@
 //! What the alarms are on the screen.
 
 use super::*;
+use crate::ha::hub::{HubCmd, HubMsg};
 
 /// What the screen asked of the core.
 fn asked(rx: &std::sync::mpsc::Receiver<CoreEvent>) -> Vec<UiEvent> {
@@ -666,5 +667,59 @@ fn a_sunrise_without_a_cut_out() {
     assert!(ui.screen.app().get_dawn().size().width > 0);
     ui.apply(UiCommand::View(Phase::Home));
     assert_eq!(ui.screen.app().get_dawn().size().width, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What the core says of the alarms goes to Home Assistant: the news for two minutes at most, the
+/// next alarm at every connection, as it is then.
+#[test]
+fn home_assistant_hears_of_the_alarms() {
+    use crate::ha::events::{ALARM_EVENT, NEXT_ALARM_EVENT, next_alarm_data};
+    let (ui, dir) = headless_ui("alarm-events");
+    let (hub, fired) = std::sync::mpsc::channel();
+    ui.set_hub(hub, Vec::new());
+    let told = |event_type, data: &serde_json::Value, fresh| {
+        ui.apply(UiCommand::AlarmEvent {
+            event_type,
+            data: data.clone(),
+            fresh,
+        })
+    };
+    let link = |up| ui.apply_hub(HubMsg::Link { up, last_seen: 0 });
+    let sent = || -> Vec<(String, serde_json::Value, Option<Duration>)> {
+        (fired.try_iter())
+            .filter_map(|c| match c {
+                HubCmd::Fire { event_type, data } => Some((event_type, data, None)),
+                HubCmd::FireFresh {
+                    event_type,
+                    data,
+                    until,
+                } => Some((event_type, data, Some(until - Instant::now()))),
+                _ => None,
+            })
+            .collect()
+    };
+    // No Home Assistant yet: the next alarm waits, the last one only.
+    let next = |t: &str, at| next_alarm_data(Some((t, at)));
+    told(NEXT_ALARM_EVENT, &next("07:00", 1), false);
+    told(NEXT_ALARM_EVENT, &next("08:00", 2), false);
+    assert!(sent().is_empty());
+    let is_next = |d| vec![(NEXT_ALARM_EVENT.to_string(), d, None)];
+    link(true);
+    assert_eq!(sent(), is_next(next("08:00", 2)));
+    told(NEXT_ALARM_EVENT, &next_alarm_data(None), false);
+    assert_eq!(sent(), is_next(next_alarm_data(None)));
+    link(false);
+    link(true);
+    assert_eq!(sent(), is_next(next_alarm_data(None)));
+    // The alarm itself, connected or not.
+    link(false);
+    let data = serde_json::json!({"state": "ringing"});
+    told(ALARM_EVENT, &data, true);
+    told(ALARM_EVENT, &data, false);
+    let s = sent();
+    let left = s[0].2.expect("for now only").as_secs();
+    assert!((118..=120).contains(&left), "{left}");
+    assert_eq!((s.len(), &s[1].2), (2, &None));
     let _ = std::fs::remove_dir_all(dir);
 }

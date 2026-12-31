@@ -377,6 +377,8 @@ pub struct Ui<S: Screen> {
     voice_offset: Cell<i8>,
     night_cap: Cell<u8>,
     cap_lifted: Cell<bool>,
+    /// The next alarm as Home Assistant is told of it, again at every connection.
+    next_alarm: RefCell<Option<serde_json::Value>>,
     /// The weather from Home Assistant (None = no real data: the box is hidden).
     weather: RefCell<Option<Weather>>,
     desk: RefCell<Desk>,
@@ -757,6 +759,7 @@ impl<S: Screen> Ui<S> {
             voice_offset: Cell::new(voice_offset),
             night_cap: Cell::new(night_cap),
             cap_lifted: Cell::new(false),
+            next_alarm: RefCell::new(None),
             weather: RefCell::new(None),
             desk: RefCell::new(Desk {
                 night,
@@ -1423,6 +1426,11 @@ impl<S: Screen> Ui<S> {
                     });
                 }
             }
+            UiCommand::AlarmEvent {
+                event_type,
+                data,
+                fresh,
+            } => self.fire_alarm(event_type, data, fresh),
             UiCommand::NightCapLifted(on) => {
                 self.cap_lifted.set(on);
                 self.refresh_settings();

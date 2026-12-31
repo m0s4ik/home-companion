@@ -300,6 +300,13 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
+    /// Something of the alarms for Home Assistant's bus ([`crate::ha::events::ALARM_EVENT`],
+    /// [`crate::ha::events::NEXT_ALARM_EVENT`]); `fresh`: soon or not at all.
+    AlarmEvent {
+        event_type: &'static str,
+        data: serde_json::Value,
+        fresh: bool,
+    },
     /// The volume keys took the night's cap away from his voice, until the night is over (true),
     /// or it holds again.
     NightCapLifted(bool),

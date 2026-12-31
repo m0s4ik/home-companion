@@ -135,6 +135,7 @@ impl<S: Screen> Ui<S> {
                 self.board_link(up);
                 self.hub_link(up);
                 if up {
+                    self.fire_next_alarm();
                     self.rooms_changed();
                 }
             }
@@ -172,6 +173,44 @@ impl<S: Screen> Ui<S> {
             }
             HubMsg::Tiles(s) => self.board_states(s),
             HubMsg::Called { id, ok, error } => self.board_called(id, ok, error),
+        }
+    }
+
+    /// What the core tells Home Assistant of the alarms. The next one is kept, and told now only if
+    /// Home Assistant is there: at the next connection it is, whatever it was meanwhile.
+    pub(super) fn fire_alarm(&self, event_type: &str, data: serde_json::Value, fresh: bool) {
+        use crate::ha::events::{ALARM_FRESH, NEXT_ALARM_EVENT};
+        if event_type == NEXT_ALARM_EVENT {
+            *self.next_alarm.borrow_mut() = Some(data);
+            if self.hub_up.get().is_some() {
+                self.fire_next_alarm();
+            }
+            return;
+        }
+        let event_type = event_type.to_string();
+        self.hub_send(match fresh {
+            true => HubCmd::FireFresh {
+                event_type,
+                data,
+                until: Instant::now() + ALARM_FRESH,
+            },
+            false => HubCmd::Fire { event_type, data },
+        });
+    }
+
+    fn fire_next_alarm(&self) {
+        if let Some(data) = self.next_alarm.borrow().clone() {
+            self.hub_send(HubCmd::Fire {
+                event_type: crate::ha::events::NEXT_ALARM_EVENT.into(),
+                data,
+            });
+        }
+    }
+
+    /// To Home Assistant's thread; nothing waits for it.
+    fn hub_send(&self, cmd: HubCmd) {
+        if let Some(tx) = self.hub_tx.borrow().as_ref() {
+            let _ = tx.send(cmd);
         }
     }
 

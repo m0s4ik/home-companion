@@ -223,6 +223,90 @@ automation:
         data: {volume_level: "{{ before }}"}
 ```
 
+## The alarm
+
+The body says what becomes of its alarms (only the alarms, not the timers) with `home_companion_alarm`:
+
+```yaml
+event_type: home_companion_alarm
+event_data:
+  device: Alfred          # the character's name; with a room, "Alfred Kitchen" (see the top of this page)
+  state: ringing          # ringing | snoozed | stopped | skipped | missed
+  time: "07:00"           # the alarm's time
+  at: 1793689200          # when this happened, in seconds since 1970
+  sound: bell             # only on "ringing": bell | radio
+  until: 1793689800       # only on "snoozed": when it rings again
+  by: touch               # only on "snoozed" and "stopped": touch | voice | stop_word | not_understood
+  why: "off"              # only on "missed": off (the device was off or suspended) | unanswered (it rang to its end)
+```
+
+`not_understood` goes with `snoozed`: somebody called over the bell and nothing was understood, so it rings again.
+`skipped` comes when the one time an alarm was told not to ring goes by. An alarm whose device or Home Assistant is away
+rings the same: the events only tell. `ringing`, `snoozed`, `stopped` and `skipped` are thrown away if Home Assistant
+does not come back within two minutes; `missed` waits for it. As above, firing an event needs an administrator user.
+
+The bedroom light with the alarm, and the coffee once it is stopped, in the morning only:
+
+```yaml
+automation:
+  - alias: Light with the alarm
+    triggers:
+      - trigger: event
+        event_type: home_companion_alarm
+        event_data: {state: ringing, device: Alfred Bedroom}
+    actions:
+      - action: light.turn_on
+        target: {entity_id: light.bedroom}
+        data: {brightness_pct: 30, transition: 60}
+
+  - alias: Coffee after the alarm
+    triggers:
+      - trigger: event
+        event_type: home_companion_alarm
+        event_data: {state: stopped, device: Alfred Bedroom}
+    conditions:
+      - condition: time
+        after: "05:00:00"
+        before: "10:00:00"
+    actions:
+      - action: switch.turn_on
+        target: {entity_id: switch.coffee_machine}
+```
+
+`home_companion_next_alarm` says which alarm rings next: `time` and `at`, both empty (`null`) when there is none. It comes
+each time the next one is another (a new alarm, one switched off, skipped, snoozed or rung) and each time the device
+connects to Home Assistant. A template sensor keeps it (in `configuration.yaml`):
+
+```yaml
+template:
+  - triggers:
+      - trigger: event
+        event_type: home_companion_next_alarm
+        event_data: {device: Alfred Bedroom}
+    sensor:
+      - name: Next alarm
+        unique_id: alfred_bedroom_next_alarm
+        device_class: timestamp
+        state: >-
+          {{ trigger.event.data.at | as_datetime if trigger.event.data.at else none }}
+```
+
+and an automation can start before it, here the heating half an hour earlier:
+
+```yaml
+automation:
+  - alias: Warm bathroom for the alarm
+    triggers:
+      - trigger: time
+        at:
+          entity_id: sensor.next_alarm
+          offset: "-00:30:00"
+    actions:
+      - action: climate.set_temperature
+        target: {entity_id: climate.bathroom}
+        data: {temperature: 22}
+```
+
 ## Sentences, and a device kept to its room
 
 A sentence that starts an automation (`trigger: conversation`) is run by Home Assistant itself, before the AI and the

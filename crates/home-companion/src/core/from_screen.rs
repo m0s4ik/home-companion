@@ -21,14 +21,14 @@ impl Core {
                 _ => {}
             },
             UiEvent::Stop => {
-                self.rang_heard();
+                self.rang_heard(by::TOUCH);
                 let trigger = self.conv.as_ref().map(|c| c.trigger);
                 if stop_is_a_false_wake(self.phase, trigger) {
                     // Andrea, 2026-11-15: Stop right after the wake word means it woke by mistake.
                     log::info!(event = "false_wake", via = "stop"; "Stop while listening after the wake word: a false alarm");
                     self.on_false_wake("stop");
                 } else {
-                    self.on_stop();
+                    self.on_stop(by::TOUCH);
                 }
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
@@ -47,7 +47,7 @@ impl Core {
             UiEvent::MessageOk(_) => {
                 if !self.ringing.is_empty() {
                     log::info!(event = "bell_stopped", by = "ok"; "bell stopped (OK)");
-                    self.stop_ringing();
+                    self.stop_ringing(by::TOUCH);
                 }
             }
             UiEvent::Language(code) => {

@@ -20,6 +20,10 @@ pub(super) struct Watch {
     snoozed: Vec<crate::timers::Snoozed>,
     /// The brain's next reminder (UiEvent::NextReminder).
     pub(super) reminder: Option<i64>,
+    /// The next alarm as Home Assistant was last told (None: not yet).
+    pub(super) next_told: Option<Option<(String, i64)>>,
+    /// Who stopped what rang before the conversation ([`Core::rang_heard`]).
+    rang_by: &'static str,
 }
 
 /// A timer or an alarm that was ringing when the user began to talk.
@@ -91,6 +95,7 @@ impl Core {
 
     fn tell_passed(&self, time: String) {
         log::warn!(event = "alarm_passed"; "alarm {time}: its time passed with the device off, asleep or its clock wrong");
+        self.tell_alarm(&time, AlarmFact::Missed { rang: false });
         self.ui(UiCommand::AlarmPassed(time));
     }
 
@@ -109,6 +114,12 @@ impl Core {
             }
             for a in &found.missed {
                 self.tell_passed(a.time());
+            }
+            for (a, at) in &found.skipped {
+                log::info!(event = "alarm_skipped", id = a.id; "alarm {}: skipped, as asked", a.time());
+                if now as i64 - at <= late {
+                    self.tell_alarm(&a.time(), AlarmFact::Skipped);
+                }
             }
             if found != Default::default() {
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
@@ -133,6 +144,11 @@ impl Core {
             self.cancel_check("ringing");
         }
         let only_timers = self.alarm_until.is_none();
+        let new: Vec<String> = (ids.iter())
+            .filter(|id| !self.ringing.contains(id))
+            .filter_map(|id| self.d.timers.get(id).filter(|t| t.alarm))
+            .map(|t| t.label())
+            .collect();
         for id in ids {
             self.d.timers.mark_rung(&id);
             log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
@@ -177,6 +193,10 @@ impl Core {
         self.show_ringing();
         self.refresh_rows(true);
         self.set_phase(Phase::Ringing);
+        let radio = self.radio_wakes();
+        for time in new {
+            self.tell_alarm(&time, AlarmFact::Ringing { radio });
+        }
     }
 
     /// What sounds of the ringing stops.
@@ -307,6 +327,7 @@ impl Core {
         for id in self.ringing.iter().filter(|id| self.d.timers.is_alarm(id)) {
             if let Some(t) = self.d.timers.get(id) {
                 log::warn!(event = "alarm_missed", id = id.as_str(); "alarm {} rang to its end, nobody stopped it", t.label());
+                self.tell_alarm(&t.label(), AlarmFact::Missed { rang: true });
                 self.ui(UiCommand::AlarmMissed(t.label()));
             }
         }
@@ -316,11 +337,19 @@ impl Core {
         self.clear_ringing();
     }
 
-    /// Stop, by touch or by voice.
-    pub(super) fn stop_ringing(&mut self) {
-        let alarm = self.what_rings().iter().any(|r| r.alarm);
+    /// Stop, by touch or with the stop word.
+    pub(super) fn stop_ringing(&mut self, by: &'static str) {
+        let rang = self.what_rings();
         self.stop_bell();
-        if alarm {
+        self.stays_stopped(&rang, by);
+    }
+
+    /// Somebody stopped these, and they stay so.
+    fn stays_stopped(&mut self, rang: &[Rang], by: &'static str) {
+        for r in rang.iter().filter(|r| r.alarm) {
+            self.tell_alarm(r.name.as_deref().unwrap_or(""), AlarmFact::Stopped { by });
+        }
+        if rang.iter().any(|r| r.alarm) {
             self.alarm_stopped();
         }
     }
@@ -377,8 +406,10 @@ impl Core {
     /// What rang was stopped by a person: a reflex, a house command done, the agent's `alarms` tool,
     /// the stop word, a touch on Stop. Never the mere words of an answer: a model answers the
     /// television just as well.
-    pub(super) fn rang_heard(&mut self) {
-        self.rang_unsure = false;
+    pub(super) fn rang_heard(&mut self, by: &'static str) {
+        if std::mem::take(&mut self.rang_unsure) {
+            self.watch.rang_by = by;
+        }
         self.d.timers.let_go();
     }
 
@@ -389,7 +420,7 @@ impl Core {
         let alarms = with_the_bell(self.what_rings());
         log::info!(event = "alarm_radio_snoozed", by = why; "{why} over the alarm's station: it rings again");
         self.stop_bell();
-        self.ring_again(alarms, None);
+        self.ring_again(alarms, None, by::STOP_WORD);
     }
 
     /// Nothing is said any more about what rang. The one place that decides it: once something was
@@ -399,9 +430,8 @@ impl Core {
             return;
         }
         log::info!(event = "rang_over", n = self.rang.len(); "what rang before the conversation stays stopped");
-        if std::mem::take(&mut self.rang).iter().any(|r| r.alarm) {
-            self.alarm_stopped();
-        }
+        let rang = std::mem::take(&mut self.rang);
+        self.stays_stopped(&rang, self.watch.rang_by);
     }
 
     /// The wake word over an alarm and then no words, an answer that is only words, an error or no
@@ -413,7 +443,7 @@ impl Core {
         }
         log::info!(event = "alarm_not_understood"; "nothing understood after the wake word over the alarm: it rings again");
         let alarms = with_the_bell(std::mem::take(&mut self.rang));
-        self.ring_again(alarms, None);
+        self.ring_again(alarms, None, by::NOT_UNDERSTOOD);
         self.d.timers.let_go();
         true
     }
@@ -425,12 +455,17 @@ impl Core {
         }
         let rang = self.what_rings();
         self.stop_bell();
-        self.ring_again(rang, None);
+        self.ring_again(rang, None, by::TOUCH);
     }
 
     /// Each rings again as what it is after so many minutes; None: a timer in one, an alarm after
     /// those chosen. After how long the first does, in seconds.
-    pub(super) fn ring_again(&mut self, rang: Vec<Rang>, minutes: Option<u32>) -> Option<u64> {
+    pub(super) fn ring_again(
+        &mut self,
+        rang: Vec<Rang>,
+        minutes: Option<u32>,
+        by: &'static str,
+    ) -> Option<u64> {
         if rang.iter().any(|r| r.alarm) {
             self.morning_not_yet();
         }
@@ -446,7 +481,10 @@ impl Core {
             let seconds = u64::from(minutes.unwrap_or(or)) * 60;
             first = Some(first.map_or(seconds, |f: u64| f.min(seconds)));
             let id = if alarm {
-                let id = (self.d.timers).snooze_alarm(name.unwrap_or_default(), seconds, now);
+                let time = name.unwrap_or_default();
+                let until = now as i64 + seconds as i64;
+                self.tell_alarm(&time, AlarmFact::Snoozed { by, until });
+                let id = (self.d.timers).snooze_alarm(time, seconds, now);
                 self.d.timers.wakes_with(&id, station);
                 id
             } else {

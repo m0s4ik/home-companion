@@ -548,7 +548,7 @@ impl Core {
     /// A reflex: done by the body, answered on the screen with the done sound.
     fn act(&mut self, cmd: Reflex, heard: &str) {
         self.gate = None;
-        self.rang_heard();
+        self.rang_heard(by::VOICE);
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;
@@ -810,6 +810,11 @@ impl Core {
                 }
             }
             Reflex::GoodMorning => {
+                // The alarm he was greeted over is stopped: he gives no second good morning for it.
+                for r in self.rang.iter().filter(|r| r.alarm) {
+                    let time = r.name.as_deref().unwrap_or("");
+                    self.tell_alarm(time, AlarmFact::Stopped { by: by::VOICE });
+                }
                 self.morning_by_voice();
                 self.good_morning()
             }

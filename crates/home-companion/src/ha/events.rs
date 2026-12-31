@@ -25,8 +25,12 @@
 //! `home_companion_screen` with `state: "off"` puts the screen to sleep, `state: "on"` wakes it
 //! (e.g. from a presence sensor); `device` works as for cards.
 //!
-//! The body fires one event too: `home_companion_conversation`, when a conversation starts and ends
-//! (see [`conversation_data`]).
+//! The body fires events too: `home_companion_conversation`, when a conversation starts and ends
+//! (see [`conversation_data`]), `home_companion_alarm`, when an alarm rings, is snoozed, stopped,
+//! skipped or missed ([`alarm_data`]), and `home_companion_next_alarm`, when the next one to ring is
+//! another ([`next_alarm_data`]).
+
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -38,6 +42,12 @@ pub const CARD_OK_EVENT: &str = "home_companion_card_ok";
 pub const SCREEN_EVENT: &str = "home_companion_screen";
 /// The event type the body fires when a conversation starts and ends.
 pub const CONVERSATION_EVENT: &str = "home_companion_conversation";
+/// What became of an alarm, and the next one to ring.
+pub const ALARM_EVENT: &str = "home_companion_alarm";
+pub const NEXT_ALARM_EVENT: &str = "home_companion_next_alarm";
+/// `ringing`, `snoozed`, `stopped` and `skipped` are for now: later than this Home Assistant is not
+/// told (a light that comes on two hours after the alarm is worse than none).
+pub const ALARM_FRESH: Duration = Duration::from_secs(120);
 
 /// A card from Home Assistant.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -188,6 +198,72 @@ pub fn conversation_data(state: &str, trigger: &str, handled_by: Option<&str>) -
     d
 }
 
+/// What ended an alarm, or put it off.
+pub mod by {
+    /// Stop or Snooze on the screen.
+    pub const TOUCH: &str = "touch";
+    /// Something said after the wake word.
+    pub const VOICE: &str = "voice";
+    pub const STOP_WORD: &str = "stop_word";
+    /// The wake word, and then nothing he understood: it rings again.
+    pub const NOT_UNDERSTOOD: &str = "not_understood";
+}
+
+/// What became of an alarm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AlarmFact {
+    /// It rings, with a station or with the bell.
+    Ringing {
+        radio: bool,
+    },
+    /// It rings again at `until` (seconds since the epoch).
+    Snoozed {
+        by: &'static str,
+        until: i64,
+    },
+    Stopped {
+        by: &'static str,
+    },
+    /// The one time it was not to ring has passed.
+    Skipped,
+    /// Its time passed with the device off or asleep; or (`rang`) it rang to its end.
+    Missed {
+        rang: bool,
+    },
+}
+
+/// The data of `home_companion_alarm` (the hub adds `device`): the alarm's `time` ("07:00"), what
+/// became of it (`state`) and when (`at`, seconds since the epoch).
+pub fn alarm_data(time: &str, at: i64, fact: &AlarmFact) -> Value {
+    let (state, more) = match fact {
+        AlarmFact::Ringing { radio } => {
+            let sound = if *radio { "radio" } else { "bell" };
+            ("ringing", vec![("sound", sound.into())])
+        }
+        AlarmFact::Snoozed { by, until } => (
+            "snoozed",
+            vec![("by", (*by).into()), ("until", (*until).into())],
+        ),
+        AlarmFact::Stopped { by } => ("stopped", vec![("by", (*by).into())]),
+        AlarmFact::Skipped => ("skipped", vec![]),
+        AlarmFact::Missed { rang } => {
+            let why = if *rang { "unanswered" } else { "off" };
+            ("missed", vec![("why", why.into())])
+        }
+    };
+    let mut d = serde_json::json!({"state": state, "time": time, "at": at});
+    for (k, v) in more {
+        d[k] = v;
+    }
+    d
+}
+
+/// The data of `home_companion_next_alarm`: its `time` and when it rings (`at`, seconds since the
+/// epoch), both null with none.
+pub fn next_alarm_data(next: Option<(&str, i64)>) -> Value {
+    serde_json::json!({"time": next.map(|n| n.0), "at": next.map(|n| n.1)})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +384,55 @@ mod tests {
             conversation_data("ended", "talk", Some("reflex")),
             json!({"state": "ended", "trigger": "talk", "handled_by": "reflex"})
         );
+    }
+
+    #[test]
+    fn alarm_event_data() {
+        let data = |fact| alarm_data("07:00", 1_800_000_000, &fact);
+        let is = |state: &str, more: Value| {
+            let mut d = json!({"state": state, "time": "07:00", "at": 1_800_000_000});
+            for (k, v) in more.as_object().unwrap() {
+                d[k] = v.clone();
+            }
+            d
+        };
+        for (fact, d) in [
+            (
+                AlarmFact::Ringing { radio: false },
+                is("ringing", json!({"sound": "bell"})),
+            ),
+            (
+                AlarmFact::Ringing { radio: true },
+                is("ringing", json!({"sound": "radio"})),
+            ),
+            (
+                AlarmFact::Snoozed {
+                    by: by::VOICE,
+                    until: 1_800_000_600,
+                },
+                is("snoozed", json!({"by": "voice", "until": 1_800_000_600})),
+            ),
+            (
+                AlarmFact::Stopped { by: by::TOUCH },
+                is("stopped", json!({"by": "touch"})),
+            ),
+            (AlarmFact::Skipped, is("skipped", json!({}))),
+            (
+                AlarmFact::Missed { rang: false },
+                is("missed", json!({"why": "off"})),
+            ),
+            (
+                AlarmFact::Missed { rang: true },
+                is("missed", json!({"why": "unanswered"})),
+            ),
+        ] {
+            assert_eq!(data(fact), d);
+        }
+        assert_eq!(
+            next_alarm_data(Some(("07:00", 1_800_000_000))),
+            json!({"time": "07:00", "at": 1_800_000_000})
+        );
+        assert_eq!(next_alarm_data(None), json!({"time": null, "at": null}));
     }
 
     #[test]
