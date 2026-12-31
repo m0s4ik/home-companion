@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use audio::CaptureFrame;
 
 use crate::core::{CoreEvent, MicControl, MicMode};
+use crate::nearest::measure::RoomFloor;
 
 /// Frames of audio from before a detection sent with the utterance (8 x 20 ms).
 pub const PRE_ROLL_FRAMES: usize = 8;
@@ -39,8 +40,11 @@ pub fn spawn(
             let mut recent: VecDeque<CaptureFrame> = VecDeque::with_capacity(PRE_ROLL_FRAMES + 1);
             // The last CHECK_SAMPLES heard by the detector, for the wake check.
             let mut heard: VecDeque<i16> = VecDeque::with_capacity(CHECK_SAMPLES + 1024);
+            // The room's own level, for the score of a detection.
+            let mut room = RoomFloor::default();
             // Ends when the audio subsystem stops (its sender is dropped).
             while let Ok(frame) = frames.recv() {
+                room.push(frame.level.rms_dbfs, mic.sounding());
                 if mic.take_reset() {
                     heard.clear();
                     if let Some(d) = &mut detector {
@@ -60,7 +64,7 @@ pub fn spawn(
                 }
                 // The stop words: only while the core asks for them, from a clean state each time;
                 // any of them stops.
-                let stop_on = mic.stop_listening() && mic.mode() == MicMode::Wake;
+                let stop_on = mic.hears_stop();
                 let mut gone = false;
                 if stop_on {
                     for s in &mut stop_detectors {
@@ -104,7 +108,7 @@ pub fn spawn(
                                 // Wake if it does not start one.
                                 mic.set(MicMode::Stream);
                                 let audio = heard.drain(..).collect();
-                                if core.send(CoreEvent::WakeWord(det, audio)).is_err() {
+                                if core.send(CoreEvent::WakeWord(det, audio, room.dbfs())).is_err() {
                                     break;
                                 }
                                 let mut gone = false;
@@ -153,4 +157,54 @@ pub fn spawn(
             }
             log::debug!("wake word thread stopped");
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    /// The stop word heard in this microphone mode. The wake word's model and a voice of its tests
+    /// stand for it: how a model hears is not what is tried here.
+    fn stop_heard(mode: MicMode, wanted: bool) -> bool {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let model = repo.join("characters/alfred/wakeword/okay_alfred.json");
+        let model = wakeword::Model::load(&model).unwrap();
+        let stop = wakeword::Detector::new(&model, &wakeword::DetectorConfig::default()).unwrap();
+        let voice = repo.join("crates/wakeword/fixtures/alfred/paola_okay_alfred.wav");
+        let voice = hound::WavReader::open(voice).unwrap();
+        assert_eq!(voice.spec().sample_rate, audio::CAPTURE_RATE);
+        // The detector wants some audio before its first answer.
+        let mut samples = vec![0; 32_000];
+        samples.extend(voice.into_samples::<i16>().map(Result::unwrap));
+        samples.extend([0; 16_000]);
+
+        let (mic, (frames, rx), (core, events)) =
+            (Arc::new(MicControl::default()), channel(), channel());
+        mic.set(mode);
+        mic.set_stop_listening(wanted);
+        let t = spawn(rx, None, vec![stop], mic, core, Arc::default()).unwrap();
+        for (index, s) in samples.chunks_exact(320).enumerate() {
+            let (samples, level) = (s.into(), audio::Level::of(s));
+            let index = index as u64;
+            frames
+                .send(CaptureFrame {
+                    samples,
+                    index,
+                    level,
+                })
+                .unwrap();
+        }
+        drop(frames);
+        t.join().unwrap();
+        events.iter().any(|e| matches!(e, CoreEvent::StopWord(_)))
+    }
+
+    #[test]
+    fn the_stop_word_is_heard_during_a_wake_check_too() {
+        assert!(stop_heard(MicMode::Wake, true));
+        assert!(stop_heard(MicMode::Stream, true));
+        assert!(!stop_heard(MicMode::Stream, false));
+        assert!(!stop_heard(MicMode::Off, true));
+    }
 }

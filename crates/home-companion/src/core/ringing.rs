@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! The timers and alarms that ring.
+
+use super::*;
+
+/// What the core keeps of the alarms besides their list.
+#[derive(Debug, Default)]
+pub(super) struct Watch {
+    /// The clock can be believed (crate::clock); once it can, it stays so.
+    settled: bool,
+    /// It was set from the network (Clock::sure): it stays so too.
+    sure: bool,
+    /// The last look: the wall clock and the steady one, to see the time jump.
+    looked: Option<(f64, Instant)>,
+    pub(super) manner: crate::alarms::Manner,
+    /// The snoozed alarms last sent to the screen.
+    snoozed: Vec<crate::timers::Snoozed>,
+    /// The brain's next reminder (UiEvent::NextReminder).
+    pub(super) reminder: Option<i64>,
+}
+
+/// The time jumped if the wall clock moved this much more, or less, than the steady one (which
+/// stands still while the device sleeps), in seconds.
+const JUMP: f64 = 30.0;
+
+/// How long the bell of an alarm takes to rise.
+pub(super) const RISE: Duration = Duration::from_secs(30);
+/// How much softer than the alarm's volume it starts, in dB.
+const RISE_DB: f32 = 18.0;
+/// An alarm, and nothing else, sounds at least at this volume (percent; its bell starts softer and
+/// rises to it): at the lowest step, 38 dB under the highest, it would wake nobody.
+const ALARM_FLOOR: u8 = 50;
+
+/// How much under the alarm's volume its bell sounds `since` its start (dB), even steps to the ear.
+fn risen(since: Duration, rise: Duration) -> f32 {
+    if since >= rise {
+        return 0.0;
+    }
+    RISE_DB * (since.as_secs_f32() / rise.as_secs_f32() - 1.0)
+}
+
+impl Core {
+    /// The wall clock, seconds since the epoch.
+    pub(super) fn now(&self) -> f64 {
+        self.cfg.clock.now()
+    }
+
+    /// Whether the alarms can be judged by the clock now; after a jump of the time, those that
+    /// would have rung meanwhile are told.
+    fn watch_clock(&mut self, now: f64) -> bool {
+        let steady = Instant::now();
+        let mut jumped = (self.watch.looked.replace((now, steady)))
+            .is_some_and(|(n, t)| ((now - n) - (steady - t).as_secs_f64()).abs() > JUMP);
+        if !self.watch.settled {
+            if !self.cfg.clock.settled() {
+                return false;
+            }
+            self.watch.settled = true;
+            jumped = true;
+            log::info!(event = "clock_settled"; "the clock can be believed: the alarms go by it");
+        }
+        self.watch.sure = self.watch.sure || self.cfg.clock.sure();
+        (self.d.alarms).clock_is(self.watch.sure, jumped, now as i64);
+        if jumped {
+            let ring = self.cfg.alarm_ring.as_secs_f64();
+            for time in self.d.timers.alarms_over(now, ring, &self.ringing) {
+                self.tell_passed(time);
+            }
+        }
+        true
+    }
+
+    fn tell_passed(&self, time: String) {
+        log::warn!(event = "alarm_passed"; "alarm {time}: its time passed with the device off, asleep or its clock wrong");
+        self.ui(UiCommand::AlarmPassed(time));
+    }
+
+    pub(super) fn ring_due(&mut self) {
+        let now = self.now();
+        let settled = self.watch_clock(now);
+        if settled {
+            // Alarms become timers that are already over (they ring once the conversation ends).
+            // Its whole minute at least: an alarm set for this very one rings.
+            let late = self.cfg.alarm_ring.as_secs().max(60) as i64;
+            let found = self.d.alarms.due(now as i64, late);
+            for a in &found.rings {
+                log::info!(event = "alarm_rung", id = a.id; "alarm {} rings", a.time());
+                self.d.timers.start_alarm(a.time(), now);
+            }
+            for a in &found.missed {
+                self.tell_passed(a.time());
+            }
+            if found != Default::default() {
+                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            }
+        }
+        if self.phase.in_conversation() {
+            return;
+        }
+        let mut due = self.d.timers.due(now);
+        if !settled {
+            due.retain(|id| !self.d.timers.is_alarm(id));
+        }
+        if !due.is_empty() {
+            self.ring(due);
+        }
+    }
+
+    pub(super) fn ring(&mut self, ids: Vec<String>) {
+        let connected = self.ha_ready();
+        // A wake word said over an answer that ended meanwhile was not for this bell.
+        if self.checking.as_ref().is_some_and(|c| c.interrupts) {
+            self.cancel_check("ringing");
+        }
+        let only_timers = self.alarm_until.is_none();
+        for id in ids {
+            self.d.timers.mark_rung(&id);
+            log::info!(event = "timer_rung", id = id.as_str(), connected = connected; "timer {id} rings");
+            self.summary.rung.push(id.clone());
+            let (now, ring) = (self.now(), self.cfg.alarm_ring);
+            if let Some(until) = self.d.timers.alarm_rings(&id, now + ring.as_secs_f64()) {
+                // Begun before a restart: only what is left (and never more, whatever the clock).
+                let left = (until - now).clamp(0.0, ring.as_secs_f64());
+                let end = Instant::now() + Duration::from_secs_f64(left);
+                self.alarm_until = self.alarm_until.max(Some(end));
+            }
+            if !self.ringing.contains(&id) {
+                self.ringing.push(id);
+            }
+        }
+        let waiting =
+            self.ring_wait.is_some() || self.bell_at.is_some() || self.ring_speech.is_some();
+        if only_timers && self.alarm_until.is_some() {
+            // From here on it sounds as an alarm, also if a timer was ringing.
+            self.hush();
+            let lead =
+                (self.d.volume.as_mut()).map_or(Duration::ZERO, |v| v.alarm_begins(ALARM_FLOOR));
+            let rise = match self.watch.manner.rising {
+                true => self.cfg.alarm_rise,
+                false => Duration::ZERO,
+            };
+            let at = Instant::now() + lead;
+            // Softly the bell alone; the words once it has risen.
+            self.rise = Some((at, rise));
+            self.bell_at = Some(at);
+        } else if self.bell.is_none() && !waiting {
+            self.say_ringing();
+        }
+        self.show_ringing();
+        self.refresh_rows(true);
+        self.set_phase(Phase::Ringing);
+    }
+
+    /// What sounds of the ringing stops.
+    fn hush(&mut self) {
+        if let Some(b) = self.bell.take() {
+            self.d.player.stop(b);
+        }
+        if let Some(s) = self.ring_speech.take() {
+            s.abort();
+        }
+        self.ring_wait = None;
+        self.bell_at = None;
+        self.rise = None;
+    }
+
+    /// The speaker for the ringing: an alarm's has its own volume, raised from now on.
+    pub(super) fn ring_player(&mut self) -> audio::Player {
+        if self.alarm_until.is_none() {
+            return self.d.player.clone();
+        }
+        if let Some(v) = &mut self.d.volume {
+            v.alarm_sounds();
+        }
+        self.d.player.for_alarm()
+    }
+
+    /// First the words ("Il timer «Pasta» è finito"), then the bell; without a voice in time, the
+    /// bell at once.
+    fn say_ringing(&mut self) {
+        let text = self.ring_words();
+        match &self.d.voice {
+            Some(v) if !text.is_empty() => {
+                let id = self.next_voice_id;
+                self.next_voice_id += 1;
+                v.say(id, &text, self.ha.is_connected());
+                self.speaking_text = text;
+                self.ring_wait = Some((id, Instant::now() + RING_VOICE_WAIT));
+            }
+            // Not at once: the bell plays only in the ringing phase.
+            _ => self.bell_at = Some(Instant::now()),
+        }
+    }
+
+    pub(super) fn start_bell(&mut self) {
+        // The words are over: "basta" is the user's again.
+        self.speaking_text.clear();
+        self.speaking_since = None;
+        self.speaking_len = None;
+        if self.bell.is_none() && self.phase == Phase::Ringing {
+            let player = self.ring_player();
+            let percent = self.d.volume.as_ref().map_or(100, |v| v.alarm_percent());
+            if let Some((since, rise)) = self.rise {
+                let db = risen(since.elapsed(), rise);
+                if db < 0.0 {
+                    // One ring at a time, each louder.
+                    self.summary.bells.push((percent, db));
+                    self.bell = Some(player.play(&self.cues.bell.softer(db)));
+                } else {
+                    self.rise = None;
+                    self.say_ringing();
+                }
+                return;
+            }
+            self.summary.bells.push((percent, 0.0));
+            self.bell = Some(player.play_repeated(
+                &self.cues.bell,
+                self.cfg.bell_repeats.max(1),
+                self.cfg.bell_gap,
+            ));
+        }
+    }
+
+    /// What the ringing says: each timer by its name (or its length), each alarm by its time.
+    fn ring_words(&self) -> String {
+        let words: Vec<String> = self
+            .ringing
+            .iter()
+            .filter_map(|id| {
+                let t = self.d.timers.get(id)?;
+                Some(if self.d.timers.is_alarm(id) {
+                    // "7:30", not "07:30" (said "zero sette").
+                    let l = t.label();
+                    let time = l
+                        .strip_prefix('0')
+                        .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+                        .unwrap_or(&l);
+                    self.reflex_text("ring_alarm", &[("time", time)])
+                } else if t.name.as_ref().is_some_and(|n| !n.trim().is_empty()) {
+                    self.reflex_text("ring_timer_named", &[("name", &t.label())])
+                } else {
+                    let d = self.said_duration(t.total_seconds as f64);
+                    self.reflex_text("ring_timer", &[("duration", &d)])
+                })
+            })
+            .collect();
+        words.join(" ")
+    }
+
+    pub(super) fn show_ringing(&self) {
+        let cards = self
+            .ringing
+            .iter()
+            .map(|id| {
+                (
+                    self.d
+                        .timers
+                        .get(id)
+                        .map_or_else(|| "Timer".into(), |t| t.label()),
+                    if self.d.timers.is_alarm(id) {
+                        "alarm"
+                    } else {
+                        "timer"
+                    }
+                    .to_string(),
+                )
+            })
+            .collect();
+        self.ui(UiCommand::Messages(cards));
+    }
+
+    /// Nobody stopped the alarms that rang to their end: a card says so.
+    pub(super) fn tell_missed_alarms(&self) {
+        for id in self.ringing.iter().filter(|id| self.d.timers.is_alarm(id)) {
+            if let Some(t) = self.d.timers.get(id) {
+                log::warn!(event = "alarm_missed", id = id.as_str(); "alarm {} rang to its end, nobody stopped it", t.label());
+                self.ui(UiCommand::AlarmMissed(t.label()));
+            }
+        }
+    }
+
+    pub(super) fn stop_bell(&mut self) {
+        self.clear_ringing();
+    }
+
+    /// The bell is over (stopped or played out): the rung timers are done.
+    pub(super) fn clear_ringing(&mut self) {
+        self.hush();
+        self.alarm_until = None;
+        if let Some(v) = &mut self.d.volume
+            && v.alarm_over()
+        {
+            let percent = v.percent();
+            self.ui(UiCommand::VolumeNow(percent));
+        }
+        for id in std::mem::take(&mut self.ringing) {
+            self.d.timers.remove(&id);
+            log::info!(event = "timer_removed", id = id.as_str(); "timer {id} done");
+        }
+        self.ui(UiCommand::Messages(Vec::new()));
+        self.refresh_rows(true);
+        if self.phase == Phase::Ringing {
+            self.go_idle();
+        }
+    }
+
+    /// "Snooze", "+1 minute": what rings stops, and each rings again as what it is.
+    pub(super) fn snooze(&mut self) {
+        if self.phase != Phase::Ringing {
+            return;
+        }
+        let rang: Vec<(Option<String>, bool)> = (self.ringing.iter())
+            .filter_map(|id| self.d.timers.get(id))
+            .map(|t| (t.name.clone(), t.alarm))
+            .collect();
+        self.stop_bell();
+        let now = self.now();
+        for (name, alarm) in rang {
+            let (id, seconds) = if alarm {
+                let s = self.watch.manner.snooze as u64 * 60;
+                let name = name.unwrap_or_default();
+                (self.d.timers.snooze_alarm(name, s, now), s)
+            } else {
+                (self.d.timers.start_local(name, 60, now), 60)
+            };
+            log::info!(event = "timer_snoozed", id = id.as_str(), alarm = alarm, seconds = seconds; "{id} rings again in {seconds} s");
+        }
+        self.refresh_rows(true);
+    }
+
+    /// The alarm of this time is gone, or off: it does not ring again if it was snoozed.
+    pub(super) fn drop_snoozed(&mut self, time: &str) {
+        for s in self.d.timers.snoozed().iter().filter(|s| s.time == time) {
+            self.d.timers.cancel(&s.id);
+            log::info!(event = "timer_cancelled", id = s.id.as_str(), by = "alarm"; "snoozed alarm {time}: not again");
+        }
+        self.refresh_rows(true);
+    }
+
+    pub(super) fn refresh_rows(&mut self, force: bool) {
+        let rows = self.d.timers.rows(self.now());
+        if force || rows != self.last_rows {
+            self.last_rows = rows.clone();
+            self.ui(UiCommand::Timers(rows));
+        }
+        let snoozed = self.d.timers.snoozed();
+        if snoozed != self.watch.snoozed {
+            self.watch.snoozed = snoozed.clone();
+            self.ui(UiCommand::Snoozed(snoozed));
+        }
+    }
+}
+
+/// How long a timer's words may keep its bell waiting (a phrase not in the cache comes from
+/// Home Assistant in 1-2 s).
+const RING_VOICE_WAIT: Duration = Duration::from_millis(3000);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bell_rises_to_the_volume_and_no_further() {
+        let at = |s| risen(Duration::from_secs(s), RISE);
+        assert_eq!(at(0), -RISE_DB);
+        assert_eq!(at(15), -RISE_DB / 2.0);
+        assert!((0..30).all(|s| at(s) < at(s + 1)));
+        assert_eq!((at(30), at(300)), (0.0, 0.0));
+    }
+
+    /// Even at the start it is not under the lowest step of the volume (2 dB each 5 %).
+    #[test]
+    fn it_starts_where_the_lowest_volume_is() {
+        let c = crate::volume::Curve {
+            min_amp: 47,
+            max_amp: 85,
+            step: 5,
+        };
+        assert!(c.amp(ALARM_FLOOR) as f32 - RISE_DB >= c.amp(5) as f32);
+    }
+}

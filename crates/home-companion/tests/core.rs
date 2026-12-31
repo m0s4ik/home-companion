@@ -238,11 +238,14 @@ fn volume_keys_step_show_the_bar_and_save_at_exit() {
         stop_flag: None,
         reflexes: None,
         music: None,
+        sendspin: None,
+        sendspin_start: None,
         radio: None,
         sounds: None,
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let step = |dir, repeat| CoreEvent::Volume(VolumeRequest::Step { dir, repeat });
@@ -317,11 +320,14 @@ fn the_microphone_switch_wins_over_the_tile_and_talk() {
         stop_flag: None,
         reflexes: None,
         music: None,
+        sendspin: None,
+        sendspin_start: None,
         radio: None,
         sounds: None,
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     let settle = || std::thread::sleep(Duration::from_millis(100));
@@ -589,11 +595,14 @@ fn reflex_run_with(
         stop_flag: None,
         reflexes: Some(reflexes),
         music: None,
+        sendspin: None,
+        sendspin_start: None,
         radio,
         sounds,
         voice,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(in_italian(), deps).run(core_rx));
     core_tx.send(CoreEvent::Ui(UiEvent::Talk)).unwrap();
@@ -602,14 +611,16 @@ fn reflex_run_with(
         let amp = if (15..65).contains(&i) { 0.05 } else { 0.0005 };
         core_tx.send(frame(i, amp)).unwrap();
     }
-    std::thread::sleep(Duration::from_millis(200));
-    let id = sent
-        .lock()
-        .unwrap()
-        .iter()
-        .find_map(|r| match r {
+    let started = || {
+        sent.lock().unwrap().iter().find_map(|r| match r {
             reflex::proto::Request::Start(id) => Some(*id),
             _ => None,
+        })
+    };
+    let id = (0..500)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            started()
         })
         .expect("held back for the reflexes");
     let words: Vec<reflex::Word> = text
@@ -1235,6 +1246,18 @@ fn wake_check_with(
     meanwhile: Option<Meanwhile>,
     recordings: Option<&std::path::Path>,
 ) -> CheckRun {
+    wake_check_near(answers, louder, retry, meanwhile, recordings, None)
+}
+
+/// The same with another device that hears the wake word.
+fn wake_check_near(
+    answers: &[Check],
+    louder: &[Check],
+    retry: Duration,
+    meanwhile: Option<Meanwhile>,
+    recordings: Option<&std::path::Path>,
+    other: Option<OtherDevice>,
+) -> CheckRun {
     let (core_tx, core_rx) = mpsc::channel::<CoreEvent>();
     let (ui_tx, ui_rx) = mpsc::channel();
     let tx = core_tx.clone();
@@ -1296,11 +1319,14 @@ fn wake_check_with(
         stop_flag: None,
         reflexes: Some(reflexes),
         music: None,
+        sendspin: None,
+        sendspin_start: None,
         radio: None,
         sounds: None,
         voice: None,
         brain: None,
         intercom: None,
+        nearest: other.map(|says| Box::new(FakeDevice::new(&core_tx, says)) as _),
     };
     let cfg = CoreConfig {
         wake_check: Some(home_companion::core::WakeCheckCfg {
@@ -1323,6 +1349,7 @@ fn wake_check_with(
                     at: Duration::from_secs(2),
                 },
                 vec![SOFT; 32_000],
+                Some(-60.0),
             ))
             .unwrap();
         for i in 0..10u64 {
@@ -1523,6 +1550,65 @@ fn a_dropped_wake_is_kept_with_what_the_checks_heard() {
     let info: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(info["check_heard"], "okay");
     assert_eq!(info["louder"], "okay [unk]");
+    assert_eq!(info["wake_score"]["room_dbfs"], -60.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One that another device answers is no false wake; its audio stays among the recordings.
+#[test]
+fn a_wake_answered_elsewhere_is_no_false_wake() {
+    let dir = std::env::temp_dir().join(format!("home-companion-near-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let soon = Duration::from_secs(8);
+    let yes = [Some(("okay alfred", true))];
+    let better: OtherDevice = |m| match m.kind {
+        NearKind::Claim => vec![
+            (0, other(m, NearKind::Claim, 200, 0)),
+            (300, other(m, NearKind::Won, 200, 300)),
+        ],
+        _ => Vec::new(),
+    };
+    let r = wake_check_near(&yes, &[], soon, None, Some(&dir), Some(better));
+    assert!(!listened(&r), "{:?}", r.ui);
+    assert_eq!(audio_fed(&r), 0);
+    assert_eq!(r.mic, MicMode::Wake, "back to the detector");
+    assert!(!dir.join("false-wakes").exists());
+    let names: Vec<String> = std::fs::read_dir(dir.join("utterances"))
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    let json = names.iter().find(|n| n.ends_with("-elsewhere.json"));
+    let text = std::fs::read_to_string(dir.join("utterances").join(json.unwrap())).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(info["wake_score"]["room_dbfs"], -60.0, "{info}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One that stands leaves its score next to the recording of the request.
+#[test]
+fn a_kept_wake_leaves_its_score_next_to_the_recording() {
+    let dir = std::env::temp_dir().join(format!("home-companion-score-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let soon = Duration::from_secs(8);
+    let r = wake_check_with(&[Some(("okay alfred", true))], &[], soon, None, Some(&dir));
+    assert!(listened(&r), "{:?}", r.ui);
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.clone()];
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(d).unwrap().map(|f| f.unwrap().path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "json") {
+                found.push(p);
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "{found:?}");
+    let text = std::fs::read_to_string(&found[0]).unwrap();
+    let info: serde_json::Value = serde_json::from_str(&text).unwrap();
+    // The same sample all along is no sound at all.
+    assert_eq!(info["wake_score"]["db"], 0.0, "{info}");
+    assert_eq!(info["wake_score"]["room_dbfs"], -60.0, "{info}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1585,13 +1671,14 @@ fn the_radio_is_the_music_until_airplay_starts() {
             let _ = tx.send(CoreEvent::Radio(e));
         },
     );
+    let mic = Arc::new(MicControl::default());
     let deps = Deps {
         presence: Default::default(),
         sender: server.sender(),
         player: audio.player(),
         recorder: None,
         ui: ui_tx,
-        mic: Arc::new(MicControl::default()),
+        mic: mic.clone(),
         audio: Some(audio),
         server: Some(server),
         timers: Timers::in_memory(),
@@ -1602,11 +1689,14 @@ fn the_radio_is_the_music_until_airplay_starts() {
         stop_flag: None,
         reflexes: None,
         music: None,
+        sendspin: None,
+        sendspin_start: None,
         radio: Some(r),
         sounds: None,
         voice: None,
         brain: None,
         intercom: None,
+        nearest: None,
     };
     let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
     // The music the screen is told about, until `want` (10 s at most).
@@ -1626,15 +1716,25 @@ fn the_radio_is_the_music_until_airplay_starts() {
             "http://radio.example/live".into(),
         ))))
         .unwrap();
+    // The wake word thread is told: what the microphones hear then is not the room.
+    let sounding = |want: bool| {
+        let t0 = std::time::Instant::now();
+        while mic.sounding() != want && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        mic.sounding() == want
+    };
     let n = wait_music(&|n| n.kind == MusicSource::Radio && n.source == "Example FM")
         .expect("the radio on the music page, named by the station");
     assert!(n.playing);
+    assert!(sounding(true));
     assert_eq!(
         settings.radio_last().unwrap().url,
         "http://radio.example/live"
     );
     core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
     wait_music(&|n| n.kind == MusicSource::Radio && !n.playing).expect("paused");
+    assert!(sounding(false));
     core_tx.send(CoreEvent::Ui(UiEvent::MusicToggle)).unwrap();
     wait_music(&|n| n.kind == MusicSource::Radio && n.playing).expect("playing again");
     // The stream opened again: a second curl.
@@ -1732,11 +1832,14 @@ fn background_sounds_beside_the_music() {
             stop_flag: None,
             reflexes: None,
             music: None,
+            sendspin: None,
+            sendspin_start: None,
             radio: None,
             sounds: s,
             voice: None,
             brain: None,
             intercom: None,
+            nearest: None,
         };
         let core = std::thread::spawn(move || Core::new(CoreConfig::default(), deps).run(core_rx));
         (core_tx, ui_rx, core)

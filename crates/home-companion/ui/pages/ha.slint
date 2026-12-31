@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Settings → Home Assistant: the checks, the repair, the use of its services.
+
+import { BareButton, Icon, PillButton, PrimaryButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, ScrollFade, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { PickPage } from "../design/ha-parts.slint";
+import { AppState } from "../state/app.slint";
+import { HaRow, HaState } from "../state/ha.slint";
+
+// Where Home Assistant's page stands: a line and what to do about it, over its rows.
+component HaSummary inherits Rectangle {
+    in property <int> level;
+    in property <string> title;
+    in property <string> text;
+    height: line.preferred-height + (root.text != "" ? why.preferred-height + 6px : 0px) + 24px;
+    Icon {
+        x: 16px;
+        y: 10px;
+        width: 32px;
+        height: 32px;
+        source: root.level == 0 ? Icons.check-circle-32 : Icons.alert-circle-32;
+        color: root.level == 0 ? Theme.ok : root.level == 1 ? Theme.warn
+            : root.level == 2 ? Theme.danger : Theme.text-3;
+    }
+    line := Text {
+        x: 60px;
+        y: 8px;
+        width: parent.width - self.x - 24px;
+        text: root.title;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    why := Text {
+        x: 60px;
+        y: line.y + line.preferred-height + 6px;
+        width: line.width;
+        text: root.text;
+        font-size: Fit.text(22px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
+// A check of Settings → Home Assistant: a coloured dot, what, the detail; "Repair" when the row
+// differs because of a choice made in Home Assistant.
+component HaCheck inherits Rectangle {
+    in property <HaRow> check;
+    in property <string> repair-label;
+    in property <bool> enabled: true;
+    callback repair();
+    height: max(76px, label.preferred-height + detail.preferred-height + 32px);
+    border-radius: 16px;
+    background: Theme.surface;
+    Rectangle {
+        x: 24px;
+        y: 24px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.check.level == 0 ? Theme.ok : root.check.level == 1 ? Theme.warn
+            : root.check.level == 2 ? Theme.danger : transparent;
+        border-width: root.check.level >= 3 ? 2px : 0px;
+        border-color: Theme.text-3;
+    }
+    label := Text {
+        x: 60px;
+        y: 12px;
+        width: parent.width - self.x - (root.check.repair ? 176px : 24px);
+        text: root.check.label;
+        font-size: Fit.text(24px);
+        color: root.check.level >= 3 ? Theme.text-2 : Theme.text;
+        wrap: word-wrap;
+    }
+    detail := Text {
+        x: 60px;
+        y: 12px + label.preferred-height + 4px;
+        width: label.width;
+        text: root.check.detail;
+        font-size: Fit.text(20px);
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    if root.check.repair: PillButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 152px;
+        label: root.repair-label;
+        clicked => {
+            if root.enabled {
+                root.repair();
+            }
+        }
+    }
+}
+
+// Settings → Home Assistant: one row per check of the setup after the QR link.
+export component HaPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: "Home Assistant";
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    ha-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, ha-col.preferred-height);
+        ha-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            // Where it stands: the introduction before the first setup, checking, all set,
+            // or how many things need fixing (their rows right under it, each with its why).
+            // What the setup is doing is in the pop-up.
+            if HaState.ha-summary-title == "" && HaState.ha-summary-text != "": Text {
+                text: HaState.ha-summary-text;
+                font-size: Fit.text(22px);
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            if HaState.ha-summary-title != "": HaSummary {
+                level: HaState.ha-summary-level;
+                title: HaState.ha-summary-title;
+                text: HaState.ha-summary-text;
+            }
+            for r in HaState.ha-urgent: HaCheck {
+                check: r;
+                repair-label: AppState.t.ha-repair;
+                enabled: !HaState.ha-busy;
+                repair => {
+                    HaState.ha-repair(r.id);
+                }
+            }
+            if HaState.ha-picks.length > 0: Group {
+                height: HaState.ha-picks.length * 76px;
+                for r[i] in HaState.ha-picks: Row {
+                    y: i * 76px;
+                    width: parent.width;
+                    first: i == 0;
+                    label: r.label;
+                    value: r.value;
+                    clicked => {
+                        if !HaState.ha-busy {
+                            HaState.ha-pick(r.id);
+                        }
+                    }
+                }
+            }
+            if HaState.usage-line != "": Group {
+                height: 76px;
+                Row {
+                    width: parent.width;
+                    first: true;
+                    icon: Icons.brain-28;
+                    label: HaState.usage-label;
+                    value: HaState.usage-line;
+                    clicked => {
+                        // Its back goes to "ha" by itself: page-back stays where the HA page came from.
+                        AppState.page = "usage";
+                    }
+                }
+            }
+            for r in HaState.ha-rows: HaCheck {
+                check: r;
+                repair-label: AppState.t.ha-repair;
+                enabled: !HaState.ha-busy;
+                repair => {
+                    HaState.ha-repair(r.id);
+                }
+            }
+            if HaState.ha-configured: Group {
+                height: 76px;
+                Row {
+                    width: parent.width;
+                    first: true;
+                    icon: Icons.view-dashboard-28;
+                    label: AppState.t.ha-lists;
+                    clicked => {
+                        AppState.page = "ha-lists";
+                    }
+                }
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: ha-flick.y + ha-flick.height - self.height;
+        width: Grid.col-width;
+        more: ha-flick.content-height > ha-flick.height + 1px
+            && ha-flick.content-y > ha-flick.height - ha-flick.content-height + 1px;
+    }
+    // The heaviest action on the screen: on the right, with its own sign (not the X).
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.link-variant-off-48;
+        label: AppState.t.ha-unlink;
+        enabled: !HaState.ha-busy;
+        clicked => {
+            AppState.dialog = "unlink";
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        spinning: HaState.ha-busy;
+        enabled: !HaState.ha-busy;
+        property <bool> ok: HaState.ha-done || (HaState.ha-configured && !HaState.ha-to-repair);
+        icon: HaState.ha-busy || (HaState.ha-to-repair && !self.ok) ? Icons.refresh-44 : Icons.check-44;
+        label: HaState.ha-busy ? AppState.t.ha-working-short : self.ok ? AppState.t.ok
+            : HaState.ha-to-repair ? AppState.t.ha-check : AppState.t.ha-configure;
+        clicked => {
+            if self.ok {
+                AppState.page = AppState.page-back;
+                HaState.ha-ok();
+            } else if !HaState.ha-busy {
+                HaState.ha-check();
+            }
+        }
+    }
+}
+
+// Home Assistant → the AI's use: today large, this month, the last 30 days, and where the
+// numbers come from (an estimate of the body, or the integration that counts them).
+export component UsagePage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: HaState.usage-label;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "ha";
+        }
+    }
+    SectionTitle {
+        x: Grid.col-x + 8px;
+        y: Grid.page-y;
+        text: HaState.usage-today-label;
+    }
+    Text {
+        x: Grid.col-x;
+        y: Grid.page-y + 36px;
+        text: HaState.usage-today;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(96px);
+        font-weight: 300;
+        color: Theme.text;
+    }
+    Text {
+        x: Grid.col-x + 8px;
+        y: Grid.page-y + 156px;
+        text: HaState.usage-month;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+    }
+    if HaState.usage-detail != "": Text {
+        x: Grid.col-x + 8px;
+        y: Grid.page-y + 190px;
+        width: Grid.col-width - 16px;
+        text: HaState.usage-detail;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(20px);
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    // The last 30 days: thin bars on a baseline, today gold, the tallest day's amount on a
+    // faint top line, the day of the month under today and every week before it.
+    chart := Rectangle {
+        x: Grid.col-x + 8px;
+        y: Grid.page-y + 236px;
+        width: Grid.col-width - 16px;
+        height: 268px;
+        property <length> top: 72px;
+        property <length> plot-h: 156px;
+        property <length> step: self.width / max(1, HaState.usage-bars.length);
+        property <length> bar-w: min(10px, self.step * 0.5);
+        SectionTitle {
+            x: 0;
+            y: 0;
+            text: HaState.usage-chart-label;
+        }
+        if HaState.usage-max != "": Rectangle {
+            y: chart.top;
+            height: max(1px, 1phx);
+            background: Theme.line.with-alpha(0.6);
+        }
+        if HaState.usage-max != "": Text {
+            x: parent.width - self.width;
+            y: chart.top - 26px;
+            text: HaState.usage-max;
+            font-family: "Inter Tnum";
+            font-size: Fit.text(20px);
+            color: Theme.text-3;
+        }
+        Rectangle {
+            y: chart.top + chart.plot-h;
+            height: 2px;
+            background: Theme.line;
+        }
+        for b[i] in HaState.usage-bars: Rectangle {
+            x: i * chart.step;
+            y: chart.top;
+            width: chart.step;
+            height: chart.plot-h + 40px;
+            property <bool> today: i == HaState.usage-bars.length - 1;
+            if b.height > 0: Rectangle {
+                x: (parent.width - chart.bar-w) / 2;
+                y: chart.plot-h - self.height;
+                width: chart.bar-w;
+                height: max(3px, chart.plot-h * b.height);
+                border-radius: chart.bar-w / 2;
+                background: parent.today ? Theme.accent : Theme.text-3.with-alpha(0.55);
+            }
+            if b.label != "": Text {
+                x: (parent.width - self.width) / 2;
+                y: chart.plot-h + 10px;
+                text: b.label;
+                font-family: "Inter Tnum";
+                font-size: Fit.text(20px);
+                color: parent.today ? Theme.accent : Theme.text-3;
+            }
+        }
+    }
+    // Where the numbers come from: the way to precise ones, or that they are.
+    Text {
+        x: Grid.col-x + 8px;
+        y: chart.y + chart.height + 8px;
+        width: Grid.col-width - 16px;
+        text: HaState.usage-note;
+        font-size: Fit.text(20px);
+        color: HaState.usage-precise ? Theme.text-3 : Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
+export component UnlinkDialog inherits Dialog {
+    icon: Icons.close-48;
+    title: AppState.t.ha-unlink-question;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.ha-unlink;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            HaState.ha-unlink();
+        }
+    }
+}
+
+// Home Assistant's setup at work (after a choice, Configure, Check and repair): the
+// pop-up with a turning icon over the page, nothing to touch until it is done.
+// Home Assistant's setup ended badly: its reason, until OK.
+export component HaFailedDialog inherits Dialog {
+    icon: Icons.alert-circle-64;
+    icon-color: Theme.danger;
+    title: HaState.ha-line;
+    confirm: AppState.t.ok;
+    answered(yes) => {
+        HaState.ha-dismiss();
+    }
+}
+
+export component HaDoneDialog inherits Dialog {
+    icon: Icons.refresh-44;
+    spinning: true;
+    busy-bar: true;
+    still: AppState.still;
+    title: AppState.t.ha-working;
+    text: HaState.ha-step != "" ? HaState.ha-step : AppState.t.ha-working-wait;
+}
+
+// Home Assistant → one choice (the AI, speech-to-text, voice): a tap picks, back to the page.
+export component HaChoicePage inherits Rectangle {
+    PickPage {
+        title: HaState.ha-pick-title;
+        clock: AppState.clock;
+        hint: HaState.ha-pick-hint;
+        rows: HaState.ha-pick-rows;
+        back => {
+            AppState.page = "ha";
+        }
+        picked(id) => {
+            AppState.page = "ha";
+            HaState.ha-picked(id);
+        }
+    }
+}

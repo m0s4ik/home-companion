@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The background sounds.
+
+import { Disc, Feedback, Icon } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { LevelBar } from "../design/levels.slint";
+import { PageHeader } from "../design/page.slint";
+import { SoundGlyph, SoundsNotice } from "../design/stations.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { SoundsState } from "../state/sounds.slint";
+
+// Sounds: every background sound in the user's order, two columns: its glyph turns it
+// on or off, the bar beside it is its level (kept while off). The bar of the page: what is
+// on, the sleep timer (the choice lit cancels it), All off.
+export component SoundsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.sounds;
+        clock: AppState.clock;
+        back => {
+            AppState.page = SoundsState.sounds-back;
+        }
+    }
+    for t[i] in SoundsState.sounds-tiles: Rectangle {
+        property <length> w: (Grid.col-width - 48px - 12px) / 2;
+        x: Grid.col-x + 24px + mod(i, 2) * (self.w + 12px);
+        y: 116px + floor(i / 2) * 82px;
+        width: self.w;
+        height: 72px;
+        sound-toggle := Rectangle {
+            x: 0;
+            width: 72px;
+            height: 72px;
+            border-radius: 20px;
+            background: t.on ? (sound-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep)
+                : sound-touch.pressed ? Theme.surface-2 : Theme.surface;
+            border-width: max(1px, 1phx);
+            border-color: t.on ? Theme.accent : Theme.line;
+            SoundGlyph {
+                x: 18px;
+                y: 18px;
+                key: t.key;
+                color: t.on ? Theme.accent : Theme.text-2;
+            }
+            sound-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    SoundsState.sounds-action("toggle", t.key);
+                }
+            }
+        }
+        LevelBar {
+            x: 84px;
+            width: parent.width - 84px;
+            label: t.name;
+            level: t.level;
+            value: t.level + "%";
+            dim: !t.on;
+            changed(v) => {
+                SoundsState.sounds-level(t.key, v);
+            }
+        }
+    }
+    // The bar, where the Music and Radio pages have theirs.
+    Rectangle {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.band-y + (Grid.slot-height - self.height) / 2;
+        width: Grid.col-width - 48px;
+        height: 88px;
+        border-radius: 44px;
+        background: Theme.surface;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        property <bool> on: SoundsState.sounds-on-count > 0;
+        // The width the timer's choices and the stop key take at the right.
+        property <length> keys: self.on ? 3 * 64px + 2 * 8px + 56px + 16px + 64px + 28px : 28px;
+        Icon {
+            x: 24px;
+            y: 30px;
+            width: 28px;
+            height: 28px;
+            source: Icons.waveform-28;
+            color: Theme.accent;
+        }
+        Text {
+            x: 64px;
+            width: parent.width - 64px - parent.keys - 16px;
+            height: parent.height;
+            text: SoundsState.sounds-bar;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if self.on: Rectangle {
+            x: parent.width - parent.keys;
+            width: parent.keys - 28px;
+            height: parent.height;
+            for m[j] in [30, 60, 90]: timer-chip := Rectangle {
+                x: j * (64px + 8px);
+                y: 20px;
+                width: 64px;
+                height: 48px;
+                border-radius: 24px;
+                background: SoundsState.sounds-timer == m ? Theme.accent-deep
+                    : timer-touch.pressed ? Theme.line : Theme.surface-2;
+                border-width: SoundsState.sounds-timer == m ? max(1px, 1phx) : 0px;
+                border-color: Theme.accent.with-alpha(0.35);
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: m;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(22px);
+                    color: SoundsState.sounds-timer == m ? Theme.accent : Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                timer-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        SoundsState.sounds-action("timer", m);
+                    }
+                }
+            }
+            Text {
+                x: 3 * 64px + 2 * 8px + 8px;
+                width: 56px;
+                height: parent.height;
+                text: AppState.t.minutes;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            sounds-stop-key := Disc {
+                x: parent.width - 64px;
+                y: 12px;
+                width: 64px;
+                height: 64px;
+                fill: sounds-stop-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+                ring: Theme.accent.with-alpha(0.9);
+                Icon {
+                    x: 14px;
+                    y: 14px;
+                    width: 36px;
+                    height: 36px;
+                    source: Icons.stop-36;
+                    color: Theme.text;
+                }
+                sounds-stop-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        SoundsState.sounds-action("all-off", "");
+                    }
+                }
+            }
+        }
+    }
+    // Over the header's middle, clear of the tiles and the bar.
+    if SoundsState.sounds-notice != "": SoundsNotice {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.header-y;
+        text: SoundsState.sounds-notice;
+    }
+}

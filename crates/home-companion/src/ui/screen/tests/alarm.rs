@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+//! What the alarms are on the screen.
+
+use super::*;
+
+/// What the screen asked of the core.
+fn asked(rx: &std::sync::mpsc::Receiver<CoreEvent>) -> Vec<UiEvent> {
+    rx.try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Ui(e) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Suspend, confirmed: the core first learns when the next reminder is due, not one that passed.
+#[test]
+fn suspend_tells_the_next_reminder() {
+    let (ui, dir, rx) = headless_ui_rx("suspend-reminder");
+    let now = now_unix() as i64;
+    ui.desk.borrow_mut().upcoming = vec![(now - 30, "Bin".into()), (now + 900, "Oven".into())];
+    asked(&rx);
+    ui.screen.settings().invoke_suspend_confirmed();
+    let e = asked(&rx);
+    assert!(
+        matches!(e[..], [UiEvent::NextReminder(Some(t)), UiEvent::Suspend] if t == now + 900),
+        "{e:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Timers and alarms, the page's list, as the screen has it.
+fn rows(ui: &Ui<crate::ui::sw::CompanionWindow>) -> Vec<(String, String, String)> {
+    use slint::Model;
+    (ui.screen.timers().get_alarm_rows().iter())
+        .map(|r| (r.time.into(), r.days.into(), r.snoozed.into()))
+        .collect()
+}
+
+/// What rings says on its button when it rings again, and the button asks for it.
+#[test]
+fn the_ringing_page_says_how_long_the_snooze_is() {
+    let (ui, dir, rx) = headless_ui_rx("snooze-button");
+    let label = || ui.screen.timers().get_snooze_label().to_string();
+    let ring = |name: &str, kind: &str| {
+        ui.apply(UiCommand::Messages(vec![(name.into(), kind.into())]));
+        ui.apply(UiCommand::View(Phase::Ringing));
+    };
+    ring("07:00", "alarm");
+    assert_eq!(label(), "Snooze 10 min");
+    asked(&rx);
+    ui.screen.timers().invoke_snoozed();
+    assert_eq!(asked(&rx), [UiEvent::Snooze]);
+    // Another choice, on the page of the alarms: kept, told to the core, on the button.
+    let step = |by| ui.screen.timers().invoke_snooze_step(by);
+    step(1);
+    step(1);
+    assert_eq!(ui.screen.timers().get_snooze_text(), "15 min");
+    let fifteen = Manner {
+        snooze: 15,
+        ..Default::default()
+    };
+    assert_eq!(asked(&rx).last(), Some(&UiEvent::Alarms(fifteen)));
+    ring("07:00", "alarm");
+    assert_eq!(label(), "Snooze 15 min");
+    ui.flush_settings();
+    assert_eq!(Settings::in_dir(&dir).alarms(), fifteen);
+    step(-1);
+    step(-1);
+    step(-1);
+    assert_eq!(ui.screen.timers().get_snooze_text(), "5 min");
+    // A timer has its one more minute.
+    ring("Pasta", "timer");
+    assert_eq!(label(), "+1 minute");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A snoozed alarm: first in the list with its new time, on the home and on the night's line; its
+/// cross calls it off, with the time to think again.
+#[test]
+fn a_snoozed_alarm_is_shown_where_the_alarms_are() {
+    let (ui, dir, rx) = headless_ui_rx("snoozed-shown");
+    let due_unix = now_unix() + 600.0;
+    let again = local_hm(due_unix as i64).0;
+    let alarm = Alarm {
+        id: 3,
+        hour: 7,
+        minute: 0,
+        days: crate::alarms::EVERY_DAY,
+        on: true,
+        rung_minute: 0,
+        since: 0,
+    };
+    ui.apply(UiCommand::Alarms(vec![alarm]));
+    assert_eq!(rows(&ui).len(), 1);
+    ui.apply(UiCommand::Snoozed(vec![crate::timers::Snoozed {
+        id: "local-4".into(),
+        time: "07:00".into(),
+        due_unix,
+    }]));
+    let text = format!("Snoozed until {again}");
+    let first = ("07:00".to_string(), text.clone(), "local-4".to_string());
+    assert_eq!(rows(&ui)[0], first);
+    assert_eq!((rows(&ui).len(), &rows(&ui)[1].2[..]), (2, ""));
+    assert!(ui.card_kinds.borrow().contains(&"alarm"));
+    ui.desk.borrow_mut().night_shown = true;
+    ui.refresh_night_line();
+    assert_eq!(ui.screen.app().get_night_line(), again.as_str());
+    // The row's cross.
+    asked(&rx);
+    ui.screen.timers().invoke_timer_cancel("local-4".into());
+    assert_eq!(rows(&ui).len(), 1);
+    assert_eq!(ui.screen.timers().get_undo_text(), "Alarm deleted");
+    assert!(asked(&rx).is_empty(), "not before the five seconds");
+    ui.screen.timers().invoke_undo_clicked();
+    assert_eq!(rows(&ui).len(), 2);
+    ui.screen.timers().invoke_timer_cancel("local-4".into());
+    ui.remove_later(Undo::Alarm(9));
+    assert_eq!(asked(&rx), [UiEvent::TimerCancel("local-4".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The switch of the sound that rises: kept, and told to the core.
+#[test]
+fn the_rising_sound_can_be_switched_off() {
+    let (ui, dir, rx) = headless_ui_rx("rising");
+    assert!(ui.screen.timers().get_rising());
+    asked(&rx);
+    ui.screen.timers().invoke_rising_toggled(false);
+    let flat = Manner {
+        rising: false,
+        ..Default::default()
+    };
+    assert_eq!(asked(&rx), [UiEvent::Alarms(flat)]);
+    assert!(!ui.screen.timers().get_rising());
+    ui.flush_settings();
+    assert_eq!(Settings::in_dir(&dir).alarms(), flat);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 07:00 of a Monday, local time, and a screen at 06:29 of it with the alarms given and a sunrise
+/// of half an hour. (The hour stays noon: no night mode.)
+fn before_dawn(
+    test: &str,
+    alarms: &[(u8, u8, u8)],
+) -> (i64, Rc<Ui<crate::ui::sw::CompanionWindow>>, PathBuf) {
+    let (ui, dir) = headless_ui(test);
+    let mut seven = 1_800_000_000 / 60 * 60;
+    let at = |t| crate::alarms::Now::at(t);
+    while (at(seven).weekday, at(seven).hour, at(seven).minute) != (0, 7, 0) {
+        seven += 60;
+    }
+    let mut list = crate::alarms::Alarms::in_memory();
+    for (h, m, days) in alarms {
+        list.add(*h, *m, *days);
+    }
+    ui.apply(UiCommand::Alarms(list.list().to_vec()));
+    let m = Manner {
+        sunrise: 30,
+        ..Default::default()
+    };
+    ui.show_alarm_manner(m);
+    ui.motion.borrow_mut().loading_until = None;
+    ui.motion.borrow_mut().awake = super::super::Awake::new(0.0);
+    ui.apply(UiCommand::View(Phase::Home));
+    look(&ui, seven - 31 * 60);
+    assert_eq!(light(&ui), None, "too early");
+    (seven, ui, dir)
+}
+
+/// The second that is `t`.
+fn look(ui: &Ui<crate::ui::sw::CompanionWindow>, t: i64) {
+    ui.time_for_tests.set(Some(t as f64));
+    ui.tick_clock();
+}
+
+/// How light it is: what the screen draws and the backlight, or None for no sunrise.
+fn light(ui: &Ui<crate::ui::sw::CompanionWindow>) -> Option<(f32, u32)> {
+    let at = ui.sunrise.at()?;
+    assert_eq!(ui.screen.app().get_sunrise(), at);
+    assert!(ui.screen.app().get_night(), "the night's layout");
+    Some((at, ui.backlight_level().unwrap()))
+}
+
+const MINUTE: i64 = 60;
+
+/// From dim to full, also with the screen put to sleep, by night and with do not disturb; the
+/// full light stays while the alarm rings and is over with it. The alarm is a weekday's.
+#[test]
+fn the_sunrise_ends_in_the_alarm() {
+    let (seven, ui, dir) = before_dawn("sunrise", &[(7, 0, crate::alarms::WEEKDAYS)]);
+    let full = ui.opts.screen.levels.active;
+    ui.hour_for_tests.set(Some(6));
+    ui.set_dnd(Some(now_unix() as u64 + 3600));
+    ui.sleep();
+    assert_eq!(ui.backlight_level(), Some(0));
+    look(&ui, seven - 30 * MINUTE);
+    let dim = ui.opts.screen.night_levels.idle;
+    assert_eq!(light(&ui), Some((0.0, dim)));
+    let mut last = dim;
+    for m in 1..=30 {
+        look(&ui, seven - (30 - m) * MINUTE);
+        let (_, l) = light(&ui).unwrap();
+        assert!(l > last, "minute {m}: {l} after {last}");
+        last = l;
+    }
+    assert_eq!(light(&ui), Some((1.0, full)));
+    ui.apply(UiCommand::View(Phase::Ringing));
+    look(&ui, seven + 2);
+    assert_eq!(ui.backlight_level(), Some(full), "no darker for the alarm");
+    assert!(!ui.screen.app().get_night());
+    ui.apply(UiCommand::View(Phase::Home));
+    look(&ui, seven + 5);
+    assert_eq!(light(&ui), None);
+    assert_eq!(ui.screen.app().get_sunrise(), 0.0);
+    // Tuesday's.
+    look(&ui, seven + 1440 * MINUTE - 15 * MINUTE);
+    assert_eq!(light(&ui).map(|l| l.0), Some(0.5));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Somebody is up: over for this morning's alarms, not for tomorrow's.
+fn up(test: &str, how: impl Fn(&Ui<crate::ui::sw::CompanionWindow>)) {
+    let (seven, ui, dir) = before_dawn(test, &[(7, 0, 127), (7, 10, 0)]);
+    look(&ui, seven - 10 * MINUTE);
+    assert!(light(&ui).is_some());
+    how(&ui);
+    for t in [-10 * MINUTE + 1, 0, 9 * MINUTE] {
+        look(&ui, seven + t);
+        assert_eq!(light(&ui), None, "{t}");
+        assert_eq!(ui.screen.app().get_sunrise(), 0.0);
+    }
+    look(&ui, seven + 1440 * MINUTE - 10 * MINUTE);
+    assert!(light(&ui).is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_touch_ends_the_sunrise() {
+    up("sunrise-touch", |ui| ui.wake(WakeSource::Touch));
+}
+
+#[test]
+fn a_key_ends_the_sunrise() {
+    up("sunrise-key", |ui| ui.wake(WakeSource::Key(115)));
+}
+
+#[test]
+fn a_screen_put_to_sleep_ends_the_sunrise() {
+    up("sunrise-sleep", |ui| ui.sleep());
+}
+
+/// The alarm deleted or moved meanwhile, a conversation, a page: the light goes, and comes back
+/// where it would be.
+#[test]
+fn the_sunrise_follows_what_happens() {
+    let (seven, ui, dir) = before_dawn("sunrise-follows", &[(7, 0, 0)]);
+    let t = seven - 15 * MINUTE;
+    look(&ui, t);
+    assert_eq!(light(&ui).map(|l| l.0), Some(0.5));
+    ui.apply(UiCommand::View(Phase::Listening));
+    assert!(!ui.screen.app().get_night());
+    ui.apply(UiCommand::View(Phase::Home));
+    look(&ui, t + 60);
+    assert!(light(&ui).unwrap().0 > 0.5);
+    ui.screen.set_page("timers");
+    look(&ui, t + 61);
+    assert_eq!(light(&ui), None);
+    ui.screen.set_page("home");
+    look(&ui, t + 62);
+    assert!(light(&ui).is_some());
+    // Moved an hour later, then deleted.
+    let mut list = ui.desk.borrow().alarms.clone();
+    list[0].hour = 8;
+    ui.apply(UiCommand::Alarms(list));
+    look(&ui, t + 63);
+    assert_eq!(light(&ui), None);
+    look(&ui, t + 63 + 60 * MINUTE);
+    assert!(light(&ui).is_some());
+    ui.apply(UiCommand::Alarms(Vec::new()));
+    look(&ui, t + 64 + 60 * MINUTE);
+    assert_eq!(light(&ui), None);
+    // Back to the light of the day before it.
+    assert_eq!(ui.backlight_level(), Some(ui.opts.screen.levels.idle));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A suspended device woken for the sunrise stays dark until it begins; woken otherwise, bright.
+#[test]
+fn a_device_woken_for_the_sunrise_stays_dim() {
+    let (seven, ui, dir) = before_dawn("sunrise-resume", &[(7, 0, 0)]);
+    let full = ui.opts.screen.levels.active;
+    ui.motion.borrow_mut().awake = super::super::Awake::new(60.0);
+    let resumed = |t: i64| {
+        ui.apply(UiCommand::Suspending);
+        ui.time_for_tests.set(Some(t as f64));
+        ui.apply(UiCommand::Resumed);
+        ui.tick_clock();
+        ui.backlight_level().unwrap()
+    };
+    assert_eq!(
+        resumed(seven - 30 * MINUTE - 10),
+        ui.opts.screen.levels.idle
+    );
+    look(&ui, seven - 29 * MINUTE);
+    assert!(light(&ui).is_some());
+    assert_eq!(resumed(seven - 60 * MINUTE), full);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Off, 15 or 30 minutes: off unless chosen, kept, told to the core.
+#[test]
+fn the_sunrise_is_chosen() {
+    let (ui, dir, rx) = headless_ui_rx("sunrise-chosen");
+    let text = || ui.screen.timers().get_sunrise_text().to_string();
+    assert_eq!(text(), "Off");
+    asked(&rx);
+    ui.screen.timers().invoke_sunrise_step(1);
+    assert_eq!(text(), "15 min");
+    ui.screen.timers().invoke_sunrise_step(1);
+    let m = Manner {
+        sunrise: 30,
+        ..Default::default()
+    };
+    assert_eq!(asked(&rx).last(), Some(&UiEvent::Alarms(m)));
+    ui.flush_settings();
+    assert_eq!(Settings::in_dir(&dir).alarms(), m);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The home: its cards, the widget and the weather line.
+
+import { WeatherHero, WidgetRow } from "../design/widget-data.slint";
+import { ForecastRow } from "../design/ha-parts.slint";
+
+// More → Widgets: one page of the widget, in the turn's order.
+export struct WidgetPage {
+    key: string,
+    label: string,
+    on: bool,
+    // Under the switch (text-3): "3 quotes · chosen from the browser"; "" none.
+    hint: string,
+}
+
+// A card of the home's middle band, in priority order (Rust picks at most three):
+// "status" (the body's own problem), "setup" (Home Assistant needs the user), "message",
+// "reminder" (due, OK), "timer", "more" (more timers), "alarm", "upcoming" (next reminder),
+// "shopping", "music", "answer" (the last long answer).
+export struct CardRow {
+    kind: string,
+    title: string,
+    text: string,
+    left: string,
+    remaining: float,
+    paused: bool,
+    // A card of Home Assistant with a camera, and whether its picture is on it (two places high).
+    camera: bool,
+    tall: bool,
+}
+
+export global HomeState {
+    // The weather, only with real data from Home Assistant: its condition (Home Assistant's
+    // name: "partlycloudy") and the temperature ("14°").
+    in property <bool> weather-shown: true;
+    in property <string> weather-kind: "partlycloudy";
+    in property <string> weather-condition: "Partly cloudy";
+    in property <string> temperature: "14°";
+    // The middle band of the home: at most three, the most urgent first.
+    in property <[CardRow]> cards: [{ kind: "timer", title: "Pasta", left: "07:42", remaining: 0.77 }];
+    // The places they take (each one, a `tall` one two).
+    in property <int> cards-slots: 1;
+    // The home's widget (ui/widgets.rs) under the cards, in the slots they leave free: its
+    // page (kind "next", "weather", "shopping"), header, rows, where it is in the turn.
+    in property <bool> widget-shown: false;
+    in property <string> widget-kind: "";
+    in property <string> widget-title: "";
+    in property <string> widget-aside: "";
+    in property <[WidgetRow]> widget-rows: [];
+    in property <bool> widget-columns: false;
+    in property <WeatherHero> widget-hero;
+    in property <int> widget-slots: 0;
+    in property <int> widget-index: 0;
+    in property <int> widget-count: 0;
+    in property <int> widget-seq: 0;
+    in property <bool> widget-tappable: true;
+    callback widget-tapped();
+    callback widget-swiped(int);
+    // More → Widgets: every page in the turn's order with its switch, the interval
+    // in seconds (0 = by hand), the Screen page's line.
+    in property <[WidgetPage]> widget-pages: [];
+    in property <int> widget-every: 20;
+    in property <string> widget-summary: "";
+    // A page switched: (its key, on).
+    callback widget-toggled(string, bool);
+    // "Change every": -1 shorter, +1 longer (by hand is the longest).
+    callback widget-every-stepped(int);
+    // v0.2 ha: the weather page (its icon's path data, today's range, the forecast), the page
+    // choosing lists and calendars, and the calendar events on the reminders page.
+    in property <string> weather-icon: "";
+    in property <string> weather-high: "";
+    in property <string> weather-low: "";
+    in property <[ForecastRow]> forecast-rows: [];
+    // Settings → Screen → "Home compatta" (the clock higher, four cards; Grid.compact).
+    in property <bool> home-compact: false;
+    // The radio's page of the widget: the station on (ui/widgets.rs: WidgetView::live).
+    in property <WidgetRow> widget-live;
+    in property <bool> widget-live-shown: false;
+    callback ready-dismissed();
+    callback message-ok(int);
+    callback home-compact-changed(bool);
+}

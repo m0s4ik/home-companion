@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The context cards of the home.
+
+import { Disc, Feedback, GlyphButton, Icon, PillButton, RingButton } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
+
+// The ring of a running timer: it empties clockwise from 12 o'clock (one short path, redrawn
+// once a second), the timer glyph inside. 48 px.
+export component TimerRing inherits Rectangle {
+    in property <float> remaining: 0.77;
+    in property <bool> paused: false;
+    width: 48px;
+    height: 48px;
+    Disc {
+        ring-width: 3px;
+        ring: Theme.line;
+    }
+    if root.remaining > 0.001: Path {
+        viewbox-width: 48;
+        viewbox-height: 48;
+        fill: transparent;
+        stroke: root.paused ? Theme.text-3 : Theme.accent;
+        stroke-width: 3px;
+        commands: "M 24 1.5 A 22.5 22.5 0 " + (root.remaining > 0.5 ? "1" : "0") + " 1 "
+            + (24 + 22.5 * sin(360deg * min(root.remaining, 0.999))) + " "
+            + (24 - 22.5 * cos(360deg * min(root.remaining, 0.999)));
+    }
+    Icon {
+        x: 12px;
+        y: 12px;
+        width: 24px;
+        height: 24px;
+        source: root.paused ? Icons.pause-24 : Icons.timer-24;
+        color: root.paused ? Theme.text-2 : Theme.accent;
+    }
+}
+
+export component Card inherits Rectangle {
+    callback tapped();
+    width: Grid.col-width;
+    height: Grid.card-height;
+    border-radius: Grid.card-radius;
+    background: card-touch.pressed ? Theme.surface-2 : Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    card-touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.tapped();
+        }
+    }
+}
+
+// The title and the second line of a card, from x 92 (after the 64 px leading slot). The caller
+// sets x, width and height.
+export component CardText inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    Text {
+        y: root.detail == "" ? (parent.height - self.height) / 2 : 10px;
+        width: parent.width;
+        text: root.title;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.detail != "": Text {
+        y: 48px;
+        width: parent.width;
+        text: root.detail;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+}
+
+// A card with an icon and two lines: a message, the body's status, "+2 timer", the last answer.
+// `action` adds a pill at the right (OK on a message).
+export component InfoCard inherits Card {
+    in property <image> icon;
+    in property <color> icon-color: Theme.accent;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    // A cross on the right that ends what the card shows (the screen mirroring).
+    in property <bool> closable: false;
+    callback action-clicked();
+    callback close-clicked();
+    // The pill as wide as its word plus 24 px each side ("Annulla" no tighter than "OK"), 112 at
+    // least; measured by a hidden twin of its label.
+    action-measure := Text {
+        visible: false;
+        text: root.action;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+    }
+    property <length> action-w: max(112px, action-measure.preferred-width + 48px);
+    Icon {
+        x: 28px;
+        y: 28px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        color: root.icon-color;
+    }
+    CardText {
+        x: 92px;
+        width: parent.width - 92px - (root.action != "" ? root.action-w + 32px : root.closable ? 84px : 28px);
+        height: parent.height;
+        title: root.title;
+        detail: root.text;
+    }
+    if root.action != "": PillButton {
+        x: parent.width - 12px - self.width;
+        y: 12px;
+        width: root.action-w;
+        label: root.action;
+        clicked => {
+            Feedback.tap();
+            root.action-clicked();
+        }
+    }
+    if root.closable && root.action == "": GlyphButton {
+        x: parent.width - 8px - 64px;
+        y: (parent.height - 64px) / 2;
+        icon: Icons.close-36;
+        clicked => {
+            root.close-clicked();
+        }
+    }
+}
+
+// A running timer: the ring, the name, the time left in tabular digits.
+export component TimerCard inherits Card {
+    in property <string> name;
+    in property <string> detail;
+    in property <string> left;
+    in property <float> remaining: 0.77;
+    in property <bool> paused: false;
+    TimerRing {
+        x: 20px;
+        y: 20px;
+        remaining: root.remaining;
+        paused: root.paused;
+    }
+    CardText {
+        x: 92px;
+        width: parent.width - 92px - 200px;
+        height: parent.height;
+        title: root.name;
+        detail: root.detail;
+    }
+    Text {
+        x: parent.width - 28px - self.width;
+        width: self.preferred-width;
+        height: parent.height;
+        text: root.left;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(40px);
+        color: root.paused ? Theme.text-2 : Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+// What is playing (AirPlay, Music Assistant…): the cover, title, artist and source, play/pause
+// and next.
+export component NowPlayingCard inherits Card {
+    in property <image> cover;
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> playing: true;
+    callback play-pause();
+    in property <bool> has-next: true;
+    callback next();
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: 64px;
+        height: 64px;
+        border-radius: 12px;
+        background: Theme.surface-2;
+        clip: true;
+        Image {
+            width: Fit.fill(parent.width);
+            height: Fit.fill(parent.height);
+            source: Fit.shown(root.cover, self.width, self.height, 12px, true);
+            image-fit: ImageFit.cover;
+        }
+        // No cover art for this track: a note, never the previous track's picture.
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 32px;
+            height: 32px;
+            source: Icons.music-note-32;
+            color: Theme.text-3;
+            visible: root.cover.width == 0;
+        }
+    }
+    CardText {
+        x: 92px;
+        width: parent.width - 92px - 176px;
+        height: parent.height;
+        title: root.title;
+        detail: root.detail;
+    }
+    RingButton {
+        x: parent.width - 168px;
+        y: 12px;
+        icon: root.playing ? Icons.pause-28 : Icons.play-28;
+        clicked => {
+            Feedback.tap();
+            root.play-pause();
+        }
+    }
+    GlyphButton {
+        x: parent.width - 80px;
+        y: 12px;
+        visible: root.has-next;
+        icon: Icons.skip-next-36;
+        clicked => {
+            Feedback.tap();
+            root.next();
+        }
+    }
+}
+
+// A house command went through (the brain): a check, its line, Undo when it can be undone. A
+// floating card, the desk column's width, a gold hairline so it reads over a page.
+export component DoneCard inherits Rectangle {
+    in property <string> line;
+    in property <image> icon: Icons.check-circle-32;
+    // "" = no Undo.
+    in property <string> undo-label;
+    callback undo();
+    width: Grid.col-width;
+    height: Grid.card-height;
+    border-radius: Grid.card-radius;
+    background: Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.accent.with-alpha(0.45);
+    TouchArea { }
+    Icon {
+        x: 28px;
+        y: 28px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        color: Theme.accent;
+    }
+    Text {
+        x: 92px;
+        width: parent.width - 92px - (root.undo-label != "" ? 176px : 28px);
+        height: parent.height;
+        text: root.line;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.undo-label != "": PillButton {
+        x: parent.width - 12px - self.width;
+        y: 12px;
+        width: 152px;
+        label: root.undo-label;
+        clicked => {
+            root.undo();
+        }
+    }
+}

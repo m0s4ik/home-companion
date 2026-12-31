@@ -26,7 +26,7 @@ pub fn bell() -> Arc<Clip> {
     Clip::tones(&[(1319.0, 120), (1319.0, 120), (1319.0, 120)], 80, CUE_AMP)
 }
 
-/// The test beep of spike-audio: 880 Hz, 200 ms, 10 ms fades (what `tests/mix.rs` and the
+/// The test beep: 880 Hz, 200 ms, 10 ms fades (what `tests/mix.rs` and the
 /// bench place at 1.0 s and 2.5 s).
 pub fn beep() -> Arc<Clip> {
     Clip::tones(&[(880.0, 200)], 0, CUE_AMP)

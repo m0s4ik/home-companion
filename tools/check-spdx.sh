@@ -8,7 +8,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 missing=0
-files=$(git ls-files -co --exclude-standard -- crates/home-companion crates/wyoming crates/audio crates/wakeword \
+files=$(git ls-files -co --exclude-standard -- crates/home-companion crates/wyoming crates/audio crates/sendspin crates/wakeword \
     crates/webview-proto crates/webview-fake crates/webview-viewer web/protocol-test.c web/home-companion-web \
     .github tools \
     | grep -E '\.(rs|toml|sh|yml|yaml|slint|py|c|h)$' \

@@ -20,19 +20,75 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 
 | Crate | What |
 |---|---|
-| `crates/home-companion` | the body: state machine (`core.rs`), Wyoming satellite, reflexes, timers, the screen (`ui/`: `screen.rs` controller, `cards.rs`, `board.rs` the board's tiles, renderers fbdev/GPU/window/headless, `webview/` for the Home Assistant view), `ha/` (setup, the WebSocket hub), `panel/` (the browser panel's requests, the remote screen), `feeds/` (the widget's markets and other cities, through `curl`) |
-| `crates/spike-ui/ui/*.slint` | the screen layout (Slint), used by `home-companion` |
+| `crates/home-companion` | the body; see "Inside the body" below |
 | `crates/audio` | one owner of speaker and microphone (ALSA on Linux, `cpal` elsewhere) |
 | `crates/wakeword` | microWakeWord models on TensorFlow Lite Micro |
 | `crates/reflex` | the closed Vosk grammar (`characters/*/grammar/<lang>.toml`) and the `home-companion-reflex` helper |
 | `crates/wyoming` | Wyoming protocol, the satellite server and a fake Home Assistant for tests |
+| `crates/sendspin` | Music Assistant's player protocol (Sendspin), no socket, sound or thread in it; the body runs it in `src/sendspin/` (off by default) |
 | `crates/brain` | `home-companion-brain`: MCP tools for Home Assistant's agent, memory (SQLite FTS5), reminders, gates |
 | `crates/safety` | which Home Assistant entities may be controlled, and which only after a yes: one table for the brain (voice) and the board (tiles) |
 | `crates/panel` | `home-companion-panel`: the browser panel's pages (`web/`) on the home network; keeps nothing, every request goes to the body (`crates/home-companion/src/panel/`) over a Unix socket |
 | `crates/httpd` | the small HTTP/1.1 server pieces (request limits, answers) of the QR link, the brain's MCP server and the panel |
 | `crates/character`, `crates/locale` | character packages (`characters/`), the body's words (`locales/`) |
 | `crates/webview-*` | the protocol and test tools of the Home Assistant view helper (`web/`, C) |
-| `crates/spike-*` | M0 experiments, kept for measurements |
+
+## Inside the body
+
+`crates/home-companion/src/`:
+
+| Where | What |
+|---|---|
+| `main.rs`, `start.rs` | the order things start in; one function per part started |
+| `core.rs`, `core/` | the state machine: wake word, conversation, reflexes, ringing, media, the brain's questions, what the screen asks (`from_screen.rs`) |
+| `ha/` | Home Assistant: the setup after the QR link (`setup/`), the WebSocket hub (`hub.rs`), weather, voice, usage |
+| `ui/screen.rs`, `ui/screen/` | the screen's controller, one `*_ui.rs` per subject (`radio_ui.rs`, `board_ui.rs`…): its callbacks (`wire_*`) and what it shows |
+| `ui/*.rs` | what the screen shows, computed without a screen (`cards.rs`, `board.rs`, `widgets.rs`, `radio_view.rs`…), and the renderers |
+| `ui/screen_trait.rs`, `ui/bridge.rs`, `ui/bridge/` | the only door between Rust and Slint: the `Screen` trait and its implementation, one file per state group |
+| `ui/webview/` | the Home Assistant view |
+| `panel/` | the browser panel's requests (`*_ops.rs`), the remote screen |
+| `nearest.rs`, `nearest/` | which of several devices that heard the wake word answers: the score, the messages, the state machine, the link over Home Assistant's bus (off unless `[wake_word] nearest_only = true`; `core/nearest.rs` drives it) |
+| `radio/`, `sounds/`, `sendspin/`, `intercom/`, `feeds/`, `settings/` | one subject each |
+
+`crates/home-companion/ui/` (the screen, Slint):
+
+| Where | What |
+|---|---|
+| `companion.slint` | the window only: what is drawn over what, and the movements between pages |
+| `pages/<subject>.slint` | the pages and dialogs of a subject |
+| `state/<subject>.slint` | what Rust gives a subject's pages and what they ask of it: one `global` (`RadioState`…) and its structs; `app.slint` has what every page uses |
+| `design/` | tokens, icons and the components pages are made of, one file per family |
+
+A subject has the same name everywhere: `pages/radio.slint`, `state/radio.slint`, `ui/bridge/state/radio.rs`,
+`ui/screen/radio_ui.rs`, `ui/screen/tests/radio.rs`. The exceptions: the timers, the alarms, the conversations and Undo
+are in `ui/screen/desk_ui.rs`; the questions (`ask`), the notes and the reminders in `ui/screen/brain_ui.rs`; the page
+More is `pages/more.slint` (`"altro"`), and `later_ui.rs` has the scheduled commands that `pages/brain.slint` draws.
+
+**To add a page**: its state in `state/`, exported by `companion.slint`; the page in `pages/`; one
+`if AppState.desk && AppState.desk-page == "name": NamePage { }` in `companion.slint`; its methods in
+`ui/screen_trait.rs` and `ui/bridge/state/`; its behaviour in `ui/screen/<name>_ui.rs`, its `wire_*` called from
+`ui/screen/wire.rs`. Two tests then ask whether it may be seen from the browser (`REMOTE_PAGES`) and without the PIN
+(`LOCK_PAGES`).
+
+**To add a word to the screen**: the field in `ui/state/words.slint`, its name in `set_words`
+(`ui/bridge/state/app.rs`), the text in `locales/*.toml` (English and Italian; the others fall back to English).
+
+## Inside the brain
+
+`crates/brain/src/`: `agent.rs` holds the brain, the first list of tools (`tools()`) and the call of one of them
+(`Brain::tool`). What the tools do is in `agent/`: the devices (`house_tools.rs`; the plain commands done without
+waiting for the model: `direct.rs`), commands for later (`planned.rs`), lists, calendars, views, radio, photos
+(`ha_tools.rs`), other rooms (`intercom_tools.rs`), memory (`recall.rs`), reminders (`upkeep.rs`), what waits for a
+yes (`asked.rs`), what the body asks (`control_ops.rs`). The files beside `agent.rs` do not know the tools: Home
+Assistant's API (`ha.rs`), the database (`memory.rs`), which devices a sentence means (`aim.rs`), what may never be
+done (`safety.rs`).
+
+**To add a tool**: its description in `mcp_tools` (`agent/mcp.rs`), its name in the match of `Brain::tool`
+(`agent.rs`), what it does in a file of `agent/`; if it acts, its name in `ACTION_TOOLS` (`collect.rs`); a word about it
+in `crates/home-companion/src/ha/agent-prompt.*.md` when the model does not find it by itself.
+
+A file has one subject. Past 1,000 lines or so, look for the second one and split it; tests longer than 300 lines live in
+the module's own `tests.rs`.
 
 ## Commands
 

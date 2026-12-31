@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What was done, and the questions with a yes and a no.
+
+import { DoneCard } from "../design/cards.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { PinDialog } from "../design/pin.slint";
+import { Grid } from "../design/tokens.slint";
+import { CasaBridge } from "casa.slint";
+import { AppState } from "../state/app.slint";
+import { AskState } from "../state/ask.slint";
+import { MirrorState } from "../state/mirror.slint";
+import { PinState } from "../state/pin.slint";
+
+// A house command went through: a card over the desk for 8 s (over Home Assistant's
+// view or a mirrored screen: the same card, centred at the top). In the home's
+// third card slot, above the action band; during a conversation at the top of the desk,
+// over nothing it says.
+// (On the home it is the first card of the context band instead: cards.rs; on the other
+// desk pages none, it would cover them.)
+export component DoneChip inherits DoneCard {
+    in property <float> board-cover;
+    in property <float> mirror-t;
+    property <bool> full: CasaBridge.visible || (root.mirror-t > 0.999 && !MirrorState.mirror-sides) || root.board-cover > 0.999;
+    x: self.full ? (Grid.screen-width - self.width) / 2 : Grid.col-x;
+    // Over a full view: top centre (bottom centre while the conversation bar is at the top).
+    y: self.full ? (AppState.conversation ? Grid.screen-height - 24px - self.height : 24px)
+        : AppState.conversation ? 24px : Grid.cards-y + 2 * (Grid.card-height + Grid.card-gap);
+    line: AskState.done-line;
+    icon: AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32;
+    undo-label: AskState.done-undo ? AskState.done-back : "";
+    undo => {
+        AskState.done-undo-clicked();
+    }
+}
+
+// Something behind the PIN was touched: the pad, over the page it was touched on.
+export component WhyPinDialog inherits PinDialog {
+    in property <length> dialog-cx;
+    title: PinState.pin-why-title != "" ? PinState.pin-why-title : AppState.t.room_lock;
+    text: PinState.pin-why-title != "" ? PinState.pin-why-text : AppState.t.room_lock_pin_page;
+    dots: PinState.pin-dots;
+    message: PinState.pin-message;
+    message-bad: PinState.pin-message-bad;
+    closed: PinState.pin-closed;
+    closed-big: PinState.pin-closed-big;
+    closed-text: PinState.pin-closed-text;
+    cancel: AppState.t.cancel;
+    centre-x: root.dialog-cx;
+    key(k) => {
+        PinState.pin-key(k);
+    }
+}
+
+// The same command, undoable: the big pop-up first, over everything (Home Assistant's
+// view and a mirrored screen included), centred on the screen as the microphone's card.
+export component DoneDialog inherits Dialog {
+    in property <length> dialog-cx;
+    scrim: false;
+    closable: true;
+    box-width: 520px;
+    centre-x: root.dialog-cx;
+    icon: AskState.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48;
+    title: AskState.done-name;
+    text: AskState.done-state;
+    text-gold: true;
+    confirm: AskState.done-back;
+    confirm-icon: AskState.done-later ? Icons.close-36 : Icons.undo-36;
+    left: AskState.done-left;
+    answered(yes) => {
+        AskState.done-undo-clicked();
+    }
+    closed => {
+        AskState.done-ok-clicked();
+    }
+}
+
+export component AskPinDialog inherits PinDialog {
+    in property <length> dialog-cx;
+    title: AskState.ask-text;
+    text: AskState.ask-names;
+    left: AskState.ask-left;
+    dots: PinState.pin-dots;
+    message: PinState.pin-message;
+    message-bad: PinState.pin-message-bad;
+    closed: PinState.pin-closed;
+    closed-big: PinState.pin-closed-big;
+    closed-text: PinState.pin-closed-text;
+    cancel: AppState.t.cancel;
+    centre-x: root.dialog-cx;
+    key(k) => {
+        PinState.pin-key(k);
+    }
+}
+
+export component AskDialog inherits Dialog {
+    in property <length> dialog-cx;
+    property <bool> asking: AskState.ask-shown && !AskState.ask-working;
+    // The veil stays to the end: one window, and the page under it does not read through.
+    scrim: true;
+    closable: AskState.ask-done;
+    icon: AskState.ask-icon-path != "" && self.asking ? @image-url("") : AskState.ask-done ? (AskState.done-later ? Icons.calendar-clock-48 : Icons.check-circle-48)
+        : AskState.ask-working ? Icons.refresh-44 : Icons.help-circle-48;
+    icon-path: self.asking ? AskState.ask-icon-path : "";
+    title: AskState.ask-done ? AskState.done-name : AskState.ask-working ? AskState.ask-working-title : AskState.ask-text;
+    text: AskState.ask-done ? AskState.done-state : AskState.ask-working ? AppState.t.ask_executing : AskState.ask-names;
+    text-gold: AskState.ask-done;
+    cancel: self.asking ? AppState.t.no : "";
+    confirm: self.asking ? AppState.t.yes
+        : AskState.ask-done ? (AskState.done-undo ? AskState.done-back : "")
+        : AskState.ask-cancelled ? "" : AppState.t.undo;
+    confirm-icon: self.asking ? @image-url("") : AskState.ask-done && AskState.done-later ? Icons.close-36 : Icons.undo-36;
+    spinning: AskState.ask-working && !AskState.ask-done;
+    busy-bar: AskState.ask-working && !AskState.ask-done;
+    still: AppState.still;
+    left: AskState.ask-done ? AskState.done-left : self.asking ? AskState.ask-left : -1;
+    centre-x: root.dialog-cx;
+    answered(yes) => {
+        if (self.asking) {
+            AskState.ask-answered(yes);
+        } else {
+            AskState.ask-cancel();
+        }
+    }
+    closed => {
+        if (AskState.ask-done) {
+            AskState.done-ok-clicked();
+        }
+    }
+}

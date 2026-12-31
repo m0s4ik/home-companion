@@ -3,8 +3,7 @@
 #
 # M1 checks: formatting, SPDX headers, private data, build + tests +
 # clippy on x86_64, the end-to-end test against the fake Home Assistant, the golden
-# screenshots, and the device build for aarch64 with its NEEDED check. The M0 spikes are
-# not built here.
+# screenshots, and the device build for aarch64 with its NEEDED check.
 name: ci
 
 on:
@@ -28,8 +27,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NEW_CRATES: -p wyoming -p audio -p wakeword -p home-companion -p httpd -p panel
-  # Every crate but the spikes, for the builds and the tests on x86_64: a new one is there without being named
-  CRATES: --workspace --exclude spike-native --exclude spike-audio --exclude spike-ui
+  # Every crate, for the builds and the tests on x86_64: a new one is there without being named
+  CRATES: --workspace
   # What the x86_64 build links or reads headers of
   X86_LIBS: >-
     libasound2-dev libudev-dev libinput-dev libxkbcommon-dev libwayland-dev libgbm-dev libegl1-mesa-dev

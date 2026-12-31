@@ -39,7 +39,7 @@
 //! off; turning the last sound off ends it.
 //!
 //! **By voice.** The reflexes ("metti la pioggia", "togli il camino", "spegni i suoni fra
-//! mezz'ora": core.rs, `sounds_plan`) and the brain's `sounds` tool ([`asks`], a subscription
+//! mezz'ora": core/reflexes.rs, `sounds_plan`) and the brain's `sounds` tool ([`asks`], a subscription
 //! of its own to the brain) send the same commands; with the sounds off neither is offered.
 //!
 //! **What they are not.** Not the music: they never take it or let it go, never show as what
@@ -47,7 +47,7 @@
 //! character listens, thinks, speaks (announcements too) or a timer or alarm rings
 //! ([`Sounds::duck`]). Night and do not disturb leave them on. Stop in a conversation does not
 //! touch them (nor the radio); Stop at home, where it pauses the music, turns them off when no
-//! music sounds (core.rs, `on_stop`), and so does a bare "stop" / "ferma" said to the device
+//! music sounds (core/talking.rs, `on_stop`), and so does a bare "stop" / "ferma" said to the device
 //! (the music's pause reflex).
 //!
 //! **Where things live.** `settings.toml`, `[sounds]`: `order = [...]` and `[sounds.levels]`

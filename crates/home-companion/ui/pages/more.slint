@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The other page, with every place as a tile, and "What to say".
+
+import { BareButton, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { PageHeader, ScrollFade, Tile } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { BrainState } from "../state/brain.slint";
+import { HaState } from "../state/ha.slint";
+import { ListsState } from "../state/lists.slint";
+import { MusicState } from "../state/music.slint";
+import { RadioState } from "../state/radio.slint";
+import { SettingsState } from "../state/settings.slint";
+
+// "Altro": every place that is not alive right now, as tiles; Home Assistant stays in
+// the left slot, where it is on the home.
+export component MorePage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.more;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    // Two columns; five or six tiles: three rows of compact ones. Seven or more: rows of
+    // dense ones, four on the page; past eight (what plays with everything else there)
+    // they scroll, Settings still last, with the fade at the bottom as Widgets.
+    property <int> n-fixed: 5 + (BrainState.brain-present ? 2 : 0) + (ListsState.shopping-on ? 1 : 0);
+    property <bool> music-tile: MusicState.music-playing;
+    property <int> n-tiles: self.n-fixed + (self.music-tile ? 1 : 0);
+    property <bool> compact: self.n-tiles > 4;
+    property <bool> dense: self.n-tiles > 6;
+    property <length> row-step: self.dense ? 124px : self.compact ? 160px : 220px;
+    // Two columns across the desk column.
+    property <length> tile-w: (Grid.col-width - 24px) / 2;
+    // The order of use (Andrea, 2026-11-14): what runs and comes due first (timers,
+    // reminders, what plays), then the lists (shopping, memories), then conversations and
+    // Home Assistant; Settings last, in the bottom right corner (a gap on its left when the
+    // count is odd).
+    property <int> i-timers: 0;
+    property <int> i-reminders: 1;
+    property <int> i-music: 1 + (BrainState.brain-present ? 1 : 0);
+    property <int> i-shopping: self.i-music + (self.music-tile ? 1 : 0);
+    property <int> i-memories: self.i-shopping + (ListsState.shopping-on ? 1 : 0);
+    property <int> i-chat: self.i-memories + (BrainState.brain-present ? 1 : 0);
+    property <int> i-ha: self.i-chat + 1;
+    property <int> i-widgets: self.i-ha + 1;
+    property <int> i-settings: self.n-tiles - 1 + mod(self.n-tiles, 2);
+    altro-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.band-y - 8px - Grid.page-y;
+        content-height: max(self.height, 16px + (floor(root.i-settings / 2) + 1) * root.row-step + 4px);
+        // The demo's picture of the end (more-nine); a flick takes over.
+        viewport-y: SettingsState.more-at-end ? self.height - self.content-height : 0px;
+        Tile {
+            x: mod(root.i-chat, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-chat / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.forum-48;
+            label: AppState.t.conversations;
+            status: SettingsState.tile-chat;
+            clicked => {
+                AppState.page = "chat";
+            }
+        }
+        Tile {
+            x: mod(root.i-timers, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-timers / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.timer-48;
+            label: AppState.t.timers-alarms;
+            status: SettingsState.tile-timers;
+            clicked => {
+                AppState.page = "timers";
+            }
+        }
+        if root.music-tile: Tile {
+            x: mod(root.i-music, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-music / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.music-note-48;
+            label: AppState.t.music;
+            status: MusicState.music-title;
+            clicked => {
+                RadioState.radio-back = "altro";
+                AppState.page = RadioState.radio-on ? "radio" : "music";
+            }
+        }
+        Tile {
+            x: mod(root.i-settings, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-settings / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.cog-48;
+            label: AppState.t.settings;
+            status: SettingsState.tile-settings;
+            clicked => {
+                AppState.page = "settings";
+            }
+        }
+        // The home's widgets: how many are on, and the radio while it is on.
+        Tile {
+            x: mod(root.i-widgets, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-widgets / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.widgets-48;
+            label: AppState.t.widgets;
+            status: SettingsState.tile-widgets;
+            clicked => {
+                AppState.page = "widgets";
+            }
+        }
+        // Home Assistant: the setup's checks (linked), else the QR code.
+        Tile {
+            x: mod(root.i-ha, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-ha / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.view-dashboard-48;
+            label: "Home Assistant";
+            status: HaState.ha-status;
+            clicked => {
+                AppState.page-back = "altro";
+                AppState.page = HaState.ha-linked ? "ha" : "setup";
+            }
+        }
+        if BrainState.brain-present: Tile {
+            x: mod(root.i-memories, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-memories / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.brain-48;
+            label: AppState.t.memories;
+            status: SettingsState.tile-memories;
+            clicked => {
+                AppState.page-back = "altro";
+                AppState.page = "memories";
+            }
+        }
+        if BrainState.brain-present: Tile {
+            x: mod(root.i-reminders, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-reminders / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.calendar-clock-48;
+            label: AppState.t.scheduled;
+            status: SettingsState.tile-reminders;
+            clicked => {
+                AppState.page-back = "altro";
+                AppState.page = "reminders";
+            }
+        }
+        if ListsState.shopping-on: Tile {
+            x: mod(root.i-shopping, 2) * (root.tile-w + 24px);
+            y: 16px + floor(root.i-shopping / 2) * root.row-step;
+            width: root.tile-w;
+            compact: root.compact;
+            dense: root.dense;
+            icon: Icons.cart-48;
+            label: AppState.t.shopping;
+            status: SettingsState.tile-shopping;
+            clicked => {
+                AppState.page-back = "altro";
+                AppState.page = "shopping";
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: altro-flick.y + altro-flick.height - self.height;
+        width: Grid.col-width;
+        more: altro-flick.content-height > altro-flick.height + 1px
+            && altro-flick.content-y > altro-flick.height - altro-flick.content-height + 1px;
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.view-dashboard-48;
+        label: AppState.t.ha-short;
+        enabled: !AppState.offline;
+        clicked => {
+            AppState.home-assistant-clicked();
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+    // What the user can say (its own page).
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.account-voice-48;
+        label: AppState.t.what-short;
+        clicked => {
+            AppState.page-back = "altro";
+            AppState.page = "what";
+        }
+    }
+}
+
+// What to say: the groups of things the character does, with sentences to try.
+export component WhatPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.what-title;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    Text {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        text: AppState.t.what-intro;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    what-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y + 44px;
+        width: Grid.col-width;
+        // To the page band's end (608), clear of the action band.
+        height: Grid.page-y + Grid.page-height - self.y;
+        content-height: what-list.preferred-height;
+        what-list := VerticalLayout {
+            spacing: 18px;
+            for g in SettingsState.what-rows: HorizontalLayout {
+                spacing: 20px;
+                Rectangle {
+                    width: 32px;
+                    Icon {
+                        y: 2px;
+                        width: 32px;
+                        height: 32px;
+                        color: Theme.accent;
+                        source: g.icon == "timer" ? Icons.timer-32
+                            : g.icon == "alarm" ? Icons.alarm-32
+                            : g.icon == "calendar-clock" ? Icons.calendar-clock-32
+                            : g.icon == "cart" ? Icons.cart-32
+                            : g.icon == "view-dashboard" ? Icons.view-dashboard-32
+                            : g.icon == "music-note" ? Icons.music-note-32
+                            : Icons.weather-night-32;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: g.title;
+                        font-size: Fit.text(28px);
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: g.examples;
+                        font-size: Fit.text(24px);
+                        color: Theme.text-2;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: what-flick.y + what-flick.height - self.height;
+        width: Grid.col-width;
+        more: what-flick.content-height > what-flick.height + 1px
+            && what-flick.content-y > what-flick.height - what-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}

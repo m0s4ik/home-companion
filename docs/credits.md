@@ -22,6 +22,15 @@
   ESPHome's (Apache-2.0).
 - The house commands for later: the time of grace and the states of a command follow the idea of
   [ha-at](https://github.com/wonderslug/ha-at) by Brian Towles (MIT); no code of it is used.
+- A camera's picture on the card of who rings follows the idea of
+  [TECHO5](https://github.com/HuskerMinion/techo5) (MIT; `echod/internal/lib/hass/camera_proxy.go` and
+  `feature/home/camera.go` at `13e3457`); no code of it is used.
+- The listening sound only after a pause: the idea of
+  [echo-dot-assist](https://github.com/Gamer92000/echo-dot-assist/blob/fb6c5bf3680ce77fa89607c0c92740adce5eeeca/src/hassmic/wakeauto.c)
+  by Gamer92000 (MIT); no code of it is used.
+- The light before the alarm follows the idea of the sunrise of
+  [TECHO5](https://github.com/HuskerMinion/techo5/blob/13e345780cae9db08d0eb565796656e3adbd39d6/echod/internal/feature/alarm/sunrise.go)
+  (MIT); no code of it is used.
 - ⚠️ The stop words **"basta" and "stop_alfred"** were trained here on synthetic speech that includes some
   [Piper](https://github.com/rhasspy/piper) voices whose datasets allow **non-commercial use only**. Fine for a
   personal device; if you build something commercial, retrain them (see

@@ -15,6 +15,8 @@
 //!   draws what comes.
 //! - **The widget** holds on the radio while it plays or connects (widgets::Band::pin).
 
+use std::rc::Rc;
+
 use std::time::{Duration, Instant};
 
 use slint::Timer;
@@ -103,6 +105,16 @@ fn panel_word(r: &Refusal) -> Option<&'static str> {
 }
 
 impl<S: Screen> Ui<S> {
+    /// The radio by touch.
+    pub(super) fn wire_radio(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        self.screen.on_radio_action(move |a, k| {
+            if let Some(ui) = ui.upgrade() {
+                ui.radio_action(&a, &k);
+            }
+        });
+    }
+
     /// At the start: the favourites and the last station from the settings.
     pub(super) fn radio_init(&self) {
         if !self.opts.radio {

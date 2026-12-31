@@ -11,6 +11,7 @@ mono or stereo); a missing file falls back to a plain tone in the body. Regenera
 | File | When |
 |---|---|
 | `wake.wav` | "Okay Alfred" heard, or Parla: listening |
+| `heard.wav` | the sentence was heard and goes to Home Assistant (short and soft; a reflex has its own sound instead) |
 | `error.wav` | something went wrong, or Home Assistant does not answer |
 | `not-understood.wav` | not a reflex and no Home Assistant to ask, or nothing said after the wake word |
 | `time.wav` | reflex "che ore sono" (the time is on the screen) |

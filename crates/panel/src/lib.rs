@@ -63,19 +63,19 @@ const COOKIE_AGE: u64 = 30 * 86400;
 pub const INDEX: &str = include_str!("../web/index.html");
 pub const CSS: &str = include_str!("../web/panel.css");
 pub const JS: &str = include_str!("../web/panel.js");
-/// Inter (SIL OFL 1.1, crates/spike-ui/fixtures/fonts), the screen's own subsets: the widget's
+/// Inter (SIL OFL 1.1, crates/home-companion/ui/fonts), the screen's own subsets: the widget's
 /// previews are drawn with the screen's letters, so they take the same room.
 pub const FONT_REGULAR: &[u8] =
-    include_bytes!("../../spike-ui/fixtures/fonts/Inter-Regular-subset.ttf");
+    include_bytes!("../../home-companion/ui/fonts/Inter-Regular-subset.ttf");
 pub const FONT_MEDIUM: &[u8] =
-    include_bytes!("../../spike-ui/fixtures/fonts/Inter-Medium-subset.ttf");
+    include_bytes!("../../home-companion/ui/fonts/Inter-Medium-subset.ttf");
 /// The Light of the screen's clock (the panel's big numbers and titles).
 pub const FONT_LIGHT: &[u8] =
-    include_bytes!("../../spike-ui/fixtures/fonts/Inter-Light-subset.ttf");
+    include_bytes!("../../home-companion/ui/fonts/Inter-Light-subset.ttf");
 
 /// The same Light with tabular figures: the clock of the device's screen drawn in the panel.
 pub const FONT_LIGHT_TNUM: &[u8] =
-    include_bytes!("../../spike-ui/fixtures/fonts/Inter-Light-tnum-subset.ttf");
+    include_bytes!("../../home-companion/ui/fonts/Inter-Light-tnum-subset.ttf");
 
 /// The files that never change within a version: the fonts and Alfred's pictures (CC0, made by
 /// tools/make-art.py from characters/alfred/poses). Served as they are, kept a day.

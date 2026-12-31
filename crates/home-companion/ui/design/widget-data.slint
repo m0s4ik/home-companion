@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What a page of the widget is made of, as Rust gives it.
+
+
+export struct WidgetRow {
+    // What a tap on the row acts on (the radio: a station's key); "" none.
+    key: string,
+    left: string,
+    text: string,
+    right: string,
+    // A weather condition: its icon before the value (other cities).
+    note: string,
+    // After the value: "▲ 1.2%"; `trend` -1/0/+1 colours it on the markets' page only.
+    change: string,
+    trend: int,
+    // The last hours as SVG path commands in a 160 x 32 box ("" no curve), drawn by Rust.
+    curve: string,
+}
+
+// The weather's big block (ui/weather.rs WeatherHero): now, or tomorrow in the evening.
+export struct WeatherHero {
+    shown: bool,
+    // What the weather does next in words: "Nuvoloso, pioggia dalle 17:00" / "Domani pioggia".
+    label: string,
+    // Home Assistant's condition (the big icon).
+    kind: string,
+    // The temperature now or tomorrow's high ("14°"; not drawn: the date's line above has the
+    // temperature now).
+    temp: string,
+    // Under the sentence, small: "Oggi tra 8° e 15°" ("" unknown).
+    range: string,
+}

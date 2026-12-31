@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The poses to install.
+
+// Settings → Poses: one pose of the catalogue (src/poses.rs); `on` = installed, `busy` = being
+// downloaded (a turning sign instead of its switch).
+export struct PoseRow {
+    name: string,
+    label: string,
+    value: string,
+    on: bool,
+    busy: bool,
+}
+
+export global PosesState {
+    // Settings → Poses (src/poses.rs): the catalogue's poses of the character, what is going
+    // on (looking, downloading, a failure) and the number installed (the settings row).
+    in property <[PoseRow]> pose-rows;
+    in property <string> poses-state;
+    in property <bool> poses-busy;
+    in property <string> poses-value;
+    callback pose-toggled(string, bool);
+    callback poses-check();
+}

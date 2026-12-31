@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Timers and alarms, and the dialogs that make them.
+
+import { BareButton, Chip, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { AlarmLine, TimerLine } from "../design/lines.slint";
+import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { TimersState } from "../state/timers.slint";
+
+// Timers and alarms: what runs and what is set; new ones by touch or by voice.
+export component TimersPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.timers-alarms;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "altro";
+        }
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, timers-col.preferred-height);
+        viewport-y: TimersState.timers-at-end ? self.height - self.content-height : 0px;
+        timers-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            SectionTitle {
+                x: 8px;
+                text: AppState.t.timers-section;
+            }
+            if TimersState.timer-rows.length == 0: Text {
+                height: 56px;
+                text: AppState.t.timers-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            if TimersState.timer-rows.length > 0: Group {
+                height: TimersState.timer-rows.length * 96px;
+                for tr[i] in TimersState.timer-rows: TimerLine {
+                    y: i * 96px;
+                    width: parent.width;
+                    first: i == 0;
+                    name: tr.name;
+                    detail: tr.detail;
+                    left: tr.left;
+                    remaining: tr.remaining;
+                    paused: tr.paused;
+                    pause-resume => {
+                        TimersState.timer-pause(tr.id);
+                    }
+                    cancel => {
+                        TimersState.timer-cancel(tr.id);
+                    }
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            SectionTitle {
+                text: AppState.t.alarms-section;
+            }
+            if TimersState.alarm-rows.length == 0: Text {
+                height: 56px;
+                text: AppState.t.alarms-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            if TimersState.alarm-rows.length > 0: Group {
+                height: TimersState.alarm-rows.length * 88px;
+                for a[i] in TimersState.alarm-rows: AlarmLine {
+                    y: i * 88px;
+                    width: parent.width;
+                    first: i == 0;
+                    time: a.time;
+                    days: a.days;
+                    on: a.on;
+                    snoozed: a.snoozed != "";
+                    toggled(v) => {
+                        TimersState.alarm-toggled(a.id, v);
+                    }
+                    delete => {
+                        if a.snoozed != "" {
+                            TimersState.timer-cancel(a.snoozed);
+                        } else {
+                            TimersState.alarm-delete(a.id);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            // How they ring, all of them.
+            Group {
+                height: 3 * 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    icon: Icons.timer-24;
+                    label: AppState.t.snooze;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 6px;
+                    font-size: Fit.text(28px);
+                    value: TimersState.snooze-text;
+                    step(d) => {
+                        TimersState.snooze-step(d);
+                    }
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.alarm-rising;
+                    on: TimersState.rising;
+                    toggled(v) => {
+                        TimersState.rising-toggled(v);
+                    }
+                }
+                Row {
+                    y: 2 * 76px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.weather-sunset-up-24;
+                    label: AppState.t.sunrise;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 2 * 76px + 6px;
+                    font-size: Fit.text(28px);
+                    value: TimersState.sunrise-text;
+                    step(d) => {
+                        TimersState.sunrise-step(d);
+                    }
+                }
+            }
+        }
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.timer-plus-48;
+        label: AppState.t.new-timer;
+        clicked => {
+            AppState.dialog = "new-timer";
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.alarm-plus-48;
+        label: AppState.t.new-alarm;
+        clicked => {
+            AppState.dialog = "new-alarm";
+        }
+    }
+}
+
+// The undo chip after a timer or an alarm was removed (5 s), above the action band.
+export component UndoChip inherits Rectangle {
+    x: Grid.col-cx - self.width / 2;
+    y: 560px;
+    width: undo-label.preferred-width + 200px;
+    height: 64px;
+    border-radius: 32px;
+    background: Theme.surface-2;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    undo-label := Text {
+        x: 28px;
+        height: parent.height;
+        text: TimersState.undo-text;
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    PillButton {
+        x: parent.width - 8px - self.width;
+        y: 6px;
+        height: 52px;
+        width: 140px;
+        label: AppState.t.undo;
+        clicked => {
+            TimersState.undo-clicked();
+        }
+    }
+}
+
+export component NewTimerDialog inherits Dialog {
+    property <int> minutes: 5;
+    title: AppState.t.new-timer;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.start;
+    content-height: 64px + 24px + 64px + 24px + 64px;
+    Stepper {
+        x: (672px - self.width) / 2;
+        y: 0;
+        value-width: 240px;
+        value: root.minutes + " " + AppState.t.minutes;
+        step(d) => {
+            root.minutes = max(1, min(180, root.minutes + d));
+        }
+    }
+    for m[i] in [1, 3, 5, 10, 15, 30]: Chip {
+        x: 48px + mod(i, 3) * 200px;
+        y: 88px + floor(i / 3) * 88px;
+        width: 176px;
+        label: m + " " + AppState.t.minutes;
+        chosen: root.minutes == m;
+        clicked => {
+            root.minutes = m;
+        }
+    }
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            TimersState.timer-start(root.minutes);
+        }
+    }
+}
+
+export component NewAlarmDialog inherits Dialog {
+    property <int> hour: 7;
+    property <int> minute: 0;
+    // Bit i (Monday = 0) set: the alarm rings that day.
+    property <int> days: 31;
+    title: AppState.t.new-alarm;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.save;
+    content-height: 64px + 24px + 64px;
+    Stepper {
+        x: 48px;
+        y: 0;
+        value-width: 96px;
+        value: (root.hour < 10 ? "0" : "") + root.hour;
+        step(d) => {
+            root.hour = mod(root.hour + d + 24, 24);
+        }
+    }
+    Text {
+        x: (672px - self.width) / 2;
+        y: 0;
+        width: 32px;
+        height: 64px;
+        text: ":";
+        font-family: "Inter Tnum";
+        font-size: Fit.text(48px);
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Stepper {
+        x: 672px - 48px - self.width;
+        y: 0;
+        value-width: 96px;
+        value: (root.minute < 10 ? "0" : "") + root.minute;
+        step(d) => {
+            root.minute = mod(root.minute + 5 * d + 60, 60);
+        }
+    }
+    for d[i] in TimersState.day-letters: Chip {
+        property <bool> on: mod(floor(root.days / pow(2, i)), 2) == 1;
+        x: 40px + i * 84px;
+        y: 88px;
+        width: 76px;
+        label: d;
+        chosen: self.on;
+        clicked => {
+            root.days = root.days + (self.on ? -1 : 1) * pow(2, i);
+        }
+    }
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            TimersState.alarm-save(root.hour, root.minute, root.days);
+        }
+    }
+}

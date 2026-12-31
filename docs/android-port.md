@@ -16,8 +16,8 @@ interfaces or features.
 ## Read first
 
 - [AGENTS.md](../AGENTS.md), [design.md](design.md) (body and brain, lightness), [ui.md](ui.md) (the screen).
-- `crates/home-companion/src/main.rs`, `core.rs` (the state machine, platform-free), `ui/mod.rs` (the `Screen` trait
-  and renderers), `ui/renderer.rs`, `crates/audio/src/backend/` (ALSA and `cpal`), the features in
+- `crates/home-companion/src/main.rs`, `core.rs` (the state machine, platform-free), `ui/screen_trait.rs` (the `Screen` trait),
+  `ui/bridge.rs` and `ui/renderer.rs` (the renderers), `crates/audio/src/backend/` (ALSA and `cpal`), the features in
   `crates/home-companion/Cargo.toml` (`simulator`, `fbdev`, `gpu`): the simulator already runs the body on a desktop
   with `cpal` and a window, so most of the platform split exists.
 

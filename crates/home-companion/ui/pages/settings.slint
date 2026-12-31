@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The settings, the languages, the screen.
+
+import { Stepper } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ChatState } from "../state/chat.slint";
+import { ControlState } from "../state/control.slint";
+import { HomeState } from "../state/home.slint";
+import { PanelState } from "../state/panel.slint";
+import { PinState } from "../state/pin.slint";
+import { PlayerState } from "../state/player.slint";
+import { PosesState } from "../state/poses.slint";
+import { SettingsState } from "../state/settings.slint";
+
+// Settings: grouped rows; Language and Screen open their own page, Suspend a question.
+export component SettingsPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.settings;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        // No action band here: the rows go down to the bottom of the screen.
+        height: Grid.screen-height - Grid.page-y - 16px;
+        content-height: max(self.height, settings-col.preferred-height);
+        viewport-y: SettingsState.settings-at-end ? self.height - self.content-height : 0px;
+        settings-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            SectionTitle {
+                text: AppState.character-name.to-uppercase();
+            }
+            Group {
+                // "Times in a row" shows only with conversation mode on.
+                height: (SettingsState.conversation-mode ? 7 : 6) * 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    icon: Icons.translate-28;
+                    label: AppState.t.language;
+                    value: SettingsState.language-name;
+                    clicked => {
+                        SettingsState.language-back = "settings";
+                        AppState.page = "language";
+                    }
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.forum-32;
+                    label: AppState.t.save-conversations;
+                    on: ChatState.save-chat;
+                    toggled(v) => {
+                        ChatState.save-chat-toggled(v);
+                    }
+                }
+                // How readily he answers to his name: a step around the wake word's cutoff.
+                Row {
+                    y: 152px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.microphone-32;
+                    label: AppState.t.wake-sensitivity;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 152px + 6px;
+                    value-width: 200px;
+                    font-size: Fit.text(28px);
+                    value: SettingsState.wake-step < 0 ? AppState.t.wake-less : SettingsState.wake-step > 0 ? AppState.t.wake-more : AppState.t.wake-normal;
+                    step(d) => {
+                        SettingsState.wake-step-changed(max(-1, min(1, SettingsState.wake-step + d)));
+                    }
+                }
+                // The sound after his name: always, only to who stops there, never.
+                Row {
+                    y: 228px;
+                    width: parent.width;
+                    kind: "";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.listen-sound;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 228px + 6px;
+                    value-width: 200px;
+                    font-size: Fit.text(28px);
+                    value: SettingsState.listen-step < 1 ? AppState.t.listen-always : SettingsState.listen-step > 1 ? AppState.t.listen-never : AppState.t.listen-auto;
+                    step(d) => {
+                        SettingsState.listen-step-changed(max(0, min(2, SettingsState.listen-step + d)));
+                    }
+                }
+                // After every spoken answer the microphone opens again for a few seconds.
+                Row {
+                    y: 304px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.account-voice-28;
+                    label: AppState.t.conversation-mode;
+                    on: SettingsState.conversation-mode;
+                    toggled(v) => {
+                        SettingsState.conversation-mode-changed(v);
+                    }
+                }
+                // How many times in a row he listens again before the wake word is needed.
+                Row {
+                    y: 380px;
+                    width: parent.width;
+                    visible: SettingsState.conversation-mode;
+                    kind: "";
+                    icon: Icons.account-voice-28;
+                    label: AppState.t.conversation-max;
+                }
+                Stepper {
+                    x: parent.width - 16px - self.width;
+                    y: 380px + 6px;
+                    visible: SettingsState.conversation-mode;
+                    value-width: 200px;
+                    font-size: Fit.text(28px);
+                    value: "\{SettingsState.conversation-max}";
+                    step(d) => {
+                        SettingsState.conversation-max-changed(SettingsState.conversation-max + d);
+                    }
+                }
+                // Extra poses of the character to download, for Home Assistant's cards.
+                Row {
+                    y: SettingsState.conversation-mode ? 456px : 380px;
+                    width: parent.width;
+                    icon: Icons.image-multiple-28;
+                    label: AppState.t.poses-title;
+                    value: PosesState.poses-value;
+                    clicked => {
+                        AppState.page = "poses";
+                    }
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            SectionTitle {
+                text: AppState.t.section-device;
+            }
+            Group {
+                height: (SettingsState.suspend-shown ? 7 : 6) * 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    icon: Icons.volume-high-28;
+                    label: AppState.t.volume;
+                    value: ControlState.volume + "%";
+                }
+                Row {
+                    y: 76px;
+                    width: parent.width;
+                    icon: Icons.brightness-6-28;
+                    label: AppState.t.screen;
+                    value: AppState.screen-status;
+                    clicked => {
+                        AppState.page = "screen";
+                    }
+                }
+                Row {
+                    y: 152px;
+                    width: parent.width;
+                    icon: Icons.qrcode-28;
+                    label: AppState.t.panel-access;
+                    value: PanelState.panel-summary;
+                    clicked => {
+                        AppState.page = "panel";
+                    }
+                }
+                // The device as one of Music Assistant's players.
+                Row {
+                    y: 228px;
+                    width: parent.width;
+                    icon: Icons.music-note-28;
+                    label: AppState.t.music-assistant;
+                    value: PlayerState.player-summary;
+                    clicked => {
+                        AppState.page = "player";
+                    }
+                }
+                // The device's voice held to its room, the rest behind a PIN.
+                Row {
+                    y: 304px;
+                    width: parent.width;
+                    icon: Icons.lock-28;
+                    label: AppState.t.room_lock;
+                    value: PinState.room-lock-summary;
+                    clicked => {
+                        AppState.page = "room-lock";
+                    }
+                }
+                if SettingsState.suspend-shown: Row {
+                    y: 380px;
+                    width: parent.width;
+                    icon: Icons.power-sleep-28;
+                    label: AppState.t.suspend-row;
+                    value: AppState.t.suspend-hint;
+                    clicked => {
+                        AppState.dialog = "suspend";
+                    }
+                }
+                Row {
+                    y: SettingsState.suspend-shown ? 456px : 380px;
+                    width: parent.width;
+                    icon: Icons.information-28;
+                    label: AppState.t.info;
+                    value: SettingsState.version;
+                    clicked => {
+                        AppState.page = "update";
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Settings → Language.
+export component LanguagePage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.language;
+        clock: AppState.clock;
+        back => {
+            AppState.page = SettingsState.language-back;
+        }
+    }
+    Group {
+        x: Grid.col-x;
+        y: Grid.page-y + 16px;
+        width: Grid.col-width;
+        height: SettingsState.languages.length * 76px;
+        for l[i] in SettingsState.languages: Row {
+            y: i * 76px;
+            width: parent.width;
+            first: i == 0;
+            kind: "check";
+            label: l.name;
+            on: l.selected;
+            clicked => {
+                SettingsState.language-chosen(l.code);
+                AppState.page = SettingsState.language-back;
+            }
+        }
+    }
+}
+
+export component ScreenPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.screen;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "settings";
+        }
+    }
+    Group {
+        x: Grid.col-x;
+        y: Grid.page-y + 16px;
+        width: Grid.col-width;
+        height: SettingsState.night-on ? 3 * 76px + 2 * 12px : 76px;
+        Row {
+            y: 0;
+            width: parent.width;
+            first: true;
+            kind: "toggle";
+            icon: Icons.weather-night-28;
+            label: AppState.t.night-mode;
+            on: SettingsState.night-on;
+            toggled(v) => {
+                SettingsState.night-changed(v, SettingsState.night-start, SettingsState.night-end);
+            }
+        }
+        if SettingsState.night-on: Row {
+            y: 88px;
+            width: parent.width;
+            kind: "";
+            label: AppState.t.night-from;
+        }
+        if SettingsState.night-on: Stepper {
+            x: parent.width - 16px - self.width;
+            y: 94px;
+            value-width: 120px;
+            font-size: Fit.text(40px);
+            value: (SettingsState.night-start < 10 ? "0" : "") + SettingsState.night-start + ":00";
+            step(d) => {
+                SettingsState.night-changed(true, mod(SettingsState.night-start + d + 24, 24), SettingsState.night-end);
+            }
+        }
+        if SettingsState.night-on: Row {
+            y: 176px;
+            width: parent.width;
+            kind: "";
+            label: AppState.t.night-to;
+        }
+        if SettingsState.night-on: Stepper {
+            x: parent.width - 16px - self.width;
+            y: 182px;
+            value-width: 120px;
+            font-size: Fit.text(40px);
+            value: (SettingsState.night-end < 10 ? "0" : "") + SettingsState.night-end + ":00";
+            step(d) => {
+                SettingsState.night-changed(true, SettingsState.night-start, mod(SettingsState.night-end + d + 24, 24));
+            }
+        }
+    }
+    night-hint := Text {
+        x: Grid.col-x + 8px;
+        y: Grid.page-y + 16px + (SettingsState.night-on ? 3 * 76px + 2 * 12px : 76px) + 16px;
+        width: Grid.col-width - 16px;
+        text: AppState.t.night-hint;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    // The home's layout: normal (three cards) or compact (the clock higher, four cards).
+    Group {
+        x: Grid.col-x;
+        y: night-hint.y + night-hint.preferred-height + 24px;
+        width: Grid.col-width;
+        height: 76px;
+        Row {
+            y: 0;
+            width: parent.width;
+            first: true;
+            kind: "toggle";
+            icon: Icons.view-dashboard-28;
+            label: AppState.t.home-compact;
+            // How many cards the home shows now.
+            value: HomeState.home-compact ? AppState.t.home-compact-on : AppState.t.home-compact-off;
+            on: HomeState.home-compact;
+            toggled(v) => {
+                HomeState.home-compact-changed(v);
+            }
+        }
+    }
+}
+
+export component SuspendDialog inherits Dialog {
+    icon: Icons.power-sleep-48;
+    title: AppState.t.suspend-question;
+    text: AppState.t.suspend-text;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.suspend;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            AppState.page = "home";
+            SettingsState.suspend-confirmed();
+        }
+    }
+}

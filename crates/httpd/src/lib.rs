@@ -64,6 +64,23 @@ impl Request {
     }
 }
 
+/// The body of an answer sent in chunks (`Transfer-Encoding: chunked`), put together; None when it
+/// is cut short or no such thing.
+pub fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    loop {
+        let eol = b.windows(2).position(|w| w == b"\r\n")?;
+        let size = std::str::from_utf8(&b[..eol]).ok()?;
+        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
+        b = &b[eol + 2..];
+        if size == 0 {
+            return Some(out);
+        }
+        out.extend_from_slice(b.get(..size)?);
+        b = b.get(size.checked_add(2)?..)?;
+    }
+}
+
 /// Why a request was not read.
 #[derive(Debug)]
 pub enum Error {
@@ -644,8 +661,8 @@ mod tests {
     #[test]
     fn private_addresses() {
         for a in [
-            "10.1.2.3", // check-private: allow
-            "172.16.0.1", // check-private: allow
+            "10.1.2.3",    // check-private: allow
+            "172.16.0.1",  // check-private: allow
             "192.168.1.1", // check-private: allow
             "127.0.0.1",
             "169.254.1.1", // check-private: allow

@@ -22,6 +22,7 @@ event_data:
   seconds: 600         # optional: the card goes away by itself
   device: Alfred       # optional: only the device with this name (default: every device)
   pose: working        # optional: a pose of the character instead of its home pose while the card shows
+  camera: camera.front_door   # optional: that camera's picture on the card
   quiet: true          # optional: no sound and no waking the screen
 ```
 
@@ -47,6 +48,43 @@ Send the first one without it, so the card is noticed once:
           quiet: true
       - delay: {minutes: 1}
 ```
+
+With `camera`, somebody at the door is on the screen, also on a device without Home Assistant's view (the Echo Show):
+
+```yaml
+automation:
+  - alias: Somebody rang
+    triggers:
+      - trigger: state
+        entity_id: event.front_door_bell
+        not_from: unavailable
+        not_to: unavailable
+    actions:
+      - event: home_companion_card
+        event_data:
+          id: door
+          title: Front door
+          text: Somebody rang the bell
+          icon: mdi:doorbell
+          camera: camera.front_door
+          seconds: 180
+```
+
+<p align="center">
+<img src="images/house-camera.png" width="400" alt="The home with a card: Front door, someone rang the bell, with the door camera's picture and OK"> <!-- state: camera-card -->
+<img src="images/house-camera-page.png" width="400" alt="The same camera full page, with OK"> <!-- state: camera-page -->
+</p>
+
+The newest card with a camera comes before the other cards of Home Assistant, as high as two of them, with the picture
+beside its words; where the more urgent cards leave it one place it is an ordinary card. A touch opens the picture full
+page, where **OK** closes the card; nothing on that page opens or unlocks anything. The picture is Home Assistant's still
+(`/api/camera_proxy`), asked with the device's own link about once a second and only while it is seen: not with the
+screen off, under another page, or once the card is gone. A card nobody touches stops asking after five minutes when the
+screen dims, and starts again at a touch, so give it `seconds` when the camera runs on a battery. A camera that does not
+answer leaves the card with its words. Pictures up to full HD, JPEG or PNG: Home Assistant is asked for one of the size on
+the screen, and a larger one is not shown. They are never saved, and never sent to the browser: while the remote screen is
+on, the card has its words and OK only, and the full page is covered. The same page opens by voice ("show me the front
+door camera") on a device without Home Assistant's view.
 
 With `pose`, the character takes that pose on the home for as long as the card shows, with its animation if it has a
 looping one (the deck chair of `offline`), also while an announcement is said over it; not at night, and the

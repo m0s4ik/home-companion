@@ -111,7 +111,7 @@ fn cpal_without_the_feature() {
     assert!(matches!(try_start(&cfg), Err(Error::Feature("cpal"))));
 }
 
-/// The spike's rule: the crate never touches the card's mixer controls.
+/// The crate never touches the card's mixer controls.
 #[test]
 fn no_mixer_control_code() {
     fn walk(dir: &Path, hits: &mut Vec<String>) {

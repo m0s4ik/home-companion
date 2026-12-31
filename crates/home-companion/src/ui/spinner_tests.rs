@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The sign of something under way (`Spinner`, design/components.slint), looked at on the pixels: it
+//! The sign of something under way (`Spinner`, design/buttons.slint), looked at on the pixels: it
 //! turns evenly and all the way round, on the page that needs it longest (an update being
 //! installed, written again every second) and on the panel where it is hardest (the Echo Show 5:
 //! the software renderer, the layout at 0.6, the panel turned).
@@ -17,7 +17,7 @@ use slint::platform::{Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::platform_fb::{Bgrx, Output, draw};
-use super::{Screen, UpdateStepView, UpdateView, fit, rewrite, sw};
+use super::{Screen, UpdateStepView, UpdateView, bridge::rewrite, fit, sw};
 
 /// The framebuffer's platform with a clock of the test's.
 struct TestPlatform {

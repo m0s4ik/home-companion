@@ -12,6 +12,8 @@
 //! timers and alarms page), (5) the next reminder of home-companion-brain (it opens
 //! Ricordi), (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes
 //! (it opens Conversazioni). Nothing alive: no cards, the invitation shows.
+//! A card of Home Assistant with a camera takes two places when there are, one at a time (the newest,
+//! before the other cards of Home Assistant): its picture is beside the words.
 
 use std::time::{Duration, Instant};
 
@@ -50,6 +52,8 @@ pub struct Alive<'a> {
     pub ready: Option<(String, String)>,
     /// Cards sent by Home Assistant, oldest first: (title, text, kind from [`icon_kind`]).
     pub ha: &'a [(String, String, &'static str)],
+    /// Which of `ha` have a camera (shorter: the rest have none).
+    pub cameras: &'a [bool],
     pub timers: &'a [TimerView],
     /// The next alarm within a day: ("Sveglia · domani 07:00", its days).
     pub alarm: Option<(String, String)>,
@@ -81,7 +85,7 @@ pub fn pick(a: &Alive, w: &CardWords) -> Vec<CardView> {
     pick_n(a, w, MAX_CARDS)
 }
 
-/// [`pick`], at most `max` cards.
+/// [`pick`], in `max` places at most.
 pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     let mut out = Vec::new();
     let card = |kind, title: &str, text: &str| CardView {
@@ -91,6 +95,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         left: String::new(),
         remaining: 0.0,
         paused: false,
+        camera: false,
+        tall: false,
     };
     if let Some((t, x, undo)) = &a.done {
         out.push(card(if *undo { "done-undo" } else { "done" }, t, x));
@@ -120,8 +126,13 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
         // summary): the reminder's calendar, not a bell.
         out.push(card("reminder", &title, x));
     }
-    for (t, x, kind) in a.ha {
-        out.push(card(kind, t, x));
+    for (i, (t, x, kind)) in a.ha.iter().enumerate() {
+        let camera = a.cameras.get(i).copied().unwrap_or(false);
+        out.push(CardView {
+            camera,
+            tall: camera,
+            ..card(kind, t, x)
+        });
     }
     if let Some((t, x)) = &a.mirror {
         out.push(card("mirror", t, x));
@@ -143,6 +154,8 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
             left: t.left.clone(),
             remaining: t.fraction,
             paused: t.paused,
+            camera: false,
+            tall: false,
         });
     }
     if a.timers.len() > shown {
@@ -171,7 +184,15 @@ pub fn pick_n(a: &Alive, w: &CardWords, max: usize) -> Vec<CardView> {
     if let Some((t, x)) = &a.answer {
         out.push(card("answer", t, x));
     }
-    out.truncate(max);
+    let mut free = max;
+    let mut pictures = 0;
+    out.retain_mut(|c| {
+        c.tall &= free >= 2 && pictures == 0;
+        pictures += usize::from(c.tall);
+        let fits = free > 0;
+        free = free.saturating_sub(c.slots());
+        fits
+    });
     out
 }
 
@@ -284,15 +305,49 @@ impl HaCards {
         self.items.len() != before
     }
 
-    /// The OK of the `n`th card (0 = the oldest).
+    /// The cards as they are shown: the newest with a camera first (someone is at the door now),
+    /// then the oldest first.
+    fn order(&self) -> Vec<usize> {
+        let first = self.items.iter().rposition(|e| e.card.camera.is_some());
+        let rest = (0..self.items.len()).filter(|i| Some(*i) != first);
+        first.into_iter().chain(rest).collect()
+    }
+
+    /// The `n`th card shown.
+    pub fn nth(&self, n: usize) -> Option<&HaCard> {
+        self.order().get(n).map(|&i| &self.items[i].card)
+    }
+
+    /// Where `card` is among those shown: itself, or what took its place by its id.
+    pub fn position(&self, card: &HaCard) -> Option<usize> {
+        self.order().into_iter().position(|i| {
+            let c = &self.items[i].card;
+            if card.id.is_some() {
+                c.id == card.id
+            } else {
+                c == card
+            }
+        })
+    }
+
+    /// Which of [`HaCards::views`] have a camera.
+    pub fn cameras(&self) -> Vec<bool> {
+        self.order()
+            .into_iter()
+            .map(|i| self.items[i].card.camera.is_some())
+            .collect()
+    }
+
+    /// The OK of the `n`th card shown.
     pub fn dismiss_nth(&mut self, n: usize) -> bool {
         self.take_nth(n).is_some()
     }
 
-    /// The OK of the `n`th card (0 = the oldest): the card that was taken away, so that its `id`
+    /// The OK of the `n`th card shown: the card that was taken away, so that its `id`
     /// can be told to Home Assistant.
     pub fn take_nth(&mut self, n: usize) -> Option<HaCard> {
-        (n < self.items.len()).then(|| self.items.remove(n).card)
+        let i = *self.order().get(n)?;
+        Some(self.items.remove(i).card)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -307,8 +362,9 @@ impl HaCards {
 
     /// (title, text, kind) for [`Alive::ha`]; `default_title` for a card without one.
     pub fn views(&self, default_title: &str) -> Vec<(String, String, &'static str)> {
-        self.items
-            .iter()
+        self.order()
+            .into_iter()
+            .map(|i| &self.items[i])
             .map(|e| {
                 (
                     e.card
@@ -324,370 +380,4 @@ impl HaCards {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_done_house_command_is_the_first_card() {
-        let timers = [];
-        let msgs = [("Promemoria".to_string(), "Dentista".to_string())];
-        let a = Alive {
-            done: Some(("Soggiorno".into(), "spento".into(), true)),
-            status: Some(("Offline".into(), "x".into())),
-            messages: &msgs,
-            timers: &timers,
-            ..Default::default()
-        };
-        let w = CardWords {
-            of: &|i, n| format!("{i} di {n}"),
-            more_timers: &|n| format!("+{n}"),
-            paused: "In pausa",
-        };
-        let c = pick(&a, &w);
-        let kinds: Vec<&str> = c.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, ["done-undo", "status", "reminder"]);
-        assert_eq!(
-            (c[0].title.as_str(), c[0].text.as_str()),
-            ("Soggiorno", "spento")
-        );
-    }
-
-    fn timer(name: &str, left: &str) -> TimerView {
-        TimerView {
-            id: name.into(),
-            name: name.into(),
-            left: left.into(),
-            fraction: 0.5,
-            paused: false,
-            due_unix: 0.0,
-        }
-    }
-
-    fn words() -> (impl Fn(usize, usize) -> String, impl Fn(usize) -> String) {
-        (|i, n| format!("{i} di {n}"), |n| format!("+{n} timer"))
-    }
-
-    fn kinds(v: &[CardView]) -> Vec<&str> {
-        v.iter().map(|c| c.kind).collect()
-    }
-
-    #[test]
-    fn nothing_alive_no_cards() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        assert!(pick(&Alive::default(), &w).is_empty());
-    }
-
-    #[test]
-    fn most_urgent_first_three_at_most() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let msgs = vec![
-            ("Lavatrice".to_string(), "Ha finito".to_string()),
-            ("Porta".into(), "Aperta".into()),
-        ];
-        let timers = vec![timer("Uova", "07:42")];
-        let a = Alive {
-            done: None,
-            status: None,
-            link: Some(("Home Assistant non risponde".into(), "Riprovo".into())),
-            setup: None,
-            panel: None,
-            messages: &msgs,
-            mirror: None,
-            ready: None,
-            timers: &timers,
-            ha: &[],
-            alarm: None,
-            upcoming: None,
-            shopping: None,
-            music: Some(("Clair de lune".into(), "Debussy · AirPlay".into(), true)),
-            answer: None,
-            next_in_widget: false,
-            shopping_in_widget: false,
-            music_in_widget: false,
-        };
-        let c = pick(&a, &w);
-        assert_eq!(kinds(&c), ["link", "reminder", "timer"]);
-        // The compact home: one more.
-        let c = pick_n(&a, &w, MAX_CARDS_COMPACT);
-        assert_eq!(kinds(&c), ["link", "reminder", "timer", "music"]);
-        let a = Alive {
-            setup: Some(("Completa".into(), "Tocca".into())),
-            messages: &msgs,
-            timers: &timers,
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["setup", "reminder", "timer"]);
-        assert_eq!(c[1].title, "Lavatrice · 1 di 2");
-    }
-
-    #[test]
-    fn more_than_two_timers_make_one_more_card() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let timers = vec![
-            timer("Uova", "01:00"),
-            timer("Pasta", "05:00"),
-            timer("Pane", "20:00"),
-        ];
-        let a = Alive {
-            timers: &timers,
-            ..Default::default()
-        };
-        let c = pick(&a, &w);
-        assert_eq!(kinds(&c), ["timer", "more"]);
-        assert_eq!(c[1].title, "+2 timer");
-        assert_eq!(c[1].text, "Pasta · Pane");
-        let two = &timers[..2];
-        let a = Alive {
-            timers: two,
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["timer", "timer"]);
-    }
-
-    #[test]
-    fn mirroring_after_messages_before_timers() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let msgs = vec![("Lavatrice".to_string(), "Ha finito".to_string())];
-        let timers = vec![timer("Uova", "07:42")];
-        let a = Alive {
-            messages: &msgs,
-            mirror: Some((
-                "Duplicazione schermo".into(),
-                "iPhone · Tocca per tornare".into(),
-            )),
-            timers: &timers,
-            music: Some(("t".into(), "d".into(), true)),
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["reminder", "mirror", "timer"]);
-    }
-
-    #[test]
-    fn music_and_answer_come_last() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let a = Alive {
-            music: Some(("t".into(), "d".into(), false)),
-            answer: Some(("Ultima risposta".into(), "…".into())),
-            ..Default::default()
-        };
-        let c = pick(&a, &w);
-        assert_eq!(kinds(&c), ["music", "answer"]);
-        assert!(c[0].paused);
-    }
-
-    #[test]
-    fn next_reminder_after_timers_before_shopping() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let timers = [timer("Pasta", "4:00")];
-        let a = Alive {
-            timers: &timers,
-            upcoming: Some(("Promemoria · oggi 15:00".into(), "dentista".into())),
-            shopping: Some(("Spesa · 2 da prendere".into(), "pane · latte".into())),
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["timer", "upcoming", "shopping"]);
-        let b = Alive {
-            alarm: Some(("Sveglia · domani 07:00".into(), String::new())),
-            upcoming: Some(("Promemoria · oggi 15:00".into(), "dentista".into())),
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&b, &w)), ["alarm", "upcoming"]);
-    }
-
-    #[test]
-    fn with_the_widget_next_and_shopping_are_its_pages() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "In pausa",
-        };
-        let timers = [timer("Pasta", "4:00")];
-        let a = Alive {
-            timers: &timers,
-            upcoming: Some(("Promemoria · oggi 15:00".into(), "dentista".into())),
-            shopping: Some(("Spesa · 2 da prendere".into(), "pane · latte".into())),
-            next_in_widget: true,
-            shopping_in_widget: true,
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["timer"]);
-        // Only the pages that are on leave the cards.
-        let b = Alive {
-            shopping_in_widget: false,
-            ..a
-        };
-        assert_eq!(kinds(&pick(&b, &w)), ["timer", "shopping"]);
-        // The radio in the widget: no music card.
-        let c = Alive {
-            music: Some(("Jazz Lane".into(), "Radio".into(), true)),
-            ..b
-        };
-        assert_eq!(kinds(&pick(&c, &w)), ["timer", "shopping", "music"]);
-        let d = Alive {
-            music_in_widget: true,
-            ..c
-        };
-        assert_eq!(kinds(&pick(&d, &w)), ["timer", "shopping"]);
-    }
-
-    fn ha(id: Option<&str>, text: &str, seconds: Option<u64>) -> CardEvent {
-        CardEvent::Show(HaCard {
-            id: id.map(String::from),
-            text: text.into(),
-            seconds,
-            ..Default::default()
-        })
-    }
-
-    #[test]
-    fn ha_cards_replace_by_id_and_expire() {
-        let t0 = Instant::now();
-        let mut c = HaCards::default();
-        assert!(c.apply(ha(Some("w"), "Done", Some(60)), t0));
-        assert!(c.apply(ha(None, "No id", None), t0));
-        assert!(c.apply(ha(None, "No id either", None), t0));
-        assert!(c.apply(ha(Some("w"), "Again", Some(10)), t0));
-        let v = c.views("Message");
-        assert_eq!(v.len(), 3);
-        assert_eq!(v[0].1, "Again");
-        assert_eq!(v[0].0, "Message");
-        // Ten seconds later the replaced card is gone, the ones without a time stay.
-        assert!(!c.expire(t0 + Duration::from_secs(5)));
-        assert!(c.expire(t0 + Duration::from_secs(11)));
-        assert_eq!(c.views("M").len(), 2);
-        assert!(!c.expire(t0 + Duration::from_secs(9999)));
-    }
-
-    #[test]
-    fn ha_cards_pose_of_the_last_card_that_has_one() {
-        let t0 = Instant::now();
-        let with = |id: &str, pose: Option<&str>| {
-            CardEvent::Show(HaCard {
-                id: Some(id.into()),
-                text: id.into(),
-                pose: pose.map(String::from),
-                ..Default::default()
-            })
-        };
-        let mut c = HaCards::default();
-        assert_eq!(c.pose(), None);
-        c.apply(with("laundry", Some("laundry")), t0);
-        c.apply(with("note", None), t0);
-        assert_eq!(c.pose(), Some("laundry"));
-        c.apply(with("bbq", Some("kamado")), t0);
-        assert_eq!(c.pose(), Some("kamado"));
-        c.apply(CardEvent::Dismiss("bbq".into()), t0);
-        assert_eq!(c.pose(), Some("laundry"));
-        // Sent again without a pose, the card no longer brings one.
-        c.apply(with("laundry", None), t0);
-        assert_eq!(c.pose(), None);
-    }
-
-    #[test]
-    fn ha_cards_dismiss_and_limit() {
-        let t0 = Instant::now();
-        let mut c = HaCards::default();
-        c.apply(ha(Some("a"), "A", None), t0);
-        c.apply(ha(Some("b"), "B", None), t0);
-        assert!(c.apply(CardEvent::Dismiss("a".into()), t0));
-        assert!(!c.apply(CardEvent::Dismiss("a".into()), t0));
-        assert!(c.dismiss_nth(0));
-        assert!(!c.dismiss_nth(0));
-        assert!(c.is_empty());
-        // The card taken by its OK comes back, with the id it was sent with.
-        c.apply(ha(Some("w"), "Washing", None), t0);
-        c.apply(ha(None, "No id", None), t0);
-        assert_eq!(c.take_nth(0).and_then(|k| k.id), Some("w".into()));
-        assert_eq!(c.take_nth(0).map(|k| k.id), Some(None));
-        assert!(c.take_nth(0).is_none());
-        for i in 0..MAX_HA_CARDS + 3 {
-            c.apply(ha(None, &i.to_string(), None), t0);
-        }
-        let v = c.views("M");
-        assert_eq!(v.len(), MAX_HA_CARDS);
-        assert_eq!(v[0].1, "3");
-    }
-
-    #[test]
-    fn mdi_names_map_to_known_icons() {
-        assert_eq!(icon_kind(Some("mdi:cart-outline")), "hc-cart");
-        assert_eq!(icon_kind(Some("mdi:washing-machine")), "hc-timer");
-        assert_eq!(icon_kind(Some("mdi:alert-circle")), "hc-alert");
-        assert_eq!(icon_kind(Some("mdi:bell-ring")), "message");
-        assert_eq!(icon_kind(Some("mdi:weather-rainy")), "hc-rain");
-        assert_eq!(icon_kind(Some("mdi:something-new")), "message");
-        assert_eq!(icon_kind(None), "message");
-        for k in [
-            "hc-cart", "hc-timer", "hc-alert", "hc-rain", "hc-sun", "hc-music", "hc-check",
-        ] {
-            assert!(HA_KINDS.contains(&k));
-        }
-    }
-
-    #[test]
-    fn ha_cards_come_after_messages() {
-        let (of, more) = words();
-        let w = CardWords {
-            of: &of,
-            more_timers: &more,
-            paused: "P",
-        };
-        let msgs = vec![("R".to_string(), "x".to_string())];
-        let ha = vec![("Laundry".to_string(), "Done".to_string(), "hc-timer")];
-        let a = Alive {
-            messages: &msgs,
-            ha: &ha,
-            ..Default::default()
-        };
-        assert_eq!(kinds(&pick(&a, &w)), ["reminder", "hc-timer"]);
-    }
-
-    /// Browser access requests stopped: a card after the body's own status, before the rest.
-    #[test]
-    fn the_panel_card_comes_after_the_status() {
-        let w = CardWords {
-            of: &|i, n| format!("{i}/{n}"),
-            more_timers: &|n| format!("+{n}"),
-            paused: "Paused",
-        };
-        let a = Alive {
-            status: Some(("Offline".into(), "".into())),
-            panel: Some(("Requests stopped".into(), "Ten minutes".into())),
-            answer: Some(("Last answer".into(), "…".into())),
-            ..Default::default()
-        };
-        let kinds: Vec<&str> = pick(&a, &w).iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, ["status", "panel", "answer"]);
-    }
-}
+mod tests;

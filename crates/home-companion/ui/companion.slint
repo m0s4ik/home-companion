@@ -1,0 +1,568 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+// The companion's screen in landscape (1280x800), for any character (characters/README.md), in
+// the "quiet desk" layout. Two zones: the character's stage on the left (x 0..512),
+// never drawn over, and the desk on the right, where every screen is the same three bands: the
+// top (the time, or a page header), the middle (context cards, a page's content, the
+// conversation) and the action band at the bottom (three slots; the middle one is the gold
+// primary). Home Assistant's own view ("Casa", pages/casa.slint) is the only full-screen screen.
+//
+// The character gives the poses, its colours and its phrases; fonts, icons, words and the rest
+// belong to the body. Fonts: Inter (OFL 1.1), subsets in fonts/ ("Inter Tnum": the
+// same with tabular digits). Icons: design/icons.slint (Material Design Icons, Apache-2.0).
+// Everything shown comes from Rust (crates/home-companion/src/ui/); the defaults are the live preview's.
+
+import "fonts/Inter-Light-subset.ttf";
+import "fonts/Inter-Regular-subset.ttf";
+import "fonts/Inter-Medium-subset.ttf";
+import "fonts/Inter-Light-tnum-subset.ttf";
+import "fonts/Inter-Regular-tnum-subset.ttf";
+import { Feedback, Icon, PillButton } from "design/buttons.slint";
+import { Dialog, RestartNotice } from "design/dialogs.slint";
+import { Icons } from "design/icons.slint";
+import { Lamp } from "design/lamp.slint";
+import { VolumeHud } from "design/levels.slint";
+import { CornerClock } from "design/page.slint";
+import { Fit, Grid, Theme } from "design/tokens.slint";
+import { BoardIntroDialog, BoardPage } from "pages/board.slint";
+import { CameraPage, PhotoDeleteDialog, PhotoPage, PhotosPage } from "pages/camera.slint";
+import { CasaBridge, CasaScreen } from "pages/casa.slint";
+import { ChatPage, ClearChatDialog } from "pages/chat.slint";
+import { ControlCenter } from "pages/control.slint";
+import { ConversationBar, ConversationPage } from "pages/conversation.slint";
+import { FindPage, SetupPage, WelcomePage } from "pages/setup.slint";
+import {
+    HaChoicePage, HaDoneDialog, HaFailedDialog, HaPage, UnlinkDialog, UsagePage,
+} from "pages/ha.slint";
+import { HomePage, NightPage, QuietSigns, StartingPage, Sunrise } from "pages/home.slint";
+import { HouseCameraPage } from "pages/house-camera.slint";
+import { IntercomDialog, IntercomRoomsPage } from "pages/intercom.slint";
+import { ForgetDialog, MemoriesPage, NotesPage, RemindersPage, ToCheckPage } from "pages/brain.slint";
+import { MirrorPage } from "pages/mirror.slint";
+import { MorePage, WhatPage } from "pages/more.slint";
+import { MusicPage } from "pages/music.slint";
+import {
+    PanelAskDialog, PanelPage, PanelPinDialog, RemoteAskDialog, RemoteConfirmDialog, RevokeAllDialog,
+} from "pages/panel.slint";
+import { PlayerAskDialog, PlayerPage, PlayerPinDialog } from "pages/player.slint";
+import { PosesPage } from "pages/poses.slint";
+import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pages/ask.slint";
+import { RadioPage, StationsPage } from "pages/radio.slint";
+import { NoticePage, RingingPage } from "pages/ringing.slint";
+import { RoomLockPage } from "pages/room-lock.slint";
+import { LanguagePage, ScreenPage, SettingsPage, SuspendDialog } from "pages/settings.slint";
+import { ChooseListsPage, ShoppingPage } from "pages/lists.slint";
+import { SoundsPage } from "pages/sounds.slint";
+import { Stage } from "pages/stage.slint";
+import { NewAlarmDialog, NewTimerDialog, TimersPage, UndoChip } from "pages/timers.slint";
+import { UpdateDialog, UpdatePage, UpdateResultDialog, UpdatingPage } from "pages/update.slint";
+import { CityPage, ForecastPage, TrendsPage, WidgetsPage } from "pages/widgets.slint";
+import { AppState } from "state/app.slint";
+import { AskState } from "state/ask.slint";
+import { BoardState } from "state/board.slint";
+import { ControlState } from "state/control.slint";
+import { HaState } from "state/ha.slint";
+import { IntercomState } from "state/intercom.slint";
+import { MirrorState } from "state/mirror.slint";
+import { PanelState } from "state/panel.slint";
+import { PinState } from "state/pin.slint";
+import { StageState } from "state/stage.slint";
+import { TimersState } from "state/timers.slint";
+import { UpdateState } from "state/update.slint";
+export { ForecastRow, ChoiceRow } from "design/ha-parts.slint";
+export { LaterRow } from "design/later.slint";
+export { CasaBridge, CasaMenuRow } from "pages/casa.slint";
+export { Feedback } from "design/buttons.slint";
+export { Status } from "design/page.slint";
+export { Grid, Fit, Motion } from "design/tokens.slint";
+export { AppState } from "state/app.slint";
+export { StageState } from "state/stage.slint";
+export { BoardState } from "state/board.slint";
+export { HomeState, WidgetPage, CardRow } from "state/home.slint";
+export { WidgetPagesState, TrendRow } from "state/widget-pages.slint";
+export { PanelState, PanelDevice } from "state/panel.slint";
+export { PinState } from "state/pin.slint";
+export { PlayerState, PlayerServer } from "state/player.slint";
+export { BrainState, MemoryRow, JobRow } from "state/brain.slint";
+export { ListsState, ShopRow } from "state/lists.slint";
+export { HaState, UsageBar, HaRow } from "state/ha.slint";
+export { SetupState, WelcomeRow, FindRow } from "state/setup.slint";
+export { PosesState, PoseRow } from "state/poses.slint";
+export { UpdateState, UpdateStep } from "state/update.slint";
+export { AskState } from "state/ask.slint";
+export { IntercomState } from "state/intercom.slint";
+export { HouseCameraState } from "state/house-camera.slint";
+export { CameraState } from "state/camera.slint";
+export { TimersState, TimerRow, AlarmRow } from "state/timers.slint";
+export { ChatState, ChatRow } from "state/chat.slint";
+export { ControlState, ControlRow } from "state/control.slint";
+export { MirrorState } from "state/mirror.slint";
+export { MusicState } from "state/music.slint";
+export { RadioState, RadioStation } from "state/radio.slint";
+export { SoundsState, SoundTile } from "state/sounds.slint";
+export { SettingsState, LanguageRow, WhatRow } from "state/settings.slint";
+export { Words } from "state/words.slint";
+
+export component CompanionWindow inherits Window {
+    // 1280 on the reference panel, more on a wider one (Grid.screen-width).
+    in-out property <length> screen-width <=> Grid.screen-width;
+    in-out property <length> screen-height <=> Grid.screen-height;
+    width: Grid.screen-width;
+    height: Grid.screen-height;
+    title: AppState.character-name;
+    default-font-family: "Inter";
+    background: AppState.character-background;
+
+    // The microphone off: a lamp lit over the character (the character's `[lamp]`; Alfred's is a
+    // brass wall lamp with the crossed-out microphone on its globe), whatever it does and wherever
+    // it is drawn, always at the same place (Rust: its box, in heights of the character).
+    in-out property <image> lamp <=> Lamp.picture;
+    in-out property <float> lamp-x <=> Lamp.left;
+    in-out property <float> lamp-y <=> Lamp.top;
+    in-out property <float> lamp-w <=> Lamp.across;
+    in-out property <float> lamp-h <=> Lamp.down;
+    // Where the sign is (the renderer's loop: a real touch there never reaches the screen under
+    // it, Home Assistant's view included).
+    out property <length> remote-sign-x: remote-sign-box.x;
+    out property <length> remote-sign-y: remote-sign-box.y;
+    out property <length> remote-sign-w: remote-sign-box.width;
+    out property <length> remote-sign-h: remote-sign-box.height;
+
+    // Its left edge (0 in place, the screen's width away) and how much of the home it covers.
+    property <length> board-x: BoardState.board-on ? BoardState.board-back : root.width - BoardState.board-pull;
+    animate board-x {
+        duration: BoardState.board-finger ? 0ms : 400ms;
+        easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+    }
+    property <float> board-cover: clamp(1 - root.board-x / root.width, 0, 1);
+    // The pages' offset: the finger's, then animated to the next page or back to 0.
+    property <length> board-shift: BoardState.board-slide;
+    animate board-shift {
+        duration: BoardState.board-finger || BoardState.board-snap ? 0ms : 260ms;
+        easing: cubic-bezier(0.2, 0.8, 0.2, 1.0);
+    }
+    board-turner := Timer {
+        interval: 260ms;
+        running: BoardState.board-turn != 0;
+        triggered => {
+            // The next page drawn in place of the slid one, at once.
+            BoardState.board-snap = true;
+            BoardState.board-swiped(BoardState.board-turn);
+            BoardState.board-slide = 0;
+            BoardState.board-turn = 0;
+        }
+    }
+
+    // How far the page has come in (0 = away below the screen, 1 = in place): up from the bottom
+    // edge in 400 ms with Home Assistant's view curve, the home stepping back under it; down
+    // the same way when it closes or the user goes home.
+    property <float> mirror-in: MirrorState.mirroring ? 1 : 0;
+    animate mirror-in {
+        duration: 400ms;
+        easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+    }
+    property <float> mirror-t: MirrorState.mirror-freeze >= 0 ? MirrorState.mirror-freeze : root.mirror-in;
+    // How much of Alfred's own screen is covered (it steps back under Casa or the mirror).
+    property <float> covered: max(root.casa-cover, root.mirror-t, root.board-cover);
+    property <string> state: AppState.state;
+    changed state => {
+        AppState.dialog = "";
+        AppState.state-changed(AppState.state);
+    }
+    property <string> page: AppState.page;
+    changed page => {
+        if (AppState.page != "board" && AppState.dialog == "board-intro") {
+            AppState.dialog = "";
+        }
+        if (AppState.page != "mirror") {
+            AppState.page-under = AppState.page;
+        }
+        AppState.page-changed(AppState.page);
+    }
+    property <bool> settings-open: AppState.settings-open;
+    changed settings-open => {
+        if (AppState.settings-open) {
+            AppState.page = "settings";
+        } else if (AppState.page == "settings") {
+            AppState.page = "home";
+        }
+    }
+
+    // Where the pop-ups over everything are centred: on the desk column while the character is on
+    // the stage (they never cover it), on the screen over a full view (Home Assistant, mirroring).
+    property <length> dialog-cx: CasaBridge.visible || root.mirror-t > 0.001 || root.board-cover > 0.5 ? root.width / 2 : Grid.col-cx;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == "s" || event.text == "S") {
+                AppState.screenshot-requested();
+                return accept;
+            }
+            if (event.text == "1") { AppState.state = "home"; return accept; }
+            if (event.text == "2") { AppState.state = "listening"; return accept; }
+            if (event.text == "3") { AppState.state = "thinking"; return accept; }
+            if (event.text == "4") { AppState.state = "speaking"; return accept; }
+            if (event.text == "5") { AppState.state = "error"; return accept; }
+            if (event.text == "n" || event.text == "N") { AppState.notifications-toggled(); return accept; }
+            if (event.text == "+" || event.text == "=") { ControlState.volume-key(1); return accept; }
+            if (event.text == "-") { ControlState.volume-key(-1); return accept; }
+            reject
+        }
+    }
+    init => {
+        keys.focus();
+    }
+
+    // How much of the screen Home Assistant's view covers (0 = not shown, 1 = in place): the
+    // same way in and out as casa.slint, animated with the same duration and curve.
+    property <length> casa-len: CasaBridge.edge == "left" || CasaBridge.edge == "right" ? root.width : root.height;
+    property <length> casa-away: CasaBridge.slide;
+    animate casa-away {
+        duration: CasaBridge.slide-animated ? 400ms : 0ms;
+        easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+    }
+    property <float> casa-cover: CasaBridge.visible ? clamp(1 - max(CasaBridge.pull, root.casa-away) / root.casa-len, 0, 1) : 0;
+
+    // ---- Everything of Alfred's own screen, in one layer: while the view comes in it steps back
+    // (scaled to 94 % around the centre, under a dark veil), and comes forward as it leaves or
+    // follows the finger of the swipe. Not drawn at all while the view covers it.
+    home-layer := Rectangle {
+        width: root.width;
+        height: root.height;
+        visible: root.covered < 0.999;
+        transform-scale: 1 - 0.06 * root.covered;
+
+    // ---- The stage: the character. Nothing else is drawn there.
+    Stage { }
+
+    if AppState.starting && !AppState.conversation && !AppState.ringing: StartingPage { }
+
+    if AppState.night-home && AppState.sunrise > 0: Sunrise { t: AppState.sunrise; }
+
+    if AppState.night-home: NightPage { }
+
+    if AppState.desk && AppState.desk-page == "home" && !AppState.night: HomePage { }
+
+    if AppState.conversation: ConversationPage { }
+
+    if AppState.ringing: RingingPage { }
+
+    if AppState.noticing: NoticePage { }
+
+    if AppState.desk && AppState.desk-page == "altro": MorePage { }
+
+    if AppState.desk && AppState.desk-page == "camera": CameraPage { }
+
+    if AppState.desk && AppState.desk-page == "house-camera": HouseCameraPage { }
+
+    if AppState.desk && AppState.desk-page == "photo": PhotoPage { }
+
+    if AppState.desk && AppState.desk-page == "photos": PhotosPage { }
+
+    if AppState.desk && AppState.desk-page == "what": WhatPage { }
+
+    if AppState.desk && AppState.desk-page == "chat": ChatPage { }
+
+    if AppState.desk && AppState.desk-page == "timers": TimersPage { }
+
+    if AppState.desk && AppState.desk-page == "settings": SettingsPage { }
+
+    // ---- Settings → Only its own room.
+    if AppState.desk && AppState.desk-page == "room-lock": RoomLockPage {
+        clock: AppState.clock;
+        t: {
+            title: AppState.t.room_lock,
+            intro: AppState.t.room_lock_intro,
+            room: AppState.t.room_lock_room,
+            turn_on: AppState.t.room_lock_turn_on,
+            turn_off: AppState.t.room_lock_turn_off,
+            change_pin: AppState.t.room_lock_change_pin,
+            repair: AppState.t.ha-repair,
+            again: AppState.t.room_lock_retry,
+            cancel: AppState.t.cancel,
+        };
+        view: PinState.room-lock-view;
+        room: PinState.room-lock-name;
+        trouble: PinState.room-lock-trouble;
+        trouble-bad: PinState.room-lock-trouble-bad;
+        can-turn-on: PinState.room-lock-can-turn-on;
+        can-repair: PinState.room-lock-can-repair;
+        can-retry: PinState.room-lock-can-retry;
+        pin-title: PinState.room-lock-pin-title;
+        dots: PinState.pin-dots;
+        message: PinState.pin-message;
+        message-bad: PinState.pin-message-bad;
+        back => {
+            AppState.page = "settings";
+        }
+        action(what) => {
+            PinState.room-lock-action(what);
+        }
+        key(k) => {
+            PinState.pin-key(k);
+        }
+    }
+
+    if AppState.desk && AppState.desk-page == "ha": HaPage { }
+
+    if AppState.desk && AppState.desk-page == "usage": UsagePage { }
+
+    if AppState.desk && AppState.desk-page == "ha-pick": HaChoicePage { }
+
+    if AppState.desk && AppState.desk-page == "notes": NotesPage { }
+
+    if AppState.desk && AppState.desk-page == "to-check": ToCheckPage { }
+
+    if AppState.desk && AppState.desk-page == "intercom": IntercomRoomsPage { }
+
+    if AppState.desk && AppState.desk-page == "trends": TrendsPage { }
+
+    if AppState.desk && AppState.desk-page == "city": CityPage { }
+
+    if AppState.desk && AppState.desk-page == "weather": ForecastPage { }
+
+    if AppState.desk && AppState.desk-page == "ha-lists": ChooseListsPage { }
+
+    if AppState.desk && AppState.desk-page == "memories": MemoriesPage { }
+
+    if AppState.desk && AppState.desk-page == "reminders": RemindersPage { }
+
+    if AppState.desk && AppState.desk-page == "shopping": ShoppingPage { }
+
+    if AppState.desk && AppState.desk-page == "language": LanguagePage { }
+
+    if AppState.desk && AppState.desk-page == "poses": PosesPage { }
+
+    if AppState.desk && AppState.desk-page == "update": UpdatePage { }
+
+    if AppState.desk && AppState.desk-page == "updating": UpdatingPage { }
+
+    if AppState.desk && AppState.desk-page == "screen": ScreenPage { }
+
+    if AppState.desk && AppState.desk-page == "widgets": WidgetsPage { }
+
+    if AppState.desk && AppState.desk-page == "panel": PanelPage { }
+
+    if AppState.desk && AppState.desk-page == "player": PlayerPage { }
+
+    if AppState.desk && AppState.desk-page == "radio": RadioPage { }
+
+    if AppState.desk && AppState.desk-page == "stations": StationsPage { }
+
+    if AppState.desk && AppState.desk-page == "sounds": SoundsPage { }
+
+    if AppState.desk && AppState.desk-page == "music": MusicPage { }
+
+    if AppState.desk && AppState.desk-page == "welcome": WelcomePage { }
+
+    if AppState.desk && AppState.desk-page == "find-ha": FindPage { }
+
+    if AppState.desk && AppState.desk-page == "setup": SetupPage { }
+
+    if AppState.desk && TimersState.undo-text != "": UndoChip { }
+
+    if (ControlState.dnd || ControlState.mic-off) && (AppState.night-home || (AppState.desk && AppState.desk-page == "home" && !Grid.compact)): QuietSigns { }
+
+    // ---- The time, small at the top right, where a screen has no clock of its own: the
+    // conversation, a ringing timer, a due reminder, the link and first-start pages (the home and
+    // the night have the big one, the pages their header; not over a full view or the control
+    // center, whose tiles fill the top).
+    if !CasaBridge.visible && root.mirror-t < 0.001 && !ControlState.control-open && !AppState.starting
+        && (AppState.conversation || AppState.ringing || AppState.noticing
+            || (AppState.desk && (AppState.desk-page == "setup" || AppState.desk-page == "welcome" || AppState.desk-page == "find-ha"))): CornerClock {
+        x: Grid.col-x + Grid.col-width - self.width;
+        y: Grid.header-y;
+        clock: AppState.clock;
+    }
+
+    if AppState.dialog == "remote-confirm-off": RemoteConfirmDialog { }
+    if AppState.dialog == "panel-revoke-all": RevokeAllDialog { }
+    if AppState.dialog == "suspend": SuspendDialog { }
+    if AppState.dialog == "update-result": UpdateResultDialog { }
+    if AppState.dialog == "update": UpdateDialog { }
+    if AppState.dialog == "photo-delete": PhotoDeleteDialog { }
+    if AppState.dialog == "unlink": UnlinkDialog { }
+    if AppState.dialog == "forget": ForgetDialog { }
+    if AppState.dialog == "clear": ClearChatDialog { }
+    if AppState.dialog == "new-timer": NewTimerDialog { }
+    if AppState.dialog == "new-alarm": NewAlarmDialog { }
+    }
+
+    // The veil over the stepped-back home (one flat rectangle; only while the view is moving).
+    if (CasaBridge.visible || root.mirror-t > 0 || root.board-cover > 0) && root.covered > 0.001 && root.covered < 0.999: Rectangle {
+        width: root.width;
+        height: root.height;
+        background: #000000.with-alpha(0.35 * root.covered);
+    }
+
+    if root.board-x < root.width - 0.5px: BoardPage { board-shift: root.board-shift; board-x: root.board-x; }
+
+    if AppState.dialog == "board-intro" && AppState.page == "board" && BoardState.board-empty: BoardIntroDialog { }
+
+    if root.mirror-t > 0.001: MirrorPage { mirror-t: root.mirror-t; }
+
+    // Home Assistant's own frontend, full screen over everything else (pages/casa.slint). A ringing
+    // timer is drawn over it (below).
+    CasaScreen {
+        width: root.width;
+        height: root.height;
+        character-name: AppState.character-name;
+        stage-pose: StageState.pose;
+        error-pose: StageState.error-pose;
+        stage-cx: StageState.character-cx;
+        stage-top: StageState.character-top;
+        stage-height: StageState.character-height;
+        stage-background: AppState.character-background;
+        // Swipe in from the home button's edge, as over Home Assistant's view (the same edge,
+        // CasaBridge.edge): far enough in, home; the mirroring goes on. Only while the mirror is
+        // on screen: CasaScreen is always there, and its strip along that edge would take every
+        // touch there on every page (the board's edge on the home, with the edge on the right).
+        if MirrorState.mirroring: TouchArea {
+            property <string> e: CasaBridge.edge;
+            property <length> d: self.e == "right" ? self.pressed-x - self.mouse-x
+                : self.e == "left" ? self.mouse-x - self.pressed-x
+                : self.e == "top" ? self.mouse-y - self.pressed-y : self.pressed-y - self.mouse-y;
+            x: self.e == "right" ? parent.width - 36px : 0;
+            y: self.e == "bottom" ? parent.height - 36px : 0;
+            width: self.e == "left" || self.e == "right" ? 36px : parent.width;
+            height: self.e == "left" || self.e == "right" ? parent.height : 36px;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.up && self.d > 120px) {
+                    Feedback.back();
+                    AppState.page = "home";
+                }
+            }
+        }
+    }
+
+    if CasaBridge.visible || (root.mirror-t > 0.999 && !MirrorState.mirror-sides) || root.board-cover > 0.999: ConversationBar { board-cover: root.board-cover; mirror-t: root.mirror-t; }
+
+    if AskState.done-shown && !AskState.done-popup && !AppState.night-home && !AppState.starting && !AppState.ringing && (CasaBridge.visible || root.mirror-t > 0.001 || root.board-cover > 0.999 || AppState.conversation): DoneChip { board-cover: root.board-cover; mirror-t: root.mirror-t; }
+
+    if AppState.dialog == "panel-ask" && !PanelState.panel-ask-pin: PanelAskDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "panel-ask" && PanelState.panel-ask-pin: PanelPinDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "remote-ask": RemoteAskDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "player-ask" && !PanelState.panel-ask-pin: PlayerAskDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "player-ask" && PanelState.panel-ask-pin: PlayerPinDialog { dialog-cx: root.dialog-cx; }
+    if AppState.dialog == "pin": WhyPinDialog { dialog-cx: root.dialog-cx; }
+
+    if AskState.done-shown && AskState.done-popup && !AskState.done-from-ask && !AppState.starting: DoneDialog { dialog-cx: root.dialog-cx; }
+
+    if !HaState.ha-busy && HaState.ha-line != "" && AppState.desk && (AppState.desk-page == "ha" || AppState.desk-page == "ha-pick"): HaFailedDialog { }
+
+    if HaState.ha-popup && AppState.desk && (AppState.desk-page == "ha" || AppState.desk-page == "ha-pick"): HaDoneDialog { }
+
+    if IntercomState.intercom-shown && !AppState.starting: IntercomDialog { dialog-cx: root.dialog-cx; }
+
+    if AskState.ask-pin-open && !AppState.starting: AskPinDialog { dialog-cx: root.dialog-cx; }
+    if (AskState.ask-shown || AskState.ask-done) && !AskState.ask-pin-open && !AppState.starting: AskDialog { dialog-cx: root.dialog-cx; }
+
+    // ---- The control center: a pull down from the top edge of the desk (never over the stage),
+    // what is on at a glance and the levels; a tap on the stage, a swipe up or the chevron closes
+    // it. Not over Home Assistant's view (its own pages scroll from the top).
+    if !CasaBridge.visible && AppState.desk && !ControlState.control-open && !AppState.night && AppState.page != "mirror": TouchArea {
+        x: Grid.stage-width;
+        y: 0;
+        width: root.width - Grid.stage-width;
+        height: 40px;
+        moved => {
+            if self.mouse-y - self.pressed-y > 48px {
+                ControlState.control-opened();
+                ControlState.control-open = true;
+            }
+        }
+    }
+    if ControlState.control-open: TouchArea {
+        x: 0;
+        width: Grid.stage-width;
+        height: root.height;
+        clicked => {
+            ControlState.control-open = false;
+        }
+    }
+    control := ControlCenter { }
+
+    // ---- The volume HUD, next to the keys (top right at 270 degrees), over everything.
+    if ControlState.volume-shown: VolumeHud {
+        x: Grid.col-x + Grid.col-width - self.width;
+        y: 16px;
+        level: ControlState.volume;
+    }
+
+    // ---- The remote screen: who is in control from a browser, and Stop, over everything
+    // (Home Assistant's view, the dialogs): never hidden while it lasts. Small, above the
+    // character's head in its third of the screen, so the pages' headers (back) stay free.
+    remote-sign-box := Rectangle {
+        visible: PanelState.remote-sign != "";
+        width: Grid.stage-width - 24px;
+        x: 12px;
+        y: 8px;
+        height: 72px;
+        border-radius: 20px;
+        background: Theme.surface;
+        border-width: 2px;
+        border-color: Theme.danger;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        // Touches on the sign stop here, not on what is under it.
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 8px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 12px;
+            Rectangle {
+                width: 28px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.monitor-cellphone-32;
+                    color: Theme.danger;
+                }
+            }
+            Text {
+                text: PanelState.remote-sign;
+                font-size: Fit.text(20px);
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            PillButton {
+                width: 136px;
+                height: 56px;
+                label: AppState.t.remote-stop;
+                primary: true;
+                clicked => {
+                    PanelState.remote-stop();
+                }
+            }
+        }
+    }
+
+    // ---- The body is about to start again (ui/restart.rs): over everything, on every page and
+    // over Home Assistant's view.
+    if UpdateState.restart-shown: RestartNotice {
+        centre-x: root.dialog-cx;
+        still: AppState.still;
+        title: UpdateState.restart-title;
+        text: UpdateState.restart-text;
+        note: UpdateState.restart-note;
+        seconds: UpdateState.restart-seconds;
+        left: UpdateState.restart-left;
+    }
+
+    // ---- The microphone's switch moved: a big card in the middle, over everything.
+    if ControlState.mic-hud-shown: Dialog {
+        scrim: false;
+        box-width: 420px;
+        centre-x: root.dialog-cx;
+        icon: ControlState.mic-hud-on ? Icons.microphone-32 : Icons.microphone-off-32;
+        icon-color: ControlState.mic-hud-on ? Theme.text : Theme.danger;
+        border: ControlState.mic-hud-on ? Theme.line : Theme.danger;
+        title: ControlState.mic-hud-text;
+    }
+}

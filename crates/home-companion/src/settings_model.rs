@@ -13,7 +13,7 @@
 
 use serde_json::{Value, json};
 
-use crate::settings::{Settings, WakeSensitivity};
+use crate::settings::{ListenSound, Settings, WakeSensitivity};
 use crate::ui::widgets::{EVERY_CHOICES, Page as WidgetPage};
 
 /// What kind of value an item holds.
@@ -128,6 +128,7 @@ pub const ITEMS: &[Item] = &[
         "voice",
         Kind::Choice,
     )),
+    on_panel(item("listen_sound", "listen_sound", "voice", Kind::Choice)),
     on_panel(item(
         "keep_conversations",
         "save_conversations",
@@ -165,6 +166,8 @@ pub const ITEMS: &[Item] = &[
         "updates",
         Kind::Bool,
     ),
+    // It opens a port of the device: only on the screen, as the panel.
+    item("music_assistant", "music_assistant", "access", Kind::Bool),
     // The panel itself is switched on and off on the screen only.
     item("panel", "panel_access", "access", Kind::Bool),
     // So is the remote screen (crate::panel::remote): never from the panel itself.
@@ -194,6 +197,7 @@ pub const PANEL_KEYS: &[&str] = &[
     "language",
     "volume",
     "wake_sensitivity",
+    "listen_sound",
     "keep_conversations",
     "conversation_mode",
     "conversation_max",
@@ -224,16 +228,20 @@ pub enum Change {
     /// Home Assistant's entities for the widget (the player, the people) and what to check.
     WidgetHa(crate::ha::widgets::Want),
     Night(bool, u32, u32),
+    /// How the alarms wake somebody (on the screen only, by the alarms).
+    Alarms(crate::alarms::Manner),
     HomeCompact(bool),
     Language(String),
     Volume(u8),
     WakeSensitivity(WakeSensitivity),
+    ListenSound(ListenSound),
     KeepConversations(bool),
     ConversationMode(bool),
     ConversationMax(u32),
     Lists(Vec<String>),
     Calendars(Vec<String>),
     UpdatePrerelease(bool),
+    MusicAssistant(bool),
     Panel(bool),
     PanelScreen(bool),
     PanelScreenConfirm(bool),
@@ -330,6 +338,10 @@ pub fn options(
         .iter()
         .map(|s| (s.key().to_string(), word(&format!("wake_{}", s.key()))))
         .collect(),
+        "listen_sound" => ListenSound::ALL
+            .iter()
+            .map(|s| (s.key().to_string(), word(&format!("listen_{}", s.key()))))
+            .collect(),
         k => host.dynamic_options(k),
     }
 }
@@ -409,12 +421,14 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "language" => json!(s.language()?),
         "volume" => int(s.volume()? as i64),
         "wake_sensitivity" => json!(s.wake_sensitivity().key()),
+        "listen_sound" => json!(s.listen_sound().key()),
         "keep_conversations" => json!(s.keep_conversations()),
         "conversation_mode" => json!(s.conversation_mode()),
         "conversation_max" => int(s.conversation_max() as i64),
         "lists" => json!(s.lists()),
         "calendars" => json!(s.calendars()),
         "update_prerelease" => json!(s.update_prerelease().unwrap_or(false)),
+        "music_assistant" => json!(s.music_assistant().unwrap_or(false)),
         "panel" => json!(s.panel_on()),
         "panel_screen" => json!(s.panel_screen()),
         "panel_screen_confirm" => json!(s.panel_screen_confirm()),
@@ -550,6 +564,11 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
                 .and_then(WakeSensitivity::from_key)
                 .ok_or(SetError::Invalid)?,
         ),
+        "listen_sound" => Change::ListenSound(
+            v.as_str()
+                .and_then(ListenSound::from_key)
+                .ok_or(SetError::Invalid)?,
+        ),
         "keep_conversations" => Change::KeepConversations(v.as_bool().unwrap_or(true)),
         "conversation_mode" => Change::ConversationMode(v.as_bool().unwrap_or(false)),
         "conversation_max" => Change::ConversationMax(
@@ -570,6 +589,7 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
             }
         }
         "update_prerelease" => Change::UpdatePrerelease(v.as_bool().unwrap_or(false)),
+        "music_assistant" => Change::MusicAssistant(v.as_bool().unwrap_or(false)),
         "panel" => Change::Panel(v.as_bool().unwrap_or(false)),
         "panel_screen" => Change::PanelScreen(v.as_bool().unwrap_or(false)),
         "panel_screen_confirm" => Change::PanelScreenConfirm(v.as_bool().unwrap_or(true)),
@@ -591,10 +611,12 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Sensors(n, ids) => s.save_sensors(*n, ids),
         Change::WidgetHa(w) => s.save_widget_ha(w),
         Change::Night(on, start, end) => s.save_night(*on, *start, *end),
+        Change::Alarms(m) => s.save_alarms(*m),
         Change::HomeCompact(on) => s.save_home_compact(*on),
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),
         Change::WakeSensitivity(w) => s.save_wake_sensitivity(*w),
+        Change::ListenSound(l) => s.save_listen_sound(*l),
         Change::KeepConversations(k) => s.save_keep_conversations(*k),
         Change::ConversationMode(on) => s.save_conversation_mode(*on),
         Change::ConversationMax(n) => s.save_conversation_max(*n),
@@ -602,6 +624,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Calendars(c) => s.save_calendars(c),
         Change::UpdatePrerelease(on) => s.save_update_prerelease(*on),
         Change::Panel(on) => s.save_panel_on(*on),
+        Change::MusicAssistant(on) => s.save_music_assistant(*on),
         Change::PanelScreen(on) => s.save_panel_screen(*on),
         Change::PanelScreenConfirm(on) => s.save_panel_screen_confirm(*on),
     }
@@ -834,6 +857,11 @@ pub(crate) mod tests {
                 Change::WakeSensitivity(WakeSensitivity::More),
             ),
             (
+                "listen_sound",
+                json!("never"),
+                Change::ListenSound(ListenSound::Never),
+            ),
+            (
                 "keep_conversations",
                 json!(false),
                 Change::KeepConversations(false),
@@ -860,6 +888,7 @@ pub(crate) mod tests {
                 json!(true),
                 Change::UpdatePrerelease(true),
             ),
+            ("music_assistant", json!(true), Change::MusicAssistant(true)),
             ("panel", json!(true), Change::Panel(true)),
             ("panel_screen", json!(true), Change::PanelScreen(true)),
             (
@@ -895,6 +924,7 @@ pub(crate) mod tests {
         assert_eq!(s.language().as_deref(), Some("it"));
         assert_eq!(s.volume(), Some(35));
         assert_eq!(s.wake_sensitivity(), WakeSensitivity::More);
+        assert_eq!(s.listen_sound(), ListenSound::Never);
         assert!(!s.keep_conversations());
         assert!(s.conversation_mode());
         assert_eq!(s.conversation_max(), 5);
@@ -927,6 +957,8 @@ pub(crate) mod tests {
             ("conversation_max", json!(11)),
             ("language", json!("xx")),
             ("wake_sensitivity", json!("loud")),
+            ("listen_sound", json!("loud")),
+            ("listen_sound", json!(1)),
             ("widgets", json!(["next", "next"])),
             ("widgets", json!(["stocks"])),
             ("widgets_every", json!(20)),

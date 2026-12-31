@@ -5,9 +5,9 @@
 //! back buffer; the dirty rows are copied to `/dev/fb0` (M0 decision: `RenderInto::Ram`).
 //! With no framebuffer (`headless`) it renders into RAM only (CI, screenshots).
 //!
-//! Adapted from crates/spike-ui/src/platform_fb.rs (measured on the device in M0): the same
-//! fbdev ioctls, BGRX pixel, console guard and event loop, plus the rotation of the landscape
-//! screen onto the portrait panel.
+//! The fbdev ioctls, the BGRX pixel, the console guard and the event loop were measured on the
+//! device in M0 (crates/spike-ui up to v0.7.0); the landscape screen is turned onto the portrait
+//! panel.
 
 use std::cell::Cell;
 use std::fs::{File, OpenOptions};
@@ -438,7 +438,7 @@ mod tests {
     use slint::ComponentHandle;
 
     slint::slint! {
-        import "../../../spike-ui/fixtures/fonts/Inter-Regular-subset.ttf";
+        import "../../ui/fonts/Inter-Regular-subset.ttf";
         // Boxes that do not follow what the texts say, as the home's clock: nothing but the
         // words can ask for a new drawing.
         export component TwoTexts inherits Window {

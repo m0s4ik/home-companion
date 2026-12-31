@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The board: its pages of tiles and the finger that moves them.
+
+import { BoardTileData } from "../design/board.slint";
+import { Feedback } from "../design/buttons.slint";
+import { Grid } from "../design/tokens.slint";
+import { AppState } from "app.slint";
+
+export global BoardState {
+    // ---- The board (ui/board.rs): a page of tiles opened by a swipe in from the right edge of
+    // the home; its page's name, tiles, place among the pages; nothing on it yet (`board-empty`:
+    // dashed places and a line saying where tiles come from).
+    in property <string> board-title: "";
+    in property <[BoardTileData]> board-tiles: [];
+    in property <int> board-index: 0;
+    in property <int> board-count: 0;
+    in property <bool> board-empty: false;
+    in property <string> board-hint: "";
+    // A page has tiles: a thin handle on the home's right edge says the board is there.
+    in property <bool> board-handle: false;
+    // The custom widget's tiles (the page of the turn on screen, when it is one).
+    in property <[BoardTileData]> widget-tiles: [];
+    // A tile touched ("page" or "widget", its id), a level set (and whether the finger lifted).
+    callback board-tapped(string, int);
+    callback board-level(string, int, int, bool);
+    // A swipe across the page: +1 the next page, -1 the previous one.
+    callback board-swiped(int);
+    // A touch that started on the home's right edge, when it is over (for the log): "board"
+    // (it opened), "short", "tap"; how far it went.
+    callback board-edge(string, length);
+    // The neighbour pages' tiles (none: empty), drawn beside the page while a finger drags it.
+    in property <[BoardTileData]> board-prev-tiles: [];
+    in property <[BoardTileData]> board-next-tiles: [];
+    // A finger touched the home's right edge: Rust draws the board's page as it is now (it is
+    // not redrawn while not seen), before it comes in under the finger.
+    callback board-peek();
+    // The way home, as over Home Assistant's view: the same round button at the same place
+    // (top left; Rust keeps it, shared with the view), shown for a few seconds after a touch.
+    // A drag moves it; where it was let go (top left) Rust snaps to the nearest edge.
+    in property <length> board-home-x: Grid.screen-width - 16px - 96px;
+    in property <length> board-home-y: 800px - 24px - 96px;
+    in property <bool> board-home-shown: false;
+    callback board-home-moved(length, length);
+    // The board is full screen (Home Assistant's view's way): it comes in from the right edge
+    // following the finger, the home stepping back under it, and goes out the same way.
+    // A finger moves it (no animation, its own place) / it was just put in place (none either).
+    in-out property <bool> board-finger: false;
+    in-out property <bool> board-snap: false;
+    // How far a finger pulled it in from the home's edge; how far a swipe to the right on its
+    // first page took it out again; where its pages are across (the finger's, or the next page's
+    // place on the way to it).
+    in-out property <length> board-pull: 0;
+    in-out property <length> board-back: 0;
+    in-out property <length> board-slide: 0;
+    // When the finger's drag started (a fast flick counts as a long drag).
+    in-out property <duration> board-drag-at: 0ms;
+    // A page change on its way (+1, -1): the pages slide, then the next one is drawn in place.
+    in-out property <int> board-turn: 0;
+    // On screen: not while a timer rings, a reminder or the start-up take the screen, nor while
+    // an answer too long for the bar is spoken (Alfred's layout takes it, the board comes back).
+    out property <bool> board-on: AppState.page == "board" && !AppState.ringing && !AppState.starting && !AppState.noticing
+        && !(AppState.answer-long && AppState.state == "speaking");
+    // Six cells and five gaps of 12 between margins of 25 (195 at 1280).
+    out property <length> board-cell: floor((Grid.screen-width - 110px) / 6 / 1px) * 1px;
+    // Far enough to change: a quarter of the screen, or a fast flick (80 px in 250 ms).
+    public pure function board-far(dx: length) -> bool {
+        abs(dx) > Grid.screen-width / 4 || (abs(dx) > 80px && animation-tick() - root.board-drag-at < 250ms)
+    }
+    // A finger across the board's page: on the first page to the right it takes the page out
+    // towards the home; otherwise the pages follow it (a quarter of the way past the last).
+    public function board-drag(dx: length) {
+        if (root.board-turn != 0) {
+            return;
+        }
+        if (!root.board-finger) {
+            root.board-drag-at = animation-tick();
+        }
+        root.board-finger = true;
+        root.board-snap = false;
+        root.board-back = root.board-index == 0 ? max(0, dx) : 0;
+        root.board-slide = root.board-index == 0 && dx > 0 ? 0
+            : dx < 0 && root.board-index >= root.board-count - 1 ? dx / 4 : dx;
+    }
+    public function board-drop(dx: length) {
+        if (!root.board-finger) {
+            return;
+        }
+        root.board-finger = false;
+        root.board-snap = false;
+        root.board-back = 0;
+        if (dx > 0 && root.board-index == 0) {
+            root.board-slide = 0;
+            if (root.board-far(dx)) {
+                Feedback.back();
+                AppState.page = "home";
+            }
+        } else if (root.board-far(dx) && dx < 0 && root.board-index < root.board-count - 1) {
+            root.board-slide = -Grid.screen-width;
+            root.board-turn = 1;
+        } else if (root.board-far(dx) && dx > 0 && root.board-index > 0) {
+            root.board-slide = Grid.screen-width;
+            root.board-turn = -1;
+        } else {
+            root.board-slide = 0;
+        }
+    }
+}

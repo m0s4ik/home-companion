@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Music Assistant's player: the switch, who may play here, the question about a new server.
+
+// A server that may play here: its name as it was when somebody said yes.
+export struct PlayerServer {
+    id: string,
+    name: string,
+}
+
+export global PlayerState {
+    // Settings → Music Assistant: on, the Settings row's value, the line under the switch, who may
+    // play here, the one whose Forget was touched once (a second touch forgets it).
+    in property <bool> player-on: false;
+    in property <string> player-summary: "";
+    in property <string> player-line: "";
+    in property <[PlayerServer]> player-servers: [];
+    in property <string> player-armed: "";
+    // The question about a new server (dialog "player-ask"): its name; its buttons answer only once it
+    // has been on screen a moment.
+    in property <string> player-ask-name: "";
+    in property <bool> player-ask-ready: true;
+    callback player-toggled(bool);
+    callback player-forget(string);
+    callback player-answered(bool);
+}

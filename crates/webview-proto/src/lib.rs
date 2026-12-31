@@ -10,6 +10,7 @@
 //! Compatibility: a receiver ignores message types it does not know and bytes after the
 //! fields it knows, so later versions can add messages and append fields.
 
+pub mod evdev;
 mod socket;
 
 pub use socket::{

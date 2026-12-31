@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The control center, pulled down from the top of the desk.
+
+import { BareButton, Chip, GlyphButton, Icon } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { ControlTile, LevelBar } from "../design/levels.slint";
+import { Status } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+import { MusicState } from "../state/music.slint";
+import { UpdateState } from "../state/update.slint";
+
+export component ControlCenter inherits Rectangle {
+    // Clear of the figure of a wide scene, 8 px from the column (the sand under it may pass).
+    property <length> pad: Grid.wide-stage ? 8px : 24px;
+    x: Grid.col-x - self.pad;
+    y: ControlState.control-open ? 0 : -Grid.screen-height;
+    width: Grid.col-width + 24px + self.pad;
+    height: Grid.screen-height;
+    background: Theme.bg;
+    clip: true;
+    animate y {
+        duration: 260ms;
+        easing: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+    }
+    // Behind the controls: a swipe up closes.
+    TouchArea {
+        moved => {
+            if self.pressed-y - self.mouse-y > 48px {
+                ControlState.control-open = false;
+            }
+        }
+    }
+    // Three rows of compact tiles (seven: the last row starts with "do not disturb").
+    for t[i] in ControlState.control-tiles: ControlTile {
+        compact: true;
+        // Three to a row across the column.
+        width: (Grid.col-width - 2 * 24px) / 3;
+        x: root.pad + mod(i, 3) * (self.width + 24px);
+        y: 24px + floor(i / 3) * (self.height + 12px);
+        icon: t.key == "wifi" ? (Status.wifi-level >= 0 ? Status.wifi-icon(t.on ? Status.wifi-level : 0, true)
+                : t.on ? Icons.wifi-32 : Icons.wifi-off-32)
+            : t.key == "bluetooth" ? (t.on ? Icons.bluetooth-32 : Icons.bluetooth-off-32)
+            : t.key == "airplay" ? Icons.cast-audio-32
+            : t.key == "mic" ? (t.on ? Icons.microphone-32 : Icons.microphone-off-32)
+            : t.key == "night" ? Icons.weather-night-32
+            : t.key == "dnd" ? (t.on ? Icons.bell-off-32 : Icons.bell-32)
+            : t.key == "camera" ? Icons.camera-32
+            : Icons.view-dashboard-32;
+        label: t.label;
+        status: t.status;
+        on: t.on;
+        // (The two that open a page wait while the install under way keeps its own.)
+        enabled: t.enabled && !(UpdateState.update-stays && (t.key == "camera" || t.key == "ha"));
+        tappable: t.tappable;
+        clicked => {
+            ControlState.control-tile(t.key);
+        }
+    }
+    LevelBar {
+        x: root.pad;
+        y: 364px;
+        width: Grid.col-width;
+        icon: ControlState.volume == 0 ? Icons.volume-off-28
+            : ControlState.volume >= 67 ? Icons.volume-high-28
+            : ControlState.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        level: ControlState.volume;
+        value: ControlState.volume + "%";
+        changed(v) => {
+            ControlState.control-volume(v);
+        }
+    }
+    LevelBar {
+        x: root.pad;
+        y: 448px;
+        width: Grid.col-width - 136px - 16px;
+        icon: Icons.brightness-6-28;
+        level: ControlState.brightness;
+        value: ControlState.brightness-auto ? "" : ControlState.brightness + "%";
+        dim: ControlState.brightness-auto;
+        changed(v) => {
+            ControlState.control-brightness(v);
+        }
+    }
+    Chip {
+        x: root.pad + Grid.col-width - 136px;
+        y: 452px;
+        width: 136px;
+        label: ControlState.brightness-label;
+        chosen: ControlState.brightness-auto;
+        clicked => {
+            ControlState.control-brightness-auto();
+        }
+    }
+    if MusicState.music-playing: Rectangle {
+        x: root.pad;
+        y: 532px;
+        width: Grid.col-width;
+        height: 104px;
+        border-radius: Grid.tile-radius;
+        background: Theme.surface;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 72px;
+            height: 72px;
+            border-radius: 12px;
+            clip: true;
+            background: Theme.surface-2;
+            Image {
+                width: Fit.fill(parent.width);
+                height: Fit.fill(parent.height);
+                source: Fit.shown(MusicState.music-cover, self.width, self.height, 12px, true);
+                image-fit: ImageFit.cover;
+            }
+            // No cover art for this track: a note, never the previous track's picture.
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                source: Icons.music-note-32;
+                color: Theme.text-3;
+                visible: MusicState.music-cover.width == 0;
+            }
+        }
+        Text {
+            x: 108px;
+            y: 18px;
+            width: parent.width - 108px - 96px;
+            text: MusicState.music-title;
+            font-size: Fit.text(28px);
+            color: Theme.text;
+            overflow: elide;
+        }
+        Text {
+            x: 108px;
+            y: 56px;
+            width: parent.width - 108px - 96px;
+            text: MusicState.music-artist + " · " + MusicState.music-source;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        GlyphButton {
+            x: parent.width - 80px;
+            y: 20px;
+            icon: MusicState.music-paused ? Icons.play-28 : Icons.pause-28;
+            icon-color: Theme.accent;
+            clicked => {
+                MusicState.music-toggle();
+            }
+        }
+    }
+    BareButton {
+        x: Grid.col-cx - (Grid.col-x - 24px) - self.width / 2;
+        y: Grid.band-y;
+        icon: Icons.chevron-up-48;
+        label: AppState.t.close;
+        clicked => {
+            ControlState.control-open = false;
+        }
+    }
+}

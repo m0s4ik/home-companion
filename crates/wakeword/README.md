@@ -5,8 +5,8 @@
 
 microWakeWord v2 models on TensorFlow Lite Micro: a streaming detector with ESPHome's rules. It is the wake word
 of `home-companion`, linked into its process (decided in M0: no separate wake word service). It grew out of the M0 spike
-`crates/spike-native` (measured on the device: 3.2 % of one Cortex-A53 core, RSS 4-9 MB, detected through the
-room, 0 false accepts in 60 s); the spike stays as it was.
+[`spike-native`](https://github.com/m0s4ik/home-companion/tree/v0.7.0/crates/spike-native) (measured on the device: 3.2 % of one Cortex-A53 core, RSS 4-9 MB, detected through the
+room, 0 false accepts in 60 s).
 
 ```rust
 let model = wakeword::Model::load(Path::new("characters/alfred/wakeword/okay_alfred.json"))?;
@@ -59,7 +59,7 @@ det.reset();
 
 ```sh
 export PATH=$HOME/.cargo/bin:$PATH CARGO_BUILD_JOBS=2
-crates/wakeword/tools/fetch-tflm.sh          # idempotent; or copy the spike's: cp -a crates/spike-native/third_party/{tflite-micro,tensorflow,deps} crates/wakeword/third_party/
+crates/wakeword/tools/fetch-tflm.sh          # idempotent
 cargo build -p wakeword --release
 cargo test -p wakeword --release             # always --release: TFLM's reference kernels are slow in debug
 PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PKG_CONFIG_ALLOW_CROSS=1 \
@@ -67,7 +67,7 @@ PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PK
 ```
 
 `build.rs` stops with a message naming `tools/fetch-tflm.sh` when `third_party/` is missing. The C/C++ build is
-the spike's (pins, flags, archives and link order are documented in `crates/spike-native/README.md`), minus Vosk
+the spike's (pins, flags, archives and link order are documented in [its README](https://github.com/m0s4ik/home-companion/tree/v0.7.0/crates/spike-native)), minus Vosk
 and minus TFLM's `debug_log.cc` (replaced by the shim). About 150 C++ files, ~3 minutes per target with 2 jobs.
 The binaries need only libstdc++, libgcc_s, libm and libc. Third-party notices: `THIRD_PARTY.md`.
 

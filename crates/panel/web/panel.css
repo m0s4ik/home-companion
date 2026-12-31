@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* SPDX-FileCopyrightText: 2026 Andrea Mattera */
-/* The colours of the device's screen (crates/spike-ui/ui/design/tokens.slint), with one darker
+/* The colours of the device's screen (crates/home-companion/ui/design/tokens.slint), with one darker
    layer for the rail. Panel v6: four sections; Home is the device itself, with the turn under
    it and the chosen widget beside it. One vocabulary of controls everywhere. */
 @font-face { font-family: InterW; font-weight: 300; src: url(/inter-300.ttf); }
@@ -146,7 +146,7 @@ input, textarea { caret-color: var(--accent); }
 .scr .date i { width: .44em; height: .44em; border-radius: 50%; background: var(--accent); }
 .scr .date svg { width: 2.4em; height: 2.4em; stroke: var(--text); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .scr .slot { position: absolute; left: 26.5em; top: 17.75em; height: 22.25em; width: 50.5em; display: flex; flex-direction: column; justify-content: center; }
-/* As companion.slint places the WidgetPanel: midway between the date line (284) and the action
+/* As ui/pages/home.slint places the WidgetPanel: midway between the date line (284) and the action
    band (640), always the full size of three slots (288, widgets::size), whatever it shows: its
    content from the top (the weather's columns at the bottom), the dots inside when it turns.
    Sizes in the card's own em (16 px of the device). */
@@ -165,7 +165,7 @@ input, textarea { caret-color: var(--accent); }
 .scr .band .talk svg { width: 2.75em; height: 2.75em; fill: var(--text); margin: 0; }
 .cardonly { display: none; }
 
-/* The widget as the screen draws it (WidgetPanel in crates/spike-ui/ui/design/components.slint):
+/* The widget as the screen draws it (WidgetPanel in crates/home-companion/ui/design/widget.slint):
    every size in em of 16 px at 808 px of width, so the card scales with its box. Row 52 px
    (3.25em), text 28 px (1.75em), title 20 px (1.25em), header 3.1em; the curve rows' columns
    name / curve 150 / value 205 / change 128 (9.375em, 12.8em, 8em). */

@@ -6,7 +6,8 @@
 //! and the remote's touches, handed to the renderer's loop as touches of the screen
 //! (renderer.rs takes them as it takes the panel's own, Home Assistant's view included).
 //!
-//! What is never sent nor touched ([`Ui::remote_hidden_now`]): the camera and the photos, the
+//! What is never sent nor touched ([`Ui::remote_hidden_now`]): the camera and the photos, a camera
+//! of the house (its page; a card has no picture while a session is on), the
 //! pages with a code that lets in (Settings → Access from the browser and its one-time QR code,
 //! Home Assistant's linking QR code), AirPlay mirroring (someone else's phone), the access
 //! dialog (a remote must not let a new device in), the update's and Home Assistant unlink's
@@ -73,7 +74,7 @@ impl<S: Screen> Ui<S> {
                 ui.remote_end(End::Screen);
             }
         });
-        // Off only through the warning dialog (companion.slint), on at once.
+        // Off only through the warning dialog (`RemoteConfirmDialog`), on at once.
         let ui = std::rc::Rc::downgrade(self);
         self.screen.on_remote_confirm_toggled(move |on| {
             if let Some(ui) = ui.upgrade() {
@@ -378,6 +379,11 @@ impl<S: Screen> Ui<S> {
         if crate::ui::webview::visible() {
             return Some("ha_view");
         }
+        // On its page; on a card of the home only until the next round takes it away, as a session
+        // starts (house_camera_ui.rs).
+        if self.house_camera_shown() {
+            return Some("camera");
+        }
         remote_page(&self.screen.get_page())
     }
 
@@ -502,6 +508,7 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("camera", Some("camera")),
     ("photo", Some("camera")),
     ("photos", Some("camera")),
+    ("house-camera", Some("camera")),
     // What he remembers and what was said: read only on the device.
     ("memories", Some("private")),
     ("chat", Some("private")),
@@ -509,6 +516,8 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     // screen's own switches) and Home Assistant's linking QR code.
     ("panel", Some("code")),
     ("setup", Some("code")),
+    // Who may play here is decided in front of it.
+    ("player", Some("code")),
     // Only its own room: a PIN is typed there.
     ("room-lock", Some("code")),
     // Home Assistant's link (Configure, Repair, Unlink) and its choices: in front of it.
@@ -536,9 +545,23 @@ pub(crate) fn remote_page(page: &str) -> Option<&'static str> {
 pub(super) mod tests {
     use super::*;
 
-    /// Every page companion.slint draws, by the names it compares the page with.
+    /// The screen's own source: the window and every page of it.
+    pub(in crate::ui::screen) fn slint_sources() -> String {
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut files = vec![ui.join("companion.slint")];
+        for dir in ["pages", "state"] {
+            let read = std::fs::read_dir(ui.join(dir)).unwrap();
+            files.extend(read.map(|f| f.unwrap().path()));
+        }
+        files
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap())
+            .collect()
+    }
+
+    /// Every page the screen draws, by the names it compares the page with.
     pub(in crate::ui::screen) fn slint_pages() -> std::collections::BTreeSet<String> {
-        let src = include_str!("../../../../spike-ui/ui/companion.slint");
+        let src = slint_sources();
         let mut pages = std::collections::BTreeSet::new();
         for pat in ["page == \"", "page = \""] {
             for (i, _) in src.match_indices(pat) {

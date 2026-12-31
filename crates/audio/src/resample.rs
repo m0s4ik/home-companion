@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Streaming mono resampler on top of rubato's `Async` (fixed input chunks), from spike-audio.
+//! Streaming mono resampler on top of rubato's `Async` (fixed input chunks).
 //!
 //! Push input as it comes, pop output as needed; `finish` flushes the tail so the total output
 //! is exactly `round(input * ratio)` frames, aligned with the input (the filter delay trimmed).

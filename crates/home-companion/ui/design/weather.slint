@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The weather's signs.
+
+import { Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+
+// A weather condition's icon (Home Assistant's names), 32 px.
+export component WeatherGlyph inherits Icon {
+    in property <string> kind;
+    width: 32px;
+    height: 32px;
+    source: root.kind == "sunny" ? Icons.weather-sunny-32
+        : root.kind == "clear-night" ? Icons.weather-night-32
+        : root.kind == "partlycloudy" ? Icons.weather-partly-cloudy-32
+        : root.kind == "cloudy" ? Icons.weather-cloudy-32
+        : root.kind == "rainy" ? Icons.weather-rainy-32
+        : root.kind == "pouring" ? Icons.weather-pouring-32
+        : root.kind == "snowy" ? Icons.weather-snowy-32
+        : root.kind == "snowy-rainy" ? Icons.weather-snowy-rainy-32
+        : root.kind == "fog" ? Icons.weather-fog-32
+        : root.kind == "hail" ? Icons.weather-hail-32
+        : root.kind == "lightning" ? Icons.weather-lightning-32
+        : root.kind == "lightning-rainy" ? Icons.weather-lightning-rainy-32
+        : root.kind == "windy" ? Icons.weather-windy-32
+        : root.kind == "windy-variant" ? Icons.weather-windy-variant-32
+        : Icons.weather-cloudy-32;
+}
+
+// A weather condition's icon drawn big: 112 px, or 144 with `large` (the compact home).
+export component WeatherBig inherits Icon {
+    in property <string> kind;
+    in property <bool> large: false;
+    width: self.large ? 144px : 112px;
+    height: self.width;
+    source: root.large ? (
+        root.kind == "sunny" ? Icons.weather-sunny-144
+        : root.kind == "clear-night" ? Icons.weather-night-144
+        : root.kind == "partlycloudy" ? Icons.weather-partly-cloudy-144
+        : root.kind == "rainy" ? Icons.weather-rainy-144
+        : root.kind == "pouring" ? Icons.weather-pouring-144
+        : root.kind == "snowy" ? Icons.weather-snowy-144
+        : root.kind == "snowy-rainy" ? Icons.weather-snowy-rainy-144
+        : root.kind == "fog" ? Icons.weather-fog-144
+        : root.kind == "hail" ? Icons.weather-hail-144
+        : root.kind == "lightning" ? Icons.weather-lightning-144
+        : root.kind == "lightning-rainy" ? Icons.weather-lightning-rainy-144
+        : root.kind == "windy" ? Icons.weather-windy-144
+        : root.kind == "windy-variant" ? Icons.weather-windy-variant-144
+        : Icons.weather-cloudy-144) : (
+        root.kind == "sunny" ? Icons.weather-sunny-112
+        : root.kind == "clear-night" ? Icons.weather-night-112
+        : root.kind == "partlycloudy" ? Icons.weather-partly-cloudy-112
+        : root.kind == "rainy" ? Icons.weather-rainy-112
+        : root.kind == "pouring" ? Icons.weather-pouring-112
+        : root.kind == "snowy" ? Icons.weather-snowy-112
+        : root.kind == "snowy-rainy" ? Icons.weather-snowy-rainy-112
+        : root.kind == "fog" ? Icons.weather-fog-112
+        : root.kind == "hail" ? Icons.weather-hail-112
+        : root.kind == "lightning" ? Icons.weather-lightning-112
+        : root.kind == "lightning-rainy" ? Icons.weather-lightning-rainy-112
+        : root.kind == "windy" ? Icons.weather-windy-112
+        : root.kind == "windy-variant" ? Icons.weather-windy-variant-112
+        : Icons.weather-cloudy-112);
+}

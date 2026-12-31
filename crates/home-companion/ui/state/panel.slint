@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The browser panel and the remote screen.
+
+// Settings → Access from the browser: a device let in ("Chrome on macOS", "192.0.2.24 · 20 nov
+// 14:02").
+export struct PanelDevice {
+    id: string,
+    line: string,
+    detail: string,
+}
+
+export global PanelState {
+    // Settings → Access from the browser (the panel, home-companion-panel): on, the address to
+    // type and its QR code (a one-time ticket: it lets in whoever scans it), the devices let in,
+    // the one whose Revoke was touched once (a second touch revokes it), the Settings row's value.
+    in property <bool> panel-on: false;
+    in property <string> panel-address: "";
+    in property <image> panel-qr;
+    in property <[PanelDevice]> panel-devices: [];
+    in property <string> panel-armed: "";
+    in property <string> panel-summary: "";
+    // The access dialog: who asks ("Chrome on macOS · 192.0.2.24") and the code their browser shows.
+    in property <string> panel-ask-line: "";
+    in property <string> panel-ask-code: "";
+    // The dialog's buttons answer only once it has been on screen a moment (700 ms).
+    in property <bool> panel-ask-ready: true;
+    in property <bool> panel-ask-pin: false;
+    callback panel-toggled(bool);
+    callback panel-revoke(string);
+    callback panel-revoke-all();
+    callback panel-answered(bool);
+    // Settings → Access from the browser → Remote screen (crate::panel::remote): the switch, and
+    // the sign while a device is in control ("Controlled by Chrome on macOS"; "" none), with Stop.
+    in property <bool> remote-on: false;
+    in property <string> remote-sign: "";
+    callback remote-toggled(bool);
+    callback remote-stop();
+    // Ask on the screen at each start (on by default): the switch under the remote screen's,
+    // and the dialog «… wants to control the screen» (who, and whether its buttons answer yet).
+    in property <bool> remote-confirm: true;
+    in property <string> remote-ask-line: "";
+    in property <bool> remote-ask-ready: true;
+    callback remote-confirm-toggled(bool);
+    callback remote-answered(bool);
+}

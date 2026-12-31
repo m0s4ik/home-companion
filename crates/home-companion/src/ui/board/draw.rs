@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The tiles as the screen's `BoardTile` draws them (design/components.slint): the model of
+//! The tiles as the screen's `BoardTile` draws them (design/board.slint): the model of
 //! [`super::view`] with the icon's path data, the curve's path in its box and the words of the
 //! state, for a canvas's cell size. Pure: the screen only copies it into Slint's structs, and
 //! the browser panel can draw its preview from the same values.
@@ -38,7 +38,7 @@ pub const LINE: Cells = Cells {
     gap: 12.0,
 };
 
-/// The page's cells on this screen (as `board-cell` in companion.slint).
+/// The page's cells on this screen (as `BoardState.board-cell`).
 pub fn page() -> Cells {
     Cells {
         width: ((layout_width() - 110.0) / 6.0).floor(),

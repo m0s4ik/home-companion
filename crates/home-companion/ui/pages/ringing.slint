@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What takes the desk by itself: a timer that rings, a reminder due.
+
+import { BareButton, Disc, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { TimersState } from "../state/timers.slint";
+
+// A timer has finished: it takes over everything (the Home Assistant view included).
+// Its name large, how long ago, "Ferma"; a touch anywhere stops it too, "+1 minuto" (an alarm's
+// "Posticipa 10 min") is the one exception.
+export component RingingPage inherits Rectangle {
+    TouchArea {
+        x: Grid.stage-width;
+        width: Grid.screen-width - Grid.stage-width;
+        clicked => {
+            AppState.stop-clicked();
+        }
+    }
+    HorizontalLayout {
+        x: Grid.col-cx - self.width / 2;
+        y: 120px;
+        width: self.preferred-width;
+        height: 40px;
+        spacing: 12px;
+        Rectangle {
+            width: 32px;
+            Icon {
+                y: 4px;
+                width: 32px;
+                height: 32px;
+                source: TimersState.ringing-alarm ? Icons.alarm-32 : Icons.timer-32;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: TimersState.ringing-alarm ? AppState.t.alarm : AppState.t.timer-finished;
+            font-size: Fit.text(28px);
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: Grid.col-x;
+        y: 176px;
+        width: Grid.col-width;
+        text: TimersState.ringing-name;
+        font-size: Fit.text(96px);
+        font-weight: 300;
+        color: Theme.text;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 312px;
+        width: Grid.col-width;
+        text: TimersState.ringing-since;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(34px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 548px;
+        width: Grid.col-width;
+        text: AppState.t.touch-to-stop;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        horizontal-alignment: center;
+    }
+    // The gold disc breathes while it rings: one ring, alpha only.
+    breath := Disc {
+        property <bool> strong: false;
+        x: AppState.slot-mid + 20px;
+        y: Grid.band-y - 12px;
+        width: 120px;
+        height: 120px;
+        ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.15);
+        animate ring { duration: 800ms; easing: ease-in-out; }
+    }
+    Timer {
+        interval: 800ms;
+        running: !AppState.still;
+        triggered => {
+            breath.strong = !breath.strong;
+        }
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: TimersState.ringing-alarm ? Icons.timer-plus-48 : Icons.plus-48;
+        label: TimersState.snooze-label;
+        clicked => {
+            TimersState.snoozed();
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        stop: true;
+        label: AppState.t.stop;
+        clicked => {
+            AppState.stop-clicked();
+        }
+    }
+}
+
+// A reminder is due: it takes the desk (not a conversation or a ringing timer). Its
+// words large, when it was for, "OK" (done) and "in ten minutes"; no touch elsewhere stops
+// it, so a passing hand does not lose it.
+export component NoticePage inherits Rectangle {
+    // The time now: the shared corner clock (below), "Ore 16:00" reads against it.
+    HorizontalLayout {
+        x: Grid.col-cx - self.width / 2;
+        y: 120px;
+        width: self.preferred-width;
+        height: 40px;
+        spacing: 12px;
+        Rectangle {
+            width: 32px;
+            Icon {
+                y: 4px;
+                width: 32px;
+                height: 32px;
+                source: Icons.calendar-clock-32;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: AppState.notice-title;
+            font-size: Fit.text(28px);
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: Grid.col-x;
+        y: 176px;
+        width: Grid.col-width;
+        height: 264px;
+        text: AppState.notice-text;
+        font-size: Fit.text(AppState.notice-text.character-count > 12 ? 48px : 96px);
+        font-weight: AppState.notice-text.character-count > 12 ? 400 : 300;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 452px;
+        width: Grid.col-width;
+        text: AppState.notice-when;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(34px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+    }
+    // The gold disc breathes, like a ringing timer but slower: it waits, it does not ring.
+    notice-breath := Disc {
+        property <bool> strong: false;
+        x: AppState.slot-mid + 20px;
+        y: Grid.band-y - 12px;
+        width: 120px;
+        height: 120px;
+        ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.12);
+        animate ring { duration: 1400ms; easing: ease-in-out; }
+    }
+    Timer {
+        interval: 1400ms;
+        running: !AppState.still;
+        triggered => {
+            notice-breath.strong = !notice-breath.strong;
+        }
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.timer-plus-48;
+        label: AppState.notice-later;
+        clicked => {
+            AppState.notice-snooze();
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.check-44;
+        label: AppState.t.ok;
+        clicked => {
+            AppState.notice-ok();
+        }
+    }
+}

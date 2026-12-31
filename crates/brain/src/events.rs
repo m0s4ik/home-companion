@@ -68,6 +68,12 @@ pub fn changed(
            "service": service, "state": state, "undo": undo})
 }
 
+/// All that the sentence of the turn `id` (the body's) asked for is done, without the model: there
+/// is nothing to wait for. After the `changed` of each device.
+pub fn sentence_done(id: u64) -> Value {
+    json!({"event": "sentence_done", "id": id})
+}
+
 /// House commands wait for a yes, or for the PIN: the question as the screen shows it, the
 /// devices' names; `then`: what the yes does.
 pub fn confirm(
@@ -254,6 +260,7 @@ mod tests {
                 Some("off"),
                 true,
             ),
+            sentence_done(7),
             confirm(
                 42,
                 "Close Living room blind?",

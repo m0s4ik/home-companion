@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The character's stage.
+
+import { Icons } from "../design/icons.slint";
+import { CharacterLamp } from "../design/lamp.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+import { MusicState } from "../state/music.slint";
+import { StageState } from "../state/stage.slint";
+
+// The character, 740 px tall, centred in x 0..512, with its lamp and its props. Nothing else is drawn here.
+export component Stage inherits Rectangle {
+    Image {
+        // A scene wider than the stage has more room, or is drawn smaller (Rust: ui/stage.rs).
+        x: StageState.scene-left + (StageState.character-cx + StageState.pose-dx - StageState.scene-left) * StageState.scene-k - self.width / 2;
+        y: StageState.scene-floor + (StageState.character-top + StageState.pose-dy - StageState.scene-floor) * StageState.scene-k + StageState.scene-drop;
+        height: Fit.snap(StageState.character-height * StageState.pose-scale * StageState.scene-k);
+        width: StageState.pose.height > 0 ? Fit.snap(self.height * StageState.pose.width / StageState.pose.height) : 0px;
+        source: Fit.shown(StageState.pose, self.width, self.height, 0px, true);
+        image-fit: fill;
+        visible: StageState.frame.width == 0;
+    }
+    Image {
+        x: StageState.scene-left + (StageState.frame-x - StageState.scene-left) * StageState.scene-k;
+        y: StageState.scene-floor + (StageState.frame-y - StageState.scene-floor) * StageState.scene-k + StageState.scene-drop;
+        width: Fit.snap(StageState.frame-width * StageState.scene-k);
+        height: Fit.snap(StageState.frame-height * StageState.scene-k);
+        // Already this size, but on the wide stage's pages (Rust: anim.rs).
+        source: Fit.shown(StageState.frame, self.width, self.height, 0px, false);
+        image-fit: fill;
+        visible: StageState.frame.width > 0;
+    }
+    // Over the pose and its frames, at the night's light by night. A wide scene moves, the lamp
+    // does not.
+    CharacterLamp {
+        cx: StageState.character-cx;
+        top: StageState.character-top;
+        tall: StageState.character-height;
+        opacity: AppState.night-home ? 0.55 : 1.0;
+    }
+    // On the floor at the character's right foot, at the night's light by night; it fades in
+    // and out with do not disturb.
+    Image {
+        // Not under the control center, which starts a little left of the desk column.
+        // While the character is on the stage, whatever it does (a conversation, an animation,
+        // a page): the prop is the state's sign, not a decoration of the home.
+        property <bool> shown: ControlState.dnd && StageState.dnd-prop.width > 0 && !AppState.starting
+            && !ControlState.control-open;
+        width: Fit.snap(130px);
+        height: StageState.dnd-prop.width > 0 ? Fit.snap(self.width * StageState.dnd-prop.height / StageState.dnd-prop.width) : 0px;
+        // Inside the stage (it ends at Grid.stage-width), next to the right shoe; in a wide scene,
+        // whose feet are further right, on this side of them (the gramophone ends at 138).
+        x: Grid.wide-stage ? 160px * StageState.scene-k
+            : min(StageState.character-cx + 140px - self.width / 2, Grid.stage-width - self.width - 8px);
+        // The night's figure stands a little higher (its feet at ~715 px, the day's at ~735).
+        y: StageState.character-top + StageState.character-height - (AppState.night-home ? 38px : 18px) - self.height + StageState.scene-drop;
+        source: Fit.shown(StageState.dnd-prop, self.width, self.height, 0px, true);
+        image-fit: fill;
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? (AppState.night-home ? 0.55 : 1.0) : 0.0;
+        animate opacity { duration: 400ms; easing: ease-in-out; }
+    }
+    // The gramophone at the character's left, standing on the stage's floor; notes rise from its
+    // horn while the music plays (none in a pause or by night).
+    music-prop-img := Image {
+        property <bool> shown: MusicState.music-playing && !AppState.night-home && StageState.music-prop.width > 0
+            && !AppState.starting && !ControlState.control-open;
+        // About knee high next to the character, on the floor by its left shoe.
+        height: Fit.snap(170px);
+        width: StageState.music-prop.height > 0 ? Fit.snap(self.height * StageState.music-prop.width / StageState.music-prop.height) : 0px;
+        x: max(8px, StageState.character-cx - 74px - self.width);
+        y: StageState.character-top + StageState.character-height - 18px - self.height + StageState.scene-drop;
+        source: Fit.shown(StageState.music-prop, self.width, self.height, 0px, true);
+        image-fit: fill;
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? 1.0 : 0.0;
+        animate opacity { duration: 400ms; easing: ease-in-out; }
+    }
+    // The notes' clock: eight steps a second, only while they rise. animation-tick() kept the
+    // whole window redrawing at the panel's rate (a third of a core on the ThinkSmart View) for
+    // as long as the music played: hours, with the radio.
+    note-clock := Timer {
+        property <int> step: 0;
+        interval: 125ms;
+        running: music-prop-img.shown && !MusicState.music-paused && !AppState.still;
+        triggered => {
+            self.step = mod(self.step + 1, 28800);
+        }
+    }
+    for n in 3: Image {
+        property <bool> on: music-prop-img.shown && !MusicState.music-paused;
+        // Each note on its own 3.6 s rise, a third apart; they drift right and fade.
+        property <float> t: !self.on ? 0 : AppState.still ? 0.3 + n * 0.25 : mod(note-clock.step * 125 + n * 1200, 3600) / 3600;
+        // From the horn's mouth (its top left), up and a little out.
+        x: music-prop-img.x + 6px - self.t * 18px + (n == 1 ? 16px : 0px);
+        y: music-prop-img.y - 6px - self.t * 110px;
+        width: 26px;
+        height: 26px;
+        source: Icons.music-note-32;
+        colorize: Theme.accent;
+        visible: self.on;
+        opacity: self.on ? (self.t < 0.2 ? self.t / 0.2 : 1 - (self.t - 0.2) / 0.8) * 0.8 : 0;
+    }
+    TouchArea {
+        width: Grid.col-x;
+        height: Grid.screen-height;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                AppState.character-touched();
+            }
+        }
+    }
+    // A double tap on the mouth opens the settings.
+    if AppState.desk && AppState.desk-page == "home" && !AppState.night: TouchArea {
+        x: StageState.mouth-x;
+        y: StageState.mouth-y;
+        width: StageState.mouth-width;
+        height: StageState.mouth-height;
+        double-clicked => {
+            AppState.page = "settings";
+        }
+    }
+}

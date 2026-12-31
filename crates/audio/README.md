@@ -4,7 +4,7 @@
 # audio
 
 One owner of the speaker and the microphone for `home-companion` (design section 2, M1). It grew out of
-[`spike-audio`](../spike-audio/README.md), whose numbers were measured on the ThinkSmart View in M0:
+[`spike-audio`](https://github.com/m0s4ik/home-companion/tree/v0.7.0/crates/spike-audio), whose numbers were measured on the ThinkSmart View in M0:
 the pcm kept open costs 0.5 % of a core at 20 ms periods with 60 ms queued and no underruns, closing it
 between sounds loses short sounds, and the full WebRTC chain (AEC3 + NS + AGC2) costs 28 % of a core,
 a no-go. This crate keeps the pcm open, mixes everything itself and offers WebRTC **AGC2 only**, off
@@ -28,6 +28,8 @@ mixer-control code in `src/` (`tests/features.rs` greps for it).
 | `Player::open_stream(StreamFormat)` → `Stream` | an answer or announcement at any rate (8-48 kHz), width 1/2/4 bytes signed LE, 1-2 channels: `push` converts, downmixes and resamples (rubato polynomial cubic, as measured in M0) into the source's buffer on the caller's thread, so the mix lock is never held while resampling; playback starts once 100 ms are buffered or on `finish` |
 | `Player::stop(id)` / `stop_all()` | 10 ms linear fade, then `AudioEvent::Stopped(id)` |
 | `Player::play_at(&clip, at)` | *added*: places a clip at an absolute time of the output timeline (tests and benches with the file backend) |
+| `Player::open_timed_stream(capacity)` → `TimedStream` | music that has to be in time with other loudspeakers: `push_at(frame, samples)` puts mono samples at the output's rate on an exact frame of the output, silence where there are none, nothing late is played; `clear`, `clear_from(frame)`, `floor()` (the first frame that can still be written). No lock is shared with the playback thread. While it is open the pcm stays open |
+| `Player::output_clock()` → `ClockFit` | which frame leaves the pcm when (`frame_at`, `micros_at`, on the clock of `raw_micros()`), and how far off the card's crystal is (`ppm`): a line through the last ten seconds of `written - snd_pcm_delay`. What comes after the pcm (DSP, codec, amplifier) is not in it |
 | `Audio::subscribe(capacity)` | 20 ms 16 kHz mono `CaptureFrame`s |
 | `Audio::recorder()` | the debug utterance recorder (below) |
 | `Audio::stats()` | xruns, frames, drops, starved periods, CPU of each thread (`CLOCK_THREAD_CPUTIME_ID`), `queued_ms` (snd_pcm_delay), uptime |
@@ -65,6 +67,8 @@ mixer-control code in `src/` (`tests/features.rs` greps for it).
   - the playback writes **as fast as possible while the mixer has something to play** (a clip, a scheduled
     `play_at`, a stream with data or finished) and paces the other periods like a card (a 4-period lead),
     so a long idle run does not produce gigabytes of silence and a 30 s e2e run lasts about 30 s;
+  - with a timed stream open it does not race at all, whatever else plays: time has to go by for a sound to
+    be on time;
   - a started answer stream that is momentarily empty makes the playback wait up to 50 ms for data
     instead of mixing a gap into it;
   - the capture **never runs ahead of the playback**: capture frame *k* is handed out only once the
@@ -94,7 +98,7 @@ card to the same two threads:
 - `""`, `"default"` and ALSA names (`hw:...`) select the host's default devices; other names match the
   device's description or id.
 - **Dependency note:** cpal 0.18 (the latest release) depends on alsa 0.11 / alsa-sys 0.4, which cannot
-  share a workspace with alsa 0.12 / alsa-sys 0.6 (this crate and spike-audio; `links = "alsa"`), even as
+  share a workspace with alsa 0.12 / alsa-sys 0.6 (this crate; `links = "alsa"`), even as
   an optional dependency. cpal's master (0.19.0, unreleased) moved to alsa 0.12, so the crate pins it by
   git revision (`Cargo.toml`); switch to the crates.io release once 0.19 is published.
 
@@ -126,7 +130,7 @@ feature is missing: `Error::Feature("alsa" | "cpal")`.
 export PATH=$HOME/.cargo/bin:$PATH CARGO_BUILD_JOBS=2
 cargo build -p audio --release --all-targets --features cpal
 cargo test -p audio --release                      # never opens a sound device (null and file backends)
-cargo test -p audio --release --features webrtc    # + the AGC test (bundled WebRTC; ninja without -j: see spike-audio)
+cargo test -p audio --release --features webrtc    # + the AGC test (bundled WebRTC; ninja without -j)
 cargo clippy -p audio --all-targets --features cpal -- -D warnings
 PKG_CONFIG_SYSROOT_DIR=/ PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig PKG_CONFIG_ALLOW_CROSS=1 \
   cargo build -p audio --release --target aarch64-unknown-linux-gnu --bin audio-bench
@@ -159,7 +163,7 @@ Fixtures (`fixtures/`, made by `tools/make-fixtures.sh` with `sox -R`, 226 KB): 
 B=target/release/audio-bench
 $B probe --device hw:0,0 --capture-device hw:0,1          # device: what the pcms accept, no sound
 $B play --backend file --playback-file mix.wav --no-realtime --cues --seconds 6
-python3 -I crates/spike-audio/tools/check-mix.py mix.wav 1.0 2.5    # or AUDIO_MIX_WAV=mix.wav cargo test --test mix
+python3 -I crates/audio/tools/check-mix.py mix.wav 1.0 2.5    # or AUDIO_MIX_WAV=mix.wav cargo test --test mix
 $B duplex --backend null --seconds 3
 $B duplex --backend file --capture-file crates/audio/fixtures/speech-16k.wav --capture-channels 1 --no-realtime --agc
 $B levels --backend alsa --seconds 30                      # device: left/right/average every second
@@ -206,6 +210,7 @@ vowel it reaches its 15 dB initial gain.
 | `src/backend/{mod,alsa,cpal,null,file}.rs` | `Playback` / `Capture` traits, `Pacer`, the four backends |
 | `src/mixer.rs` | the software mix bus: sources, scheduling, fades, volume, `Finished` bookkeeping |
 | `src/player.rs` | `Player`, `Clip`, `Stream`, the playback thread |
+| `src/timed.rs`, `src/clock.rs` | `TimedStream` and the clock of the output |
 | `src/capture.rs` | the capture thread: pick, re-chunk, AGC, level, recorder tap, fan-out |
 | `src/resample.rs` | the spike's `StreamResampler` (cubic or sinc), `resample_clip` |
 | `src/apm.rs` | WebRTC AGC2 |

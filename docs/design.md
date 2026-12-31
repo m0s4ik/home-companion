@@ -126,6 +126,16 @@ other covers and valves only after a spoken yes the satellite heard).
   sentence (Home Assistant's text chat) the model is taken at its word. There the whole name of one device in
   `place_words` stands for its `entity_id`, and nothing else is guessed. All of it comes **before** the gates, which
   judge the devices chosen.
+- **"Turn on the light" does not wait for the model** (`agent/direct.rs`), which takes two to three seconds to call
+  `home_control`. The brain has the transcript as soon as the body: a sentence that is only "turn on" or "turn off"
+  and a light, a switch or a fan (Italian and English, `aim/plain.rs`) is carried out at once, by the same rules as a
+  call with nothing but the user's words, and only what may be done without a yes or the PIN. Any doubt is left to the
+  model: another word, a question, a sentence cut short or that goes on from another, two things with that name, a
+  remembered fact that speaks of it. The model still answers the turn; its own call for the same devices waits, finds
+  them done and does nothing twice. With all of it done the body is told so (`sentence_done`) and goes home at
+  once: the model's answer is not waited for, shown nor spoken, whatever it says. It needs an agent that has read the brain's tools
+  or called one (Home Assistant reads them only when its MCP entry starts). The brain reads the house while the user is
+  still talking (`listening`): that takes over a second on the device, and the command does not wait for it.
 - **The room lock** keeps a device to its room (a child's): the brain does at once, or after the usual yes, only what
   is wholly in that Home Assistant area (a group with all its members); anything else, what is in no area, and every
   scene, script and button (their effect may be anywhere) becomes a question that only the **PIN** answers. The body
@@ -268,7 +278,7 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   when Home Assistant is back, once more a minute after either (the other devices may come back later), when the page
   opens and every ten minutes (a device switched off changes no registry). It waits until the brain knows which
   satellite is this device's own: before, it would be one of the other rooms. Renamed in Home Assistant, the setup
-  finds its new name by the Wyoming entry (`ha/setup.rs`, `follow_satellite`). A room nobody has, two that fit, or
+  finds its new name by the Wyoming entry (`ha/setup/check.rs`, `follow_satellite`). A room nobody has, two that fit, or
   this device's own: the agent gets the reason and the names, and asks.
 - **Who does what**: Home Assistant's agent understands the sentence and calls the tool `intercom` (message, record,
   call, reply, hang_up); the brain finds the room and hands it to the body, which has the microphone, the speaker and
@@ -350,6 +360,35 @@ poses, colours, phrases and sounds at run time.
   - **Called again**: a second detection within 8 s of a dropped one stands (`WAKE_RETRY`): who is not heard calls again
     at once. What limits this is those 8 s. Other words heard by the check (`[unk]`) exclude it too, but often there are
     none in a false detection: two of them within 8 s can open the listening.
+  - **While he thinks or speaks** it stops him, as the stop word does, and he listens (`Core::interruptible`). The old
+    answer is neither heard nor shown, and Home Assistant gets the new request once the old run is over. Only the user's
+    own request and its answer are stopped: not an announcement, a call, or an answer said with a question that waits for
+    a yes on the screen; the stop word is for those. A false detection would throw the answer away, so the check has to
+    hear the name: no answer from it in time, music over it or a second call are not enough. While he thinks, a device
+    without the helper does without the check. Over a bell it stops the bell and he listens.
+  - **The old answer is not taken for the new one** (`core/late.rs`): for a new run Home Assistant cancels the old one,
+    but not the voice it is already sending, which goes on to its `audio-stop` among the new run's messages, and nothing
+    says whose a message is. When a run is given up (its end is waited for 3 s) no answer counts before the new
+    transcript, and an old voice is swallowed to its end, known by its timestamps, with `played` sent for it. One that
+    never ends holds nothing up. Not told apart: an old voice that begins only after the new transcript, with nothing
+    before it to announce it.
+  - **He must not wake himself**: there is no echo cancellation, so his own voice is in the microphone. While he speaks
+    a detection is ignored when his name, or its beginning, is in what he says, also one letter away or across two words
+    ("al freddo", "al fresco"), or two words that begin as the phrase ("ok, alle tre"), or when his words are not known
+    yet (`says_name`): in the whole answer, because the moment a word is said is only estimated. Else it needs the
+    check, with the whole phrase heard in it and not the name alone, and without the helper is ignored. The model hears
+    almost his name in ordinary words: of 1348 readings of 670 Italian sentences in the voice he has (122 minutes),
+    detections 42, kept for the name alone 5, for the phrase 0. Of 160 readings of 40 sentences written to sound like it
+    ("ok, al prezzo di"), 26 with the name, 1 with both rules ("poche altre domande"). Heard straight from the voice,
+    not through a speaker and a microphone, and only in Italian. While the check runs (0.4 to 0.8 s) his voice is
+    silent, and the stop words are listened for as before (the wake word's model rests meanwhile): a detection that is
+    dropped leaves a hole that long in the answer. The detector already ran while he spoke, so only the check is new,
+    once per detection.
+  - **His voice before the new sentence**: who goes straight on ("Okay Alfred, turn off the light") must not lose a
+    word, so what is heard from 0.1 s before the detection is kept (it comes at most 0.1 s after the name, in the
+    synthetic voices measured) and the rest is left out. What remains of him is about 0.2 s, until the silence comes out
+    of the speaker, and the room's echo: less sound than begins a command for Home Assistant (0.3 s), and for the
+    reflexes it is in the end of the name (`WAKE_TAIL_S`).
 - **"Stop" is a wake word too, not a Vosk command**: dedicated microWakeWord models ("basta", Italian for "enough",
   "stop", and "stop_alfred"), listened for while the character thinks, speaks or rings. They stop the answer, the
   bell or an announcement, and are the OK of a due reminder.
@@ -362,6 +401,21 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
+- **The listening sound** (`wake.wav`, 0.72 s; Settings, `listen_sound`): *Always* plays it as soon as he listens;
+  *Never* leaves it to the screen; *Automatic*, the default, plays it after the wake word only to who stops there
+  (`core/listen_sound.rs`). There it plays after 0.7 s of silence counted from the end of the name, about 1 s after the
+  detection: as long a pause as the one that ends a sentence, so somebody who goes on is not talked over and the sound is
+  not in the recording, while who waits for a sign still gets it. After a sound too short to be somebody who goes on it
+  waits until the reflexes have said whether it was a word. When he opens the microphone himself, and for Talk, it
+  plays at once: nobody has spoken yet. So it does with the device's own music on, which even lowered leaves no pause to
+  hear. A television or people talking nearby are taken for somebody who goes on: no sound, only the screen; *Always* is
+  for such a room. In all three the listening page and pose appear when the wake check has kept the
+  detection, as before, also on a dark screen (its light goes on) and at night (dimmed): that is why night has no rule
+  of its own. The verdict knows where in the audio the sound began, or that there was none (`Ctx::cue_s`): with none, no
+  short sound is taken for its echo.
+- **"I heard you"**: the answer to what goes to Home Assistant takes seconds, so a short soft note (`heard.wav`) says
+  at once that the sentence was taken. Without words found by Vosk, only the transcript tells a sentence from a
+  noise, and the note waits for it. None for a reflex, for the answer to a question of the brain's, or for a noise.
 - **Sound without words**: a "sì" may be too short for Vosk, which then gives an empty text, as a cough does. After a
   question of Alfred's (the brain's Yes/No one included) the listening goes on here: what is said next is judged on its
   own, so "sì", "no", "annulla" or "basta" after a noise are reflexes as without it. Only when nothing has followed the
@@ -394,9 +448,16 @@ poses, colours, phrases and sounds at run time.
   - **The middle of every pause** between two other sounds that is longer than 0.7 s: 0.3 s of it are kept. A sound that
     is not the cue may be words the helper did not get ("non", a pause, the rest): it goes with what follows, as one
     command.
+  - **If it finds no words** all the same, what followed the first of those pauses is sent once more, alone
+    (`pipeline_after_pause` in the journal). Home Assistant adds up the silences of a command, those between its words
+    too, and starts again only after a whole second of sound: with a sound that is not known to be the cue in front, no
+    pause is short enough to be sure of the rest. Not when it wrote some words for that sound.
 
   Lost with the cue is only a word said over it that the helper does not get. After the wake word, a sound without words
   over later than 3 s into the audio is sent at once, live: there Home Assistant ends the command by itself, as ever.
+  With a sound that waited for the pause (*Automatic*) it is 2.5 s after that sound began, if later; a reflex said up to
+  2 s after it began counts, with the end of the name and the sound in front of it. The end of the name alone, with no
+  sound over it, is no words whatever the helper makes of it: it neither ends the listening nor goes anywhere.
 - **The transcription's own prompt**: for a noise OpenAI's transcription may write back the prompt it was given, or its
   last sentence. For
   the body nobody spoke: nothing is shown, said or kept. But Home Assistant's agent has those words and may call tools,
@@ -420,6 +481,36 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
 - **Alarms** (hour, minute, days) belong to the body only; they ring on the same screen as a timer, for longer (below).
 - Saved in `<state_dir>/timers.json` and `alarms.json`, so they survive a restart; an alarm that was ringing goes on
   for the time it had left, or leaves its card if there was none.
+- **Snooze**: 5, 10 or 15 minutes (`[alarms] snooze` of settings.toml, under the list of the alarms), said on the button
+  of the ringing page. The alarm waits as a local timer that knows it is an alarm (`Timers::snooze_alarm`): it survives a
+  restart, wakes a suspended device and rings as an alarm, but is no timer to the page, the ticking or the reflexes. It
+  goes with its alarm when that is deleted or switched off.
+- **The sound of an alarm** (its bell and its words) starts from 50 % of the volume at least, 20 dB under the highest: at
+  the lowest step, 38 dB under it, nobody would wake. Nothing else gets louder: the output goes up for the alarm, and the
+  mixer holds back a call or the music by as much, a moment earlier (`Volume::alarm_begins`, `Player::for_alarm`). Gains
+  only ever lower, so the bell is not cut. While it rings Vol+ and Vol− change the alarm alone, down to the lowest step, and the
+  bar shows its volume; the volume chosen stays as it is, and is back after. The bell starts 18 dB softer, so never under the lowest step, and rises to the volume in half a minute, one ring
+  at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
+  of the device and do not rise.
+- **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where
+  somebody else may sleep; `ui/screen/sunrise_ui.rs`): on the night's layout a sun comes up in warm colours while the
+  backlight goes from dim to full, over the ceilings of the night and of do not disturb. It is worked out every second
+  from the list of the alarms and drawn every five seconds, so an alarm deleted or moved takes it along. A touch, a
+  volume key or the screen put to sleep ends it for the alarms it was for; a conversation or a page only hides it; over
+  Home Assistant's view, the board or a mirrored screen there is none. Its light stays while the alarm rings. A suspended
+  device wakes for its start.
+- **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
+  was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
+  `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the
+  time"). A file of a version that did not write this counts from when it was last written, so an update over the minute
+  of an alarm does not silence it, and none rings for a time before it was made. The hour the clocks skip in spring counts as long after midnight as on any other day (02:30 rings at 03:30);
+  the one they show twice in autumn rings the first time.
+- **A clock not to be believed** (`clock.rs`): a device without a battery for its clock starts with the time it was
+  switched off. Until the kernel (or timesyncd) says that the clock was set from the network, at most four minutes after the
+  start of the device, no alarm rings or is missed; then they are judged as above. Without a network the clock it has is
+  used from then on: an alarm late is better than none. What was judged by such a clock is judged again when the network
+  sets it (`Alarms::clock_is`), so the days it jumps over are no missed alarms. Reminders need no such wait: a clock that is behind makes them
+  late, and the brain delivers or tells the late ones when it is set right.
 - Stopped by the stop words, by touching the screen, or by Home Assistant. Left alone, a timer rings its bell
   `[timers] bell_repeats` times (6, about 14 s); an alarm goes on for `alarm_ring_seconds` (300, five minutes), then
   leaves a card on the home ("The 07:00 alarm · It rang, but nobody stopped it") until its OK.
@@ -437,7 +528,7 @@ models, training the stop words).
 ## 7. Screen, UI and the simulator
 
 - **UI toolkit: Slint** (`.slint` markup, GPL-3.0). Screens are `.slint` files in the body
-  (`crates/spike-ui/ui/`); Rust provides the data (time, transcript, timers, states) and the dynamic parts (the
+  (`crates/home-companion/ui/`: the window, `pages/`, `state/`, `design/`); Rust provides the data (time, transcript, timers, states) and the dynamic parts (the
   sound wave, the volume HUD). **The visual system is [ui.md](ui.md)**.
 - **Rendering: GPU first, software as fallback.** On a device with a GPU supported by Mesa the body uses Slint's
   linuxkms backend with the femtovg renderer (OpenGL ES through EGL/GBM, page flipping on vsync, feature `gpu`);
@@ -461,8 +552,9 @@ models, training the stop words).
   Home Assistant view put the screen to sleep: backlight 0 until the next touch, key, movement, wake word or ringing
   timer; the body keeps running and listening.
 - **Suspend** (Settings → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
-  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer is pending or an alarm is on, an RTC
-  alarm wakes it shortly before the first of them rings. The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
+  sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer or a reminder is pending or an alarm
+  is on, an RTC alarm wakes it shortly before the first of them (the brain looks at its reminders once a minute, so one
+  may come up to a minute late). The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
   (group write access given by the unit at start); `HOME_COMPANION_SUSPEND_DRY_RUN=1` only checks and logs. Where the
   body may not write `/sys/power/state` (the Echo Show 5, whose microphones do not come back from a suspend) the row is
   not in Settings.
@@ -543,7 +635,8 @@ Settings → Access from the browser turns on a page for a phone or a computer o
   the board's tiles) is drawn from the body's own models, so the preview is what the device shows.
 - **The remote screen** (`panel/remote.rs`, `ui/remote_input.rs`): off unless switched on on the device; JPEG frames
   made only while someone watches, taps and drags turned into touches, one controller at a time with a sign and Stop
-  on the device; private pages, confirmations and an intercom call or recording are never sent nor answered
+  on the device; private pages (a camera of the house on a card gives its picture up while a session is on, so that
+  the home can be used), confirmations and an intercom call or recording are never sent nor answered
   from it, and no button of the intercom that opens the room's microphone works from there.
 
 ## 9. AirPlay
@@ -560,6 +653,27 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 - **On the Echo Show 5** the music only (`[airplay] video = false`): there is no hardware decoder and no GPU, and
   UxPlay runs without its video half, which spares the device GStreamer's largest packages.
 - Optional: the installer's `--no-airplay` leaves it out.
+
+## 9a. Music Assistant (preview)
+
+The device is a player of Music Assistant's **Sendspin** protocol, off unless switched on in Settings → Music
+Assistant. `crates/sendspin` is the protocol alone (messages, encryption, clock, admission); the body runs it on one
+thread (`src/sendspin/`), which is not there until the switch is first on.
+
+- **The server calls the device**, on TCP 8928, on the address that leads to Home Assistant and only from private
+  networks. `avahi-publish-service` announces it. Off, the port is closed and nothing is announced; the firewall's
+  rule stays, for a port nobody listens on (opening it only then would take a new privileged helper).
+- **Consent**: a server without a yes is not heard. The question is on the screen for a minute, when the screen is
+  free, and only a finger there answers: not a voice, not the remote screen; held to its room, it takes the PIN. No
+  answer is a no, and after a no, or Forget, a server is refused for an hour without asking.
+- **In time**: each block has a time on the server's clock; it is played at that frame of the output, a sample left
+  out or doubled now and then to follow the two clocks (`TimedStream` in `crates/audio`).
+- **Among the others** (`core/sendspin.rs`): the last music started wins; a pause asked here is silence at once,
+  whatever the server does. The server sets the volume only while its music plays here: it is the whole device's, the
+  alarms' too.
+- **Its state**: the switch is `music_assistant` in `settings.toml`, which a version without it ignores; the servers
+  and the keys are in `<state_dir>/sendspin.json` (0600). `[sendspin]` in home-companion.toml is only for the port,
+  the name and the output's delay: a version before 0.8 refuses that section, so nothing writes it.
 
 ## 10. Running on the device
 
@@ -586,8 +700,17 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
   is never saved on the device. The intercom's recordings pass through Home Assistant to the other room and are gone
   after two minutes; the device that receives a message keeps the last one in memory, for twelve hours at most, for
   its widget.
+- With `[wake_word] nearest_only` on (off by default), the devices that hear the same wake word tell each other over
+  Home Assistant's event bus (`home_companion_wake`), and only the one that heard it best answers. The message has a
+  score, an id made up at every start, a count, the wake word model's name and a few flags; no device or room name, no
+  audio, no words. It leaves **before** the wake check, so ordinary speech that sounds like the wake word sends one too:
+  who follows the bus learns that something was heard, and when. Only Home Assistant's administrators can follow it, and
+  what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
+  if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
+- Music Assistant's player (off by default) announces the device's name on the home network and opens a port there
+  while it is on; a server hears nothing from it but its state (volume, whether it plays), never the microphone.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,
   readable by the `home-companion` user only, the last 7 days or 50 exchanges, can be switched off and cleared); it
   never leaves the device and audio is never kept.

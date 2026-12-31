@@ -378,7 +378,7 @@ fn c04_yes_in_a_new_conversation_goes_to_home_assistant() {
 fn c04_no_in_a_new_conversation_ends_quietly() {
     let r = new_conversation(Utt::says("no"), bye(3500));
     assert_clean(&r);
-    assert!(r.port.is_empty(), "{:?}", r.port);
+    assert_eq!(r.port, vec![json!({"cmd": "listening"})]);
     assert_eq!(r.summary.detections_sent, 0);
     assert_eq!(r.outcomes(), vec![pair("talk", "reflex")]);
 }
@@ -707,6 +707,7 @@ fn c14_a_plain_conversation_tells_the_brain_its_turn() {
     assert_eq!(
         r.port,
         vec![
+            json!({"cmd": "listening"}),
             json!({"cmd": "turn", "id": 1, "text": "che tempo fa", "answers": null}),
             json!({"cmd": "turn.end", "id": 1, "said": "Sole."}),
         ]
@@ -732,6 +733,7 @@ fn c14_a_stopped_conversation_ends_its_turn_once_with_nothing_said() {
     assert_eq!(
         r.port,
         vec![
+            json!({"cmd": "listening"}),
             json!({"cmd": "turn", "id": 1, "text": "che tempo fa", "answers": null}),
             json!({"cmd": "turn.end", "id": 1, "said": ""}),
         ]
@@ -795,7 +797,9 @@ fn c16_a_short_answer_after_a_house_command_is_not_spoken() {
     assert_clean(&r);
     assert_eq!(r.outcomes(), vec![pair("talk", "house_quiet")]);
     assert!(r.answers().is_empty(), "{:?}", r.answers());
-    assert_eq!(r.cues("success"), 1);
+    // "I heard you" when the sentence was over, then the "ok".
+    let cues = r.summary.cues.iter().filter(|c| **c != "wake");
+    assert_eq!(cues.collect::<Vec<_>>(), [&"heard", &"success"]);
 }
 
 #[test]
@@ -812,6 +816,80 @@ fn c16_a_long_answer_after_a_house_command_is_spoken() {
     assert_clean(&r);
     assert_eq!(r.outcomes(), vec![pair("talk", "played")]);
     assert_eq!(r.answers(), vec![long.to_string()]);
+}
+
+/// The brain did the whole sentence without the model: home at once, whatever Home Assistant says
+/// seconds later; its turn stays open until then, for the model's calls.
+#[test]
+fn c16_a_sentence_all_done_does_not_wait_for_the_answer() {
+    let long = "Ho acceso la luce, ma in quella stanza non trovo nessuna lampada da accendere.";
+    // The second time its card joined the one of the sentence before: no HouseDone.
+    for card in [true, false] {
+        let mut presses = vec![TALK_AT_HOME];
+        if card {
+            presses.push(press(When::Port("turn", 1), 50, || UiEvent::HouseDone));
+        }
+        presses.push(press(When::Port("turn", 1), 50, || {
+            UiEvent::SentenceDone(1)
+        }));
+        // Well before the answer of the first, which comes after three seconds.
+        presses.push(press(When::View(Phase::Home), 50, talk));
+        let r = run_setup(
+            Setup::new(
+                sc(cat(vec![
+                    hello(),
+                    hear("accendi la luce", 800),
+                    vec![Step::Sleep { ms: 3000 }],
+                    answer(long),
+                    hear("che ore sono", 800),
+                    answer("Sono le dieci."),
+                    bye(500),
+                ])),
+                presses,
+            )
+            .mic(vec![Utt::says(""), Utt::says("")]),
+        );
+        assert_clean(&r);
+        assert_eq!(
+            r.outcomes(),
+            vec![pair("talk", "house_quiet"), pair("talk", "played")]
+        );
+        assert_eq!(r.answers(), vec!["Sono le dieci.".to_string()]);
+        assert_eq!(r.cues("success"), 1, "{:?}", r.summary.cues);
+        let turns: Vec<_> = r
+            .port
+            .iter()
+            .filter(|v| v["cmd"] != "listening")
+            .map(|v| (v["cmd"].as_str().unwrap(), v["id"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(
+            turns,
+            [("turn", 1), ("turn.end", 1), ("turn", 2), ("turn.end", 2)]
+        );
+    }
+}
+
+/// Said of another conversation, it closes nothing.
+#[test]
+fn c16_all_done_of_another_sentence_is_not_this_ones() {
+    let r = run_setup(
+        Setup::new(
+            sc(cat(vec![
+                hello(),
+                hear("che tempo fa", 800),
+                vec![Step::Sleep { ms: 400 }],
+                answer("Sole."),
+                bye(500),
+            ])),
+            vec![
+                TALK_AT_HOME,
+                press(When::Port("turn", 1), 50, || UiEvent::SentenceDone(7)),
+            ],
+        )
+        .mic(vec![Utt::says("")]),
+    );
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("talk", "played")]);
 }
 
 /// A command for later made by the brain when it has the turn ("domani alle 8 spegni la luce"):
@@ -1921,6 +1999,7 @@ fn c27_a_missing_speech_to_text_is_tried_once_more_with_the_same_audio() {
     assert_eq!(r.record.run_pipelines.len(), 2);
     assert_eq!(r.answers(), vec!["Sono le cinque."]);
     assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 1, "{:?}", r.summary.cues);
 }
 
 #[test]
@@ -2009,6 +2088,7 @@ fn c28_no_text_and_no_words_after_the_wake_word_closes_silently() {
     assert_closed_silently(&r, code);
     assert_eq!(r.record.run_pipelines.len(), 1);
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 0, "{:?}", r.summary.cues);
 }
 
 #[test]
@@ -2019,6 +2099,7 @@ fn c28_a_failed_stream_and_no_words_after_the_wake_word_closes_silently() {
     assert_closed_silently(&r, code);
     assert_eq!(r.record.run_pipelines.len(), 1);
     assert_eq!(r.cues("not_understood"), 0, "{:?}", r.summary.cues);
+    assert_eq!(r.cues("heard"), 0, "{:?}", r.summary.cues);
 }
 
 /// The turn the brain gets for conversation `id` when nobody said its words: it asks for nothing,
@@ -2851,6 +2932,64 @@ fn c33_a_sentence_the_helper_does_not_get_after_the_cue_is_the_command() {
     // 6.4 s were held: what was sent begins in the pause.
     let sent = r.summary.conversations[0].audio_seconds_sent;
     assert!(sent < 5.2, "{sent} s");
+}
+
+/// A sentence as it is said: words, and a little silence between them.
+fn words_at(from: f32) -> Vec<(f32, f32)> {
+    let words = [(0.0, 0.4), (0.52, 0.8), (0.92, 1.3), (1.42, 1.8)];
+    words.map(|(a, b)| (from + a, from + b)).to_vec()
+}
+
+/// Home Assistant finds no words in what it takes for the command; then the rest.
+fn no_words_then(code: &str, then: Vec<Step>) -> Vec<Step> {
+    let closed = vec![
+        Step::WaitDetection { timeout_ms: 9000 },
+        Step::CollectCommand {
+            speech_ms: 0,
+            max_ms: 12000,
+        },
+        Step::SendError {
+            text: "speech-to-text failed".into(),
+            code: code.into(),
+        },
+    ];
+    cat(vec![hello(), closed, then])
+}
+
+/// The journal of a device, 29/12: the sound with the cue lasted too long to be only that, so it
+/// was sent with the sentence after the pause. Home Assistant adds the silences up, closed the
+/// command before the sentence was over and found no words: it gets the sentence alone.
+#[test]
+fn c33_no_words_up_to_a_pause_sends_what_followed_alone() {
+    each(["stt-stream-failed", "stt-no-text-recognized"], |code| {
+        let mut utt = Utt::says("").speech(&[(0.0, 1.8)]);
+        utt.speech.extend(words_at(4.2));
+        let heard = hear_command("accendi la luce prova", 1300);
+        let steps = no_words_then(code, cat(vec![heard, answer("Va bene."), bye(500)]));
+        let setup = Setup::new(sc(steps), vec![]).utts(vec![utt]);
+        let r = run_setup(setup.checked_wake());
+        assert_clean(&r);
+        assert_eq!(r.outcomes(), vec![pair("wake", "played")], "{code}");
+        assert_eq!(r.record.run_pipelines.len(), 2, "{code}");
+        assert_eq!(r.cues("error"), 0, "{code}: {:?}", r.summary.cues);
+        assert_eq!(r.port("turn").len(), 1, "{code}");
+        assert_eq!(r.port("turn")[0]["text"], "accendi la luce prova");
+    });
+}
+
+/// Two noises: what followed the first is tried once, then nobody spoke, without an error.
+#[test]
+fn c33_no_words_after_the_pause_either_is_nobody() {
+    let code = "stt-stream-failed";
+    let mut utt = Utt::says("").speech(&[(0.0, 1.8)]);
+    utt.speech.extend(words_at(4.2));
+    let again = no_words_then(code, bye(1500)).split_off(hello().len());
+    let setup = Setup::new(sc(no_words_then(code, again)), vec![]).utts(vec![utt]);
+    let r = run_setup(setup.checked_wake());
+    assert_clean(&r);
+    assert_eq!(r.outcomes(), vec![pair("wake", "no speech")]);
+    assert_eq!(r.record.run_pipelines.len(), 2);
+    assert_eq!(r.cues("error"), 0, "{:?}", r.summary.cues);
 }
 
 /// What is not the cue may be somebody's words, whatever the helper makes of it: Home Assistant

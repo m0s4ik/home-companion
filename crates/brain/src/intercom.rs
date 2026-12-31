@@ -85,27 +85,7 @@ pub struct Satellites {
     pub own_there: bool,
 }
 
-/// Lower case, no accents, words only.
-pub(crate) fn words(s: &str) -> Vec<String> {
-    let folded: String = s
-        .to_lowercase()
-        .chars()
-        // An accent written on its own ("u" and a diaeresis).
-        .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        })
-        .collect();
-    folded.split_whitespace().map(String::from).collect()
-}
+pub(crate) use reflex::text::words;
 
 /// Articles and prepositions before a room's name, in the languages of the screen ("in the
 /// kitchen", "allo studio", "nella camera", "im Büro", "de keuken").

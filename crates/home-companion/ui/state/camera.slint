@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The camera and its photos.
+
+export global CameraState {
+    // One photo of the gallery (its own page) and its date.
+    in property <image> photo;
+    in property <string> photo-caption;
+    callback photo-delete();
+    // The camera page (camera.rs): the live mirror, "live" / "starting" / "covered" / "taking",
+    // the countdown's number ("" none), and the gallery's thumbnails, newest first.
+    in property <image> camera-frame;
+    in property <string> camera-state: "starting";
+    in property <string> camera-count;
+    // Under the picture after a shot ("Saved · 16:34"), while the photo is shown in the frame.
+    in property <string> camera-caption;
+    in property <[image]> photo-thumbs: [];
+    callback camera-shoot();
+    callback photo-open(int);
+}

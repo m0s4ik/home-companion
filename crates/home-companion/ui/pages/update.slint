@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Settings → Info: the updates, and one going on.
+
+import { BareButton, Disc, Icon, PrimaryButton, Spinner } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { UpdateState, UpdateStep } from "../state/update.slint";
+
+// An install under way: its steps, each with its sign; the one under way turns, the download has
+// its bar. Nothing in it can be touched.
+component UpdateSteps inherits Rectangle {
+    in property <[UpdateStep]> steps;
+    in property <float> progress: -1;
+    in property <bool> still: false;
+    height: root.steps.length * 76px + 16px;
+    border-radius: 16px;
+    background: Theme.surface;
+    for st[i] in root.steps: Rectangle {
+        y: 8px + i * 76px;
+        height: 76px;
+        width: parent.width;
+        // The sign: done, under way (turning), to do, failed.
+        if st.state == "done": Icon {
+            x: 24px;
+            y: 22px;
+            width: 32px;
+            height: 32px;
+            source: Icons.check-circle-32;
+            color: Theme.accent;
+        }
+        if st.state == "now": Spinner {
+            x: 26px;
+            y: 24px;
+            width: 28px;
+            height: 28px;
+            ink: Theme.text;
+            running: !root.still;
+        }
+        if st.state == "todo": Disc {
+            x: 32px;
+            y: 30px;
+            width: 16px;
+            height: 16px;
+            ring: Theme.text-3;
+        }
+        if st.state == "failed": Icon {
+            x: 24px;
+            y: 22px;
+            width: 32px;
+            height: 32px;
+            source: Icons.alert-circle-32;
+            color: Theme.danger;
+        }
+        Text {
+            x: 80px;
+            y: st.detail != "" ? 12px : 0px;
+            width: parent.width - 104px;
+            height: st.detail != "" ? 30px : parent.height;
+            text: st.label;
+            font-size: Fit.text(22px);
+            color: st.state == "todo" ? Theme.text-3 : st.state == "failed" ? Theme.danger : Theme.text;
+            vertical-alignment: center;
+        }
+        if st.detail != "": Text {
+            x: 80px;
+            y: 42px;
+            width: parent.width - 104px - (st.state == "now" && i == 0 && root.progress >= 0 ? 280px : 0px);
+            text: st.detail;
+            font-size: Fit.text(17px);
+            color: Theme.text-2;
+            overflow: elide;
+        }
+        // The download's bar, on the right of its detail.
+        if st.state == "now" && i == 0 && root.progress >= 0: Rectangle {
+            x: parent.width - 24px - 256px;
+            y: 48px;
+            width: 256px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.surface-2;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.progress;
+                height: parent.height;
+                border-radius: 4px;
+                background: Theme.accent;
+            }
+        }
+    }
+}
+
+export component UpdatePage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.update-title;
+        clock: AppState.clock;
+        back-shown: !UpdateState.update-held;
+        back => {
+            AppState.page = "settings";
+        }
+    }
+    update-state-text := Text {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        text: UpdateState.update-state;
+        font-size: Fit.text(26px);
+        color: UpdateState.update-attention ? Theme.accent : Theme.text;
+        wrap: word-wrap;
+    }
+    // Under the line above, however many lines it takes.
+    update-facts-text := Text {
+        x: Grid.col-x;
+        y: update-state-text.y + update-state-text.preferred-height + 6px;
+        width: Grid.col-width;
+        text: UpdateState.update-facts;
+        font-size: Fit.text(18px);
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    // Release candidates too: a switch under the facts (not while an install runs).
+    property <bool> update-switch-on: UpdateState.update-switch-shown && UpdateState.update-steps.length == 0;
+    update-switch := Group {
+        x: Grid.col-x;
+        y: update-facts-text.y + update-facts-text.preferred-height + 16px;
+        width: Grid.col-width;
+        height: parent.update-switch-on ? 76px : 0px;
+        visible: parent.update-switch-on;
+        Row {
+            y: 0;
+            width: parent.width;
+            first: true;
+            kind: "toggle";
+            icon: Icons.information-28;
+            label: AppState.t.update-prerelease;
+            on: UpdateState.update-prerelease;
+            toggled(v) => {
+                UpdateState.update-prerelease-changed(v);
+            }
+        }
+    }
+    if UpdateState.update-steps.length > 0: UpdateSteps {
+        x: Grid.col-x;
+        y: update-facts-text.y + update-facts-text.preferred-height + 16px;
+        width: Grid.col-width;
+        steps: UpdateState.update-steps;
+        progress: UpdateState.update-progress;
+        still: AppState.still;
+    }
+    if UpdateState.update-steps.length == 0 && UpdateState.update-notes != "": Rectangle {
+        x: Grid.col-x;
+        y: update-switch.y + update-switch.height + (update-switch.height > 0 ? 16px : 0px);
+        width: Grid.col-width;
+        height: Grid.band-y - self.y - (UpdateState.update-sha != "" ? 48px : 16px);
+        border-radius: 16px;
+        background: Theme.surface;
+        clip: true;
+        Flickable {
+            x: 20px;
+            y: 16px;
+            width: parent.width - 40px;
+            height: parent.height - 32px;
+            viewport-height: notes-text.preferred-height;
+            notes-text := Text {
+                width: parent.width;
+                text: UpdateState.update-notes;
+                font-size: Fit.text(20px);
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+    }
+    if UpdateState.update-sha != "": Text {
+        x: Grid.col-x;
+        y: Grid.band-y - 36px;
+        width: Grid.col-width;
+        text: "SHA-256  " + UpdateState.update-sha;
+        font-size: Fit.text(15px);
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    // In the middle alone; on the left when Install takes the middle.
+    BareButton {
+        x: UpdateState.update-install != "" ? AppState.slot-left : AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.refresh-48;
+        label: AppState.t.update-check;
+        enabled: !UpdateState.update-busy;
+        clicked => {
+            UpdateState.update-check();
+        }
+    }
+    if UpdateState.update-install != "": PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.download-44;
+        label: UpdateState.update-install;
+        enabled: !UpdateState.update-busy;
+        spinning: UpdateState.update-busy;
+        clicked => {
+            AppState.dialog = "update";
+        }
+    }
+}
+
+// The install as the Updates page shows it, on a device held to its room and back from the
+// restart (Rust: `Ui::back_after_update`): to look at, with nothing to touch: it goes home by itself.
+export component UpdatingPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.update-title;
+        clock: AppState.clock;
+        back-shown: !UpdateState.update-held;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    updating-state := Text {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        text: UpdateState.update-state;
+        font-size: Fit.text(26px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    updating-facts := Text {
+        x: Grid.col-x;
+        y: updating-state.y + updating-state.preferred-height + 6px;
+        width: Grid.col-width;
+        text: UpdateState.update-facts;
+        font-size: Fit.text(18px);
+        color: Theme.text-3;
+        overflow: elide;
+    }
+    UpdateSteps {
+        x: Grid.col-x;
+        y: updating-facts.y + updating-facts.preferred-height + 16px;
+        width: Grid.col-width;
+        steps: UpdateState.update-steps;
+        progress: UpdateState.update-progress;
+        still: AppState.still;
+    }
+}
+
+export component UpdateResultDialog inherits Dialog {
+    icon: UpdateState.update-result-ok ? Icons.check-circle-48 : Icons.alert-circle-64;
+    icon-color: UpdateState.update-result-ok ? Theme.accent : Theme.danger;
+    title: UpdateState.update-result-title;
+    text: UpdateState.update-result-text;
+    confirm: AppState.t.ok;
+    answered(yes) => {
+        AppState.dialog = "";
+        UpdateState.update-result-seen();
+    }
+}
+
+export component UpdateDialog inherits Dialog {
+    icon: Icons.download-44;
+    title: UpdateState.update-question;
+    text: UpdateState.update-confirm-text;
+    cancel: AppState.t.cancel;
+    confirm: UpdateState.update-install;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            UpdateState.update-install-clicked();
+        }
+    }
+}

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The pad of the PIN and the page of the mode that holds the device to its room.
+
+export global PinState {
+    // The pad, whatever it is open for: how many digits are in, the line under them, or why it
+    // takes none. The digits are Rust's.
+    in property <int> pin-dots: 0;
+    in property <string> pin-message: "";
+    in property <bool> pin-message-bad: false;
+    in property <bool> pin-closed: false;
+    in property <string> pin-closed-big: "";
+    in property <string> pin-closed-text: "";
+    // What the pad over a page is for, when it is not to open one ("" = the usual words).
+    in property <string> pin-why-title: "";
+    in property <string> pin-why-text: "";
+    callback pin-key(string);
+    // Settings → Only its own room: the view ("off", "on", "new", "again"), the room, what is
+    // in the way, the buttons there are, the Settings row's value.
+    in property <string> room-lock-view: "off";
+    in property <string> room-lock-name: "";
+    in property <string> room-lock-trouble: "";
+    in property <bool> room-lock-trouble-bad: true;
+    in property <bool> room-lock-can-turn-on: false;
+    in property <bool> room-lock-can-repair: false;
+    in property <bool> room-lock-can-retry: false;
+    in property <string> room-lock-pin-title: "";
+    in property <string> room-lock-summary: "";
+    callback room-lock-action(string);
+}

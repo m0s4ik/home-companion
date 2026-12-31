@@ -183,14 +183,15 @@ if [ "$(id -u)" != 0 ]; then
 fi
 [ -n "$DRY" ] && say "dry run: nothing is changed"
 
-# Which device this is, from the image's VARIANT_ID (os-release): echo-show-debian writes echo-show-5,
-# thinksmart-view-debian writes none.
+# Which device this is, from the image's VARIANT_ID (os-release): echo-show-debian writes echo-show-5
+# (1st generation) or echo-show-5-gen2, thinksmart-view-debian writes none. The two Echo take the same files; the 2nd
+# generation's system ignores MUTE_BUTTON, its kernel always cuts the microphones by itself.
 # in a subshell: os-release's variables stay out of this script
 # shellcheck disable=SC1091
 VARIANT=$(. /etc/os-release 2>/dev/null && echo "${VARIANT_ID:-}") || VARIANT=
 case "$VARIANT" in
 "" | thinksmart-view) DEVICE=thinksmart ;;
-echo-show-5) DEVICE="echo" ;;
+echo-show-5 | echo-show-5-gen2) DEVICE="echo" ;;
 *) DEVICE=unknown ;;
 esac
 
@@ -671,7 +672,7 @@ if [ -d /etc/nftables.d ] && grep -qs 'nftables.d' /etc/nftables.conf; then
         fi
     fi
 else
-    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012) from the LAN by hand"
+    warn "this system's firewall does not include /etc/nftables.d/*.nft (thinksmart-view-debian before v0.3-rc2): open TCP 8124, 8125, 10700, 10701 (and AirPlay TCP 6010-6011, UDP 6010-6012; Music Assistant TCP 8928) from the LAN by hand"
 fi
 
 # An upgrade is whole from here on: whatever stops the rest leaves the new version, not half of each

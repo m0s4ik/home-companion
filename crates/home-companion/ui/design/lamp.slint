@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The lamp over the character, lit while the microphone is off.
+
+import { Fit } from "tokens.slint";
+
+// The lamp lit while the microphone is off: its picture, and its box over the character in heights
+// of it (from its middle and its top). Set by Rust, as bright as it is at the moment and its cord
+// where the hand has it; out (or a character without one) there is no picture, nothing is drawn.
+export global Lamp {
+    in-out property <image> picture;
+    in-out property <float> left;
+    in-out property <float> top;
+    in-out property <float> across;
+    in-out property <float> down;
+}
+
+// The lamp over a character drawn `tall` high, centred on `cx`, from `top` down.
+export component CharacterLamp inherits Image {
+    in property <length> cx;
+    in property <length> top;
+    in property <length> tall;
+    x: root.cx + Lamp.left * root.tall;
+    y: root.top + Lamp.top * root.tall;
+    width: Fit.snap(Lamp.across * root.tall);
+    height: Fit.snap(Lamp.down * root.tall);
+    source: Fit.shown(Lamp.picture, self.width, self.height, 0px, false);
+    image-fit: fill;
+    visible: Lamp.picture.width > 0;
+}

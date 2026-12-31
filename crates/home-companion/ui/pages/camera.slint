@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The camera, one photo, the gallery.
+
+import { BareButton, PrimaryButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { PageHeader } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { CameraState } from "../state/camera.slint";
+
+// The camera's frame (4:3, the photo's shape): the live mirror or a photo, a notice instead
+// when there is no picture, the countdown's number over it, the shot's flash, a line on it.
+component PhotoFrame inherits Rectangle {
+    in property <image> picture;
+    in property <bool> live;
+    in property <bool> shown;
+    in property <string> notice;
+    in property <string> count;
+    in property <bool> flash;
+    in property <string> caption;
+    width: 640px;
+    height: 480px;
+    border-radius: 20px;
+    clip: true;
+    background: Theme.surface;
+    if root.shown: Image {
+        width: Fit.fill(parent.width);
+        height: Fit.fill(parent.height);
+        // Not the live picture, many times a second.
+        source: root.live ? root.picture : Fit.shown(root.picture, self.width, self.height, 20px, false);
+        image-fit: cover;
+    }
+    if root.notice != "": Text {
+        x: 32px;
+        width: parent.width - 64px;
+        height: parent.height;
+        text: root.notice;
+        font-size: Fit.text(26px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.count != "": Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.count;
+        font-size: Fit.text(220px);
+        font-weight: 700;
+        color: Theme.text;
+        stroke: Theme.bg.with-alpha(0.6);
+        stroke-width: 4px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.flash: Rectangle {
+        background: #ffffffcc;
+    }
+    if root.caption != "": Rectangle {
+        y: parent.height - self.height - 20px;
+        x: (parent.width - self.width) / 2;
+        height: 48px;
+        width: caption-text.preferred-width + 40px;
+        border-radius: 24px;
+        background: Theme.bg.with-alpha(0.75);
+        caption-text := Text {
+            x: 20px;
+            height: parent.height;
+            text: root.caption;
+            font-size: Fit.text(20px);
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The camera: the live picture as a mirror in the column (Alfred stays on his third),
+// a countdown over it, Shoot in the middle of the band, the gallery on its left. The photo
+// just taken shows in the same frame for a moment, its line on it.
+export component CameraPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.camera;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    PhotoFrame {
+        x: Grid.col-x + (Grid.col-width - self.width) / 2;
+        y: Grid.page-y;
+        picture: CameraState.camera-frame;
+        live: CameraState.camera-state == "live";
+        shown: CameraState.camera-state == "live" || CameraState.camera-state == "taking" || CameraState.camera-state == "photo";
+        notice: CameraState.camera-state == "covered" ? AppState.t.camera-covered
+            : CameraState.camera-state == "failed" ? CameraState.camera-caption
+            : CameraState.camera-state == "starting" ? AppState.t.camera-starting : "";
+        count: CameraState.camera-count;
+        flash: CameraState.camera-state == "taking";
+        caption: CameraState.camera-state == "photo" ? CameraState.camera-caption : "";
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.image-multiple-48;
+        label: AppState.t.photos;
+        clicked => {
+            AppState.page = "photos";
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        // During the countdown it stops it.
+        icon: CameraState.camera-count != "" ? Icons.close-48 : Icons.camera-44;
+        label: CameraState.camera-count != "" ? AppState.t.cancel : AppState.t.camera-shoot;
+        enabled: CameraState.camera-state == "live";
+        clicked => {
+            CameraState.camera-shoot();
+        }
+    }
+}
+
+// One photo of the gallery: the same frame as the camera, its date as the title, Delete
+// in the middle of the band (asked first).
+export component PhotoPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: CameraState.photo-caption;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "photos";
+        }
+    }
+    PhotoFrame {
+        x: Grid.col-x + (Grid.col-width - self.width) / 2;
+        y: Grid.page-y;
+        picture: CameraState.photo;
+        shown: true;
+    }
+    BareButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.delete-48;
+        label: AppState.t.photo-delete;
+        clicked => {
+            AppState.dialog = "photo-delete";
+        }
+    }
+}
+
+// The gallery: the photos kept, three to a row, newest first; a tap shows one whole.
+export component PhotosPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.photos;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "camera";
+        }
+    }
+    if CameraState.photo-thumbs.length == 0: Text {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        text: AppState.t.photos-empty;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.band-y - Grid.page-y - 16px;
+        viewport-height: ceil(CameraState.photo-thumbs.length / 3) * (192px + 16px);
+        for th[i] in CameraState.photo-thumbs: Rectangle {
+            x: mod(i, 3) * (self.width + 20px);
+            y: floor(i / 3) * (192px + 16px);
+            width: (Grid.col-width - 40px) / 3;
+            height: 192px;
+            border-radius: 12px;
+            clip: true;
+            background: Theme.surface;
+            Image {
+                width: Fit.fill(parent.width);
+                height: Fit.fill(parent.height);
+                source: Fit.shown(th, self.width, self.height, 12px, false);
+                image-fit: cover;
+            }
+            TouchArea {
+                clicked => {
+                    CameraState.photo-open(i);
+                }
+            }
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.camera-44;
+        label: AppState.t.camera;
+        clicked => {
+            AppState.page = "camera";
+        }
+    }
+}
+
+export component PhotoDeleteDialog inherits Dialog {
+    icon: Icons.delete-48;
+    title: AppState.t.photo-delete-question;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.photo-delete;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            CameraState.photo-delete();
+        }
+    }
+}

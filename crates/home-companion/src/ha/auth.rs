@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -208,6 +208,66 @@ pub fn http_bytes(
     max: usize,
     timeout: Duration,
 ) -> io::Result<(u16, Vec<u8>)> {
+    let s = ask(url, method, path, bearer, body, timeout)?;
+    let mut raw = Vec::new();
+    s.take(max as u64 + 1).read_to_end(&mut raw)?;
+    if raw.len() > max {
+        return Err(too_large());
+    }
+    parse_response(&raw)
+}
+
+/// A GET whose whole answer comes within `limit` (above, `timeout` is of each read: a server that
+/// sends a byte now and then holds it for as long as it likes), given up as soon as `stop` says so.
+pub fn http_within(
+    url: &str,
+    path: &str,
+    bearer: &str,
+    max: usize,
+    limit: Duration,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<(u16, Vec<u8>)> {
+    let end = Instant::now() + limit;
+    let mut s = ask(url, "GET", path, Some(bearer), None, limit)?;
+    s.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut raw = Vec::new();
+    let mut part = [0u8; 16 << 10];
+    loop {
+        if stop() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "given up"));
+        }
+        if Instant::now() >= end {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "no whole answer"));
+        }
+        match s.read(&mut part) {
+            Ok(0) => return parse_response(&raw),
+            Ok(n) if raw.len() + n > max => return Err(too_large()),
+            Ok(n) => raw.extend_from_slice(&part[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "response too large")
+}
+
+/// The request sent; its answer is still to be read.
+fn ask(
+    url: &str,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<(&str, &[u8])>,
+    timeout: Duration,
+) -> io::Result<TcpStream> {
     let ep = super::endpoint(url).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
     let base = ep.path.trim_end_matches("/api/websocket");
     let host = if ep.host.contains(':') {
@@ -241,15 +301,7 @@ pub fn http_bytes(
         req.extend_from_slice(b);
     }
     s.write_all(&req)?;
-    let mut raw = Vec::new();
-    s.take(max as u64 + 1).read_to_end(&mut raw)?;
-    if raw.len() > max {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "response too large",
-        ));
-    }
-    parse_response(&raw)
+    Ok(s)
 }
 
 fn parse_response(raw: &[u8]) -> io::Result<(u16, Vec<u8>)> {
@@ -273,24 +325,9 @@ fn parse_response(raw: &[u8]) -> io::Result<(u16, Vec<u8>)> {
     });
     let mut body = raw[end + 4..].to_vec();
     if chunked {
-        body = dechunk(&body).ok_or_else(|| bad("bad chunked body"))?;
+        body = httpd::dechunk(&body).ok_or_else(|| bad("bad chunked body"))?;
     }
     Ok((status, body))
-}
-
-fn dechunk(mut b: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n")?;
-        let size = std::str::from_utf8(&b[..eol]).ok()?;
-        let size = usize::from_str_radix(size.split(';').next()?.trim(), 16).ok()?;
-        b = &b[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        out.extend_from_slice(b.get(..size)?);
-        b = b.get(size + 2..)?;
-    }
 }
 
 /// Home Assistant's answer to `/auth/token` as tokens. `refresh_token` is kept when the answer

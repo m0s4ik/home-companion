@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The first start: the language, Home Assistant found, and linked from a phone.
+
+import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, Separator, Step } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { SettingsState } from "../state/settings.slint";
+import { SetupState } from "../state/setup.slint";
+
+// A row of the setup page: an icon on the first line, the text wrapping under itself.
+component SetupRow inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> color;
+    // Words for sentences; anywhere for an address (a DNS name is one long word).
+    in property <TextWrap> wrap: word-wrap;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 4px;
+        Icon {
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: root.color;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: root.color;
+        wrap: root.wrap;
+        min-height: 36px;
+        vertical-alignment: center;
+    }
+}
+
+// First start, 1: the language (none in the configuration, none chosen yet). The
+// character on his stage, "Welcome" in each language, one big button per language named in
+// itself; a tap applies it at once (as Settings → Language) and goes on.
+export component WelcomePage inherits Rectangle {
+    // Title, a grey line under it and the content from 140 px: the same on the three pages of
+    // the first start (this one, Home Assistant, the QR link).
+    Text {
+        x: Grid.col-x;
+        y: 36px;
+        width: Grid.col-width - 168px;
+        text: AppState.character-name;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 84px;
+        width: Grid.col-width;
+        text: SetupState.welcome-title;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: 140px;
+        width: Grid.col-width;
+        height: 776px - self.y;
+        content-height: max(self.height, welcome-group.height);
+        welcome-group := Group {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: SetupState.welcome-rows.length * 88px;
+            for l[i] in SetupState.welcome-rows: Rectangle {
+                y: i * 88px;
+                width: parent.width;
+                height: 88px;
+                background: welcome-touch.pressed ? Theme.surface-2 : transparent;
+                if i > 0: Separator {
+                    y: 0;
+                    width: parent.width - 72px;
+                }
+                Icon {
+                    x: 24px;
+                    y: 30px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.translate-28;
+                    color: Theme.accent;
+                }
+                Text {
+                    x: 72px;
+                    width: parent.width - 72px - 64px;
+                    height: parent.height;
+                    text: l.name;
+                    font-size: Fit.text(28px);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Icon {
+                    x: parent.width - 52px;
+                    y: 30px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+                welcome-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        SettingsState.language-chosen(l.code);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// First start, 2: Home Assistant (no address in the configuration, none picked yet),
+// found on the network over mDNS (crates/home-companion/src/ha/discover.rs). One row per
+// instance (its name and address); a tap saves it and the body restarts with it, then the
+// QR link page follows. Band: the language · Search again (gold) · Later.
+export component FindPage inherits Rectangle {
+    Text {
+        x: Grid.col-x;
+        y: 36px;
+        width: Grid.col-width;
+        text: AppState.t.find-title;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 84px;
+        width: Grid.col-width;
+        text: SetupState.find-state == "searching" ? AppState.t.find-searching
+            : SetupState.find-state == "found" ? AppState.t.find-found
+            : SetupState.find-state == "none" ? AppState.t.find-none : "";
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    if SetupState.find-state == "searching": Rectangle {
+        x: Grid.col-cx - 120px;
+        y: 360px;
+        width: 240px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.line;
+        clip: true;
+        Rectangle {
+            x: AppState.still ? 80px : (mod(animation-tick() / 1ms, 1400) / 1400) * (parent.width + self.width) - self.width;
+            width: 80px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+    }
+    if SetupState.find-state == "found": Flickable {
+        x: Grid.col-x;
+        y: 140px;
+        width: Grid.col-width;
+        // Room for the line under the rows, when there is one.
+        height: SetupState.find-line != "" ? min(found-group.height, 312px) : 600px - self.y;
+        content-height: max(self.height, found-group.height);
+        found-group := Group {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: SetupState.find-rows.length * 104px;
+            for f[i] in SetupState.find-rows: Rectangle {
+                y: i * 104px;
+                width: parent.width;
+                height: 104px;
+                background: found-touch.pressed ? Theme.surface-2 : transparent;
+                if i > 0: Separator {
+                    y: 0;
+                    width: parent.width - 72px;
+                }
+                Icon {
+                    x: 24px;
+                    y: 22px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.view-dashboard-28;
+                    color: f.usable ? Theme.accent : Theme.text-3;
+                }
+                Text {
+                    x: 72px;
+                    y: 16px;
+                    width: parent.width - 72px - 64px;
+                    text: f.name;
+                    font-size: Fit.text(28px);
+                    color: f.usable ? Theme.text : Theme.text-2;
+                    overflow: elide;
+                }
+                Text {
+                    x: 72px;
+                    y: 56px;
+                    width: parent.width - 72px - 64px;
+                    text: f.url;
+                    font-size: Fit.text(24px);
+                    color: Theme.text-2;
+                    overflow: elide;
+                }
+                if f.usable: Icon {
+                    x: parent.width - 52px;
+                    y: 38px;
+                    width: 28px;
+                    height: 28px;
+                    source: Icons.chevron-right-28;
+                    color: Theme.text-3;
+                }
+                found-touch := TouchArea {
+                    enabled: f.usable;
+                    clicked => {
+                        Feedback.tap();
+                        SetupState.find-pick(f.url);
+                    }
+                }
+            }
+        }
+    }
+    if SetupState.find-line != "" && SetupState.find-state != "saving": VerticalLayout {
+        x: Grid.col-x;
+        y: 140px + (SetupState.find-state == "found" ? min(SetupState.find-rows.length * 104px, 312px) + 24px : 0px);
+        width: Grid.col-width;
+        height: Grid.band-y - 20px - self.y;
+        alignment: start;
+        SetupRow {
+            icon: SetupState.find-state == "saving" ? Icons.check-28 : Icons.information-28;
+            text: SetupState.find-line;
+            color: SetupState.find-state == "saving" ? Theme.accent : Theme.text-2;
+        }
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.translate-48;
+        label: SettingsState.language-name;
+        enabled: SetupState.find-state != "saving";
+        clicked => {
+            SettingsState.language-back = "find-ha";
+            AppState.page = "language";
+        }
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        spinning: SetupState.find-state == "searching" && !AppState.still;
+        enabled: SetupState.find-state == "found" || SetupState.find-state == "none";
+        icon: Icons.refresh-44;
+        label: AppState.t.find-again;
+        clicked => {
+            SetupState.find-search();
+        }
+    }
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.close-48;
+        label: AppState.t.later;
+        leaves: true;
+        enabled: SetupState.find-state != "saving";
+        clicked => {
+            SetupState.setup-later();
+            AppState.page = "home";
+        }
+    }
+}
+
+// Link Home Assistant (Settings → Home Assistant, or the first start without a token).
+// The code opens Home Assistant's authorisation page on the phone; once confirmed there, the
+// body gets its tokens (design.md section 8, crates/home-companion/src/ha/link.rs).
+export component SetupPage inherits Rectangle {
+    Text {
+        x: Grid.col-x;
+        y: 36px;
+        text: AppState.t.setup-title;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+    }
+    Text {
+        x: Grid.col-x;
+        y: 84px;
+        text: AppState.t.setup-subtitle;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+    }
+    // The code: dark modules on ivory (phones read light-on-dark codes poorly).
+    Rectangle {
+        x: Grid.col-x;
+        y: 140px;
+        width: 296px;
+        height: 296px;
+        border-radius: 16px;
+        background: Theme.text;
+        Image {
+            x: 16px;
+            y: 16px;
+            width: Fit.snap(264px);
+            height: Fit.snap(264px);
+            source: Fit.shown(SetupState.setup-qr, self.width, self.height, 0px, true);
+            image-rendering: pixelated;
+            opacity: SetupState.setup-linked ? 0.25 : 1.0;
+        }
+    }
+    Step {
+        x: Grid.col-x + 336px;
+        y: 148px;
+        width: Grid.col-x + Grid.col-width - self.x;
+        number: "1";
+        text: AppState.t.setup-step1;
+        done: SetupState.setup-linked;
+    }
+    Step {
+        x: Grid.col-x + 336px;
+        y: 260px;
+        width: Grid.col-x + Grid.col-width - self.x;
+        number: "2";
+        text: AppState.t.setup-step2;
+        done: SetupState.setup-linked;
+    }
+    Step {
+        x: Grid.col-x + 336px;
+        y: 372px;
+        width: Grid.col-x + Grid.col-width - self.x;
+        number: "3";
+        text: AppState.t.setup-step3;
+        done: SetupState.setup-linked;
+    }
+    // Three rows under the code and the steps, across both columns, each as tall as its text:
+    // Wi-Fi (the network's name), Home Assistant's address (a long DNS name wraps), how the
+    // link went.
+    VerticalLayout {
+        x: Grid.col-x;
+        y: 476px;
+        width: Grid.col-width;
+        height: Grid.band-y - 476px;
+        spacing: 8px;
+        alignment: start;
+        if SetupState.setup-wifi != "": SetupRow {
+            icon: Icons.wifi-28;
+            text: SetupState.setup-wifi;
+            color: Theme.text-2;
+        }
+        if SetupState.setup-ha != "": SetupRow {
+            icon: Icons.view-dashboard-28;
+            text: SetupState.setup-ha;
+            color: Theme.text-2;
+            wrap: char-wrap;
+        }
+        if SetupState.setup-status != "": SetupRow {
+            icon: SetupState.setup-linked ? Icons.check-28 : Icons.information-28;
+            text: SetupState.setup-status;
+            color: SetupState.setup-linked ? Theme.accent : Theme.danger;
+        }
+    }
+    BareButton {
+        x: AppState.slot-left;
+        y: Grid.band-y;
+        icon: Icons.translate-48;
+        label: SettingsState.language-name;
+        clicked => {
+            SettingsState.language-back = "setup";
+            AppState.page = "language";
+        }
+    }
+    if SetupState.setup-search && !SetupState.setup-linked: BareButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.refresh-48;
+        label: AppState.t.find-again;
+        clicked => {
+            AppState.page = "find-ha";
+        }
+    }
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.close-48;
+        label: SetupState.setup-linked ? AppState.t.close : AppState.t.later;
+        leaves: true;
+        clicked => {
+            if !SetupState.setup-linked {
+                SetupState.setup-later();
+            }
+            AppState.page = "home";
+        }
+    }
+}

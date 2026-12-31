@@ -63,22 +63,7 @@ pub fn result_request(id: i64, result: Value) -> Value {
 /// trailing "radio" (or "the") left out ("Radio Example" and "Example Radio" are "example");
 /// a name of only such words keeps them.
 pub fn name_words(s: &str) -> Vec<String> {
-    let folded: String = s
-        .to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ò' | 'ó' | 'ô' | 'ö' | 'õ' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ñ' => 'n',
-            'ç' => 'c',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        })
-        .collect();
-    let all: Vec<String> = folded.split_whitespace().map(String::from).collect();
+    let all = reflex::text::words(s);
     let filler = |w: &str| matches!(w, "radio" | "the");
     let mut w: &[String] = &all;
     while w.first().is_some_and(|x| filler(x)) {

@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Levels and what plays: the bar under the music, the volume, the control center's tiles.
+
+import { Disc, Feedback, GlyphButton, Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
+
+// A level the finger drags (volume, brightness): the filled part warm, the icon and the value
+// inside the bar, 72 px tall so it is easy to hit from the sofa.
+export component LevelBar inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <int> level;
+    in property <string> value;
+    in property <bool> dim: false;
+    callback changed(int);
+    height: 72px;
+    border-radius: 36px;
+    background: Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
+        height: parent.height;
+        border-radius: 36px;
+        background: root.dim ? Theme.surface-2 : Theme.accent-deep;
+    }
+    Icon {
+        x: 24px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.dim ? Theme.text-3 : Theme.accent;
+    }
+    // A name inside the bar, after the icon (or in its place without one): a sound's.
+    if root.label != "": Text {
+        x: root.icon.width > 0 ? 64px : 24px;
+        width: parent.width - self.x - 24px - 72px;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(23px);
+        color: root.dim ? Theme.text-2 : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: parent.width - 24px - self.width;
+        width: 120px;
+        height: parent.height;
+        text: root.value;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(24px);
+        color: root.dim ? Theme.text-3 : Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    // Only a finger that pressed here moves it: not the pull that opened the control center
+    // passing over it, nor a hover.
+    touch := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.changed(round(clamp(self.mouse-x / self.width, 0, 1) * 100));
+            }
+        }
+    }
+}
+
+// The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
+// mirrored screen's bottom bar and the music page's, so they look the same). The Radio page's
+// has a stop key too, before the others (`stoppable`): AirPlay is stopped from the phone.
+export component MusicBar inherits Rectangle {
+    in property <string> source;
+    // Where the sound comes from: AirPlay (the default), the radio.
+    in property <image> icon: Icons.cast-connected-28;
+    // A title and a second line in place of the source (the music page may show them here).
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> paused;
+    in property <bool> stoppable;
+    // A key that would do nothing is not there.
+    in property <bool> has-previous: true;
+    in property <bool> has-next: true;
+    // The device volume in place of the icon and the source (the Radio page: the radio plays on
+    // the device's own volume; off for AirPlay, where the phone owns it).
+    in property <bool> volume-shown: false;
+    in property <int> volume;
+    callback volume-changed(int);
+    callback poked();
+    callback stop();
+    callback previous();
+    callback toggle();
+    callback next();
+    // The width the keys take at the right.
+    property <length> keys: root.stoppable ? 320px : 248px;
+    width: Grid.col-width - 48px;
+    height: 88px;
+    border-radius: 44px;
+    background: Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    TouchArea {
+        clicked => {
+            root.poked();
+        }
+    }
+    if !root.volume-shown: Icon {
+        x: 24px;
+        y: 30px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: Theme.accent;
+    }
+    // As tall as the play key, 16 px clear of the first key.
+    if root.volume-shown: LevelBar {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 8px - root.keys - 4px;
+        icon: root.volume == 0 ? Icons.volume-off-28
+            : root.volume >= 67 ? Icons.volume-high-28
+            : root.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        level: root.volume;
+        value: root.volume + "%";
+        changed(v) => {
+            root.volume-changed(v);
+        }
+    }
+    if root.title == "" && !root.volume-shown: Text {
+        x: 64px;
+        width: parent.width - 64px - root.keys;
+        height: parent.height;
+        text: root.source;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.title != "": Text {
+        x: 64px;
+        y: 14px;
+        width: parent.width - 64px - root.keys;
+        text: root.title;
+        font-size: Fit.text(26px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.title != "": Text {
+        x: 64px;
+        y: 48px;
+        width: parent.width - 64px - root.keys;
+        text: root.detail;
+        font-size: Fit.text(20px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    if root.stoppable: GlyphButton {
+        x: parent.width - 308px;
+        y: 12px;
+        icon: Icons.stop-36;
+        clicked => {
+            root.stop();
+        }
+    }
+    GlyphButton {
+        x: parent.width - 236px;
+        y: 12px;
+        visible: root.has-previous;
+        icon: Icons.skip-previous-36;
+        clicked => {
+            root.previous();
+        }
+    }
+    Disc {
+        x: parent.width - 164px;
+        y: 8px;
+        width: 72px;
+        height: 72px;
+        fill: play-touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+        ring: Theme.accent.with-alpha(0.9);
+        Icon {
+            x: 22px;
+            y: 22px;
+            width: 28px;
+            height: 28px;
+            source: root.paused ? Icons.play-28 : Icons.pause-28;
+            color: Theme.text;
+        }
+        play-touch := TouchArea {
+            clicked => {
+                Feedback.tap();
+                root.toggle();
+            }
+        }
+    }
+    GlyphButton {
+        x: parent.width - 80px;
+        y: 12px;
+        visible: root.has-next;
+        icon: Icons.skip-next-36;
+        clicked => {
+            root.next();
+        }
+    }
+}
+
+// The volume HUD (volume keys, 2 s): next to the keys, on the desk side of the screen; at 270
+// degrees the keys are on the top edge near the right corner, so it sits top right and grows
+// towards Vol+. Never over the action band or the stage.
+export component VolumeHud inherits Rectangle {
+    in property <int> level: 40;
+    width: 360px;
+    height: 56px;
+    border-radius: self.height / 2;
+    background: Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    Icon {
+        x: 20px;
+        y: 14px;
+        width: 28px;
+        height: 28px;
+        source: root.level == 0 ? Icons.volume-off-28
+            : root.level >= 67 ? Icons.volume-high-28
+            : root.level >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+        color: Theme.text;
+    }
+    property <length> track-x: 64px;
+    property <length> track-width: self.width - self.track-x - 96px;
+    Rectangle {
+        x: root.track-x;
+        y: 25px;
+        width: root.track-width;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.line;
+    }
+    Rectangle {
+        x: root.track-x;
+        y: 25px;
+        width: max(self.height, root.track-width * clamp(root.level, 0, 100) / 100);
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.accent;
+    }
+    Text {
+        x: parent.width - 20px - self.width;
+        width: 68px;
+        height: parent.height;
+        text: root.level + "%";
+        font-family: "Inter Tnum";
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+// The control center's tile (pulled down from the top of the desk): what is on is gold, a tap
+// switches it or opens its page.
+export component ControlTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> status;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    // A tile that only tells (Wi-Fi): no touch, not greyed.
+    in property <bool> tappable: true;
+    // Three rows instead of two: 100 px tall, the lines closer.
+    in property <bool> compact: false;
+    callback clicked();
+    width: 208px;
+    height: root.compact ? 100px : 120px;
+    border-radius: Grid.tile-radius;
+    background: touch.pressed ? Theme.surface-2 : root.on ? Theme.accent-deep : Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: root.on ? Theme.accent.with-alpha(0.35) : Theme.line;
+    Icon {
+        x: 20px;
+        y: root.compact ? 14px : 18px;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        color: !root.enabled ? Theme.text-3.with-alpha(0.5) : root.on ? Theme.accent : Theme.text-2;
+    }
+    Text {
+        x: 20px;
+        y: root.compact ? 48px : 58px;
+        width: parent.width - 32px;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.enabled ? Theme.text : Theme.text-3;
+        overflow: elide;
+    }
+    Text {
+        x: 20px;
+        y: root.compact ? 72px : 86px;
+        width: parent.width - 32px;
+        text: root.status;
+        font-size: Fit.text(20px);
+        color: root.on ? Theme.accent : Theme.text-3;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled && root.tappable;
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}

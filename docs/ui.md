@@ -4,8 +4,9 @@
 # The body's screen: the quiet desk
 
 The visual system of the companion screen and the specification of what is built:
-`crates/spike-ui/ui/companion.slint` (the screens), `crates/spike-ui/ui/casa.slint` (Home Assistant's view),
-`crates/spike-ui/ui/design/` (tokens, components, icons) and `crates/home-companion/src/ui/` (the data). Golden
+`crates/home-companion/ui/companion.slint` (the window), `crates/home-companion/ui/pages/` (the pages and the dialogs, by
+subject; `casa.slint` is Home Assistant's view), `crates/home-companion/ui/state/` (what Rust gives them),
+`crates/home-companion/ui/design/` (tokens, components, icons) and `crates/home-companion/src/ui/` (the data). Golden
 screenshots of every screen: `crates/home-companion/fixtures/golden/` (`home-companion --simulator --state <name>`,
 the names are in `crates/home-companion/tools/shoot-golden.sh`). The rest of the design is in [design.md](design.md).
 
@@ -93,7 +94,7 @@ favourite and a station to keep (filled glyphs only: no outline heart), `widgets
 `Path` stays only for shapes that are data (the timer ring, the curves) and for the board's tiles, whose icons are
 the user's choice among the whole set (§7): drawn from their path data at their size.
 
-## 5. Components (`design/components.slint`)
+## 5. Components (`design/`)
 
 `Icon`, `BareButton`, `PrimaryButton` (96 px disc; `stop` draws the square; Stop takes the state colour),
 `PillButton` (64 px; gold only in dialogs), `RingButton`, `GlyphButton`, `Toggle`, `TimerRing` (empties clockwise from
@@ -105,7 +106,7 @@ pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their t
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
 `ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
-The **intercom** is a `Dialog` without a veil (`intercom-*` properties, texts in `ui/mod.rs` `IntercomWindow`): Alfred
+The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/views.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
 A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
 its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
@@ -139,7 +140,14 @@ its ring and the gold fill) and No stays a target that wins.
   need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, (3) timers, soonest first, at most
   two (more become one "+N timers" card that opens the timers page), (4) the next alarm within a day, (5) the next
   reminder, (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes (opens Conversations).
-  A tap on a card opens what it belongs to.
+  A tap on a card opens what it belongs to. A card of Home Assistant with a `camera` (automations.md) is two cards and
+  their gap high (`HouseCameraCard`): the picture whole in a 292 x 164 frame on the left, title and text beside it,
+  **OK** bottom right; one at a time, first among Home Assistant's, an ordinary card where one place is left.
+- **A camera of the house** (`page == "house-camera"`, `ui/pages/house-camera.slint`, `--state camera-page`): that card
+  touched, or a camera asked by voice where there is no Home Assistant view. Header with the card's title (cut before the
+  clock), the picture whole in a 16:9 frame, **OK** in the middle
+  of the band when there is a card. No picture yet: the camera's sign and "One moment…", then "The camera is not
+  answering." A picture older than five seconds goes: what is on the screen is always of now.
 - **Widget** (`crates/home-companion/src/ui/widgets.rs`, `WidgetPanel`): one panel under the cards (their own gap: cards and
   widget are one column from the date down, what is left stays free above the action band) that turns
   through what is around the house, up to eight pages in the user's order: **Coming up** (reminders and calendar
@@ -279,7 +287,8 @@ its ring and the gold fill) and No stays a target that wins.
   try again; home after 6 s. A conversation is drawn over any page and leaves it as it was.
 - **Timer or alarm finished**: takes over everything (Home Assistant's view too, which comes back afterwards):
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
-  stop"; band "+1 minute" (a new local timer of one minute with the same name) and Stop, with a ring that breathes.
+  stop"; band "+1 minute" (each timer that rings again for a minute, with its own name; for an alarm "Snooze 10 min", as long as
+  chosen) and Stop, with a ring that breathes.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
 - **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
@@ -296,7 +305,9 @@ its ring and the gold fill) and No stays a target that wins.
   on the device (`<state_dir>/conversations.json`, mode 600), the last 7 days or 50 exchanges; Settings → "Keep
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
-  ALARMS rows (time, days, switch, delete); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
+  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
+  the alarm: off, 15 or 30 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
@@ -305,15 +316,16 @@ its ring and the gold fill) and No stays a target that wins.
 - **Settings** (grouped rows, scrolling): the character's group (Language → its page, Keep
   conversations, "Answers to his name" with − and +: Less often · Normal · More often, a step around the wake word's
   cutoff — the configuration's `wake_word.cutoff`, else the model's — of +0.02 or −0.04, applied at once and kept in
-  settings.toml; the log's near misses tell which one a voice needs; Conversation mode, a switch, off by default: after
+  settings.toml; the log's near misses tell which one a voice needs; "Listening sound" with − and +: Always · Automatic
+  · Never, `listen_sound` in settings.toml, Automatic at first, on the browser panel too; Conversation mode, a switch, off by default: after
   every spoken answer of Home Assistant (not a reflex's, nor with the microphone off) the microphone opens again
   without the wake word for `[conversation] follow_up_seconds`, and
   a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
   (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
   `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A running timer or an alarm wakes him by
-  itself." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
-- **Only its own room** (Settings, `room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
+  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes
+  him." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
+- **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not
   taken it, turned on or off. Only on the screen, not in the browser panel nor sent to the remote screen.
@@ -332,6 +344,12 @@ its ring and the gold fill) and No stays a target that wins.
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
   open **Radio**, and the Music page (still reachable) shows "Radio · <station>" with the radio's icon in its bar.
+  Music Assistant's music is on this page too, without the previous and next keys its server does not take.
+- **Music Assistant** (`page == "player"`, `ui/screen/player_ui.rs`, from Settings → Device): the switch, a line in
+  `text-3` (off: what it does; on: whether a server can find it, and under which name), "Who may play here" with a
+  Forget each (two touches, 3 s, as Revoke). The question about a new server is the dialog `player-ask` (its name in
+  `accent` on one line, elided; No · Yes, which answer after 0.7 s), the PIN pad when held to its room. It opens only
+  over a quiet screen and leaves it to anything that rings, speaks or calls, to come back after.
 - **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
   ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
   failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
@@ -413,6 +431,10 @@ its ring and the gold fill) and No stays a target that wins.
   animations ([characters/README.md](../characters/README.md)) it falls asleep (`fall_asleep`), then breathes once a
   minute (`sleeping`, nothing redraws in between), and a touch or the morning plays `wake_from_sleep` before the
   home. A touch shows the normal home for the awake time; the backlight never goes above the night levels.
+- **Light before the alarm** (off by default): the night's layout, by day too, and over it a sun that comes up behind the
+  bottom edge of the column: a dark red glow, then orange, at the alarm a pale gold that fills the column. The clock and
+  its line go from `night` to `text`. The character sleeps on; little of the glow falls on him. One step every five
+  seconds.
 - **Screen off**: Vol+ with Vol− (outside Home Assistant's view) puts the backlight to 0 until a touch, a key, the
   wake word or a finished timer; a key press that only wakes the screen is not a volume step.
 - **Volume**: a 360 x 56 HUD **top right**, next to the keys (on the ThinkSmart View, mounted at 270 degrees, they are
@@ -425,7 +447,7 @@ its ring and the gold fill) and No stays a target that wins.
   (brightness "Auto" while it follows the light sensor).
 - **The microphone off**: "Microphone off" over the clock (its icon on the compact home), and on every page with the
   character its lamp (`[lamp]` in character.toml), always at the same place over the figure: `CharacterLamp` in
-  `design/components.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
+  `design/lamp.slint`. On the home the character pulls the cord and the lamp changes at the pull; elsewhere it
   changes by itself (`Sequencer::set_lamp`, `ui/anim.rs`). Either way its light comes in 6 frames and goes in 5, the
   glow later and sooner; out, nothing of it is drawn. `ui/lamp.rs` puts its layers together (lamp, glow, cord) into one
   small picture, only when the light or the hand on the cord changes.
@@ -435,7 +457,7 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
-- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `later.slint`): what is still
+- **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `design/later.slint`): what is still
   to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
   them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
   three lines at most; when, how often and the room it was asked in, 20 `text-3`; what went wrong, 20 in `danger`) with

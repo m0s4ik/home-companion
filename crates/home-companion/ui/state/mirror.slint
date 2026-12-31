@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// A phone's screen shown on this one.
+
+import { Grid } from "../design/tokens.slint";
+import { AppState } from "app.slint";
+
+export global MirrorState {
+    // ---- Screen mirroring (AirPlay from a phone or a tablet; crates/home-companion/src/ui/mirror.rs): a
+    // session is on, the sender's name, its video (set by the transport on the UI thread) and
+    // that video's size in pixels (the sender's aspect ratio, at most 1280x800; it changes when
+    // the sender rotates). The page is `page == "mirror"`.
+    in property <bool> mirror-active: false;
+    in property <string> mirror-source;
+    in property <image> mirror-frame;
+    in property <length> mirror-frame-width: 368px;
+    in property <length> mirror-frame-height: 800px;
+    // The controls over a video that fills the screen are shown (Rust hides them 4 s after the
+    // last touch: mirror-poked).
+    in-out property <bool> mirror-chrome: false;
+    // The demos: the opening frozen at this point (0..1), animated below 0.
+    in property <float> mirror-freeze: -1;
+    // A touch on the mirroring page: its controls come up (or stay) for a while.
+    callback mirror-poked();
+    callback mirror-stop();
+    // The mirrored screen is on: only a ringing timer, a due reminder or the start-up take its
+    // place (a conversation is drawn over it, small).
+    out property <bool> mirroring: root.mirror-active && AppState.page == "mirror" && !AppState.ringing
+        && !AppState.noticing && !AppState.starting;
+    // The video centred, as large as it fits without distortion (whole pixels).
+    out property <float> mirror-scale: min(Grid.screen-width / max(1px, root.mirror-frame-width),
+        Grid.screen-height / max(1px, root.mirror-frame-height));
+    out property <length> mirror-w: round(root.mirror-frame-width * root.mirror-scale / 1px) * 1px;
+    out property <length> mirror-h: round(root.mirror-frame-height * root.mirror-scale / 1px) * 1px;
+    // Each black band at the sides. A portrait sender leaves wide ones (an upright phone 456 px,
+    // a tablet 340 px): the character and the controls stay there. A landscape one fills the
+    // screen: the controls come up on a tap, the conversation as Home Assistant's bar.
+    out property <length> mirror-band: (Grid.screen-width - root.mirror-w) / 2;
+    out property <bool> mirror-sides: root.mirror-band >= 300px;
+}

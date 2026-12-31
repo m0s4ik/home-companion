@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Where the screen is and who the character is: the page, the state, the night, the words.
+
+import { Grid } from "../design/tokens.slint";
+import { Words } from "words.slint";
+
+export global AppState {
+    // "home", "listening", "thinking", "speaking", "error" or "ringing".
+    in-out property <string> state: "home";
+    in property <string> character-name: "Alfred";
+    in property <color> character-background: #03050d;
+    in property <color> color-listening: #28c8e6;
+    in property <color> color-thinking: #966ef0;
+    in property <color> color-speaking: #f5aa3c;
+    in property <color> color-error: #eb4646;
+    in property <string> phrase-listening: "I'm listening…";
+    in property <string> phrase-thinking: "Let me think…";
+    // Home Assistant's answer is written before its voice is ready (a slow cloud voice can take
+    // half a minute): shown at once, laid out as while speaking.
+    out property <bool> answer-early: root.state == "thinking" && root.answer != "";
+    in property <string> phrase-error: "I didn't understand";
+    // Shown in the home when there is nothing alive.
+    in property <string> phrase-idle: "Say \"Okay Alfred\"";
+    in property <string> phrase-starting: "Starting…";
+    in property <Words> t: {
+        ha-short: "HA", talk: "Talk", stop: "Stop", ok: "OK", more: "More",
+        conversations: "Conversations", music: "Music", timers-alarms: "Timers and alarms",
+        settings: "Settings", language: "Language", new-timer: "New timer", new-alarm: "New alarm",
+        start: "Start", save: "Save", cancel: "Cancel", close: "Close", retry: "Retry",
+        later: "Later", start-over: "Start over", clear: "Clear",
+        clear-question: "Clear the conversations?",
+        clear-text: "What you said to Alfred and his answers go away from this device.",
+        chat-empty: "Nothing yet: say \"Okay Alfred\" and ask something.",
+        timers-section: "TIMERS", alarms-section: "ALARMS",
+        timers-empty: "No timers: say \"set a timer for 5 minutes\".", alarms-empty: "No alarms.",
+        minutes: "min", undo: "Undo", sunrise: "Light before the alarm", alarm-rising: "The sound rises slowly", snooze: "Snooze", timer-finished: "Timer finished",
+        touch-to-stop: "Touch anywhere to stop", section-device: "DEVICE", brains: "Brains",
+        save-conversations: "Keep conversations", volume: "Volume", screen: "Screen",
+        info: "About", suspend: "Suspend", suspend-row: "Suspend Alfred",
+        suspend-hint: "wakes with Vol+ / Vol–", suspend-question: "Suspend Alfred?",
+        suspend-text: "He won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes him.",
+        night-mode: "Night mode", night-from: "From", night-to: "To",
+        night-hint: "At night only the clock shows, dim. A touch shows the home.",
+        setup-title: "Let's link Home Assistant", setup-subtitle: "It takes a minute, from your phone.",
+        setup-step1: "Scan the code with your phone: Home Assistant opens",
+        setup-step2: "Log in if asked, then allow Alfred",
+        setup-step3: "Done: Alfred links by itself, no token to copy",
+        ha-unavailable: "Home Assistant's view\nis not available",
+        ha-unavailable-text: "Home Assistant is not answering. I retry by myself; timers and alarms keep working.",
+        error-hint: "Say it again? Just say \"Okay Alfred\"",
+        alarm: "Alarm",
+        memories: "Memories",
+        memories-about: "WHAT I KNOW",
+        memories-confirm: "TO CONFIRM",
+        memories-right: "Right", memories-wrong: "Wrong",
+        memories-empty: "Nothing yet: say \"Okay Alfred, remember that…\".",
+        reminders-section: "REMINDERS", scheduled: "Scheduled",
+        scheduled-empty: "Nothing scheduled: say \"Okay Alfred, remind me…\" or \"…at 9 pm turn off the light\".",
+        later-section: "HOUSE COMMANDS", later-cancel: "Cancel", later-cancel-sure: "Sure?",
+        delete-question: "Delete?", forget-all: "Forget all",
+        forget-question: "Forget everything?",
+        forget-text: "What Alfred knows about you, his notes and the past conversations go away for good.",
+        shopping: "Shopping", shopping-empty: "The list is empty.",
+    };
+    // The desk page: "home", "altro", "chat", "timers", "settings", "language", "screen",
+    // "music", "setup" or "notice". A conversation and a ringing timer are drawn over any page
+    // and leave it as it was.
+    in-out property <string> page: "home";
+    // Where "back" goes from Ricordi and Spesa: the page they were opened from.
+    in-out property <string> page-back: "home";
+    // A dialog over the desk: "", "suspend", "new-timer", "new-alarm", "clear", "forget".
+    in-out property <string> dialog: "";
+    // Kept for the body (Settings open = the settings page).
+    in-out property <bool> settings-open: false;
+    // Simulator only: the sample notifications are hidden (key N).
+    in-out property <bool> notifications-hidden: false;
+    in property <string> clock: "14:25";
+    in property <string> date: "tuesday 3 november";
+    // "Only its own room" (Rust: ui/screen/room_lock_ui.rs). `pages-locked`: on, and nobody has
+    // typed the PIN: a page that `page-free` does not let through is not drawn, whoever opened
+    // it, until Rust has taken the screen back and shown the pad (dialog "pin").
+    in property <bool> pages-locked: false;
+    pure callback page-free(string) -> bool;
+    // Home Assistant is not connected (the HA action is dimmed; a status card says so).
+    in property <bool> offline: false;
+    // Start-up: the character's loading animation, its name, "Starting…"; no clock.
+    in property <bool> starting: false;
+    // Nothing moves by itself (the golden screenshots): the start-up line, the ringing ring, the music notes.
+    in property <bool> still: false;
+    // Night mode: the clock alone, dim; its one line (the next alarm, a running timer).
+    in property <bool> night: false;
+    in property <string> night-line: "";
+    in property <bool> night-alarm: false;
+    // The light before an alarm, on the night's layout: 0 = night, 1 = morning.
+    in property <float> sunrise: 0;
+    // A conversation.
+    in property <string> heard: "";
+    in property <string> answer: "Done: the living room blind is up. It is 14 degrees outside and cloudy.";
+    // Bar heights 0..1, left to right (72 bars).
+    in property <[float]> wave: [0.05, 0.1, 0.2, 0.35, 0.5, 0.35, 0.2, 0.1, 0.05];
+    // A reminder that is due, full screen (the card stays on the home until its OK).
+    in property <bool> notice-shown: false;
+    // An announcement plays (a reminder said by Home Assistant): over a due reminder, the
+    // reminder's screen stays and the voice plays over it.
+    in property <bool> announcing: false;
+    in property <string> notice-title: "Promemoria";
+    in property <string> notice-text: "";
+    in property <string> notice-when: "";
+    in property <string> notice-later: "Fra 10 min";
+    in property <string> screen-status: "";
+    // The answer is too long for the conversation bar: the board steps aside for Alfred.
+    in property <bool> answer-long: false;
+    callback screenshot-requested();
+    // The state changed (keys, buttons or Rust): Rust sets the matching pose.
+    callback state-changed(string);
+    // The page changed (Rust returns home after a minute alone, and fills the page).
+    callback page-changed(string);
+    callback talk-clicked();
+    // A tap on the character (wakes the screen; on the device any touch does).
+    callback character-touched();
+    callback home-assistant-clicked();
+    callback stop-clicked();
+    // "Falso allarme": stopped, and the wake word's audio kept as a mistake (to train it).
+    callback false-wake-clicked();
+    // The due reminder: OK (done), later (again in ten minutes).
+    callback notice-ok();
+    callback notice-snooze();
+    // Key N in the simulator: hide or show the sample notifications.
+    callback notifications-toggled();
+    out property <color> state-color: root.state == "listening" ? root.color-listening
+        : root.state == "thinking" ? root.color-thinking
+        : root.state == "speaking" ? root.color-speaking
+        // Only an error is red: back at rest (the bar still sliding away) it keeps the answer's colour.
+        : root.state == "error" ? root.color-error : root.color-speaking;
+    // A conversation owns the desk, over any page.
+    out property <bool> conversation: (root.state == "listening" || root.state == "thinking"
+        || root.state == "speaking" || root.state == "error")
+        && !(root.announcing && root.notice-shown && root.state == "speaking");
+    out property <bool> ringing: root.state == "ringing";
+    // What the desk shows when nothing takes it over.
+    out property <bool> noticing: root.notice-shown && !root.conversation && !root.ringing && !root.starting;
+    out property <bool> desk: !root.conversation && !root.ringing && !root.starting && !root.noticing;
+    out property <bool> night-home: root.night && root.desk && root.desk-page == "home";
+    // The desk page drawn under the mirrored screen is the one it opened over: the home steps
+    // back as it was while the mirror comes in (and comes forward as it is), not an empty desk.
+    in-out property <string> page-under: "home";
+    // A page behind the PIN is drawn only once it is given: until then nothing is (and Rust, told
+    // of the change, goes back and asks for it).
+    out property <string> asked-page: root.page == "mirror" ? root.page-under : root.page;
+    out property <string> desk-page: root.pages-locked && !root.page-free(root.asked-page) ? "" : root.asked-page;
+    // The action band's slots (x of each 160 px wide slot).
+    out property <length> slot-left: Grid.col-cx - Grid.slot-dx - Grid.slot-width / 2;
+    out property <length> slot-mid: Grid.col-cx - Grid.slot-width / 2;
+    out property <length> slot-right: Grid.col-cx + Grid.slot-dx - Grid.slot-width / 2;
+}

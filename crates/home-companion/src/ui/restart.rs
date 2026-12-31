@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The body starts again because of something the user chose: the screen says so first, with a
-//! countdown (companion.slint, RestartNotice). A dark screen without a word looks like a crash.
+//! countdown (`RestartNotice`, ui/design/dialogs.slint). A dark screen without a word looks like a crash.
 //! One notice for every such restart: why, the seconds left, and that it goes on from there.
 
 use std::time::{Duration, Instant};

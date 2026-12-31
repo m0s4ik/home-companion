@@ -1873,10 +1873,10 @@ fn alone(h: &mut H, said: &str, domain: &str, service: &str, words: &str) -> [St
 /// called like the rest of it. The words quoted whole, cut short, or none.
 #[test]
 fn a_name_with_a_word_more_is_another_one() {
-    let lamp: &[_] = &[("light.studio", "Luce studio", "Soffitta")];
-    let two: &[_] = &[lamp[0], ("light.studio2", "Luce studio 2", "Cucina")];
+    let lamp: &[_] = &[("light.lavoro", "Luce studio", "Soffitta")];
+    let two: &[_] = &[lamp[0], ("light.lavoro2", "Luce studio 2", "Cucina")];
     let here: &[_] = &[
-        ("light.studio", "Luce studio", "Sala giochi"),
+        ("light.lavoro", "Luce studio", "Sala giochi"),
         two[1],
         ("light.giorno", "Luce studio giorno", "Cucina"),
     ];
@@ -1898,7 +1898,7 @@ fn a_name_with_a_word_more_is_another_one() {
             two,
             "Accendi la luce studio 2",
             "la luce studio 2",
-            "light.studio2",
+            "light.lavoro2",
         ),
         (two, "Accendi la luce studio 2", "la luce studio", ""),
         (two, "Accendi la luce studio 2", "la luce", ""),
@@ -1906,7 +1906,7 @@ fn a_name_with_a_word_more_is_another_one() {
             two,
             "Accendi la luce studio",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (two, "Accendi la luce studio, 2", "la luce studio", ""),
         (lamp, "Accendi la luce studio due", "la luce studio due", ""),
@@ -1933,7 +1933,7 @@ fn a_name_with_a_word_more_is_another_one() {
             here,
             "Accendi la luce studio 2",
             "la luce studio 2",
-            "light.studio2",
+            "light.lavoro2",
         ),
         (
             here,
@@ -2061,97 +2061,97 @@ fn a_name_with_a_word_more_is_another_one() {
             lamp,
             "Metti la luce studio al 50 per cento",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Metti la luce studio al cinquanta per cento",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Metti la luce studio all'ottanta per cento",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Metti la luce studio 50 per cento",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio alle otto",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio alle 8:30",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio fra due minuti",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Fra due minuti accendi la luce studio",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio tra mezz'ora",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio domani alle otto",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio, per favore",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Accendi la luce studio e chiudi la tapparella",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Turn the luce studio on at eight",
             "the luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Set the luce studio to 50 percent, please",
             "the luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Mach die Luce studio um acht aus",
             "die luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             lamp,
             "Zet de luce studio op 50 procent",
             "de luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
     ];
     let mut wrong = Vec::new();
@@ -2207,7 +2207,7 @@ fn a_name_with_a_word_more_is_another_one() {
 #[test]
 fn a_sentence_that_says_more_is_not_for_its_name() {
     let house: &[_] = &[
-        ("light.studio", "Luce studio", "Soffitta"),
+        ("light.lavoro", "Luce studio", "Soffitta"),
         ("light.desk", "Desk lamp", "Soffitta"),
         ("light.steh", "Stehlampe", "Soffitta"),
         ("light.staande", "Staande lamp", "Soffitta"),
@@ -2342,7 +2342,7 @@ fn a_sentence_that_says_more_is_not_for_its_name() {
     );
     let done = h.done();
     assert!(
-        !done.is_empty() && !done.contains(&"light.studio".to_string()),
+        !done.is_empty() && !done.contains(&"light.lavoro".to_string()),
         "{r}"
     );
 }
@@ -2419,14 +2419,14 @@ fn a_value_is_no_name() {
             "light",
             "turn_on",
             "la luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         (
             "Luce studio al 50%",
             "light",
             "turn_on",
             "luce studio",
-            "light.studio",
+            "light.lavoro",
         ),
         // Not a value.
         ("Accendi la luce 2", "light", "turn_on", "la luce", ""),
@@ -2441,7 +2441,7 @@ fn a_value_is_no_name() {
         ("Accendi la luce notte", "light", "turn_on", "la luce", ""),
     ] {
         let mut h = H::with("values", &WORDS[1], |f| {
-            add(f, "light.studio", "Luce studio", "Soffitta");
+            add(f, "light.lavoro", "Luce studio", "Soffitta");
         });
         for did in alone(&mut h, said, domain, service, words) {
             assert!(

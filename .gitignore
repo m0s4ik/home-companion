@@ -1,6 +1,6 @@
 .private-patterns
 target/
-# produced locally by each spike's scripts; never committed
+# produced locally by the crates' scripts; never committed
 crates/*/fixtures/generated/
 crates/*/third_party/
 crates/*/models/

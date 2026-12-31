@@ -1581,7 +1581,9 @@ fn a_reminder_goes_at_once_and_is_said() {
     let r = l.says(1, "Annulla il promemoria di Luca", &[&luca]);
     let gone = &r["cancelled"][0];
     assert_eq!(gone["what"], "chiamare Luca", "{r}");
-    assert!(gone["in_words"].as_str().unwrap().contains(" alle "), "{r}");
+    // "alle 7:21", but "all'1:21".
+    let words = gone["in_words"].as_str().unwrap();
+    assert!(words.contains(" alle ") || words.contains(" all'1:"), "{r}");
     assert!(r["say"].as_str().unwrap().contains("time"), "{r}");
     // With a command: the reminder goes, and the question says so, since the model is not heard.
     l.clock.advance(180_000);

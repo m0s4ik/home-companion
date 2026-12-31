@@ -169,6 +169,15 @@ impl Playback for FilePlayback {
         }
     }
 
+    fn clock_delay(&mut self, _delay: Option<i64>) -> Option<i64> {
+        // While it writes as fast as it can there is no time.
+        if self.realtime || !self.busy {
+            self.pacer.ahead_frames()
+        } else {
+            None
+        }
+    }
+
     fn xruns(&self) -> Xruns {
         Xruns::default()
     }

@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What a finger presses: icons, the three kinds of action (bare, primary, pill), switches, steppers, chips.
+
+import { Icons } from "icons.slint";
+import { Fit, Grid, Motion, Theme } from "tokens.slint";
+
+// A soft tick under the finger: every control here calls it when it is pressed (Rust plays the
+// character's `tap` sound; Home Assistant's own page does not go through these).
+export global Feedback {
+    callback tap();
+    // The back of a page: Rust plays the home sound when it lands on the home, else the tap.
+    callback back();
+}
+
+// An icon: an SVG from icons.slint drawn at exactly its size (the size is in its name), tinted.
+// Keep x and y whole pixels: the picture is rasterized once and drawn 1:1.
+export component Icon inherits Image {
+    in property <color> color: Theme.text;
+    colorize: root.color;
+    image-fit: fill;
+}
+
+// A disc with a ring. Where the layout is scaled (Fit) it is a path: Slint's software renderer cuts
+// the ring to a whole pixel, and leaves it uneven around.
+export component Disc inherits Rectangle {
+    in property <color> fill;
+    in property <color> ring;
+    in property <length> ring-width: 2px;
+    border-radius: self.width / 2;
+    background: Fit.scale == 1 ? root.fill : transparent;
+    border-width: Fit.scale == 1 ? root.ring-width : 0px;
+    border-color: root.ring;
+    if Fit.scale != 1: Path {
+        // A whole number of the panel's pixels across, so its four sides are alike; around it,
+        // room for the ring's soft edge.
+        property <float> across: Fit.snap(root.width) / 1px;
+        property <float> edge: root.ring-width / 2px;
+        property <float> r: self.across / 2 - self.edge;
+        x: -2px;
+        y: -2px;
+        width: (self.across + 4) * 1px;
+        height: self.width;
+        viewbox-x: -2;
+        viewbox-y: -2;
+        viewbox-width: self.across + 4;
+        viewbox-height: self.across + 4;
+        fill: root.fill;
+        stroke: root.ring;
+        stroke-width: root.ring-width;
+        commands: "M " + self.edge + " " + self.across / 2
+            + " a " + self.r + " " + self.r + " 0 1 1 " + (2 * self.r) + " 0"
+            + " a " + self.r + " " + self.r + " 0 1 1 " + (-2 * self.r) + " 0 Z";
+    }
+}
+
+// A bare action of the action band: the icon alone, no ring, the label under it. The box is the
+// same as PrimaryButton's so the three slots line up; the whole 160 x 136 box is the target.
+export component BareButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    // It leaves the page (Later, Close): the home sound when it lands on the home, as a page's
+    // back does, instead of the tap.
+    in property <bool> leaves: false;
+    callback clicked();
+    width: Grid.slot-width;
+    height: Grid.slot-height;
+    // Pressed: a soft disc behind the icon, no animation.
+    Rectangle {
+        x: 36px;
+        y: 4px;
+        width: 88px;
+        height: 88px;
+        border-radius: 44px;
+        background: touch.pressed ? Theme.surface-2 : transparent;
+    }
+    Icon {
+        x: 56px;
+        y: 24px;
+        width: 48px;
+        height: 48px;
+        source: root.icon;
+        color: !root.enabled ? Theme.text-2.with-alpha(0.35) : touch.pressed ? Theme.text : Theme.text-2;
+    }
+    if root.label != "": Text {
+        x: -20px;
+        y: 104px;
+        width: parent.width + 40px;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.enabled ? Theme.text-2 : Theme.text-2.with-alpha(0.35);
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            if root.leaves {
+                Feedback.back();
+            } else {
+                Feedback.tap();
+            }
+            root.clicked();
+        }
+    }
+}
+
+// Something is under way: two arrows that chase each other around a ring (the sync icon, turning
+// clockwise as the refresh one points). A path and not a turned icon: Slint's software renderer (the
+// Echo Show) turns no picture. The angle comes from the clock, not from a count of its own: a sign
+// made anew (a list whose rows are written again) goes on from where it was, never from the start.
+export component Spinner inherits Rectangle {
+    in property <color> ink: Theme.accent;
+    in property <bool> running: true;
+    property <bool> turning: root.running && !Motion.still;
+    // How far into a turn: at the last step, or at this frame with the GPU.
+    property <float> step;
+    property <angle> turned: !root.turning ? 0deg
+        : (Motion.every-frame ? mod(animation-tick() / 1ms, 1400) / 1400 : root.step) * 360deg;
+    // A point of the ring, from its centre and clockwise from the top.
+    pure function at(radius: float, angle: angle) -> string {
+        return radius * sin(root.turned + angle) + " " + -radius * cos(root.turned + angle) + " ";
+    }
+    // An arrow, its tail 118 degrees behind its head. Counter-clockwise and back to its first point:
+    // Slint tells femtovg what is solid from the sum of the points written, without the closing side.
+    pure function arrow(head: angle) -> string {
+        return "M " + root.at(8, head) + "A 8 8 0 0 0 " + root.at(8, head - 122deg)
+            + "L " + root.at(6, head - 118deg) + "A 6 6 0 0 1 " + root.at(6, head) + "L " + root.at(3, head)
+            + "L " + root.at(8.06, head + 30deg) + "L " + root.at(11, head) + "L " + root.at(8, head) + "Z ";
+    }
+    init => {
+        root.step = Motion.part(1400ms);
+    }
+    Timer {
+        interval: 33ms;
+        running: root.turning && !Motion.every-frame;
+        triggered => {
+            root.step = Motion.part(1400ms);
+        }
+    }
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: -12;
+        viewbox-y: -12;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.ink;
+        stroke-width: 0;
+        commands: root.arrow(0deg) + root.arrow(180deg);
+    }
+}
+
+// The primary action, in the middle slot: a 96 px disc, gold ring on deep brown, the label under
+// it. `stop` draws the stop square instead of an icon; `tint` and `fill` let "Ferma" take the
+// character's state colour during a conversation.
+export component PrimaryButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> stop: false;
+    // Working (Home Assistant's setup): the icon turns until it is done.
+    in property <bool> spinning: false;
+    // Off: dimmed, taps ignored (a run of the setup in progress).
+    in property <bool> enabled: true;
+    in property <color> tint: Theme.accent;
+    in property <color> fill: Theme.accent-deep;
+    callback clicked();
+    width: Grid.slot-width;
+    height: Grid.slot-height;
+    opacity: root.enabled ? 1.0 : 0.55;
+    Disc {
+        x: 32px;
+        y: 0;
+        width: Grid.primary-size;
+        height: Grid.primary-size;
+        fill: touch.pressed ? root.fill.brighter(0.5) : root.fill;
+        ring: root.tint.with-alpha(0.9);
+        animate ring { duration: 160ms; }
+        if !root.stop: Icon {
+            x: 26px;
+            y: 26px;
+            width: 44px;
+            height: 44px;
+            source: root.icon;
+            // White on the gold ring, like the home button over Home Assistant's view (Andrea,
+            // 2026-11-06).
+            color: Theme.text;
+            visible: !root.spinning;
+        }
+        if root.spinning && !root.stop: Spinner {
+            x: 26px;
+            y: 26px;
+            width: 44px;
+            height: 44px;
+            ink: Theme.text;
+        }
+        if root.stop: Rectangle {
+            x: 34px;
+            y: 34px;
+            width: 28px;
+            height: 28px;
+            border-radius: 5px;
+            background: Theme.text;
+        }
+    }
+    if root.label != "": Text {
+        x: -20px;
+        y: 104px;
+        width: parent.width + 40px;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: Theme.text;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A pill: an action inside a card or a dialog ("OK", "Annulla", "Apri"): 64 px tall (the touch
+// minimum), a thin ivory ring; `primary` fills it gold (dialogs only, where no gold disc is shown).
+export component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled-touch: true;
+    callback clicked();
+    height: 64px;
+    border-radius: self.height / 2;
+    background: root.primary ? (touch.pressed ? Theme.accent.darker(0.15) : Theme.accent)
+        : (touch.pressed ? Theme.surface-2 : transparent);
+    border-width: root.primary ? 0 : 2px;
+    border-color: Theme.text.with-alpha(0.28);
+    Text {
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.primary ? Theme.on-accent : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled-touch;
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A round icon button inside a card or a row (play/pause): 56 px ring, 64 px target, 28 px icon.
+export component RingButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked();
+    width: 64px;
+    height: 64px;
+    Disc {
+        x: 4px;
+        y: 4px;
+        width: 56px;
+        height: 56px;
+        fill: touch.pressed ? Theme.surface-2 : transparent;
+        ring: Theme.text.with-alpha(0.28);
+        Icon {
+            x: 14px;
+            y: 14px;
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: Theme.text;
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A bare 36 px icon inside a card or a row (next track, cancel a timer): 64 px target.
+export component GlyphButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> icon-color: Theme.text-2;
+    callback clicked();
+    width: 64px;
+    height: 64px;
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 56px;
+        height: 56px;
+        border-radius: 28px;
+        background: touch.pressed ? Theme.surface-2 : transparent;
+    }
+    Icon {
+        x: 14px;
+        y: 14px;
+        width: 36px;
+        height: 36px;
+        source: root.icon;
+        color: touch.pressed ? Theme.text : root.icon-color;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// An on/off switch: the 72 x 40 track (gold when on) in a 96 x 64 target.
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled(bool);
+    width: 96px;
+    height: 64px;
+    Rectangle {
+        x: 12px;
+        y: 12px;
+        width: 72px;
+        height: 40px;
+        border-radius: 20px;
+        background: root.on ? Theme.accent : Theme.line;
+        Rectangle {
+            x: root.on ? 36px : 4px;
+            y: 4px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: root.on ? Theme.text : Theme.text-3;
+            animate x {
+                duration: 120ms;
+                easing: ease-out;
+            }
+        }
+    }
+    TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.toggled(!root.on);
+        }
+    }
+}
+
+// A value with − and + (an hour, minutes): 64 px targets, tabular digits between them.
+export component Stepper inherits Rectangle {
+    in property <string> value;
+    in property <length> value-width: 160px;
+    in property <length> font-size: Fit.text(48px);
+    callback step(int);
+    width: 64px + root.value-width + 64px;
+    height: 64px;
+    GlyphButton {
+        x: 0;
+        icon: Icons.minus-36;
+        icon-color: Theme.text;
+        clicked => {
+            Feedback.tap();
+            root.step(-1);
+        }
+    }
+    Text {
+        x: 64px;
+        width: root.value-width;
+        height: parent.height;
+        text: root.value;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(root.font-size);
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    GlyphButton {
+        x: 64px + root.value-width;
+        icon: Icons.plus-36;
+        icon-color: Theme.text;
+        clicked => {
+            Feedback.tap();
+            root.step(1);
+        }
+    }
+}
+
+// A choice among a few (a timer's preset, a day of the week): 64 px tall, gold ring when chosen.
+export component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> chosen: false;
+    callback clicked();
+    height: 64px;
+    border-radius: 32px;
+    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
+    border-width: 2px;
+    border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
+    Text {
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.chosen ? Theme.accent : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A control inside the widget (the radio's chips, rows and buttons): a tap acts, a drag across
+// (more than 48 px) still turns the widget, as on the rest of it.
+export component WidgetKey inherits Rectangle {
+    callback act();
+    callback swiped(int);
+    out property <bool> down: touch.pressed;
+    touch := TouchArea {
+        clicked => {
+            if (abs(self.mouse-x - self.pressed-x) > 48px) {
+                root.swiped(self.mouse-x < self.pressed-x ? 1 : -1);
+            } else {
+                Feedback.tap();
+                root.act();
+            }
+        }
+    }
+}

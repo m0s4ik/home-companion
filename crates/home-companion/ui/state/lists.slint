@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The lists of Home Assistant.
+
+import { ChoiceRow } from "../design/ha-parts.slint";
+
+// An open item of the shopping list (Home Assistant's `todo` entity).
+export struct ShopRow {
+    uid: string,
+    text: string,
+    // Tapped: ticked for a few seconds, a second tap takes it back (then it is bought).
+    ticked: bool,
+}
+
+export global ListsState {
+    // The shopping list (`[lists] shopping`): on = configured; its open items.
+    in property <bool> shopping-on: false;
+    in property <[ShopRow]> shop-rows: [];
+    in property <[ChoiceRow]> choice-todo: [];
+    in property <[ChoiceRow]> choice-calendars: [];
+    callback choice-toggled(string);
+    // The shopping list: an item bought (ticked).
+    callback shop-done(string);
+}

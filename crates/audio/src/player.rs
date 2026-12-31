@@ -4,9 +4,11 @@
 //! What the rest of the program plays (`Player`, `Clip`, `Stream`) and the playback thread.
 
 use crate::backend::Playback;
+use crate::clock::{ClockFit, Point, raw_micros};
 use crate::mixer::{MixBus, StreamShared};
 use crate::resample::{Quality, StreamResampler, resample_clip};
 use crate::stats::{StatsShared, thread_cpu_seconds, try_realtime};
+use crate::timed::{Gain, TimedStream};
 use crate::{AudioEvent, Error, EventSink, Level, OUTPUT_RATE, SourceId, lock};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,6 +53,15 @@ impl Clip {
         Arc::new(Clip { samples })
     }
 
+    /// The same, `db` softer (0 or less).
+    pub fn softer(&self, db: f32) -> Arc<Clip> {
+        let k = 10f32.powf(db.min(0.0) / 20.0);
+        let samples = (self.samples.iter()).map(|&s| (s as f32 * k).round() as i16);
+        Arc::new(Clip {
+            samples: samples.collect(),
+        })
+    }
+
     pub fn silence(ms: u32) -> Arc<Clip> {
         Arc::new(Clip {
             samples: vec![0; (OUTPUT_RATE as u64 * ms as u64 / 1000) as usize],
@@ -73,11 +84,30 @@ pub struct StreamFormat {
 
 /// Plays sounds through the mixer. Cheap to clone; every method returns at once.
 #[derive(Clone)]
-pub struct Player(Arc<MixBus>);
+pub struct Player(
+    Arc<MixBus>,
+    /// What it plays is an alarm's.
+    bool,
+);
 
 impl Player {
     pub(crate) fn new(m: Arc<MixBus>) -> Self {
-        Self(m)
+        Self(m, false)
+    }
+
+    /// The same speaker for the sounds of an alarm, which have their own gain.
+    pub fn for_alarm(&self) -> Player {
+        Player(self.0.clone(), true)
+    }
+
+    /// The gain of an alarm's sounds and of everything else, 0 to 1.
+    pub fn set_gains(&self, alarm: f32, rest: f32) {
+        self.0.set_gains(alarm, rest);
+    }
+
+    /// The gains set last: an alarm's, the rest's.
+    pub fn gains(&self) -> (f32, f32) {
+        self.0.gains()
     }
 
     fn at_mixer_rate(&self, clip: &Arc<Clip>) -> Arc<Clip> {
@@ -100,7 +130,7 @@ impl Player {
     pub fn play_repeated(&self, clip: &Arc<Clip>, times: u32, gap: Duration) -> SourceId {
         let id = self.0.next_id();
         self.0
-            .add_clip(id, self.at_mixer_rate(clip), times, gap, None);
+            .add_clip(id, self.at_mixer_rate(clip), times, gap, None, self.1);
         id
     }
 
@@ -110,8 +140,14 @@ impl Player {
     pub fn play_at(&self, clip: &Arc<Clip>, at: Duration) -> SourceId {
         let id = self.0.next_id();
         let frame = (at.as_secs_f64() * self.0.rate() as f64).round() as u64;
-        self.0
-            .add_clip(id, self.at_mixer_rate(clip), 1, Duration::ZERO, Some(frame));
+        self.0.add_clip(
+            id,
+            self.at_mixer_rate(clip),
+            1,
+            Duration::ZERO,
+            Some(frame),
+            self.1,
+        );
         id
     }
 
@@ -125,7 +161,7 @@ impl Player {
             leftover: Vec::new(),
             scratch: Vec::new(),
         };
-        self.0.add_stream(id, shared.clone());
+        self.0.add_stream(id, shared.clone(), self.1);
         Stream {
             id,
             shared,
@@ -133,6 +169,19 @@ impl Player {
             mixer: self.0.clone(),
             done: AtomicBool::new(false),
         }
+    }
+
+    /// Opens a stream whose samples are given with the frame of the output they are for, mono at
+    /// [`TimedStream::rate`]; [`Player::output_clock`] says which frame is when. It takes four bytes
+    /// for each frame of `capacity` (30 seconds at most).
+    pub fn open_timed_stream(&self, capacity: Duration, gain: &Gain) -> TimedStream {
+        TimedStream::open(self.0.clone(), capacity, gain)
+    }
+
+    /// When the frames of the output leave the pcm, as it is known now: to be asked again for every
+    /// block. `None` in the first periods after the pcm was opened or ran dry, and while it is closed.
+    pub fn output_clock(&self) -> Option<ClockFit> {
+        self.0.clock.fit()
     }
 
     /// 10 ms fade, then `Stopped`.
@@ -349,6 +398,7 @@ fn playback_loop(
             if open && idle_since.elapsed() >= cfg.idle_close {
                 be.suspend()?;
                 open = false;
+                mixer.clock.restart();
                 stats.pcm_open.store(false, Ordering::Relaxed);
                 stats.queued_ms.set(f64::NAN);
                 log::debug!("playback: idle for {:?}, pcm closed", cfg.idle_close);
@@ -397,6 +447,12 @@ fn playback_loop(
         written += (buf.len() / ch) as u64;
         periods += 1;
         let delay = be.delay_frames();
+        if let Some(d) = be.clock_delay(delay) {
+            mixer.clock.note(Point {
+                micros: raw_micros(),
+                frame: written as i64 - d,
+            });
+        }
         let played = written.saturating_sub(delay.unwrap_or(0).max(0) as u64);
         for id in r.stopped {
             events(AudioEvent::Stopped(id));
@@ -415,6 +471,7 @@ fn playback_loop(
             .store(xr.recoveries, Ordering::Relaxed);
         if xr.underruns > last_underruns {
             last_underruns = xr.underruns;
+            mixer.clock.restart();
             log::warn!("playback: underrun (total {})", xr.underruns);
             events(AudioEvent::Underrun {
                 total: xr.underruns,

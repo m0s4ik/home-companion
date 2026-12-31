@@ -27,7 +27,8 @@
 //! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
 //! | `{"cmd":"intercom.send","kind":K,"call":C,"to":[…],"bytes":N}`, then N bytes (16 kHz mono 16-bit samples) | `{"ok":true}` once those satellites have played them: the user's recorded voice (at most 65 s), after the signal `kind` (`message`, `talk`) |
 //! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
-//! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before |
+//! | `{"cmd":"listening"}` | `{"ok":true}`: a conversation began on the body: the brain reads the house from Home Assistant, after the answer, to have it ready for the command |
+//! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before. A sentence that is only "turn on" or "turn off" and one sure target is carried out at once (agent/direct.rs): a `changed` event, as for the model's own commands |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
 //! | `{"cmd":"heard","text":…}` / `{"cmd":"said","text":…}` | `{"ok":true}`: **deprecated**: `heard` = a `turn` with an id of the brain's own that answers nothing, `said` = the `turn.end` of the open turn |
 //! | `{"cmd":"confirm.answer","id":N,"yes":B,"via":V}` | `{"ok":true,"state":"open\|confirming\|executing\|yes\|no\|expired"}`: the answer to the `confirm` event `id`; `via` = `screen` (default), `pin` (the right PIN was typed, checked by the body), `voice_reflex`, `stop`. Open + yes on the screen: carried out at once; a spoken yes: `confirm_pending`, carried out a second later unless a no comes first; a no (any via): closed. A question with `needs` = `pin` takes only `pin` for a yes, carried out at once: any other yes changes nothing. A late or repeated answer changes nothing and says the state; an unknown id is an error. Never waits for Home Assistant |
@@ -213,6 +214,8 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             }
             _ => err("token and expires_at are required".into()),
         },
+        // What it does comes after the answer ([`serve`]).
+        "listening" => json!({"ok": true}),
         "turn" => match req.get("id").and_then(Value::as_u64) {
             Some(turn) => {
                 let answers = req.get("answers").and_then(Value::as_i64);
@@ -388,6 +391,16 @@ fn serve(brain: &Brain, hub: &Hub, stream: UnixStream) -> std::io::Result<()> {
         }
         let (a, subscribe) = answer(brain, &req);
         writeln!(w, "{a}")?;
+        // After the answer: the body's next request does not wait for Home Assistant.
+        match req.get("cmd").and_then(Value::as_str) {
+            Some("listening") => brain.listening(),
+            Some("turn") => {
+                if let Some(turn) = req.get("id").and_then(Value::as_u64) {
+                    brain.do_directly(turn);
+                }
+            }
+            _ => {}
+        }
         if subscribe {
             let only: Option<Vec<String>> = req.get("only").and_then(Value::as_array).map(|a| {
                 a.iter()

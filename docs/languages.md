@@ -14,5 +14,5 @@ Adding a language: a `locales/<lang>.toml`, a `characters/alfred/grammar/<lang>.
 `crates/reflex/src/slots.rs`, and the [Vosk model](https://alphacephei.com/vosk/models) in the installer's
 `VOSK_MODELS` table (and `--language`). For the character and Home Assistant: `[phrases.<lang>]` and
 `persona.<lang>.md` in `characters/alfred/`, `crates/home-companion/src/ha/agent-prompt.<lang>.md` with its line in
-`agent_prompt()` and the OpenAI hints in `speech_hints()` (both in `ha/setup.rs`); the brain's own words (yes/no
+`agent_prompt()` and the OpenAI hints in `speech_hints()` (both in `ha/setup/agent.rs`); the brain's own words (yes/no
 questions, the morning summary's fallback) in `Lang` of `crates/brain/src/house.rs`.

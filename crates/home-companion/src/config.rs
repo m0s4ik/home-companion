@@ -40,6 +40,8 @@ pub struct Config {
     pub airplay: crate::airplay::AirplayCfg,
     /// Internet radio (crates/home-companion/src/radio/).
     pub radio: crate::radio::RadioCfg,
+    /// Music Assistant's player (crates/home-companion/src/sendspin/).
+    pub sendspin: crate::sendspin::SendspinCfg,
     /// Background sounds (crates/home-companion/src/sounds/).
     pub sounds: crate::sounds::SoundsCfg,
     /// Prices for the rough cost of the cloud services shown in Settings (usage.rs).
@@ -156,6 +158,11 @@ pub struct WakeWordCfg {
     /// Longest wait for the check; past it the detection stands. The louder second one, for a
     /// detection without the name, waits as long again; past that the detection is dropped.
     pub verify_timeout_ms: u32,
+    /// When several devices of the house hear the same wake word, only the one that heard it best
+    /// answers (src/nearest.rs). They tell each other over Home Assistant's event bus: a second
+    /// connection to it with the same token, whose user must be an administrator. False: every
+    /// device answers, and none of this runs.
+    pub nearest_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -320,6 +327,7 @@ impl Default for Config {
             reflexes: ReflexesCfg::default(),
             airplay: Default::default(),
             radio: Default::default(),
+            sendspin: Default::default(),
             sounds: Default::default(),
             usage: Default::default(),
             update: Default::default(),
@@ -352,6 +360,7 @@ impl Default for WakeWordCfg {
             cooloff_seconds: 1.0,
             verify: true,
             verify_timeout_ms: 800,
+            nearest_only: false,
         }
     }
 }
@@ -809,6 +818,10 @@ impl Config {
             ));
         }
         self.web.validate()?;
+        let ha = &self.home_assistant;
+        let satellite = self.bind_addr()?.port();
+        self.sendspin
+            .validate(&[satellite, ha.link_port, ha.mcp_port, self.panel.port])?;
         if self.home_assistant.link_port == 0 {
             return Err("home_assistant.link_port = 0: a free TCP port, 8124 by default".into());
         }
@@ -1001,6 +1014,14 @@ impl Config {
             cutoff: (w.cutoff > 0.0).then_some(w.cutoff),
             cooloff: Duration::from_secs_f32(w.cooloff_seconds.max(0.0)),
             refractory: Duration::from_secs_f32(w.refractory_seconds.max(0.0)),
+            ..Default::default()
+        }
+    }
+
+    /// What the score of a wake word knows of the microphone.
+    pub fn mic_cal(&self) -> crate::nearest::measure::MicCal {
+        crate::nearest::measure::MicCal {
+            agc: self.audio.agc,
             ..Default::default()
         }
     }

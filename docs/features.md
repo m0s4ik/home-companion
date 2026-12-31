@@ -8,7 +8,8 @@ Cards, events and other things driven from Home Assistant's automations are in [
 
 Alfred on a third of the screen; next to him the clock, the date and Home Assistant's weather, and one card per
 thing that matters now: a due reminder, the running timers, the next alarm, the next calendar event, what AirPlay is
-playing, a mirrored screen to go back to. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
+playing, a mirrored screen to go back to. When somebody rings, an [automation](automations.md) puts the door's camera
+on a card, and a touch shows it full page. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
 forecast. Settings → Screen has a compact home, with room for a fourth card.
 
 At night Alfred sleeps: the clock stays, dimmed, with the next alarm, and a touch brings the home back for a few
@@ -83,8 +84,8 @@ until someone there allows it; Deny keeps that device out, and nobody answering 
 browser says which happened. *Ask on the screen first* can be switched off on the device, after a warning (any device
 let in could then watch and control the screen with nobody there agreeing); never from the browser. One device
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
-always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the
-memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
+always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the page of a
+camera of the house (its card is sent without the picture), the memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
 devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
 sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
 intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so
@@ -96,8 +97,12 @@ network you trust. Frames are made only while someone watches.
 
 Say **"Okay Alfred"**, or tap Talk: the wake word is heard on the device, and no audio leaves it before that. Your
 question goes to Home Assistant's own voice pipeline (your speech-to-text, your AI agent, your voice) and Alfred
-answers on the screen and out loud. "Stop" or "basta" interrupts him; "repeat" says the last answer again; after a
+answers on the screen and out loud. "Stop" or "basta" interrupts him, and **"Okay Alfred" over his answer**, or while
+he thinks, interrupts him and listens to you again (not while he says his own name, or words very like it); "repeat" says the last answer again; after a
 question of his, a "no thanks" closes it.
+
+Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > **Listening sound**:
+always, automatic, never). The screen always shows it at once.
 
 If he woke up by mistake, **False alarm** next to Stop ends it and keeps that recording on the device, to train
 the wake word better. Stop pressed while he is still listening after his name counts the same way.
@@ -118,6 +123,20 @@ memories, reminders, lists, timers and alarms, do not disturb, the radio, the ba
 **with safety gates**.
 
 More → **What to say** lists examples of each kind on the screen.
+
+### Only the nearest one answers (preview)
+
+With more than one device within earshot, only the one that heard "Okay Alfred" best can answer. It is off by
+default. To switch it on, on **each** of them, in `/etc/home-companion/home-companion.toml`:
+
+```toml
+[wake_word]
+nearest_only = true
+```
+
+then `sudo systemctl restart home-companion`. The devices tell each other through Home Assistant's event bus, so each
+must be linked with an administrator's account; one that is not answers by itself, as before. What the messages say:
+[design.md](design.md#11-privacy).
 
 ## 🏠 From room to room: the intercom
 
@@ -167,9 +186,14 @@ hear announcements and messages; replies and calls need home-companion at both e
 Timers and alarms live **on the device**: "set a pasta timer for 10 minutes", "wake me up at 7", "what timers do I
 have", "how long is left for the pasta", "cancel the timer" are reflexes, understood locally and done at once, and
 they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, each with its name, pause and
-resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. An
-alarm rings for up to five minutes, and leaves a card if nobody stopped it. Home Assistant sees them as the
-satellite's timers.
+resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
+Assistant sees the timers as the satellite's.
+
+An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
+starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
+like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if
+nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
+right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
@@ -177,6 +201,10 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <p align="center">
 <img src="images/timers.png" width="400" alt="Timers and alarms: two timers, one paused, and two alarms with their days"> <!-- state: timers -->
 <img src="images/reminder-due.png" width="400" alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes"> <!-- state: reminder-due -->
+</p>
+<p align="center">
+<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm"> <!-- state: alarm-settings -->
+<img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
 </p>
 
 ## 💡 The house, with a safety net
@@ -337,7 +365,8 @@ a section each on the Shopping page.
 
 Your Home Assistant dashboard full screen, kept loaded in the background so it opens at once. The gold button, or
 a swipe from its edge, brings you back to Alfred; "Okay Alfred" still works over it. "Show me the front door
-camera", or the name of a dashboard, opens it by voice. When the page is still catching up after a while hidden, a
+camera", or the name of a dashboard, opens it by voice (on a device without this view, the camera has a page of its own).
+When the page is still catching up after a while hidden, a
 gold arc turns around the home button; if the connection to Home Assistant is lost, the button shows a cloud and
 the time of the last data.
 
@@ -394,6 +423,18 @@ controls come with a tap. On the Echo Show 5 there is the music only.
 <img src="images/music.png" width="400" alt="AirPlay music: the cover, the title and the artist under it, the bar with previous, pause and next, the gramophone at Alfred's feet"> <!-- state: music -->
 </p>
 
+## 🎶 Music Assistant (preview)
+
+Switched on in **Settings → Music Assistant** (off by default, no restart), the device is one of
+[Music Assistant](https://www.music-assistant.io)'s players, alone or in a group with others, in time with them.
+Music Assistant finds it by itself. The first time a server wants to play, Alfred shows its name and asks: only a
+Yes touched on the screen lets it in, no answer is a no, and a server that got a no does not ask again for an hour.
+The ones let in are in the same page, each with **Forget**.
+
+It plays through the music page like AirPlay: title and artist (no cover yet), pause and skip from the screen or
+by voice, softer while Alfred listens. While it plays, Music Assistant's volume is the device's. Another music that
+starts here takes the device out of the group, which goes on in the other rooms.
+
 ## 📻 Internet radio
 
 Stations come from [Radio Browser](https://www.radio-browser.info), a free, community-run directory of internet
@@ -413,7 +454,7 @@ name ("put on Radio Example": the favourites first, else the most voted match in
 added to the favourites), stops it, or tells what is on. A sentence that only mentions the radio ("what is on the
 radio tonight") is not a command.
 
-One music at a time: a station stops when AirPlay starts, and starting a station ends AirPlay's music.
+One music at a time: the last one started, of a station, AirPlay and Music Assistant, ends the other.
 
 <p align="center">
 <img src="images/widget-radio.png" width="400" alt="The Radio widget on the home while a station plays: its name, the song, pause, stop, three favourites and the volume keys"> <!-- state: widget-radio -->

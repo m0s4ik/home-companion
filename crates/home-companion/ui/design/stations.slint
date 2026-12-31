@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The radio's stations and the background sounds, wherever they are drawn.
+
+import { Disc, Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Fit, Theme } from "tokens.slint";
+
+// A station's "logo": its initials in gold on a rounded tile (ui/radio_view.rs: initials),
+// the radio's icon when there are none. Nothing is fetched.
+export component StationTile inherits Rectangle {
+    in property <string> initials;
+    in property <length> size: 52px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size * 0.16;
+    background: Theme.surface-2;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    if root.initials != "": Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.initials;
+        font-size: Fit.text(round(root.size * 0.36 / 1px) * 1px);
+        font-weight: 500;
+        color: Theme.accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.initials == "": Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: Icons.radio-28;
+        color: Theme.accent;
+    }
+}
+
+// A favourite station as a tile, in the widget and on the Radio page, or (`add`) the place for
+// one more. Only the drawing: whoever places it has the touch. Its height decides the shape, so
+// that a few stations fill the room of many: a row (tile, name, what it plays), from 110 px the
+// name on two lines, from 170 px everything stacked with a play glyph in the corner.
+export component StationCell inherits Rectangle {
+    in property <string> initials;
+    in property <string> name;
+    in property <string> detail;
+    in property <bool> playing;
+    in property <bool> add;
+    in property <length> pad: 12px;
+    in property <length> badge: 64px;
+    in property <length> name-size: 28px;
+    in property <int> name-weight: 400;
+    property <bool> stacked: root.height >= 170px;
+    property <bool> roomy: root.height >= 110px;
+    property <length> badge-size: root.stacked ? min(120px, root.height - 116px) : root.badge;
+    property <length> words-x: root.stacked ? root.pad + 4px : root.pad + root.badge-size + 16px;
+    property <length> words-width: root.width - self.words-x - (root.playing && !root.stacked ? 64px : root.pad);
+    property <color> name-color: root.add ? Theme.text-2 : Theme.text;
+    property <color> detail-color: root.playing ? Theme.accent : Theme.text-3;
+    if !root.add: StationTile {
+        x: root.pad;
+        y: root.stacked ? root.pad : (parent.height - self.height) / 2;
+        size: root.badge-size;
+        initials: root.initials;
+    }
+    if root.add: Rectangle {
+        x: root.pad;
+        y: root.stacked ? root.pad : (parent.height - self.height) / 2;
+        width: root.badge-size;
+        height: self.width;
+        border-radius: self.width * 0.16;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 28px;
+            height: 28px;
+            source: Icons.plus-28;
+            color: Theme.text-2;
+        }
+    }
+    if !root.roomy: Text {
+        x: root.words-x;
+        y: root.detail != "" ? parent.height / 2 - 36px : 0px;
+        width: root.words-width;
+        height: root.detail != "" ? 40px : parent.height;
+        text: root.name;
+        font-size: Fit.text(root.name-size);
+        font-weight: root.name-weight;
+        color: root.name-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if !root.roomy && root.detail != "": Text {
+        x: root.words-x;
+        // Closer under a smaller name.
+        y: parent.height / 2 + (root.name-size >= 28px ? 4px : 0px);
+        width: root.words-width;
+        height: 28px;
+        text: root.detail;
+        font-size: Fit.text(20px);
+        color: root.detail-color;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // Two lines of the name at most, one where the stacked tile has no room for the second; the
+    // words in the middle of a row, at the bottom of a stacked tile.
+    if root.roomy: Rectangle {
+        property <int> lines: root.stacked && root.height < 230px ? 1 : 2;
+        // Stacked, the detail's line is kept when empty: the names side by side stand on one line.
+        property <length> detail-height: root.detail != "" || root.stacked ? 30px : 0px;
+        x: root.words-x;
+        y: root.stacked ? parent.height - root.pad - self.height : (parent.height - self.height) / 2;
+        width: root.words-width;
+        height: roomy-name.height + self.detail-height;
+        roomy-name := Text {
+            y: 0px;
+            width: parent.width;
+            height: min(self.preferred-height, parent.lines * root.name-size * 1.25);
+            text: root.name;
+            font-size: Fit.text(root.name-size);
+            font-weight: root.name-weight;
+            color: root.name-color;
+            wrap: parent.lines > 1 ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            y: roomy-name.height + 2px;
+            width: parent.width;
+            height: 28px;
+            text: root.detail;
+            font-size: Fit.text(20px);
+            color: root.detail-color;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.playing || (root.stacked && !root.add): Icon {
+        x: parent.width - 20px - 28px;
+        y: root.stacked ? 20px : (parent.height - 28px) / 2;
+        width: 28px;
+        height: 28px;
+        source: root.playing ? Icons.equalizer-28 : Icons.play-28;
+        color: root.playing ? Theme.accent : Theme.text-3;
+    }
+}
+
+// The radio's play/pause in gold (the music page's disc), at a size.
+export component RadioDisc inherits Disc {
+    in property <bool> playing;
+    in property <bool> pressed;
+    in property <length> size: 72px;
+    width: root.size;
+    height: root.size;
+    fill: root.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    ring: Theme.accent.with-alpha(0.9);
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size >= 72px ? 36px : 28px;
+        height: self.width;
+        source: root.size >= 72px ? (root.playing ? Icons.pause-36 : Icons.play-36)
+            : (root.playing ? Icons.pause-28 : Icons.play-28);
+        color: Theme.text;
+    }
+}
+
+// A short line that says why something was refused, on a pill (the sounds: four at most).
+export component SoundsNotice inherits Rectangle {
+    in property <string> text;
+    width: notice-text.preferred-width + 56px;
+    height: 64px;
+    border-radius: 32px;
+    background: Theme.surface-2;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    notice-text := Text {
+        x: 28px;
+        height: parent.height;
+        text: root.text;
+        font-size: Fit.text(22px);
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+// A background sound's glyph (crate::sounds' keys), 36 px.
+export component SoundGlyph inherits Icon {
+    in property <string> key;
+    width: 36px;
+    height: 36px;
+    source: root.key == "rain" ? Icons.weather-pouring-36
+        : root.key == "fireplace" ? Icons.fireplace-36
+        : root.key == "storm" ? Icons.weather-lightning-36
+        : root.key == "wind" ? Icons.weather-windy-36
+        : root.key == "waves" ? Icons.waves-36
+        : root.key == "stream" ? Icons.water-36
+        : root.key == "birds" ? Icons.bird-36
+        : root.key == "summer-night" ? Icons.weather-night-36
+        : root.key == "coffee-shop" ? Icons.coffee-36
+        : root.key == "train" ? Icons.train-36
+        : root.key == "pink-noise" ? Icons.sine-wave-36
+        : Icons.waveform-36;
+}

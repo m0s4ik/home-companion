@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What shows a camera of the house: its frame, its card on the home.
+
+import { Icon, Feedback, PillButton } from "buttons.slint";
+import { Card } from "cards.slint";
+import { Icons } from "icons.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
+
+// The picture whole in its frame (a doorbell's may be upright: a head cut away is what one wants to
+// see). Rust gives it at its size on the panel, its corners round. Without one: a quiet sign, a
+// line under it where there is room for it.
+export component HouseCameraFrame inherits Rectangle {
+    in property <image> picture;
+    in property <bool> shown;
+    in property <string> note;
+    border-radius: 16px;
+    background: Theme.surface-2;
+    if root.shown: Image {
+        width: Fit.snap(parent.width);
+        height: Fit.snap(parent.height);
+        source: root.picture;
+        image-fit: contain;
+    }
+    if !root.shown: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 - (root.note != "" ? 24px : 0px);
+        width: 44px;
+        height: 44px;
+        source: Icons.camera-44;
+        color: Theme.text-3;
+    }
+    if !root.shown && root.note != "": Text {
+        x: 32px;
+        y: parent.height / 2 + 20px;
+        width: parent.width - 64px;
+        text: root.note;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+// A card as high as two: the picture, beside it the title (two lines at most), the text in what is
+// left, and OK under them.
+export component HouseCameraCard inherits Card {
+    in property <image> picture;
+    in property <bool> shown;
+    in property <length> frame-width;
+    in property <length> frame-height;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    callback action-clicked();
+    height: 2 * Grid.card-height + Grid.card-gap;
+    property <length> words-x: 12px + root.frame-width + 20px;
+    property <length> words-width: root.width - self.words-x - 20px;
+    HouseCameraFrame {
+        x: 12px;
+        y: 12px;
+        width: root.frame-width;
+        height: root.frame-height;
+        picture: root.picture;
+        shown: root.shown;
+    }
+    title-text := Text {
+        x: root.words-x;
+        y: 12px;
+        width: root.words-width;
+        height: min(self.preferred-height, 70px);
+        text: root.title;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    Text {
+        x: root.words-x;
+        y: title-text.y + title-text.height;
+        width: root.words-width;
+        height: 112px - self.y;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+    action-measure := Text {
+        visible: false;
+        text: root.action;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+    }
+    PillButton {
+        x: parent.width - 12px - self.width;
+        y: parent.height - 12px - self.height;
+        width: max(112px, action-measure.preferred-width + 48px);
+        label: root.action;
+        clicked => {
+            Feedback.tap();
+            root.action-clicked();
+        }
+    }
+}

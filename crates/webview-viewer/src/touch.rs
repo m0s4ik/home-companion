@@ -8,79 +8,16 @@
 use std::io::Read;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use webview_proto::evdev::*;
+pub use webview_proto::evdev::{find_device, map};
 use webview_proto::{Touch, TouchKind};
 
-const EV_SYN: u16 = 0;
-const EV_KEY: u16 = 1;
-const EV_ABS: u16 = 3;
-const SYN_REPORT: u16 = 0;
 const SYN_DROPPED: u16 = 3;
-const BTN_TOUCH: u16 = 0x14a;
-const ABS_X: u16 = 0;
-const ABS_Y: u16 = 1;
-const ABS_MT_SLOT: u16 = 0x2f;
-const ABS_MT_POSITION_X: u16 = 0x35;
-const ABS_MT_POSITION_Y: u16 = 0x36;
-const ABS_MT_TRACKING_ID: u16 = 0x39;
 const SLOTS: usize = 10;
-
-const fn ioc(dir: u64, nr: u64, size: u64) -> u64 {
-    (dir << 30) | (size << 16) | ((b'E' as u64) << 8) | nr
-}
-
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
-struct AbsInfo {
-    value: i32,
-    minimum: i32,
-    maximum: i32,
-    fuzz: i32,
-    flat: i32,
-    resolution: i32,
-}
-
-fn abs_info(fd: i32, code: u16) -> Option<AbsInfo> {
-    let mut info = AbsInfo::default();
-    // SAFETY: EVIOCGABS writes one input_absinfo.
-    let r = unsafe { libc::ioctl(fd, ioc(2, 0x40 + code as u64, 24) as _, &mut info) };
-    (r == 0 && info.maximum > info.minimum).then_some(info)
-}
-
-fn has_abs(fd: i32, code: u16) -> bool {
-    let mut bits = [0u8; 8];
-    // SAFETY: EVIOCGBIT(EV_ABS) writes at most 8 bytes.
-    let r = unsafe { libc::ioctl(fd, ioc(2, 0x20 + EV_ABS as u64, 8) as _, bits.as_mut_ptr()) };
-    r >= 0 && bits[(code / 8) as usize] & (1 << (code % 8)) != 0
-}
-
-/// The first `/dev/input/event*` with multi-touch axes.
-pub fn find_device() -> Option<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir("/dev/input")
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("event"))
-        })
-        .collect();
-    v.sort();
-    v.into_iter()
-        .find(|p| std::fs::File::open(p).is_ok_and(|f| has_abs(f.as_raw_fd(), ABS_MT_POSITION_X)))
-}
-
-/// Normalized panel coordinates (0..1) → view pixels, for a picture turned by `rotation`
-/// degrees clockwise onto the panel. Same as the body's `ui::touch::map`.
-pub fn map(u: f32, v: f32, rotation: u32, w: f32, h: f32) -> (f32, f32) {
-    let (u, v) = (u.clamp(0.0, 1.0), v.clamp(0.0, 1.0));
-    match rotation {
-        90 => (v * w, (1.0 - u) * h),
-        180 => ((1.0 - u) * w, (1.0 - v) * h),
-        270 => ((1.0 - v) * w, u * h),
-        _ => (u * w, v * h),
-    }
-}
+/// `EVIOCSCLOCKID`: `_IOW('E', 0xa0, int)`.
+const SET_CLOCK: u64 = (1 << 30) | (4 << 16) | ((b'E' as u64) << 8) | 0xa0;
 
 #[derive(Clone, Copy, Default)]
 struct Slot {
@@ -128,7 +65,7 @@ impl TouchReader {
         // Event times on CLOCK_MONOTONIC, the protocol's clock (EVIOCSCLOCKID).
         let clock: libc::c_int = libc::CLOCK_MONOTONIC;
         // SAFETY: EVIOCSCLOCKID reads one int.
-        unsafe { libc::ioctl(fd, ioc(1, 0xa0, 4) as _, &clock) };
+        unsafe { libc::ioctl(fd, SET_CLOCK as _, &clock) };
         eprintln!(
             "touch: {} ({}), x {}..{}, y {}..{}, rotation {rotation}",
             path.display(),

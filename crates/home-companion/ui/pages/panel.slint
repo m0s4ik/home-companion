@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// Settings → Access from the browser, and the questions of a browser that wants in.
+
+import { Feedback, PillButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, SectionTitle, Separator } from "../design/page.slint";
+import { PinDialog } from "../design/pin.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { PanelState } from "../state/panel.slint";
+import { PinState } from "../state/pin.slint";
+
+// Settings → Access from the browser: the switch, the address and its QR code, the
+// devices let in with Revoke (a second touch confirms), Revoke all.
+export component PanelPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.panel-access;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "settings";
+        }
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.screen-height - Grid.page-y - 16px;
+        content-height: max(self.height, panel-col.preferred-height);
+        panel-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "toggle";
+                    icon: Icons.qrcode-28;
+                    label: AppState.t.panel-access;
+                    on: PanelState.panel-on;
+                    toggled(v) => {
+                        PanelState.panel-toggled(v);
+                    }
+                }
+            }
+            // The remote screen: a switch of its own, only with the panel on.
+            if PanelState.panel-on: Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "toggle";
+                    icon: Icons.monitor-cellphone-28;
+                    label: AppState.t.panel-screen;
+                    on: PanelState.remote-on;
+                    toggled(v) => {
+                        PanelState.remote-toggled(v);
+                    }
+                }
+            }
+            // Ask first: off only after the warning (dialog "remote-confirm-off").
+            if PanelState.panel-on && PanelState.remote-on: Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "toggle";
+                    icon: Icons.account-group-28;
+                    label: AppState.t.panel-screen-confirm;
+                    on: PanelState.remote-confirm;
+                    toggled(v) => {
+                        if (v) {
+                            PanelState.remote-confirm-toggled(true);
+                        } else {
+                            AppState.dialog = "remote-confirm-off";
+                        }
+                    }
+                }
+            }
+            if PanelState.panel-on: Text {
+                text: AppState.t.panel-screen-hint;
+                font-size: Fit.text(22px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if !PanelState.panel-on: Text {
+                text: AppState.t.panel-access-hint;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            // The address and its QR code: scanned, it lets the phone in at once.
+            if PanelState.panel-on: Rectangle {
+                height: 328px;
+                Rectangle {
+                    x: 0;
+                    y: 16px;
+                    width: 296px;
+                    height: 296px;
+                    border-radius: 16px;
+                    background: Theme.text;
+                    Image {
+                        x: 16px;
+                        y: 16px;
+                        width: Fit.snap(264px);
+                        height: Fit.snap(264px);
+                        source: Fit.shown(PanelState.panel-qr, self.width, self.height, 0px, true);
+                        image-rendering: pixelated;
+                    }
+                }
+                Text {
+                    x: 328px;
+                    y: 32px;
+                    width: parent.width - 328px;
+                    text: PanelState.panel-address;
+                    font-size: Fit.text(32px);
+                    font-weight: 500;
+                    color: Theme.accent;
+                    wrap: char-wrap;
+                }
+                Text {
+                    x: 328px;
+                    y: 32px + 48px + 16px;
+                    width: parent.width - 328px;
+                    text: AppState.t.panel-address-hint;
+                    font-size: Fit.text(24px);
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            SectionTitle {
+                text: AppState.t.panel-devices-title;
+            }
+            if PanelState.panel-devices.length == 0: Text {
+                text: AppState.t.panel-no-devices;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if PanelState.panel-devices.length > 0: Group {
+                height: PanelState.panel-devices.length * 88px;
+                for d[i] in PanelState.panel-devices: Rectangle {
+                    y: i * 88px;
+                    width: parent.width;
+                    height: 88px;
+                    if i > 0: Separator {
+                        y: 0;
+                        width: parent.width - 48px;
+                    }
+                    Text {
+                        x: 28px;
+                        y: 12px;
+                        width: parent.width - 28px - 220px;
+                        text: d.line;
+                        font-size: Fit.text(28px);
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        x: 28px;
+                        y: 50px;
+                        width: parent.width - 28px - 220px;
+                        text: d.detail;
+                        font-size: Fit.text(22px);
+                        color: Theme.text-3;
+                        overflow: elide;
+                    }
+                    PillButton {
+                        x: parent.width - 16px - self.width;
+                        y: 12px;
+                        width: 188px;
+                        label: PanelState.panel-armed == d.id ? AppState.t.panel-revoke-sure : AppState.t.panel-devices-revoke;
+                        primary: PanelState.panel-armed == d.id;
+                        clicked => {
+                            PanelState.panel-revoke(d.id);
+                        }
+                    }
+                }
+            }
+            if PanelState.panel-devices.length > 1: Group {
+                height: 76px;
+                Row {
+                    y: 0;
+                    width: parent.width;
+                    first: true;
+                    kind: "";
+                    label: AppState.t.panel-revoke-all;
+                }
+                TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        AppState.dialog = "panel-revoke-all";
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component RevokeAllDialog inherits Dialog {
+    icon: Icons.close-48;
+    title: AppState.t.panel-revoke-all-question;
+    text: AppState.t.panel-revoke-all-text;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.panel-revoke-all;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            PanelState.panel-revoke-all();
+        }
+    }
+}
+
+// Dialogs that may open over a full view too (the board, Home Assistant's view): drawn over
+// it, not with the desk's dialogs, which it covers. Under a done pop-up, a call and a question.
+// A browser asks to be let in: who, and the code its page shows; Refuse · Allow.
+export component PanelAskDialog inherits Dialog {
+    in property <length> dialog-cx;
+    icon: Icons.monitor-cellphone-48;
+    centre-x: root.dialog-cx;
+    title: AppState.t.panel-ask-title;
+    text: AppState.t.panel-ask-text;
+    cancel: AppState.t.panel-refuse;
+    confirm: AppState.t.panel-allow;
+    touch-enabled: PanelState.panel-ask-ready;
+    content-height: 32px + 16px + 64px;
+    Text {
+        x: 48px;
+        y: 0;
+        width: 672px - 96px;
+        text: PanelState.panel-ask-line;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 48px;
+        y: 32px + 16px;
+        width: 672px - 96px;
+        text: PanelState.panel-ask-code;
+        font-size: Fit.text(48px);
+        font-weight: 500;
+        letter-spacing: 12px;
+        color: Theme.accent;
+        horizontal-alignment: center;
+    }
+    answered(yes) => {
+        AppState.dialog = "";
+        PanelState.panel-answered(yes);
+    }
+}
+
+// The same with the device held to its room: the PIN is the Allow.
+export component PanelPinDialog inherits PinDialog {
+    in property <length> dialog-cx;
+    centre-x: root.dialog-cx;
+    title: AppState.t.panel-ask-title;
+    text: AppState.t.room_lock_pin_browser + "\n" + PanelState.panel-ask-line;
+    code: PanelState.panel-ask-code;
+    dots: PinState.pin-dots;
+    message: PinState.pin-message;
+    message-bad: PinState.pin-message-bad;
+    closed: PinState.pin-closed;
+    closed-big: PinState.pin-closed-big;
+    closed-text: PinState.pin-closed-text;
+    cancel: AppState.t.panel-refuse;
+    key(k) => {
+        PinState.pin-key(k);
+    }
+}
+
+// Dialogs on the desk.
+// Ask first switched off: what it means, before it is.
+export component RemoteConfirmDialog inherits Dialog {
+    icon: Icons.monitor-cellphone-48;
+    icon-color: Theme.danger;
+    border: Theme.danger;
+    title: AppState.t.remote-confirm-off-title;
+    text: AppState.t.remote-confirm-off-text;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.remote-confirm-off;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            PanelState.remote-confirm-toggled(false);
+        }
+    }
+}
+
+// A device let in asks to control the screen: who; Deny · Allow (nothing is sent before).
+export component RemoteAskDialog inherits Dialog {
+    in property <length> dialog-cx;
+    icon: Icons.monitor-cellphone-48;
+    centre-x: root.dialog-cx;
+    title: AppState.t.remote-ask-title;
+    text: AppState.t.remote-ask-text;
+    cancel: AppState.t.remote-deny;
+    confirm: AppState.t.panel-allow;
+    touch-enabled: PanelState.remote-ask-ready;
+    content-height: 32px;
+    Text {
+        x: 48px;
+        y: 0;
+        width: 672px - 96px;
+        text: PanelState.remote-ask-line;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    answered(yes) => {
+        AppState.dialog = "";
+        PanelState.remote-answered(yes);
+    }
+}

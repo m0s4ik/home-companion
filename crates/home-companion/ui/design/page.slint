@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What a page is made of: its header, the corner clock, sections, grouped rows, tiles.
+
+import { Disc, Feedback, Icon, Spinner, Toggle } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
+
+// The top of every desk page: back (the chevron and the title are one 64 px tall target), the
+// time small at the right.
+// What the device knows of its own state, for every page (set from Rust).
+export global Status {
+    // Wi-Fi signal: 0 not connected, 1..4 bars (-1: not known, nothing shown).
+    in-out property <int> wifi-level: -1;
+    // The Wi-Fi icon for that level at 28 or 32 px (pages and the control center agree).
+    pure public function wifi-icon(level: int, big: bool) -> image {
+        if (big) {
+            return level <= 0 ? Icons.wifi-strength-off-outline-32
+                : level == 1 ? Icons.wifi-strength-1-32
+                : level == 2 ? Icons.wifi-strength-2-32
+                : level == 3 ? Icons.wifi-strength-3-32 : Icons.wifi-strength-4-32;
+        }
+        return level <= 0 ? Icons.wifi-strength-off-outline-28
+            : level == 1 ? Icons.wifi-strength-1-28
+            : level == 2 ? Icons.wifi-strength-2-28
+            : level == 3 ? Icons.wifi-strength-3-28 : Icons.wifi-strength-4-28;
+    }
+}
+
+export component PageHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> clock;
+    in property <bool> back-shown: true;
+    callback back();
+    width: Grid.col-width;
+    height: 64px;
+    if root.back-shown: Rectangle {
+        x: -16px;
+        width: 64px;
+        height: 64px;
+        border-radius: 32px;
+        background: back-touch.pressed ? Theme.surface-2 : transparent;
+    }
+    if root.back-shown: Icon {
+        x: -8px;
+        y: 12px;
+        width: 40px;
+        height: 40px;
+        source: Icons.chevron-left-40;
+        color: Theme.text;
+    }
+    title-text := Text {
+        x: root.back-shown ? 48px : 0;
+        height: 64px;
+        text: root.title;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+        vertical-alignment: center;
+        // A title someone else wrote may be long: it ends before the Wi-Fi sign and the clock.
+        property <length> room: root.width - self.x - (root.clock != "" ? clock-text.width + 64px : 0px);
+        width: min(self.preferred-width, self.room);
+        overflow: elide;
+    }
+    back-touch := TouchArea {
+        x: -16px;
+        width: 80px + title-text.width;
+        height: 64px;
+        enabled: root.back-shown;
+        clicked => {
+            Feedback.back();
+            root.back();
+        }
+    }
+    // The Wi-Fi signal, left of the clock.
+    if Status.wifi-level >= 0 && root.clock != "": Icon {
+        x: clock-text.x - 12px - self.width;
+        y: 18px;
+        width: 28px;
+        height: 28px;
+        source: Status.wifi-icon(Status.wifi-level, false);
+        color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
+    }
+    clock-text := Text {
+        x: parent.width - self.width;
+        width: self.preferred-width;
+        height: 64px;
+        text: root.clock;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(28px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+}
+
+// The time now, small at the top right with the Wi-Fi signal, as on the pages' header: for the
+// screens without a clock of their own (the conversation, a ringing timer, a due reminder, the
+// link and first-start pages). Right-aligned in its own width.
+export component CornerClock inherits Rectangle {
+    in property <string> clock;
+    width: 240px;
+    height: 64px;
+    if Status.wifi-level >= 0 && root.clock != "": Icon {
+        x: corner-text.x - 12px - self.width;
+        y: 18px;
+        width: 28px;
+        height: 28px;
+        source: Status.wifi-icon(Status.wifi-level, false);
+        color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
+    }
+    corner-text := Text {
+        x: parent.width - self.width;
+        width: self.preferred-width;
+        height: 64px;
+        text: root.clock;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(28px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+    }
+}
+
+// A section title above a group of rows.
+// The bottom of a list that scrolls on: its last 48 px fade into the page while there is more
+// below, so the cut line reads as "more" and not as a broken row. Put it over the Flickable's end.
+export component ScrollFade inherits Rectangle {
+    in property <bool> more;
+    height: 48px;
+    background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 0%, Theme.bg 100%);
+    visible: root.more;
+}
+
+export component SectionTitle inherits Text {
+    height: 40px;
+    font-size: Fit.text(20px);
+    font-weight: 500;
+    letter-spacing: 1.5px;
+    color: Theme.text-3;
+    vertical-alignment: center;
+}
+
+// A group of rows: one rounded surface.
+export component Group inherits Rectangle {
+    border-radius: Grid.card-radius;
+    background: Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    clip: true;
+}
+
+// A hairline between rows of a group, from x 72 (after the icon column).
+export component Separator inherits Rectangle {
+    x: 72px;
+    height: max(1px, 1phx);
+    background: Theme.line;
+}
+
+// One row of a grouped list (settings): icon, label, value, then a chevron (it opens a page), a
+// check (it is the chosen one) or a switch; 76 px.
+export component Row inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> first: false;
+    // "page" (chevron), "check", "toggle", "toggle-page" (a switch, and a tap on the rest of the
+    // row opens a page: a chevron left of the switch), "busy" (a turning sign where the toggle
+    // goes, while what it switches is under way) or "" (information only).
+    in property <string> kind: "page";
+    in property <bool> on: false;
+    callback clicked();
+    callback toggled(bool);
+    height: 76px;
+    background: touch.pressed && root.kind != "" && root.kind != "toggle" ? Theme.surface-2 : transparent;
+    property <bool> switch: root.kind == "toggle" || root.kind == "toggle-page";
+    if !root.first: Separator {
+        y: 0;
+        width: parent.width - 72px;
+    }
+    if root.icon.width > 0: Icon {
+        x: 24px;
+        y: 24px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: Theme.text-2;
+    }
+    Text {
+        x: root.icon.width > 0 ? 72px : 28px;
+        // A choice has nothing but its check at the end: long names (a model's) keep the rest.
+        width: parent.width - self.x - (root.kind == "check" && root.value == "" ? 72px : 140px);
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    property <length> end: root.kind == "" ? 28px : root.kind == "toggle-page" ? 164px
+        : root.switch || root.kind == "busy" ? 116px : 64px;
+    if root.value != "": Text {
+        x: parent.width - root.end - self.width;
+        width: min(self.preferred-width, 320px);
+        height: parent.height;
+        text: root.value;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+        overflow: elide;
+    }
+    if root.kind == "page" || root.kind == "toggle-page": Icon {
+        x: root.kind == "page" ? parent.width - 52px : parent.width - 12px - 96px - 36px;
+        y: 24px;
+        width: 28px;
+        height: 28px;
+        source: Icons.chevron-right-28;
+        color: Theme.text-3;
+    }
+    if root.kind == "check" && root.on: Icon {
+        x: parent.width - 52px;
+        y: 24px;
+        width: 28px;
+        height: 28px;
+        source: Icons.check-28;
+        color: Theme.accent;
+    }
+    touch := TouchArea {
+        enabled: root.kind == "page" || root.kind == "check" || root.kind == "toggle-page";
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+    if root.kind == "busy": Spinner {
+        // In the middle of where the toggle is.
+        x: parent.width - 12px - 48px - 14px;
+        y: 24px;
+        width: 28px;
+        height: 28px;
+        ink: Theme.accent;
+    }
+    if root.switch: Toggle {
+        x: parent.width - 12px - self.width;
+        y: 6px;
+        on: root.on;
+        toggled(v) => {
+            root.toggled(v);
+        }
+    }
+}
+
+// A destination of "Altro": icon, name and what is going on there right now.
+export component Tile inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> status;
+    // Five or six tiles: 148 px tall, the icon on the left of the words.
+    in property <bool> compact: false;
+    // Seven or eight: 112 px tall (four rows), otherwise as compact.
+    in property <bool> dense: false;
+    callback clicked();
+    width: 324px;
+    height: root.dense ? 112px : root.compact ? 148px : 196px;
+    border-radius: Grid.tile-radius;
+    background: touch.pressed ? Theme.surface-2 : Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    Icon {
+        x: root.compact ? 24px : 28px;
+        y: root.dense ? 32px : root.compact ? 50px : 28px;
+        width: 48px;
+        height: 48px;
+        source: root.icon;
+        color: Theme.accent;
+    }
+    Text {
+        x: root.compact ? 88px : 28px;
+        y: root.dense ? 20px : root.compact ? 38px : 100px;
+        width: parent.width - self.x - 28px;
+        text: root.label;
+        font-size: Fit.text(root.compact ? 24px : 28px);
+        color: Theme.text;
+        overflow: elide;
+    }
+    Text {
+        x: root.compact ? 88px : 28px;
+        y: root.dense ? 58px : root.compact ? 76px : 142px;
+        width: parent.width - self.x - 28px;
+        text: root.status;
+        font-size: Fit.text(root.compact ? 20px : 24px);
+        color: Theme.text-2;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A numbered step: the number in a thin ring (gold and filled once done), the text.
+export component Step inherits Rectangle {
+    in property <string> number;
+    in property <string> text;
+    in property <bool> done: false;
+    height: 104px;
+    Disc {
+        x: 0;
+        y: 0;
+        width: 36px;
+        height: 36px;
+        ring: root.done ? Theme.accent : Theme.text-3;
+        fill: root.done ? Theme.accent : transparent;
+        Text {
+            text: root.number;
+            font-size: Fit.text(20px);
+            font-weight: 500;
+            color: root.done ? Theme.on-accent : Theme.text-2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: 52px;
+        y: 2px;
+        width: parent.width - 52px;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+}

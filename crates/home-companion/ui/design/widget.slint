@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The widget of the home: the panel, and the rows of a page.
+
+import { BoardGrid, BoardTileData } from "board.slint";
+import { Feedback, Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { IntercomPage } from "intercom.slint";
+import { Fit, Grid, Theme, Type } from "tokens.slint";
+import { WeatherBig, WeatherGlyph } from "weather.slint";
+import { WeatherHero, WidgetRow } from "widget-data.slint";
+import { WidgetRadio, WidgetSounds, WidgetSoundsLine } from "widget-sounding.slint";
+
+// The rows of a page: one line, columns, the weather large, or a list.
+export component WidgetRows inherits Rectangle {
+    in property <float> alpha;
+    in property <string> aside;
+    in property <bool> big;
+    in property <bool> columns;
+    in property <WeatherHero> hero;
+    in property <image> icon;
+    in property <bool> intercom;
+    in property <string> kind;
+    in property <bool> line;
+    in property <bool> radio;
+    in property <[WidgetRow]> rows;
+    in property <int> slots;
+    in property <bool> sounds;
+    in property <string> title;
+    // The change's colour: up and down mean something on the markets only.
+    function change-color(trend: int) -> color {
+        if (root.kind != "quotes" || trend == 0) {
+            return Theme.text-2;
+        }
+        return trend > 0 ? Theme.ok : Theme.danger;
+    }
+    opacity: root.alpha;
+    // One row, as a card: the page's icon, then the row.
+    if root.line && !root.columns && !root.radio && !root.sounds && !root.intercom: Rectangle {
+        Icon {
+            x: 28px;
+            y: 30px;
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: Theme.accent;
+        }
+        HorizontalLayout {
+            x: 92px;
+            y: 0;
+            width: parent.width - 92px - 28px;
+            height: parent.height;
+            spacing: 20px;
+            if root.rows[0].left != "": Text {
+                text: root.rows[0].left;
+                font-family: "Inter Tnum";
+                font-size: Fit.text(28px);
+                color: Theme.accent;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: root.rows[0].text;
+                font-size: Fit.text(28px);
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.rows[0].note != "": Rectangle {
+                width: 32px;
+                horizontal-stretch: 0;
+                WeatherGlyph {
+                    y: (parent.height - 32px) / 2;
+                    kind: root.rows[0].note;
+                }
+            }
+            if root.rows[0].right != "": Text {
+                text: root.rows[0].right;
+                font-family: root.rows[0].change != "" ? "Inter Tnum" : "";
+                font-size: Fit.text(root.rows[0].change != "" ? 28px : 24px);
+                color: root.rows[0].change != "" ? Theme.text : Theme.text-2;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            if root.rows[0].change != "": Text {
+                text: root.rows[0].change;
+                font-family: "Inter Tnum";
+                font-size: Fit.text(24px);
+                color: root.change-color(root.rows[0].trend);
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+        }
+    }
+    if root.line && root.columns && !root.hero.shown: Rectangle {
+        Icon {
+            x: 28px;
+            y: 30px;
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: Theme.accent;
+        }
+        for c[i] in root.rows: Rectangle {
+            x: 84px + i * (parent.width - 84px - 12px) / root.rows.length;
+            width: (parent.width - 84px - 12px) / root.rows.length;
+            HorizontalLayout {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                alignment: center;
+                spacing: 8px;
+                Text {
+                    text: c.left;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(20px);
+                    color: Theme.text-2;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 32px;
+                    WeatherGlyph {
+                        y: (parent.height - 32px) / 2;
+                        kind: c.note;
+                    }
+                }
+                Text {
+                    text: c.text;
+                    font-size: Fit.text(24px);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    // The weather in one row: the sky and what it does next (the date's line above has
+    // the temperature now).
+    if root.line && root.hero.shown: HorizontalLayout {
+        x: 28px;
+        width: parent.width - 56px;
+        spacing: 20px;
+        Rectangle {
+            width: 32px;
+            horizontal-stretch: 0;
+            WeatherGlyph {
+                y: (parent.height - 32px) / 2;
+                kind: root.hero.kind;
+                color: Theme.accent;
+            }
+        }
+        Text {
+            text: root.hero.label;
+            font-size: Fit.text(Type.body);
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+    // The weather's big block: the sky on the left, a dotted line, what the weather does
+    // next in words with the range small under it; the next hours small at the bottom
+    // when there is room (three slots and more).
+    if root.big: hero-box := Rectangle {
+        property <bool> large: root.slots >= 4;
+        // Two slots: the block alone, packed tighter.
+        property <bool> tight: root.slots == 2;
+        property <bool> hours: root.slots >= 3 && root.columns && root.rows.length > 0;
+        // The block's height (the sentence and the range centred in it).
+        property <length> top: self.tight ? 6px : 16px;
+        property <length> temp-line: self.large ? 176px : self.tight ? 94px : 108px;
+        property <length> block: self.top + 28px + self.temp-line + 36px;
+        property <length> left-w: self.large ? 224px : 184px;
+        WeatherBig {
+            x: (hero-box.left-w - self.width) / 2 + 8px;
+            y: (hero-box.block - self.height) / 2 + 4px;
+            kind: root.hero.kind;
+            large: hero-box.large;
+            color: Theme.accent;
+        }
+        // The dotted divider.
+        for i in floor((hero-box.block - hero-box.top - 16px) / 8px): Rectangle {
+            x: hero-box.left-w + 8px;
+            y: hero-box.top + 4px + i * 8px;
+            width: 2px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.text-3;
+            opacity: 0.6;
+        }
+        // What the weather does next, in words, and the day's range small under it: no big
+        // number (the date's line above has the temperature now).
+        VerticalLayout {
+            x: hero-box.left-w + 40px;
+            y: hero-box.top;
+            width: parent.width - self.x - 32px;
+            height: hero-box.block - hero-box.top - 8px;
+            alignment: center;
+            spacing: hero-box.tight ? 6px : 12px;
+            Text {
+                text: root.hero.label;
+                font-size: Fit.text(hero-box.large ? Type.title : Type.headline);
+                color: Theme.text;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: hero-box.large ? 2 * 60px : 2 * 50px;
+            }
+            if root.hero.range != "": Text {
+                text: root.hero.range;
+                font-family: "Inter Tnum";
+                font-size: Fit.text(hero-box.large ? Type.body : Type.reading);
+                color: Theme.text-2;
+            }
+        }
+        // The next hours, one small line: the hour, the sky, the temperature.
+        if hero-box.hours: Rectangle {
+            x: 24px;
+            y: hero-box.block + max(8px, (parent.height - hero-box.block - 48px - 12px) / 2);
+            width: parent.width - 48px;
+            height: 48px;
+            Rectangle {
+                y: -8px;
+                height: max(1px, 1phx);
+                background: Theme.line;
+            }
+            for c[i] in root.rows: HorizontalLayout {
+                x: i * parent.width / root.rows.length;
+                width: parent.width / root.rows.length;
+                height: parent.height;
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: c.left;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(Type.caption);
+                    color: Theme.text-3;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 32px;
+                    WeatherGlyph {
+                        y: (parent.height - 32px) / 2;
+                        kind: c.note;
+                    }
+                }
+                Text {
+                    text: c.text;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(Type.reading);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    // A header and rows.
+    if !root.line && !root.big && !root.radio && !root.sounds && !root.intercom: Rectangle {
+        Icon {
+            x: 24px;
+            y: 24px;
+            width: 28px;
+            height: 28px;
+            source: root.icon;
+            color: Theme.accent;
+        }
+        Text {
+            x: 64px;
+            y: 16px;
+            width: parent.width - 64px - 24px;
+            height: 44px;
+            text: root.title;
+            font-size: Fit.text(20px);
+            font-weight: 500;
+            letter-spacing: 1px;
+            color: Theme.text-3;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.aside != "": Text {
+            x: parent.width - 24px - self.width;
+            y: 16px;
+            height: 44px;
+            text: root.aside;
+            font-size: Fit.text(20px);
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        if !root.columns: rows-box := Rectangle {
+            // Rows from y 60, 52 px each; the left column 148 px wide ("tomorrow") only if a row has one.
+            property <bool> lefts: root.rows.length > 0 && (root.rows[0].left != ""
+                || (root.rows.length > 1 && root.rows[1].left != ""));
+            for r[i] in root.rows: Rectangle {
+                x: 24px;
+                y: 60px + i * 52px;
+                width: parent.width - 48px;
+                height: 52px;
+                if r.left != "": Text {
+                    x: 0;
+                    width: 148px;
+                    height: parent.height;
+                    text: r.left;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(28px);
+                    color: Theme.accent;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                // From the right: the change, the value, the sky, the curve; the
+                // text takes what is left.
+                change-text := Text {
+                    x: parent.width - self.width;
+                    width: r.change != "" ? max(self.preferred-width, 112px) : 0px;
+                    height: parent.height;
+                    text: r.change;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(24px);
+                    color: root.change-color(r.trend);
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+                // With a curve the values form a column (176 px, right-aligned), so the
+                // curves stand one under the other.
+                right-text := Text {
+                    x: change-text.x - (r.change != "" ? 16px : 0px) - self.width;
+                    width: r.curve != "" ? max(self.preferred-width, 176px) : self.preferred-width;
+                    horizontal-alignment: right;
+                    height: parent.height;
+                    text: r.right;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(28px);
+                    color: r.change != "" ? Theme.text : Theme.text-2;
+                    vertical-alignment: center;
+                }
+                if r.note != "": WeatherGlyph {
+                    x: right-text.x - 16px - 32px;
+                    y: (parent.height - 32px) / 2;
+                    kind: r.note;
+                }
+                if r.curve != "": Path {
+                    x: right-text.x - 24px - 160px;
+                    y: (parent.height - 32px) / 2;
+                    width: 160px;
+                    height: 32px;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 160;
+                    viewbox-height: 32;
+                    commands: r.curve;
+                    stroke: Theme.text-2;
+                    stroke-width: 2px;
+                }
+                Text {
+                    x: rows-box.lefts ? 164px : 0px;
+                    width: right-text.x - self.x - (r.curve != "" ? 24px + 160px + 24px
+                        : r.note != "" ? 16px + 32px + 16px : r.right != "" ? 24px : 0px);
+                    height: parent.height;
+                    text: r.text;
+                    font-size: Fit.text(28px);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.columns: cols-box := Rectangle {
+            // Columns under the header, 24 px off the bottom: the hour, the sky, the
+            // temperature.
+            property <length> top: 60px + max(0px, parent.height - 60px - 112px - 24px);
+            for c[i] in root.rows: Rectangle {
+                x: 24px + i * (parent.width - 48px) / root.rows.length;
+                y: cols-box.top;
+                width: (parent.width - 48px) / root.rows.length;
+                height: 112px;
+                Text {
+                    x: 0;
+                    y: 0px;
+                    width: parent.width;
+                    height: 28px;
+                    text: c.left;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(24px);
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                }
+                WeatherGlyph {
+                    x: (parent.width - 32px) / 2;
+                    y: 36px;
+                    kind: c.note;
+                }
+                Text {
+                    x: 0;
+                    y: 76px;
+                    width: parent.width;
+                    height: 36px;
+                    text: c.text;
+                    font-size: Fit.text(28px);
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component WidgetPanel inherits Rectangle {
+    // "next", "quotes", "weather", "cities", "shopping", "notes", "sensors", "check", "playing",
+    // "home", "custom" (the board's tiles).
+    in property <string> kind;
+    // A tap opens a page of its own (now playing and who is home have none: no press either).
+    in property <bool> tappable: true;
+    in property <string> title;
+    in property <string> aside;
+    in property <[WidgetRow]> rows;
+    in property <bool> columns: false;
+    in property <int> slots: 3;
+    in property <int> index: 0;
+    in property <int> count: 1;
+    in property <int> seq: 0;
+    // The weather's big block (with `columns`: the next hours under it, small).
+    in property <WeatherHero> hero;
+    // "custom": the board's tiles in the slot itself, no panel around them (4 x 2 cells of
+    // 193 x 130; one line: row 0, 88 px tall). A tile's tap and level go out with its id.
+    in property <[BoardTileData]> tiles;
+    callback tile-tapped(int);
+    callback tile-level(int, int, bool);
+    // "radio": the station on (initials `left`, name `text`, subtitle `right`, state `note`:
+    // "playing", "paused", "connecting", "failed"), shown while one is on; `rows` are then the
+    // first favourites as chips (`trend` 1 the one on air), else the favourites as rows.
+    // Its controls act here: ("play", key), ("toggle", ""), ("next", ""), ("previous", ""),
+    // ("add", ""): the place for one more station, where a few leave room (`radio-add` its words).
+    in property <WidgetRow> live;
+    in property <bool> live-shown: false;
+    in property <string> radio-add: "Add a station";
+    callback radio-action(string, string);
+    // "sounds": `rows` the first six sounds as pads (`key`, `text` the name, `trend` 1 on);
+    // `live` shown while one is on (`right` the sleep timer's minutes left, "" none). Its pads
+    // act here: ("toggle", key), ("all-off", "").
+    in property <string> sounds-all-off: "All off";
+    in property <string> sounds-all: "All sounds";
+    callback sounds-action(string, string);
+    // "intercom": `rows` the other rooms (`key`, `text` the name; one with note "alone": none),
+    // `live` the last message (`text` whose, `right` when, note "new", `trend` 1 its voice is
+    // kept). Its keys act here: ("call", key), ("message", key), ("all", ""), ("listen", ""),
+    // ("reply", "").
+    in property <string> intercom-tell-all: "Tell everyone";
+    in property <string> intercom-ring: "Call";
+    in property <string> intercom-leave: "Message";
+    in property <string> intercom-listen: "Listen";
+    in property <string> intercom-reply: "Reply";
+    callback intercom-action(string, string);
+    callback tapped();
+    // +1 the next page (a swipe to the left), -1 the previous one.
+    callback swiped(int);
+    width: Grid.col-width;
+    property <bool> custom: root.kind == "custom";
+    property <bool> radio: root.kind == "radio";
+    property <bool> sounds: root.kind == "sounds";
+    property <bool> intercom: root.kind == "intercom";
+    property <bool> sounding: root.live.note == "playing" || root.live.note == "connecting";
+    // No favourite yet, nothing on: one row that invites (note "invite", widgets::RADIO_INVITE);
+    // no controls, a tap anywhere opens the Stations page.
+    property <bool> invite: root.radio && !root.live-shown && root.rows.length == 1
+        && root.rows[0].note == "invite";
+    property <bool> big: root.hero.shown && !root.line;
+    property <bool> line: root.slots <= 1;
+    property <bool> dots: root.count > 1 && !root.line;
+    // The fade: `fade` follows `seq` in 180 ms; between two whole numbers the content is
+    // partly drawn (0 at the start of the change, 1 at its end and at rest).
+    property <float> fade: root.seq;
+    animate fade { duration: 180ms; }
+    property <float> alpha: 1 - (ceil(root.fade) - root.fade);
+    property <image> icon: root.kind == "weather" ? Icons.weather-partly-cloudy-28
+        : root.kind == "shopping" ? Icons.cart-28
+        : root.kind == "quotes" ? Icons.chart-line-28
+        : root.kind == "cities" ? Icons.earth-28
+        : root.kind == "notes" ? Icons.note-text-28
+        : root.kind == "sensors" ? Icons.gauge-28
+        : root.kind == "check" ? Icons.door-open-28
+        : root.kind == "playing" ? Icons.music-note-28
+        : root.kind == "home" ? Icons.account-group-28
+        : root.kind == "radio" ? Icons.radio-28
+        : root.kind == "sounds" ? Icons.waveform-28
+        : root.kind == "intercom" ? Icons.phone-28
+        : Icons.calendar-clock-28;
+    panel := Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.dots ? parent.height - 16px : parent.height;
+        border-radius: Grid.card-radius;
+        background: root.custom ? transparent : touch.pressed && root.tappable ? Theme.surface-2 : Theme.surface;
+        border-width: root.custom ? 0px : max(1px, 1phx);
+        border-color: Theme.line;
+        if !root.custom: WidgetRows {
+            alpha: root.alpha;
+            aside: root.aside;
+            big: root.big;
+            columns: root.columns;
+            hero: root.hero;
+            icon: root.icon;
+            intercom: root.intercom;
+            kind: root.kind;
+            line: root.line;
+            radio: root.radio;
+            rows: root.rows;
+            slots: root.slots;
+            sounds: root.sounds;
+            title: root.title;
+        }
+        // A tap opens the page's own page; a swipe across (more than 48 px) turns it.
+        touch := TouchArea {
+            clicked => {
+                if (abs(self.mouse-x - self.pressed-x) > 48px) {
+                    root.swiped(self.mouse-x < self.pressed-x ? 1 : -1);
+                } else if (root.tappable) {
+                    Feedback.tap();
+                    root.tapped();
+                }
+            }
+        }
+        if root.intercom: IntercomPage {
+            opacity: root.alpha;
+            rows: root.rows;
+            last: root.live;
+            last-shown: root.live-shown;
+            title: root.title;
+            aside: root.aside;
+            line: root.line;
+            tell-all: root.intercom-tell-all;
+            ring: root.intercom-ring;
+            leave: root.intercom-leave;
+            listen: root.intercom-listen;
+            reply: root.intercom-reply;
+            action(a, k) => {
+                root.intercom-action(a, k);
+            }
+            swiped(d) => {
+                root.swiped(d);
+            }
+        }
+        if root.radio: WidgetRadio {
+            alpha: root.alpha;
+            aside: root.aside;
+            invite: root.invite;
+            line: root.line;
+            live: root.live;
+            live-shown: root.live-shown;
+            radio-action(a, b) => {
+                root.radio-action(a, b);
+            }
+            radio-add: root.radio-add;
+            rows: root.rows;
+            sounding: root.sounding;
+            swiped(a) => {
+                root.swiped(a);
+            }
+            title: root.title;
+        }
+        if root.sounds && !root.line: WidgetSounds {
+            alpha: root.alpha;
+            aside: root.aside;
+            live: root.live;
+            live-shown: root.live-shown;
+            rows: root.rows;
+            sounds-action(a, b) => {
+                root.sounds-action(a, b);
+            }
+            sounds-all: root.sounds-all;
+            sounds-all-off: root.sounds-all-off;
+            swiped(a) => {
+                root.swiped(a);
+            }
+            title: root.title;
+        }
+        if root.sounds && root.line && root.rows.length > 0: WidgetSoundsLine {
+            alpha: root.alpha;
+            live-shown: root.live-shown;
+            rows: root.rows;
+            sounds-action(a, b) => {
+                root.sounds-action(a, b);
+            }
+            swiped(a) => {
+                root.swiped(a);
+            }
+        }
+        if root.custom: BoardGrid {
+            opacity: root.alpha;
+            tiles: root.tiles;
+            columns: 4;
+            cell-width: floor((root.width - 36px) / 4 / 1px) * 1px;
+            rows: root.line ? 1 : 2;
+            cell-height: root.line ? 88px : 130px;
+            line: root.line;
+            tapped(id) => {
+                root.tile-tapped(id);
+            }
+            level-changed(id, v, done) => {
+                root.tile-level(id, v, done);
+            }
+            swiped(d) => {
+                root.swiped(d);
+            }
+        }
+    }
+    if root.dots: Rectangle {
+        x: 0;
+        y: parent.height - 16px;
+        width: parent.width;
+        height: 16px;
+        opacity: root.alpha;
+        for i in root.count: Rectangle {
+            x: (parent.width - root.count * 16px + 10px) / 2 + i * 16px;
+            y: 5px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == root.index ? Theme.accent : Theme.line;
+        }
+    }
+}

@@ -91,6 +91,13 @@ pub fn heard_phrase(phrase: &str, text: &str) -> bool {
     !text.trim().is_empty() && normalize(text) == normalize(phrase)
 }
 
+/// The whole phrase is in the text, among other words or not: for a detection over the character's
+/// own voice, in which the name alone is found much more often.
+pub fn holds_phrase(phrase: &str, text: &str) -> bool {
+    let (p, t) = (normalize(phrase), normalize(text));
+    !p.is_empty() && format!(" {t} ").contains(&format!(" {p} "))
+}
+
 /// The check heard words that are not the phrase's: somebody was talking.
 pub fn other_words(text: &str) -> bool {
     text.split_whitespace().any(|w| w == "[unk]")
@@ -99,6 +106,17 @@ pub fn other_words(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_whole_phrase_among_other_words() {
+        for yes in ["okay alfred", "[unk] Okay  Alfred [unk]"] {
+            assert!(holds_phrase("Okay Alfred", yes), "{yes}");
+        }
+        for no in ["", "alfred", "okay", "alfred okay", "okay [unk] alfred"] {
+            assert!(!holds_phrase("Okay Alfred", no), "{no}");
+        }
+        assert!(!holds_phrase("", "okay"));
+    }
 
     #[test]
     fn grammar_has_the_phrase_the_name_and_the_rest() {

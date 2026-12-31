@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What the brain remembers and will do: facts, notes, reminders, commands for later.
+
+import { WidgetRow } from "../design/widget-data.slint";
+import { LaterRow } from "../design/later.slint";
+
+// A fact Alfred remembers ("Ricordi"): its text and the day it was written ("5 nov"); dim =
+// known but not in what the assistant reads at every conversation (over the budget: found only
+// when asked).
+export struct MemoryRow {
+    id: int,
+    text: string,
+    date: string,
+    dim: bool,
+}
+
+// A reminder still to come ("Ricordi"): "domani 18:00", what.
+export struct JobRow {
+    id: int,
+    when: string,
+    text: string,
+}
+
+export global BrainState {
+    // Memories (home-companion-brain): present = its control socket answers (the tile, the row).
+    in property <bool> brain-present: false;
+    in property <string> memories-status: "";
+    // The line on what reaches the assistant, the note on the facts over the budget ("" = none).
+    in property <string> memories-sent: "";
+    in property <string> memories-more: "";
+    // What Alfred knows, in the order the assistant reads it; what was heard once, to confirm.
+    in property <[MemoryRow]> memory-rows: [];
+    in property <[MemoryRow]> confirm-rows: [];
+    in property <[JobRow]> job-rows: [];
+    // The board's notes (the brain), oldest first; a note removed waits 5 s for Undo.
+    // The To check page: what is open, which batteries are low (text, right).
+    in property <[WidgetRow]> check-openings: [];
+    in property <[WidgetRow]> check-batteries: [];
+    in property <[JobRow]> note-rows: [];
+    in property <string> notes-title: "";
+    in property <string> notes-hint: "";
+    in property <string> notes-empty: "";
+    callback note-delete(int);
+    in property <[JobRow]> event-rows: [];
+    // The house commands for later, on the same page (the brain's; Rust: ui/later.rs): the rows, or
+    // why there are none; `later-none`: there is nothing to say of them.
+    in property <[LaterRow]> later-rows: [];
+    in property <string> later-note: "";
+    in property <bool> later-reading: false;
+    in property <bool> later-retry: false;
+    in property <bool> later-none: true;
+    // The demo's picture of the page's end.
+    in property <bool> scheduled-at-end: false;
+    callback later-touched(string);
+    callback later-again();
+    // Memories: delete one fact ("Wrong" too), confirm one ("Right"), forget everything
+    // (confirmed), cancel a reminder.
+    callback memory-delete(int);
+    callback memory-confirm(int);
+    callback memories-forget();
+    callback job-cancel(int);
+}

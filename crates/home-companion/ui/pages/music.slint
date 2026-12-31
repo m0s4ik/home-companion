@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The music playing.
+
+import { Icon } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { MusicBar } from "../design/levels.slint";
+import { PageHeader } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { MusicState } from "../state/music.slint";
+import { RadioState } from "../state/radio.slint";
+
+// Music: what is playing, large; the transport in the action band. Only while something
+// plays (AirPlay is not there yet: the data is a placeholder).
+export component MusicPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.music;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    // The cover on top, centred in the column; the title and the artist under it; at the
+    // bottom the spectrum, segmented like an old LCD player's.
+    // The frame takes the picture's shape (a video's 16:9 thumbnail too), 320 px tall and
+    // at most the column wide, so nothing is cut; square without a picture.
+    music-cover-frame := Rectangle {
+        x: Grid.col-cx - self.width / 2;
+        y: MusicState.music-spectrum-shown ? 104px : MusicState.music-layout == 1 ? 100px : MusicState.music-layout == 3 ? 104px : 112px;
+        height: MusicState.music-spectrum-shown ? 288px : MusicState.music-layout == 1 ? 420px
+            : MusicState.music-layout == 3 ? music-bar.y - 28px - self.y : 352px;
+        width: MusicState.music-cover.height > 0
+            ? min(Grid.col-width, self.height * MusicState.music-cover.width / MusicState.music-cover.height)
+            : self.height;
+        border-radius: 20px;
+        background: Theme.surface;
+        clip: true;
+        Image {
+            width: Fit.fill(parent.width);
+            height: Fit.fill(parent.height);
+            source: Fit.shown(MusicState.music-cover, self.width, self.height, 20px, true);
+            image-fit: ImageFit.contain;
+        }
+        // No cover art for this track: a note, never the previous track's picture.
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 96px;
+            height: 96px;
+            source: Icons.music-note-48;
+            color: Theme.text-3;
+            visible: MusicState.music-cover.width == 0;
+        }
+    }
+    if MusicState.music-layout != 3: Text {
+        x: Grid.col-x;
+        // Title and artist (about 76 px together) halfway between the picture and the bar
+        // (layout 1: right under the picture).
+        y: MusicState.music-layout == 1 ? music-cover-frame.y + music-cover-frame.height + 20px
+            : (music-cover-frame.y + music-cover-frame.height + music-bar.y) / 2 - 38px;
+        width: Grid.col-width;
+        text: MusicState.music-title;
+        font-size: Fit.text(34px);
+        color: Theme.text;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    if MusicState.music-layout != 3: Text {
+        x: Grid.col-x;
+        y: MusicState.music-layout == 1 ? music-cover-frame.y + music-cover-frame.height + 66px
+            : (music-cover-frame.y + music-cover-frame.height + music-bar.y) / 2 + 8px;
+        width: Grid.col-width;
+        text: MusicState.music-album != "" && MusicState.music-artist != "" ? MusicState.music-artist + " · " + MusicState.music-album
+            : MusicState.music-artist;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    // The spectrum, as a quiet moving background: one bar per band (low on the left), lit
+    // segments from the bottom and a peak segment that falls back slowly. Values 0..1
+    // (music-bands, music-peaks).
+    // Low and short (seven rows), on the action band: there under the rest, not a block.
+    if MusicState.music-spectrum-shown: spectrum := Rectangle {
+        // Narrow, centred under the title: thin bars with air between them.
+        x: Grid.col-cx - self.width / 2;
+        // Between the artist's line (it ends near 482) and the bar, the same air above and below.
+        y: (482px + music-bar.y - self.height) / 2;
+        width: 480px;
+        height: 7 * 13px;
+        property <int> rows: floor(self.height / 13px);
+        property <length> bar-step: self.width / max(1, MusicState.music-bands.length);
+        for v[i] in MusicState.music-bands: Rectangle {
+            x: i * spectrum.bar-step + (spectrum.bar-step - self.width) / 2;
+            width: min(20px, spectrum.bar-step - 8px);
+            property <int> lit: round(v * spectrum.rows);
+            property <int> peak: round((MusicState.music-peaks.length > i ? MusicState.music-peaks[i] : 0) * spectrum.rows);
+            for j in spectrum.rows: Rectangle {
+                y: spectrum.height - (j + 1) * 13px;
+                height: 8px;
+                // A background that moves, not a meter to read: faint, the peak a little more.
+                background: j < parent.lit ? Theme.text.with-alpha(0.14)
+                    : j == parent.peak - 1 && parent.peak > parent.lit ? Theme.text.with-alpha(0.22)
+                    : transparent;
+            }
+        }
+    }
+    // Where the sound comes from and its controls: the mirrored screen's bar, the same pill,
+    // in the action band as the other pages' buttons.
+    music-bar := MusicBar {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.band-y + (Grid.slot-height - self.height) / 2;
+        source: MusicState.music-source;
+        icon: RadioState.radio-on ? Icons.radio-28 : Icons.cast-connected-28;
+        title: MusicState.music-layout == 3 ? MusicState.music-title : "";
+        detail: MusicState.music-layout == 3 ? MusicState.music-artist : "";
+        paused: MusicState.music-paused;
+        has-previous: MusicState.music-has-previous;
+        has-next: MusicState.music-has-next;
+        previous => {
+            MusicState.music-previous();
+        }
+        toggle => {
+            MusicState.music-toggle();
+        }
+        next => {
+            MusicState.music-next();
+        }
+    }
+}

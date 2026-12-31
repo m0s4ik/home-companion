@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The first start: the language, Home Assistant found and linked.
+
+// A language of the first start's welcome page: its code and its name in itself.
+export struct WelcomeRow {
+    code: string,
+    name: string,
+}
+
+// A Home Assistant found on the network (first start): the name it announces, its address;
+// usable = false: an https one, shown but not to be picked (find-line says why).
+export struct FindRow {
+    name: string,
+    url: string,
+    usable: bool,
+}
+
+export global SetupState {
+    // The first start (no language chosen yet): one button per language, each named in itself,
+    // and "Welcome" in each of them.
+    in property <[WelcomeRow]> welcome-rows: [
+        { code: "en", name: "English" },
+        { code: "it", name: "Italiano" },
+    ];
+    in property <string> welcome-title: "Welcome · Benvenuto";
+    // The first start without Home Assistant's address: "searching", "found", "none" (nothing,
+    // or the search could not run: find-line says why) or "saving" (picked: restarting).
+    in property <string> find-state: "searching";
+    in property <[FindRow]> find-rows: [];
+    in property <string> find-line: "";
+    // Setup: what the body sees (Wi-Fi, where Home Assistant is).
+    in property <string> setup-wifi: "";
+    in property <string> setup-ha: "";
+    // The link's QR code (crates/home-companion/src/ha/link.rs), drawn by the body; until it is there (or
+    // without Home Assistant's address) the sample picture.
+    in property <image> setup-qr: @image-url("../design/qr-setup.png");
+    // A line under the steps: linked (gold) or what went wrong (danger); "" = none.
+    in property <string> setup-status: "";
+    in property <bool> setup-linked: false;
+    // Home Assistant's address was picked on the screen, not configured: "Search again" is there.
+    in property <bool> setup-search: false;
+    callback setup-later();
+    // The first start: search Home Assistant again; one picked (its address).
+    callback find-search();
+    callback find-pick(string);
+}

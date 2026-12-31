@@ -56,6 +56,14 @@ enabled = @AIRPLAY@
 # [conversation]
 # follow_up_seconds = 6
 
+# Music Assistant's player is switched on and off on the screen (Settings -> Music Assistant), not here. This
+# is only for what the screen does not have. Versions before 0.8 refuse this section and do not start: take it
+# out before going back to one
+# [sendspin]
+# port = 8928
+# name = ""             # among Music Assistant's players; "" = the one above
+# output_latency_ms = 0 # what an amplifier after the device adds, 0 to 1000
+
 [sounds]
 # Background sounds (rain, a fireplace... up to four at once): false = never offered. Their
 # recordings are /opt/home-companion/sounds/ambient (dir = "" finds them beside the locales).

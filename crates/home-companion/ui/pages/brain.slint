@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// What the brain remembers: memories, notes, reminders, what to check.
+
+import { BareButton, Chip, GlyphButton, PillButton, PrimaryButton } from "../design/buttons.slint";
+import { Dialog } from "../design/dialogs.slint";
+import { Icons } from "../design/icons.slint";
+import { Group, PageHeader, Row, ScrollFade, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { EventRow } from "../design/ha-parts.slint";
+import { LaterItem, LaterNote } from "../design/later.slint";
+import { AppState } from "../state/app.slint";
+import { BrainState } from "../state/brain.slint";
+
+// A fact heard once ("Ricordi" → To confirm): its text and day, Right / Wrong on the right.
+component ConfirmRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    in property <string> right: "Right";
+    in property <string> wrong: "Wrong";
+    callback confirm();
+    callback reject();
+    height: max(88px, title.preferred-height + (root.detail != "" ? 30px : 0px) + 28px);
+    border-radius: 16px;
+    background: Theme.surface;
+    title := Text {
+        x: 24px;
+        y: 14px;
+        width: right-button.x - 24px - 16px;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.detail != "": Text {
+        x: 24px;
+        y: 14px + title.preferred-height + 4px;
+        text: root.detail;
+        font-size: Fit.text(20px);
+        color: Theme.text-3;
+    }
+    wrong-button := PillButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 136px;
+        label: root.wrong;
+        clicked => {
+            root.reject();
+        }
+    }
+    right-button := PillButton {
+        x: wrong-button.x - 12px - self.width;
+        y: wrong-button.y;
+        width: 136px;
+        primary: true;
+        label: root.right;
+        clicked => {
+            root.confirm();
+        }
+    }
+}
+
+// A line of the "Ricordi" page with a delete control: the first tap on the cross asks
+// "Elimina?" in the row itself, the second deletes (no modal).
+component DeletableRow inherits Rectangle {
+    in property <string> text;
+    in property <string> detail;
+    // Shown fainter (a fact the assistant finds only when asked).
+    in property <bool> dim: false;
+    in property <string> ask: "Delete?";
+    callback delete();
+    property <bool> asking: false;
+    height: max(76px, title.preferred-height + (root.detail != "" ? 30px : 0px) + 28px);
+    border-radius: 16px;
+    background: Theme.surface;
+    title := Text {
+        x: 24px;
+        y: 14px;
+        width: parent.width - 24px - 152px;
+        text: root.text;
+        font-size: Fit.text(24px);
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if root.detail != "": Text {
+        x: 24px;
+        y: 14px + title.preferred-height + 4px;
+        text: root.detail;
+        font-size: Fit.text(20px);
+        color: root.dim ? Theme.text-3.with-alpha(0.5) : Theme.text-3;
+    }
+    if !root.asking: GlyphButton {
+        x: parent.width - 8px - 64px;
+        y: (parent.height - 64px) / 2;
+        icon: Icons.close-36;
+        clicked => {
+            root.asking = true;
+        }
+    }
+    if root.asking: PillButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 136px;
+        label: root.ask;
+        clicked => {
+            root.asking = false;
+            root.delete();
+        }
+    }
+}
+
+// The board's notes: a row each, removed with a second touch (Undo for 5 s); written
+// by voice or from the browser (the line under them says so). Reached from the widget or
+// from the reminders' chips.
+export component NotesPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: BrainState.notes-title;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back == "notes" ? "home" : AppState.page-back;
+        }
+    }
+    HorizontalLayout {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        height: 64px;
+        spacing: 12px;
+        alignment: start;
+        Chip {
+            width: 220px;
+            label: AppState.t.scheduled;
+            clicked => {
+                AppState.page = "reminders";
+            }
+        }
+        Chip {
+            width: 220px;
+            label: BrainState.notes-title;
+            chosen: true;
+        }
+    }
+    notes-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y + 80px;
+        width: Grid.col-width;
+        height: Grid.page-height - 80px;
+        content-height: max(self.height, notes-col.preferred-height + 16px);
+        notes-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            for n in BrainState.note-rows: DeletableRow {
+                text: n.text;
+                detail: n.when;
+                ask: AppState.t.delete-question;
+                delete => {
+                    BrainState.note-delete(n.id);
+                }
+            }
+            if BrainState.note-rows.length == 0: Text {
+                height: 72px;
+                text: BrainState.notes-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
+                text: BrainState.notes-hint;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: notes-flick.x;
+        y: notes-flick.y + notes-flick.height - self.height;
+        width: notes-flick.width;
+        more: notes-flick.content-height > notes-flick.height + 1px
+            && notes-flick.content-y > notes-flick.height - notes-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// What to check in the house (from the widget): the doors and windows that are open, the
+// batteries that are low, a group each. Read only, as Home Assistant says it now.
+export component ToCheckPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.widget-check;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "home";
+        }
+    }
+    check-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, check-col.preferred-height + 16px);
+        check-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            if BrainState.check-openings.length > 0: SectionTitle {
+                text: AppState.t.check-page-openings.to-uppercase();
+            }
+            if BrainState.check-openings.length > 0: Group {
+                height: BrainState.check-openings.length * 76px;
+                for r[i] in BrainState.check-openings: Row {
+                    y: i * 76px;
+                    width: parent.width;
+                    first: i == 0;
+                    kind: "";
+                    icon: Icons.door-open-28;
+                    label: r.text;
+                    value: r.right;
+                }
+            }
+            if BrainState.check-batteries.length > 0: SectionTitle {
+                text: AppState.t.check-page-batteries.to-uppercase();
+            }
+            if BrainState.check-batteries.length > 0: Group {
+                height: BrainState.check-batteries.length * 76px;
+                for r[i] in BrainState.check-batteries: Row {
+                    y: i * 76px;
+                    width: parent.width;
+                    first: i == 0;
+                    kind: "";
+                    icon: Icons.battery-alert-28;
+                    label: r.text;
+                    value: r.right;
+                }
+            }
+            if BrainState.check-openings.length + BrainState.check-batteries.length == 0: Text {
+                height: 72px;
+                text: AppState.t.check-page-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: check-flick.x;
+        y: check-flick.y + check-flick.height - self.height;
+        width: check-flick.width;
+        more: check-flick.content-height > check-flick.height + 1px
+            && check-flick.content-y > check-flick.height - check-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+// Memories (home-companion-brain): what Alfred heard once, to confirm (Right / Wrong), then what he
+// knows (in the order the assistant reads it, each deletable); "Dimentica tutto" in the action band.
+export component MemoriesPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.memories;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    mem-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: Grid.page-height;
+        content-height: max(self.height, mem-col.preferred-height);
+        mem-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            Text {
+                text: BrainState.memories-status;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if BrainState.confirm-rows.length > 0: SectionTitle {
+                text: AppState.t.memories-confirm;
+            }
+            for m in BrainState.confirm-rows: ConfirmRow {
+                text: m.text;
+                detail: m.date;
+                right: AppState.t.memories-right;
+                wrong: AppState.t.memories-wrong;
+                confirm => {
+                    BrainState.memory-confirm(m.id);
+                }
+                reject => {
+                    BrainState.memory-delete(m.id);
+                }
+            }
+            if BrainState.memory-rows.length > 0: SectionTitle {
+                text: AppState.t.memories-about;
+            }
+            if BrainState.memory-rows.length > 0 && BrainState.memories-sent != "": Text {
+                text: BrainState.memories-sent;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            for m in BrainState.memory-rows: DeletableRow {
+                text: m.text;
+                detail: m.date;
+                dim: m.dim;
+                ask: AppState.t.delete-question;
+                delete => {
+                    BrainState.memory-delete(m.id);
+                }
+            }
+            if BrainState.memory-rows.length > 0 && BrainState.memories-more != "": Text {
+                text: BrainState.memories-more;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                wrap: word-wrap;
+            }
+            if BrainState.brain-present && BrainState.memory-rows.length == 0 && BrainState.confirm-rows.length == 0: Text {
+                height: 120px;
+                text: AppState.t.memories-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: mem-flick.y + mem-flick.height - self.height;
+        width: Grid.col-width;
+        more: mem-flick.content-height > mem-flick.height + 1px
+            && mem-flick.content-y > mem-flick.height - mem-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+    BareButton {
+        x: AppState.slot-right;
+        y: Grid.band-y;
+        icon: Icons.delete-48;
+        label: AppState.t.forget-all;
+        enabled: BrainState.brain-present && (BrainState.memory-rows.length > 0 || BrainState.confirm-rows.length > 0);
+        clicked => {
+            AppState.dialog = "forget";
+        }
+    }
+}
+
+// Scheduled: what is still to come from the brain (not a memory, nor a timer or an alarm:
+// its own page): the house commands for later, of the whole house, then this device's
+// reminders, soonest first, and the calendar; a row asks before it is cancelled or deleted.
+export component RemindersPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.scheduled;
+        clock: AppState.clock;
+        back => {
+            AppState.page = AppState.page-back;
+        }
+    }
+    // Scheduled · Notes: the board lives next to them (Altro has no room).
+    HorizontalLayout {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        height: 64px;
+        spacing: 12px;
+        alignment: start;
+        Chip {
+            width: 220px;
+            label: AppState.t.scheduled;
+            chosen: true;
+        }
+        Chip {
+            width: 220px;
+            label: BrainState.notes-title;
+            clicked => {
+                AppState.page = "notes";
+            }
+        }
+    }
+    rem-flick := Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y + 80px;
+        width: Grid.col-width;
+        height: Grid.page-height - 80px;
+        content-height: max(self.height, rem-col.preferred-height + 16px);
+        viewport-y: BrainState.scheduled-at-end ? self.height - self.content-height : 0px;
+        rem-col := VerticalLayout {
+            alignment: start;
+            spacing: 8px;
+            if BrainState.later-rows.length > 0 || BrainState.later-note != "": SectionTitle {
+                text: AppState.t.later-section;
+            }
+            if BrainState.later-note != "": LaterNote {
+                text: BrainState.later-note;
+                reading: BrainState.later-reading;
+                retry: BrainState.later-retry ? AppState.t.retry : "";
+                still: AppState.still;
+                again => {
+                    BrainState.later-again();
+                }
+            }
+            for c in BrainState.later-rows: LaterItem {
+                command: c;
+                cancel: AppState.t.later-cancel;
+                sure: AppState.t.later-cancel-sure;
+                still: AppState.still;
+                touched => {
+                    BrainState.later-touched(c.id);
+                }
+            }
+            if BrainState.job-rows.length > 0: SectionTitle {
+                text: AppState.t.reminders-section;
+            }
+            for j in BrainState.job-rows: DeletableRow {
+                text: j.text;
+                detail: j.when;
+                ask: AppState.t.delete-question;
+                delete => {
+                    BrainState.job-cancel(j.id);
+                }
+            }
+            if BrainState.event-rows.length > 0: SectionTitle {
+                text: AppState.t.calendar-events;
+            }
+            for e in BrainState.event-rows: EventRow {
+                text: e.text;
+                detail: e.when;
+            }
+            if BrainState.later-none && BrainState.job-rows.length == 0 && BrainState.event-rows.length == 0: Text {
+                height: max(120px, self.preferred-height + 24px);
+                text: AppState.t.scheduled-empty;
+                font-size: Fit.text(24px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    ScrollFade {
+        x: rem-flick.x;
+        y: rem-flick.y + rem-flick.height - self.height;
+        width: rem-flick.width;
+        more: rem-flick.content-height > rem-flick.height + 1px
+            && rem-flick.content-y > rem-flick.height - rem-flick.content-height + 1px;
+    }
+    PrimaryButton {
+        x: AppState.slot-mid;
+        y: Grid.band-y;
+        icon: Icons.microphone-44;
+        label: AppState.t.talk;
+        clicked => {
+            AppState.talk-clicked();
+        }
+    }
+}
+
+export component ForgetDialog inherits Dialog {
+    icon: Icons.delete-48;
+    title: AppState.t.forget-question;
+    text: AppState.t.forget-text;
+    cancel: AppState.t.cancel;
+    confirm: AppState.t.forget-all;
+    answered(yes) => {
+        AppState.dialog = "";
+        if (yes) {
+            BrainState.memories-forget();
+        }
+    }
+}
