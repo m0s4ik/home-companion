@@ -292,6 +292,10 @@ its ring and the gold fill) and No stays a target that wins.
   Under it the station of an alarm that wakes with one, or "Jazz Lane cannot be heard: the bell".
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
+- **Good morning** (in preview; `core/morning.rs`): after an alarm stopped between 4 and 12, or asked by voice, the
+  conversation view with "Good morning. It's 7:32." and the brain's words, said as an answer is; Stop, "stop" and the wake
+  word end it. On the home it leaves a card like a reminder's ("Good morning", the words on one line, OK), in the place
+  of the brain's own summary of the day. Words not ready within 6 s of Stop, or no voice: only the card, with the chime.
 - **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
   house commands together), Music (while something plays; the radio's page while the radio is what plays), Shopping
   (when a list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations,
@@ -308,7 +312,7 @@ its ring and the gold fill) and No stays a target that wins.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
   ALARMS rows (time, days and the station it wakes with ("Monday – Friday · Jazz Lane"), switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only; one that
   skips its next time says "Skipped Friday" under its days, and a touch there makes it ring) and under them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
-  the alarm: off, 15 or 30 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  the alarm: off, 15 or 30 minutes; Good morning after the alarm, off by default, only when the brain answers); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
   before it really happens (no question); after an alarm cancelled or skipped by voice the chip stays 15 s and takes it
   back. Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
   stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once;

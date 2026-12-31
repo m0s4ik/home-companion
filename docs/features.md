@@ -206,6 +206,12 @@ like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It 
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
 right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
 
+**Good morning after the alarm** (in preview, off by default, under the alarms; it needs Alfred's AI): stop an alarm
+between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card.
+Snooze, and it waits for the alarm you really get up with; "stop" or a touch cuts it short. If the words are not
+ready within six seconds, or Home Assistant's voice cannot be reached, only the card comes. "Good morning", said to him
+at any hour, asks for it, with the setting off too.
+
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
 
@@ -214,7 +220,7 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <img src="images/reminder-due.png" width="400" alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes"> <!-- state: reminder-due -->
 </p>
 <p align="center">
-<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm"> <!-- state: alarm-settings -->
+<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm, Good morning after the alarm"> <!-- state: alarm-settings -->
 <img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
 </p>
 

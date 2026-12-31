@@ -353,7 +353,8 @@ not touched within `[jobs] voice_after_seconds` (120) Home Assistant says it on 
 (`quiet_start`-`quiet_end`, 23:00-07:00: the voice waits for their end), except a "svegliami" (`how = voice`), spoken at
 once. Up to an hour late (the device was off or suspended) a reminder is shown marked late; older ones become one
 "missed" card. Daily or weekly repeats; at most `max_active` (20) pending. The morning summary (`[briefing] at`, off by
-default; `weather_entity`, `calendars`) is a card; "leggimi il riepilogo" reads it.
+default; `weather_entity`, `calendars`) is a card; "leggimi il riepilogo" reads it. After the good morning of an alarm, or one asked by voice, it does not come
+again that day.
 
 Shopping list: `[lists] shopping = "todo.<entity>"` in **both** `/etc/home-companion/home-companion.toml` (the "Spesa" card on the home with
 the count and the first items, the Altro tile and the page where a tap ticks an item; live, through
