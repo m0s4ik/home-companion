@@ -92,6 +92,9 @@ impl Core {
             UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::Player(e) => self.sendspin_from_screen(e),
             UiEvent::MusicToggle => self.on_music_toggle(),
+            UiEvent::MusicTimer(minutes) => {
+                self.set_music_timer(minutes);
+            }
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => self.on_house_done(),
             UiEvent::SentenceDone(conv) => self.on_sentence_done(conv),

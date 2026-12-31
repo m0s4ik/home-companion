@@ -53,7 +53,7 @@ use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
 use answers::{AfterAnswer, after_answer, live_speech_over};
 pub use media::radio_now_playing;
-pub use music_timer::MAX_MUSIC_TIMER;
+pub use music_timer::{MAX_MUSIC_TIMER, MusicOff};
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
 pub use sendspin::sendspin_events;
@@ -458,6 +458,8 @@ pub struct Core {
     ma_on: bool,
     /// The music goes off then (core/music_timer.rs).
     music_timer: Option<music_timer::MusicTimer>,
+    /// The timer last sent to the screen.
+    music_off_shown: Option<MusicOff>,
     /// The music last sent to the screen.
     music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
@@ -634,6 +636,7 @@ impl Core {
             airplay_leaving: false,
             ma_on,
             music_timer: None,
+            music_off_shown: None,
             music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,

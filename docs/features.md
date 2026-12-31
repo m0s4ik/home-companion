@@ -452,6 +452,10 @@ minutes. A stream that is a file, not a live station, plays once and ends. Not w
 in the `[radio]` section of `/etc/home-companion/home-companion.toml` takes the radio off the screen, the widgets
 and the browser panel.
 
+Radio or music can go off by itself: 30, 60 or 90 minutes on the Radio page, or by voice, for AirPlay's and Music
+Assistant's music too: "turn off the radio in half an hour", "leave the radio on" ("spegni la musica fra un'ora",
+"lascia accesa la radio"). The radio fades out; what is left is on the Radio and Music pages, with a cross to cancel it.
+
 By voice: **"radio"** right after the wake word plays the station heard last (else the first favourite); "play the
 radio", "change station", "turn off the radio" (in Italian "metti la radio", "cambia stazione", "spegni la radio")
 are reflexes, on the device. Anything longer goes to Home Assistant's agent, whose `radio` tool plays a station by

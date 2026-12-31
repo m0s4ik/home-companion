@@ -284,6 +284,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_board_home_shown(&self) -> bool;
     fn on_board_home_moved(&self, f: impl Fn(f32, f32) + 'static);
     fn on_music_toggle(&self, f: impl Fn() + 'static);
+    /// The music's timer: the minutes it was set to (0: none), what is left in words; a tap asks
+    /// for so many minutes (0: it stays on).
+    fn set_music_timer(&self, minutes: i32, text: &str);
+    fn on_music_timer(&self, f: impl Fn(i32) + 'static);
     fn on_music_next(&self, f: impl Fn() + 'static);
     /// "Interrompi" on the mirroring page: the sender's session is closed.
     fn on_mirror_stop(&self, f: impl Fn() + 'static);

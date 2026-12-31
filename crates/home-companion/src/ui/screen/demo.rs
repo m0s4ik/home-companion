@@ -25,6 +25,8 @@ pub struct Demo {
     pub music_wide: bool,
     /// `--state music-big|music-ambient|music-inbar`: a layout of the music page to try.
     pub music_layout: i32,
+    /// `--state radio-timer|music-timer`: the music goes off in a while.
+    pub music_off: bool,
     pub night: bool,
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set".
@@ -136,7 +138,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 251] = [
+pub const DEMO_STATES: [&str; 253] = [
     "home",
     "cards",
     "cards-setup",
@@ -369,6 +371,8 @@ pub const DEMO_STATES: [&str; 251] = [
     "player-ask",
     "player-ask-pin",
     "music-assistant",
+    "music-timer",
+    "radio-timer",
     "poses",
     "board",
     "board-confirm",
@@ -1121,6 +1125,16 @@ impl Demo {
                 player: "pin",
                 room_lock: "browser",
                 ..home.clone()
+            },
+            "radio-timer" => Demo {
+                radio: 1,
+                music_off: true,
+                ..page("radio")
+            },
+            "music-timer" => Demo {
+                player: "music",
+                music_off: true,
+                ..page("music")
             },
             "music-assistant" => Demo {
                 player: "music",

@@ -5,7 +5,7 @@
 
 import { Icon } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
-import { MusicBar } from "../design/levels.slint";
+import { MusicBar, MusicOffPill } from "../design/levels.slint";
 import { PageHeader } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
@@ -22,6 +22,15 @@ export component MusicPage inherits Rectangle {
         clock: AppState.clock;
         back => {
             AppState.page = "home";
+        }
+    }
+    // Its timer, while there is one: over the header's middle, clear of the title and the clock.
+    if MusicState.music-timer > 0: MusicOffPill {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.header-y + 8px;
+        text: MusicState.music-timer-text;
+        clicked => {
+            MusicState.music-timer-set(0);
         }
     }
     // The cover on top, centred in the column; the title and the artist under it; at the

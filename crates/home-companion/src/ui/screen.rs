@@ -1460,6 +1460,7 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_music_cover(cover, paused);
                 self.refresh_home();
             }
+            UiCommand::MusicTimer(t) => self.show_music_timer(t),
             UiCommand::MusicSpectrum(b, p) => self.screen.set_music_spectrum(&b, &p),
             // What plays reaches the music's card through `Music` too; the radio's own pages and
             // its widget are radio_ui.rs's.

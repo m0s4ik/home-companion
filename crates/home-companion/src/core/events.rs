@@ -101,6 +101,8 @@ pub enum UiEvent {
     ControlTile(String),
     /// The control center's pause/play of AirPlay (a local mute: the sender keeps playing).
     MusicToggle,
+    /// The music off after so many minutes; None: it stays on (the Radio and Music pages).
+    MusicTimer(Option<u32>),
     /// The screen's next / previous track.
     MusicNext,
     /// "Interrompi" on the mirroring page.
@@ -290,6 +292,8 @@ pub enum UiCommand {
     Intercom(Option<crate::intercom::View>),
     /// What the intercom's widget shows: the other rooms, the last message.
     IntercomHome(crate::intercom::Home),
+    /// The music's timer (None: it plays on).
+    MusicTimer(Option<super::MusicOff>),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).

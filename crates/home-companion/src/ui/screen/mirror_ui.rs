@@ -19,6 +19,11 @@ impl<S: Screen> Ui<S> {
             let _ = tx.send(CoreEvent::Ui(UiEvent::MusicToggle));
         });
         let tx = self.core.clone();
+        self.screen.on_music_timer(move |m| {
+            let minutes = u32::try_from(m).ok().filter(|m| *m > 0);
+            let _ = tx.send(CoreEvent::Ui(UiEvent::MusicTimer(minutes)));
+        });
+        let tx = self.core.clone();
         self.screen.on_music_next(move || {
             let _ = tx.send(CoreEvent::Ui(UiEvent::MusicNext));
         });
@@ -30,6 +35,14 @@ impl<S: Screen> Ui<S> {
         self.screen.on_music_previous(move || {
             let _ = tx.send(CoreEvent::Ui(UiEvent::MusicPrevious));
         });
+    }
+
+    /// The music's timer on the Radio and Music pages.
+    pub(super) fn show_music_timer(&self, t: Option<crate::core::MusicOff>) {
+        let text = self.locale.borrow().text("music_off_in").to_string();
+        let (minutes, left) = t.map_or((0, 0), |t| (t.minutes, t.left));
+        self.screen
+            .set_music_timer(minutes as i32, &text.replace("{n}", &left.to_string()));
     }
 
     /// The controls over the mirrored screen: shown now, hidden [`MIRROR_CHROME`] after the

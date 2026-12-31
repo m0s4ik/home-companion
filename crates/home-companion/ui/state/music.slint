@@ -25,6 +25,11 @@ export global MusicState {
     // What plays takes these (Music Assistant says which; the others always do).
     in property <bool> music-has-next: true;
     in property <bool> music-has-previous: true;
+    // Its timer: the minutes it was set to (0: none) and "Off in 29 min".
+    in property <int> music-timer: 0;
+    in property <string> music-timer-text: "";
+    // So many minutes; 0: it stays on.
+    callback music-timer-set(int);
     callback music-toggle();
     callback music-next();
     callback music-previous();

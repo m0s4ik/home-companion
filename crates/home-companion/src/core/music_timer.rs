@@ -14,6 +14,13 @@ pub(super) struct MusicTimer {
     minutes: u32,
 }
 
+/// The timer as the screen shows it, in minutes: as it was set, and what is left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MusicOff {
+    pub minutes: u32,
+    pub left: u32,
+}
+
 /// The longest, in minutes.
 pub const MAX_MUSIC_TIMER: u32 = 180;
 
@@ -55,7 +62,24 @@ impl Core {
         });
         log::info!(event = "music_timer", minutes = minutes.unwrap_or(0); "music: off in {minutes:?} minutes");
         self.fade_radio();
+        self.show_music_timer();
         plays || had
+    }
+
+    /// The timer to the screen, when it changed.
+    fn show_music_timer(&mut self) {
+        let shown = self.music_timer.map(|t| {
+            let left = t.at.saturating_duration_since(Instant::now());
+            let left = left.as_secs_f64() / self.cfg.music_minute.as_secs_f64();
+            MusicOff {
+                minutes: t.minutes,
+                left: (left.ceil() as u32).clamp(1, t.minutes),
+            }
+        });
+        if shown != self.music_off_shown {
+            self.music_off_shown = shown;
+            self.ui(UiCommand::MusicTimer(shown));
+        }
     }
 
     /// The radio as loud as the timer wants it now.
@@ -91,9 +115,10 @@ impl Core {
         }
         self.quiet_music();
         self.fade_radio();
+        self.show_music_timer();
     }
 
-    /// The timer ends with the music it was for (looked at once a second).
+    /// The timer ends with the music it was for; what is left on the screen (once a second).
     pub(super) fn music_timer_ends(&mut self) {
         let current = self.shown_music().is_some();
         if self.music_timer.is_some() && !current {
@@ -101,6 +126,7 @@ impl Core {
             self.music_timer = None;
             self.fade_radio();
         }
+        self.show_music_timer();
     }
 
     /// AirPlay's music, or Music Assistant's, silent as with Stop at home. False: neither plays.

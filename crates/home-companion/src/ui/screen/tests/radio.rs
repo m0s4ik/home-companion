@@ -437,3 +437,56 @@ fn the_radio_turned_off_is_nowhere_on_the_screen() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Off after a while: the Radio page's chips (the one lit cancels), what is left with its cross,
+/// there and on the Music page.
+#[test]
+fn the_music_s_timer_on_the_radio_and_music_pages() {
+    use crate::core::MusicOff;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (ui, dir, rx) = headless_ui_rx("music-timer");
+    let w = &ui.screen;
+    let tap = |x: f32, y: f32| {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        w.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+        rx.try_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Ui(UiEvent::MusicTimer(m)) => Some(m),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (chip_60, pill, header) = ((796.0, 268.0), (960.0, 268.0), (828.0, 64.0));
+    ui.show(Phase::Home);
+    w.set_page("radio");
+    ui.on_page("radio");
+    assert_eq!(tap(chip_60.0, chip_60.1), [], "the radio is off: no timer");
+    let l = ui.locale.borrow().clone();
+    ui.on_radio_event(crate::radio::Event::Status(Some(samples::radio_status(&l))));
+    assert_eq!(tap(chip_60.0, chip_60.1), [Some(60)]);
+    assert_eq!(tap(pill.0, pill.1), [], "nothing to take away");
+    let left = |minutes, left| ui.show_music_timer(Some(MusicOff { minutes, left }));
+    left(60, 42);
+    assert_eq!(w.music().get_music_timer_text(), "Off in 42 min");
+    assert_eq!(tap(chip_60.0, chip_60.1), [None], "the one lit");
+    assert_eq!(tap(pill.0, pill.1), [None]);
+    left(45, 45);
+    assert_eq!(
+        tap(chip_60.0, chip_60.1),
+        [Some(60)],
+        "set by voice: another"
+    );
+    // The Music page: only while there is one.
+    w.set_page("music");
+    ui.on_page("music");
+    assert_eq!(tap(header.0, header.1), [None]);
+    ui.show_music_timer(None);
+    assert_eq!(tap(header.0, header.1), []);
+    let _ = std::fs::remove_dir_all(dir);
+}

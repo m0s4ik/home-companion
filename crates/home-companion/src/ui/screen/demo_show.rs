@@ -217,6 +217,16 @@ impl<S: Screen> Ui<S> {
         );
     }
 
+    /// The music's timer, a while after it was set.
+    fn show_demo_music_off(&self, d: &Demo) {
+        if d.music_off {
+            self.show_music_timer(Some(crate::core::MusicOff {
+                minutes: 30,
+                left: 24,
+            }));
+        }
+    }
+
     /// The radio's sample: the favourites, the first on air with a title (as the music too).
     fn show_demo_radio(&self, d: &Demo, l: &Locale) {
         if d.radio == 0 {
@@ -510,6 +520,7 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        self.show_demo_music_off(&d);
         if let Some((rooms, last)) = d.intercom_home {
             *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
         }
