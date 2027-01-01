@@ -607,6 +607,20 @@ name ("put on Radio Example": the favourites first, else the most voted match in
 added to the favourites), stops it, or tells what is on. A sentence that only mentions the radio ("what is on the
 radio tonight") is not a command.
 
+**The news** (in preview): "the news", "play the news" (in Italian "le notizie", "il giornale radio", "dimmi le notizie")
+play the latest bulletin of a newsroom's podcast, then the station that was on comes back; "stop" ends them, and nothing
+comes back. Longer requests, and the other languages, go to Home Assistant's agent. The source is the first of the
+language until another is chosen, in **News** on the Stations page or in the browser panel's Radio editor, which also
+takes the address of any podcast feed (RSS) with audio the device plays (MP3, Ogg, FLAC; not `.m4a`):
+
+| Language | Sources |
+|---|---|
+| English | NPR News Now (5 min), RNZ News (6 min), BBC Global News Podcast (about half an hour) |
+| Italian | Sky TG24 (3 min), Giornale radio RDS (2 min) |
+| German | Deutschlandfunk (5 min), tagesschau in 100 Sekunden (2 min) |
+| Dutch | NU.nl (2 min) |
+| Japanese | NHKラジオニュース (5 min) |
+
 One music at a time: the last one started, of a station, AirPlay and Music Assistant, ends the other.
 
 <p align="center">
@@ -616,7 +630,8 @@ One music at a time: the last one started, of a station, AirPlay and Music Assis
 
 **Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
 IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
-when it starts (that is how its popularity list works). An address added by hand, or a station's redirect, makes the
+when it starts (that is how its popularity list works). The news' source sees your IP address when the news are asked, and
+so do the services its feed sends the audio through. An address added by hand, or a station's redirect, makes the
 device open that address, also one inside your home network; only devices let into the browser panel can add
 addresses.
 
