@@ -432,7 +432,8 @@ only standing facts said by you (never what was done today, nor dates), and a na
 and voice → Keep conversations).
 
 **Settings → Language and voice → Memory** (preview; on at first) turns only this off: nothing new is learned, kept or
-recalled, and Home Assistant no longer receives what he knows. What is stored stays on the device and is used again
+recalled, and Home Assistant no longer receives what he knows. What was said shortly before, and not yet learned, is
+not learned later either. What is stored stays on the device and is used again
 when you turn it back on; More → Memories says that it is off and can still forget everything. Reminders, timers,
 lists and the house work as before.
 
@@ -678,8 +679,12 @@ hand](../packaging/INSTALL.md).
 in Home Assistant. With one of yours Alfred keeps his look, his sounds and what he does without Home Assistant; the AI
 and the voice are your assistant's, and what the voice may do in the house is decided in Home Assistant. If its agent
 lacks this device's tools (reminders, lists, the intercom) the page says so, and when the agent belongs to an AI
-integration **Repair** adds them, nothing else of it changed. Alfred's own assistant stays as it was, and choosing it
-again brings it back. "Only its own room" needs Alfred's own.
+integration **Repair** adds them, nothing else of it changed. From then on that assistant depends on this device,
+wherever you use it: if the device cannot be reached when Home Assistant starts, its conversations fail on your phone
+and on the other devices too, until the device is back. Choosing another assistant, or **Unlink**, takes the tools off
+again (only if it was Repair that put them there). An assistant repaired from two devices has the tools of both and
+cannot tell which one you speak to: better one assistant for each. Home Assistant's built-in agent cannot take them.
+Alfred's own assistant stays as it was, and choosing it again brings it back. "Only its own room" needs Alfred's own.
 
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the

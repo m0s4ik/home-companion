@@ -154,6 +154,13 @@ impl Row {
         self
     }
 
+    /// The locale key of its label: with an assistant of the user's the agent's row is about the
+    /// device's tools, not about the character.
+    pub fn label_key(&self) -> String {
+        let other = self.id == "agent" && self.args.iter().any(|(k, _)| k == "assistant");
+        format!("ha_row_{}{}", self.id, if other { "_other" } else { "" })
+    }
+
     /// The detail in the screen's language: `text(key)` with `{arg}`s filled in.
     pub fn detail(&self, text: impl Fn(&str) -> String) -> String {
         let mut s = text(&self.key);
@@ -237,6 +244,9 @@ pub struct State {
     /// The MCP server that has to be loaded in Home Assistant before the agent can be written
     /// without losing its tools ([`agent_to_date`]); empty = nothing waits.
     pub agent_waits: String,
+    /// The body's tools given to agents of the user's: taken off when they are not used here any
+    /// more, and with "Unlink" ([`other::settle`]).
+    pub tools_given: Vec<other::Given>,
     /// Why there is no MCP entry: one the user has to remove first.
     pub mcp_taken: Option<address::Taken>,
     /// Whether the voice reaches the house only through the brain, as the last check found it

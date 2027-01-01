@@ -272,9 +272,7 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
                 Level::Skipped => "--  ",
                 Level::Unknown => "?   ",
             };
-            let label = locale
-                .text(&format!("ha_row_{}", r.id))
-                .replace("{name}", &name);
+            let label = locale.text(&r.label_key()).replace("{name}", &name);
             let detail = r.detail(|k| locale.text(k).replace("{name}", &name));
             let repair = if r.repair { "  [repair]" } else { "" };
             println!("{mark} {label}: {detail}{repair}");

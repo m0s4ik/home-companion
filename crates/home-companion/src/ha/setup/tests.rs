@@ -138,6 +138,26 @@ fn the_memory_off() {
     assert_eq!(brain_with_memory(brain, false, now), brain());
     assert!(!follow_tools(&mut ha, &mut st, &None).unwrap());
     assert_eq!(ha.reloads.len(), 1);
+    // A repair has them read anyway; switched while it does, once more.
+    run(&mut ha, &mut st, &file, Scope::Missing);
+    assert_eq!((ha.reloads.len(), st.tools_hash.as_str()), (2, "abc"));
+    fn touched() -> Option<BrainInfo> {
+        let read = LISTED.with(|l| l.get()) != 1_800_000_000;
+        if read { brain_off() } else { brain() }
+    }
+    LISTED.with(|l| l.set(1_800_000_000));
+    ha.readings = 1;
+    repair(
+        &mut ha,
+        &mut st,
+        &file,
+        &body(),
+        touched,
+        Scope::Missing,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert_eq!((ha.reloads.len(), st.tools_hash.as_str()), (4, "abd"));
 
     let off = check(&mut ha, &st, &body(), brain_off);
     assert_eq!(
