@@ -66,6 +66,7 @@ fn short(what: &[Do]) -> Vec<String> {
             Do::Drop { .. } => "drop".into(),
             Do::Silence { id } => format!("silence {id}"),
             Do::AskRooms => "ask rooms".into(),
+            d => unreachable!("{d:?} is a reminder's"),
         })
         .collect()
 }

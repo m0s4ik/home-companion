@@ -363,7 +363,9 @@ fn contract_requests_match() {
     // A timer for another room (intercom/tests.rs).
     assert_eq!(req[33]["cmd"], "timer.result");
     assert_eq!(req[34]["cmd"], "intercom.signal");
-    assert_eq!(req.len(), 35);
+    // A reminder nobody in its room took (core/bells.rs).
+    assert_eq!(req[35]["cmd"], "job.here");
+    assert_eq!(req.len(), 36);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

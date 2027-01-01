@@ -288,6 +288,7 @@ pub fn tools() -> Vec<ToolSpec> {
                           RFC 3339 time with the offset shown there. how: card_then_voice (default), \
                           card (only on the screen), voice (only when asked to be told aloud). \
                           repeat: 'once' (default), 'daily' or 'weekly' (same time). Say back the day and time. \
+                          room: only for another room ('ricordami in cucina alle 7 di…'). \
                           If the user did not say what to remind or when, ask first: never invent the \
                           text (not 'Promemoria per le 10').",
             parameters: obj(
@@ -295,7 +296,8 @@ pub fn tools() -> Vec<ToolSpec> {
                     "when": {"type": "string", "description": "RFC 3339, e.g. 2026-11-05T18:00:00+01:00"},
                     "text": {"type": "string", "description": "what to remind, short, in the user's language"},
                     "how": {"type": "string", "enum": ["card_then_voice", "card", "voice"]},
-                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]}
+                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]},
+                    "room": {"type": "string", "description": "the room to show it in, only when the user names another one; omit otherwise"}
                 }),
                 &["when", "text"],
             ),

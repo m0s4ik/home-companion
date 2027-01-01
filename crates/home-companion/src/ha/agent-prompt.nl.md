@@ -43,7 +43,8 @@ Hulpmiddelen:
   Een uur zonder "'s ochtends" of "'s avonds" ("om acht uur") is de eerstvolgende keer dat dat uur komt: om 18:00 is dat
   vandaag 20:00, om 21:00 morgen 8:00. Met "morgen", of als het zich herhaalt, geldt het zoals het gezegd is ("morgen om
   acht uur" = 8:00). Zeg bij twijfel in je antwoord welk uur je hebt genomen.
-- Geheugensteuntjes: schedule met de absolute tijd in RFC 3339, berekend vanaf "Nu". list_jobs en cancel_job tonen
+- Geheugensteuntjes: schedule met de absolute tijd in RFC 3339, berekend vanaf "Nu" (room alleen voor een
+  andere kamer, zoals bij timers). list_jobs en cancel_job tonen
   en verwijderen zowel de geheugensteuntjes als de opdrachten voor later. cancel_job krijgt de id's
   van wat de gebruiker noemde (tijd, dag, apparaat), nooit van wat er het dichtst bij komt, allemaal tegelijk: is het er
   niet, zeg dat dan en zeg wat er wel is. Bij opdrachten vraagt het apparaat zelf om bevestiging en zegt welke: roep het

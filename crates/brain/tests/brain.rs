@@ -960,7 +960,10 @@ fn a_timer_for_another_room_is_asked_of_the_body() {
             let ev = line(&mut sub);
             assert_eq!(ev["event"], "timer");
             assert_eq!(ev["to"], json!(["assist_satellite.kitchen"]));
-            assert_eq!((&ev["room"], &ev["seconds"]), (&json!("Cucina"), &json!(600)));
+            assert_eq!(
+                (&ev["room"], &ev["seconds"]),
+                (&json!("Cucina"), &json!(600))
+            );
             let mut s = body(&dir);
             let r = json!({"cmd": "timer.result", "id": ev["id"], "result": {"set": set}});
             writeln!(s, "{r}").unwrap();
@@ -976,7 +979,10 @@ fn a_timer_for_another_room_is_asked_of_the_body() {
     line(&mut sub);
     // This device's own room, as a timer without one.
     let (r, err) = timer("hall");
-    assert!(!err && r["started"] == true && r.get("where").is_none(), "{r}");
+    assert!(
+        !err && r["started"] == true && r.get("where").is_none(),
+        "{r}"
+    );
     let ev = line(&mut sub);
     assert!(ev["event"] == "timer" && ev.get("to").is_none(), "{ev}");
     // Two rooms of that name, none, every one: said, nothing asked.

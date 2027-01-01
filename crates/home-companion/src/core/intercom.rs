@@ -131,6 +131,9 @@ impl Core {
             }
             Cmd::Signal(s) => {
                 let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
+                if self.reminder_signal(&s, &me, now) {
+                    return;
+                }
                 if crate::intercom::Bells::theirs(&s.kind) {
                     self.bells_signal(&s, &me, now);
                     return;
@@ -213,6 +216,15 @@ impl Core {
                 name,
             } => {
                 self.bells_ask(id, to, seconds, name, now);
+                return;
+            }
+            Cmd::Remind { job, to, text, due } => {
+                self.remind_there(job, to, &text, due, now);
+                return;
+            }
+            Cmd::Reminded { key, later } => {
+                let out = self.reminders.answered(&key, later);
+                self.bells_do(out);
                 return;
             }
         };

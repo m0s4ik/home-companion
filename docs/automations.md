@@ -425,7 +425,8 @@ long, `busy` when too many wait). A call goes `ring`, `ringing` (the other devic
 Timers use it too (in preview): `timer` asks a room for one (`seconds`, and `text`, its name), `timer_set` says it was
 taken, `kept` and `timer_cancel` say whose it is. `rings` tells every room that a timer or a reminder (`why`: `timer` or
 `reminder`) rings in `from`, with the timer's name in `text` and never a reminder's words; `ring_over` that it is over,
-and `stop` stops it from another room. So "the oven timer rings" can also flash a light:
+and `stop` stops it from another room. `remind` has a room show a reminder (here `text` is its words) and
+`remind_shown` says that it does. So "the oven timer rings" can also flash a light:
 
 ```yaml
 triggers:

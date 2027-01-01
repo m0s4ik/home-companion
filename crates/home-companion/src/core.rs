@@ -582,6 +582,8 @@ pub struct Core {
     intercom_shown: Option<crate::intercom::View>,
     /// The timers for other rooms, and what rings there.
     bells: crate::intercom::Bells,
+    /// The reminders for other rooms, and theirs here.
+    reminders: crate::intercom::Reminders,
     /// When the rooms were asked because somebody unknown spoke.
     unknown_spoke: Option<Instant>,
     /// The microphone recording for the intercom.
@@ -731,6 +733,7 @@ impl Core {
             intercom: Default::default(),
             intercom_shown: None,
             bells: Default::default(),
+            reminders: Default::default(),
             unknown_spoke: None,
             rooms: None,
             kept: None,
@@ -814,7 +817,7 @@ impl Core {
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
-            if let Some(d) = self.bells.deadline() {
+            if let Some(d) = self.bells_deadline() {
                 until = until.min(d);
             }
             if let Some(d) = self.radio_ring_deadline() {

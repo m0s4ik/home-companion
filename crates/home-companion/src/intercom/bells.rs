@@ -100,6 +100,20 @@ pub enum Do {
     Silence { id: String },
     /// Somebody unknown spoke: the rooms may have changed.
     AskRooms,
+    // ---- reminders ([`Reminders`])
+    /// A reminder of another room is shown here, due so many seconds ago.
+    Show {
+        key: String,
+        room: String,
+        text: String,
+        ago: u64,
+    },
+    /// It is over.
+    Hide { key: String },
+    /// The other room shows nothing: this device does.
+    RemindHere { job: i64 },
+    /// Done there, or to come again in ten minutes.
+    Done { job: i64, later: bool },
 }
 
 /// What the device knows when something comes in.
@@ -117,7 +131,7 @@ pub struct Around<'a> {
 }
 
 impl Around<'_> {
-    fn room(&self, entity: &str) -> Option<&Peer> {
+    pub(super) fn room(&self, entity: &str) -> Option<&Peer> {
         let of = |p: &&Peer| p.entities.iter().any(|e| e == entity);
         self.rooms.iter().find(of)
     }
@@ -207,7 +221,7 @@ impl Card {
 }
 
 /// The last [`KEPT`] calls, with what became of each.
-struct Calls<T>(VecDeque<(String, T)>);
+pub(super) struct Calls<T>(VecDeque<(String, T)>);
 
 impl<T> Default for Calls<T> {
     fn default() -> Self {
@@ -216,11 +230,15 @@ impl<T> Default for Calls<T> {
 }
 
 impl<T> Calls<T> {
-    fn get(&self, call: &str) -> Option<&T> {
+    pub(super) fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter().map(|(_, t)| t)
+    }
+
+    pub(super) fn get(&self, call: &str) -> Option<&T> {
         self.0.iter().find(|(c, _)| c == call).map(|(_, t)| t)
     }
 
-    fn put(&mut self, call: String, t: T) {
+    pub(super) fn put(&mut self, call: String, t: T) {
         self.0.retain(|(c, _)| *c != call);
         self.0.push_back((call, t));
         if self.0.len() > KEPT {
@@ -229,7 +247,7 @@ impl<T> Calls<T> {
     }
 }
 
-fn signal(kind: &'static str, call: &str, to: Vec<String>) -> Do {
+pub(super) fn signal(kind: &'static str, call: &str, to: Vec<String>) -> Do {
     Do::Signal {
         kind,
         call: call.to_string(),

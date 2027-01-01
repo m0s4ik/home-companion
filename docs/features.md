@@ -250,7 +250,9 @@ clocks are not shown elsewhere and cannot be stopped from there; do not disturb 
 own room](#-only-its-own-room).
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
-due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
+due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes. **In another room**
+(in preview): "remind me in the kitchen at seven to turn off the oven" shows it there, with the same OK and ten minutes
+more; if nobody takes it there when it is due, it comes up where you asked for it.
 
 <p align="center">
 <img src="images/timers.png" width="400" alt="Timers and alarms: two timers, one paused, and two alarms with their days"> <!-- state: timers -->

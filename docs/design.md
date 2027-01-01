@@ -320,7 +320,13 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   timer that runs, and opens no microphone. Signals count only from satellites of known rooms, at most eight timers
   of others at a time and a new one every two seconds. A reminder's words are not in the signal. A device kept to its
   own room takes timers, but shows no cards and asks for none.
-- **The state machine is pure** (`Intercom`, `Bells`: requests, signals, buttons, recordings and the time in; signals,
+- **A reminder for another room** (`intercom/reminders.rs`) stays in the brain of the device where it was asked for, its
+  owner. When it is due the owner's body sends `remind`, with its words (on Home Assistant's bus, to that room only), and
+  has five seconds for `remind_shown`; without it the brain is told (`job.here`) and shows it here. OK there, or ten
+  minutes more, goes back as `stop`. The owner asks again every minute, then every five, until it is done: a room that
+  started again shows it again, one that went away leaves it to the owner. If nobody touches it, its voice is that
+  room's satellite's too.
+- **The state machine is pure** (`Intercom`, `Bells`, `Reminders`: requests, signals, buttons, recordings and the time in; signals,
   recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
   switched off in the middle of a call leaves nobody waiting.
 - **Privacy**: the microphone of the room that is called opens only when someone there accepts, always with the sound

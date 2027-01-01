@@ -65,7 +65,10 @@ pub fn parse_signal(msg: &Value) -> Option<Signal> {
         why: s("why", 20),
         length_ms: d.get("length_ms").and_then(Value::as_u64).unwrap_or(0),
         seconds: d.get("seconds").and_then(Value::as_u64).unwrap_or(0),
-        text: s("text", bells::TEXT),
+        text: match d.get("kind").and_then(Value::as_str) {
+            Some("remind") => s("text", reminders::WORDS),
+            _ => s("text", bells::TEXT),
+        },
     })
 }
 
@@ -126,7 +129,18 @@ pub fn parse_far_timer(v: &Value) -> Option<Cmd> {
     })
 }
 
-/// The answer to it: set there, or here because nobody there took it.
+/// The brain's `notify` event of a reminder for another room.
+pub fn parse_reminder(v: &Value) -> Option<Cmd> {
+    let to = v.get("to")?.as_array()?.iter().filter_map(Value::as_str);
+    Some(Cmd::Remind {
+        job: v.get("id")?.as_i64()?,
+        to: to.map(String::from).collect(),
+        text: v.get("text")?.as_str()?.to_string(),
+        due: v.get("due_at").and_then(Value::as_i64).unwrap_or(0),
+    })
+}
+
+/// The answer to [`parse_far_timer`]'s: set there, or here because nobody there took it.
 pub fn timer_result(id: i64, there: bool) -> Value {
     let whose = if there { "there" } else { "here" };
     json!({"cmd": "timer.result", "id": id, "result": {"set": whose}})

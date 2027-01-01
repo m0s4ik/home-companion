@@ -27,14 +27,16 @@
 
 mod bells;
 mod link;
+mod reminders;
 mod signals;
 mod sound;
 
 pub use bells::{Around, Bell, Bells, Do, FAR_MAX, What};
 pub use link::{BrainWay, Link, parse_rooms};
+pub use reminders::Reminders;
 pub use signals::{
     Action, EVENT, Peer, REGISTRY_EVENTS, Signal, moves_rooms, parse_ask, parse_far_timer,
-    parse_signal, result_request, rooms_changed, timer_result,
+    parse_reminder, parse_signal, result_request, rooms_changed, timer_result,
 };
 pub use sound::{begins_with_chime, chime, hear, levels, prepare};
 use std::path::PathBuf;
@@ -1161,6 +1163,15 @@ pub enum Cmd {
         seconds: u64,
         name: Option<String>,
     },
+    /// A due reminder of this device's brain, for another room.
+    Remind {
+        job: i64,
+        to: Vec<String>,
+        text: String,
+        due: i64,
+    },
+    /// A reminder of another room shown here ([`Do::Show`]) was answered: OK, or `later`.
+    Reminded { key: String, later: bool },
 }
 
 /// A button of the widget (ui/intercom_view.rs); a room by its name.

@@ -15,6 +15,7 @@
 //! | `{"cmd":"memory.forget_all","confirm":true}` | `{"ok":true}` (without `confirm`: an error) |
 //! | `{"cmd":"jobs.list"}` | `{"ok":true,"jobs":[{id,due_at,repeat,text,how,status,source,late}]}` |
 //! | `{"cmd":"jobs.cancel","id":N}` / `{"cmd":"job.ack","id":N}` | `{"ok":true,"changed":0\|1}` |
+//! | `{"cmd":"job.here","id":N}` | `{"ok":true,"changed":0\|1}`: the reminder was for another room and nobody there took it: it is this device's from now on, and comes again as a `notify` event without `to` |
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
@@ -184,6 +185,9 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             .map_or_else(err, |n| json!({"ok": true, "changed": n})),
         "job.ack" => brain
             .ack_job(id)
+            .map_or_else(err, |n| json!({"ok": true, "changed": n})),
+        "job.here" => brain
+            .job_here(id)
             .map_or_else(err, |n| json!({"ok": true, "changed": n})),
         "job.snooze" => brain
             .snooze_job(id, req.get("minutes").and_then(Value::as_i64).unwrap_or(10))

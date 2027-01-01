@@ -33,10 +33,28 @@ use crate::safety::sanitize;
 pub const EVENT: &str = "home_companion_intercom";
 /// The signals' kinds (docs/automations.md says what each means).
 pub const KINDS: &[&str] = &[
-    "message", "ring", "ringing", "accept", "decline", "busy", "talk", "pass", "hangup", "missed",
-    "queued", "played",
+    "message",
+    "ring",
+    "ringing",
+    "accept",
+    "decline",
+    "busy",
+    "talk",
+    "pass",
+    "hangup",
+    "missed",
+    "queued",
+    "played",
     // A timer for another room, and what rings there.
-    "timer", "timer_set", "timer_cancel", "kept", "rings", "ring_over", "stop",
+    "timer",
+    "timer_set",
+    "timer_cancel",
+    "kept",
+    "rings",
+    "ring_over",
+    "stop",
+    "remind",
+    "remind_shown",
 ];
 /// How long the brain waits for the body's `timer.result`: the other room has 5 s to take it.
 pub const TIMER_WAIT: Duration = Duration::from_secs(6);
@@ -97,8 +115,8 @@ pub enum Place {
     /// This device's own room.
     Here,
     There(Vec<Satellite>),
-    /// A room whose satellite is turned off.
-    Off(String),
+    /// A room whose satellites are turned off.
+    Off(Vec<Satellite>),
 }
 
 pub(crate) use reflex::text::words;
@@ -369,7 +387,7 @@ impl Satellites {
                 let hit = off.find(spoken, names).unwrap_or_default();
                 return match hit.first() {
                     Some(s) if s.entity == self.own => Ok(Place::Here),
-                    Some(s) if !everyone(spoken) => Ok(Place::Off(sanitize(s.room(), 60))),
+                    Some(_) if !everyone(spoken) => Ok(Place::Off(hit)),
                     _ => Err(e),
                 };
             }
@@ -711,7 +729,7 @@ mod tests {
         };
         assert_eq!(there(place("nello studio")), ["assist_satellite.a"]);
         assert_eq!(place("the living room"), Ok(Place::Here));
-        assert_eq!(place("old"), Ok(Place::Off("Old".into())));
+        assert!(matches!(place("old"), Ok(Place::Off(s)) if s[0].room() == "Old"));
         assert!(place("camera").unwrap_err().contains("ask which"));
         assert!(place("everywhere").unwrap_err().contains("ask which"));
         assert!(place("garage").unwrap_err().contains("Studio"));

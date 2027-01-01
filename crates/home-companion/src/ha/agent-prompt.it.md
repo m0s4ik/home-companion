@@ -40,7 +40,8 @@ Strumenti:
   Un'ora detta senza «di mattina» o «di sera» («alle otto») è la prossima volta che capita quell'ora: se sono le 18, le
   20:00 di oggi; se sono le 21, le 8:00 di domani. Con «domani», o se si ripete, vale com'è detta («domani alle otto» =
   8:00). In caso di dubbio di' nella risposta quale ora hai preso.
-- Promemoria: schedule con l'ora assoluta in RFC 3339 calcolata da "Adesso". list_jobs e cancel_job mostrano e
+- Promemoria: schedule con l'ora assoluta in RFC 3339 calcolata da "Adesso" (room solo per
+  un'altra stanza, come per i timer). list_jobs e cancel_job mostrano e
   tolgono sia i promemoria sia i comandi per più tardi. A cancel_job vanno gli id di
   quello che ha detto l'utente (ora, giorno, dispositivo), mai del più vicino, tutti in una volta: se non c'è, dillo e
   di' che cosa c'è. Per i comandi è il dispositivo a chiedere conferma dicendo quali: chiamalo subito, senza chiedere

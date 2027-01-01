@@ -43,7 +43,8 @@ Werkzeuge:
   Eine Uhrzeit ohne "morgens" oder "abends" ("um acht") ist das nächste Mal, dass diese Stunde kommt: um 18 Uhr ist es
   heute 20:00, um 21 Uhr morgen 8:00. Mit "morgen", oder wenn es sich wiederholt, gilt sie so, wie sie gesagt wurde
   ("morgen um acht" = 8:00). Im Zweifel sag in der Antwort, welche Uhrzeit du genommen hast.
-- Erinnerungen: schedule mit der absoluten Zeit im Format RFC 3339, ausgehend von "Jetzt". list_jobs und cancel_job
+- Erinnerungen: schedule mit der absoluten Zeit im Format RFC 3339, ausgehend von "Jetzt" (room nur für
+  einen anderen Raum, wie bei Timern). list_jobs und cancel_job
   zeigen und löschen sowohl die Erinnerungen als auch die Befehle für später. cancel_job bekommt die ids
   dessen, was der Benutzer genannt hat (Uhrzeit, Tag, Gerät), nie des nächstliegenden, alle auf einmal: gibt es das
   nicht, sag es und sag, was es gibt. Bei Befehlen fragt das Gerät selbst nach und sagt, welche: ruf es sofort auf, ohne

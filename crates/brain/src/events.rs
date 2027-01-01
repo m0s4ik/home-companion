@@ -8,7 +8,7 @@
 //!
 //! | event | fields | what the body does |
 //! |---|---|---|
-//! | `notify` | `id`, `kind`, `how`, `late`, `text`, `due_at` | a reminder card (jobs.rs builds it) |
+//! | `notify` | `id`, `kind`, `how`, `late`, `text`, `due_at`; for another room also `to` (`assist_satellite.*` entities) and `room` | a reminder card (agent/upkeep.rs builds it); with `to` the body has it shown in that room, and says `job.here` when nobody there does |
 //! | `timer` | `seconds`, `name` (optional); for another room also `id`, `to` (`assist_satellite.*` entities), `room` (what it is called) | a local timer; with `to` one in that room, answered with `timer.result` (intercom.rs) |
 //! | `timer_cancel` | `all` | stops the last timer, or all |
 //! | `dnd` | `on`, `minutes` (optional) | do not disturb on for `minutes`, or until the body's default (an hour by day, the morning at night); off when `on` is false |
@@ -46,13 +46,7 @@ pub fn timer(seconds: i64, name: Option<&str>) -> Value {
 
 /// The same for another room, whose satellites are `to`: the body asks them, and answers `id` with
 /// `timer.result`.
-pub fn timer_there(
-    id: i64,
-    seconds: i64,
-    name: Option<&str>,
-    to: &[String],
-    room: &str,
-) -> Value {
+pub fn timer_there(id: i64, seconds: i64, name: Option<&str>, to: &[String], room: &str) -> Value {
     let mut v = timer(seconds, name);
     v["id"] = json!(id);
     v["to"] = json!(to);

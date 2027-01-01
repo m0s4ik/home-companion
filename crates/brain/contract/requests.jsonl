@@ -33,3 +33,4 @@
 {"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":false}
 {"cmd":"timer.result","id":31,"result":{"set":"there"}}
 {"cmd":"intercom.signal","kind":"timer","call":"9f2c41d07be6a853","to":["assist_satellite.kitchen"],"why":"","seconds":600,"text":"Pasta"}
+{"cmd":"job.here","id":5}

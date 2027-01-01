@@ -522,6 +522,19 @@ fn signals_and_requests_from_outside() {
     );
     assert!(req.contains(&timer_result(31, true)));
     assert_eq!(timer_result(1, false)["result"]["set"], "here");
+    // A reminder for another room; one for this device is the screen's.
+    let due = json!({"event": "notify", "id": 5, "kind": "reminder", "text": "The oven",
+        "due_at": 9, "to": [THERE], "room": "Kitchen"});
+    assert_eq!(
+        parse_reminder(&due),
+        Some(Cmd::Remind {
+            job: 5,
+            to: vec![THERE.into()],
+            text: "The oven".into(),
+            due: 9,
+        })
+    );
+    assert_eq!(parse_reminder(&json!({"id": 5, "text": "x"})), None);
     // Another companion's timer, as the brain fires it.
     let timer = json!({"kind": "timer", "call": "c", "from": THERE, "to": [ME], "seconds": 600,
         "text": format!("Pas\u{202e}ta {}", "x".repeat(60))});

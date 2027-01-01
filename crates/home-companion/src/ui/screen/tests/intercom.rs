@@ -372,3 +372,46 @@ fn a_bell_of_another_room_is_stopped_from_its_card() {
     drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A reminder of another room: full screen like one of this device's, with where it comes from;
+/// its OK, or ten minutes more, goes back there, and it goes when that room closes it.
+#[test]
+fn a_reminder_of_another_room_is_answered_to_it() {
+    let (ui, dir, rx) = headless_ui_rx("far-reminder");
+    let answers = || -> Vec<(String, bool)> {
+        (rx.try_iter())
+            .filter_map(|e| match e {
+                CoreEvent::Ui(UiEvent::Intercom(crate::intercom::Cmd::Reminded { key, later })) => {
+                    Some((key, later))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let show = |key: &str| {
+        ui.apply(UiCommand::FarReminder {
+            key: key.into(),
+            room: "Hall".into(),
+            text: "The oven".into(),
+            ago: 3,
+        });
+        assert!(ui.noticing(), "{key}");
+        let d = ui.desk.borrow();
+        assert_eq!(d.reminders[0].1, "Reminder · from Hall");
+        assert_eq!(d.reminders[0].2, "The oven");
+    };
+    show("a");
+    ui.notice_done(false);
+    show("b");
+    ui.notice_done(true);
+    show("c");
+    assert!(ui.ack_reminder(), "the card of the home");
+    let all = [("a", false), ("b", true), ("c", false)];
+    assert_eq!(answers(), all.map(|(k, l)| (k.to_string(), l)));
+    show("d");
+    ui.apply(UiCommand::FarReminderOver("d".into()));
+    assert!(!ui.noticing() && ui.desk.borrow().reminders.is_empty());
+    assert!(answers().is_empty());
+    drop(ui);
+    let _ = std::fs::remove_dir_all(&dir);
+}

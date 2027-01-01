@@ -208,6 +208,7 @@ impl<S: Screen> Ui<S> {
                 d.notice = None;
             }
         }
+        self.far_reminder_done(id, false);
         if id > 0
             && let Some(b) = &self.brain
         {
@@ -224,6 +225,7 @@ impl<S: Screen> Ui<S> {
             return;
         };
         self.desk.borrow_mut().reminders.retain(|r| r.0 != n.id);
+        self.far_reminder_done(n.id, snooze);
         if n.id > 0
             && let Some(b) = &self.brain
         {
@@ -296,6 +298,7 @@ impl<S: Screen> Ui<S> {
         let mut dnd: Option<Option<u64>> = None;
         let mut alarms: Vec<(u8, u8, u8)> = Vec::new();
         let mut house_cards: Vec<HouseEvent> = Vec::new();
+        let mut elsewhere: Vec<crate::intercom::Cmd> = Vec::new();
         let mut lock_present: Option<bool> = None;
         let mut lock_replies: Vec<(String, Option<serde_json::Value>)> = Vec::new();
         let mut later_replies: Vec<(serde_json::Value, Option<serde_json::Value>)> = Vec::new();
@@ -512,6 +515,10 @@ impl<S: Screen> Ui<S> {
                     events_seen = true;
                 }
                 BrainMsg::Agenda { items, more } => agenda = Some((items, more)),
+                // For another room: the core has it shown there, or the brain sends it again.
+                BrainMsg::Notify(v) if v["to"].is_array() => {
+                    elsewhere.extend(crate::intercom::parse_reminder(&v));
+                }
                 BrainMsg::Notify(v) => {
                     let id = v["id"].as_i64().unwrap_or(0);
                     let kind = v["kind"].as_str().unwrap_or("reminder");
@@ -557,6 +564,9 @@ impl<S: Screen> Ui<S> {
             self.room_lock_brain(p);
             self.later_brain(p);
             self.agenda_brain(p);
+        }
+        for c in elsewhere {
+            self.send(UiEvent::Intercom(c));
         }
         for (secs, name) in timers {
             self.send(UiEvent::TimerStart(secs, name));

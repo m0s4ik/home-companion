@@ -27,8 +27,24 @@ CREATE TABLE IF NOT EXISTS jobs (
     text TEXT NOT NULL, how TEXT NOT NULL DEFAULT 'card_then_voice',
     status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL,
     source TEXT NOT NULL DEFAULT 'voice', delivered_at INTEGER, voiced INTEGER NOT NULL DEFAULT 0,
-    late INTEGER NOT NULL DEFAULT 0);
+    late INTEGER NOT NULL DEFAULT 0, room TEXT NOT NULL DEFAULT '',
+    satellites TEXT NOT NULL DEFAULT '');
 ";
+
+/// Added in 0.10: the reminders for another room.
+pub fn add_columns(db: &Connection) -> rusqlite::Result<()> {
+    for col in ["room", "satellites"] {
+        let has: bool = db
+            .prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = ?1")?
+            .exists([col])?;
+        if !has {
+            db.execute_batch(&format!(
+                "ALTER TABLE jobs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
+            ))?;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Job {
@@ -44,9 +60,20 @@ pub struct Job {
     pub status: String,
     pub source: String,
     pub late: bool,
+    /// Another room's: what it is called ("" = this device) and its satellites, with a space
+    /// between.
+    pub room: String,
+    pub satellites: String,
 }
 
-const COLS: &str = "id, due_at, repeat, text, how, status, source, late";
+impl Job {
+    /// The satellites of the other room it is for (none: this device).
+    pub fn to(&self) -> Vec<&str> {
+        self.satellites.split_whitespace().collect()
+    }
+}
+
+const COLS: &str = "id, due_at, repeat, text, how, status, source, late, room, satellites";
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Job> {
     Ok(Job {
@@ -58,6 +85,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Job> {
         status: r.get(5)?,
         source: r.get(6)?,
         late: r.get::<_, i64>(7)? != 0,
+        room: r.get(8)?,
+        satellites: r.get(9)?,
     })
 }
 
@@ -83,6 +112,14 @@ pub fn add(
         params![due_at, repeat, text.trim(), how, source, at],
     )?;
     Ok(db.last_insert_rowid())
+}
+
+/// The job `id` is for this room ("" and none: for this device).
+pub fn set_room(db: &Connection, id: i64, room: &str, satellites: &str) -> rusqlite::Result<usize> {
+    db.execute(
+        "UPDATE jobs SET room = ?2, satellites = ?3 WHERE id = ?1",
+        params![id, room, satellites],
+    )
 }
 
 pub fn count_pending(db: &Connection) -> i64 {
@@ -155,7 +192,7 @@ pub fn snooze(db: &Connection, id: i64, minutes: i64, at: i64) -> rusqlite::Resu
         return Ok(None);
     }
     ack(db, id)?;
-    add(
+    let again = add(
         db,
         at + minutes.clamp(1, 24 * 60) * 60,
         "",
@@ -163,8 +200,9 @@ pub fn snooze(db: &Connection, id: i64, minutes: i64, at: i64) -> rusqlite::Resu
         &j.how,
         "snooze",
         at,
-    )
-    .map(Some)
+    )?;
+    set_room(db, again, &j.room, &j.satellites)?;
+    Ok(Some(again))
 }
 
 /// What one scheduler pass decided (the brain carries it out: events to the body, voice).
@@ -203,7 +241,8 @@ pub fn pass(
                 .filter_map(|n| crate::clock::days_later(j.due_at, n * step))
                 .find(|t| *t > at);
             if let Some(next) = next {
-                add(db, next, &j.repeat, &j.text, &j.how, &j.source, at)?;
+                let id = add(db, next, &j.repeat, &j.text, &j.how, &j.source, at)?;
+                set_room(db, id, &j.room, &j.satellites)?;
             }
         }
         if lateness > LATE_MAX {
@@ -283,6 +322,39 @@ mod tests {
         assert_eq!(get(&c, id).unwrap().unwrap().status, "acknowledged");
         // Twice: the first one is acknowledged already.
         assert_eq!(snooze(&c, id, 10, t0 + 30).unwrap(), None);
+    }
+
+    /// The next times, and the same words in ten minutes, are for the same room.
+    #[test]
+    fn a_reminder_keeps_its_room() {
+        // A table of before.
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE jobs (id INTEGER PRIMARY KEY, due_at INTEGER NOT NULL,
+             repeat TEXT NOT NULL DEFAULT '', text TEXT NOT NULL,
+             how TEXT NOT NULL DEFAULT 'card_then_voice', status TEXT NOT NULL DEFAULT 'pending',
+             created_at INTEGER NOT NULL, source TEXT NOT NULL DEFAULT 'voice',
+             delivered_at INTEGER, voiced INTEGER NOT NULL DEFAULT 0,
+             late INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO jobs(due_at, text, created_at) VALUES (1, 'old', 0);",
+        )
+        .unwrap();
+        add_columns(&c).unwrap();
+        add_columns(&c).unwrap();
+        assert!(get(&c, 1).unwrap().unwrap().to().is_empty());
+        cancel(&c, 1).unwrap();
+        let t0 = 1_000_000;
+        let id = add(&c, t0, "daily", "pillola", "card", "voice", t0 - 100).unwrap();
+        set_room(&c, id, "Kitchen", "assist_satellite.a assist_satellite.b").unwrap();
+        let p = pass(&c, t0, false, 120, true).unwrap();
+        assert_eq!(
+            p.deliver[0].to(),
+            ["assist_satellite.a", "assist_satellite.b"]
+        );
+        snooze(&c, id, 10, t0).unwrap();
+        let all = pending(&c).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|j| j.room == "Kitchen" && j.to().len() == 2));
     }
 
     #[test]

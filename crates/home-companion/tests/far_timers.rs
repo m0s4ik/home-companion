@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! Timers for another room, with two whole devices: each its core and its brain on a real socket,
+//! Timers and reminders for another room, with two whole devices: each its core and its brain on a real socket,
 //! in front of one fake Home Assistant, whose bus carries the signals from one to the other (and
 //! loses those it is told to). No sound: null audio.
 
@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 use brain::agent::Brain;
 use brain::control::Hub;
-use home_companion::brain_link::{self, BrainPort};
+use home_companion::brain_link::{self, BrainMsg, BrainPort};
 use home_companion::core::{
     Core, CoreConfig, CoreEvent, Deps, MicControl, Phase, UiCommand, UiEvent,
 };
-use home_companion::intercom::{BrainWay, Button, Cmd, Shown, View, parse_signal};
+use home_companion::intercom::{BrainWay, Button, Cmd, Shown, View, parse_reminder, parse_signal};
 use home_companion::timers::Timers;
 use serde_json::{Value, json};
 
@@ -47,11 +47,18 @@ struct Seen {
     card: Option<View>,
     /// The bells on the ringing page.
     rings: Vec<String>,
+    /// Another room's reminder: its key, its room and its words.
+    reminder: Option<(String, String, String)>,
+    /// What this device's own brain had it show.
+    own: Vec<String>,
 }
 
 struct Device {
     core: Sender<CoreEvent>,
     brain: Arc<Brain>,
+    hub: Arc<Hub>,
+    /// What the core asked of its brain.
+    asked: Arc<Mutex<Vec<Value>>>,
     seen: Arc<Mutex<Seen>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -70,9 +77,7 @@ fn device(name: &str, entity: &'static str, url: &str, dirs: &mut Vec<PathBuf>) 
     let brain = Arc::new(Brain::new(cfg).unwrap());
     let hub = Arc::new(Hub::default());
     brain.set_hub(hub.clone());
-    brain::control::start(brain.clone(), hub, &sock.display().to_string()).unwrap();
-    // The screen's subscription: without one the brain says that the device is not connected.
-    brain_link::BrainLink::start_at(sock.clone());
+    brain::control::start(brain.clone(), hub.clone(), &sock.display().to_string()).unwrap();
 
     let (core_tx, core_rx) = channel::<CoreEvent>();
     let (ui_tx, ui_rx) = channel();
@@ -104,9 +109,28 @@ fn device(name: &str, entity: &'static str, url: &str, dirs: &mut Vec<PathBuf>) 
         let _ = (to_core.lock().unwrap()).send(CoreEvent::Ui(UiEvent::Intercom(c)));
     });
     let (port, asked) = channel::<Value>();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    // The screen's subscription, and what it does with a reminder (ui/screen/brain_ui.rs).
+    let link = brain_link::BrainLink::start_at(sock.clone());
+    let (to, core) = (seen.clone(), core_tx.clone());
+    std::thread::spawn(move || {
+        loop {
+            match link.try_recv() {
+                Some(BrainMsg::Notify(v)) => match parse_reminder(&v) {
+                    Some(c) => drop(core.send(CoreEvent::Ui(UiEvent::Intercom(c)))),
+                    None => (to.lock().unwrap().own).push(v["text"].as_str().unwrap().into()),
+                },
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+    });
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = requests.clone();
     std::thread::spawn(move || {
         for req in asked {
             brain_link::request(&sock, &req);
+            log.lock().unwrap().push(req);
         }
     });
     let deps = Deps {
@@ -144,7 +168,6 @@ fn device(name: &str, entity: &'static str, url: &str, dirs: &mut Vec<PathBuf>) 
     let thread = std::thread::spawn(move || {
         Core::new(cfg, deps).run(core_rx);
     });
-    let seen = Arc::new(Mutex::new(Seen::default()));
     let to = seen.clone();
     std::thread::spawn(move || {
         for c in ui_rx {
@@ -156,6 +179,10 @@ fn device(name: &str, entity: &'static str, url: &str, dirs: &mut Vec<PathBuf>) 
                     s.phases.push(p);
                 }
                 UiCommand::Intercom(v) => s.card = v,
+                UiCommand::FarReminder {
+                    key, room, text, ..
+                } => s.reminder = Some((key, room, text)),
+                UiCommand::FarReminderOver(_) => s.reminder = None,
                 UiCommand::Messages(m) => s.rings = m.into_iter().map(|m| m.0).collect(),
                 _ => {}
             }
@@ -165,6 +192,8 @@ fn device(name: &str, entity: &'static str, url: &str, dirs: &mut Vec<PathBuf>) 
     Device {
         core: core_tx,
         brain,
+        hub,
+        asked: requests,
         seen,
         thread: Some(thread),
     }
@@ -351,4 +380,41 @@ fn a_silent_kitchen_leaves_the_timer_in_the_hall() {
     h.hall
         .until("silent", SOON, |s| s.view != Some(Phase::Ringing));
     assert!(!h.kitchen.rang(), "one rings");
+}
+
+/// A reminder set in the hall for the kitchen comes due, as the brain's clock has it.
+fn remind(h: &House) {
+    let at = home_companion::timers::now_unix() as i64;
+    let when = house::rfc3339(at + 5);
+    let args = json!({"when": when, "text": "The oven", "room": "kitchen", "how": "card"});
+    let (r, err) = house::tool(&h.hall.brain, "schedule", args);
+    assert!(!err && r["where"] == "Kitchen", "{r}");
+    h.hall.hub.broadcast(&h.hall.brain.tick(at + 6));
+}
+
+#[test]
+fn a_reminder_for_the_kitchen_is_shown_and_done_there() {
+    let h = House::new("remind");
+    remind(&h);
+    h.kitchen
+        .until("shown there", SOON, |s| s.reminder.is_some());
+    let (key, room, text) = h.kitchen.seen.lock().unwrap().reminder.clone().unwrap();
+    assert_eq!((room.as_str(), text.as_str()), ("Hall", "The oven"));
+    assert!(h.hall.seen.lock().unwrap().own.is_empty(), "not here");
+    let ok = Cmd::Reminded { key, later: false };
+    let _ = (h.kitchen.core).send(CoreEvent::Ui(UiEvent::Intercom(ok)));
+    let acked = |v: &[Value]| v.iter().any(|r| r["cmd"] == "job.ack");
+    h.hall
+        .until("done", SOON, |_| acked(&h.hall.asked.lock().unwrap()));
+    // Nothing left to show to a body that connects again.
+    assert!(h.hall.brain.replay().iter().all(|e| e["event"] != "notify"));
+}
+
+#[test]
+fn a_reminder_nobody_shows_comes_back() {
+    let h = House::new("remind-silent");
+    h.lose(&[("remind", KITCHEN)]);
+    remind(&h);
+    h.hall.until("here", SOON, |s| s.own == ["The oven"]);
+    assert!(h.kitchen.seen.lock().unwrap().reminder.is_none());
 }

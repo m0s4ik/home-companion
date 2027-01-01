@@ -5,7 +5,7 @@
 //! ([`crate::intercom::Bells`]).
 
 use super::*;
-use crate::intercom::{Around, Bell, Bells, Button, Do, Shown, Signal, View, What};
+use crate::intercom::{Around, Bell, Button, Do, Shown, Signal, View, What};
 use crate::timers::{Origin, Timer};
 
 /// A reminder on the screen, among what rings.
@@ -36,20 +36,16 @@ impl Core {
         }
     }
 
-    /// What is done with the bells, given what the device knows (`call`: the signal's).
-    fn with_bells(&mut self, me: &str, call: &str, f: impl FnOnce(&mut Bells, Around) -> Vec<Do>) {
-        let mut bells = std::mem::take(&mut self.bells);
-        let is = Around {
+    /// What the device knows when a signal comes (`call`: the signal's).
+    fn around<'a>(&'a self, me: &'a str, call: &str) -> Around<'a> {
+        Around {
             me,
             rooms: self.rooms.as_deref().unwrap_or_default(),
             held: self.d.presence.held(),
             dnd: self.dnd(now_unix()),
             far: self.d.timers.of_others().count(),
             fell_back: (self.d.timers.of_call(call)).is_some_and(|t| t.origin.is_none()),
-        };
-        let out = f(&mut bells, is);
-        self.bells = bells;
-        self.bells_do(out);
+        }
     }
 
     pub(super) fn bells_signal(&mut self, s: &Signal, me: &str, now: Instant) {
@@ -57,7 +53,40 @@ impl Core {
             return;
         }
         log::info!(event = "intercom_signal", kind = s.kind.as_str(), from = s.from.as_str(); "intercom: {} from {}", s.kind, s.from_name);
-        self.with_bells(me, &s.call, |b, is| b.signal(s, is, now));
+        let mut bells = std::mem::take(&mut self.bells);
+        let out = bells.signal(s, self.around(me, &s.call), now);
+        self.bells = bells;
+        self.bells_do(out);
+    }
+
+    /// True: it was about a reminder.
+    pub(super) fn reminder_signal(&mut self, s: &Signal, me: &str, now: Instant) -> bool {
+        let mut reminders = std::mem::take(&mut self.reminders);
+        let out = reminders.signal(s, &self.around(me, &s.call), now);
+        self.reminders = reminders;
+        let Some(out) = out else { return false };
+        log::info!(event = "intercom_signal", kind = s.kind.as_str(), from = s.from.as_str(); "intercom: {} from {}", s.kind, s.from_name);
+        self.bells_do(out);
+        true
+    }
+
+    /// A due reminder of this device's brain, for another room.
+    pub(super) fn remind_there(
+        &mut self,
+        job: i64,
+        to: Vec<String>,
+        text: &str,
+        due: i64,
+        now: Instant,
+    ) {
+        let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
+        log::info!(event = "far_reminder", id = job, to = to.len(); "reminder {job} is for another room");
+        let out = if me.is_empty() || to.is_empty() || self.d.presence.held() {
+            vec![Do::RemindHere { job }]
+        } else {
+            (self.reminders).remind(job, to, text, (due, now_unix() as i64), now)
+        };
+        self.bells_do(out);
     }
 
     /// The brain asks for a timer in another room.
@@ -88,7 +117,7 @@ impl Core {
         self.bells_do(out);
     }
 
-    fn bells_do(&mut self, what: Vec<Do>) {
+    pub(super) fn bells_do(&mut self, what: Vec<Do>) {
         for d in what {
             match d {
                 Do::Signal {
@@ -147,6 +176,29 @@ impl Core {
                         log::info!(event = "far_stop", id = id.as_str(); "timer {id} stopped from another room");
                         self.silence_one(&id, "far");
                     }
+                }
+                Do::Show {
+                    key,
+                    room,
+                    text,
+                    ago,
+                } => self.ui(UiCommand::FarReminder {
+                    key,
+                    room,
+                    text,
+                    ago,
+                }),
+                Do::Hide { key } => self.ui(UiCommand::FarReminderOver(key)),
+                Do::RemindHere { job } => {
+                    log::info!(event = "far_reminder_here", id = job; "reminder {job}: nobody there, it is here");
+                    self.brain_send(serde_json::json!({"cmd": "job.here", "id": job}));
+                }
+                Do::Done { job, later } => {
+                    log::info!(event = "far_reminder_done", id = job, later = later; "reminder {job} answered in its room");
+                    self.brain_send(match later {
+                        true => serde_json::json!({"cmd": "job.snooze", "id": job, "minutes": 10}),
+                        false => serde_json::json!({"cmd": "job.ack", "id": job}),
+                    });
                 }
                 Do::AskRooms => {
                     let now = Instant::now();
@@ -215,9 +267,16 @@ impl Core {
         self.bells_do(out);
     }
 
+    pub(super) fn bells_deadline(&self) -> Option<Instant> {
+        (self.bells.deadline().into_iter())
+            .chain(self.reminders.deadline())
+            .min()
+    }
+
     pub(super) fn bells_step(&mut self, now: Instant) {
-        if self.bells.deadline().is_some_and(|d| now >= d) {
-            let out = self.bells.tick(now);
+        if self.bells_deadline().is_some_and(|d| now >= d) {
+            let mut out = self.bells.tick(now);
+            out.extend(self.reminders.tick(now_unix() as i64, now));
             self.bells_do(out);
             self.intercom_sync();
         }
