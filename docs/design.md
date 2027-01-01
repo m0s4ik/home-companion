@@ -342,7 +342,7 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   of others at a time and a new one every two seconds. A device kept to its own room takes timers, but shows no cards
   and asks for none.
 - **A reminder for another room** (`intercom/reminders.rs`) stays in the brain of the device where it was asked for, its
-  owner. When it is due the owner's body sends `remind`, with its words, and has five seconds for `remind_shown`;
+  owner. When it is due the owner's body sends `remind`, with its words (three times at most), and has five seconds for `remind_shown`;
   without it the brain is told (`job.here`) and shows it here. OK there, or ten minutes more, goes back as `stop`. The
   owner asks again every minute, then every five, until it is done, without the words: a room that started again says
   `remind_what`, gets them and shows it again. One that showed it may miss five rounds, a minute apart, before the owner
@@ -766,7 +766,7 @@ thread (`src/sendspin/`), which is not there until the switch is first on.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant,
   and what has to do with **another room**. That goes over Home Assistant's event bus (`home_companion_intercom`): which
   room calls or rings, a timer's name between the room that asks for it and the one that has it, and the **words of a
-  reminder** for another room, when it is due and again if that device has started again. Administrators can read
+  reminder** for another room, when it is due (up to three times, if that device does not answer) and again if it has started again. Administrators can read
   them there, and so can integrations; Home Assistant's recorder **keeps them** with its history unless the event is
   left out of it:
 

@@ -14,7 +14,7 @@
 //!
 //! The owner asks again now and then until it is done: a room that started again shows it again,
 //! and one whose `stop` was lost says it again. Home Assistant may keep every signal: the words
-//! are only in the first `remind`, and for a room that answers `remind_what`. A room that showed
+//! are only in the first `remind` and its two retries, and for a room that answers `remind_what`. A room that showed
 //! it may be away for a while ([`MISSES`]) before the owner takes it back; what was given up is
 //! remembered, and closed there as soon as that room is heard.
 

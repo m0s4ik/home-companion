@@ -644,8 +644,7 @@ pub(super) fn submit_plain(
 }
 
 /// "Unlink": the satellite's options back as they were, the body's tools off the user's assistants it
-/// gave them to, then what the body made removed (the
-/// pipeline, the agent and any left behind by a move, the preferred AI task it set, the MCP and
+/// gave them to, and what the body made removed (the pipeline, the agent and any left behind by a move, the preferred AI task it set, the MCP and
 /// the Wyoming integrations, the memory state of the character `name`), newest first. Errors are
 /// logged and the rest goes on.
 pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
@@ -669,6 +668,12 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
         let r =
             api.ws(json!({"type": "assist_pipeline/pipeline/delete", "pipeline_id": st.pipeline}));
         note("pipeline", r.map(|_| ()));
+    }
+    // Before the tools go: an assistant that still named them would fail everywhere.
+    // And before the agents: an AI loads again after losing one, and then takes nothing.
+    let named = other::take_all_back(api, st);
+    for e in &named {
+        note("an assistant that has the body's tools", Err(e.clone()));
     }
     // An agent deleted in Home Assistant before is no error: nothing is left to remove.
     if st.agent_ours
@@ -696,11 +701,6 @@ pub fn unlink(api: &mut dyn Api, st: &State, name: &str) -> Vec<String> {
             let r = api.ws(json!({"type": "ai_task/preferences/set", "gen_data_entity_id": null}));
             note("ai_task", r.map(|_| ()));
         }
-    }
-    // Before the tools go: an assistant that still named them would fail everywhere.
-    let named = other::take_all_back(api, st);
-    for e in &named {
-        note("an assistant that has the body's tools", Err(e.clone()));
     }
     for (ours, id, what) in [
         (st.mcp_ours && named.is_empty(), &st.mcp_entry, "mcp"),

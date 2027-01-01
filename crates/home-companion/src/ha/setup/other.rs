@@ -246,6 +246,17 @@ pub(super) fn settle(
             }
             Err(e) => {
                 log::warn!(event = "ha_setup"; "the body's tools on an assistant of the user's: {e}");
+                // The entry was made again: the old tools' name is still the one to take off.
+                if stays
+                    && !g.api.is_empty()
+                    && let Some(x) = st
+                        .tools_given
+                        .iter_mut()
+                        .find(|x| (&x.ai, &x.sub) == (&g.ai, &g.sub))
+                {
+                    x.api = g.api.clone();
+                    save(st);
+                }
                 if stays && again {
                     failed = Some(e);
                 } else {

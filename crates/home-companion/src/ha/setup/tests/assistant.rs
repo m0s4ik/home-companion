@@ -323,6 +323,38 @@ fn the_tools_follow_the_entry_made_again() {
     assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist"]));
 }
 
+/// The entry made again, and Home Assistant refuses the change: the old tools' name is kept, so the next
+/// try takes them off.
+#[test]
+fn the_tools_follow_the_entry_also_after_a_refusal() {
+    let (mut ha, mut st, file, ai, b) = with_tools_given("other-refused", json!(["assist"]));
+    let old = st.mcp_entry.clone();
+    ha.remove_entry(&old);
+    ha.refuses = true;
+    fix(&mut ha, &mut st, &file, &b, Scope::Missing);
+    assert_ne!(st.mcp_entry, old);
+    assert_eq!(st.tools_given[0].api, mcp_api(&old));
+    assert_eq!(State::load(&file).tools_given, st.tools_given);
+    ha.refuses = false;
+    fix(&mut ha, &mut st, &file, &b, Scope::Missing);
+    let now = mcp_api(&st.mcp_entry);
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist", now]));
+    assert_eq!(st.tools_given[0].api, now);
+}
+
+/// "Unlink" takes the tools off before it deletes the body's agent, which is of the same AI: that one
+/// loads again then, and would take nothing.
+#[test]
+fn the_tools_go_before_the_bodys_agent() {
+    let (mut ha, st, _, ai, _) = with_tools_given("other-order", json!(["assist"]));
+    assert!(st.agent_ours);
+    ha.loads_slowly = true;
+    assert_eq!(unlink(&mut ha, &st, "Alfred"), Vec::<String>::new());
+    assert!(ha.loading.contains(&ai));
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist"]));
+    assert!(!ha.of_domain("mcp").contains(&st.mcp_entry));
+}
+
 /// The body's tools put there by the user: not the body's to take off, not even after "Repair".
 #[test]
 fn tools_there_already_are_the_users() {
