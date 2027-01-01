@@ -104,7 +104,7 @@ card to the same two threads:
 
 ### The echo filter (`AudioConfig.echo_filter`, off by default)
 
-For the wake word only: `CaptureFrame::clean` is the frame without what the device itself was playing
+For the wake word and what is said after it: `CaptureFrame::clean` is the frame without what the device itself was playing
 (`src/echo.rs`), None when nothing plays; `samples` stays as it was. A linear adaptive filter in the
 frequency domain (blocks of 20 ms, 160 ms of echo) learns the way from the loudspeaker to the microphone
 and subtracts it. Unlike AEC3 it suppresses nothing, so a voice in the room keeps its level. It works with an

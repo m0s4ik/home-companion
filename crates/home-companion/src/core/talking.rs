@@ -421,6 +421,8 @@ impl Core {
         if self.intercom_mic(&f) {
             return;
         }
+        // What the device itself plays is not what was said (`[audio] echo_filter`).
+        let f = f.without_echo();
         if let Some(c) = &mut self.checking {
             if c.frames.len() < CHECK_FRAMES {
                 c.frames.push(f);

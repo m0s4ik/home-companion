@@ -178,8 +178,8 @@ pub struct AudioCfg {
     pub period_ms: u32,
     pub keep_open: bool,
     pub agc: bool,
-    /// The wake word and the stop words are looked for in the microphone without what the device itself
-    /// plays (crates/audio/src/echo.rs): "Okay Alfred" is heard over a talk radio. Preview.
+    /// The wake word, the stop words and what is said after them are heard without what the device itself
+    /// plays (crates/audio/src/echo.rs): "Okay Alfred" over a talk radio. Preview.
     pub echo_filter: bool,
     pub realtime: bool,
     pub volume: f32,

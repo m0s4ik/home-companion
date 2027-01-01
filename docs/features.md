@@ -148,14 +148,14 @@ must be linked with an administrator's account; one that is not answers by itsel
 ### "Okay Alfred" over a talk radio (preview)
 
 The voices of a talk radio cover yours. With this on, the device takes what it is playing itself out of what its
-microphone hears before looking for the wake word. It is off by default; in `/etc/home-companion/home-companion.toml`:
+microphone hears before looking for the wake word and before sending what you say to Home Assistant. It is off by default; in `/etc/home-companion/home-companion.toml`:
 
 ```toml
 [audio]
 echo_filter = true
 ```
 
-then `sudo systemctl restart home-companion`. What Home Assistant hears does not change.
+then `sudo systemctl restart home-companion`.
 
 ## 🏠 From room to room: the intercom
 

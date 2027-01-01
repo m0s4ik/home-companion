@@ -232,6 +232,19 @@ pub struct CaptureFrame {
 }
 
 impl CaptureFrame {
+    /// The frame as if the device had played nothing, where that is known.
+    pub fn without_echo(self) -> CaptureFrame {
+        match self.clean {
+            Some(samples) => CaptureFrame {
+                level: Level::of(&samples),
+                samples,
+                clean: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+
     /// What a wake word is looked for in.
     pub fn for_wake(&self) -> &[i16] {
         self.clean.as_deref().unwrap_or(&self.samples)

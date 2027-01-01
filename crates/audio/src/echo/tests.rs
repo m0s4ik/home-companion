@@ -209,3 +209,23 @@ fn the_alignment_stands_late_threads_and_moves_when_sound_is_lost() {
     assert_eq!(moves(&mut a, 100, FIRST_WINDOW as i64), 1);
     assert_eq!(a.offset, Some(100));
 }
+
+#[test]
+fn a_frame_without_the_echo_is_the_clean_one_where_there_is_one() {
+    use crate::{CaptureFrame, Level};
+    let (loud, soft): (Vec<i16>, Vec<i16>) = (vec![8000; N], vec![80; N]);
+    let frame = |clean: Option<&Vec<i16>>| CaptureFrame {
+        samples: loud.as_slice().into(),
+        index: 7,
+        level: Level::of(&loud),
+        clean: clean.map(|c| c.as_slice().into()),
+    };
+    let f = frame(Some(&soft)).without_echo();
+    assert_eq!(
+        (&f.samples[..], f.index, f.level),
+        (&soft[..], 7, Level::of(&soft))
+    );
+    assert_eq!(f.for_wake(), &soft[..]);
+    let f = frame(None).without_echo();
+    assert_eq!((&f.samples[..], f.level), (&loud[..], Level::of(&loud)));
+}
