@@ -358,7 +358,7 @@ volume up over it, with the keys, the bar or your voice, lifts the limit until m
 does not). Off by default, and with night mode off there is no limit. Alarms, timers and urgent cards ring as always.
 
 <p align="center">
-<img src="images/settings-volume.png" width="400" alt="Settings, Volume: the volume of everything, the voice two steps over it with Try it, and the night limit at 30 %"> <!-- state: settings-volume-night -->
+<img src="images/settings-volume.png" width="400" alt="Settings, Volume: the volume of everything, the voice one step over it with Try it, and the night limit at 30 %"> <!-- state: settings-volume-night -->
 <img src="images/home-card-buttons.png" width="400" alt="The home with a card from an automation and its buttons to answer it"> <!-- state: home-card-buttons -->
 </p>
 
