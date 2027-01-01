@@ -14,7 +14,7 @@
 <a href="#what-it-does">What it does</a> ·
 <a href="#supported-devices">Devices</a> ·
 <a href="#install">Install</a> ·
-<a href="#new-in-09">New in 0.9</a> ·
+<a href="#new-in-010">New in 0.10</a> ·
 <a href="#on-the-screen">On the screen</a> ·
 <a href="#how-it-works">How it works</a> ·
 <a href="#read-more">Read more</a>
@@ -102,23 +102,20 @@ curl -fsSL https://raw.githubusercontent.com/m0s4ik/home-companion/main/packagin
 What you need, every step and the options: **[docs/install.md](docs/install.md)**. Later versions install from the
 screen: Settings → About.
 
-## New in 0.9
+## New in 0.10
 
 All of it in preview:
 
-- **[Wake up to the radio](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: one of your stations instead of the bell. If it does not play, the bell rings.
-- **[Good morning](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: stop the alarm, and he tells you the time, the weather and your day.
-- **[Timers and alarms by voice](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: "add five minutes to the timer", "skip the next alarm", "don't wake me up tomorrow".
-- **[Music that goes off by itself](docs/features.md#-internet-radio)**: "turn off the radio in half an hour".
-- **[The agenda](docs/features.md#%EF%B8%8F-the-agenda-preview)**: the week from Home Assistant's calendars, "what do I have on Monday?", and "add the dentist on Thursday at three", which he always asks you to confirm.
-- **[His own volume](docs/features.md#-his-voice-and-the-night-preview)**: his voice lower or louder than the music, and a limit for the night.
-- **[Cards with buttons](docs/automations.md)**: your automation asks, you answer with a touch; and the alarm tells Home Assistant when it rings.
-- **[Recipes, one step at a time](docs/features.md#-recipes-one-step-at-a-time-preview)**: your AI writes the recipe on the screen, "next step" turns the page, and a touch sets the step's timer.
-- **Settings on one page**: eight rows, each saying how it stands.
+- **[The news](docs/features.md#-internet-radio)**: "play the news" plays the latest bulletin, then your station comes back. Some sources are ready in five languages, and any podcast can be added.
+- **[Timers and reminders in another room](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: "set a 10 minute timer in the kitchen", "remind me in the kitchen at seven to turn off the oven". The timer rings there, and can be stopped from here.
+- **[A long press on the board](docs/features.md#%EF%B8%8F-the-board-your-home-assistant-tiles)**: a light's brightness, warmth and colours, a fan, a player, a cover. Thermostats can be on the board too.
+- **["Okay Alfred" over a talk radio](docs/features.md#okay-alfred-over-a-talk-radio-preview)**: he takes what he is playing out of what he hears. Off by default.
+- **Choose who answers**: Alfred, or an assistant you already have in Home Assistant.
+- **[The memory can be switched off](docs/features.md#-memories-reminders-and-lists)**: nothing new is learned or recalled.
 
 <p align="center">
-<img src="docs/images/new-alarm-radio.png" width="400" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations">
-<img src="docs/images/good-morning-read.png" width="400" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen">
+<img src="docs/images/news.png" width="400" alt="News bulletin: NPR News Now chosen, RNZ News, Sky TG24 and others with their length, and Listen">
+<img src="docs/images/board-light.png" width="400" alt="A light's controls over the board, after a long press on its tile">
 </p>
 
 Everything, version by version: [Releases](https://github.com/m0s4ik/home-companion/releases).

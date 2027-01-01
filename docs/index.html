@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Alfred · home-companion 0.9</title>
-<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.9: wake up to the radio, a good morning with your day, timers and alarms by voice.">
-<meta property="og:title" content="Alfred · home-companion 0.9">
-<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.9: wake up to the radio, a good morning with your day, timers and alarms by voice.">
+<title>Alfred · home-companion 0.10</title>
+<meta name="description" content="home-companion turns a Lenovo ThinkSmart View or an Amazon Echo Show 5 into a voice companion for Home Assistant, with Alfred the butler on the screen. New in 0.10: the news by voice, timers and reminders in another room, a long press on the board.">
+<meta property="og:title" content="Alfred · home-companion 0.10">
+<meta property="og:description" content="An old smart display with a butler in it, for Home Assistant. New in 0.10: the news by voice, timers and reminders in another room, a long press on the board.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://m0s4ik.github.io/home-companion/images/og-devices.jpg">
 <meta property="og:image:width" content="1200">
@@ -350,7 +350,7 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <a class="mark" href="#top"><span class="seal" aria-hidden="true">A</span><span><b>Alfred</b><small>home-companion · for Home Assistant</small></span></a>
     <nav aria-label="Sections">
       <a href="#ring">Ring for him</a>
-      <a href="#new">New in 0.9</a>
+      <a href="#new">New in 0.10</a>
       <a href="#how">How it works</a>
       <a class="keep" href="#install">Install</a>
     </nav>
@@ -425,7 +425,35 @@ a.btn.primary:hover, .close a.btn.primary:hover { color: var(--on-accent); }
     <section class="wrap" aria-labelledby="new-h">
       <div class="head">
         <div>
-          <h2 id="new-h">New in 0.9: a better way to wake up.</h2>
+          <h2 id="new-h">New in 0.10: the news, and the other rooms.</h2>
+          <p>In preview: the latest bulletin when you ask for it, timers and reminders that ring in another room, and every control of a light or a thermostat under a long press. Choose which of Home Assistant's assistants answers, and switch the memory off if you prefer.</p>
+        </div>
+      </div>
+      <div class="duo">
+        <article class="room">
+          <h3>Hear <i>the news</i></h3>
+          <p>The latest bulletin of the newsroom you choose, and then <b>the station you were listening to comes back</b>.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/news.png" width="1280" height="800" alt="News bulletin: NPR News Now chosen, RNZ News, Sky TG24 and others with their length, and Listen"><figcaption><b>Your source.</b> Or the address of any podcast.</figcaption></figure>
+          </div>
+          <p class="saying">“Play the news.”<span>“Stop” ends it.</span></p>
+          <p class="small-print">In preview. The bulletins are their publishers' own podcasts, fetched only when you ask.</p>
+        </article>
+        <article class="room">
+          <h3>A <i>long press</i></h3>
+          <p>A tap switches the light. Keep your finger on the tile for <b>brightness, warmth and colours</b>; the same for a fan, a player, a cover or a thermostat.</p>
+          <div class="plates">
+            <figure class="plate"><img loading="lazy" src="images/board-light.png" width="1280" height="800" alt="A light's controls over the board, after a long press on its tile"><figcaption><b>Only what that light can do.</b></figcaption></figure>
+          </div>
+          <p class="saying">“Set a ten minute timer in the kitchen.”<span>It rings there, and you can stop it from here.</span></p>
+          <p class="small-print">In preview. A timer in another room needs this version on both devices. Locks, alarms, doors and gates have no controls.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap" aria-labelledby="wake-h">
+      <div class="head">
+        <div>
+          <h2 id="wake-h">A better way to wake up.</h2>
           <p>In preview: wake up to a station you like, hear what the day holds, and change timers and alarms by voice. Radio and music can go off by themselves, too. And by day: the agenda from Home Assistant's calendars, recipes one step at a time, and cards your automations can ask with.</p>
         </div>
       </div>
