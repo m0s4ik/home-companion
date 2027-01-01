@@ -72,10 +72,12 @@ pub enum Do {
         seconds: u64,
         name: Option<String>,
     },
-    /// The other room did not take it: the timer starts here.
+    /// The other room did not take it: the timer starts here, `seconds` from now, and is still
+    /// the one of `asked` seconds.
     Here {
         call: String,
         seconds: u64,
+        asked: u64,
         name: Option<String>,
     },
     /// The brain's question `id` has its answer: set there, or (false) here.
@@ -596,6 +598,7 @@ impl Bells {
                 out.push(Do::Here {
                     call: a.call.clone(),
                     seconds: a.left(now),
+                    asked: a.seconds,
                     name: a.name,
                 });
                 out.push(signal("timer_cancel", &a.call, a.to));

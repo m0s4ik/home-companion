@@ -139,6 +139,12 @@ impl<S: Screen> Ui<S> {
         } else if page == "home" {
             self.board_seen_again();
         }
+        if page == "altro" {
+            // How many memories there are now: one may have been said since.
+            if let Some(b) = &self.brain {
+                b.ask("status");
+            }
+        }
         if page == "poses" {
             self.poses_refresh();
         } else if page == "advanced" {

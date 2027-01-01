@@ -132,6 +132,9 @@ fn a_pose_animation_table() {
 #[test]
 fn memories_tile_says_what_waits() {
     let l = locale::load(&locale::repo_locales(), "it").unwrap();
+    assert_eq!(memories_count(&l, 0), "0 ricordi");
+    assert_eq!(memories_count(&l, 1), "1 ricordo");
+    assert_eq!(memories_count(&l, 6), "6 ricordi");
     assert_eq!(memories_tile(&l, "6 ricordi", 0), "6 ricordi");
     assert_eq!(memories_tile(&l, "6 ricordi", 2), "2 da confermare");
 }

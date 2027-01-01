@@ -294,6 +294,7 @@ memories_wrong = "Sbagliato"
 memories_empty = "Ancora niente: dica «Okay {name}, ricordati che…»"
 memories_off = "La memoria è spenta"
 tile_memories = "{n} ricordi"
+tile_memories_one = "{n} ricordo"
 tile_memories_confirm = "{n} da confermare"
 
 # Deleting and forgetting
@@ -305,7 +306,7 @@ forget_text = "Quello che {name} sa e le conversazioni passate vengono cancellat
 # Brain status and nightly tidy-up
 brain_off = "Il cervello di {name} non è attivo"
 brain_no_key = "Il cervello non ha ancora una chiave API"
-brain_status = "{facts} ricordi · modello {model}"
+brain_status = "{facts} · modello {model}"
 tidy_line = "Riordinati stanotte alle {t}"
 tile_settings = "Voce, schermo, widget, HA"
 tidy_none = "Ancora nessun riordino"

@@ -439,6 +439,13 @@ impl Timers {
         id
     }
 
+    /// The timer `id`, already running, is one of `total` seconds: what it says when it rings.
+    pub fn is_of(&mut self, id: &str, total: u64) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            t.total_seconds = total;
+        }
+    }
+
     /// The timer `id` is the one the signals call so, asked for by `origin`.
     pub fn comes_from(&mut self, id: &str, call: Option<String>, origin: Option<Origin>) {
         if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {

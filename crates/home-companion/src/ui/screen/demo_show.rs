@@ -856,7 +856,7 @@ impl<S: Screen> Ui<S> {
                 status: format!(
                     "{} · {}",
                     l.text("brain_status")
-                        .replace("{facts}", &n)
+                        .replace("{facts}", &l.text("tile_memories").replace("{n}", &n))
                         .replace("{model}", "gpt-5-mini"),
                     l.text("tidy_line")
                         .replace("{t}", "03:30")

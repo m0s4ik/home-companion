@@ -229,6 +229,8 @@ other covers and valves only after a spoken yes the satellite heard).
   `sensor.<name>_memory` is written again at once with no fact, only that the memory is off (the instructions still
   name its tools). Facts stay; raw exchanges still go at the end of their days. The body has Home Assistant read the
   tools again (a reload of its MCP entry) once the brain has changed them, and tries again if it could not.
+  What was just said can still be answered for a few minutes: Home Assistant keeps the conversation that is going on,
+  and nothing here can close it.
 - **Reminders**: a card on the screen first, then Home Assistant speaks it on the device if nobody touched it;
   never by voice in the quiet hours. Late ones say so; missed ones become one card.
 - The body talks to the brain over a Unix control socket (`crates/home-companion/src/brain_link.rs`): what the

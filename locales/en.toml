@@ -297,6 +297,7 @@ memories_wrong = "Wrong"
 memories_empty = "Nothing yet: say \"Okay {name}, remember that…\""
 memories_off = "Memory is off"
 tile_memories = "{n} memories"
+tile_memories_one = "{n} memory"
 tile_memories_confirm = "{n} to confirm"
 
 # Deleting and forgetting
@@ -308,7 +309,7 @@ forget_text = "What {name} knows and past conversations are deleted for good; re
 # Brain status and nightly tidy-up
 brain_off = "{name}'s brain is not active"
 brain_no_key = "The brain has no API key yet"
-brain_status = "{facts} memories · model {model}"
+brain_status = "{facts} · model {model}"
 tidy_line = "Tidied tonight at {t}"
 tile_settings = "Voice, screen, widgets, HA"
 tidy_none = "No tidy-up yet"

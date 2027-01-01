@@ -341,8 +341,7 @@ impl<S: Screen> Ui<S> {
                         "status" => {
                             mv.present = true;
                             let facts = a["facts"].as_i64().unwrap_or(0);
-                            mv.tile_known =
-                                l.text("tile_memories").replace("{n}", &facts.to_string());
+                            mv.tile_known = memories_count(&l, facts);
                             mv.tile = memories_tile(&l, &mv.tile_known, mv.confirm.len());
                             let mut lines = Vec::new();
                             if a["key"] != true {
@@ -350,7 +349,7 @@ impl<S: Screen> Ui<S> {
                             } else {
                                 lines.push(
                                     l.text("brain_status")
-                                        .replace("{facts}", &facts.to_string())
+                                        .replace("{facts}", &memories_count(&l, facts))
                                         .replace("{model}", a["model"].as_str().unwrap_or("")),
                                 );
                             }
@@ -966,6 +965,15 @@ impl<S: Screen> Ui<S> {
 
 /// The memories tile in Altro: what waits to be confirmed comes first (the page is where it is
 /// done), else how many memories there are.
+/// "1 memory", "6 memories".
+pub(super) fn memories_count(l: &Locale, n: i64) -> String {
+    let key = match n {
+        1 => "tile_memories_one",
+        _ => "tile_memories",
+    };
+    l.text(key).replace("{n}", &n.to_string())
+}
+
 pub(super) fn memories_tile(l: &Locale, known: &str, to_confirm: usize) -> String {
     match to_confirm {
         0 => known.to_string(),

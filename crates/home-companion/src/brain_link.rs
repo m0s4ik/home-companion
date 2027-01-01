@@ -669,7 +669,7 @@ impl BrainPort for Ordered {
 }
 
 /// How often the body hands its Home Assistant token to the brain (access tokens last 30 min;
-/// the body refreshes them a minute before they expire): every minute, so a restarted brain
+/// the body refreshes them two minutes before they expire): every minute, so a restarted brain
 /// has it again soon (a local message; the refresh itself only when due).
 const TOKEN_EVERY: Duration = Duration::from_secs(60);
 

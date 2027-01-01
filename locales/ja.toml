@@ -250,6 +250,7 @@ memories_right = "正しい"
 memories_wrong = "違う"
 memories_empty = "まだありません。「Okay {name}, remember that…」と話しかけてください。"
 tile_memories = "記憶 {n}件"
+tile_memories_one = "記憶 {n}件"
 tile_memories_confirm = "要確認 {n}件"
 
 # Deleting and forgetting
@@ -261,7 +262,7 @@ forget_text = "{name}が覚えていることと過去の会話を完全に削�
 # Brain status and nightly tidy-up
 brain_off = "{name}のBrainは動作していません"
 brain_no_key = "BrainにAPIキーが設定されていません"
-brain_status = "記憶 {facts}件・モデル {model}"
+brain_status = "{facts}・モデル {model}"
 tidy_line = "今夜{t}に整理しました"
 tile_settings = "言語、画面、音量"
 tidy_none = "整理はまだありません"

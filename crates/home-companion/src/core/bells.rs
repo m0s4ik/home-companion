@@ -129,6 +129,7 @@ impl Core {
                 Do::Here {
                     call,
                     seconds,
+                    asked: seconds,
                     name,
                 },
                 Do::Told { id, there: false },
@@ -168,13 +169,14 @@ impl Core {
                         room,
                         sure: false,
                     };
-                    self.set_called(call, Some(origin), seconds, name);
+                    self.set_called(call, Some(origin), (seconds, seconds), name);
                 }
                 Do::Here {
                     call,
                     seconds,
+                    asked,
                     name,
-                } => self.set_called(call, None, seconds, name),
+                } => self.set_called(call, None, (seconds, asked), name),
                 Do::Told { id, there } => {
                     log::info!(event = "far_timer_set", there = there; "the timer for another room is {}", if there { "there" } else { "here" });
                     self.brain_send(crate::intercom::timer_result(id, there));
@@ -240,11 +242,12 @@ impl Core {
         &mut self,
         call: String,
         origin: Option<Origin>,
-        seconds: u64,
+        (seconds, asked): (u64, u64),
         name: Option<String>,
     ) {
         let now = self.now();
         let id = self.d.timers.start_local(name, seconds, now);
+        self.d.timers.is_of(&id, asked);
         let by = if origin.is_some() { "room" } else { "fallback" };
         if origin.is_none() {
             self.d.timers.falls_back(&call);

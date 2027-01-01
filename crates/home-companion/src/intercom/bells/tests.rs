@@ -60,7 +60,7 @@ fn short(what: &[Do]) -> Vec<String> {
                 format!("{kind}→{}{s}", to.join("+"))
             }
             Do::Take { room, seconds, .. } => format!("take {seconds} of {room}"),
-            Do::Here { seconds, .. } => format!("here {seconds}"),
+            Do::Here { seconds, asked, .. } => format!("here {seconds} of {asked}"),
             Do::Told { there, .. } => format!("told {}", if *there { "there" } else { "here" }),
             Do::Sure { .. } => "sure".into(),
             Do::Drop { .. } => "drop".into(),
@@ -110,7 +110,7 @@ fn without_an_answer_the_timer_is_here_and_a_late_one_is_called_off() {
     assert!(b.tick(t + ms(4_900)).is_empty());
     assert_eq!(
         short(&b.tick(t + ms(5_000))),
-        ["here 595", "timer_cancel→there", "told here"]
+        ["here 595 of 600", "timer_cancel→there", "told here"]
     );
     assert!(b.tick(t + ms(60_000)).is_empty());
     // However late, and however often: never two.

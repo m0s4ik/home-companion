@@ -250,6 +250,7 @@ memories_right = "Klopt"
 memories_wrong = "Fout"
 memories_empty = "Nog niets: zeg «Okay {name}, onthoud dat…»"
 tile_memories = "{n} herinneringen"
+tile_memories_one = "{n} herinnering"
 tile_memories_confirm = "{n} te bevestigen"
 
 # Deleting and forgetting
@@ -261,7 +262,7 @@ forget_text = "Wat {name} weet en eerdere gesprekken worden definitief verwijder
 # Brain status and nightly tidy-up
 brain_off = "Het brein van {name} is niet actief"
 brain_no_key = "Het brein heeft nog geen API-sleutel"
-brain_status = "{facts} herinneringen · model {model}"
+brain_status = "{facts} · model {model}"
 tidy_line = "Vannacht opgeruimd om {t}"
 tile_settings = "Taal, scherm, volume"
 tidy_none = "Nog niet opgeruimd"
