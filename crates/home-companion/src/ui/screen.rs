@@ -305,6 +305,8 @@ struct Desk {
     music: Option<MusicView>,
     /// Reminder cards from home-companion-brain (id, title, text), oldest first; the first is on the home.
     reminders: Vec<(i64, String, String)>,
+    /// Those of `reminders` that another room asked to show, with the key its answer goes by.
+    far_reminders: Vec<(i64, String)>,
     /// The due reminder shown full screen (one of `reminders`), until OK or "in 10 min"
     /// (sounding again every NOTICE_AGAIN).
     notice: Option<Notice>,
@@ -1431,6 +1433,13 @@ impl<S: Screen> Ui<S> {
                     .apply(crate::ha::events::CardEvent::Show(card), Instant::now());
                 self.refresh_home();
             }
+            UiCommand::FarReminder {
+                key,
+                room,
+                text,
+                ago,
+            } => self.far_reminder(key, &room, text, ago),
+            UiCommand::FarReminderOver(key) => self.far_reminder_over(&key),
             UiCommand::Messages(rows) => {
                 self.desk.borrow_mut().ringing = rows;
                 self.refresh_ringing();

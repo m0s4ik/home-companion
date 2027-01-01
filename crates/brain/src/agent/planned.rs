@@ -552,8 +552,12 @@ impl Brain {
             .map_err(|e| e.to_string())?
             .iter()
             .map(|j| {
-                json!({"id": j.id.to_string(), "when": local_time_text(j.due_at), "text": j.text,
-                    "repeat": j.repeat, "how": j.how})
+                let mut v = json!({"id": j.id.to_string(), "when": local_time_text(j.due_at),
+                    "text": j.text, "repeat": j.repeat, "how": j.how});
+                if !j.room.is_empty() {
+                    v["room"] = json!(j.room);
+                }
+                v
             })
             .collect();
         let mut r = json!({"reminders": reminders, "commands": []});

@@ -128,6 +128,97 @@ impl Brain {
         self.intercom_wait.deliver(id, result)
     }
 
+    /// The `timer` tool with a room: this one's as any other; another one's is asked of it by the
+    /// body, which sets it here when nobody there takes it.
+    pub(super) fn timer_in_room(
+        &self,
+        hub: &crate::control::Hub,
+        seconds: i64,
+        name: Option<&str>,
+        room: &str,
+    ) -> Result<Value, String> {
+        use crate::intercom::{Place, TIMER_WAIT};
+        let place = self.satellites()?.place(room, &self.cfg.intercom.names)?;
+        let here = |why: Option<&str>| {
+            let mut r = json!({"started": true, "seconds": seconds});
+            if let Some(room) = why {
+                r["where"] = json!("this device");
+                r["tell_the_user"] = json!(format!("{room} did not answer: the timer is here"));
+            }
+            r
+        };
+        let to = match place {
+            Place::There(_) | Place::Off(_) if self.room_lock().is_some() => {
+                return Err(
+                    "this device is kept to its own room: no timer was set. It can \
+                            have one here"
+                        .into(),
+                );
+            }
+            Place::There(to) => to,
+            Place::Here | Place::Off(_) => {
+                hub.broadcast(&[crate::events::timer(seconds, name)]);
+                log::info!(event = "brain_timer", seconds = seconds; "timer of {seconds} s to the device");
+                return Ok(match &place {
+                    Place::Off(s) => here(Some(&sanitize(s[0].room(), 60))),
+                    _ => here(None),
+                });
+            }
+        };
+        if hub.subscribers_of("timer") == 0 {
+            return Err(
+                "this device's program does not know timers for other rooms yet: no \
+                        timer was set"
+                    .into(),
+            );
+        }
+        let room = sanitize(to[0].room(), 60);
+        let to: Vec<String> = to.into_iter().map(|s| s.entity).collect();
+        let id = self.next_id();
+        self.timer_wait.expect(id);
+        hub.broadcast(&[crate::events::timer_there(id, seconds, name, &to, &room)]);
+        log::info!(event = "brain_timer", seconds = seconds, to = to.len(); "timer of {seconds} s for another room");
+        let r = self.timer_wait.wait(id, TIMER_WAIT);
+        match r.as_ref().and_then(|r| r["set"].as_str()) {
+            Some("there") => Ok(json!({"started": true, "seconds": seconds, "where": room})),
+            Some("here") => Ok(here(Some(&room))),
+            _ => Err(
+                "the device did not say where the timer is: it may be on this one. Tell the user \
+                 to look at the timers"
+                    .into(),
+            ),
+        }
+    }
+
+    /// The room a reminder is for: its name and its satellites, None for this device. A device that
+    /// is off now may be there when it is due.
+    pub(super) fn room_to_remind(&self, room: &str) -> Result<Option<(String, String)>, String> {
+        use crate::intercom::Place;
+        if room.trim().is_empty() {
+            return Ok(None);
+        }
+        let (Place::There(to) | Place::Off(to)) =
+            self.satellites()?.place(room, &self.cfg.intercom.names)?
+        else {
+            return Ok(None);
+        };
+        if self.room_lock().is_some() {
+            return Err(
+                "this device is kept to its own room: no reminder was set. It can have \
+                        one here"
+                    .into(),
+            );
+        }
+        let name = sanitize(to[0].room(), 60);
+        let to: Vec<String> = to.into_iter().map(|s| s.entity).collect();
+        Ok(Some((name, to.join(" "))))
+    }
+
+    /// The body's `timer.result` for the `timer` event `id`: true when the tool still waits.
+    pub fn timer_result(&self, id: i64, result: Value) -> bool {
+        self.timer_wait.deliver(id, result)
+    }
+
     /// A recorded voice Home Assistant fetches (mcp.rs).
     pub fn clip(&self, path: &str) -> Option<Arc<Vec<u8>>> {
         self.clips.get(path)
@@ -160,11 +251,23 @@ impl Brain {
         let text = |k: &str, max: usize| {
             sanitize(req.get(k).and_then(Value::as_str).unwrap_or("").trim(), max)
         };
-        Ok(
-            json!({"type": "fire_event", "event_type": crate::intercom::EVENT, "event_data": {
-            "kind": kind, "from": own, "from_name": self.own_room(), "to": to,
-            "call": text("call", 40), "why": text("why", 20)}}),
-        )
+        let mut ev = json!({"type": "fire_event", "event_type": crate::intercom::EVENT,
+            "event_data": {"kind": kind, "from": own, "from_name": self.own_room(), "to": to,
+            "call": text("call", 40), "why": text("why", 20)}});
+        // A timer's.
+        if let Some(s) = req
+            .get("seconds")
+            .and_then(Value::as_u64)
+            .filter(|s| *s > 0)
+        {
+            ev["event_data"]["seconds"] = json!(s);
+        }
+        // The words of a reminder go only to the room that shows it.
+        let name = text("text", if kind == "remind" { 200 } else { 40 });
+        if !name.is_empty() {
+            ev["event_data"]["text"] = json!(name);
+        }
+        Ok(ev)
     }
 
     /// The room this device is in, as the other one shows it; asked of Home Assistant once

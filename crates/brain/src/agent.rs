@@ -113,6 +113,8 @@ pub struct Brain {
     alarms_wait: crate::radio::Waiting,
     /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
     intercom_wait: crate::radio::Waiting,
+    /// The timers asked for another room, waiting for their `timer.result`.
+    timer_wait: crate::radio::Waiting,
     clips: crate::intercom::Clips,
     /// This device's satellite, its room and when it was asked.
     own_room: Mutex<Option<(String, String, std::time::Instant)>>,
@@ -286,6 +288,7 @@ pub fn tools() -> Vec<ToolSpec> {
                           RFC 3339 time with the offset shown there. how: card_then_voice (default), \
                           card (only on the screen), voice (only when asked to be told aloud). \
                           repeat: 'once' (default), 'daily' or 'weekly' (same time). Say back the day and time. \
+                          room: only for another room ('ricordami in cucina alle 7 di…'). \
                           If the user did not say what to remind or when, ask first: never invent the \
                           text (not 'Promemoria per le 10').",
             parameters: obj(
@@ -293,7 +296,8 @@ pub fn tools() -> Vec<ToolSpec> {
                     "when": {"type": "string", "description": "RFC 3339, e.g. 2026-11-05T18:00:00+01:00"},
                     "text": {"type": "string", "description": "what to remind, short, in the user's language"},
                     "how": {"type": "string", "enum": ["card_then_voice", "card", "voice"]},
-                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]}
+                    "repeat": {"type": "string", "enum": ["once", "daily", "weekly"]},
+                    "room": {"type": "string", "description": "the room to show it in, only when the user names another one; omit otherwise"}
                 }),
                 &["when", "text"],
             ),
@@ -679,6 +683,7 @@ impl Brain {
             sounds_wait: crate::radio::Waiting::default(),
             alarms_wait: crate::radio::Waiting::default(),
             intercom_wait: crate::radio::Waiting::default(),
+            timer_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
             later_look_at: Mutex::new(0),
@@ -1070,8 +1075,12 @@ impl Brain {
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
                 let name = call.args.get("name").and_then(Value::as_str);
+                let room = call.args.get("room").and_then(Value::as_str).unwrap_or("");
                 match self.hub.get() {
                     _ if !(1..=86_400).contains(&secs) => Err("seconds: 1 to 86400".into()),
+                    Some(h) if !room.trim().is_empty() && h.subscribers() > 0 => {
+                        self.timer_in_room(h, secs, name, room)
+                    }
                     Some(h) if h.subscribers() > 0 => {
                         h.broadcast(&[crate::events::timer(secs, name)]);
                         log::info!(event = "brain_timer", seconds = secs; "timer of {secs} s to the device");

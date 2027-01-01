@@ -33,9 +33,31 @@ use crate::safety::sanitize;
 pub const EVENT: &str = "home_companion_intercom";
 /// The signals' kinds (docs/automations.md says what each means).
 pub const KINDS: &[&str] = &[
-    "message", "ring", "ringing", "accept", "decline", "busy", "talk", "pass", "hangup", "missed",
-    "queued", "played",
+    "message",
+    "ring",
+    "ringing",
+    "accept",
+    "decline",
+    "busy",
+    "talk",
+    "pass",
+    "hangup",
+    "missed",
+    "queued",
+    "played",
+    // A timer for another room, and what rings there.
+    "timer",
+    "timer_set",
+    "timer_cancel",
+    "kept",
+    "rings",
+    "ring_over",
+    "stop",
+    "remind",
+    "remind_shown",
 ];
+/// How long the brain waits for the body's `timer.result`: the other room has 5 s to take it.
+pub const TIMER_WAIT: Duration = Duration::from_secs(6);
 /// How long the brain waits for the body's `intercom.result`.
 pub const WAIT: Duration = Duration::from_secs(5);
 /// Home Assistant plays one announcement at a time on a satellite and refuses the others: a
@@ -79,10 +101,22 @@ impl Satellite {
 #[derive(Debug, Clone, Default)]
 pub struct Satellites {
     pub all: Vec<Satellite>,
+    /// Those that are not there now (a device turned off).
+    pub off: Vec<Satellite>,
     pub own: String,
     /// Home Assistant has `own` (reachable or not): only then can this device be told from the
     /// others. Not before the body said which one it is, nor after it was removed or renamed.
     pub own_there: bool,
+}
+
+/// Where a timer asked for a room goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// This device's own room.
+    Here,
+    There(Vec<Satellite>),
+    /// A room whose satellites are turned off.
+    Off(Vec<Satellite>),
 }
 
 pub(crate) use reflex::text::words;
@@ -159,16 +193,13 @@ impl Satellites {
                 .filter(|s| !s.is_empty())
         };
         let entries = registry.get("entities").cloned().unwrap_or(Value::Null);
-        let all = states
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| {
+        // Not there (a device turned off): nothing can be said on it.
+        let off = |s: &&Value| s.get("state").and_then(Value::as_str) == Some("unavailable");
+        let (off, on): (Vec<&Value>, Vec<&Value>) =
+            states.as_array().into_iter().flatten().partition(off);
+        let satellites = |states: Vec<&Value>| -> Vec<Satellite> {
+            let of = |s: &Value| {
                 let entity = text(s, "entity_id").filter(|e| e.starts_with("assist_satellite."))?;
-                // Not there (a device turned off): nothing can be said on it.
-                if s.get("state").and_then(Value::as_str) == Some("unavailable") {
-                    return None;
-                }
                 let name = s
                     .get("attributes")
                     .and_then(|a| text(a, "friendly_name"))
@@ -197,10 +228,12 @@ impl Satellites {
                         .map(String::from)
                         .collect(),
                 })
-            })
-            .collect();
+            };
+            states.into_iter().filter_map(of).collect()
+        };
         Satellites {
-            all,
+            all: satellites(on),
+            off: satellites(off),
             own: own.to_string(),
             own_there: states
                 .as_array()
@@ -335,6 +368,38 @@ impl Satellites {
                 "no voice satellite in {spoken:?}. Rooms with one: {}",
                 self.rooms()
             )),
+        }
+    }
+
+    /// Where a timer for this spoken room goes: one room, this one too.
+    pub fn place(
+        &self,
+        spoken: &str,
+        names: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Place, String> {
+        let hit = match self.find(spoken, names) {
+            Ok(hit) => hit,
+            Err(e) => {
+                let off = Satellites {
+                    all: self.off.clone(),
+                    ..Default::default()
+                };
+                let hit = off.find(spoken, names).unwrap_or_default();
+                return match hit.first() {
+                    Some(s) if s.entity == self.own => Ok(Place::Here),
+                    Some(_) if !everyone(spoken) => Ok(Place::Off(hit)),
+                    _ => Err(e),
+                };
+            }
+        };
+        let own = self.own().map(Satellite::room);
+        let here = |s: &Satellite| s.entity == self.own || own == Some(s.room());
+        let rooms: std::collections::BTreeSet<&str> = hit.iter().map(|s| s.room()).collect();
+        match rooms.len() {
+            0 => Err("no other device in the house".into()),
+            1 if hit.iter().any(here) => Ok(Place::Here),
+            1 => Ok(Place::There(hit)),
+            _ => Err("a timer is for one room: ask which".into()),
         }
     }
 
@@ -656,6 +721,21 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_is_for_one_room() {
+        let place = |spoken: &str| house().place(spoken, &BTreeMap::new());
+        let there = |r: Result<Place, String>| match r {
+            Ok(Place::There(s)) => s.into_iter().map(|s| s.entity).collect::<Vec<_>>(),
+            r => panic!("{r:?}"),
+        };
+        assert_eq!(there(place("nello studio")), ["assist_satellite.a"]);
+        assert_eq!(place("the living room"), Ok(Place::Here));
+        assert!(matches!(place("old"), Ok(Place::Off(s)) if s[0].room() == "Old"));
+        assert!(place("camera").unwrap_err().contains("ask which"));
+        assert!(place("everywhere").unwrap_err().contains("ask which"));
+        assert!(place("garage").unwrap_err().contains("Studio"));
+    }
+
+    #[test]
     fn the_whole_house_is_everyone_else() {
         for w in [
             "casa",
@@ -684,6 +764,7 @@ mod tests {
             all: vec![h.all[1].clone()],
             own: h.own.clone(),
             own_there: true,
+            ..Default::default()
         };
         assert!(
             alone

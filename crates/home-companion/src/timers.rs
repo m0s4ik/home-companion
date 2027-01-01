@@ -40,6 +40,13 @@ pub struct Timer {
         deserialize_with = "crate::alarms::station_or_bell"
     )]
     pub station: Option<crate::radio::Station>,
+    /// The signals' name for a timer asked from one room for another: on the device where it runs,
+    /// also where it was set because the other room did not answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    /// Another room asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     /// Only in the file: [`Timers::hold_alarm`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held: bool,
@@ -60,6 +67,11 @@ impl Timer {
             .clone()
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "Timer".into())
+    }
+
+    /// The room that asked for it ("": this one).
+    pub fn room(&self) -> &str {
+        self.origin.as_ref().map_or("", |o| &o.room)
     }
 }
 
@@ -95,6 +107,18 @@ pub fn now_unix() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+/// Where a timer comes from, when another room asked for it ([`crate::intercom::Bells`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The satellite that asked.
+    pub entity: String,
+    /// Its room's name.
+    pub room: String,
+    /// That one has said that the timer is ours.
+    #[serde(default)]
+    pub sure: bool,
 }
 
 /// A timer as the screen shows it.
@@ -221,6 +245,8 @@ impl Timers {
             rings_until: None,
             changed_here: false,
             station: None,
+            call: None,
+            origin: None,
             held: false,
         });
         self.save();
@@ -254,6 +280,8 @@ impl Timers {
                     rings_until: None,
                     changed_here: false,
                     station: None,
+                    call: None,
+                    origin: None,
                     held: false,
                 });
                 true
@@ -402,6 +430,33 @@ impl Timers {
         id
     }
 
+    /// The timer `id` is the one the signals call so, asked for by `origin`.
+    pub fn comes_from(&mut self, id: &str, call: Option<String>, origin: Option<Origin>) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id) {
+            (t.call, t.origin) = (call, origin);
+            self.save();
+        }
+    }
+
+    /// The timer that the signals call so, rung or not.
+    pub fn of_call(&self, call: &str) -> Option<&Timer> {
+        self.list.iter().find(|t| t.call.as_deref() == Some(call))
+    }
+
+    /// It is this room's: who asked for it has said so.
+    pub fn sure(&mut self, call: &str) {
+        let of = |t: &&mut Timer| t.call.as_deref() == Some(call);
+        if let Some(o) = (self.list.iter_mut().find(of)).and_then(|t| t.origin.as_mut()) {
+            o.sure = true;
+            self.save();
+        }
+    }
+
+    /// The timers that other rooms asked for.
+    pub fn of_others(&self) -> impl Iterator<Item = (&str, &Origin)> {
+        (self.list.iter()).filter_map(|t| Some((t.call.as_deref()?, t.origin.as_ref()?)))
+    }
+
     fn free_id(&self) -> String {
         let taken = |id: &String| self.list.iter().chain(&self.held).any(|t| t.id == *id);
         let mut ids = (0..).map(|n| format!("local-{n}"));
@@ -424,6 +479,8 @@ impl Timers {
             rings_until: None,
             changed_here: false,
             station: None,
+            call: None,
+            origin: None,
             held: true,
         });
         self.save();

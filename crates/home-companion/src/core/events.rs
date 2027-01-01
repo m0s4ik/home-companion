@@ -292,6 +292,16 @@ pub enum UiCommand {
     AlarmMissed(String),
     /// This alarm's time passed while the device was off, or its clock was wrong: it did not ring.
     AlarmPassed(String),
+    /// A reminder of another room, due so many seconds ago; its OK goes back as
+    /// [`crate::intercom::Cmd::Reminded`] with the key.
+    FarReminder {
+        key: String,
+        room: String,
+        text: String,
+        ago: u64,
+    },
+    /// It is over.
+    FarReminderOver(String),
     /// (name, kind): what rings ("timer" or "alarm"), the first one on screen.
     Messages(Vec<(String, String)>),
     /// 72 bars, 0..1.

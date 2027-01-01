@@ -241,8 +241,18 @@ touch it to read it whole. Once a day, however many alarms you have. Snooze, and
 ready within six seconds, or Home Assistant's voice cannot be reached, only the card comes. "Good morning", said to him
 at any hour, asks for it, with the setting off too.
 
+**A timer in another room** (in preview; home-companion on both devices): "set a 10 minute timer in the kitchen" runs and
+rings there, as "Pasta · from Living room". If that device does not take it within five seconds (it is off, or has an
+older version) the timer is set where you are, and Alfred says so, and only one of the two rings. While a
+timer rings, or a reminder is due, every other device shows a silent card, "Kitchen: Pasta is ringing", with **Stop**:
+touch it, or say "stop" while nothing sounds where you are. A reminder's card says only its room, not its words. Alarm
+clocks are not shown elsewhere and cannot be stopped from there; do not disturb hides the cards, and so does [only its
+own room](#-only-its-own-room).
+
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
-due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
+due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes. **In another room**
+(in preview): "remind me in the kitchen at seven to turn off the oven" shows it there, with the same OK and ten minutes
+more; if nobody takes it there when it is due, it comes up where you asked for it.
 
 <p align="center">
 <img src="images/timers.png" width="400" alt="Timers and alarms: two timers, one paused, and two alarms with their days"> <!-- state: timers -->

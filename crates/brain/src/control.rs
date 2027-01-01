@@ -15,6 +15,7 @@
 //! | `{"cmd":"memory.forget_all","confirm":true}` | `{"ok":true}` (without `confirm`: an error) |
 //! | `{"cmd":"jobs.list"}` | `{"ok":true,"jobs":[{id,due_at,repeat,text,how,status,source,late}]}` |
 //! | `{"cmd":"jobs.cancel","id":N}` / `{"cmd":"job.ack","id":N}` | `{"ok":true,"changed":0\|1}` |
+//! | `{"cmd":"job.here","id":N}` | `{"ok":true,"changed":0\|1}`: the reminder was for another room and nobody there took it: it is this device's from now on, and comes again as a `notify` event without `to` |
 //! | `{"cmd":"job.snooze","id":N,"minutes":M}` | `{"ok":true,"id":N\|null}`: acknowledged, the same words again in M minutes (default 10) |
 //! | `{"cmd":"notes.list"}` | `{"ok":true,"notes":[{id,text,created}]}`: the board (notes.rs), oldest first |
 //! | `{"cmd":"notes.add","text":…}` / `{"cmd":"notes.edit","id":N,"text":…}` / `{"cmd":"notes.delete","id":N}` | `{"ok":true,"notes":[…]}`; errors `invalid` (empty, longer than 280), `full` (20 notes), `unknown note`; every change is also a `notes` event |
@@ -26,8 +27,9 @@
 //! | `{"cmd":"briefing.now","id":N,"weather":"weather.home"}` | `{"ok":true}`: the day ahead (today's reminders, the weather, the calendars) in a few sentences that neither greet nor say the time; they come later, as the `briefing` event `id`. `weather`: the entity to use when brain.toml has none |
 //! | `{"cmd":"briefing.done"}` | `{"ok":true}`: the body gave them: the summary of `[briefing] at` does not come again today |
 //! | `{"cmd":"intercom.result","id":N,"result":{…}}` | `{"ok":true,"taken":B}`: the same for the `intercom` event `id` (intercom.rs) |
+//! | `{"cmd":"timer.result","id":N,"result":{"set":"there"\|"here"}}` | `{"ok":true,"taken":B}`: the same for the `timer` event `id` of another room: set there, or on this device because nobody there took it |
 //! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget. An error while this device's own satellite is not known (or not in Home Assistant any more); the `intercom` event with `action` `rooms` says when to ask again |
-//! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
+//! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` (a timer's also `seconds` and `text`, its name) | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
 //! | `{"cmd":"intercom.send","kind":K,"call":C,"to":[…],"bytes":N}`, then N bytes (16 kHz mono 16-bit samples) | `{"ok":true}` once those satellites have played them: the user's recorded voice (at most 65 s), after the signal `kind` (`message`, `talk`) |
 //! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…,"memory":B}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all); `memory` = the memory's switch on the screen (absent = unchanged): false, nothing is kept or recalled, the facts stay, `memory.context` is empty. Kept in the database: a brain that starts has it off at once |
 //! | `{"cmd":"listening"}` | `{"ok":true}`: a conversation began on the body: the brain reads the house from Home Assistant, after the answer, to have it ready for the command |
@@ -183,6 +185,9 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             .map_or_else(err, |n| json!({"ok": true, "changed": n})),
         "job.ack" => brain
             .ack_job(id)
+            .map_or_else(err, |n| json!({"ok": true, "changed": n})),
+        "job.here" => brain
+            .job_here(id)
             .map_or_else(err, |n| json!({"ok": true, "changed": n})),
         "job.snooze" => brain
             .snooze_job(id, req.get("minutes").and_then(Value::as_i64).unwrap_or(10))
@@ -344,6 +349,10 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
             let r = req.get("result").cloned().unwrap_or(Value::Null);
             json!({"ok": true, "taken": brain.intercom_result(id, r)})
         }
+        "timer.result" => {
+            let r = req.get("result").cloned().unwrap_or(Value::Null);
+            json!({"ok": true, "taken": brain.timer_result(id, r)})
+        }
         "intercom.rooms" => brain
             .intercom_rooms()
             .map_or_else(err, |r| json!({"ok": true, "rooms": r})),
@@ -501,6 +510,7 @@ mod tests {
                         | "sounds.result"
                         | "alarms.result"
                         | "intercom.result"
+                        | "timer.result"
                         | "room_lock.set"
                 )
             ) {

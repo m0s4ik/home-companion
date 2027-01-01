@@ -79,6 +79,8 @@ fn contract_events_parse() {
     let got: Vec<BrainMsg> = contract(include_str!("../../../brain/contract/events.jsonl"))
         .into_iter()
         .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
+        // A timer for another room is the core's (intercom/signals.rs).
+        .filter(|v| v["event"] != "timer" || v["to"].is_null())
         .map(|v| parse_event(v.clone()).unwrap_or_else(|| panic!("{v}")))
         .collect();
     assert_eq!(
@@ -358,7 +360,12 @@ fn contract_requests_match() {
         (&req[32]["cmd"], &req[32]["memory"]),
         (&json!("ha.token"), &json!(false))
     );
-    assert_eq!(req.len(), 33);
+    // A timer for another room (intercom/tests.rs).
+    assert_eq!(req[33]["cmd"], "timer.result");
+    assert_eq!(req[34]["cmd"], "intercom.signal");
+    // A reminder nobody in its room took (core/bells.rs).
+    assert_eq!(req[35]["cmd"], "job.here");
+    assert_eq!(req.len(), 36);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

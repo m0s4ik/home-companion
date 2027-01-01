@@ -257,6 +257,7 @@ impl Memory {
         let db = Connection::open(dir.join("brain.db"))?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::jobs::SCHEMA)?;
+        crate::jobs::add_columns(&db)?;
         // Added after the first release: the last change of a fact.
         let has_updated: bool = db
             .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = 'updated'")?

@@ -30,10 +30,11 @@ impl Brain {
                           di 10 minuti', 'tra 5 minuti', 'per un quarto d'ora'. It only rings: 'spegni la \
                           luce tra 5 minuti' is home_later. It rings on the device \
                           and shows with the other timers, by its name when it has one ('timer di 5 \
-                          minuti per la pasta' → name 'pasta'). For a clock time or a date use schedule.",
+                          minuti per la pasta' → name 'pasta'). With room it runs and rings in that room instead. For a clock time or a date use schedule.",
             parameters: obj(
                 json!({"seconds": {"type": "integer", "description": "the duration in seconds, 1 to 86400"},
-                       "name": {"type": "string", "description": "what the timer is for, a word or two as the user said it ('pasta', 'uova'); omit when not said"}}),
+                       "name": {"type": "string", "description": "what the timer is for, a word or two as the user said it ('pasta', 'uova'); omit when not said"},
+                       "room": {"type": "string", "description": "the room to ring in, only when the user names another room ('un timer di 10 minuti in cucina' → 'cucina'); omit otherwise. When the answer says it is on this device instead, tell the user"}}),
                 &["seconds"],
             ),
         });
