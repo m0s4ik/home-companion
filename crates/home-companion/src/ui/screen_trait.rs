@@ -535,6 +535,19 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_widget_tiles(&self, tiles: &[board::draw::TileDraw]);
     /// A tile touched: "page" or "widget", its index in its canvas.
     fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static);
+    /// A tile held (the same names): its controls.
+    fn on_board_held(&self, f: impl Fn(String, i32) + 'static);
+    /// The controls of a tile's device in the dialog "tile": its icon's path data, name and
+    /// state, and the controls with their icons' path data.
+    fn set_sheet(
+        &self,
+        icon: &str,
+        name: &str,
+        status: &str,
+        controls: &[(board::controls::Control, String)],
+    );
+    /// A control touched: its id, its value, whether the finger lifted.
+    fn on_sheet_act(&self, f: impl Fn(String, i32, bool) + 'static);
     /// A level dragged: where, its index, the value 0-100, the finger lifted.
     fn on_board_level(&self, f: impl Fn(String, i32, i32, bool) + 'static);
     /// A swipe across the board's page: +1 the next, -1 the previous.

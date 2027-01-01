@@ -306,7 +306,7 @@ fn what_a_tap_does_by_domain() {
     ] {
         assert_eq!(call(Button, id).as_deref(), Some(want), "{id}");
         let (d, s) = want.split_once('.').unwrap();
-        assert!(allowed(d, s), "{want} is in the closed list");
+        assert!(allowed(d, s, id), "{want} is in the closed list");
     }
     assert_eq!(call(Sensor, "sensor.a"), None);
     assert_eq!(
@@ -342,8 +342,8 @@ fn what_a_tap_does_by_domain() {
         ("script", "turn_off")
     );
     assert_eq!(c.data, json!({"a": 1}));
-    assert!(!allowed("script", "turn_off"));
-    assert!(!allowed("lock", "unlock"));
+    assert!(!allowed("script", "turn_off", "script.a"));
+    assert!(!allowed("lock", "unlock", "lock.a"));
     match c.into_cmd(7) {
         crate::ha::hub::HubCmd::Call { id, entity_id, .. } => {
             assert_eq!((id, entity_id.as_str()), (7, "script.a"))
@@ -414,7 +414,7 @@ fn levels_by_domain() {
         lvl("input_number.a", &n, 1).unwrap(),
     ] {
         let (d, v) = s.split_once('.').unwrap();
-        assert!(allowed(d, v), "{s}");
+        assert!(allowed(d, v, &format!("{d}.a")), "{s}");
     }
     // And back: where the bar stands.
     let light = State {
@@ -528,7 +528,7 @@ fn a_question_binds_the_action_it_asked() {
     assert_eq!(asked(&valve, "closed").service, "open_valve");
     for c in [asked(&shutter, "open"), asked(&valve, "closed")] {
         assert!(
-            allowed(&c.domain, &c.service),
+            allowed(&c.domain, &c.service, &c.entity_id),
             "{c:?} is in the closed list"
         );
     }
@@ -570,7 +570,8 @@ fn state_words_in_the_screen_language() {
         ""
     );
     assert_eq!(state_words("light", "", "unavailable", &w), "Unavailable");
-    assert_eq!(state_words("climate", "", "heat_cool", &w), "heat_cool");
+    assert_eq!(state_words("climate", "", "heat_cool", &w), "Heat/cool");
+    assert_eq!(state_words("vacuum", "", "docked", &w), "docked");
     // A shutter, a valve: their own words (in Italian feminine, «Aperta»).
     assert_eq!(state_words("cover", "shutter", "open", &w), "Open");
     assert_eq!(state_words("cover", "shutter", "open", &it), "Aperta");

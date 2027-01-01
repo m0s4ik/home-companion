@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// The board: its pages of tiles and the finger that moves them.
+// The board: its pages of tiles and the finger that moves them, the controls of a tile's device.
 
-import { BoardTileData } from "../design/board.slint";
+import { BoardTileData, TileControl } from "../design/board.slint";
 import { Feedback } from "../design/buttons.slint";
 import { Grid } from "../design/tokens.slint";
 import { AppState } from "app.slint";
@@ -24,6 +24,8 @@ export global BoardState {
     in property <[BoardTileData]> widget-tiles: [];
     // A tile touched ("page" or "widget", its id), a level set (and whether the finger lifted).
     callback board-tapped(string, int);
+    // A tile held ("page" or "widget", its id): its controls (the dialog "tile").
+    callback board-held(string, int);
     callback board-level(string, int, int, bool);
     // A swipe across the page: +1 the next page, -1 the previous one.
     callback board-swiped(int);
@@ -48,6 +50,16 @@ export global BoardState {
     // A finger moves it (no animation, its own place) / it was just put in place (none either).
     in-out property <bool> board-finger: false;
     in-out property <bool> board-snap: false;
+    // ---- The controls of a tile's device: its icon (path data), name and state, the word of its
+    // on/off button ("" none), the controls and how tall they are together.
+    in property <string> sheet-icon: "";
+    in property <string> sheet-name: "";
+    in property <string> sheet-status: "";
+    in property <string> sheet-power: "";
+    in property <[TileControl]> sheet-controls: [];
+    in property <length> sheet-height: 0px;
+    // A control touched: its id, its value, whether the finger lifted (-1: a drag taken away).
+    callback sheet-act(string, int, bool);
     // How far a finger pulled it in from the home's edge; how far a swipe to the right on its
     // first page took it out again; where its pages are across (the finger's, or the next page's
     // place on the way to it).

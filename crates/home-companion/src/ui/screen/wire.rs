@@ -28,6 +28,7 @@ impl<S: Screen> Ui<S> {
         self.screen.on_page_changed(move |page| {
             if let Some(ui) = ui.upgrade() {
                 ui.desk.borrow_mut().touched = Some(Instant::now());
+                ui.sheet_page(&page);
                 ui.on_page(&page);
             }
         });

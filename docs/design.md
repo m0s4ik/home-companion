@@ -639,9 +639,9 @@ models, training the stop words).
 - **WebSocket** (`crates/home-companion/src/ha/ws.rs`, a minimal client over plain TCP, no TLS): the weather of the
   home screen (`[weather] entity`, shown only with real data), the shopping list (`[lists] shopping`) and the setup.
   One connection (`ha/hub.rs`) follows what the screen shows: the widget's sensors, the board's tiles (their states
-  and the calls of a tap, through `safety`'s gates again before they are sent), Home Assistant's cards. When it is
-  lost the screen says so (the home button's sign, the board's tiles dimmed and not tappable) and it reconnects by
-  itself.
+  and the calls of a tap or of a tile's controls, each service on its own domain only, through `safety`'s gates again
+  before they are sent), Home Assistant's cards. When it is lost the screen says so (the home button's sign, the board's
+  tiles dimmed and not tappable) and it reconnects by itself.
 
 ## 8a. Outside services: the widget's feeds
 

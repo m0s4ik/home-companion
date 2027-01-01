@@ -99,7 +99,7 @@ struct Attrs {
 /// trackers, cameras…) never enters the catalogue, so it can never reach the browser panel
 /// either. Of these, an entity the gates never allow (a garage door, a gate, a relay named so:
 /// [`safety::SafetyCfg::entity_gate`]) stays out too.
-pub const DOMAINS: [&str; 17] = [
+pub const DOMAINS: [&str; 18] = [
     "sensor",
     "input_number",
     "binary_sensor",
@@ -117,6 +117,7 @@ pub const DOMAINS: [&str; 17] = [
     "cover",
     "valve",
     "number",
+    "climate",
 ];
 
 /// A `get_states` answer (its text) → the catalogue, by name. A sensor counts only when its
@@ -236,6 +237,57 @@ pub struct State {
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub step: Option<f64>,
+    /// What the entity can do (`supported_features`, its domain's bits).
+    pub features: Option<f64>,
+    /// A light's white now, its warmest and its coldest (`color_temp_kelvin` and its min and
+    /// max), and its colour's hue (0-360, of `hs_color`).
+    pub kelvin: Option<f64>,
+    pub kelvin_min: Option<f64>,
+    pub kelvin_max: Option<f64>,
+    pub hue: Option<f64>,
+    pub light: LightModes,
+    /// A thermostat's target, its reading, the target's range and step (`temperature`,
+    /// `current_temperature`, `min_temp`, `max_temp`, `target_temp_step`).
+    pub target: Option<f64>,
+    pub current: Option<f64>,
+    pub target_min: Option<f64>,
+    pub target_max: Option<f64>,
+    pub target_step: Option<f64>,
+}
+
+/// What a light can do (`supported_color_modes`) and does (`color_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LightModes {
+    pub dims: bool,
+    /// It has whites from warm to cold; it has colours.
+    pub white: bool,
+    pub colour: bool,
+    /// A colour is on now, not a white (whose hue Home Assistant tells too).
+    pub coloured: bool,
+}
+
+/// A colour mode that is a colour.
+fn is_colour(mode: &str) -> bool {
+    matches!(mode, "hs" | "xy" | "rgb" | "rgbw" | "rgbww")
+}
+
+/// The attributes of a light's colours in `a` into `st`: only those present (null: gone).
+fn read_light(st: &mut State, a: &Value) {
+    if let Some(v) = a.get("supported_color_modes") {
+        let modes: Vec<&str> = v
+            .as_array()
+            .map(|l| l.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        st.light.dims = modes.iter().any(|m| !matches!(*m, "onoff" | "unknown"));
+        st.light.white = modes.contains(&"color_temp");
+        st.light.colour = modes.iter().any(|m| is_colour(m));
+    }
+    if let Some(v) = a.get("color_mode") {
+        st.light.coloured = v.as_str().is_some_and(is_colour);
+    }
+    if let Some(v) = a.get("hs_color") {
+        st.hue = v.get(0).and_then(Value::as_f64).filter(|h| h.is_finite());
+    }
 }
 
 /// The numeric attributes kept (attribute → field).
@@ -248,11 +300,20 @@ fn number_slot<'a>(st: &'a mut State, key: &str) -> Option<&'a mut Option<f64>> 
         "min" => &mut st.min,
         "max" => &mut st.max,
         "step" => &mut st.step,
+        "supported_features" => &mut st.features,
+        "color_temp_kelvin" => &mut st.kelvin,
+        "min_color_temp_kelvin" => &mut st.kelvin_min,
+        "max_color_temp_kelvin" => &mut st.kelvin_max,
+        "temperature" => &mut st.target,
+        "current_temperature" => &mut st.current,
+        "min_temp" => &mut st.target_min,
+        "max_temp" => &mut st.target_max,
+        "target_temp_step" => &mut st.target_step,
         _ => return None,
     })
 }
 
-const NUMBERS: [&str; 7] = [
+const NUMBERS: [&str; 16] = [
     "brightness",
     "volume_level",
     "current_position",
@@ -260,6 +321,15 @@ const NUMBERS: [&str; 7] = [
     "min",
     "max",
     "step",
+    "supported_features",
+    "color_temp_kelvin",
+    "min_color_temp_kelvin",
+    "max_color_temp_kelvin",
+    "temperature",
+    "current_temperature",
+    "min_temp",
+    "max_temp",
+    "target_temp_step",
 ];
 
 /// The numeric attributes of `a` (an attributes object) into `st`: only those present.
@@ -304,6 +374,7 @@ impl States {
                     ..Default::default()
                 };
                 read_numbers(&mut new, &a);
+                read_light(&mut new, &a);
                 if self.by_id.get(id) != Some(&new) {
                     self.by_id.insert(id.clone(), new);
                     changed = true;
@@ -335,6 +406,7 @@ impl States {
                             st.device_class = v;
                         }
                         read_numbers(st, a);
+                        read_light(st, a);
                     }
                 }
                 if let Some(gone) = c.pointer("/-/a").and_then(Value::as_array) {
@@ -343,6 +415,9 @@ impl States {
                             "media_title" => st.title.clear(),
                             "media_artist" => st.artist.clear(),
                             "device_class" => st.device_class.clear(),
+                            "hs_color" => st.hue = None,
+                            "color_mode" => st.light.coloured = false,
+                            "supported_color_modes" => st.light = LightModes::default(),
                             k => {
                                 if let Some(slot) = number_slot(st, k) {
                                     *slot = None;
@@ -856,6 +931,78 @@ mod tests {
         assert!(s.apply(&moved));
         assert_eq!(s.by_id["cover.living_room"].position, Some(20.0));
         assert!(!s.apply(&moved), "the same again: nothing changes");
+    }
+
+    #[test]
+    fn a_thermostats_degrees_are_kept_and_follow_changes() {
+        let mut s = States::default();
+        assert!(
+            s.apply(&serde_json::json!({"a": {"climate.a": {"s": "heat", "a": {
+            "temperature": 21, "current_temperature": 20.3, "min_temp": 7, "max_temp": 30,
+            "target_temp_step": 0.5, "supported_features": 385}}}}))
+        );
+        let t = s.by_id["climate.a"].clone();
+        assert_eq!((t.target, t.current), (Some(21.0), Some(20.3)));
+        assert_eq!(
+            (t.target_min, t.target_max, t.target_step),
+            (Some(7.0), Some(30.0), Some(0.5))
+        );
+        // Off, some have no target.
+        assert!(
+            s.apply(&serde_json::json!({"c": {"climate.a": {"+": {"s": "off",
+            "a": {"temperature": null}}}}}))
+        );
+        assert_eq!(s.by_id["climate.a"].target, None);
+    }
+
+    #[test]
+    fn a_lights_colours_are_kept_and_follow_changes() {
+        let mut s = States::default();
+        assert!(s.apply(&serde_json::json!({"a": {
+            "light.lamp": {"s": "on", "a": {"supported_features": 44, "color_mode": "color_temp",
+                "supported_color_modes": ["color_temp", "xy"], "color_temp_kelvin": 2700,
+                "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6535,
+                "hs_color": [28.3, 65.6]}},
+            "light.plain": {"s": "on", "a": {"supported_color_modes": ["onoff"]}}}})));
+        let lamp = s.by_id["light.lamp"].clone();
+        let modes = |dims, white, colour, coloured| LightModes {
+            dims,
+            white,
+            colour,
+            coloured,
+        };
+        assert_eq!(lamp.light, modes(true, true, true, false));
+        assert_eq!(
+            (
+                lamp.features,
+                lamp.kelvin,
+                lamp.kelvin_min,
+                lamp.kelvin_max,
+                lamp.hue
+            ),
+            (
+                Some(44.0),
+                Some(2700.0),
+                Some(2000.0),
+                Some(6535.0),
+                Some(28.3)
+            )
+        );
+        assert_eq!(s.by_id["light.plain"].light, LightModes::default());
+        // A colour: the white's kelvin is null then.
+        assert!(
+            s.apply(&serde_json::json!({"c": {"light.lamp": {"+": {"a": {
+            "color_mode": "xy", "color_temp_kelvin": null, "hs_color": [240, 100]}}}}}))
+        );
+        let lamp = &s.by_id["light.lamp"];
+        assert_eq!((lamp.kelvin, lamp.hue), (None, Some(240.0)));
+        assert!(lamp.light.coloured && lamp.light.white);
+        assert!(
+            s.apply(&serde_json::json!({"c": {"light.lamp": {"+": {"s": "off"},
+            "-": {"a": ["hs_color", "color_mode"]}}}}))
+        );
+        let lamp = &s.by_id["light.lamp"];
+        assert_eq!((lamp.hue, lamp.light.coloured), (None, false));
     }
 
     #[test]

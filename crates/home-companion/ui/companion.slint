@@ -25,7 +25,7 @@ import { VolumeHud } from "design/levels.slint";
 import { CornerClock } from "design/page.slint";
 import { Fit, Grid, Theme } from "design/tokens.slint";
 import { AgendaPage } from "pages/agenda.slint";
-import { BoardIntroDialog, BoardPage } from "pages/board.slint";
+import { BoardIntroDialog, BoardPage, TileDialog } from "pages/board.slint";
 import { CameraPage, PhotoDeleteDialog, PhotoPage, PhotosPage } from "pages/camera.slint";
 import { CasaBridge, CasaScreen } from "pages/casa.slint";
 import { ChatPage, ClearChatDialog } from "pages/chat.slint";
@@ -81,6 +81,7 @@ export { Grid, Fit, Motion } from "design/tokens.slint";
 export { AppState } from "state/app.slint";
 export { StageState } from "state/stage.slint";
 export { BoardState } from "state/board.slint";
+export { TileControl } from "design/board.slint";
 export { HomeState, WidgetPage, CardRow } from "state/home.slint";
 export { WidgetPagesState, TrendRow } from "state/widget-pages.slint";
 export { PanelState, PanelDevice } from "state/panel.slint";
@@ -422,6 +423,9 @@ export component CompanionWindow inherits Window {
     if root.board-x < root.width - 0.5px: BoardPage { board-shift: root.board-shift; board-x: root.board-x; }
 
     if AppState.dialog == "board-intro" && AppState.page == "board" && BoardState.board-empty: BoardIntroDialog { }
+
+    // A tile's controls: not under a question (theirs or the brain's), back when it is answered.
+    if AppState.dialog == "tile" && AppState.desk && !AskState.ask-shown: TileDialog { centre-x: root.dialog-cx; }
 
     if root.mirror-t > 0.001: MirrorPage { mirror-t: root.mirror-t; }
 
