@@ -292,10 +292,11 @@ event_data:
   why: "off"              # only on "missed": off (the device was off or suspended) | unanswered (it rang to its end)
 ```
 
-`not_understood` goes with `snoozed`: somebody called over the bell and nothing was understood, so it rings again.
-`skipped` comes when the one time an alarm was told not to ring goes by. An alarm whose device or Home Assistant is away
-rings the same: the events only tell. `ringing`, `snoozed`, `stopped` and `skipped` are thrown away if Home Assistant
-does not come back within two minutes; `missed` waits for it. As above, firing an event needs an administrator user.
+`stopped` comes also when a snoozed alarm is called off before it rings again. `not_understood` goes with `snoozed`:
+somebody called over the bell and nothing was understood, so it rings again. `skipped` comes when the one time an alarm
+was told not to ring goes by. An alarm whose device or Home Assistant is away rings the same: the events only tell.
+`ringing`, `snoozed`, `stopped` and `skipped` are thrown away if Home Assistant does not come back within two minutes;
+`missed` waits for it. As above, firing an event needs an administrator user.
 
 The bedroom light with the alarm, and the coffee once it is stopped, in the morning only:
 

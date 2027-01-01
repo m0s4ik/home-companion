@@ -503,11 +503,13 @@ impl Core {
         first
     }
 
-    /// The alarm of this time is gone, or off: it does not ring again if it was snoozed.
-    pub(super) fn drop_snoozed(&mut self, time: &str) {
+    /// The alarm of this time is gone, or off: it does not ring again if it was snoozed, and so it
+    /// is stopped (what Home Assistant does after an alarm waits for that).
+    pub(super) fn drop_snoozed(&mut self, time: &str, by: &'static str) {
         for s in self.d.timers.snoozed().iter().filter(|s| s.time == time) {
             self.d.timers.cancel(&s.id);
             log::info!(event = "timer_cancelled", id = s.id.as_str(), by = "alarm"; "snoozed alarm {time}: not again");
+            self.tell_alarm(time, AlarmFact::Stopped { by });
         }
         self.refresh_rows(true);
     }

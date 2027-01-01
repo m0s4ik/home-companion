@@ -169,7 +169,7 @@ impl Core {
             .find(|s| at.is_none_or(|at| s.time == time(at)))
             .filter(|_| which != Which::Tomorrow);
         if let Some(s) = snoozed {
-            self.drop_snoozed(&s.time);
+            self.drop_snoozed(&s.time, by::VOICE);
             return Quieted::Snoozed(s.time);
         }
         // Which day it is, and so which time would be skipped, nobody knows yet: better that it

@@ -161,6 +161,40 @@ fn snoozed_by_voice_then_stopped_by_touch() {
     );
 }
 
+/// Snoozed, then called off before it rings again: it is stopped, by whoever did it, once.
+#[test]
+fn a_snoozed_one_called_off_is_stopped() {
+    let run = |name, off: Option<fn() -> UiEvent>| {
+        let mut presses = vec![];
+        if let Some(off) = off {
+            presses.push(press(When::View(Phase::Ringing), 500, || UiEvent::Snooze));
+            presses.push(press(When::Ms(500), 0, off));
+        } else {
+            let read = || UiEvent::Notice(false);
+            presses.push(press(When::View(Phase::Speaking), 0, read));
+        }
+        let ms = if off.is_some() { 4000 } else { 20_000 };
+        let (_d, mut s) = device(name, EVERY_DAY, seven() - 1, None, ms, presses);
+        if off.is_none() {
+            s.wakes = vec![(When::View(Phase::Ringing), 500), (When::Ms(9000), 0)];
+            let said = ["rimanda la sveglia", "spegni la sveglia"];
+            s = s.utts(said.into_iter().map(Utt::says).collect());
+        }
+        let facts = facts(&run_setup(s));
+        let states: Vec<_> = facts.iter().map(|f| f["state"].clone()).collect();
+        assert_eq!(states, ["ringing", "snoozed", "stopped"], "{name}");
+        facts[2]["by"].clone()
+    };
+    assert_eq!(
+        run("off-toggle", Some(|| UiEvent::AlarmToggle(1, false))),
+        "touch"
+    );
+    assert_eq!(run("off-delete", Some(|| UiEvent::AlarmDelete(1))), "touch");
+    let row = || UiEvent::TimerCancel("local-0".into());
+    assert_eq!(run("off-row", Some(row)), "touch");
+    assert_eq!(run("off-voice", None), "voice");
+}
+
 /// The words understood over it stop it; the stop word too; nothing understood puts it off.
 #[test]
 fn who_stopped_it() {

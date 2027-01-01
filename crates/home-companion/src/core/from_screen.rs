@@ -150,7 +150,11 @@ impl Core {
                 self.refresh_rows(true);
             }
             UiEvent::TimerCancel(id) => {
+                let snoozed = self.d.timers.snoozed().into_iter().find(|s| s.id == id);
                 if self.d.timers.cancel(&id).is_some() {
+                    if let Some(s) = snoozed {
+                        self.tell_alarm(&s.time, AlarmFact::Stopped { by: by::TOUCH });
+                    }
                     log::info!(event = "timer_cancelled", id = id.as_str(), by = "touch"; "timer {id} cancelled (touch)");
                 }
                 self.refresh_rows(true);
@@ -182,7 +186,7 @@ impl Core {
                 self.d.alarms.set_on(id, on);
                 let time = (self.d.alarms.list().iter().find(|a| a.id == id)).map(|a| a.time());
                 if let Some(time) = time.filter(|_| !on) {
-                    self.drop_snoozed(&time);
+                    self.drop_snoozed(&time, by::TOUCH);
                 }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
@@ -194,7 +198,7 @@ impl Core {
             }
             UiEvent::AlarmDelete(id) => {
                 if let Some(a) = self.d.alarms.remove(id) {
-                    self.drop_snoozed(&a.time());
+                    self.drop_snoozed(&a.time(), by::TOUCH);
                 }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
