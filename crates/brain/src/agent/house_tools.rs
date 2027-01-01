@@ -4,6 +4,7 @@
 //! `home_control` and `home_entities`: the devices of the house, what was said about them, what was done.
 
 use super::*;
+use crate::safety::SafetyCfg;
 
 impl Brain {
     pub(super) fn exposed(&self, fresh: bool) -> Result<Vec<crate::ha::Entity>, String> {
@@ -82,22 +83,15 @@ impl Brain {
         }
     }
 
-    /// What may be done with one entity: the user's choice for it, else the default gates.
+    /// What may be done with one entity: the user's choice for it, else the default gates. A
+    /// group that holds something never controlled never is.
     pub fn gate_of(&self, e: &crate::ha::Entity) -> Gate {
-        let chosen = self
+        let choices = self
             .mem()
             .meta("gates")
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| {
-                v.get(&e.entity_id)
-                    .and_then(Value::as_str)
-                    .and_then(gate_from)
-            });
-        chosen.unwrap_or_else(|| {
-            self.cfg
-                .safety
-                .entity_gate(&e.entity_id, &e.device_class, &e.full_name())
-        })
+            .unwrap_or(Value::Null);
+        gate_with(&choices, &self.cfg.safety, e)
     }
 
     pub(super) fn home_entities(&self, area: &str, domain: &str) -> Result<Value, String> {
@@ -292,4 +286,17 @@ impl Brain {
         }
         Ok(r)
     }
+}
+
+/// [`Agent::gate_of`] from the user's `choices` (entity id → "allow", "confirm", "never").
+pub(super) fn gate_with(choices: &Value, cfg: &SafetyCfg, e: &crate::ha::Entity) -> Gate {
+    let gate = |id: &str, class: &str, name: &str| {
+        let chosen = choices.get(id).and_then(Value::as_str).and_then(gate_from);
+        chosen.unwrap_or_else(|| cfg.entity_gate(id, class, name))
+    };
+    let held = |(id, class, name): &(String, String, String)| gate(id, class, name) == Gate::Never;
+    if e.holds.iter().any(held) {
+        return Gate::Never;
+    }
+    gate(&e.entity_id, &e.device_class, &e.full_name())
 }

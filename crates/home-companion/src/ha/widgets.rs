@@ -18,7 +18,7 @@
 //!
 //! Nothing here names a room or an entity: the user's choices come from settings.toml.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,6 +93,18 @@ struct Attrs {
     device_class: Option<String>,
     #[serde(default)]
     state_class: Option<String>,
+    /// A group's members.
+    #[serde(default)]
+    entity_id: Value,
+}
+
+/// The members in an `entity_id` attribute (a scene's are what it sets: it is no group).
+fn members(id: &str, list: Option<&Value>) -> Vec<String> {
+    if !safety::is_group(id) {
+        return Vec::new();
+    }
+    let list = list.and_then(Value::as_array).into_iter().flatten();
+    list.filter_map(Value::as_str).map(str::to_string).collect()
 }
 
 /// The domains the widget and the board's tiles may ever show; anything else (locks, alarms,
@@ -122,12 +134,47 @@ pub const DOMAINS: [&str; 18] = [
 
 /// A `get_states` answer (its text) → the catalogue, by name. A sensor counts only when its
 /// state is a number (or unavailable now); what the gates never allow is left out.
+#[cfg(test)]
 pub fn parse_catalog(text: &str) -> Result<Vec<Entity>, String> {
+    read_catalog(text).map(|(c, _)| c)
+}
+
+/// The catalogue ([`parse_catalog`]), and all that the gates never allow: by what it is, or a
+/// group that holds such a thing (groups of groups too).
+pub fn read_catalog(text: &str) -> Result<(Vec<Entity>, HashSet<String>), String> {
     let a: Answer = serde_json::from_str(text).map_err(|e| format!("get_states: {e}"))?;
     if !a.success {
         return Err("get_states refused".into());
     }
     let gates = safety::SafetyCfg::default();
+    let mut barred: HashSet<String> = HashSet::new();
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for r in &a.result {
+        let text = |s: &Option<String>| s.clone().unwrap_or_default();
+        let (class, name) = (
+            text(&r.attributes.device_class),
+            text(&r.attributes.friendly_name),
+        );
+        if gates.entity_gate(&r.entity_id, &class, &name) == safety::Gate::Never {
+            barred.insert(r.entity_id.clone());
+        }
+        let m = members(&r.entity_id, Some(&r.attributes.entity_id));
+        if !m.is_empty() {
+            groups.push((r.entity_id.clone(), m));
+        }
+    }
+    // Until no more groups are: each round goes one group deeper.
+    loop {
+        let before = barred.len();
+        for (id, m) in &groups {
+            if m.iter().any(|m| barred_member(m, &barred, &gates)) {
+                barred.insert(id.clone());
+            }
+        }
+        if barred.len() == before {
+            break;
+        }
+    }
     let mut out: Vec<Entity> = a
         .result
         .into_iter()
@@ -151,13 +198,18 @@ pub fn parse_catalog(text: &str) -> Result<Vec<Entity>, String> {
                 "sensor" => {
                     r.state.parse::<f64>().is_ok() || super::weather::is_unavailable(&r.state)
                 }
-                _ => gates.entity_gate(&e.id, &e.device_class, &e.name) != safety::Gate::Never,
+                _ => !barred.contains(&e.id),
             };
             ok.then_some(e)
         })
         .collect();
     out.sort_by_key(|e| e.name.to_lowercase());
-    Ok(out)
+    Ok((out, barred))
+}
+
+/// A group's member that is never controlled: known so, or so by its id alone.
+fn barred_member(id: &str, barred: &HashSet<String>, gates: &safety::SafetyCfg) -> bool {
+    barred.contains(id) || gates.entity_gate(id, "", "") == safety::Gate::Never
 }
 
 /// The `get_states` request.
@@ -253,6 +305,10 @@ pub struct State {
     pub target_min: Option<f64>,
     pub target_max: Option<f64>,
     pub target_step: Option<f64>,
+    /// A group's members (`entity_id`); one of them is never controlled, so neither is the group
+    /// ([`States::bar_groups`]).
+    pub members: Vec<String>,
+    pub barred: bool,
 }
 
 /// What a light can do (`supported_color_modes`) and does (`color_mode`).
@@ -357,6 +413,33 @@ fn attr(a: &Value, k: &str) -> Option<String> {
 }
 
 impl States {
+    /// Marks the groups that hold something never controlled: `barred` is the catalogue's
+    /// ([`read_catalog`]); without it, a member's id and its state here still tell.
+    pub fn bar_groups(&mut self, barred: &HashSet<String>) {
+        // Most homes have no group here.
+        if self
+            .by_id
+            .values()
+            .all(|s| s.members.is_empty() && !s.barred)
+        {
+            return;
+        }
+        let gates = safety::SafetyCfg::default();
+        let here: HashSet<String> = self
+            .by_id
+            .iter()
+            .filter(|(id, s)| {
+                gates.entity_gate(id, &s.device_class, &s.name) == safety::Gate::Never
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for (id, s) in &mut self.by_id {
+            let member = |m: &String| here.contains(m) || barred_member(m, barred, &gates);
+            s.barred =
+                !s.members.is_empty() && (barred.contains(id) || s.members.iter().any(member));
+        }
+    }
+
     /// An event of the subscription; true when something changed (only the entities named are
     /// touched; nothing is copied).
     pub fn apply(&mut self, ev: &Value) -> bool {
@@ -371,6 +454,8 @@ impl States {
                     title: attr(&a, "media_title").unwrap_or_default(),
                     artist: attr(&a, "media_artist").unwrap_or_default(),
                     device_class: attr(&a, "device_class").unwrap_or_default(),
+                    members: members(id, a.get("entity_id")),
+                    barred: self.by_id.get(id).is_some_and(|s| s.barred),
                     ..Default::default()
                 };
                 read_numbers(&mut new, &a);
@@ -405,6 +490,9 @@ impl States {
                         if let Some(v) = attr(a, "device_class") {
                             st.device_class = v;
                         }
+                        if let Some(v) = a.get("entity_id") {
+                            st.members = members(id, Some(v));
+                        }
                         read_numbers(st, a);
                         read_light(st, a);
                     }
@@ -415,6 +503,7 @@ impl States {
                             "media_title" => st.title.clear(),
                             "media_artist" => st.artist.clear(),
                             "device_class" => st.device_class.clear(),
+                            "entity_id" => st.members.clear(),
                             "hs_color" => st.hue = None,
                             "color_mode" => st.light.coloured = false,
                             "supported_color_modes" => st.light = LightModes::default(),
@@ -686,6 +775,63 @@ mod tests {
                 .join(name),
         )
         .unwrap()
+    }
+
+    /// A group with a garage door in it, or in a group in it, is never controlled: out of the
+    /// catalogue, and marked among the states.
+    #[test]
+    fn a_group_that_holds_a_garage_door() {
+        let e = |id: &str, a: Value| json!({"entity_id": id, "state": "open", "attributes": a});
+        let text = json!({"id": 1, "type": "result", "success": true, "result": [
+            e("cover.outer", json!({"entity_id": ["cover.inner"]})),
+            e("cover.inner", json!({"entity_id": ["cover.a", "cover.b"]})),
+            e("cover.a", json!({"device_class": "shutter"})),
+            e("cover.b", json!({"device_class": "garage"})),
+            e("cover.shutters", json!({"entity_id": ["cover.a", "cover.shutters"]})),
+            e("switch.all", json!({"entity_id": ["switch.garage"]})),
+            e("scene.night", json!({"entity_id": ["cover.b"]})),
+            e("light.odd", json!({"entity_id": "light.a"})),
+        ]})
+        .to_string();
+        let (c, barred) = read_catalog(&text).unwrap();
+        let mut ids: Vec<&str> = c.iter().map(|e| e.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            ["cover.a", "cover.shutters", "light.odd", "scene.night"]
+        );
+        let mut s = States::default();
+        s.apply(&json!({"a": {
+            "cover.outer": {"s": "open", "a": {"entity_id": ["cover.inner"]}},
+            "cover.shutters": {"s": "open", "a": {"entity_id": ["cover.a"]}},
+            "cover.by_name": {"s": "open", "a": {"entity_id": ["cover.garage_door"]}},
+            "scene.night": {"s": "x", "a": {"entity_id": ["cover.b"]}},
+        }}));
+        let marked = |s: &States| {
+            let mut v: Vec<String> = s
+                .by_id
+                .iter()
+                .filter(|(_, s)| s.barred)
+                .map(|(id, _)| id.clone())
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        s.bar_groups(&HashSet::new());
+        assert_eq!(
+            marked(&s),
+            ["cover.by_name"],
+            "without the catalogue: by id"
+        );
+        s.bar_groups(&barred);
+        assert_eq!(marked(&s), ["cover.by_name", "cover.outer"]);
+        // A member more, then the garage door gone.
+        s.apply(
+            &json!({"c": {"cover.shutters": {"+": {"a": {"entity_id": ["cover.a", "cover.b"]}}},
+            "cover.by_name": {"-": {"a": ["entity_id"]}}}}),
+        );
+        s.bar_groups(&barred);
+        assert_eq!(marked(&s), ["cover.outer", "cover.shutters"]);
     }
 
     #[test]
