@@ -1040,6 +1040,7 @@ mod tests {
                 attributes: json!({}),
                 members: Vec::new(),
                 reach: Vec::new(),
+                holds: Vec::new(),
             },
             service: service.into(),
             data,

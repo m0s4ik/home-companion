@@ -499,6 +499,16 @@ fn a_tiles_call_only_from_the_closed_list() {
         },
     );
     let obj = json!({});
+    let mut group = s.clone();
+    let all = State {
+        barred: true,
+        ..Default::default()
+    };
+    group.by_id.insert("cover.living_room".into(), all);
+    for v in ["toggle", "close_cover", "stop_cover", "set_cover_position"] {
+        let no = check_call(&w, &group, "cover", v, "cover.living_room", &obj);
+        assert!(no.is_err(), "{v} on a group that holds a garage door");
+    }
     let ok = |d: &str, v: &str, e: &str| check_call(&w, &s, d, v, e, &obj);
     assert_eq!(ok("homeassistant", "toggle", "light.living_room"), Ok(()));
     assert_eq!(ok("light", "turn_on", "light.living_room"), Ok(()));

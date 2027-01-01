@@ -75,6 +75,44 @@ fn writing_tools_only_when_asked() {
 
 use super::*;
 
+/// A group that holds a garage door, also in a group of its own, is never controlled by voice;
+/// what the user chose for the door counts.
+#[test]
+fn a_group_is_as_safe_as_what_it_holds() {
+    let ids = ["cover.all", "cover.back", "cover.shutters", "scene.night"];
+    let exposed: serde_json::Map<String, Value> = ids
+        .iter()
+        .map(|id| (id.to_string(), json!({"conversation": true})))
+        .collect();
+    let e = |id: &str, a: Value| json!({"entity_id": id, "state": "open", "attributes": a});
+    let states = json!([
+        e("cover.all", json!({"entity_id": ["cover.back", "cover.a"]})),
+        e("cover.back", json!({"entity_id": ["cover.b", "cover.all"]})),
+        e("cover.shutters", json!({"entity_id": ["cover.a"]})),
+        e("cover.a", json!({"device_class": "shutter"})),
+        e("cover.b", json!({"device_class": "garage"})),
+        e("scene.night", json!({"entity_id": ["cover.b"]})),
+    ]);
+    let all = crate::ha::entities_from(
+        &json!({ "exposed_entities": exposed }),
+        &states,
+        &json!({}),
+        &json!([]),
+        &json!([]),
+    );
+    let cfg = crate::safety::SafetyCfg::default();
+    let gates = |choices: Value| -> Vec<Gate> {
+        let gate = |e| house_tools::gate_with(&choices, &cfg, e);
+        all.iter().map(gate).collect()
+    };
+    use Gate::{Allow, Confirm, Never};
+    assert_eq!(gates(Value::Null), [Never, Never, Confirm, Allow]);
+    let yes = json!({"cover.all": "allow"});
+    assert_eq!(gates(yes)[0], Never, "chosen for the group: not for the door");
+    let door = json!({"cover.b": "confirm"});
+    assert_eq!(gates(door), [Confirm, Confirm, Confirm, Allow]);
+}
+
 #[test]
 fn made_up_entity_ids_resolve_by_name() {
     let ent = |id: &str, name: &str, device: &str| crate::ha::Entity {
@@ -88,6 +126,7 @@ fn made_up_entity_ids_resolve_by_name() {
         members: Vec::new(),
         area_id: "office".into(),
         reach: Vec::new(),
+        holds: Vec::new(),
     };
     let all = vec![
         ent("light.office", "Office", ""),

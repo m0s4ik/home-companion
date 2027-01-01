@@ -77,7 +77,7 @@ fn a_lights_controls_are_what_it_can_do() {
     assert_eq!(ids(&s), ["level", "power"], "no white mode");
     s.light.dims = false;
     s.brightness = None;
-    assert_eq!(ids(&s), ["power"], "on and off only");
+    assert!(ids(&s).is_empty(), "on and off only: its tap's");
     let on = json!({});
     assert_eq!(
         call("light.desk", &lamp(), "power", 0),
@@ -121,7 +121,7 @@ fn the_other_domains_controls_and_calls() {
         offers(&tile("fan.a"), Some(&can(fan.clone(), 49))),
         ["level", "power"]
     );
-    assert_eq!(offers(&tile("fan.a"), Some(&can(st("on"), 48))), ["power"]);
+    assert!(offers(&tile("fan.a"), Some(&can(st("on"), 48))).is_empty());
     assert_eq!(
         call("fan.a", &fan, "level", 30),
         sent("fan.set_percentage", json!({"percentage": 30}))
@@ -212,7 +212,7 @@ fn the_other_domains_controls_and_calls() {
         );
         assert_eq!(
             call(entity, &number, "less", 0),
-            sent(service, json!({"value": 29.85}))
+            sent(service, json!({"value": 29.9}))
         );
         assert_eq!(
             call(entity, &number, "more", 0),
@@ -253,7 +253,7 @@ fn a_thermostats_target_and_power() {
     assert_eq!(target(&s, "more"), Some(json!(30.0)), "within its range");
     // Without a step of its own: half a degree, one in Fahrenheit.
     s.target_step = None;
-    assert_eq!(target(&s, "less"), Some(json!(29.3)));
+    assert_eq!(target(&s, "less"), Some(json!(29.5)));
     (s.target, s.target_min, s.target_max) = (Some(68.0), Some(45.0), Some(95.0));
     assert_eq!(target(&s, "more"), Some(json!(69.0)));
     for (state, service) in [
@@ -284,6 +284,69 @@ fn a_thermostats_target_and_power() {
     let c = control_call(&t, Some(&s), "more", 0).unwrap();
     expect(&mut s, &c);
     assert_eq!(target(&s, "more"), Some(json!(22.0)), "two quick touches");
+}
+
+/// − and + go to the scale's own steps, and nowhere past its ends.
+#[test]
+fn a_step_lands_on_the_scale() {
+    let number = |v: &str, min: f64, max: f64, step: f64| State {
+        min: Some(min),
+        max: Some(max),
+        step: Some(step),
+        ..st(v)
+    };
+    let to = |s: &State, id| call("number.a", s, id, 0).map(|(_, d)| d["value"].as_f64().unwrap());
+    for (v, less, more) in [
+        ("1", None, Some(4.0)),
+        ("2", Some(1.0), Some(4.0)),
+        ("4", Some(1.0), Some(7.0)),
+        ("7", Some(4.0), None),
+        ("8", Some(7.0), None),
+    ] {
+        let s = number(v, 1.0, 9.0, 3.0);
+        assert_eq!((to(&s, "less"), to(&s, "more")), (less, more), "{v}");
+    }
+    let s = number("0.30000000000000004", 0.0, 1.0, 0.1);
+    assert_eq!((to(&s, "less"), to(&s, "more")), (Some(0.2), Some(0.4)));
+    // A thermostat at its ends; a minimum converted to Fahrenheit does not move the steps.
+    let target = |t: f64, min: f64, max: f64, id| {
+        let s = State {
+            target: Some(t),
+            target_min: Some(min),
+            target_max: Some(max),
+            target_step: None,
+            ..heating()
+        };
+        call("climate.a", &s, id, 0).map(|(_, d)| d["temperature"].as_f64().unwrap())
+    };
+    assert_eq!(target(30.0, 7.0, 30.0, "more"), None);
+    assert_eq!(target(7.0, 7.0, 30.0, "less"), None);
+    assert_eq!(target(68.0, 44.6, 95.0, "more"), Some(69.0));
+}
+
+/// Stop asks nothing only while the cover moves.
+#[test]
+fn a_still_covers_stop_asks() {
+    for s in ["opening", "closing"] {
+        assert!(!asks("stop", true, s) && asks("close", true, s), "{s}");
+    }
+    for s in ["open", "closed", "unknown", ""] {
+        assert!(asks("stop", true, s) && !asks("stop", false, s), "{s}");
+    }
+}
+
+/// A group that holds a garage door: no tap, no bar, no controls.
+#[test]
+fn a_barred_group_has_nothing() {
+    let s = State {
+        position: Some(50.0),
+        barred: true,
+        ..st("open")
+    };
+    let mut t = tile("cover.all");
+    assert!(offers(&t, Some(&s)).is_empty() && action_for(&t, Some(&s)).is_none());
+    t.kind = TileKind::Level;
+    assert!(set_level(&t, Some(&s), 20).is_none());
 }
 
 /// Its tile: how warm it is, and a tap that opens the controls (no toggle of its own).
@@ -320,7 +383,7 @@ fn a_thermostats_tile() {
     let v = view(heating());
     assert_eq!(
         (v.status.as_str(), v.state),
-        ("Heat · 20.3°", TileState::On)
+        ("20.3° · Heat", TileState::On)
     );
     assert!(v.tappable && v.holds);
     assert_eq!(v.icon, "thermostat");
@@ -330,7 +393,7 @@ fn a_thermostats_tile() {
     });
     assert_eq!(
         (v.status.as_str(), v.state),
-        ("Off · 20.3°", TileState::Off)
+        ("20.3° · Off", TileState::Off)
     );
     assert!(!view(st("unavailable")).tappable);
 }
@@ -377,16 +440,16 @@ fn a_cover_waits_for_its_yes_but_to_stop() {
     for id in ["cover.a", "valve.a"] {
         let confirm = needs_confirm(&tile(id), "", "");
         for c in ["level", "open", "close"] {
-            assert!(asks(c, confirm), "{id} {c}");
+            assert!(asks(c, confirm, "open"), "{id} {c}");
         }
-        assert!(!asks("stop", confirm));
+        assert!(!asks("stop", confirm, "closing"));
     }
-    assert!(!asks("level", needs_confirm(&tile("light.a"), "", "")));
+    assert!(!asks("level", needs_confirm(&tile("light.a"), "", ""), ""));
     let sure = Tile {
         confirm: Some(true),
         ..tile("light.a")
     };
-    assert!(asks("colour", needs_confirm(&sure, "", "")));
+    assert!(asks("colour", needs_confirm(&sure, "", ""), ""));
 }
 
 #[test]
@@ -421,7 +484,11 @@ fn the_sheet_says_what_the_device_is_at() {
         .map(|x| x.arg)
         .collect();
     assert_eq!(on, [0]);
-    let off = controls(&tile("light.desk"), Some(&st("off")), &w);
+    let off = State {
+        state: "off".into(),
+        ..lamp()
+    };
+    let off = controls(&tile("light.desk"), Some(&off), &w);
     assert_eq!(off.last().unwrap().label, "Turn on");
 }
 

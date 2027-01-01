@@ -8,6 +8,7 @@
 //! - Nothing for a sensor, a scene, a switch…: a press there stays the tap it is.
 //! - Nothing for what the gates never allow, nor for an entity that is not available.
 //! - A control is there only if the entity can do it: a light without colours has no colours.
+//! - A light or a fan that only goes on and off has no sheet: its tap does that.
 //! - The yes of a cover or a valve is the screen's side ([`asks`] says for which controls).
 
 use serde_json::json;
@@ -191,12 +192,22 @@ pub fn offers(tile: &Tile, st: Option<&State>) -> Vec<&'static str> {
         }
         _ => {}
     }
+    // Nothing more than the tile's own tap.
+    if matches!(tile.domain(), "light" | "fan") && out == ["power"] {
+        out.clear();
+    }
     out
 }
 
-/// This control waits for the tile's yes ([`needs_confirm`]); stopping a cover never does.
-pub fn asks(id: &str, confirm: bool) -> bool {
-    confirm && id != "stop"
+/// This control waits for the tile's yes ([`needs_confirm`]). Stopping a cover that moves does
+/// not; one that is still may move at a Stop (some motors go to their favourite position).
+pub fn asks(id: &str, confirm: bool, state: &str) -> bool {
+    confirm && !(id == "stop" && matches!(state, "opening" | "closing"))
+}
+
+/// This bar's call goes only when the finger lifts: a motor gets one position, not a stream.
+pub fn at_lift(call: &Call) -> bool {
+    call.service == "set_cover_position"
 }
 
 /// A light's white as the bar shows it: full is the warmest.
@@ -216,25 +227,34 @@ fn colour_of(st: &State) -> Option<usize> {
 }
 
 /// One step of a thermostat's target: its own, else half a degree (one on a Fahrenheit range).
+/// On round steps of the scale: a minimum converted to Fahrenheit (44.6) is not one.
 fn target_stepped(st: &State, up: bool) -> Option<f64> {
     let (min, max) = target_range(st)?;
     let usual = if min > 35.0 { 1.0 } else { 0.5 };
     let step = st.target_step.filter(|s| *s > 0.0).unwrap_or(usual);
-    Some(on_step(st.target?, step, up, min, max))
+    on_step(st.target?, step, up, (0.0, min, max))
 }
 
-/// One step of a number from where it is, within its range.
+/// The next step of a number, counted from its minimum, within its range.
 fn stepped(st: &State, up: bool) -> Option<f64> {
     let v: f64 = st.state.trim().parse().ok()?;
     let (min, max) = (st.min.unwrap_or(0.0), st.max.unwrap_or(100.0));
     let step = st.step.filter(|s| *s > 0.0).unwrap_or(1.0);
-    Some(on_step(v, step, up, min, max))
+    on_step(v, step, up, (min, min, max))
 }
 
-/// `v` a step up or down, in `min`..`max`, without the crumbs of a binary fraction.
-fn on_step(v: f64, step: f64, up: bool, min: f64, max: f64) -> f64 {
-    let v = if up { v + step } else { v - step };
-    (v.clamp(min, max) * 1e6).round() / 1e6
+/// The step after (`up`) or before `v` on the scale `from` + n × `step`, without the crumbs of a
+/// binary fraction; None past `min` or `max`.
+fn on_step(v: f64, step: f64, up: bool, (from, min, max): (f64, f64, f64)) -> Option<f64> {
+    const NEAR: f64 = 1e-6;
+    let at = (v - from) / step;
+    let n = if up {
+        (at + NEAR).floor() + 1.0
+    } else {
+        (at - NEAR).ceil() - 1.0
+    };
+    let to = ((from + n * step) * 1e6).round() / 1e6;
+    (to >= min - NEAR && to <= max + NEAR).then_some(to)
 }
 
 /// The call of control `id` from the state `st`: `arg` is a bar's percent or a colour's place.

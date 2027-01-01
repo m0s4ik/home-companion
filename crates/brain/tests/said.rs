@@ -37,6 +37,7 @@ impl Home {
                 attributes: json!({}),
                 members: vec![],
                 reach: vec![],
+                holds: Vec::new(),
             });
         }
         let floor = floor.trim_end_matches(']');

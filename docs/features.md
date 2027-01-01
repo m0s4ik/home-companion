@@ -559,7 +559,7 @@ the device itself (no browser), 6 × 4 cells under Alfred's portrait. A tile is 
 **buttons** do what the device's kind suggests (a light or a plug toggles, a scene runs, a shutter opens or closes),
 **values** show a sensor with its last 24 hours, **sliders** set a brightness, a volume, a shutter's position. Shutters
 and valves ask first (Ask for confirmation, on by default, can be switched off per tile); locks, alarms, garage doors
-and gates are never offered. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
+and gates are never offered, nor is a group that holds one. A tile waits for Home Assistant's real state after a tap (a slider stays where you let
 it go meanwhile), and turns red if the command fails; while Home Assistant is not reachable the tiles are dimmed,
 say so and do nothing. Several pages follow the finger across; back home with the arrow beside Alfred's portrait,
 the home button (Home Assistant's view's, at the same place) or a swipe to the right. Empty, it says how to set it up. The same tiles also make a **custom widget** that takes its turn
@@ -568,8 +568,8 @@ on the home.
 **A long press on a tile opens its device's controls** (preview), from the board and from the custom widgets: a light's
 brightness, warmth and colours (only what that light can do), a fan's speed, a player's volume, previous, play and
 next, a number's value with − and +, a thermostat's target and its on and off, a cover's position with Open, Stop and Close, a valve's Open and Close. Covers and
-valves ask as their tiles do, except Stop. Scenes, switches, buttons and sensors have no controls: there a long press is
-a tap; a thermostat's tile opens its controls with a tap too. A tap outside closes them, and so do 20 seconds without a touch.
+valves ask as their tiles do, except Stop while they move. Scenes, switches, buttons and sensors have no controls: there a long press is
+a tap; a thermostat's tile opens its controls with a tap too. A tap outside closes them, and so do 20 seconds left alone.
 
 A button can call another service than its kind's: **Advanced** in the panel's editor takes a service and its data
 by hand (`cover.set_cover_position` with `{"position": 30}`, `light.turn_on` with a colour). It is limited to a
