@@ -570,7 +570,7 @@ fn state_words_in_the_screen_language() {
         ""
     );
     assert_eq!(state_words("light", "", "unavailable", &w), "Unavailable");
-    assert_eq!(state_words("climate", "", "heat_cool", &w), "Heat and cool");
+    assert_eq!(state_words("climate", "", "heat_cool", &w), "Heat/cool");
     assert_eq!(state_words("vacuum", "", "docked", &w), "docked");
     // A shutter, a valve: their own words (in Italian feminine, «Aperta»).
     assert_eq!(state_words("cover", "shutter", "open", &w), "Open");
