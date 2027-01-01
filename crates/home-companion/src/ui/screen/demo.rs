@@ -103,7 +103,8 @@ pub struct Demo {
     pub player: &'static str,
     /// `--state board` (1), `board-confirm` (2), `board-empty` (3), `widget-custom*` (4),
     /// `board-talk` (5), `board-swipe` (6), `board-opening` (7): the board on sample data
-    /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable.
+    /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable;
+    /// `board-light` (9), `board-cover` (10), `board-media` (11): their controls.
     pub board: u8,
     /// `--state card-pose`: Home Assistant's card asks for a pose (the character's own
     /// "satisfied").
@@ -140,7 +141,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 287] = [
+pub const DEMO_STATES: [&str; 290] = [
     "home",
     "cards",
     "cards-setup",
@@ -397,6 +398,9 @@ pub const DEMO_STATES: [&str; 287] = [
     "widget-custom",
     "widget-custom-line",
     "board-away",
+    "board-light",
+    "board-cover",
+    "board-media",
     "card-pose",
     "settings-conversation",
     "camera-card",
@@ -1136,18 +1140,21 @@ impl Demo {
                 ..page("ha")
             },
             "board" | "board-confirm" | "board-empty" | "board-intro" | "board-swipe"
-            | "board-away" => Demo {
+            | "board-away" | "board-light" | "board-cover" | "board-media" => Demo {
                 board: match s {
                     "board" => 1,
                     "board-confirm" => 2,
                     "board-swipe" => 6,
                     "board-away" => 8,
+                    "board-light" => 9,
+                    "board-cover" => 10,
+                    "board-media" => 11,
                     _ => 3,
                 },
-                dialog: if s == "board-intro" {
-                    "board-intro"
-                } else {
-                    ""
+                dialog: match s {
+                    "board-intro" => "board-intro",
+                    "board-light" | "board-cover" | "board-media" => "tile",
+                    _ => "",
                 },
                 ..page("board")
             },

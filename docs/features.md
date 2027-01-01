@@ -538,6 +538,12 @@ say so and do nothing. Several pages follow the finger across; back home with th
 the home button (Home Assistant's view's, at the same place) or a swipe to the right. Empty, it says how to set it up. The same tiles also make a **custom widget** that takes its turn
 on the home.
 
+**A long press on a tile opens its device's controls** (preview), from the board and from the custom widgets: a light's
+brightness, warmth and colours (only what that light can do), a fan's speed, a player's volume, previous, play and
+next, a number's value with − and +, a cover's position with Open, Stop and Close, a valve's Open and Close. Covers and
+valves ask as their tiles do, except Stop. Scenes, switches, buttons and sensors have no controls: there a long press is
+a tap. A tap outside closes them, and so do 20 seconds without a touch.
+
 A button can call another service than its kind's: **Advanced** in the panel's editor takes a service and its data
 by hand (`cover.set_cover_position` with `{"position": 30}`, `light.turn_on` with a colour). It is limited to a
 service of the tile's own domain, or `homeassistant.turn_on`, `turn_off`, `toggle` and `update_entity`, always on

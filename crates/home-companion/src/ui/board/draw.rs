@@ -86,6 +86,8 @@ pub struct TileDraw {
     /// The day's curve as path commands in [`curve_box`] ("" none).
     pub curve: String,
     pub tappable: bool,
+    /// A long press opens its controls.
+    pub holds: bool,
 }
 
 pub fn kind_key(k: TileKind) -> &'static str {
@@ -152,6 +154,7 @@ pub fn draws(views: &[TileView], cells: Cells, icons: &Icons, line: bool) -> Vec
                 level: v.level.map_or(-1, i32::from),
                 curve,
                 tappable: v.tappable,
+                holds: v.holds,
             }
         })
         .collect()
@@ -184,6 +187,7 @@ mod tests {
                 high: 1.0,
             }),
             tappable: false,
+            holds: false,
             confirm: false,
         }
     }

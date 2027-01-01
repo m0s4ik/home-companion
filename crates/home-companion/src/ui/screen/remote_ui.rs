@@ -361,6 +361,10 @@ impl<S: Screen> Ui<S> {
         if !remote_dialog_allowed(&dialog) {
             return Some("confirm");
         }
+        // The controls of a tile that asks first (a cover, a valve): as its question.
+        if dialog == "tile" && self.sheet_asks() {
+            return Some("confirm");
+        }
         // A Yes/No question of the house (the brain's, or a board tile's): never answered from
         // afar, never sent.
         if self.house.borrow().ask.is_some() || self.tile_board.borrow().ask.is_some() {
@@ -467,11 +471,12 @@ impl<S: Screen> Ui<S> {
 }
 
 /// The dialogs the remote screen may show and touch (remote_hidden_now): none open, a new timer
-/// or alarm, the good morning (its card is on the home), the result of an update. Everything else is hidden from it.
+/// or alarm, the good morning (its card is on the home), the result of an update, a tile's controls
+/// (but for one that asks first: [`Ui::sheet_asks`]). Everything else is hidden from it.
 pub(crate) fn remote_dialog_allowed(dialog: &str) -> bool {
     matches!(
         dialog,
-        "" | "new-timer" | "new-alarm" | "briefing" | "update-result"
+        "" | "new-timer" | "new-alarm" | "briefing" | "update-result" | "tile"
     )
 }
 

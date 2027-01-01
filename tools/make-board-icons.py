@@ -9,7 +9,7 @@ data, drawn by the screen with a `Path` in a 24 x 24 view box.
   opt/icons/mdi.json (tools/release/build-bundle.sh); the body reads it only when a tile names
   an icon that is not built in, and keeps only the paths it uses.
 - `--rust FILE`: the icons built into the binary, as a sorted Rust table: every name
-  `board::default_icon` returns (read from board.rs) and the ones in EXTRA (the demo states,
+  `board::default_icon` returns (read from board/words.rs) and the ones in EXTRA (the demo states,
   the empty board). The board works without the JSON file.
 
 Names: @mdi/js has camel-case names (`mdiBrightness5`); the kebab-case name is a best guess
@@ -28,13 +28,15 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BOARD = os.path.join(ROOT, "crates/home-companion/src/ui/board.rs")
+BOARD = os.path.join(ROOT, "crates/home-companion/src/ui/board/words.rs")
 RUST = os.path.join(ROOT, "crates/home-companion/src/ui/board/icon_table.rs")
 
 # Built in besides the defaults: the demo states' tiles and the empty board's cells.
 EXTRA = [
     "floor-lamp", "ceiling-light", "led-strip-variant", "movie-open", "window-shutter-open",
     "television", "lightbulb-group", "volume-high", "plus", "weather-night", "coffee-maker",
+    # The keys and the bars of the controls a long press opens (board/controls.rs).
+    "arrow-up", "arrow-down", "stop", "minus", "play", "pause", "skip-previous", "skip-next",
 ]
 
 

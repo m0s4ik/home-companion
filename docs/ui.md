@@ -104,7 +104,7 @@ chevron left of the switch), `Stepper`, `Chip`, `StationTile` (a station's initi
 radio's icon when the fonts cannot draw them; nothing is fetched), `TimerLine` (24 px between
 pause and cancel), `AlarmLine`, `ChatUser` / `ChatCharacter` (as tall as their text) / `ChatSeparator`, `Step`,
 `Dialog` (scrim, icon or an icon's path data, title, text, content, Cancel ring + gold action), `VolumeHud`,
-`ControlTile` and `LevelBar` (the control centre), `BoardTile` and `BoardGrid` (the board, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
+`ControlTile` and `LevelBar` (the control centre), `BoardTile`, `BoardGrid` and `TileControlView` (the board and its controls, §7). No shadows, no blur, no gradients over content (one 48 px fade at the top of the chat list).
 
 The **intercom** is a `Dialog` without a veil (`IntercomState`, texts in `ui/views.rs` `IntercomWindow`): Alfred
 listening and speaking stays in sight. Cross on the ones that only tell, a running line while something is awaited.
@@ -588,6 +588,18 @@ browser panel. Named "Board" ("Plancia" in Italian).
 - **A level** is sent when the finger lifts and at most every 300 ms while it drags. Let go, the bar stays where the
   finger left it (the tile waiting) until the entity's level is there or the 4 s are over, then shows the state; a
   touch taken away ends the drag where it was sent last.
+- **The controls** (`TileDialog`, dialog `"tile"`; preview): a tile held for 500 ms without moving (12 px; 8 along a
+  level's bar) opens them, and that press taps and sets nothing when it lifts. Only a tile that has some waits for the
+  hold (`BoardTileData.holds`); on the others it is the tap it is. `ui/board/controls.rs` says which (`offers`: by the
+  domain and what the entity says it can do), where (`controls`) and what each calls (`control_call`). A `Dialog`
+  without a veil, 864 px wide, centred as the questions: the tile's icon, name and state (gold), then rows of 88 px, 16
+  apart: **bars** (`surface-2` filled in `accent-deep`, the icon, the name, the value Tnum at the right end), **keys**
+  (ringed, an icon, a word where the icon is not enough), eight **colours** (64 px in cells of 96, the light's own
+  ringed), and on/off as the dialog's gold button. What was just sent shows as done until Home Assistant tells (4 s at
+  most), so two touches of + are two steps. They close with the ✕, a tap outside, 20 s without a touch, another page, a
+  conversation, a bell, and while Home Assistant is away. A cover's and a valve's ask first as their tile
+  does (the question takes their place, then they come back), a bar once, for where the finger lifted; **Stop never
+  asks**. The remote screen sees and touches them, but not those of a tile that asks first.
 - **The question**: a cover, a valve (or a tile with "Ask first") asks before its call, in the house question's
   window (§5): the tile's icon in gold instead of the question mark, "Close Shutter?" (the verb from what the call
   does to the state it finds: open/close, turn on/off, play/pause, run, "Set … to 40%?" for a level), the page's

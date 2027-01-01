@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::ha::widgets::{Curve, Entity, State, States};
 
+pub mod controls;
 pub mod draw;
 /// The icons' table (written by tools/make-board-icons.py) and the MDI version it holds.
 pub mod icon_table;
@@ -579,7 +580,7 @@ impl Call {
 }
 
 /// The services a tile may call without "Advanced": the domain's actions and the levels.
-pub const SERVICES: [&str; 18] = [
+pub const SERVICES: [&str; 21] = [
     "homeassistant.toggle",
     "scene.turn_on",
     "script.turn_on",
@@ -599,13 +600,20 @@ pub const SERVICES: [&str; 18] = [
     "cover.close_cover",
     "valve.open_valve",
     "valve.close_valve",
+    // Only from the controls a long press opens ([`controls`]).
+    "cover.stop_cover",
+    "media_player.media_next_track",
+    "media_player.media_previous_track",
 ];
 
-/// A service of the closed list.
-pub fn allowed(domain: &str, service: &str) -> bool {
+/// A service of the closed list, on an entity it is for: one of its own domain, or the toggle
+/// of a domain whose tap is that.
+pub fn allowed(domain: &str, service: &str, entity_id: &str) -> bool {
+    let own = entity_id.split('.').next().unwrap_or("");
     SERVICES
         .iter()
         .any(|s| s.split_once('.') == Some((domain, service)))
+        && (domain == own || domain_action(own).is_some_and(|a| a == format!("{domain}.{service}")))
 }
 
 /// The domain's action of a tap (the plan's table).
@@ -671,7 +679,15 @@ pub fn action_for(tile: &Tile, st: Option<&State>) -> Option<Call> {
 /// a player's volume, a cover's position, a fan's speed, a number between its `min` and `max`
 /// (on its `step`).
 pub fn set_level(tile: &Tile, st: Option<&State>, percent: u8) -> Option<Call> {
-    if tile.kind != TileKind::Level || unavailable(st) || never(tile, st) {
+    if tile.kind != TileKind::Level {
+        return None;
+    }
+    level_call(tile, st, percent)
+}
+
+/// [`set_level`] whatever the tile's kind (a button's controls have the level too).
+fn level_call(tile: &Tile, st: Option<&State>, percent: u8) -> Option<Call> {
+    if unavailable(st) || never(tile, st) {
         return None;
     }
     let p = percent.min(100);
@@ -815,6 +831,13 @@ pub fn ask_key(call: &Call, state: &str) -> &'static str {
             "board_ask_level"
         }
         ("light", "turn_on") if call.data.get("brightness_pct").is_some() => "board_ask_level",
+        ("light", "turn_on")
+            if call.data.get("color_temp_kelvin").is_some()
+                || call.data.get("hs_color").is_some() =>
+        {
+            "board_ask_change"
+        }
+        (_, "media_next_track" | "media_previous_track") => "board_ask_change",
         (_, "toggle") => {
             let domain = call.entity_id.split('.').next().unwrap_or("");
             match domain {
@@ -845,6 +868,7 @@ pub fn away(views: &mut [TileView], w: &BoardWords) {
         }
         v.state = TileState::Stale;
         v.tappable = false;
+        v.holds = false;
         if v.kind != TileKind::Sensor {
             v.status = w.away.clone();
         }
@@ -900,6 +924,8 @@ pub struct TileView {
     /// A wide sensor's last day.
     pub curve: Option<Curve>,
     pub tappable: bool,
+    /// A long press opens its controls ([`controls`]).
+    pub holds: bool,
     /// A tap asks first.
     pub confirm: bool,
 }
@@ -1029,6 +1055,7 @@ pub fn view(
                 level,
                 curve,
                 tappable,
+                holds: !controls::offers(t, st).is_empty(),
                 confirm: needs_confirm(t, class, st.map_or("", |s| s.name.as_str())),
             }
         })

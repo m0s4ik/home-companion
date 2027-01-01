@@ -11,6 +11,10 @@
 //! - **After a tap** the tile waits for its new state ([`board::Pending`]): a single-shot timer
 //!   runs only while something waits, to put it back when nothing came.
 //! - **A level** is sent when the finger lifts, and at most every [`LEVEL_EVERY`] while it drags.
+//! - **A long press** on a tile opens its device's controls (crate::ui::board::controls) in the
+//!   dialog "tile", closed by a touch outside, after [`SHEET_IDLE`] alone, by a page, a
+//!   conversation or a bell, and while Home Assistant is away. They send as the tile does, with
+//!   its question; only stopping a cover never waits for a yes.
 //! - **The question** (a cover, a valve, or a tile with "Ask first"): the body's own Yes/No, in
 //!   the brain's question window (`AskState`, one state on screen: the brain's
 //!   question if there is one, else the tile's). The two never overlap: a tile's question is
@@ -26,8 +30,10 @@ use slint::TimerMode;
 
 use super::{Screen, Ui, WakeSource};
 use crate::core::UiEvent;
-use crate::ha::widgets::States;
-use crate::ui::board::{self, Board, BoardWords, Canvas, Pending, TileView, draw, icons::Icons};
+use crate::ha::widgets::{State, States};
+use crate::ui::board::{
+    self, Board, BoardWords, Canvas, Pending, TileView, controls, draw, icons::Icons,
+};
 use crate::ui::webview::controls::Place as Place2;
 use crate::ui::widgets::{self, CustomPage, Kind as WidgetKind, WidgetRow};
 
@@ -36,6 +42,8 @@ const BOARD_HOME_HOLD: Duration = Duration::from_secs(4);
 
 /// A level dragged is sent at most this often.
 pub const LEVEL_EVERY: Duration = Duration::from_millis(300);
+/// A tile's controls left alone close after this.
+pub const SHEET_IDLE: Duration = Duration::from_secs(20);
 /// A tile's question is a No after this.
 pub const ASK_FOR: Duration = Duration::from_secs(30);
 
@@ -60,6 +68,18 @@ pub(in crate::ui::screen) struct TileAsk {
     pub since: Instant,
 }
 
+/// The controls of a tile's device (the dialog "tile"), from a long press on the tile.
+#[derive(Debug, Clone)]
+pub(in crate::ui::screen) struct Sheet {
+    pub place: Place,
+    pub index: usize,
+    pub since: Instant,
+    /// Calls just made: shown as done until Home Assistant tells ([`board::PENDING_FOR`]).
+    pub sent: Vec<(board::Call, Instant)>,
+    /// A bar under the finger that asks first: where it is (nothing is sent yet).
+    pub drag: Option<board::Call>,
+}
+
 /// What the screen keeps of the board.
 #[derive(Default)]
 pub(in crate::ui::screen) struct BoardUi {
@@ -76,7 +96,9 @@ pub(in crate::ui::screen) struct BoardUi {
     pub ask: Option<TileAsk>,
     /// A level: when its entity was last sent, and a value waiting to be sent.
     pub level_sent: HashMap<String, Instant>,
-    pub level_wait: Option<(Place, usize, u8)>,
+    pub level_wait: Option<board::Call>,
+    /// The controls of a tile's device, open.
+    pub sheet: Option<Sheet>,
     /// What is on screen changed while it was not seen: drawn when it comes back.
     pub dirty: bool,
     /// The hub lost Home Assistant (`HubMsg::Link`): the tiles are what was last known,
@@ -104,6 +126,55 @@ impl BoardUi {
             Place::Page(i) => self.board.pages.get(i),
             Place::Widget(i) => self.board.widgets.get(i),
         }
+    }
+
+    /// The open controls and their tile.
+    fn sheet_tile(&self) -> Option<(&Sheet, &board::Tile)> {
+        let s = self.sheet.as_ref()?;
+        Some((s, self.canvas(s.place)?.tiles.get(s.index)?))
+    }
+
+    /// The state the controls show: the last one told, with what was just sent done already (and
+    /// the bar under the finger, `drag`).
+    fn sheet_state(&self, s: &Sheet, tile: &board::Tile, drag: bool) -> Option<State> {
+        let mut st = self.states.by_id.get(&tile.entity_id)?.clone();
+        let drag = s.drag.as_ref().filter(|_| drag);
+        for c in s.sent.iter().map(|(c, _)| c).chain(drag) {
+            controls::expect(&mut st, c);
+        }
+        Some(st)
+    }
+
+    /// A call of the open controls' device was made: it shows as done. One of the same kind
+    /// takes the place of the one before; one without data (off, stop) ends them all.
+    fn sheet_sent(&mut self, call: &board::Call) {
+        if self
+            .sheet_tile()
+            .is_none_or(|(_, t)| t.entity_id != call.entity_id)
+        {
+            return;
+        }
+        let keys = |c: &board::Call| -> Vec<String> {
+            c.data
+                .as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let new = keys(call);
+        if let Some(s) = &mut self.sheet {
+            s.sent.retain(|(c, _)| !new.is_empty() && keys(c) != new);
+            s.sent.push((call.clone(), Instant::now()));
+        }
+    }
+
+    /// The tile's calls wait for a yes.
+    fn tile_asks(&self, tile: &board::Tile) -> bool {
+        let st = self.states.by_id.get(&tile.entity_id);
+        board::needs_confirm(
+            tile,
+            st.map_or("", |s| s.device_class.as_str()),
+            st.map_or("", |s| s.name.as_str()),
+        )
     }
 }
 
@@ -156,6 +227,20 @@ impl<S: Screen> Ui<S> {
                 && let Some(p) = ui.board_place(&place)
             {
                 ui.board_level(p, id.max(0) as usize, v.clamp(0, 100) as u8, done);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_board_held(move |place, id| {
+            if let Some(ui) = ui.upgrade()
+                && let Some(p) = ui.board_place(&place)
+            {
+                ui.board_hold(p, id.max(0) as usize);
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_sheet_act(move |id, v, done| {
+            if let Some(ui) = ui.upgrade() {
+                ui.sheet_act(&id, v, done);
             }
         });
         let ui = Rc::downgrade(self);
@@ -289,6 +374,7 @@ impl<S: Screen> Ui<S> {
             t.ask = None;
             t.level_wait = None;
         }
+        self.sheet_close();
         self.send_widget_want();
         let handle = !self.tile_board.borrow().pages().is_empty();
         self.screen.set_board_handle(handle);
@@ -364,6 +450,7 @@ impl<S: Screen> Ui<S> {
     /// Draws what is seen of the board (`force`: whatever was drawn before); what is not seen
     /// waits (`dirty`).
     pub(super) fn render_board(&self, force: bool) {
+        self.render_sheet();
         let page = self.board_page_seen();
         let widget = self.board_widget_seen();
         {
@@ -537,6 +624,9 @@ impl<S: Screen> Ui<S> {
             .borrow_mut()
             .pending
             .failed(&entity, Instant::now());
+        if let Some(s) = &mut self.tile_board.borrow_mut().sheet {
+            s.sent.retain(|(c, _)| c.entity_id != entity);
+        }
         self.send(UiEvent::Failed);
         self.board_timer_arm();
         self.render_board(false);
@@ -573,6 +663,7 @@ impl<S: Screen> Ui<S> {
             t.next_id += 1;
             let id = t.next_id;
             t.calls.insert(id, entity.clone());
+            t.sheet_sent(&call);
             let states = t.states.clone();
             // A level call waits at its level (the bar does not jump back meanwhile).
             let level = board::ask_percent(&call, states.by_id.get(&entity))
@@ -648,17 +739,22 @@ impl<S: Screen> Ui<S> {
             }
             return;
         }
+        self.level_send(call, done);
+    }
+
+    /// Sends a level: at once when the finger lifts (`done`), at most every [`LEVEL_EVERY`]
+    /// before (the latest value goes when the interval is over).
+    fn level_send(&self, call: board::Call, done: bool) {
         let now = Instant::now();
         if !done {
             let last = self
                 .tile_board
                 .borrow()
                 .level_sent
-                .get(&tile.entity_id)
+                .get(&call.entity_id)
                 .copied();
             if let Some(last) = last.filter(|l| now.duration_since(*l) < LEVEL_EVERY) {
-                // Too soon: the latest value goes when the interval is over.
-                self.tile_board.borrow_mut().level_wait = Some((place, index, value));
+                self.tile_board.borrow_mut().level_wait = Some(call);
                 let ui = self.this.borrow().clone();
                 self.level_timer.start(
                     TimerMode::SingleShot,
@@ -666,8 +762,8 @@ impl<S: Screen> Ui<S> {
                     move || {
                         if let Some(ui) = ui.upgrade() {
                             let w = ui.tile_board.borrow_mut().level_wait.take();
-                            if let Some((p, i, v)) = w {
-                                ui.board_level(p, i, v, false);
+                            if let Some(call) = w {
+                                ui.level_send(call, false);
                             }
                         }
                     },
@@ -681,8 +777,165 @@ impl<S: Screen> Ui<S> {
         self.tile_board
             .borrow_mut()
             .level_sent
-            .insert(tile.entity_id.clone(), now);
+            .insert(call.entity_id.clone(), now);
         self.board_send(call);
+    }
+
+    /// Tile `index` of `place` held: the controls of its device, when it has any.
+    pub(super) fn board_hold(&self, place: Place, index: usize) {
+        if self.board_away() {
+            return;
+        }
+        {
+            let mut t = self.tile_board.borrow_mut();
+            let Some(tile) = t.canvas(place).and_then(|c| c.tiles.get(index)) else {
+                return;
+            };
+            if controls::offers(tile, t.states.by_id.get(&tile.entity_id)).is_empty() {
+                return;
+            }
+            log::info!(event = "board_sheet", entity = tile.entity_id.as_str(), open = true;
+                "board: the controls of {}", tile.entity_id);
+            t.sheet = Some(Sheet {
+                place,
+                index,
+                since: Instant::now(),
+                sent: Vec::new(),
+                drag: None,
+            });
+        }
+        self.screen.set_dialog("tile");
+        self.render_sheet();
+    }
+
+    /// The controls go (if they are open).
+    fn sheet_close(&self) {
+        if self.tile_board.borrow_mut().sheet.take().is_some() && self.screen.get_dialog() == "tile"
+        {
+            self.screen.set_dialog("");
+        }
+    }
+
+    /// The controls of the open sheet as they are now; closed when their tile has none any more
+    /// (unavailable, Home Assistant away). A dialog closed by a touch, a page or a conversation
+    /// is a sheet closed.
+    fn render_sheet(&self) {
+        if self.tile_board.borrow().sheet.is_none() {
+            return;
+        }
+        if self.screen.get_dialog() != "tile" {
+            self.tile_board.borrow_mut().sheet = None;
+            return;
+        }
+        let now = Instant::now();
+        let shown = {
+            let mut t = self.tile_board.borrow_mut();
+            if let Some(s) = &mut t.sheet {
+                s.sent
+                    .retain(|(_, at)| now.saturating_duration_since(*at) < board::PENDING_FOR);
+            }
+            let l = self.locale.borrow();
+            let w = BoardWords::from_locale(&l);
+            let t = &*t;
+            t.sheet_tile().filter(|_| !t.away).and_then(|(s, tile)| {
+                let st = t.sheet_state(s, tile, true);
+                let c: Vec<_> = controls::controls(tile, st.as_ref(), &w)
+                    .into_iter()
+                    .map(|c| {
+                        let path = match c.icon {
+                            "" => String::new(),
+                            i => t.icons.path(i).to_string(),
+                        };
+                        (c, path)
+                    })
+                    .collect();
+                let canvas = t.canvas(s.place)?;
+                let v = board::view(canvas, &t.states, &HashMap::new(), &t.pending, &w, now);
+                let v = v.into_iter().nth(s.index)?;
+                (!c.is_empty()).then(|| (t.icons.path(&v.icon).to_string(), v, c))
+            })
+        };
+        match shown {
+            Some((icon, v, c)) => self.screen.set_sheet(&icon, &v.name, &v.status, &c),
+            None => self.sheet_close(),
+        }
+    }
+
+    /// A control of the sheet touched: its call, or its question first. `done`: the finger
+    /// lifted; a negative value: a drag taken away.
+    pub(super) fn sheet_act(&self, id: &str, value: i32, done: bool) {
+        if self.screen.get_dialog() != "tile" || self.board_away() {
+            return;
+        }
+        let (place, index, call, asks) = {
+            let mut t = self.tile_board.borrow_mut();
+            if let Some(s) = &mut t.sheet {
+                s.drag = None;
+            }
+            let t = &*t;
+            let Some((s, tile)) = t.sheet_tile() else {
+                return;
+            };
+            let st = t.sheet_state(s, tile, false);
+            let call = (value >= 0)
+                .then(|| controls::control_call(tile, st.as_ref(), id, value))
+                .flatten();
+            (
+                s.place,
+                s.index,
+                call,
+                controls::asks(id, t.tile_asks(tile)),
+            )
+        };
+        match call {
+            None => {}
+            // Asked once, for where the finger lifted; nothing moves while it drags.
+            Some(call) if asks && done => return self.board_ask(place, index, call),
+            Some(call) if asks => {
+                if let Some(s) = &mut self.tile_board.borrow_mut().sheet {
+                    s.drag = Some(call);
+                }
+            }
+            Some(call) => {
+                self.tile_board.borrow_mut().sheet_sent(&call);
+                match id {
+                    "level" | "warmth" => self.level_send(call, done),
+                    // Quick touches: the first at once, then where they got to.
+                    "less" | "more" => self.level_send(call, false),
+                    _ => self.board_send(call),
+                }
+            }
+        }
+        self.render_sheet();
+    }
+
+    /// The open controls are of a tile that asks first: never for the remote screen.
+    pub(super) fn sheet_asks(&self) -> bool {
+        let t = self.tile_board.borrow();
+        t.sheet_tile().is_none_or(|(_, tile)| t.tile_asks(tile))
+    }
+
+    /// Every second: the controls left alone close (not while a question is over them), and what
+    /// Home Assistant never confirmed goes.
+    pub(super) fn sheet_tick(&self, now: Instant) {
+        let (since, old) = match &self.tile_board.borrow().sheet {
+            Some(s) => (
+                s.since,
+                s.sent
+                    .iter()
+                    .any(|(_, at)| now.saturating_duration_since(*at) >= board::PENDING_FOR),
+            ),
+            None => return,
+        };
+        if self.tile_board.borrow().ask.is_some() || self.house.borrow().ask.is_some() {
+            return;
+        }
+        let last = self.desk.borrow().touched.map_or(since, |t| t.max(since));
+        if now.saturating_duration_since(last) >= SHEET_IDLE {
+            self.sheet_close();
+        } else if old || self.screen.get_dialog() != "tile" {
+            self.render_sheet();
+        }
     }
 
     /// The question before a tile's call: refused while the brain's is open (one question on
@@ -808,7 +1061,8 @@ impl<S: Screen> Ui<S> {
 
 impl<S: Screen> Ui<S> {
     /// `--state board` (1), `board-confirm` (2: the shutter's question), `board-empty` (3),
-    /// `widget-custom*` (4), `board-away` (8: Home Assistant not reachable): the demo board on
+    /// `widget-custom*` (4), `board-away` (8: Home Assistant not reachable), `board-light`, `board-cover`, `board-media`
+    /// (9, 10, 11: their controls, as after a long press): the demo board on
     /// its sample states.
     pub(super) fn show_demo_board(&self, which: u8) {
         if which == 0 {
@@ -816,7 +1070,12 @@ impl<S: Screen> Ui<S> {
         }
         self.screen.set_face(self.face());
         self.screen.set_portrait(self.portrait());
-        let (b, states, curves) = demo_board(which == 3);
+        let (b, mut states, curves) = demo_board(which == 3);
+        if which == 11
+            && let Some(tv) = states.by_id.get_mut("media_player.tv")
+        {
+            tv.state = "playing".into();
+        }
         self.ha_curves.borrow_mut().extend(curves);
         {
             let mut t = self.tile_board.borrow_mut();
@@ -828,6 +1087,9 @@ impl<S: Screen> Ui<S> {
             2 => self.board_tap(Place::Page(0), 6),
             6 => self.screen.set_board_held(0.0, -420.0),
             7 => self.screen.set_board_held(520.0, 0.0),
+            9 => self.board_hold(Place::Page(0), 0),
+            10 => self.board_hold(Place::Page(0), 6),
+            11 => self.board_hold(Place::Page(0), 7),
             _ => {}
         }
     }
@@ -842,7 +1104,7 @@ fn board_hint(l: &locale::Locale) -> String {
 pub(super) fn demo_board(
     empty: bool,
 ) -> (Board, States, HashMap<String, crate::ha::widgets::Curve>) {
-    use crate::ha::widgets::{Curve, State};
+    use crate::ha::widgets::Curve;
     use crate::ui::board::{Tile, TileKind};
     if empty {
         return (Board::default(), States::default(), HashMap::new());
@@ -1063,6 +1325,15 @@ pub(super) fn demo_board(
             "light.living_room",
             State {
                 brightness: Some(153.0),
+                kelvin: Some(2700.0),
+                kelvin_min: Some(2000.0),
+                kelvin_max: Some(6500.0),
+                light: crate::ha::widgets::LightModes {
+                    dims: true,
+                    white: true,
+                    colour: true,
+                    coloured: false,
+                },
                 ..st("on")
             },
         ),

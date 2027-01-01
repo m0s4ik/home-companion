@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// The board's tiles.
+// The board's tiles, and the controls a long press on one opens.
 
-import { Feedback, Icon } from "buttons.slint";
+import { Disc, Feedback, Icon } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { Fit, Grid, Theme } from "tokens.slint";
 
@@ -31,6 +31,8 @@ export struct BoardTileData {
     // The day's curve, path commands in the tile's curve box (draw.rs `curve_box`).
     curve: string,
     tappable: bool,
+    // A long press opens its controls (without them the press is the tap it is).
+    holds: bool,
 }
 
 // An MDI glyph from its path data.
@@ -53,6 +55,8 @@ export component BoardTile inherits Rectangle {
     // The widget's one line: icon, name and value side by side.
     in property <bool> line: false;
     callback tapped();
+    // Held still for half a second: its controls. That press taps nothing when it lifts.
+    callback held();
     // A level dragged: the value, and whether the finger lifted.
     callback level-changed(int, bool);
     // A swipe across the tile (+1 to the next page, -1 back).
@@ -79,45 +83,70 @@ export component BoardTile inherits Rectangle {
     // After a tap the icon dims once and stays so until Home Assistant answers.
     property <float> icon-alpha: root.pending ? 0.55 : 1;
     animate icon-alpha { duration: 180ms; }
+    // A finger went down and has not moved: a long press when the time is over.
+    property <bool> waiting: false;
+    property <bool> was-held: false;
+    hold-timer := Timer {
+        interval: 500ms;
+        running: root.waiting;
+        triggered => {
+            root.waiting = false;
+            root.was-held = true;
+            Feedback.tap();
+            root.held();
+        }
+    }
+    function pressed-down() {
+        root.was-held = false;
+        root.waiting = root.tile.holds;
+    }
     // While a finger drags the bar: its value (-1: none).
     property <int> drag: -1;
     property <int> shown-level: root.drag >= 0 ? root.drag : root.tile.level;
     border-radius: root.line ? Grid.card-radius : Grid.tile-radius;
     // Home Assistant away: the whole tile dimmed (what it shows may be old).
     opacity: root.stale ? 0.45 : 1;
-    background: touch.pressed && !touch.dragging && root.tile.tappable && !root.level ? Theme.surface-2
+    background: touch.pressed && !touch.dragging && !root.was-held && root.tile.tappable && !root.level ? Theme.surface-2
         : root.gold ? Theme.accent-deep : Theme.surface;
     border-width: max(1px, 1phx);
     border-color: root.failed ? Theme.danger : root.gold ? Theme.accent.with-alpha(0.35) : Theme.line;
     clip: true;
 
-    // The whole tile: a tap does its action; a swipe across is the page's (or the widget's turn).
+    // The whole tile: a tap does its action (a level's is on its bar); a swipe across is the
+    // page's (or the widget's turn).
     touch := TouchArea {
-        enabled: !root.level || root.line;
         // Across, 12 px or more: a drag of the page, no tap any more.
         property <bool> dragging: false;
         // In the screen's coordinates: the page moves under the finger.
         property <length> down-at: 0;
         property <length> moved-by: self.absolute-position.x + self.mouse-x - self.down-at;
         moved => {
-            if (self.pressed && (self.dragging || abs(self.moved-by) > 12px)) {
+            if (abs(self.moved-by) > 12px || abs(self.mouse-y - self.pressed-y) > 12px) {
+                root.waiting = false;
+            }
+            if (self.pressed && !root.was-held && (self.dragging || abs(self.moved-by) > 12px)) {
                 self.dragging = true;
                 root.slide(self.moved-by);
             }
         }
         pointer-event(e) => {
             let slid = self.dragging;
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                root.waiting = false;
+            }
             if (e.kind == PointerEventKind.down) {
+                root.pressed-down();
                 self.dragging = false;
                 self.down-at = self.absolute-position.x + self.pressed-x;
             } else if (self.dragging && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
                 self.dragging = false;
                 root.slide-end(e.kind == PointerEventKind.up ? self.moved-by : 0);
             }
-            if (e.kind == PointerEventKind.up && self.has-hover) {
+            if (e.kind == PointerEventKind.up && self.has-hover && !root.was-held) {
                 if (slid && abs(self.moved-by) > 48px) {
                     root.swiped(self.moved-by < 0 ? 1 : -1);
-                } else if (!slid && abs(self.mouse-y - self.pressed-y) < 48px && root.tile.tappable) {
+                } else if (!slid && abs(self.mouse-y - self.pressed-y) < 48px && root.tile.tappable
+                    && (!root.level || root.line)) {
                     Feedback.tap();
                     root.tapped();
                 }
@@ -412,10 +441,16 @@ export component BoardTile inherits Rectangle {
                 property <int> at: round(clamp(self.mouse-x / self.width, 0, 1) * 100);
                 property <bool> dragging: false;
                 pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                        root.waiting = false;
+                    }
                     if (e.kind == PointerEventKind.down) {
+                        root.pressed-down();
                         self.dragging = false;
                     } else if (e.kind == PointerEventKind.up) {
-                        if (self.dragging) {
+                        if (root.was-held) {
+                            root.drag = -1;
+                        } else if (self.dragging) {
                             root.level-changed(self.at, true);
                             root.drag = -1;
                         } else if (self.pressed-x < 76px) {
@@ -432,7 +467,10 @@ export component BoardTile inherits Rectangle {
                     }
                 }
                 moved => {
-                    if (self.pressed && (self.dragging || abs(self.mouse-x - self.pressed-x) > 8px)) {
+                    if (abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 12px) {
+                        root.waiting = false;
+                    }
+                    if (self.pressed && !root.was-held && (self.dragging || abs(self.mouse-x - self.pressed-x) > 8px)) {
                         self.dragging = true;
                         root.drag = self.at;
                         root.level-changed(self.at, false);
@@ -458,6 +496,7 @@ export component BoardGrid inherits Rectangle {
     // Empty cells drawn as dashed places with a plus (a board with nothing on it yet).
     in property <bool> empty-cells: false;
     callback tapped(int);
+    callback held(int);
     callback level-changed(int, int, bool);
     callback swiped(int);
     // A finger moving across the grid or a tile, and its lift (BoardTile's slide, slide-end).
@@ -519,6 +558,9 @@ export component BoardGrid inherits Rectangle {
         tapped => {
             root.tapped(t.id);
         }
+        held => {
+            root.held(t.id);
+        }
         level-changed(v, done) => {
             root.level-changed(t.id, v, done);
         }
@@ -531,5 +573,166 @@ export component BoardGrid inherits Rectangle {
         slide-end(dx) => {
             root.slide-end(dx);
         }
+    }
+}
+
+// A control of a tile's sheet (ui/board/controls.rs): where it is in the sheet's content and
+// what it does.
+export struct TileControl {
+    id: string,
+    // What a touch sends with the id (a colour's place).
+    arg: int,
+    // "bar", "key", "swatch", "caption".
+    look: string,
+    // SVG path data in a 24 x 24 box ("" none).
+    icon: string,
+    label: string,
+    value: string,
+    // 0-100, -1 not known.
+    level: int,
+    on: bool,
+    ink: color,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
+export component TileControlView inherits Rectangle {
+    in property <TileControl> control;
+    // The value, and whether the finger lifted; -1: a drag taken away.
+    callback act(int, bool);
+    // ---- A bar: as a level tile's, the name after the icon.
+    if root.control.look == "bar": bar := Rectangle {
+        property <int> drag: -1;
+        property <int> level: self.drag >= 0 ? self.drag : root.control.level;
+        border-radius: self.height / 2;
+        background: Theme.surface-2;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        clip: true;
+        if bar.level > 0: Rectangle {
+            x: 0;
+            width: max(bar.height, bar.width * clamp(bar.level, 0, 100) / 100);
+            height: bar.height;
+            border-radius: bar.height / 2;
+            background: Theme.accent-deep;
+        }
+        TileGlyph {
+            x: 26px;
+            y: (bar.height - self.height) / 2;
+            width: 36px;
+            height: 36px;
+            data: root.control.icon;
+            color: Theme.accent;
+        }
+        Text {
+            x: 78px;
+            width: bar.width - self.x - 170px;
+            height: bar.height;
+            text: root.control.label;
+            font-size: Fit.text(26px);
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: bar.width - 28px - self.width;
+            width: 140px;
+            height: bar.height;
+            text: root.control.value;
+            font-family: "Inter Tnum";
+            font-size: Fit.text(26px);
+            color: Theme.text;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        bar-touch := TouchArea {
+            property <int> at: round(clamp(self.mouse-x / self.width, 0, 1) * 100);
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up) {
+                    root.act(self.at, true);
+                    bar.drag = -1;
+                } else if (e.kind == PointerEventKind.cancel) {
+                    bar.drag = -1;
+                    root.act(-1, true);
+                }
+            }
+            moved => {
+                if (self.pressed && (bar.drag >= 0 || abs(self.mouse-x - self.pressed-x) > 8px)) {
+                    bar.drag = self.at;
+                    root.act(self.at, false);
+                }
+            }
+        }
+    }
+    // ---- A key: its icon, and its word beside it.
+    if root.control.look == "key": Rectangle {
+        border-radius: self.height / 2;
+        background: key-touch.pressed ? Theme.accent.with-alpha(0.18) : Theme.surface-2;
+        border-width: 2px;
+        border-color: Theme.text.with-alpha(0.28);
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            if root.control.icon != "": Rectangle {
+                width: root.control.label == "" ? 48px : 36px;
+                TileGlyph {
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width;
+                    height: self.width;
+                    data: root.control.icon;
+                    color: Theme.text;
+                }
+            }
+            if root.control.label != "": Text {
+                text: root.control.label;
+                font-size: Fit.text(28px);
+                font-weight: 500;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+        key-touch := TouchArea {
+            clicked => {
+                Feedback.tap();
+                root.act(root.control.arg, true);
+            }
+        }
+    }
+    // ---- A colour: the one the light has is ringed.
+    if root.control.look == "swatch": Rectangle {
+        Disc {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 80px;
+            height: 80px;
+            visible: root.control.on || swatch-touch.pressed;
+            ring-width: 3px;
+            ring: Theme.text;
+        }
+        Disc {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 64px;
+            height: 64px;
+            fill: root.control.ink;
+        }
+        swatch-touch := TouchArea {
+            clicked => {
+                Feedback.tap();
+                root.act(root.control.arg, true);
+            }
+        }
+    }
+    if root.control.look == "caption": Text {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.control.label;
+        font-size: Fit.text(24px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
     }
 }

@@ -971,6 +971,7 @@ impl<S: Screen> Ui<S> {
         self.feed_light();
         let now = Instant::now();
         self.board_home_tick(now);
+        self.sheet_tick(now);
         let (gone, late) = {
             let cards = &mut self.desk.borrow_mut().ha_cards;
             (cards.expire(now), cards.give_up(now))

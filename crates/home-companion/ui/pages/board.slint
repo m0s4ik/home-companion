@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-// The board: the page of tiles over the whole screen, and its first-time dialog.
+// The board: the page of tiles over the whole screen, its first-time dialog, and the controls of
+// a tile's device.
 
-import { BoardGrid } from "../design/board.slint";
+import { BoardGrid, TileControlView } from "../design/board.slint";
 import { Disc, Feedback, Icon } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
@@ -157,6 +158,9 @@ export component BoardPage inherits Rectangle {
             empty-cells: BoardState.board-empty;
             tapped(id) => {
                 BoardState.board-tapped("page", id);
+            }
+            held(id) => {
+                BoardState.board-held("page", id);
             }
             level-changed(id, v, done) => {
                 BoardState.board-level("page", id, v, done);
@@ -313,6 +317,36 @@ export component BoardIntroDialog inherits Dialog {
         AppState.dialog = "";
         if (yes) {
             AppState.page = "panel";
+        }
+    }
+}
+
+// The controls of a tile's device (a long press on the tile; ui/board/controls.rs says which and
+// where), over the board or the home's widget. A tap outside closes it, so does the X.
+export component TileDialog inherits Dialog {
+    icon-path: BoardState.sheet-icon;
+    title: BoardState.sheet-name;
+    text: BoardState.sheet-status;
+    text-gold: true;
+    box-width: 864px;
+    scrim: false;
+    closable: true;
+    content-height: BoardState.sheet-height;
+    confirm: BoardState.sheet-power;
+    closed => {
+        AppState.dialog = "";
+    }
+    answered(yes) => {
+        BoardState.sheet-act("power", 0, true);
+    }
+    for c in BoardState.sheet-controls: TileControlView {
+        x: 48px + c.x;
+        y: c.y;
+        width: c.w;
+        height: c.h;
+        control: c;
+        act(v, done) => {
+            BoardState.sheet-act(c.id, v, done);
         }
     }
 }

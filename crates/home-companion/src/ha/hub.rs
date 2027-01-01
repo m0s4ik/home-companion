@@ -352,7 +352,8 @@ pub fn check_call(
         return Err(format!("{entity_id} is never controlled"));
     }
     let named = format!("{domain}.{service}");
-    if !crate::ui::board::allowed(domain, service)
+    let listed = crate::ui::board::allowed(domain, service, entity_id);
+    if !listed
         && !want
             .advanced
             .iter()
@@ -360,9 +361,7 @@ pub fn check_call(
     {
         return Err(format!("{named} is not allowed"));
     }
-    if !crate::ui::board::allowed(domain, service)
-        && let Some(why) = crate::ui::board::advanced_problem(entity_id, &named)
-    {
+    if !listed && let Some(why) = crate::ui::board::advanced_problem(entity_id, &named) {
         return Err(why);
     }
     if !data.is_object() {
