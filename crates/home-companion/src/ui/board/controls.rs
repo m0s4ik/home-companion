@@ -23,6 +23,8 @@ pub const GAP: i32 = 16;
 const CAPTION: i32 = 32;
 /// The − and + keys.
 const STEP_KEY: i32 = 120;
+/// A thermostat's row: its degrees are read from afar.
+const TALL: i32 = 120;
 
 /// The colours offered: hue (full saturation) and how the sheet paints it.
 pub const COLOURS: [(u16, u32); 8] = [
@@ -48,6 +50,9 @@ mod can {
     pub const PLAYER_PREVIOUS: u32 = 16;
     pub const PLAYER_NEXT: u32 = 32;
     pub const PLAYER_PLAY: u32 = 16384;
+    pub const CLIMATE_TARGET: u32 = 1;
+    pub const CLIMATE_OFF: u32 = 128;
+    pub const CLIMATE_ON: u32 = 256;
 }
 
 /// A control's look.
@@ -61,6 +66,8 @@ pub enum Look {
     Swatch,
     /// A line of text over what follows.
     Caption,
+    /// A value to read, large, and its name under it.
+    Value,
     /// On/off: the sheet's own large button.
     Power,
 }
@@ -72,6 +79,7 @@ impl Look {
             Look::Key => "key",
             Look::Swatch => "swatch",
             Look::Caption => "caption",
+            Look::Value => "value",
             Look::Power => "power",
         }
     }
@@ -80,7 +88,7 @@ impl Look {
 /// A control as the sheet draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Control {
-    /// What it does ([`control_call`]); "" for a caption.
+    /// What it does ([`control_call`]); "" for a caption and a value.
     pub id: &'static str,
     /// The value a touch sends with the id (a colour's place); a bar sends where the finger is.
     pub arg: i32,
@@ -110,6 +118,13 @@ fn able(st: &State, bits: u32, else_: bool) -> bool {
 fn whites(st: &State) -> Option<(f64, f64)> {
     let (low, high) = (st.kelvin_min?, st.kelvin_max?);
     (st.light.white && high > low && low > 0.0).then_some((low, high))
+}
+
+/// A thermostat's range, when it has one target (not a pair to stay between).
+fn target_range(st: &State) -> Option<(f64, f64)> {
+    st.target?;
+    let (min, max) = (st.target_min?, st.target_max?);
+    (max > min && able(st, can::CLIMATE_TARGET, true)).then_some((min, max))
 }
 
 /// The ids of the controls of this tile's device, in the sheet's order; empty: no sheet.
@@ -158,6 +173,17 @@ pub fn offers(tile: &Tile, st: Option<&State>) -> Vec<&'static str> {
             add("open", able(s, can::COVER_OPEN, true));
             add("close", able(s, can::COVER_CLOSE, true));
         }
+        "climate" => {
+            let target = target_range(s).is_some();
+            add("less", target);
+            add("more", target);
+            let power = if is_on("climate", &s.state) {
+                can::CLIMATE_OFF
+            } else {
+                can::CLIMATE_ON
+            };
+            add("power", able(s, power, true));
+        }
         "number" | "input_number" if level_of("number", s).is_some() => {
             add("less", true);
             add("level", true);
@@ -189,6 +215,14 @@ fn colour_of(st: &State) -> Option<usize> {
     })
 }
 
+/// One step of a thermostat's target: its own, else half a degree (one on a Fahrenheit range).
+fn target_stepped(st: &State, up: bool) -> Option<f64> {
+    let (min, max) = target_range(st)?;
+    let usual = if min > 35.0 { 1.0 } else { 0.5 };
+    let step = st.target_step.filter(|s| *s > 0.0).unwrap_or(usual);
+    Some(on_step(st.target?, step, up, min, max))
+}
+
 /// One step of a number from where it is, within its range.
 fn stepped(st: &State, up: bool) -> Option<f64> {
     let v: f64 = st.state.trim().parse().ok()?;
@@ -215,6 +249,14 @@ pub fn control_call(tile: &Tile, st: Option<&State>, id: &str, arg: i32) -> Opti
     let (service, data) = match id {
         "level" => return level_call(tile, st, arg.clamp(0, 100) as u8),
         // Not the tile's own action, which may be an "Advanced" one.
+        "power" if domain == "climate" => {
+            let service = if is_on(domain, &s.state) {
+                "climate.turn_off"
+            } else {
+                "climate.turn_on"
+            };
+            (service, none())
+        }
         "power" => (domain_action(domain)?, none()),
         "play" => ("media_player.media_play_pause", none()),
         "previous" => ("media_player.media_previous_track", none()),
@@ -235,6 +277,10 @@ pub fn control_call(tile: &Tile, st: Option<&State>, id: &str, arg: i32) -> Opti
         "close" if domain == "valve" => ("valve.close_valve", none()),
         "close" => ("cover.close_cover", none()),
         "stop" => ("cover.stop_cover", none()),
+        "less" | "more" if domain == "climate" => {
+            let t = target_stepped(s, id == "more")?;
+            ("climate.set_temperature", json!({ "temperature": t }))
+        }
         "less" | "more" => {
             let v = stepped(s, id == "more")?;
             let service = if domain == "number" {
@@ -266,6 +312,9 @@ pub fn expect(st: &mut State, call: &Call) {
     if let Some(p) = num("percentage") {
         st.percentage = Some(p);
         st.state = if p > 0.0 { "on" } else { "off" }.into();
+    }
+    if let Some(t) = num("temperature") {
+        st.target = Some(t);
     }
     if let Some(v) = num("value") {
         st.state = v.to_string();
@@ -335,19 +384,30 @@ pub fn controls(tile: &Tile, st: Option<&State>, w: &BoardWords) -> Vec<Control>
             y,
             ..base.clone()
         });
-        if stepper {
-            for (id, icon, x) in [("less", "minus", 0), ("more", "plus", WIDTH - STEP_KEY)] {
-                out.push(Control {
-                    id,
-                    icon,
-                    x,
-                    y,
-                    w: STEP_KEY,
-                    ..base.clone()
-                });
-            }
-        }
         y += ROW + GAP;
+    } else if let Some(t) = s.target.filter(|_| stepper) {
+        out.push(Control {
+            look: Look::Value,
+            label: w.target.clone(),
+            value: degrees_text(t, w),
+            x: STEP_KEY + GAP,
+            w: WIDTH - 2 * (STEP_KEY + GAP),
+            h: TALL,
+            ..base.clone()
+        });
+        y += TALL + GAP;
+    }
+    if stepper {
+        for (id, icon, x) in [("less", "minus", 0), ("more", "plus", WIDTH - STEP_KEY)] {
+            out.push(Control {
+                id,
+                icon,
+                x,
+                w: STEP_KEY,
+                h: y - GAP,
+                ..base.clone()
+            });
+        }
     }
     if ids.contains(&"warmth") {
         out.push(Control {
@@ -431,6 +491,21 @@ pub fn controls(tile: &Tile, st: Option<&State>, w: &BoardWords) -> Vec<Control>
         });
     }
     out
+}
+
+/// The sheet's line under the name: the tile's (`status`), but a thermostat's reading says it is
+/// one ("Heat · now 20.5°"): its target is under it.
+pub fn status(tile: &Tile, st: Option<&State>, tile_status: &str, w: &BoardWords) -> String {
+    match st.and_then(|s| Some((s, s.current?))) {
+        Some((s, c)) if tile.domain() == "climate" && tile_status != w.failed => {
+            let now = w.now.replace("{t}", &degrees_text(c, w));
+            match state_words("climate", "", &s.state, w) {
+                mode if mode.is_empty() => now,
+                mode => format!("{mode} · {now}"),
+            }
+        }
+        _ => tile_status.to_string(),
+    }
 }
 
 /// How tall the controls are together (the on/off button is not among them).

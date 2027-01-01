@@ -32,6 +32,7 @@ pub fn default_icon(domain: &str, class: &str) -> &'static str {
         ("media_player", "tv") => "television",
         ("media_player", "receiver") => "audio-video",
         ("media_player", _) => "speaker",
+        ("climate", _) => "thermostat",
         ("sensor", "temperature") => "thermometer",
         ("sensor", "humidity" | "moisture") => "water-percent",
         ("sensor", "power") => "flash",
@@ -108,6 +109,16 @@ pub struct BoardWords {
     pub do_close: String,
     pub turn_on: String,
     pub turn_off: String,
+    pub target: String,
+    /// A thermostat's reading beside its target: "now {t}".
+    pub now: String,
+    /// A thermostat's modes.
+    pub heat: String,
+    pub cool: String,
+    pub heat_cool: String,
+    pub auto: String,
+    pub dry: String,
+    pub fan_only: String,
     pub decimal: char,
     pub group: char,
 }
@@ -155,6 +166,14 @@ impl BoardWords {
             do_close: text("board_do_close"),
             turn_on: text("board_turn_on"),
             turn_off: text("board_turn_off"),
+            target: text("board_target"),
+            now: text("board_now"),
+            heat: text("board_heat"),
+            cool: text("board_cool"),
+            heat_cool: text("board_heat_cool"),
+            auto: text("board_auto"),
+            dry: text("board_dry"),
+            fan_only: text("board_fan_only"),
             decimal: ch("number_decimal", '.'),
             group: ch("number_group", ','),
         }
@@ -195,6 +214,12 @@ pub fn state_words(domain: &str, class: &str, state: &str, w: &BoardWords) -> St
         ("media_player", "paused") => pick(&w.paused),
         ("media_player", "idle") => pick(&w.idle),
         ("media_player", "standby") => pick(&w.off),
+        ("climate", "heat") => pick(&w.heat),
+        ("climate", "cool") => pick(&w.cool),
+        ("climate", "heat_cool") => pick(&w.heat_cool),
+        ("climate", "auto") => pick(&w.auto),
+        ("climate", "dry") => pick(&w.dry),
+        ("climate", "fan_only") => pick(&w.fan_only),
         (_, s) => crate::feeds::clean_name(s).chars().take(24).collect(),
     }
 }
@@ -234,6 +259,14 @@ pub(super) fn number_text(st: &State, w: &BoardWords) -> Option<String> {
         .filter(|v: &f64| v.is_finite())?;
     let n = crate::ui::widgets::format_number_sep(v, decimals_of(st), w.decimal, w.group);
     Some(with_unit(n, &st.unit))
+}
+
+/// A thermostat's degrees: "21°", "20.5°" (Home Assistant gives no unit with them).
+pub fn degrees_text(v: f64, w: &BoardWords) -> String {
+    let v = (v * 10.0).round() / 10.0;
+    let digits = u8::from(v.fract() != 0.0);
+    let n = crate::ui::widgets::format_number_sep(v, digits, w.decimal, w.group);
+    format!("{n}°")
 }
 
 /// A wide sensor's day in words: "min 8.1° · max 14.9°" (as many digits as its state).

@@ -104,7 +104,8 @@ pub struct Demo {
     /// `--state board` (1), `board-confirm` (2), `board-empty` (3), `widget-custom*` (4),
     /// `board-talk` (5), `board-swipe` (6), `board-opening` (7): the board on sample data
     /// (board_ui::demo_board), `board-away` (8): the board with Home Assistant not reachable;
-    /// `board-light` (9), `board-cover` (10), `board-media` (11): their controls.
+    /// `board-light` (9), `board-cover` (10), `board-media` (11), `board-climate` (12): their
+    /// controls.
     pub board: u8,
     /// `--state card-pose`: Home Assistant's card asks for a pose (the character's own
     /// "satisfied").
@@ -141,7 +142,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 290] = [
+pub const DEMO_STATES: [&str; 291] = [
     "home",
     "cards",
     "cards-setup",
@@ -401,6 +402,7 @@ pub const DEMO_STATES: [&str; 290] = [
     "board-light",
     "board-cover",
     "board-media",
+    "board-climate",
     "card-pose",
     "settings-conversation",
     "camera-card",
@@ -1140,24 +1142,27 @@ impl Demo {
                 ..page("ha")
             },
             "board" | "board-confirm" | "board-empty" | "board-intro" | "board-swipe"
-            | "board-away" | "board-light" | "board-cover" | "board-media" => Demo {
-                board: match s {
-                    "board" => 1,
-                    "board-confirm" => 2,
-                    "board-swipe" => 6,
-                    "board-away" => 8,
-                    "board-light" => 9,
-                    "board-cover" => 10,
-                    "board-media" => 11,
-                    _ => 3,
-                },
-                dialog: match s {
-                    "board-intro" => "board-intro",
-                    "board-light" | "board-cover" | "board-media" => "tile",
-                    _ => "",
-                },
-                ..page("board")
-            },
+            | "board-away" | "board-light" | "board-cover" | "board-media" | "board-climate" => {
+                Demo {
+                    board: match s {
+                        "board" => 1,
+                        "board-confirm" => 2,
+                        "board-swipe" => 6,
+                        "board-away" => 8,
+                        "board-light" => 9,
+                        "board-cover" => 10,
+                        "board-media" => 11,
+                        "board-climate" => 12,
+                        _ => 3,
+                    },
+                    dialog: match s {
+                        "board-intro" => "board-intro",
+                        "board-light" | "board-cover" | "board-media" | "board-climate" => "tile",
+                        _ => "",
+                    },
+                    ..page("board")
+                }
+            }
             // Not golden ones: a conversation over the board (the face's ring, the bar); a
             // finger half way across to the next page; one pulling it in from the home's edge.
             "board-talk" => Demo {

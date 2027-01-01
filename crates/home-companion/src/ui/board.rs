@@ -30,6 +30,7 @@ pub mod icons;
 mod pending;
 mod words;
 pub use pending::{FAILED_FOR, PENDING_FOR, Pending, TileState};
+pub use words::degrees_text;
 pub use words::{BoardWords, default_icon, state_words};
 use words::{level_text, number_text, range_text};
 
@@ -81,6 +82,7 @@ impl TileKind {
                 "cover",
                 "valve",
                 "media_player",
+                "climate",
             ],
             TileKind::Sensor => &["sensor", "binary_sensor", "input_number", "number"],
             TileKind::Level => &[
@@ -580,7 +582,7 @@ impl Call {
 }
 
 /// The services a tile may call without "Advanced": the domain's actions and the levels.
-pub const SERVICES: [&str; 21] = [
+pub const SERVICES: [&str; 24] = [
     "homeassistant.toggle",
     "scene.turn_on",
     "script.turn_on",
@@ -604,6 +606,9 @@ pub const SERVICES: [&str; 21] = [
     "cover.stop_cover",
     "media_player.media_next_track",
     "media_player.media_previous_track",
+    "climate.set_temperature",
+    "climate.turn_on",
+    "climate.turn_off",
 ];
 
 /// A service of the closed list, on an entity it is for: one of its own domain, or the toggle
@@ -675,6 +680,12 @@ pub fn action_for(tile: &Tile, st: Option<&State>) -> Option<Call> {
     ))
 }
 
+/// A tap on the tile opens its controls: a thermostat has no one thing a tap would do (an
+/// "Advanced" service is one).
+pub fn opens_controls(tile: &Tile) -> bool {
+    tile.domain() == "climate" && tile.service.is_none()
+}
+
 /// The call that sets a `level` tile to `percent` (0-100) of its range: a light's brightness,
 /// a player's volume, a cover's position, a fan's speed, a number between its `min` and `max`
 /// (on its `step`).
@@ -736,6 +747,7 @@ pub fn is_on(domain: &str, state: &str) -> bool {
         "cover" => matches!(state, "open" | "opening"),
         "valve" => matches!(state, "open" | "opening"),
         "media_player" => state == "playing",
+        "climate" => !matches!(state, "off" | "unknown" | "unavailable" | ""),
         _ => false,
     }
 }
@@ -838,6 +850,9 @@ pub fn ask_key(call: &Call, state: &str) -> &'static str {
             "board_ask_change"
         }
         (_, "media_next_track" | "media_previous_track") => "board_ask_change",
+        (_, "set_temperature") => "board_ask_temperature",
+        ("climate", "turn_on") => "board_ask_on",
+        ("climate", "turn_off") => "board_ask_off",
         (_, "toggle") => {
             let domain = call.entity_id.split('.').next().unwrap_or("");
             match domain {
@@ -992,6 +1007,17 @@ pub fn view(
             {
                 status = format!("{status} · {p}%");
             }
+            // A thermostat: how warm it is ("Heat · 20.5°").
+            if domain == "climate"
+                && let Some(c) = st.filter(|_| !gone).and_then(|s| s.current)
+            {
+                let c = degrees_text(c, w);
+                status = if status.is_empty() {
+                    c
+                } else {
+                    format!("{status} · {c}")
+                };
+            }
             let (value, level) = match (t.kind, st) {
                 (_, None) => (String::new(), None),
                 (TileKind::Sensor, Some(s)) if domain != "binary_sensor" => {
@@ -1007,10 +1033,11 @@ pub fn view(
                 }
                 _ => (String::new(), None),
             };
+            let holds = !controls::offers(t, st).is_empty();
             let tappable = !gone
                 && match t.kind {
                     TileKind::Sensor => false,
-                    TileKind::Button => action_for(t, st).is_some(),
+                    TileKind::Button => action_for(t, st).is_some() || (holds && opens_controls(t)),
                     TileKind::Level => set_level(t, st, 0).is_some() || action_for(t, st).is_some(),
                 };
             let state = if gone {
@@ -1055,7 +1082,7 @@ pub fn view(
                 level,
                 curve,
                 tappable,
-                holds: !controls::offers(t, st).is_empty(),
+                holds,
                 confirm: needs_confirm(t, class, st.map_or("", |s| s.name.as_str())),
             }
         })

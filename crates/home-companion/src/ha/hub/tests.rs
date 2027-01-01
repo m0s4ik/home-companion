@@ -479,6 +479,7 @@ fn board_want() -> super::super::widgets::Want {
             "cover.garage".into(),
             "script.good_night".into(),
             "lock.front".into(),
+            "climate.a".into(),
         ],
         advanced: vec![("script.good_night".into(), "script.turn_off".into())],
         ..Default::default()
@@ -546,6 +547,9 @@ fn a_tiles_call_only_from_the_closed_list() {
     );
     assert_eq!(ok("cover", "close_cover", "cover.living_room"), Ok(()));
     // The controls of a long press: each on its own domain only.
+    for v in ["set_temperature", "turn_on", "turn_off"] {
+        assert_eq!(ok("climate", v, "climate.a"), Ok(()), "{v}");
+    }
     assert_eq!(ok("cover", "stop_cover", "cover.living_room"), Ok(()));
     for (d, v, e) in [
         ("cover", "stop_cover", "light.living_room"),
@@ -556,6 +560,10 @@ fn a_tiles_call_only_from_the_closed_list() {
         ("homeassistant", "toggle", "cover.living_room"),
         ("cover", "stop_cover_tilt", "cover.living_room"),
         ("media_player", "play_media", "light.living_room"),
+        ("climate", "set_temperature", "light.living_room"),
+        ("climate", "turn_off", "cover.living_room"),
+        ("climate", "set_hvac_mode", "climate.a"),
+        ("homeassistant", "toggle", "climate.a"),
     ] {
         assert!(ok(d, v, e).is_err(), "{d}.{v} on {e}");
     }

@@ -595,7 +595,9 @@ browser panel. Named "Board" ("Plancia" in Italian).
   without a veil, 864 px wide, centred as the questions: the tile's icon, name and state (gold), then rows of 88 px, 16
   apart: **bars** (`surface-2` filled in `accent-deep`, the icon, the name, the value Tnum at the right end), **keys**
   (ringed, an icon, a word where the icon is not enough), eight **colours** (64 px in cells of 96, the light's own
-  ringed), and on/off as the dialog's gold button. What was just sent shows as done until Home Assistant tells (4 s at
+  ringed), a thermostat's target (64 Light, its name under it, between − and +, 120 px), and on/off as the dialog's gold
+  button. A thermostat (`climate`, a button's domain) says its mode and reading on the tile ("Heat · 20.5°"); a tap opens
+  the controls. What was just sent shows as done until Home Assistant tells (4 s at
   most), so two touches of + are two steps. They close with the ✕, a tap outside, 20 s without a touch, another page, a
   conversation, a bell, and while Home Assistant is away. A cover's and a valve's ask first as their tile
   does (the question takes their place, then they come back), a bar once, for where the finger lifted; **Stop never

@@ -582,7 +582,7 @@ export struct TileControl {
     id: string,
     // What a touch sends with the id (a colour's place).
     arg: int,
-    // "bar", "key", "swatch", "caption".
+    // "bar", "key", "swatch", "caption", "value".
     look: string,
     // SVG path data in a 24 x 24 box ("" none).
     icon: string,
@@ -723,6 +723,25 @@ export component TileControlView inherits Rectangle {
                 Feedback.tap();
                 root.act(root.control.arg, true);
             }
+        }
+    }
+    // ---- A value read from afar, its name under it.
+    if root.control.look == "value": VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.control.value;
+            font-family: "Inter Tnum";
+            font-size: Fit.text(64px);
+            font-weight: 300;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.control.label;
+            font-size: Fit.text(24px);
+            color: Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
         }
     }
     if root.control.look == "caption": Text {

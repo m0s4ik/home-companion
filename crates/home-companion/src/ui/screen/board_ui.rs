@@ -699,6 +699,9 @@ impl<S: Screen> Ui<S> {
             let st = t.states.by_id.get(&tile.entity_id).cloned();
             (tile, st)
         };
+        if board::opens_controls(&tile) {
+            return self.board_hold(place, index);
+        }
         let Some(call) = board::action_for(&tile, st.as_ref()) else {
             return;
         };
@@ -851,7 +854,8 @@ impl<S: Screen> Ui<S> {
                     .collect();
                 let canvas = t.canvas(s.place)?;
                 let v = board::view(canvas, &t.states, &HashMap::new(), &t.pending, &w, now);
-                let v = v.into_iter().nth(s.index)?;
+                let mut v = v.into_iter().nth(s.index)?;
+                v.status = controls::status(tile, st.as_ref(), &v.status, &w);
                 (!c.is_empty()).then(|| (t.icons.path(&v.icon).to_string(), v, c))
             })
         };
@@ -973,10 +977,14 @@ impl<S: Screen> Ui<S> {
                 .map_or("", |s| s.state.as_str());
             let pct = board::ask_percent(&call, t.states.by_id.get(&call.entity_id))
                 .map_or_else(String::new, |p| format!("{p:.0}"));
+            let degrees = (call.data.get("temperature"))
+                .and_then(serde_json::Value::as_f64)
+                .map_or_else(String::new, |t| board::degrees_text(t, &w));
             let title = l
                 .text(board::ask_key(&call, state))
                 .replace("{name}", &tv.name)
-                .replace("{pct}", &pct);
+                .replace("{pct}", &pct)
+                .replace("{value}", &degrees);
             let line = match place {
                 Place::Page(_) if !c.name.is_empty() => c.name.clone(),
                 Place::Page(_) => l.text("board_title").to_string(),
@@ -1061,8 +1069,8 @@ impl<S: Screen> Ui<S> {
 
 impl<S: Screen> Ui<S> {
     /// `--state board` (1), `board-confirm` (2: the shutter's question), `board-empty` (3),
-    /// `widget-custom*` (4), `board-away` (8: Home Assistant not reachable), `board-light`, `board-cover`, `board-media`
-    /// (9, 10, 11: their controls, as after a long press): the demo board on
+    /// `widget-custom*` (4), `board-away` (8: Home Assistant not reachable), `board-light`, `board-cover`, `board-media`,
+    /// `board-climate` (9 to 12: their controls, as after a long press): the demo board on
     /// its sample states.
     pub(super) fn show_demo_board(&self, which: u8) {
         if which == 0 {
@@ -1070,7 +1078,24 @@ impl<S: Screen> Ui<S> {
         }
         self.screen.set_face(self.face());
         self.screen.set_portrait(self.portrait());
-        let (b, mut states, curves) = demo_board(which == 3);
+        let (mut b, mut states, curves) = demo_board(which == 3);
+        if which == 12 {
+            let t = &mut b.pages[0].tiles[10];
+            t.entity_id = "climate.living_room".into();
+            (t.name, t.icon) = ("Heating".into(), String::new());
+            states.by_id.insert(
+                t.entity_id.clone(),
+                State {
+                    state: "heat".into(),
+                    target: Some(21.0),
+                    current: Some(20.3),
+                    target_min: Some(7.0),
+                    target_max: Some(30.0),
+                    target_step: Some(0.5),
+                    ..Default::default()
+                },
+            );
+        }
         if which == 11
             && let Some(tv) = states.by_id.get_mut("media_player.tv")
         {
@@ -1090,6 +1115,7 @@ impl<S: Screen> Ui<S> {
             9 => self.board_hold(Place::Page(0), 0),
             10 => self.board_hold(Place::Page(0), 6),
             11 => self.board_hold(Place::Page(0), 7),
+            12 => self.board_tap(Place::Page(0), 10),
             _ => {}
         }
     }

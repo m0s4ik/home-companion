@@ -225,6 +225,116 @@ fn the_other_domains_controls_and_calls() {
     }
 }
 
+fn heating() -> State {
+    State {
+        target: Some(21.0),
+        current: Some(20.3),
+        target_min: Some(7.0),
+        target_max: Some(30.0),
+        target_step: Some(0.5),
+        features: Some(385.0),
+        ..st("heat")
+    }
+}
+
+#[test]
+fn a_thermostats_target_and_power() {
+    let t = tile("climate.a");
+    let ids = |s: &State| offers(&t, Some(s));
+    assert_eq!(ids(&heating()), ["less", "more", "power"]);
+    let target = |s: &State, id| call("climate.a", s, id, 0).map(|(_, d)| d["temperature"].clone());
+    assert_eq!(
+        call("climate.a", &heating(), "more", 0),
+        sent("climate.set_temperature", json!({"temperature": 21.5}))
+    );
+    assert_eq!(target(&heating(), "less"), Some(json!(20.5)));
+    let mut s = heating();
+    s.target = Some(29.8);
+    assert_eq!(target(&s, "more"), Some(json!(30.0)), "within its range");
+    // Without a step of its own: half a degree, one in Fahrenheit.
+    s.target_step = None;
+    assert_eq!(target(&s, "less"), Some(json!(29.3)));
+    (s.target, s.target_min, s.target_max) = (Some(68.0), Some(45.0), Some(95.0));
+    assert_eq!(target(&s, "more"), Some(json!(69.0)));
+    for (state, service) in [
+        ("heat", "climate.turn_off"),
+        ("heat_cool", "climate.turn_off"),
+        ("off", "climate.turn_on"),
+    ] {
+        let s = State {
+            state: state.into(),
+            ..heating()
+        };
+        assert_eq!(call("climate.a", &s, "power", 0), sent(service, json!({})));
+    }
+    // Between two temperatures: no single target. One that cannot be switched off: no button.
+    let mut s = heating();
+    s.target = None;
+    assert_eq!(ids(&s), ["power"]);
+    s.features = Some(2.0);
+    assert!(ids(&s).is_empty());
+    // What it says: the target large, the reading under the name.
+    let w = words();
+    let c = controls(&t, Some(&heating()), &w);
+    let v = c.iter().find(|c| c.look == Look::Value).unwrap();
+    assert_eq!((v.value.as_str(), v.label.as_str()), ("21°", "Target"));
+    assert_eq!(status(&t, Some(&heating()), "x", &w), "Heat · now 20.3°");
+    assert_eq!(status(&t, Some(&heating()), &w.failed, &w), "Didn't work");
+    let mut s = heating();
+    let c = control_call(&t, Some(&s), "more", 0).unwrap();
+    expect(&mut s, &c);
+    assert_eq!(target(&s, "more"), Some(json!(22.0)), "two quick touches");
+}
+
+/// Its tile: how warm it is, and a tap that opens the controls (no toggle of its own).
+#[test]
+fn a_thermostats_tile() {
+    let t = tile("climate.a");
+    assert_eq!(action_for(&t, Some(&heating())), None);
+    assert!(opens_controls(&t));
+    let own = Tile {
+        service: Some("climate.set_hvac_mode".into()),
+        service_data: Some(json!({"hvac_mode": "heat"})),
+        ..t.clone()
+    };
+    assert!(!opens_controls(&own) && action_for(&own, Some(&heating())).is_some());
+    let canvas = Canvas {
+        tiles: vec![t],
+        ..Default::default()
+    };
+    let view = |s: State| {
+        let states = States {
+            by_id: [("climate.a".to_string(), s)].into(),
+        };
+        let none = Pending::default();
+        super::super::view(
+            &canvas,
+            &states,
+            &HashMap::new(),
+            &none,
+            &words(),
+            Instant::now(),
+        )
+        .remove(0)
+    };
+    let v = view(heating());
+    assert_eq!(
+        (v.status.as_str(), v.state),
+        ("Heat · 20.3°", TileState::On)
+    );
+    assert!(v.tappable && v.holds);
+    assert_eq!(v.icon, "thermostat");
+    let v = view(State {
+        state: "off".into(),
+        ..heating()
+    });
+    assert_eq!(
+        (v.status.as_str(), v.state),
+        ("Off · 20.3°", TileState::Off)
+    );
+    assert!(!view(st("unavailable")).tappable);
+}
+
 #[test]
 fn no_controls_where_there_is_nothing_to_do_or_it_is_never_done() {
     let on = st("on");
@@ -338,6 +448,7 @@ fn the_controls_have_their_places() {
         ("cover.a", cover),
         ("valve.a", st("open")),
         ("media_player.a", player),
+        ("climate.a", heating()),
     ] {
         let c = controls(&tile(id), Some(&s), &w);
         let c: Vec<_> = c.into_iter().filter(|c| c.look != Look::Power).collect();

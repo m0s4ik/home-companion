@@ -99,7 +99,7 @@ struct Attrs {
 /// trackers, cameras…) never enters the catalogue, so it can never reach the browser panel
 /// either. Of these, an entity the gates never allow (a garage door, a gate, a relay named so:
 /// [`safety::SafetyCfg::entity_gate`]) stays out too.
-pub const DOMAINS: [&str; 17] = [
+pub const DOMAINS: [&str; 18] = [
     "sensor",
     "input_number",
     "binary_sensor",
@@ -117,6 +117,7 @@ pub const DOMAINS: [&str; 17] = [
     "cover",
     "valve",
     "number",
+    "climate",
 ];
 
 /// A `get_states` answer (its text) → the catalogue, by name. A sensor counts only when its
@@ -245,6 +246,13 @@ pub struct State {
     pub kelvin_max: Option<f64>,
     pub hue: Option<f64>,
     pub light: LightModes,
+    /// A thermostat's target, its reading, the target's range and step (`temperature`,
+    /// `current_temperature`, `min_temp`, `max_temp`, `target_temp_step`).
+    pub target: Option<f64>,
+    pub current: Option<f64>,
+    pub target_min: Option<f64>,
+    pub target_max: Option<f64>,
+    pub target_step: Option<f64>,
 }
 
 /// What a light can do (`supported_color_modes`) and does (`color_mode`).
@@ -296,11 +304,16 @@ fn number_slot<'a>(st: &'a mut State, key: &str) -> Option<&'a mut Option<f64>> 
         "color_temp_kelvin" => &mut st.kelvin,
         "min_color_temp_kelvin" => &mut st.kelvin_min,
         "max_color_temp_kelvin" => &mut st.kelvin_max,
+        "temperature" => &mut st.target,
+        "current_temperature" => &mut st.current,
+        "min_temp" => &mut st.target_min,
+        "max_temp" => &mut st.target_max,
+        "target_temp_step" => &mut st.target_step,
         _ => return None,
     })
 }
 
-const NUMBERS: [&str; 11] = [
+const NUMBERS: [&str; 16] = [
     "brightness",
     "volume_level",
     "current_position",
@@ -312,6 +325,11 @@ const NUMBERS: [&str; 11] = [
     "color_temp_kelvin",
     "min_color_temp_kelvin",
     "max_color_temp_kelvin",
+    "temperature",
+    "current_temperature",
+    "min_temp",
+    "max_temp",
+    "target_temp_step",
 ];
 
 /// The numeric attributes of `a` (an attributes object) into `st`: only those present.
@@ -913,6 +931,28 @@ mod tests {
         assert!(s.apply(&moved));
         assert_eq!(s.by_id["cover.living_room"].position, Some(20.0));
         assert!(!s.apply(&moved), "the same again: nothing changes");
+    }
+
+    #[test]
+    fn a_thermostats_degrees_are_kept_and_follow_changes() {
+        let mut s = States::default();
+        assert!(
+            s.apply(&serde_json::json!({"a": {"climate.a": {"s": "heat", "a": {
+            "temperature": 21, "current_temperature": 20.3, "min_temp": 7, "max_temp": 30,
+            "target_temp_step": 0.5, "supported_features": 385}}}}))
+        );
+        let t = s.by_id["climate.a"].clone();
+        assert_eq!((t.target, t.current), (Some(21.0), Some(20.3)));
+        assert_eq!(
+            (t.target_min, t.target_max, t.target_step),
+            (Some(7.0), Some(30.0), Some(0.5))
+        );
+        // Off, some have no target.
+        assert!(
+            s.apply(&serde_json::json!({"c": {"climate.a": {"+": {"s": "off",
+            "a": {"temperature": null}}}}}))
+        );
+        assert_eq!(s.by_id["climate.a"].target, None);
     }
 
     #[test]

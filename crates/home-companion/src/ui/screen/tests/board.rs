@@ -943,3 +943,47 @@ fn the_widgets_tiles_open_their_controls() {
     h.ui.sheet_act("power", 0, true);
     assert_eq!(h.calls()[0].1, "light.floor_lamp");
 }
+
+/// A thermostat: a tap opens the controls as a hold does; quick touches of + add up and are
+/// sent at most every 300 ms.
+#[test]
+fn a_thermostats_controls_by_touch() {
+    let h = Hand::on_the_board("board-sheet-climate");
+    h.ui.show_demo_board(12);
+    assert_eq!(h.dialog(), "tile", "by a tap");
+    assert!(h.calls().is_empty());
+    let b = h.ui.screen.board();
+    assert_eq!(
+        (b.get_sheet_name().as_str(), b.get_sheet_status().as_str()),
+        ("Heating", "Heat · now 20.3°")
+    );
+    h.wait(20);
+    for _ in 0..3 {
+        h.tap(h.control("more", 0));
+    }
+    let temperature = |t: f64| {
+        let data = json!({ "temperature": t });
+        (
+            "climate.set_temperature".to_string(),
+            "climate.living_room".to_string(),
+            data,
+        )
+    };
+    assert_eq!(h.calls(), [temperature(21.5)]);
+    h.wait(320);
+    assert_eq!(h.calls(), [temperature(22.5)]);
+    h.wait(320);
+    h.tap(h.control("less", 0));
+    assert_eq!(h.calls(), [temperature(22.0)]);
+    h.tap(h.power());
+    assert_eq!(h.calls()[0].0, "climate.turn_off");
+    // One that asks first says what it will set.
+    h.ui.screen.set_dialog("");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    board.pages[0].tiles[10].confirm = Some(true);
+    h.ui.apply_board(board);
+    h.ui.board_hold(board_ui::Place::Page(0), 10);
+    h.ui.sheet_act("more", 0, true);
+    assert!(h.calls().is_empty());
+    assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Heating to 21.5°?");
+}
