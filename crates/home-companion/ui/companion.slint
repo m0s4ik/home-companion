@@ -53,6 +53,7 @@ import { NoticePage, RingingPage } from "pages/ringing.slint";
 import { RoomLockPage } from "pages/room-lock.slint";
 import { AdvancedPage, LanguagePage, ScreenPage, SettingsPage, SuspendDialog, VoicePage } from "pages/settings.slint";
 import { ChooseListsPage, ShoppingPage } from "pages/lists.slint";
+import { RecipePage } from "pages/recipe.slint";
 import { SoundsPage } from "pages/sounds.slint";
 import { Stage } from "pages/stage.slint";
 import { NewAlarmDialog, NewTimerDialog, TimersPage, UndoChip } from "pages/timers.slint";
@@ -88,6 +89,7 @@ export { PlayerState, PlayerServer } from "state/player.slint";
 export { BrainState, MemoryRow, JobRow } from "state/brain.slint";
 export { AgendaState, AgendaRow } from "state/agenda.slint";
 export { ListsState, ShopRow } from "state/lists.slint";
+export { RecipeState, RecipeRow } from "state/recipe.slint";
 export { HaState, UsageBar, HaRow } from "state/ha.slint";
 export { SetupState, WelcomeRow, FindRow } from "state/setup.slint";
 export { PosesState, PoseRow } from "state/poses.slint";
@@ -346,6 +348,8 @@ export component CompanionWindow inherits Window {
     if AppState.desk && AppState.desk-page == "agenda": AgendaPage { }
 
     if AppState.desk && AppState.desk-page == "shopping": ShoppingPage { }
+
+    if AppState.desk && AppState.desk-page == "recipe": RecipePage { }
 
     if AppState.desk && AppState.desk-page == "language": LanguagePage { }
 

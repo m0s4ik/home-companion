@@ -99,6 +99,11 @@ USED["waveform"] = [48, 36, 28]
 # "Only its own room": its row in Settings, the PIN pad's delete key
 USED.update({"lock": [28], "backspace": [36]})
 
+# the recipe's page and card: the next step, the one before, the voice stopped
+USED.update({"chef-hat": [48, 32, 28], "arrow-right": [44], "arrow-left": [48]})
+USED["stop"] = [48, 36, 28]
+USED["chevron-down"] = [28]
+
 
 def main():
     js = open(sys.argv[1]).read()

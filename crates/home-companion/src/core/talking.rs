@@ -16,7 +16,10 @@ impl Core {
         trigger: Trigger,
         handled_by: Option<&'static str>,
     ) {
-        if !matches!(trigger, Trigger::Announcement | Trigger::Morning) {
+        if !matches!(
+            trigger,
+            Trigger::Announcement | Trigger::Morning | Trigger::Recipe
+        ) {
             self.ui(UiCommand::Conversation {
                 state,
                 trigger: trigger.name(),

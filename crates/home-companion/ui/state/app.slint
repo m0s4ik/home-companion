@@ -138,10 +138,13 @@ export global AppState {
         : root.state == "speaking" ? root.color-speaking
         // Only an error is red: back at rest (the bar still sliding away) it keeps the answer's colour.
         : root.state == "error" ? root.color-error : root.color-speaking;
+    // The character reads the page aloud (a recipe's step): he speaks, and the page stays.
+    in property <bool> reading: false;
     // A conversation owns the desk, over any page.
     out property <bool> conversation: (root.state == "listening" || root.state == "thinking"
         || root.state == "speaking" || root.state == "error")
-        && !(root.announcing && root.notice-shown && root.state == "speaking");
+        && !(root.announcing && root.notice-shown && root.state == "speaking")
+        && !(root.reading && root.state == "speaking");
     out property <bool> ringing: root.state == "ringing";
     // What the desk shows when nothing takes it over.
     out property <bool> noticing: root.notice-shown && !root.conversation && !root.ringing && !root.starting;

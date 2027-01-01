@@ -245,6 +245,34 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <img src="images/good-morning-read.png" width="400" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen"> <!-- state: good-morning-read -->
 </p>
 
+## 🍳 Recipes, one step at a time (preview)
+
+Ask "give me the recipe for mushroom risotto" and your AI writes it on the screen instead of reading it all aloud: first
+the ingredients with their amounts, then one step at a time, in letters as large as the page allows, to be read from the
+stove. Your AI writes the recipe: a line on every page says so, and asks to check amounts and cooking times.
+It needs an AI conversation agent and `home-companion-brain`.
+
+- **Hands in the dough**: "Okay Alfred, next step", "go back", "repeat", "show the ingredients", "close the recipe". These are
+  understood on the device, without the AI, while the recipe is on the screen and for two hours after you last used it;
+  "next song" is still for the music. Say it another way ("and now?"), or in another language, and your AI turns the
+  page. The same with the large buttons: Back, Next, Repeat. He reads every step he shows; Stop, or his name, interrupts
+  him, and a timer or an alarm does not wait for him to finish.
+- **The step's timer**: where there is something to wait for, a button (or "start the timer") starts a timer with the
+  recipe's name and the step's number. It is an ordinary timer: it rings on the device, also without the network, and
+  the recipe is there again after it.
+- **The shopping list**: tap the ingredients you are missing and they go on your first shopping list in Home Assistant, with
+  the amount (with more lists than one, the page says which). If Home Assistant is away they are sent when it comes back.
+- **It waits for you**: ask anything in the middle ("how much is a cup in grams?") and the recipe is still at the same
+  step. The page stays on, and bright, for two hours after the last step or touch. Leave it, or restart the device,
+  and a card on the home opens it again where it was; after twelve hours it goes away by itself, or ten minutes after its last step.
+
+One recipe at a time, up to 30 ingredients and 24 steps. It is kept only on the device and is deleted when you close it.
+
+<p align="center">
+<img src="images/recipe-step.png" width="400" alt="A recipe's step in large letters, with Back, Repeat and Next under it"> <!-- state: recipe-step -->
+<img src="images/recipe-ingredients.png" width="400" alt="The ingredients of the recipe with their amounts"> <!-- state: recipe-ingredients -->
+</p>
+
 ## 💡 The house, with a safety net
 
 "Turn off the kitchen light", "close the living room blind to 30%": the AI uses the device's house tool, which

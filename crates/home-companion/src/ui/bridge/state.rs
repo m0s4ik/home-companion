@@ -24,6 +24,7 @@ pub(super) mod pin;
 pub(super) mod player;
 pub(super) mod poses;
 pub(super) mod radio;
+pub(super) mod recipe;
 pub(super) mod settings;
 pub(super) mod setup;
 pub(super) mod sounds;
@@ -71,6 +72,7 @@ pub(crate) mod by_name {
         control: ControlState,
         music: MusicState,
         radio: RadioState,
+        recipe: RecipeState,
         sounds: SoundsState,
         settings: SettingsState,
     }

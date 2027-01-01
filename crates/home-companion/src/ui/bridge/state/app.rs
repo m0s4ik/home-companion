@@ -291,6 +291,17 @@ macro_rules! methods {
                 what_title,
                 what_intro,
                 dnd,
+                recipe_ai,
+                recipe_ai_short,
+                recipe_added,
+                recipe_start,
+                recipe_go_on,
+                recipe_back,
+                recipe_next,
+                recipe_finish,
+                recipe_repeat,
+                recipe_ingredients,
+                recipe,
             );
             self.global::<$m::AppState>().set_t(w)
         }

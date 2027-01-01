@@ -41,6 +41,7 @@ mod morning;
 mod music_timer;
 mod nearest;
 mod questions;
+mod recipe;
 mod reflexes;
 mod ringing;
 mod sendspin;
@@ -50,7 +51,8 @@ mod waking;
 use crate::ha::events::{AlarmFact, by};
 use answers::AFTER_TRANSCRIPT;
 pub use events::{
-    AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent, WakesWith,
+    AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, RecipeDo, UiCommand, UiEvent,
+    WakesWith,
 };
 use reflexes::MORNING_HOUR;
 pub use reflexes::RadioPlan;
@@ -450,6 +452,7 @@ pub struct Core {
     waking: waking::Waking,
     watch: ringing::Watch,
     morning: morning::Morning,
+    recipe: recipe::Recipe,
     /// What was ringing when this conversation began (ringing.rs).
     rang: Vec<ringing::Rang>,
     /// Nothing understood since: an alarm of these rings again ([`Core::rang_is_over`]).
@@ -655,6 +658,7 @@ impl Core {
             waking: Default::default(),
             watch: Default::default(),
             morning: Default::default(),
+            recipe: Default::default(),
             rang: Vec::new(),
             rang_unsure: false,
             last_stats: Instant::now(),
@@ -808,6 +812,9 @@ impl Core {
             if let Some(d) = self.morning_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.recipe_deadline() {
+                until = until.min(d);
+            }
             if let Some(d) = self.music_timer_deadline() {
                 until = until.min(d);
             }
@@ -851,6 +858,7 @@ impl Core {
             }
             self.music_timer_step();
             self.morning_step();
+            self.recipe_step();
             self.radio_ring_step();
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");

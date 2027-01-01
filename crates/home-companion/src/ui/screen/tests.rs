@@ -11,6 +11,7 @@ mod lamp;
 mod panel;
 mod player;
 mod radio;
+mod recipe;
 mod settings;
 mod sounds;
 mod widget;

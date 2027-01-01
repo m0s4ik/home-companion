@@ -50,10 +50,11 @@ struct Wanted {
     day: Option<Line>,
 }
 
-struct Line {
-    voice: u64,
-    words: String,
-    speech: Option<Speech>,
+/// Words of his own, asked of the voice.
+pub(super) struct Line {
+    pub(super) voice: u64,
+    pub(super) words: String,
+    pub(super) speech: Option<Speech>,
 }
 
 fn is_morning(at: f64) -> bool {
@@ -132,7 +133,7 @@ impl Core {
             return;
         }
         let hello = self.good_morning();
-        let hello = self.morning_line(hello);
+        let hello = self.own_line(hello, true);
         self.morning_wanted(SAID_WITHIN, hello);
     }
 
@@ -172,12 +173,16 @@ impl Core {
         self.reflex_text("reflex_good_morning", &[("time", &time)])
     }
 
-    /// Asked of the voice (None: there is none).
-    fn morning_line(&mut self, words: String) -> Option<Line> {
+    /// Asked of the voice (None: there is none); `keep`: in its cache, for another time.
+    pub(super) fn own_line(&mut self, words: String, keep: bool) -> Option<Line> {
         let v = self.d.voice.as_ref()?;
         let voice = self.next_voice_id;
         self.next_voice_id += 1;
-        v.say(voice, &words, self.ha.is_connected());
+        let online = self.ha.is_connected();
+        match keep {
+            true => v.say(voice, &words, online),
+            false => v.say_once(voice, &words, online),
+        }
         Some(Line {
             voice,
             words,
@@ -232,7 +237,7 @@ impl Core {
             return;
         }
         if w.day.is_none() {
-            let line = self.morning_line(text);
+            let line = self.own_line(text, true);
             if let Some(w) = &mut self.morning.wanted {
                 w.day = line;
             }
@@ -248,26 +253,31 @@ impl Core {
             && let Some(w) = self.morning.wanted.take()
         {
             self.morning.asked = None;
-            self.morning_say(w.hello.into_iter().chain(w.day).collect());
+            self.say_own(w.hello.into_iter().chain(w.day).collect(), Trigger::Morning);
             self.morning_given(text, true);
         }
     }
 
-    /// Said as an answer of his: Stop, the stop word and the wake word end it.
-    fn morning_say(&mut self, lines: Vec<Line>) {
+    /// Said as an answer of his: Stop, the stop word and the wake word end it. The words of a
+    /// recipe stay on its page; the others take the screen as an answer does.
+    pub(super) fn say_own(&mut self, lines: Vec<Line>, trigger: Trigger) {
         if self.conv.is_some() {
             // A stopped conversation still waiting for its late answer.
             self.close("stopped");
         }
-        self.conv = Some(Conversation::new(self.next_id, Trigger::Morning));
+        self.conv = Some(Conversation::new(self.next_id, trigger));
         self.next_id += 1;
         let words: Vec<&str> = lines.iter().map(|l| l.words.as_str()).collect();
         let words = words.join(" ");
         let speech: Vec<Speech> = lines.into_iter().filter_map(|l| l.speech).collect();
-        log::info!(event = "morning_said"; "good morning said aloud");
+        log::info!(event = "own_words", trigger = trigger.name(); "said aloud: {}", trigger.name());
         self.speaking_text = words.clone();
-        self.ui(UiCommand::Heard(String::new()));
-        self.ui(UiCommand::Answer(words.clone()));
+        if trigger == Trigger::Recipe {
+            self.ui(UiCommand::Recipe(RecipeDo::Reading));
+        } else {
+            self.ui(UiCommand::Heard(String::new()));
+            self.ui(UiCommand::Answer(words.clone()));
+        }
         self.wave.clear();
         self.play_own(&speech, &words);
         self.set_phase(Phase::Speaking);

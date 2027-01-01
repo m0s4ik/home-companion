@@ -68,6 +68,7 @@ mod panel_ui;
 mod player_ui;
 mod poses_ui;
 mod radio_ui;
+mod recipe_ui;
 mod remote_ui;
 mod room_lock_ui;
 pub mod samples;
@@ -271,6 +272,8 @@ enum Undo {
     Alarm(u32),
     /// A note of the board (the brain's id).
     Note(i64),
+    /// The recipe that was open, where it was.
+    Recipe(Box<super::recipe::Reading>),
     /// Alarms quieted by voice, already: "Undo" makes them ring again.
     Quiet(crate::alarms::Undo),
 }
@@ -576,6 +579,8 @@ pub struct Ui<S: Screen> {
     radio: RefCell<radio_ui::RadioUi>,
     /// The background sounds (sounds_ui.rs): what is on, the sleep timer chosen.
     sounds: RefCell<sounds_ui::SoundsUi>,
+    /// The recipe that is open (recipe_ui.rs).
+    recipe: RefCell<recipe_ui::RecipeUi>,
     /// The intercom's widget (intercom_ui.rs): the other rooms, the last message.
     intercom: RefCell<crate::intercom::Home>,
     /// The intercom's window is a call's or a recording's (crate::intercom::Shown::live).
@@ -891,6 +896,7 @@ impl<S: Screen> Ui<S> {
             level_timer: Timer::default(),
             radio: RefCell::new(Default::default()),
             sounds: RefCell::new(Default::default()),
+            recipe: RefCell::default(),
             intercom: RefCell::new(Default::default()),
             intercom_live: Cell::new(false),
             intercom_window: Cell::new(false),
@@ -970,6 +976,7 @@ impl<S: Screen> Ui<S> {
                 ui.screen.set_wave(&[0.0; 72]);
                 ui.screen.set_music(None);
                 ui.render_weather();
+                ui.recipe_load();
                 ui.refresh_desk();
                 ui.show(Phase::Offline);
                 ui.tick_clock();
@@ -1135,7 +1142,9 @@ impl<S: Screen> Ui<S> {
             let casa = super::webview::visible() || self.mirror_shown();
             let awake = m.awake.is_awake(now) && !casa;
             let show = m.seq.show(now, awake);
+            let reads = self.recipe_lit(now);
             let dim_home = !casa
+                && !reads
                 && m.loading_until.is_none()
                 && matches!(self.view.get(), Phase::Home | Phase::Offline);
             // The light sensor's levels (or the configured ones); night mode caps them.
@@ -1149,8 +1158,9 @@ impl<S: Screen> Ui<S> {
                 levels = manual_levels(self.opts.screen.levels, p);
             }
             let full = levels.active;
-            // Night, or do not disturb: the night's ceiling (the view excepted).
-            if (night || self.dnd_on()) && !casa {
+            // Night, or do not disturb: the night's ceiling (the view and a recipe being cooked
+            // excepted).
+            if (night || self.dnd_on()) && !casa && !reads {
                 levels = levels.min(self.opts.screen.night_levels);
             }
             let level = if m.awake.is_asleep() && !casa {
@@ -1350,7 +1360,14 @@ impl<S: Screen> Ui<S> {
             return;
         }
         match cmd {
-            UiCommand::View(p) => self.show(p),
+            UiCommand::View(p) => {
+                if p != Phase::Speaking {
+                    self.screen.set_reading(false);
+                }
+                self.show(p)
+            }
+            UiCommand::Recipe(what) => self.recipe_do(what),
+            UiCommand::RecipeTimer { step, id } => self.recipe_timer_started(step, id),
             UiCommand::Heard(s) => {
                 if !s.trim().is_empty() {
                     self.desk.borrow_mut().heard = s.clone();
@@ -1375,6 +1392,7 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().timers = rows;
                 self.refresh_home();
                 self.refresh_timers();
+                self.recipe_timers();
             }
             UiCommand::Alarms(list) => {
                 self.desk.borrow_mut().alarms = list;

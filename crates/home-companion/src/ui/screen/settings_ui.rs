@@ -532,6 +532,7 @@ impl<S: Screen> Ui<S> {
                 self.show_later();
                 self.show_agenda_notice();
                 self.refresh_agenda();
+                self.render_recipe();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {

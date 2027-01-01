@@ -12,6 +12,7 @@ impl<S: Screen> Ui<S> {
         self.wire_agenda();
         self.wire_desk();
         self.wire_lists();
+        self.wire_recipe();
         self.wire_control();
         self.wire_settings();
         self.wire_camera();
@@ -106,6 +107,7 @@ impl<S: Screen> Ui<S> {
             });
         }
         self.page_motion();
+        self.recipe_page_is(page);
         if matches!(page, "radio" | "stations") && !self.opts.radio
             || page == "sounds" && !self.opts.sounds
         {

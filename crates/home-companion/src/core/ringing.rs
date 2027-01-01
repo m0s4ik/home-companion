@@ -125,12 +125,16 @@ impl Core {
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
         }
-        if self.phase.in_conversation() {
-            return;
-        }
         let mut due = self.d.timers.due(now);
         if !settled {
             due.retain(|id| !self.d.timers.is_alarm(id));
+        }
+        if !due.is_empty() && self.recipe_gives_way() {
+            // Back home, which came here again and had them ring.
+            return;
+        }
+        if self.phase.in_conversation() {
+            return;
         }
         if !due.is_empty() {
             self.ring(due);

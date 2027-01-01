@@ -137,7 +137,7 @@ its ring and the gold fill) and No stays a target that wins.
   (`crates/home-companion/src/ui/cards.rs`): (1) the body's status ("Home Assistant is not answering · I retry by
   myself · timers and alarms work", or "Home Assistant cannot find Alfred · tap to fix"; a tap opens the Home
   Assistant page and repairs at once), then the setup in Home Assistant when it needs the user, (2) due reminders that
-  need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, (3) timers, soonest first, at most
+  need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, then the recipe left open ("Recipe: Mushroom risotto · Step 3 of 8"), (3) timers, soonest first, at most
   two (more become one "+N timers" card that opens the timers page), (4) the next alarm within a day, (5) the next
   reminder, (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes (opens Conversations).
   A tap on a card opens what it belongs to. A card of Home Assistant with a `camera` (automations.md) is two cards and
@@ -299,7 +299,8 @@ its ring and the gold fill) and No stays a target that wins.
   word end it. On the home it leaves a card like a reminder's ("Good morning", a sun, the words on one line, OK; a touch opens them whole in a pop-up with a cross), in the place
   of the brain's own summary of the day. Words not ready within 6 s of Stop, or no voice: only the card, with the chime.
 - **More**: what is used, **eight tiles at most, never a scroll**, in the order of use: Timers and alarms, Scheduled (when
-  the brain answers; "3 coming", reminders and house commands together), Radio (always, while the radio is enabled: "6
+  the brain answers; "3 coming", reminders and house commands together), Recipe (only while one is open: "Step 3 of 8 ·
+  Mushroom risotto"), Radio (always, while the radio is enabled: "6
   favourites", or the station on; it is **Music** while something else plays, and opens the Music page; with the radio
   off and the background sounds enabled it is **Sounds**), Shopping (when a
   list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations, and
@@ -513,6 +514,21 @@ its ring and the gold fill) and No stays a target that wins.
 - **Shopping** (`[lists] shopping`, any to-do list of Home Assistant): a home card (cart, "Shopping list · 4 items", the
   first items; tap = the page), a tile in More and a page of open items (a circle and the text; a tap ticks it in
   Home Assistant and it goes).
+- **A recipe** (`page == "recipe"`, `pages/recipe.slint`, `ui/recipe.rs`, `ui/screen/recipe_ui.rs`; `--state recipe-…`):
+  read from the stove, so one thing at a time and as large as it fits. **Ingredients**: the servings, "Written by the AI:
+  check amounts and cooking times" (`warn`, above the list: it never scrolls away), a 68 px row each with the amount in
+  gold; a tap puts it on the first shopping list (named, when there are more), and then the row says "on the list" and is
+  not a button any more (without lists none is). **Step**: "Step 3 of 8" with the AI's line, short, on its right, and a
+  thin bar; the text at the largest of 80, 64, 48, 40 and 34 that fits whole (at 34 a longer one scrolls, and a round
+  arrow over its end says so: a tap shows the rest); under it three keys, 80 px tall and 88 on a small panel:
+  Ingredients, the step's timer (gold, a clock and the time left while it runs; then a tap opens the timers) and Close;
+  in the band Back, **Next** (the gold one), Repeat, which is Stop while the character reads. He reads every step from
+  his place and the page stays (`AppState.reading`), once it has been still for 0.6 s; a timer or an alarm cuts him short,
+  another page too. A conversation takes the desk as anywhere and gives back the same step. The page does not go home by
+  itself and stays bright, at night too, for two hours after the last touch or step. **Finished**: a page as the others,
+  and ten minutes later the recipe goes. The header's back only leaves the page: the recipe is on the home as a card,
+  also after a restart, for twelve hours; its spoken words ("next step") are its own for two hours after the last use, or
+  while the page is shown. Close has an Undo.
 
 ## 7. The board
 
@@ -635,7 +651,7 @@ browser panel. Named "Board" ("Plancia" in Italian).
 
 ```
                  ┌───────────── More ─────────────┐
- Home ──tap───▶  │ Timers  Scheduled  Radio  …     │ ──tap──▶ page ──back / 60 s alone──▶ home
+ Home ──tap───▶  │ Timers  Scheduled  Radio  …     │ ──tap──▶ page ──back / 60 s alone (a recipe: 2 h)──▶ home
   │  │           │ Conversations  Settings         │   (Settings ──▶ its eight pages ──▶ theirs)
   │  ├─card──▶ the page of that card                └──────────────────────────────┘
   │  └─the widget ──tap──▶ its page (the radio's: Radio ──All stations──▶ Stations)

@@ -17,6 +17,8 @@ pub enum Trigger {
     FollowUp,
     /// Not a conversation: he says good morning (core/morning.rs).
     Morning,
+    /// A step of the recipe on the screen.
+    Recipe,
 }
 
 impl Trigger {
@@ -27,6 +29,7 @@ impl Trigger {
             Trigger::Announcement => "announcement",
             Trigger::FollowUp => "follow_up",
             Trigger::Morning => "morning",
+            Trigger::Recipe => "recipe",
         }
     }
 }

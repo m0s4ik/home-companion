@@ -604,5 +604,5 @@ fn what_rows_have_the_name() {
             "«Che ore sono?»   «Timer di 5 minuti»".to_string()
         )
     );
-    assert_eq!(r[6].2, "«Alfred, spegni lo schermo»");
+    assert_eq!(r[7].2, "«Alfred, spegni lo schermo»");
 }

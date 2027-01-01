@@ -648,6 +648,53 @@ impl<S: Screen> Ui<S> {
             self.ha_linked.set(true);
             self.ha_page.borrow_mut().attention = true;
         }
+        if !d.recipe.is_empty() {
+            let s = |k: &str| l.sample(k).to_string();
+            let mut r = super::super::recipe::sample(
+                &s("recipe_title"),
+                &s("recipe_servings"),
+                &s("recipe_items"),
+                &s("recipe_steps"),
+            );
+            let step = match d.recipe {
+                "recipe-ingredients" => 0,
+                "recipe-step" => 2,
+                "recipe-step-timer" => 4,
+                "recipe-last" => r.steps.len(),
+                "recipe-finished" => r.steps.len() + 1,
+                _ => 3,
+            };
+            if matches!(d.recipe, "recipe-step-long" | "recipe-step-scroll") {
+                r.steps[2].text = s("recipe_long");
+            }
+            if d.recipe == "recipe-step-scroll" {
+                // As many characters, wider: more than the page has room for.
+                r.steps[2].text = r.steps[2].text.to_uppercase();
+            }
+            if d.recipe == "recipe-step-timer" {
+                let name = l.text("recipe_timer_name").replace("{i}", "4");
+                let mut desk = self.desk.borrow_mut();
+                desk.timers = vec![TimerView {
+                    id: "local-1".into(),
+                    name: name.replace("{title}", &r.title),
+                    left: "09:32".into(),
+                    fraction: 0.6,
+                    paused: false,
+                    due_unix: DEMO_NOW + 572.0,
+                }];
+            }
+            if d.recipe == "recipe-ingredients" {
+                let names = l.sample("list_names").split('|').take(2);
+                let lists = names.map(|n| ShopList {
+                    entity: "todo.groceries".into(),
+                    name: n.trim().into(),
+                    items: Vec::new(),
+                });
+                self.desk.borrow_mut().shopping = Some(lists.collect());
+            }
+            let timer = (d.recipe == "recipe-step-timer").then_some("local-1");
+            self.recipe_demo(r, step, timer);
+        }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
         if let Some(kind) = d.widget {

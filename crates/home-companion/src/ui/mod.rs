@@ -31,6 +31,7 @@ pub mod next;
 pub mod picture;
 pub mod platform_fb;
 pub mod radio_view;
+pub mod recipe;
 pub mod remote_input;
 pub mod renderer;
 pub mod restart;
@@ -50,8 +51,8 @@ pub use bridge::BoardTileFields;
 pub use screen_trait::Screen;
 pub use views::{
     AlarmLineView, CardView, HaLine, HaPageView, IntercomWindow, MemoriesView, MemoryLine,
-    MusicView, PinView, PlayerView, PoseRowData, RoomLockView, SettingsView, TimerLineView,
-    UpdateStepView, UpdateView, UsageView, VolumeMoreView,
+    MusicView, PinView, PlayerView, PoseRowData, RecipeView, RoomLockView, SettingsView,
+    TimerLineView, UpdateStepView, UpdateView, UsageView, VolumeMoreView,
 };
 
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, VecModel};

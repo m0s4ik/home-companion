@@ -51,3 +51,7 @@
 {"event":"confirm","id":49,"text":"Add \"Dentist\" on Thursday, January 7 at 15:00 to the calendar Family?","names":["Dentist"],"expires_at":1794150045,"later":true,"undo":false}
 {"event":"confirm_done","id":49,"yes":true,"via":"screen","failed":["Dentist"],"unsure":true}
 {"event":"agenda","items":[],"more":true}
+{"event":"recipe","action":"show","title":"Risotto","servings":"4 people","ingredients":[{"name":"Rice","amount":"320 g"},{"name":"Salt"}],"steps":[{"text":"Toast the rice.","minutes":2},{"text":"Serve."}]}
+{"event":"recipe","action":"close"}
+{"event":"recipe","action":"next"}
+{"event":"recipe","action":"back"}

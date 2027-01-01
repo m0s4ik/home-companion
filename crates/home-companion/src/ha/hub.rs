@@ -664,7 +664,7 @@ fn session(
                 Ok(HubCmd::Add { list, text }) => {
                     ws.send_text(&add_message(take_id(), &list, &text).to_string())
                         .map_err(lost)?;
-                    log::info!(event = "ha_shopping"; "item added from the browser panel");
+                    log::info!(event = "ha_shopping"; "item added");
                 }
                 Ok(HubCmd::Remove { list, uid }) => {
                     ws.send_text(&remove_message(take_id(), &list, &uid).to_string())

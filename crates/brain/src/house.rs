@@ -364,6 +364,21 @@ impl Lang {
         }
     }
 
+    /// What the assistant says when it goes to another step: the device reads it then.
+    pub fn recipe_step(self) -> &'static str {
+        self.pick("Ecco.", "Here it is.", "Alstublieft.", "Bitte sehr.")
+    }
+
+    /// What the assistant says once a recipe is on the screen.
+    pub fn recipe_shown(self) -> &'static str {
+        self.pick(
+            "La ricetta è sullo schermo. Tocchi Inizia, oppure mi chiami e dica «avanti».",
+            "The recipe is on the screen. Tap Start, or call me and say \"next step\".",
+            "Het recept staat op het scherm. Tik op het scherm voor de volgende stap.",
+            "Das Rezept ist auf dem Bildschirm. Tippen Sie dort für den nächsten Schritt.",
+        )
+    }
+
     /// One of four words: Italian, English, Dutch, German.
     fn pick<T>(self, it: T, en: T, nl: T, de: T) -> T {
         match self {

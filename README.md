@@ -113,6 +113,7 @@ All of it in preview:
 - **[The agenda](docs/features.md#%EF%B8%8F-the-agenda-preview)**: the week from Home Assistant's calendars, and "add the dentist on Thursday at three", which he always asks you to confirm.
 - **[His own volume](docs/features.md#-his-voice-and-the-night-preview)**: his voice lower or louder than the music, and a limit for the night.
 - **[Cards with buttons](docs/automations.md)**: your automation asks, you answer with a touch; and the alarm tells Home Assistant when it rings.
+- **[Recipes, one step at a time](docs/features.md#-recipes-one-step-at-a-time-preview)**: your AI writes the recipe on the screen, "next step" turns the page, and a touch sets the step's timer.
 - **Settings on one page**: eight rows, each saying how it stands.
 
 <p align="center">

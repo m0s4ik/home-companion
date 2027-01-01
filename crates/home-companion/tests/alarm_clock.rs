@@ -1044,3 +1044,31 @@ fn the_mixer_holds_back_the_rest_and_not_the_alarm() {
         "{low} {high}"
     );
 }
+
+/// A step of a recipe is being read for a long while as seven comes: the alarm rings then, not
+/// after it, and the step is not said again.
+#[test]
+fn an_alarm_cuts_a_recipes_step() {
+    const STEP: &str = "Tostate il riso.";
+    let f = Files::new("recipe", &[(7, 0, 0)]);
+    let presses = vec![
+        press(When::View(Phase::Home), 0, || UiEvent::RecipeState {
+            open: true,
+            timer: false,
+        }),
+        press(When::Ms(100), 0, || UiEvent::RecipeSay {
+            words: STEP.into(),
+            step: true,
+        }),
+    ];
+    let mut s = f.setup(&Fake::at(seven() - 3), quiet(7000), presses);
+    s.voice = true;
+    s.speech = Some(Duration::from_secs(20));
+    let r = run_setup(s);
+    assert_eq!(rang(&r), [["07:00"]]);
+    let views: Vec<Phase> = (r.views.iter().copied())
+        .filter(|v| matches!(v, Phase::Speaking | Phase::Ringing))
+        .collect();
+    assert_eq!(views[..2], [Phase::Speaking, Phase::Ringing]);
+    assert_eq!(r.said.iter().filter(|w| *w == STEP).count(), 1);
+}

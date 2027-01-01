@@ -37,8 +37,10 @@ impl<S: Screen> Ui<S> {
             if let Some(ui) = ui.upgrade() {
                 ui.undo_timer.stop();
                 let undo = ui.desk.borrow_mut().undo.take();
-                if let Some(Undo::Quiet(u)) = undo {
-                    ui.send(UiEvent::AlarmsBack(u));
+                match undo {
+                    Some(Undo::Quiet(u)) => ui.send(UiEvent::AlarmsBack(u)),
+                    Some(Undo::Recipe(r)) => ui.recipe_reopen(*r),
+                    _ => {}
                 }
                 ui.refresh_desk();
                 ui.refresh_notes();
@@ -280,6 +282,7 @@ impl<S: Screen> Ui<S> {
             Some(Undo::Quiet(u)) if u.gone.is_empty() => l.text("alarm_quiet"),
             Some(Undo::Quiet(_)) => l.text("alarm_deleted"),
             Some(Undo::Note(_)) => l.text("note_removed"),
+            Some(Undo::Recipe(_)) => l.text("recipe_closed"),
             None => "",
         };
         self.screen.set_undo(undo);

@@ -132,13 +132,15 @@ pub struct Demo {
     /// `--state sunrise-start`, `-early`, `-middle`, `-end`, `-ringing`…: how far the light before
     /// the alarm is.
     pub sunrise: Option<f32>,
+    /// `--state recipe-…`, `home-recipe-card`: the sample recipe, by the state's name.
+    pub recipe: &'static str,
     /// `--state later-set*`: the done card is of a command for later; `later-missed`: the card of
     /// one that did not run.
     pub later: bool,
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 278] = [
+pub const DEMO_STATES: [&str; 287] = [
     "home",
     "cards",
     "cards-setup",
@@ -417,6 +419,15 @@ pub const DEMO_STATES: [&str; 278] = [
     "home-agenda-notice",
     "agenda-confirm",
     "more-agenda",
+    "recipe-ingredients",
+    "recipe-step",
+    "recipe-step-timer",
+    "recipe-step-long",
+    "recipe-last",
+    "recipe-step-scroll",
+    "recipe-finished",
+    "home-recipe-card",
+    "altro-recipe",
 ];
 
 impl Demo {
@@ -938,6 +949,16 @@ impl Demo {
             | "setup" | "ha" | "memories" | "reminders" | "shopping" | "what" => {
                 page(DEMO_STATES.into_iter().find(|x| *x == s)?)
             }
+            "recipe-ingredients" | "recipe-step" | "recipe-step-timer" | "recipe-step-long"
+            | "recipe-last" | "recipe-step-scroll" | "recipe-finished" | "home-recipe-card"
+            | "altro-recipe" => Demo {
+                recipe: DEMO_STATES.into_iter().find(|x| *x == s)?,
+                ..page(match s {
+                    "home-recipe-card" => "home",
+                    "altro-recipe" => "altro",
+                    _ => recipe_ui::PAGE,
+                })
+            },
             "update" => page("update"),
             "updating" => page(UPDATING),
             "poses" => page("poses"),

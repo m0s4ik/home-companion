@@ -706,6 +706,52 @@ fn show_view_opens_paths_and_exposed_cameras_only() {
 }
 
 #[test]
+fn a_recipe_goes_to_the_screen_and_is_not_read_aloud() {
+    let (cfg, dir) = setup("recipe", &fake_ha(Fake::default()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    let recipe = json!({
+        "action": "show", "title": "**Risotto**", "servings": "4 people",
+        "ingredients": [{"name": "Rice", "amount": "320 g"}, {"name": "Salt"}],
+        "steps": [{"text": "Toast\nthe rice.", "minutes": 2}, {"text": "Serve."}]
+    });
+    let (r, err) = tool(&b, "recipe", recipe.clone());
+    assert!(err && r.to_string().contains("not connected"), "{r}");
+    let mut screen = Screen::connect(&b, &dir);
+    let (r, err) = tool(&b, "recipe", recipe.clone());
+    assert!(!err && r["shown"] == true && r["steps"] == 2, "{r}");
+    // One sentence, without the recipe in it.
+    let say = r["say"].as_str().unwrap();
+    assert!(say.starts_with("La ricetta è sullo schermo."), "{say}");
+    let e = screen.event("recipe");
+    assert_eq!(e["title"], "Risotto");
+    assert_eq!(
+        e["steps"][0],
+        json!({"text": "Toast the rice.", "minutes": 2})
+    );
+    // Over 16 KB, over a limit, no action: an error, nothing shown.
+    let mut big = recipe.clone();
+    big["notes"] = json!("x".repeat(17 * 1024));
+    let (r, err) = tool(&b, "recipe", big);
+    assert!(err && r.to_string().contains("16 KB"), "{r}");
+    let mut long = recipe.clone();
+    long["steps"][0]["text"] = json!("x".repeat(401));
+    let (r, err) = tool(&b, "recipe", long);
+    assert!(err && r.to_string().contains("at most 400"), "{r}");
+    let (_, err) = tool(&b, "recipe", json!({}));
+    assert!(err);
+    // Another step: the screen knows which.
+    for go in ["next", "back"] {
+        let (r, err) = tool(&b, "recipe", json!({"action": go}));
+        assert!(!err && r["say"] == "Ecco.", "{r}");
+        assert_eq!(screen.event("recipe")["action"], go);
+    }
+    let (r, err) = tool(&b, "recipe", json!({"action": "close"}));
+    assert!(!err, "{r}");
+    assert_eq!(screen.event("recipe")["action"], "close");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn announce_goes_to_every_satellite_or_the_named_ones() {
     let f = Fake {
         states: vec![
