@@ -134,6 +134,7 @@ const ACTION_TOOLS: &[&str] = &[
     "announce",
     "read_briefing",
     "calendar_add",
+    "calendar_read",
     "note_add",
     "note_list",
     "note_remove",

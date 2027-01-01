@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-use super::super::room_lock_ui::tests::{open, turned_on};
+use super::super::room_lock_ui::tests::{open, turned_on, view_of};
 use super::super::tests::{headless_ui_rx, headless_ui_with};
 use super::super::{Change, HubCmd, HubMsg, UiCommand, cards};
 use super::*;
@@ -211,5 +211,21 @@ fn the_tile_is_the_agendas_with_calendars() {
     assert_eq!(w.agenda().get_tile(), "1 today");
     ui.agenda_read(vec![], false);
     assert_eq!(w.agenda().get_tile(), "Nothing today");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Asked for while Home Assistant's view covers the screen (by the brain, or by a reflex): the
+/// view closes, or the page would be open where nobody sees it.
+#[test]
+fn the_agenda_comes_in_front_of_the_view() {
+    use crate::ui::webview::visible;
+    let (ui, dir, _rx) = headless_ui_rx("agenda-over-view");
+    let casa = view_of(&ui, &dir);
+    casa.open();
+    assert!(visible());
+    ui.apply(UiCommand::Page(PAGE));
+    casa.housekeeping();
+    assert!(!visible());
+    assert_eq!(ui.screen.app().get_page(), PAGE);
     let _ = std::fs::remove_dir_all(&dir);
 }

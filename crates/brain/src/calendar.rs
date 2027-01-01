@@ -30,6 +30,17 @@ const JUST_BEGUN: i64 = 3600;
 /// How far ahead, and how long, a new appointment may be (days).
 const MAX_AHEAD: i64 = 731;
 const MAX_DAYS: i64 = 14;
+/// How many days the model reads at once.
+const MAX_READ_DAYS: i64 = 31;
+const WEEKDAYS: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Event {
@@ -141,6 +152,82 @@ pub fn agenda_from(
         e.calendar_name = tidy(name, MAX_NAME);
     }
     (out, more)
+}
+
+/// The days to read, as the model asks for them: `from` a date or a day's name (none: today), `to`
+/// the last one (none: `from` alone). Local days since 1970. Days that are over are not read.
+pub fn days_to_read(from: &str, to: &str, now: i64, zone: Zone) -> Result<(i64, i64), String> {
+    let today = (now + zone(now)).div_euclid(DAY);
+    // A day's name is the first such day from `after` on: small models get its date wrong.
+    let day = |field: &str, s: &str, none: i64, after: i64| {
+        let s = s.trim();
+        let name = WEEKDAYS.iter().position(|w| w.eq_ignore_ascii_case(s));
+        match s.to_ascii_lowercase().as_str() {
+            "" => Ok(none),
+            "today" => Ok(today),
+            "tomorrow" => Ok(today + 1),
+            _ => name
+                .map(|w| after + (w as i64 - (after + 4)).rem_euclid(7))
+                .or_else(|| date_in(s))
+                .ok_or(format!(
+                    "{field}: a date, YYYY-MM-DD, or a day's name in English"
+                )),
+        }
+    };
+    let first = day("from", from, today, today)?;
+    let last = day("to", to, first, first)?;
+    match () {
+        _ if last < first => Err("to: before from".into()),
+        _ if last < today => Err("those days are over: only from today on".into()),
+        _ if first > today + MAX_AHEAD => Err("from: at most two years from now".into()),
+        _ if last - first >= MAX_READ_DAYS => Err("to: at most 31 days in all".into()),
+        _ => Ok((first.max(today), last)),
+    }
+}
+
+/// "Monday 2026-11-09": the name lets the model see that it took the wrong date.
+pub fn day_text(day: i64) -> String {
+    let name = WEEKDAYS[(day + 4).rem_euclid(7) as usize];
+    format!("{name} {}", later::date(day))
+}
+
+/// The appointments of a `calendar.get_events` answer from `now` to `until`, as the model reads
+/// them: the day with its name, the hours, what it is and whose. And whether there are others.
+pub fn to_read(
+    result: &Value,
+    names: &HashMap<String, String>,
+    now: i64,
+    until: i64,
+    zone: Zone,
+) -> (Vec<Value>, bool) {
+    let mut found = events_in(result, now, until);
+    let more = found.len() > MAX_AGENDA;
+    found.truncate(MAX_AGENDA);
+    let items = found.iter().map(|e| {
+        // The day (and the last one of a whole-day one, which ends at the midnight after it).
+        let wall = |t: i64| t + zone(t);
+        let day = |t: i64| day_text(wall(t).div_euclid(DAY));
+        let hour = |t: i64| {
+            let m = wall(t).rem_euclid(DAY) / 60;
+            format!("{:02}:{:02}", m / 60, m % 60)
+        };
+        let last = (e.end - 1).max(e.start);
+        let mut v = json!({"day": day(e.start)});
+        if day(last) != day(e.start) {
+            v["last_day"] = json!(day(last));
+        }
+        if e.all_day {
+            v["all_day"] = json!(true);
+        } else {
+            v["start"] = json!(hour(e.start));
+            v["end"] = json!(hour(e.end));
+        }
+        v["title"] = json!(if e.title.is_empty() { "busy" } else { &e.title });
+        let name = names.get(&e.calendar).map_or("", String::as_str);
+        v["calendar"] = json!(tidy(name, MAX_NAME));
+        v
+    });
+    (items.collect(), more)
 }
 
 /// When a new appointment is.

@@ -136,6 +136,7 @@ fn contract_events_parse() {
             },
             BrainMsg::ShowView(View::Path("/lovelace/energy".into())),
             BrainMsg::ShowView(View::Camera("camera.front_door".into())),
+            BrainMsg::ShowAgenda,
             BrainMsg::TakePhoto,
             BrainMsg::Upcoming(vec![Upcoming {
                 start: 1_794_150_000,

@@ -79,6 +79,8 @@ pub enum BrainMsg {
     LaterReply { req: Value, answer: Option<Value> },
     /// Open Home Assistant's view there (`show_view`).
     ShowView(View),
+    /// Open the agenda's page (`calendar_read`).
+    ShowAgenda,
     /// The camera page with its countdown (`take_photo`).
     TakePhoto,
     /// A recipe to read one step at a time, or something of the one open (`recipe`).
@@ -448,6 +450,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             (_, Some(c)) if c.starts_with("camera.") => BrainMsg::ShowView(View::Camera(c)),
             _ => return None,
         },
+        "show_agenda" => BrainMsg::ShowAgenda,
         "take_photo" => BrainMsg::TakePhoto,
         "recipe" => match str_of(&v, "action")?.as_str() {
             "show" => match crate::ui::recipe::Recipe::from_event(&v) {

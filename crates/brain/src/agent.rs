@@ -1072,6 +1072,7 @@ impl Brain {
             "alarms" => crate::alarms::Action::alarms(&call.args).and_then(|a| self.alarms(a)),
             "timer_change" => crate::alarms::Action::timer(&call.args).and_then(|a| self.alarms(a)),
             "calendar_add" => self.calendar_add(&call.args),
+            "calendar_read" => self.calendar_read(&call.args),
             "timer_cancel" => {
                 let all = call
                     .args

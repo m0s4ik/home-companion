@@ -452,12 +452,14 @@ appointments at most; when there are more, a line at the end says so. One that l
 whose title the calendar keeps to itself is shown as "Busy".
 It opens with a touch on the home's card of the next appointment, or by voice, with no AI: "show the calendar", "open the
 calendar", "show my agenda" (Italian: "apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"). What there is on a
-day ("what do I have tomorrow?") is a question for your assistant.
+day ("what do I have tomorrow?", "am I free on Friday evening?") is a question for your assistant, which reads the calendars
+with the tool `calendar_read` of `home-companion-brain`: from today on, at most 31 days at a time. The calendars need not be
+exposed to Assist. It can open the page too, for a sentence said in other words.
 
 The calendars are the ones chosen in *Lists and calendars* (none ticked: all of them), read every ten minutes. When Home
 Assistant does not answer, the page keeps the last appointments it had and says since when it has not been answering; after a restart without
 Home Assistant it says that it is not answering. Nothing of the calendars is written on the device. With *Only its own room*
-the page, and the notice set on it, are behind the PIN; the home's card of the next appointment stays. The page is never shown on
+the page, and the notice set on it, are behind the PIN, and the assistant does not read the appointments; the home's card of the next appointment stays. The page is never shown on
 the remote screen.
 
 ### An appointment by voice (preview)

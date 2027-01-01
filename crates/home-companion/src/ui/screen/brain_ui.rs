@@ -485,6 +485,7 @@ impl<S: Screen> Ui<S> {
                 BrainMsg::Later(e) => house_cards.push(HouseEvent::Later(e)),
                 BrainMsg::LaterReply { req, answer } => later_replies.push((req, answer)),
                 BrainMsg::ShowView(v) => house_cards.push(HouseEvent::View(v)),
+                BrainMsg::ShowAgenda => house_cards.push(HouseEvent::Agenda),
                 BrainMsg::TakePhoto => house_cards.push(HouseEvent::Photo),
                 BrainMsg::Recipe(r) => house_cards.push(HouseEvent::Recipe(r)),
                 BrainMsg::Notes(notes) => {
@@ -669,6 +670,12 @@ impl<S: Screen> Ui<S> {
             }
             HouseEvent::Recipe(r) => {
                 self.recipe_event(r);
+                return;
+            }
+            HouseEvent::Agenda => {
+                if let Some(me) = self.this.borrow().upgrade() {
+                    me.open_page("agenda");
+                }
                 return;
             }
             HouseEvent::Photo => {
@@ -967,6 +974,7 @@ enum HouseEvent {
     /// The brain went away: what it was carrying out will not be heard of.
     BrainGone,
     View(brain_link::View),
+    Agenda,
     Photo,
     /// A recipe, or something of the one open.
     Recipe(super::super::recipe::Asked),

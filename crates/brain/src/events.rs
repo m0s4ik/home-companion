@@ -19,6 +19,7 @@
 //! | `confirm_done` | `id`, `yes` (true/false; null = nobody answered), `via` (`screen`, `pin`, `voice_reflex`, `voice_ha`, `stop`, `timeout`, `replaced`: another question took its place, or the room lock was turned on or off), `failed` (names of the devices that did not do it), `unsure` (true; absent = false) | the question is over, exactly once per question; after a yes its `changed` events come first. `unsure`: Home Assistant did not answer, and what is in `failed` (an appointment) may have been done all the same |
 //! | `later` | `change`: `set` (`id`, `name`, `when`, `repeat`, `pin`), `cancelled` (`id`, `name`), `missed` and `failed` (`id`, `name`, `when`, `repeat`), `not_set` and `not_cancelled` (`name`, `why`), `not_asked` (`name`) | a house command for later (agent/planned.rs). `set`: a card with its time and "Cancel" (`later.cancel`; it asks the PIN when `pin`). `cancelled`: that card, and the row of the list, go. `missed`, `failed`: a card without a sound: at `when` it did not run (Home Assistant was off), or Home Assistant refused it; told once, by the device that made it. `not_set`: after a yes, it was not made; `why` is one of the `code`s of `later.list` and `later.cancel` (control.rs), and the `confirm_done` that follows names its devices in `failed`. `not_cancelled`: the same for one that was to be taken away. `not_asked`: a question (`name`: its words) that was never asked, because another one was waiting for its answer: the user is told to ask again. With any of them, a list that is open is read again (`later.list`). What other devices make or cancel is not told |
 //! | `show_view` | `path` (a Home Assistant path) or `camera` (a `camera.*` entity) | opens Home Assistant's view there |
+//! | `show_agenda` | (none) | opens the agenda's page (behind the PIN on a device held to its room) |
 //! | `take_photo` | (none) | the camera page with its countdown, then a photo kept on the device |
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
 //! | `agenda` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar`, `calendar_name`; `more` (true; absent = false) | the same for the agenda's page: today and the six days after it, at most 40 (`more`: there are others); a `title` may be empty; sent on subscribe and when they change |
@@ -230,6 +231,11 @@ pub fn show_view(view: View) -> Value {
     }
 }
 
+/// "Show my agenda" through Home Assistant: the body's own page.
+pub fn show_agenda() -> Value {
+    json!({"event": "show_agenda"})
+}
+
 /// "Fammi una foto" through Home Assistant: the body's camera page with its countdown.
 pub fn take_photo() -> Value {
     json!({"event": "take_photo"})
@@ -319,6 +325,7 @@ mod tests {
             confirm_done(44, None, "timeout", &[]),
             show_view(View::Path("/lovelace/energy")),
             show_view(View::Camera("camera.front_door")),
+            show_agenda(),
             take_photo(),
             upcoming(&[Upcoming {
                 start: 1_794_150_000,

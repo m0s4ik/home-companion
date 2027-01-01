@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! `calendar_add`: an appointment is written in the user's calendar only after their yes to a
-//! question that says all of it, or the PIN; once, and as the question said it.
+//! question that says all of it, or the PIN; once, and as the question said it. `calendar_read`:
+//! what there is on some days.
 
 mod common;
 
@@ -416,6 +417,8 @@ fn another_time_zone_is_refused() {
         );
     }
     assert!(r.ev.drain().is_empty(), "nothing asked");
+    let (a, err) = r.b.mcp_call("calendar_read", &json!({}));
+    assert!(err && a.to_string().contains("time zone"), "{a}");
     *r.f.zone.lock().unwrap() = None;
     r.dentist();
 }
@@ -474,4 +477,163 @@ fn home_control_does_not_write_appointments() {
     let (a, err) = r.b.mcp_call("home_control", &args);
     assert!(err, "{a}");
     assert!(r.written().is_empty());
+}
+
+/// Two calendars as Home Assistant answers: a long one, an evening, one without a title, one over.
+fn some_days(r: &R) {
+    *r.f.calendar.lock().unwrap() = json!({
+        "calendar.family": {"events": [
+            {"start": "2026-11-09", "end": "2026-11-12", "summary": "Trip"},
+            {"start": utc("2026-11-09T20:30"), "end": utc("2026-11-09T22:00"), "summary": "Dinner"},
+            {"start": utc("2026-11-01T09:00"), "end": utc("2026-11-01T10:00"), "summary": "Over"}]},
+        "calendar.work": {"events": [
+            {"start": utc("2026-11-09T09:00"), "end": utc("2026-11-09T09:30")}]}
+    });
+}
+
+fn two(name: &str) -> R {
+    R::new(
+        name,
+        "en",
+        &[
+            ("calendar.family", "Family", 1),
+            ("calendar.work", "Work", 0),
+        ],
+    )
+}
+
+#[test]
+fn what_there_is_on_a_day() {
+    let mut r = two("read");
+    some_days(&r);
+    r.say("what do I have on Monday?", None);
+    let (a, err) =
+        r.b.mcp_call("calendar_read", &json!({"from": "2026-11-09"}));
+    assert!(!err, "{a}");
+    assert_eq!(a["from"], "Monday 2026-11-09");
+    assert_eq!(a["to"], "Monday 2026-11-09");
+    assert_eq!(
+        a["appointments"],
+        json!([
+            {"day": "Monday 2026-11-09", "last_day": "Wednesday 2026-11-11", "all_day": true,
+             "title": "Trip", "calendar": "Family"},
+            {"day": "Monday 2026-11-09", "start": "09:00", "end": "09:30", "title": "busy",
+             "calendar": "Work"},
+            {"day": "Monday 2026-11-09", "start": "20:30", "end": "22:00", "title": "Dinner",
+             "calendar": "Family"}
+        ])
+    );
+    // That day alone was asked for, of every calendar, by its own clock.
+    let asked = r.f.calls.lock().unwrap();
+    let get = asked
+        .iter()
+        .rfind(|c| c["service"] == "get_events")
+        .unwrap();
+    assert_eq!(
+        get["service_data"],
+        json!({"start_date_time": utc("2026-11-09T00:00"), "end_date_time": utc("2026-11-10T00:00")})
+    );
+    assert_eq!(
+        get["target"]["entity_id"],
+        json!(["calendar.family", "calendar.work"])
+    );
+    drop(asked);
+    assert!(r.ev.drain().iter().all(|e| e["event"] != "show_agenda"));
+    assert!(r.written().is_empty());
+}
+
+#[test]
+fn days_that_cannot_be_read() {
+    let r = two("read-days");
+    for (from, to, why) in [
+        ("2026-11-01", "", "over"),
+        ("lunedì", "", "YYYY-MM-DD"),
+        ("2026-11-12", "2026-11-10", "before from"),
+        ("2026-11-09", "2026-12-20", "31 days"),
+        ("2036-11-09", "", "two years"),
+    ] {
+        let (a, err) =
+            r.b.mcp_call("calendar_read", &json!({"from": from, "to": to}));
+        assert!(err && a.to_string().contains(why), "{from} {to}: {a}");
+    }
+    assert!(
+        r.f.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|c| c["service"] != "get_events")
+    );
+    // A day's name is worked out here (today is Sunday).
+    for (from, to, first, last) in [
+        ("monday", "", "Monday 2026-11-09", "Monday 2026-11-09"),
+        ("Sunday", "", "Sunday 2026-11-08", "Sunday 2026-11-08"),
+        (
+            "tomorrow",
+            "monday",
+            "Monday 2026-11-09",
+            "Monday 2026-11-09",
+        ),
+        (
+            "saturday",
+            "sunday",
+            "Saturday 2026-11-14",
+            "Sunday 2026-11-15",
+        ),
+        ("today", "sunday", "Sunday 2026-11-08", "Sunday 2026-11-08"),
+    ] {
+        let (a, err) =
+            r.b.mcp_call("calendar_read", &json!({"from": from, "to": to}));
+        assert!(!err, "{a}");
+        assert_eq!(
+            (&a["from"], &a["to"]),
+            (&json!(first), &json!(last)),
+            "{from} {to}"
+        );
+    }
+    // A week that has begun: from today.
+    let (a, err) = r.b.mcp_call(
+        "calendar_read",
+        &json!({"from": "2026-11-02", "to": "2026-11-09"}),
+    );
+    assert!(!err, "{a}");
+    assert_eq!(a["from"], "Sunday 2026-11-08");
+    let none = R::new("read-none", "en", &[]);
+    let (a, err) = none.b.mcp_call("calendar_read", &json!({}));
+    assert!(err && a.to_string().contains("no calendar"), "{a}");
+}
+
+#[test]
+fn the_agenda_is_shown_when_asked() {
+    let mut r = two("read-show");
+    some_days(&r);
+    let (a, err) = r.b.mcp_call("calendar_read", &json!({"show": true}));
+    assert!(!err, "{a}");
+    assert!(a["shown"].is_string(), "{a}");
+    r.event("show_agenda");
+}
+
+/// Held to its room: nothing is told, and the page (which asks for the PIN) may be opened.
+#[test]
+fn with_the_room_lock_the_appointments_are_not_told() {
+    let mut r = two("read-lock");
+    some_days(&r);
+    let (a, _) =
+        brain::control::answer(&r.b, &json!({"cmd": "room_lock.set", "area_id": "kitchen"}));
+    assert_eq!(a["ok"], true, "{a}");
+    let (a, err) =
+        r.b.mcp_call("calendar_read", &json!({"from": "2026-11-09"}));
+    assert!(err && a.to_string().contains("PIN"), "{a}");
+    let (a, err) = r.b.mcp_call(
+        "calendar_read",
+        &json!({"from": "2026-11-09", "show": true}),
+    );
+    assert!(!err && !a.to_string().contains("Dinner"), "{a}");
+    r.event("show_agenda");
+    assert!(
+        r.f.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|c| c["service"] != "get_events")
+    );
 }

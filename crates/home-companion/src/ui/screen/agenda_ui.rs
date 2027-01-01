@@ -169,6 +169,9 @@ impl<S: Screen> Ui<S> {
     /// A page asked by voice (UiCommand::Page): it opens over whatever is there, and its way back
     /// is the home. Behind the PIN it asks for that first, as with a touch.
     pub(super) fn open_page(self: &Rc<Self>, page: &str) {
+        if super::super::webview::visible() {
+            super::super::webview::request_home();
+        }
         self.wake(WakeSource::Conversation);
         self.screen.set_control_open(false);
         // Not a page left alone since who knows when.
