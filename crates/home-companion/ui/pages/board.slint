@@ -323,7 +323,7 @@ export component BoardIntroDialog inherits Dialog {
 
 // The controls of a tile's device (a long press on the tile; ui/board/controls.rs says which and
 // where), over the board or the home's widget. A tap outside closes it, so does the X.
-export component TileDialog inherits Dialog {
+component TileControls inherits Dialog {
     icon-path: BoardState.sheet-icon;
     title: BoardState.sheet-name;
     text: BoardState.sheet-status;
@@ -348,5 +348,23 @@ export component TileDialog inherits Dialog {
         act(v, done) => {
             BoardState.sheet-act(c.id, v, done);
         }
+    }
+}
+
+// The controls, deaf to a touch that begins within 400 ms of their coming (again, after a
+// question): it was meant for what was there before.
+export component TileDialog inherits Rectangle {
+    in property <length> centre-x;
+    property <bool> fresh: true;
+    Timer {
+        interval: 400ms;
+        running: root.fresh;
+        triggered => {
+            root.fresh = false;
+        }
+    }
+    TileControls { centre-x: root.centre-x; }
+    shield := TouchArea {
+        enabled: root.fresh || self.pressed;
     }
 }

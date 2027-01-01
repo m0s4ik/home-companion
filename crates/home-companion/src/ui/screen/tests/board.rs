@@ -651,6 +651,17 @@ impl Hand {
         self.wait(560);
         self.up(at);
     }
+    /// [`Self::hold`], and the controls deaf to touches no more.
+    fn open(&self, at: (f32, f32)) {
+        self.hold(at);
+        self.hear();
+    }
+    /// The sheet drawn (its 400 ms begin), then those over.
+    fn hear(&self) {
+        self.go((640.0, 790.0));
+        self.wait(20);
+        self.wait(420);
+    }
     fn dialog(&self) -> String {
         self.ui.screen.get_dialog()
     }
@@ -733,6 +744,7 @@ fn a_tile_held_opens_its_controls() {
     h.up(FLOOR_LAMP);
     assert!(h.calls().is_empty(), "the lift is no tap");
     assert_eq!(h.dialog(), "tile", "nor a touch outside");
+    h.hear();
     h.tap((60.0, 700.0));
     assert_eq!(h.dialog(), "", "a tap outside closes");
     assert!(h.calls().is_empty(), "and reaches no tile");
@@ -772,8 +784,7 @@ fn a_tile_held_opens_its_controls() {
 #[test]
 fn a_lights_controls_by_touch() {
     let h = Hand::on_the_board("board-sheet-light");
-    h.hold(LAMPS);
-    h.wait(20);
+    h.open(LAMPS);
     let one = || {
         let c = h.calls();
         assert_eq!(c.len(), 1, "{c:?}");
@@ -828,8 +839,7 @@ fn a_lights_controls_by_touch() {
 #[test]
 fn a_covers_controls_ask_but_stop() {
     let h = Hand::on_the_board("board-sheet-cover");
-    h.hold(SHUTTER);
-    h.wait(20);
+    h.open(SHUTTER);
     for (id, title, service, data) in [
         ("open", "Open Shutter?", "cover.open_cover", json!({})),
         ("close", "Close Shutter?", "cover.close_cover", json!({})),
@@ -846,6 +856,7 @@ fn a_covers_controls_ask_but_stop() {
         assert_eq!(h.ui.screen.ask().get_ask_text(), title);
         h.ui.board_answer(false, "screen");
         assert!(h.calls().is_empty(), "{id}: no");
+        h.hear();
         h.tap(h.control(id, 0));
         h.ui.board_answer(true, "screen");
         assert_eq!(
@@ -853,6 +864,7 @@ fn a_covers_controls_ask_but_stop() {
             [(service.into(), "cover.living_room".into(), data)]
         );
         assert_eq!(h.dialog(), "tile", "back after the answer, for Stop");
+        h.hear();
     }
     // A drag sends and asks nothing until the finger lifts.
     let (x, y) = h.control("level", 0);
@@ -862,6 +874,22 @@ fn a_covers_controls_ask_but_stop() {
     h.up((x + 192.0, y));
     assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Shutter to 75%?");
     h.ui.board_answer(false, "screen");
+    h.hear();
+    // Still, Stop asks too: some motors would move.
+    h.tap(h.control("stop", 0));
+    assert!(h.calls().is_empty());
+    assert_eq!(h.ui.screen.ask().get_ask_text(), "Stop Shutter?");
+    assert!(
+        h.ui.screen
+            .ask()
+            .get_ask_names()
+            .starts_with("It is not moving")
+    );
+    h.ui.board_answer(false, "screen");
+    h.hear();
+    let mut s = h.ui.tile_board.borrow().states.clone();
+    s.by_id.get_mut("cover.living_room").unwrap().state = "closing".into();
+    h.ui.board_states(s);
     h.tap(h.control("stop", 0));
     assert!(!h.ui.screen.ask().get_ask_shown());
     assert_eq!(
@@ -872,6 +900,105 @@ fn a_covers_controls_ask_but_stop() {
             json!({})
         )]
     );
+}
+
+/// A cover that does not ask gets one position, where the finger lifts: from its controls and
+/// from a tile with its bar.
+#[test]
+fn a_covers_position_goes_at_the_lift() {
+    let h = Hand::on_the_board("board-cover-lift");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    let t = &mut board.pages[0].tiles;
+    t[6].confirm = Some(false);
+    t[0].entity_id = "cover.living_room".into();
+    t[0].confirm = Some(false);
+    h.ui.apply_board(board);
+    let to = |p: i32| {
+        let data = json!({ "position": p });
+        let service = "cover.set_cover_position".to_string();
+        (service, "cover.living_room".to_string(), data)
+    };
+    h.open(SHUTTER);
+    let (x, y) = h.control("level", 0);
+    h.down((x, y));
+    for dx in [20.0, 60.0, 120.0] {
+        h.go((x + dx, y));
+        h.wait(320);
+    }
+    assert!(h.calls().is_empty());
+    h.up((x + 192.0, y));
+    assert_eq!(h.calls(), [to(75)]);
+    h.ui.screen.set_dialog("");
+    for (v, done) in [(20, false), (30, false), (40, true)] {
+        h.ui.board_level(board_ui::Place::Page(0), 0, v, done);
+        h.wait(320);
+    }
+    assert_eq!(h.calls(), [to(40)]);
+}
+
+/// A touch that begins in the controls' first 400 ms does nothing, lifted later too; a press
+/// that did not begin on a bar sets nothing there.
+#[test]
+fn the_controls_are_deaf_at_first() {
+    let h = Hand::on_the_board("board-sheet-deaf");
+    h.hold(LAMPS);
+    h.go((640.0, 790.0));
+    h.wait(20);
+    let (bar, off) = (h.control("level", 0), h.power());
+    h.tap(bar);
+    h.tap(off);
+    h.tap((60.0, 700.0));
+    assert!(h.calls().is_empty());
+    assert_eq!(h.dialog(), "tile", "nor does it close");
+    h.down(bar);
+    h.wait(420);
+    h.go((bar.0 + 60.0, bar.1));
+    h.up((bar.0 + 60.0, bar.1));
+    assert!(h.calls().is_empty(), "it began too early");
+    // From outside onto the bar.
+    h.down((bar.0, bar.1 - 60.0));
+    h.go(bar);
+    h.up(bar);
+    assert!(h.calls().is_empty(), "it began elsewhere");
+    h.tap(bar);
+    assert_eq!(h.calls().len(), 1);
+}
+
+/// Nothing opens over a dialog or a question; from the remote screen, not what asks first.
+#[test]
+fn what_keeps_the_controls_closed() {
+    let h = Hand::on_the_board("board-sheet-not");
+    let ui = &h.ui;
+    let hold = |i| ui.board_hold(board_ui::Place::Page(0), i);
+    ui.screen.set_dialog("new-timer");
+    hold(0);
+    assert_eq!(h.dialog(), "new-timer");
+    ui.screen.set_dialog("");
+    ui.board_tap(board_ui::Place::Page(0), 6);
+    hold(0);
+    assert_eq!(h.dialog(), "", "under a tile's question");
+    ui.board_answer(false, "screen");
+    ui.house.borrow_mut().confirm(
+        7,
+        "Close the shutter?".into(),
+        Vec::new(),
+        now_unix() as i64 + 30,
+        false,
+        ui.now(),
+    );
+    hold(0);
+    assert_eq!(h.dialog(), "", "under the house's");
+    ui.house.borrow_mut().clear_question();
+    ui.press_starts(true);
+    hold(6);
+    assert_eq!(h.dialog(), "", "the remote screen, a shutter");
+    assert!(ui.tile_board.borrow().sheet.is_none());
+    hold(0);
+    assert_eq!(h.dialog(), "tile", "a light");
+    ui.screen.set_dialog("");
+    ui.press_starts(false);
+    hold(6);
+    assert_eq!(h.dialog(), "tile", "a finger");
 }
 
 /// The controls close left alone, with a page, a conversation or a bell, when Home Assistant
@@ -897,6 +1024,14 @@ fn the_controls_close_by_themselves() {
     ui.sheet_tick(Instant::now() + Duration::from_secs(25));
     assert_eq!(h.dialog(), "tile", "its question is open");
     ui.board_answer(false, "screen");
+    // An act, a drag's too, starts the 20 s again.
+    for (id, v, done) in [("level", 40, false), ("level", -1, true)] {
+        let long = Instant::now().checked_sub(Duration::from_secs(19)).unwrap();
+        ui.tile_board.borrow_mut().sheet.as_mut().unwrap().since = long;
+        ui.sheet_act(id, v, done);
+        ui.sheet_tick(Instant::now() + Duration::from_secs(5));
+        assert_eq!(h.dialog(), "tile", "{id} {v}");
+    }
     ui.sheet_tick(Instant::now() + Duration::from_secs(21));
     gone("left alone");
     open();
@@ -957,7 +1092,7 @@ fn a_thermostats_controls_by_touch() {
         (b.get_sheet_name().as_str(), b.get_sheet_status().as_str()),
         ("Heating", "Heat · now 20.3°")
     );
-    h.wait(20);
+    h.hear();
     for _ in 0..3 {
         h.tap(h.control("more", 0));
     }
@@ -977,12 +1112,22 @@ fn a_thermostats_controls_by_touch() {
     assert_eq!(h.calls(), [temperature(22.0)]);
     h.tap(h.power());
     assert_eq!(h.calls()[0].0, "climate.turn_off");
+    // A level that waited for its turn is dropped by what comes after it.
+    h.wait(320);
+    h.tap(h.control("more", 0));
+    h.tap(h.control("more", 0));
+    h.tap(h.power());
+    let c: Vec<_> = h.calls().into_iter().map(|c| c.0).collect();
+    assert_eq!(c, ["climate.set_temperature", "climate.turn_off"]);
+    h.wait(320);
+    assert!(h.calls().is_empty());
     // One that asks first says what it will set.
     h.ui.screen.set_dialog("");
     let mut board = h.ui.tile_board.borrow().board.clone();
     board.pages[0].tiles[10].confirm = Some(true);
     h.ui.apply_board(board);
     h.ui.board_hold(board_ui::Place::Page(0), 10);
+    h.hear();
     h.ui.sheet_act("more", 0, true);
     assert!(h.calls().is_empty());
     assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Heating to 21.5°?");
@@ -1002,4 +1147,53 @@ fn the_controls_belong_to_their_page() {
     b.set_page("home");
     h.wait(20);
     assert_eq!(h.dialog(), "");
+}
+
+/// The question says what changes and to what: a number its own value, in every language.
+#[test]
+fn a_question_names_what_it_changes() {
+    let h = Hand::on_the_board("board-ask-words");
+    let mut board = h.ui.tile_board.borrow().board.clone();
+    let t = &mut board.pages[0].tiles;
+    t[0].confirm = Some(true);
+    (t[1].entity_id, t[1].kind) = ("input_number.limit".into(), t[0].kind);
+    (t[1].name, t[1].confirm) = ("Limit".into(), Some(true));
+    let mut s = h.ui.tile_board.borrow().states.clone();
+    let limit = crate::ha::widgets::State {
+        state: "20".into(),
+        unit: "°C".into(),
+        min: Some(10.0),
+        max: Some(30.0),
+        step: Some(0.5),
+        ..Default::default()
+    };
+    s.by_id.insert("input_number.limit".into(), limit);
+    h.ui.apply_board(board);
+    h.ui.board_states(s);
+    let asked = || {
+        let text = h.ui.screen.ask().get_ask_text().to_string();
+        h.ui.board_answer(false, "screen");
+        text
+    };
+    let number = || {
+        h.ui.board_level(board_ui::Place::Page(0), 1, 60, true);
+        asked()
+    };
+    assert_eq!(number(), "Set Limit to 22.0°C?");
+    h.ui.board_hold(board_ui::Place::Page(0), 0);
+    h.ui.sheet_act("warmth", 50, true);
+    assert_eq!(
+        asked(),
+        "Set the colour temperature of Living room lights to 4250 K?"
+    );
+    h.ui.sheet_act("colour", 2, true);
+    assert_eq!(asked(), "Change the colour of Living room lights?");
+    for (lang, text) in [
+        ("it", "Porto Limit a 22,0°C?"),
+        ("de", "Limit auf 22,0°C stellen?"),
+    ] {
+        *h.ui.locale.borrow_mut() = locale::load(&locale::repo_locales(), lang).unwrap();
+        assert_eq!(number(), text);
+    }
+    assert!(h.calls().is_empty());
 }

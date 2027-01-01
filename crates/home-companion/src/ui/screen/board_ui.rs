@@ -76,7 +76,7 @@ pub(in crate::ui::screen) struct Sheet {
     pub since: Instant,
     /// Calls just made: shown as done until Home Assistant tells ([`board::PENDING_FOR`]).
     pub sent: Vec<(board::Call, Instant)>,
-    /// A bar under the finger that asks first: where it is (nothing is sent yet).
+    /// A bar under the finger that asks first, or a cover's: where it is (nothing is sent yet).
     pub drag: Option<board::Call>,
 }
 
@@ -658,6 +658,17 @@ impl<S: Screen> Ui<S> {
     /// Sends a tile's call; it waits for its new state.
     fn board_send(&self, call: board::Call) {
         let entity = call.entity_id.clone();
+        // A level of the same device still waiting for its turn is over: this came after it.
+        let waits = self
+            .tile_board
+            .borrow()
+            .level_wait
+            .as_ref()
+            .is_some_and(|w| w.entity_id == entity);
+        if waits {
+            self.tile_board.borrow_mut().level_wait = None;
+            self.level_timer.stop();
+        }
         let id = {
             let mut t = self.tile_board.borrow_mut();
             t.next_id += 1;
@@ -742,7 +753,9 @@ impl<S: Screen> Ui<S> {
             }
             return;
         }
-        self.level_send(call, done);
+        if done || !controls::at_lift(&call) {
+            self.level_send(call, done);
+        }
     }
 
     /// Sends a level: at once when the finger lifts (`done`), at most every [`LEVEL_EVERY`]
@@ -784,9 +797,24 @@ impl<S: Screen> Ui<S> {
         self.board_send(call);
     }
 
-    /// Tile `index` of `place` held: the controls of its device, when it has any.
+    /// Tile `index` of `place` held: the controls of its device, when it has any. Not under a
+    /// dialog or a question; nor, from the remote screen, those of a tile that asks first (they
+    /// would open in the room, where nobody asked for them).
     pub(super) fn board_hold(&self, place: Place, index: usize) {
-        if self.board_away() {
+        if !self.screen.get_dialog().is_empty()
+            || self.tile_board.borrow().ask.is_some()
+            || self.house.borrow().ask.is_some()
+            || self.board_away()
+        {
+            return;
+        }
+        let asks = {
+            let t = self.tile_board.borrow();
+            let tile = t.canvas(place).and_then(|c| c.tiles.get(index));
+            tile.is_some_and(|tile| t.tile_asks(tile))
+        };
+        if asks && self.remote_pressing() {
+            log::info!(event = "board_sheet", open = false; "board: no controls of a tile that asks, from the remote screen");
             return;
         }
         {
@@ -888,6 +916,8 @@ impl<S: Screen> Ui<S> {
             let mut t = self.tile_board.borrow_mut();
             if let Some(s) = &mut t.sheet {
                 s.drag = None;
+                // Not left alone.
+                s.since = Instant::now();
             }
             let t = &*t;
             let Some((s, tile)) = t.sheet_tile() else {
@@ -901,14 +931,22 @@ impl<S: Screen> Ui<S> {
                 s.place,
                 s.index,
                 call,
-                controls::asks(id, t.tile_asks(tile)),
+                controls::asks(
+                    id,
+                    t.tile_asks(tile),
+                    // As Home Assistant tells it, not as what was just sent should make it.
+                    t.states
+                        .by_id
+                        .get(&tile.entity_id)
+                        .map_or("", |s| s.state.as_str()),
+                ),
             )
         };
         match call {
             None => {}
             // Asked once, for where the finger lifted; nothing moves while it drags.
             Some(call) if asks && done => return self.board_ask(place, index, call),
-            Some(call) if asks => {
+            Some(call) if asks || (!done && controls::at_lift(&call)) => {
                 if let Some(s) = &mut self.tile_board.borrow_mut().sheet {
                     s.drag = Some(call);
                 }
@@ -988,17 +1026,23 @@ impl<S: Screen> Ui<S> {
                 .by_id
                 .get(&call.entity_id)
                 .map_or("", |s| s.state.as_str());
-            let pct = board::ask_percent(&call, t.states.by_id.get(&call.entity_id))
-                .map_or_else(String::new, |p| format!("{p:.0}"));
-            let degrees = (call.data.get("temperature"))
-                .and_then(serde_json::Value::as_f64)
-                .map_or_else(String::new, |t| board::degrees_text(t, &w));
-            let title = l
-                .text(board::ask_key(&call, state))
-                .replace("{name}", &tv.name)
-                .replace("{pct}", &pct)
-                .replace("{value}", &degrees);
+            let st = t.states.by_id.get(&call.entity_id);
+            let pct = board::ask_percent(&call, st).map_or_else(String::new, |p| format!("{p:.0}"));
+            let value = board::ask_value(&call, st, &w);
+            let key = board::ask_key(&call, state);
+            // A language without the value's question has the percent's: the value in its place.
+            let title = if key == "board_ask_value"
+                && l.missing.iter().any(|k| k == "text.board_ask_value")
+            {
+                l.text("board_ask_level").replace("{pct}%", &value)
+            } else {
+                l.text(key)
+                    .replace("{pct}", &pct)
+                    .replace("{value}", &value)
+            }
+            .replace("{name}", &tv.name);
             let line = match place {
+                _ if key == "board_ask_stop" => l.text("board_ask_stop_why").to_string(),
                 Place::Page(_) if !c.name.is_empty() => c.name.clone(),
                 Place::Page(_) => l.text("board_title").to_string(),
                 Place::Widget(_) => c.name.clone(),

@@ -593,15 +593,18 @@ browser panel. Named "Board" ("Plancia" in Italian).
   hold (`BoardTileData.holds`); on the others it is the tap it is. `ui/board/controls.rs` says which (`offers`: by the
   domain and what the entity says it can do), where (`controls`) and what each calls (`control_call`). A `Dialog`
   without a veil, 864 px wide, centred as the questions: the tile's icon, name and state (gold), then rows of 88 px, 16
-  apart: **bars** (`surface-2` filled in `accent-deep`, the icon, the name, the value Tnum at the right end), **keys**
+  apart (a light or a fan that only goes on and off has none: its tap does it): **bars** (`surface-2` filled in `accent-deep`, the icon, the name, the value Tnum at the right end), **keys**
   (ringed, an icon, a word where the icon is not enough), eight **colours** (64 px in cells of 96, the light's own
   ringed), a thermostat's target (64 Light, its name under it, between − and +, 120 px), and on/off as the dialog's gold
-  button. A thermostat (`climate`, a button's domain) says its mode and reading on the tile ("Heat · 20.5°"); a tap opens
+  button. A thermostat (`climate`, a button's domain) says its reading and mode on the tile ("20.5° · Heat"); a tap opens
   the controls. What was just sent shows as done until Home Assistant tells (4 s at
-  most), so two touches of + are two steps. They close with the ✕, a tap outside, 20 s without a touch, another page, a
+  most), so two touches of + are two steps. They close with the ✕, a tap outside, 20 s without an act, another page, a
   conversation, a bell, and while Home Assistant is away. A cover's and a valve's ask first as their tile
-  does (the question takes their place, then they come back), a bar once, for where the finger lifted; **Stop never
-  asks**. The remote screen sees and touches them, but not those of a tile that asks first.
+  does (the question takes their place, then they come back), a bar once, for where the finger lifted; **Stop asks
+  nothing while the cover moves**, and asks on a still one, which some motors would move). A touch that begins in their
+  first 400 ms does nothing. A cover's position goes only when the finger lifts. Under another dialog or a question they do
+  not open. The remote screen sees and touches them, but not those of a tile that asks first, which a hold from there
+  does not open.
 - **The question**: a cover, a valve (or a tile with "Ask first") asks before its call, in the house question's
   window (§5): the tile's icon in gold instead of the question mark, "Close Shutter?" (the verb from what the call
   does to the state it finds: open/close, turn on/off, play/pause, run, "Set … to 40%?" for a level), the page's

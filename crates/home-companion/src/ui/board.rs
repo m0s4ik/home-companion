@@ -643,6 +643,9 @@ fn unavailable(st: Option<&State>) -> bool {
 }
 
 fn never(tile: &Tile, st: Option<&State>) -> bool {
+    if st.is_some_and(|s| s.barred) {
+        return true;
+    }
     let (class, name) = st.map_or(("", ""), |s| (s.device_class.as_str(), s.name.as_str()));
     safety::SafetyCfg::default().entity_gate(
         &tile.entity_id,
@@ -805,6 +808,25 @@ pub fn ask_percent(call: &Call, st: Option<&State>) -> Option<f64> {
     Some(p.clamp(0.0, 100.0))
 }
 
+/// What a call sets, in words, for its question's "{value}": a number's own value, a
+/// thermostat's degrees, a white's kelvin; "" for the others.
+pub fn ask_value(call: &Call, st: Option<&State>, w: &BoardWords) -> String {
+    let num = |k: &str| call.data.get(k).and_then(Value::as_f64);
+    if let Some(t) = num("temperature") {
+        degrees_text(t, w)
+    } else if let Some(k) = num("color_temp_kelvin") {
+        format!("{k:.0} K")
+    } else if let Some(v) = num("value") {
+        let st = State {
+            state: v.to_string(),
+            ..st.cloned().unwrap_or_default()
+        };
+        number_text(&st, w).unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
 /// Why a tile's "Advanced" service cannot be (None: it can): only a service of the tile's own
 /// domain or `homeassistant.turn_on/turn_off/toggle/update_entity` (both act on the tile's
 /// entity, whose gate was looked at), and
@@ -839,18 +861,14 @@ pub fn advanced_problem(entity_id: &str, service: &str) -> Option<String> {
 /// "{pct}".
 pub fn ask_key(call: &Call, state: &str) -> &'static str {
     match (call.domain.as_str(), call.service.as_str()) {
-        (_, "set_cover_position" | "volume_set" | "set_value" | "set_percentage") => {
-            "board_ask_level"
-        }
+        (_, "set_value" | "set_temperature") => "board_ask_value",
+        (_, "set_cover_position" | "volume_set" | "set_percentage") => "board_ask_level",
         ("light", "turn_on") if call.data.get("brightness_pct").is_some() => "board_ask_level",
-        ("light", "turn_on")
-            if call.data.get("color_temp_kelvin").is_some()
-                || call.data.get("hs_color").is_some() =>
-        {
-            "board_ask_change"
-        }
-        (_, "media_next_track" | "media_previous_track") => "board_ask_change",
-        (_, "set_temperature") => "board_ask_temperature",
+        ("light", "turn_on") if call.data.get("color_temp_kelvin").is_some() => "board_ask_warmth",
+        ("light", "turn_on") if call.data.get("hs_color").is_some() => "board_ask_colour",
+        (_, "media_next_track") => "board_ask_next",
+        (_, "media_previous_track") => "board_ask_previous",
+        (_, "stop_cover") => "board_ask_stop",
         ("climate", "turn_on") => "board_ask_on",
         ("climate", "turn_off") => "board_ask_off",
         (_, "toggle") => {
@@ -1007,7 +1025,7 @@ pub fn view(
             {
                 status = format!("{status} · {p}%");
             }
-            // A thermostat: how warm it is ("Heat · 20.5°").
+            // A thermostat: how warm it is, first: in a small tile the mode is cut ("20.5° · Heat").
             if domain == "climate"
                 && let Some(c) = st.filter(|_| !gone).and_then(|s| s.current)
             {
@@ -1015,7 +1033,7 @@ pub fn view(
                 status = if status.is_empty() {
                     c
                 } else {
-                    format!("{status} · {c}")
+                    format!("{c} · {status}")
                 };
             }
             let (value, level) = match (t.kind, st) {

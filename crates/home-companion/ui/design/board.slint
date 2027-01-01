@@ -649,17 +649,23 @@ export component TileControlView inherits Rectangle {
         }
         bar-touch := TouchArea {
             property <int> at: round(clamp(self.mouse-x / self.width, 0, 1) * 100);
+            // The press began here: a finger already down when the sheet came sets nothing.
+            property <bool> mine: false;
             pointer-event(e) => {
-                if (e.kind == PointerEventKind.up) {
+                if (e.kind == PointerEventKind.down) {
+                    self.mine = true;
+                } else if (self.mine && e.kind == PointerEventKind.up) {
+                    self.mine = false;
                     root.act(self.at, true);
                     bar.drag = -1;
-                } else if (e.kind == PointerEventKind.cancel) {
+                } else if (self.mine && e.kind == PointerEventKind.cancel) {
+                    self.mine = false;
                     bar.drag = -1;
                     root.act(-1, true);
                 }
             }
             moved => {
-                if (self.pressed && (bar.drag >= 0 || abs(self.mouse-x - self.pressed-x) > 8px)) {
+                if (self.mine && self.pressed && (bar.drag >= 0 || abs(self.mouse-x - self.pressed-x) > 8px)) {
                     bar.drag = self.at;
                     root.act(self.at, false);
                 }
