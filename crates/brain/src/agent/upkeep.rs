@@ -3,6 +3,7 @@
 
 //! Reminders and what the brain does by itself: the jobs that are due, the nightly tidy-up.
 
+use super::intercom_tools::Remind;
 use super::*;
 
 impl Brain {
@@ -58,11 +59,20 @@ impl Brain {
             .map_err(|e| e.to_string())?;
         let mut set = json!({"id": id, "when": local_time_text(when),
             "note": "card first; spoken only if not touched, and never in the quiet hours unless how=voice"});
-        if let Some((room, satellites)) = &room {
-            jobs::set_room(m.db(), id, room, satellites).map_err(|e| e.to_string())?;
-            set["where"] = json!(room);
-        }
-        log::info!(event = "brain_job", id = id, how = how.as_str(), repeat = repeat.as_str(), far = room.is_some(); "reminder {id} set");
+        let far = match &room {
+            Remind::There { room, satellites } => {
+                jobs::set_room(m.db(), id, room, satellites).map_err(|e| e.to_string())?;
+                set["where"] = json!(room);
+                true
+            }
+            Remind::Here(Some(why)) => {
+                set["where"] = json!("this device");
+                set["tell_the_user"] = json!(why);
+                false
+            }
+            Remind::Here(None) => false,
+        };
+        log::info!(event = "brain_job", id = id, how = how.as_str(), repeat = repeat.as_str(), far = far; "reminder {id} set");
         Ok(set)
     }
 

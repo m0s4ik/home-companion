@@ -1503,6 +1503,7 @@ impl<S: Screen> Ui<S> {
                 log::info!(event = "reminder_notice"; "reminder: stop word, as its OK");
                 self.notice_done(false);
             }
+            UiCommand::ReminderOver(id) => self.reminder_over(id),
             UiCommand::AudioDown => {
                 self.audio_down.set(true);
                 self.refresh_home();
@@ -1611,8 +1612,20 @@ impl<S: Screen> Ui<S> {
 
     // ---- the shopping list --------------------------------------------------------------------
 
-    /// The intercom's window; it wakes the screen, whatever it was doing.
+    /// The intercom's window; it wakes the screen, whatever it was doing. But what rings in
+    /// another room lights no screen up in the night, nor one put to sleep on purpose: no card
+    /// then, or without waking it if the timer was asked for from here.
     fn show_intercom(&self, v: Option<&crate::intercom::View>) {
+        use crate::intercom::{Cmd, Shown};
+        let dark = self.desk.borrow().night_now || self.panel.borrow().keys_asleep;
+        let v = v.filter(|v| {
+            let unseen = dark && matches!(v.shown, Shown::FarBell { asked: false, .. });
+            if unseen {
+                self.send(UiEvent::Intercom(Cmd::FarUnseen));
+            }
+            !unseen
+        });
+        let far = v.is_some_and(|v| matches!(v.shown, Shown::FarBell { .. }));
         self.intercom_live.set(v.is_some_and(|v| v.shown.live()));
         self.intercom_window.set(v.is_some());
         let Some(v) = v else {
@@ -1620,11 +1633,13 @@ impl<S: Screen> Ui<S> {
             self.sync_remote();
             return;
         };
-        let w = super::IntercomWindow::of(v, &self.locale.borrow());
+        let w = super::IntercomWindow::of(v, &self.locale.borrow(), &self.character_name());
         self.screen.set_intercom(Some(&w));
         self.sync_remote();
-        self.motion.borrow_mut().awake.end_sleep();
-        self.wake(WakeSource::Conversation);
+        if !(far && self.panel.borrow().keys_asleep) {
+            self.motion.borrow_mut().awake.end_sleep();
+            self.wake(WakeSource::Conversation);
+        }
         self.screen.set_control_open(false);
     }
 

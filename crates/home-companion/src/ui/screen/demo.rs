@@ -265,7 +265,7 @@ pub const DEMO_STATES: [&str; 298] = [
     "intercom-message-unheard",
     "intercom-record",
     "far-bell",
-    "far-bell-reminder",
+    "far-bell-asked",
     "timers-from-room",
     "ringing-from-room",
     "control-mic-switch",
@@ -768,12 +768,9 @@ impl Demo {
                 }),
                 ..home.clone()
             },
-            "far-bell" | "far-bell-reminder" => Demo {
+            "far-bell" | "far-bell-asked" => Demo {
                 intercom: Some(crate::intercom::Shown::FarBell {
-                    what: match s {
-                        "far-bell" => crate::intercom::What::Timer,
-                        _ => crate::intercom::What::Reminder,
-                    },
+                    asked: s == "far-bell-asked",
                     stopping: false,
                 }),
                 ..home.clone()

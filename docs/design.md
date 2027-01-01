@@ -331,17 +331,23 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   its `timer_set`, asking three times in all; without it the timer is set here, and the tool says so. So that one rings
   whatever was lost or late, the other room's timer is unsure until it hears `kept` or `timer_cancel`, and asks again
   (after 3, 10 and 30 seconds, then every minute, also after a restart); who asked never changes its mind. Cut off from
-  each other for good, both ring: better than none. What rings, but for alarms, is told to all the rooms (`rings`,
-  `ring_over`); a `stop` from one of them silences only a bell that was told so and still rings, so it cannot cancel a
-  timer that runs, and opens no microphone. Signals count only from satellites of known rooms, at most eight timers
-  of others at a time and a new one every two seconds. A reminder's words are not in the signal. A device kept to its
-  own room takes timers, but shows no cards and asks for none.
+  each other for good, both ring: better than none. The calls of the timers set here are in a file (`timers-here.json`),
+  for an answer that comes after that timer has rung. A room without a device, or a house with this one only (then Home
+  Assistant is not even asked), has its timers and reminders here, and the tool says so. A timer that rings is told to
+  all the rooms (`rings`, `ring_over`), its name only to the one that asked for it; a `stop` from one of them silences
+  only a bell that was told so and still rings, so it cannot cancel a timer that runs, and opens no microphone. Alarms
+  and reminders are not told: a reminder chimes once, and a stop from elsewhere would mark it as read. The card
+  does not show at night or on a screen put to sleep on purpose, but for the room that asked for that timer, and even
+  that one leaves a screen put to sleep dark. Signals count only from satellites of known rooms, at most eight timers
+  of others at a time and a new one every two seconds. A device kept to its own room takes timers, but shows no cards
+  and asks for none.
 - **A reminder for another room** (`intercom/reminders.rs`) stays in the brain of the device where it was asked for, its
-  owner. When it is due the owner's body sends `remind`, with its words (on Home Assistant's bus, to that room only), and
-  has five seconds for `remind_shown`; without it the brain is told (`job.here`) and shows it here. OK there, or ten
-  minutes more, goes back as `stop`. The owner asks again every minute, then every five, until it is done: a room that
-  started again shows it again, one that went away leaves it to the owner. If nobody touches it, its voice is that
-  room's satellite's too.
+  owner. When it is due the owner's body sends `remind`, with its words, and has five seconds for `remind_shown`;
+  without it the brain is told (`job.here`) and shows it here. OK there, or ten minutes more, goes back as `stop`. The
+  owner asks again every minute, then every five, until it is done, without the words: a room that started again says
+  `remind_what`, gets them and shows it again. One that showed it may miss five rounds, a minute apart, before the owner
+  takes it back; an OK that comes later still counts, and the copy there is closed when that room is next heard. If
+  nobody touches it, its voice is that room's satellite's too. The words go over Home Assistant's event bus: §11.
 - **The state machine is pure** (`Intercom`, `Bells`, `Reminders`: requests, signals, buttons, recordings and the time in; signals,
   recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
   switched off in the middle of a call leaves nobody waiting.
@@ -750,7 +756,21 @@ thread (`src/sendspin/`), which is not there until the switch is first on.
   what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
   if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
-- Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant.
+- Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant,
+  and what has to do with **another room**. That goes over Home Assistant's event bus (`home_companion_intercom`): which
+  room calls or rings, a timer's name between the room that asks for it and the one that has it, and the **words of a
+  reminder** for another room, when it is due and again if that device has started again. Administrators can read
+  them there, and so can integrations; Home Assistant's recorder **keeps them** with its history unless the event is
+  left out of it:
+
+  ```yaml
+  recorder:
+    exclude:
+      event_types:
+        - home_companion_intercom
+  ```
+
+  A reminder said aloud, in this room or another, is an announcement of Home Assistant's with the same words in it.
 - Music Assistant's player (off by default) announces the device's name on the home network and opens a port there
   while it is on; a server hears nothing from it but its state (volume, whether it plays), never the microphone.
 - The Conversations page keeps the **text** of the exchanges on the device (`<state_dir>/conversations.json`,

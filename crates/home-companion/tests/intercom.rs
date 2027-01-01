@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use home_companion::core::{Phase, UiCommand, UiEvent};
-use home_companion::intercom::{Action, Button, Cmd, Home, Peer, Press, Shown, Signal, What, Why};
+use home_companion::intercom::{Action, Button, Cmd, Home, Peer, Press, Shown, Signal, Why};
 use serde_json::json;
 use wyoming::fake_ha::{Scenario, Step, announce_wav, answer_wav};
 
@@ -1441,8 +1441,6 @@ fn a_bare_stop_silences_the_bell_of_the_other_room() {
             call: "c9".into(),
             from: THERE.into(),
             to: vec![HERE.into()],
-            why: "timer".into(),
-            text: "Pasta".into(),
             ..Default::default()
         }))
     }
@@ -1459,7 +1457,7 @@ fn a_bare_stop_silences_the_bell_of_the_other_room() {
             .utts(vec![Utt::says(word)]),
         );
         let bell = Shown::FarBell {
-            what: What::Timer,
+            asked: false,
             stopping: false,
         };
         assert_eq!(shown(&r)[0], Some(bell), "{word}");

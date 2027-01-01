@@ -55,6 +55,7 @@ pub const KINDS: &[&str] = &[
     "stop",
     "remind",
     "remind_shown",
+    "remind_what",
 ];
 /// How long the brain waits for the body's `timer.result`: the other room has 5 s to take it.
 pub const TIMER_WAIT: Duration = Duration::from_secs(6);
@@ -117,6 +118,15 @@ pub enum Place {
     There(Vec<Satellite>),
     /// A room whose satellites are turned off.
     Off(Vec<Satellite>),
+    /// A room without a satellite of its own.
+    Nowhere,
+}
+
+/// Why no satellite was found: what to say of it.
+enum Missing {
+    /// The name does not tell which.
+    Which(String),
+    Nobody(String),
 }
 
 pub(crate) use reflex::text::words;
@@ -262,6 +272,12 @@ impl Satellites {
         Ok(self.others().into_iter().cloned().collect())
     }
 
+    /// The only one of the house, those turned off included: no other room can take anything.
+    pub fn alone(&self) -> bool {
+        let mut all = self.all.iter().chain(&self.off);
+        self.own_there && all.all(|s| s.entity == self.own)
+    }
+
     pub fn own(&self) -> Option<&Satellite> {
         self.all.iter().find(|s| s.entity == self.own)
     }
@@ -306,13 +322,25 @@ impl Satellites {
         spoken: &str,
         names: &BTreeMap<String, Vec<String>>,
     ) -> Result<Vec<Satellite>, String> {
+        self.seek(spoken, names)
+            .map_err(|(Missing::Which(e) | Missing::Nobody(e))| e)
+    }
+
+    fn seek(
+        &self,
+        spoken: &str,
+        names: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Vec<Satellite>, Missing> {
         let spoken = sanitize(spoken.trim(), 80);
         if let Some(s) = self.all.iter().find(|s| s.entity == spoken) {
             return Ok(vec![s.clone()]);
         }
         let asked = room_words(&spoken);
         if asked.is_empty() {
-            return Err(format!("which room? Rooms: {}", self.rooms()));
+            return Err(Missing::Which(format!(
+                "which room? Rooms: {}",
+                self.rooms()
+            )));
         }
         // 0 the same words, 1 the same letters, 2 every word asked is in the name.
         let rank = |name: &str| -> Option<u8> {
@@ -356,18 +384,18 @@ impl Satellites {
                 let rooms: std::collections::BTreeSet<&str> =
                     hit.iter().map(|s| s.room()).collect();
                 if b >= 2 && rooms.len() > 1 {
-                    return Err(format!(
+                    return Err(Missing::Which(format!(
                         "{spoken:?} may be {}: ask which",
                         rooms.into_iter().collect::<Vec<_>>().join(" or ")
-                    ));
+                    )));
                 }
                 Ok(hit)
             }
-            None if everyone(&spoken) => self.everyone_else(),
-            None => Err(format!(
+            None if everyone(&spoken) => self.everyone_else().map_err(Missing::Which),
+            None => Err(Missing::Nobody(format!(
                 "no voice satellite in {spoken:?}. Rooms with one: {}",
                 self.rooms()
-            )),
+            ))),
         }
     }
 
@@ -377,9 +405,9 @@ impl Satellites {
         spoken: &str,
         names: &BTreeMap<String, Vec<String>>,
     ) -> Result<Place, String> {
-        let hit = match self.find(spoken, names) {
+        let hit = match self.seek(spoken, names) {
             Ok(hit) => hit,
-            Err(e) => {
+            Err(missing) => {
                 let off = Satellites {
                     all: self.off.clone(),
                     ..Default::default()
@@ -388,7 +416,10 @@ impl Satellites {
                 return match hit.first() {
                     Some(s) if s.entity == self.own => Ok(Place::Here),
                     Some(_) if !everyone(spoken) => Ok(Place::Off(hit)),
-                    _ => Err(e),
+                    _ => match missing {
+                        Missing::Which(e) => Err(e),
+                        Missing::Nobody(_) => Ok(Place::Nowhere),
+                    },
                 };
             }
         };
@@ -396,7 +427,7 @@ impl Satellites {
         let here = |s: &Satellite| s.entity == self.own || own == Some(s.room());
         let rooms: std::collections::BTreeSet<&str> = hit.iter().map(|s| s.room()).collect();
         match rooms.len() {
-            0 => Err("no other device in the house".into()),
+            0 => Ok(Place::Nowhere),
             1 if hit.iter().any(here) => Ok(Place::Here),
             1 => Ok(Place::There(hit)),
             _ => Err("a timer is for one room: ask which".into()),
@@ -732,7 +763,20 @@ mod tests {
         assert!(matches!(place("old"), Ok(Place::Off(s)) if s[0].room() == "Old"));
         assert!(place("camera").unwrap_err().contains("ask which"));
         assert!(place("everywhere").unwrap_err().contains("ask which"));
-        assert!(place("garage").unwrap_err().contains("Studio"));
+        assert_eq!(place("garage"), Ok(Place::Nowhere));
+        let mut alone = house();
+        assert!(!alone.alone());
+        alone.all.retain(|s| s.entity == alone.own);
+        assert!(!alone.alone(), "one that is off may come back");
+        alone.off.clear();
+        assert!(alone.alone());
+        for (spoken, place) in [
+            ("everywhere", Place::Nowhere),
+            ("kitchen", Place::Nowhere),
+            ("the living room", Place::Here),
+        ] {
+            assert_eq!(alone.place(spoken, &BTreeMap::new()), Ok(place), "{spoken}");
+        }
     }
 
     #[test]

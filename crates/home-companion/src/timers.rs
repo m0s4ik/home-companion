@@ -145,6 +145,9 @@ pub struct Snoozed {
     pub due_unix: f64,
 }
 
+/// Beside the timers' file ([`Timers::falls_back`]).
+const FELL_BACK: &str = "timers-here.json";
+
 #[derive(Debug, Default)]
 pub struct Timers {
     list: Vec<Timer>,
@@ -154,6 +157,9 @@ pub struct Timers {
     path: Option<PathBuf>,
     /// Ids rung and removed recently (a late `timer-finished` is matched against these).
     rung: VecDeque<String>,
+    /// The calls of the timers set here because the other room did not answer, also of those
+    /// that rang long ago: whoever has one of them still must drop it. In a file of their own.
+    fell_back: VecDeque<String>,
     /// The names of the alarms whose time was up while the body was not running.
     missed: Vec<String>,
 }
@@ -180,6 +186,9 @@ impl Timers {
             path: Some(path.to_path_buf()),
             ..Default::default()
         };
+        if let Ok(s) = std::fs::read_to_string(path.with_file_name(FELL_BACK)) {
+            t.fell_back = serde_json::from_str(&s).unwrap_or_default();
+        }
         let mut loaded = Loaded::default();
         let list: Vec<Timer> = match std::fs::read_to_string(path) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
@@ -438,6 +447,26 @@ impl Timers {
         }
     }
 
+    /// The timer of this call is this device's for good.
+    pub fn falls_back(&mut self, call: &str) {
+        self.fell_back.push_back(call.to_string());
+        while self.fell_back.len() > 32 {
+            self.fell_back.pop_front();
+        }
+        let Some(path) = &self.path else { return };
+        let path = path.with_file_name(FELL_BACK);
+        let r = serde_json::to_string(&self.fell_back)
+            .map_err(std::io::Error::other)
+            .and_then(|text| crate::keep::write(&path, &text, false));
+        if let Err(e) = r {
+            log::warn!("{}: {e}: not saved", path.display());
+        }
+    }
+
+    pub fn fell_back(&self, call: &str) -> bool {
+        self.fell_back.iter().any(|c| c == call)
+    }
+
     /// The timer that the signals call so, rung or not.
     pub fn of_call(&self, call: &str) -> Option<&Timer> {
         self.list.iter().find(|t| t.call.as_deref() == Some(call))
@@ -663,6 +692,22 @@ mod tests {
             start_minutes: None,
             start_seconds: Some(secs as u32),
         }
+    }
+
+    #[test]
+    fn a_timer_kept_here_is_remembered_after_it_rang_and_a_restart() {
+        let dir = std::env::temp_dir().join(format!("hc-fell-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("timers.json");
+        let (mut t, _) = Timers::load(&path, 60, 1000.0);
+        let id = t.start_local(None, 5, 1000.0);
+        t.falls_back("c");
+        t.comes_from(&id, Some("c".into()), None);
+        t.mark_rung(&id);
+        t.remove(&id);
+        let (t, _) = Timers::load(&path, 60, 1010.0);
+        assert!(t.is_empty() && t.fell_back("c") && !t.fell_back("d"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

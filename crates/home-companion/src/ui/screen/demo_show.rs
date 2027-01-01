@@ -367,9 +367,12 @@ impl<S: Screen> Ui<S> {
             let v = crate::intercom::View {
                 shown,
                 name: l.sample("intercom_room").into(),
-                what: l.sample("timer_name").into(),
+                what: match shown {
+                    crate::intercom::Shown::FarBell { asked: false, .. } => String::new(),
+                    _ => l.sample("timer_name").into(),
+                },
             };
-            let w = super::super::IntercomWindow::of(&v, &l);
+            let w = super::super::IntercomWindow::of(&v, &l, &self.character_name());
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
