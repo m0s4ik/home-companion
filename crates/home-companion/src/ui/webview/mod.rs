@@ -596,8 +596,12 @@ impl<S: Screen> Casa<S> {
                 let i = self.inner.borrow();
                 i.in_flight.is_none() && i.pending.is_some() && !self.throttled(&i, now)
             };
-            if due && let Some(f) = self.inner.borrow_mut().pending.take() {
-                self.set_frame(f);
+            if due {
+                // Taken first: inside an `if let` the borrow would last until after `set_frame`.
+                let kept = self.inner.borrow_mut().pending.take();
+                if let Some(f) = kept {
+                    self.set_frame(f);
+                }
             }
             // "Okay Alfred" over the view: the bar (companion.slint); a long answer or a ringing
             // timer takes Alfred's layout, and the view comes back afterwards.
@@ -665,6 +669,43 @@ pub(crate) fn saved_place(state_dir: &Path) -> controls::Place {
 mod tests {
     use super::helper::queue;
     use super::*;
+
+    /// A frame kept back while someone speaks over the view, then due: it is drawn. The program
+    /// stopped here, with the frame taken from inside the same borrow.
+    #[test]
+    fn a_frame_kept_back_is_drawn() {
+        let (ui, dir) = crate::ui::screen::tests::headless_ui("casa-kept-frame");
+        let casa = Casa::new(
+            ui,
+            WebOptions {
+                cfg: WebCfg {
+                    governor: String::new(),
+                    ..Default::default()
+                },
+                locales: locale::repo_locales(),
+                language: "en".into(),
+                state_dir: dir,
+                gpu: false,
+                page: String::new(),
+            },
+        );
+        let now = Instant::now();
+        {
+            let mut i = casa.inner.borrow_mut();
+            i.visible = true;
+            i.pending = Some(Shown {
+                buffer: 1,
+                seq: 1,
+                received: now,
+                answered: true,
+                dropped: false,
+            });
+        }
+        casa.housekeeping();
+        let i = casa.inner.borrow();
+        assert!(i.pending.is_none());
+        assert!(i.frame_set_at >= now);
+    }
 
     #[test]
     fn views_of_the_brain() {

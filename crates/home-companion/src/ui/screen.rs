@@ -1625,4 +1625,4 @@ const BRAIN: &str = "Home Assistant";
 const MISSED_ALARM: &str = "home-companion-missed-alarm-";
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
