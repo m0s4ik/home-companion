@@ -18,6 +18,8 @@ use super::auth::{self, Auth};
 
 /// How often the brain is asked for the context.
 const ASK_EVERY: Duration = Duration::from_secs(20);
+/// The memory was switched on or off, and the brain knows: asked and written at once.
+pub static CONTEXT_NOW: crate::brain_link::Bell = crate::brain_link::Bell::new();
 /// Written again at least this often (Home Assistant forgets it when it restarts).
 const POST_EVERY: Duration = Duration::from_secs(60);
 /// After a refusal (the linked user is not an administrator): try again this late.
@@ -87,7 +89,7 @@ pub fn spawn(
             let mut told: Option<(bool, u16)> = None;
             let mut refused_at: Option<Instant> = None;
             loop {
-                std::thread::sleep(ASK_EVERY);
+                CONTEXT_NOW.wait(ASK_EVERY);
                 if refused_at.is_some_and(|t| t.elapsed() < REFUSED_WAIT) {
                     continue;
                 }

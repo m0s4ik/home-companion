@@ -391,8 +391,8 @@ pub(super) fn read(
 }
 
 /// The name of an MCP server whose tools `form` cannot show now: not loaded, and not switched off
-/// by the user.
-fn tools_away(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String> {
+/// by the user. `but`: its tools are to go, so it is not looked at.
+fn tools_away(api: &mut dyn Api, form: &Value, but: &str) -> Result<Option<String>, String> {
     let Some(tools) = fields(form).find(|x| s(x, "name") == "llm_hass_api") else {
         return Ok(None);
     };
@@ -401,6 +401,7 @@ fn tools_away(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String>
     let away = entries.as_array().into_iter().flatten().find(|e| {
         let id = mcp_api(s(e, "entry_id"));
         s(e, "domain") == "mcp"
+            && id != but
             && s(e, "disabled_by").is_empty()
             && (entry_state(e) != "loaded"
                 || !(offered.is_empty() || offered.iter().any(|o| o.id == id)))
@@ -408,10 +409,26 @@ fn tools_away(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String>
     Ok(away.map(|e| s(e, "title").to_string()))
 }
 
+/// The tools `api` are among those `form` offers; true too when it does not say what it offers.
+pub(super) fn offers_tools(form: &Value, api: &str) -> bool {
+    let tools = fields(form).find(|x| s(x, "name") == "llm_hass_api");
+    let offered = tools.map(options).unwrap_or_default();
+    offered.is_empty() || offered.iter().any(|o| o.id == api)
+}
+
 /// The MCP server to wait for before anything of the agent's `form` is sent ([`tools_away`]); the
 /// form is closed then, and when that cannot be told.
 pub(super) fn waits(api: &mut dyn Api, form: &Value) -> Result<Option<String>, String> {
-    let away = tools_away(api, form);
+    waits_but(api, form, "")
+}
+
+/// [`waits`], without the server of the tools `but`.
+pub(super) fn waits_but(
+    api: &mut dyn Api,
+    form: &Value,
+    but: &str,
+) -> Result<Option<String>, String> {
+    let away = tools_away(api, form, but);
     if !matches!(away, Ok(None)) {
         drop_flow(api, s(form, "flow_id"));
     }

@@ -14,7 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -672,8 +672,45 @@ impl BrainPort for Ordered {
 /// the body refreshes them a minute before they expire): every minute, so a restarted brain
 /// has it again soon (a local message; the refresh itself only when due).
 const TOKEN_EVERY: Duration = Duration::from_secs(60);
-/// How often, meanwhile, it looks whether the memory was switched on or off.
-const MEMORY_LOOK: Duration = Duration::from_secs(2);
+
+/// Wakes a thread of its own before its time.
+pub struct Bell {
+    rung: Mutex<bool>,
+    cv: std::sync::Condvar,
+}
+
+impl Bell {
+    pub const fn new() -> Bell {
+        Bell {
+            rung: Mutex::new(false),
+            cv: std::sync::Condvar::new(),
+        }
+    }
+
+    pub fn ring(&self) {
+        *self.rung.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.cv.notify_all();
+    }
+
+    /// Until it is rung (also before this call), at most `most`. True: it was.
+    pub fn wait(&self, most: Duration) -> bool {
+        let rung = self.rung.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut rung, _) = self
+            .cv
+            .wait_timeout_while(rung, most, |r| !*r)
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *rung)
+    }
+}
+
+impl Default for Bell {
+    fn default() -> Bell {
+        Bell::new()
+    }
+}
+
+/// The settings have something new for the brain: [`feed_ha_token`] hands it over at once.
+pub static TOKEN_NOW: Bell = Bell::new();
 
 /// The body's Home Assistant token for the brain (`ha.token`), now and every few minutes, on
 /// its own thread: the brain uses the QR link's tokens and needs none of its own. A long-lived
@@ -681,7 +718,7 @@ const MEMORY_LOOK: Duration = Duration::from_secs(2);
 /// With the token go Home Assistant's address and the satellite the setup found
 /// (`<state_dir>/ha-setup.json`), so brain.toml needs neither, and the language in use (the
 /// one chosen on the screen, read again each time from `settings`; else `language`). The memory's
-/// switch goes with it, a moment after it is touched.
+/// switch and who answers go with it, as soon as they change ([`TOKEN_NOW`]).
 pub fn feed_ha_token(
     path: PathBuf,
     auth: std::sync::Arc<crate::ha::auth::Auth>,
@@ -695,6 +732,7 @@ pub fn feed_ha_token(
         .name("brain-token".into())
         .spawn(move || {
             let mut told = None;
+            let mut handed = None;
             let mut last_exp = 0u64;
             loop {
                 let token = match auth.linked_tokens() {
@@ -708,7 +746,7 @@ pub fn feed_ha_token(
                     Ok(None) => auth.access_token().map(|t| (t, now_secs() + 900)),
                     Err(e) => Err(e),
                 };
-                let memory = settings.memory();
+                let (memory, own_agent) = settings.for_the_brain();
                 let sent = match token {
                     Ok((token, expires_at)) => request(&path, &{
                         let st = crate::ha::setup::State::load(&setup_state);
@@ -724,6 +762,7 @@ pub fn feed_ha_token(
                             &settings.calendars(),
                             &name,
                             memory,
+                            own_agent,
                         )
                     })
                     .is_some_and(|a| a.get("ok") == Some(&Value::Bool(true))),
@@ -738,22 +777,24 @@ pub fn feed_ha_token(
                     }
                     told = Some(sent);
                 }
-                let until = Instant::now()
-                    + if sent {
-                        TOKEN_EVERY
-                    } else {
-                        Duration::from_secs(10)
-                    };
-                while Instant::now() < until && settings.memory() == memory {
-                    std::thread::sleep(MEMORY_LOOK);
+                if sent && handed != memory {
+                    handed = memory;
+                    // What the agent always knows is another thing now.
+                    crate::ha::memory::CONTEXT_NOW.ring();
                 }
+                TOKEN_NOW.wait(if sent {
+                    TOKEN_EVERY
+                } else {
+                    Duration::from_secs(10)
+                });
             }
         });
 }
 
 /// The `ha.token` request: the token with Home Assistant's address, the satellite, the allowed
 /// addresses, the language, the lists and calendars the user chose on the screen (empty =
-/// all of them), the device's name (Home Assistant calls its tools so) and the memory's switch.
+/// all of them), the device's name (Home Assistant calls its tools so), the memory's switch and
+/// whether the device's own agent answers (None = not known: not said, the brain keeps what it has).
 #[allow(clippy::too_many_arguments)]
 pub fn ha_token_request(
     token: &str,
@@ -765,11 +806,18 @@ pub fn ha_token_request(
     lists: &[String],
     calendars: &[String],
     name: &str,
-    memory: bool,
+    memory: Option<bool>,
+    own_agent: Option<bool>,
 ) -> Value {
-    json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
+    let mut r = json!({"cmd": "ha.token", "token": token, "expires_at": expires_at, "url": url,
            "satellite_entity": satellite, "allow": allow, "language": language,
-           "lists": lists, "calendars": calendars, "name": name, "memory": memory})
+           "lists": lists, "calendars": calendars, "name": name});
+    for (k, v) in [("memory", memory), ("own_agent", own_agent)] {
+        if let Some(v) = v {
+            r[k] = json!(v);
+        }
+    }
+    r
 }
 
 /// What the brain says about its tools (Settings → Home Assistant): None = it does not answer.

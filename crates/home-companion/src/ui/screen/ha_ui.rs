@@ -535,7 +535,7 @@ impl<S: Screen> Ui<S> {
         };
         let line = |r: &Row| crate::ui::HaLine {
             id: r.id.clone(),
-            label: word(&l, &format!("ha_row_{}", r.id), name),
+            label: word(&l, &r.label_key(), name),
             detail: r.detail(|k| word(&l, k, name)),
             level: match r.level {
                 Level::Ok => 0,
@@ -730,7 +730,7 @@ impl<S: Screen> Ui<S> {
                             let name = &self.character.name;
                             p.step = format!(
                                 "{} · {}",
-                                word(&l, &format!("ha_row_{}", r.id), name),
+                                word(&l, &r.label_key(), name),
                                 r.detail(|k| word(&l, k, name))
                             );
                         }

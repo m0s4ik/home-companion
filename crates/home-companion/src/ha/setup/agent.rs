@@ -294,6 +294,47 @@ pub(super) fn add_tools(
     })
 }
 
+/// On an agent of the user's, the tools `take` off and `add` on (empty = none), everything else as it
+/// is. `writing` is called just before something is written. Nothing: it was already so, and
+/// `add` was there by someone else's hand.
+pub(super) fn swap_tools(
+    api: &mut dyn Api,
+    (ai, sub): (&str, &str),
+    take: &str,
+    add: &str,
+    writing: &mut dyn FnMut(),
+) -> Result<Step, String> {
+    let f = model::open(api, ai, sub)?;
+    if s(&f, "type") != "form" {
+        return Err(format!("agent settings: {}", s(&f, "reason")));
+    }
+    if let Some(server) = model::waits_but(api, &f, take)? {
+        return Ok(Step::Waits(server));
+    }
+    let now = Value::Object(fill(&f, &serde_json::Map::new(), false));
+    // The form shows only what is there: a server not loaded, or gone, may still be named.
+    let hidden = !take.is_empty() && !model::offers_tools(&f, take);
+    let has = |a: &str| !a.is_empty() && has_api(&now, a);
+    if !hidden && !has(take) && (add.is_empty() || has(add)) {
+        drop_flow(api, s(&f, "flow_id"));
+        return Ok(Step::Nothing);
+    }
+    writing();
+    submit_changed(api, "conversation", &f, |data| {
+        let mut apis = match data.get("llm_hass_api") {
+            Some(Value::Array(a)) => a.clone(),
+            Some(Value::String(v)) => vec![json!(v)],
+            _ => vec![],
+        };
+        apis.retain(|a| a.as_str() != Some(take));
+        if !add.is_empty() && !apis.contains(&json!(add)) {
+            apis.push(json!(add));
+        }
+        data.insert("llm_hass_api".into(), Value::Array(apis));
+    })?;
+    Ok(Step::Done)
+}
+
 /// The body's tools and no others on the agent, the rest of its settings kept: "only its own room".
 /// The others go on purpose: nothing to wait for.
 pub(super) fn set_only_tools(

@@ -93,8 +93,10 @@ fn chosen_before_the_first_setup() {
     assert_eq!(ha.subs[&ai][0]["data"]["prompt"], "You are a pirate.");
     all_well(&rows);
 
-    // "Unlink": the assistant of the user's stays, and the satellite is where it was.
+    // "Unlink": the assistant of the user's stays, without the tools that go.
     assert!(unlink(&mut ha, &st, "Alfred").is_empty());
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist"]));
+    assert!(ha.of_domain("mcp").is_empty());
     assert_eq!(ha.pipelines, pipelines);
     assert_eq!(ha.subs[&ai].len(), 1);
 }
@@ -157,9 +159,11 @@ fn back_to_one_never_made() {
     let rows = check(&mut ha, &st, &b, brain);
     let agent = rows.iter().find(|r| r.id == "agent").unwrap();
     assert_eq!(
-        (agent.key.as_str(), agent.repair),
-        ("ha_agent_other_no_tools", false)
+        (agent.key.as_str(), agent.level, agent.repair),
+        ("ha_agent_other_cannot", Level::Skipped, false)
     );
+    assert_eq!(agent.label_key(), "ha_row_agent_other");
+    all_well(&rows);
     pick(&mut ha, &mut st, &file, &mut b, "assistant", "");
     assert_eq!(ha.satellite(), "Alfred");
     assert_eq!(ha.agents(&ai).len(), 1);
@@ -263,4 +267,176 @@ fn an_installation_of_before_is_as_it_was() {
     pick(&mut ha, &mut st, &file, &mut b, "assistant", &jarvis);
     let rows = check(&mut ha, &st, &b, brain);
     assert_eq!(level(&rows, "satellite").0, Level::Ok);
+}
+
+/// Jarvis on the device, the body's tools given to it with "Repair" beside `tools`.
+fn with_tools_given(name: &str, tools: Value) -> (FakeHa, State, PathBuf, String, Body) {
+    let (mut ha, mut st, file, ai) = with_ai(name);
+    let jarvis = ha.add_assistant(&ai, "Jarvis", tools.clone());
+    let mut b = body();
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", &jarvis);
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), tools);
+    assert!(st.tools_given.is_empty());
+    fix(&mut ha, &mut st, &file, &b, Scope::Row("agent".into()));
+    let mut with = tools.as_array().unwrap().clone();
+    with.push(json!(mcp_api(&st.mcp_entry)));
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(with));
+    assert_eq!(st.tools_given.len(), 1);
+    assert_eq!(State::load(&file).tools_given, st.tools_given);
+    (ha, st, file, ai, b)
+}
+
+/// Another one chosen, or the character's own: the tools leave the one that had them, and the new one
+/// gets none unasked.
+#[test]
+fn the_tools_leave_with_the_choice() {
+    for own in [false, true] {
+        let (mut ha, mut st, file, ai, mut b) =
+            with_tools_given(&format!("other-leaves-{own}"), json!(["assist"]));
+        let friday = ha.add_assistant(&ai, "Friday", json!(["assist"]));
+        let mcp = st.mcp_entry.clone();
+        let to = if own { "" } else { &friday };
+        pick(&mut ha, &mut st, &file, &mut b, "assistant", to);
+        for name in ["Jarvis", "Friday"] {
+            assert_eq!(ha.tools_of(&ai, name), json!(["assist"]), "{name}");
+        }
+        assert_eq!(ha.tools_of(&ai, "Alfred"), json!([mcp_api(&mcp)]));
+        assert!(st.tools_given.is_empty() && st.agent_waits.is_empty());
+        let writes = ha.writes;
+        fix(&mut ha, &mut st, &file, &b, Scope::Missing);
+        assert_eq!(ha.writes, writes);
+    }
+}
+
+/// The MCP entry made again: the agent names the new one, and not the one that is gone.
+#[test]
+fn the_tools_follow_the_entry_made_again() {
+    let (mut ha, mut st, file, ai, b) = with_tools_given("other-remade", json!(["assist"]));
+    let old = st.mcp_entry.clone();
+    ha.remove_entry(&old);
+    all_well(&fix(&mut ha, &mut st, &file, &b, Scope::Missing));
+    assert_ne!(st.mcp_entry, old);
+    let now = mcp_api(&st.mcp_entry);
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist", now]));
+    assert_eq!(st.tools_given[0].api, now);
+    assert!(unlink(&mut ha, &st, "Alfred").is_empty());
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist"]));
+}
+
+/// The body's tools put there by the user: not the body's to take off, not even after "Repair".
+#[test]
+fn tools_there_already_are_the_users() {
+    let (mut ha, mut st, file, ai) = with_ai("other-users");
+    let ours = json!([mcp_api(&st.mcp_entry)]);
+    let jarvis = ha.add_assistant(&ai, "Jarvis", ours.clone());
+    let mut b = body();
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", &jarvis);
+    fix(&mut ha, &mut st, &file, &b, Scope::Row("agent".into()));
+    assert!(st.tools_given.is_empty());
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", "");
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), ours);
+    unlink(&mut ha, &st, "Alfred");
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), ours);
+}
+
+/// Another server of the agent's is not loaded, so nothing can be written: "Unlink" says it and
+/// leaves the tools' entry, and a choice is caught up with later.
+#[test]
+fn tools_that_cannot_be_taken_off_yet() {
+    let (mut ha, mut st, file, ai, mut b) = with_tools_given("other-stuck", json!([]));
+    let server = ha.id();
+    (ha.entries).push(
+        json!({"entry_id": server, "domain": "mcp", "title": "Other",
+        "state": "setup_retry"}),
+    );
+    let all = json!([mcp_api(&st.mcp_entry), mcp_api(&server)]);
+    let sub = (ha.subs.get_mut(&ai).unwrap().iter_mut()).find(|x| x["title"] == "Jarvis");
+    sub.unwrap()["data"]["llm_hass_api"] = all.clone();
+
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", "");
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), all);
+    assert_eq!(
+        (st.tools_given.len(), st.agent_waits.as_str()),
+        (1, "Other")
+    );
+    let mut unlinked = st.clone();
+    unlinked.agent_ours = false;
+    let errors = unlink(&mut ha, &unlinked, "Alfred");
+    assert!(errors.iter().any(|e| e.contains("Other")), "{errors:?}");
+    assert!(ha.of_domain("mcp").contains(&st.mcp_entry));
+
+    ha.set_state(&server, "loaded");
+    fix(&mut ha, &mut st, &file, &b, Scope::Missing);
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!([mcp_api(&server)]));
+    assert!(st.tools_given.is_empty() && st.agent_waits.is_empty());
+}
+
+/// The body's server not loaded (its brain is away): the agent's form does not show its tools, but the
+/// agent still names them.
+#[test]
+fn the_tools_go_also_while_their_server_is_away() {
+    let (mut ha, st, _, ai, _) = with_tools_given("other-away", json!(["assist"]));
+    ha.set_state(&st.mcp_entry, "setup_retry");
+    assert!(super::super::other::take_all_back(&mut ha, &st).is_empty());
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!(["assist"]));
+}
+
+/// Deleted in Home Assistant, the agent or its whole AI: nothing to take off, no error.
+#[test]
+fn an_assistant_deleted_with_the_tools() {
+    for whole in [false, true] {
+        let (mut ha, st, _, ai, _) =
+            with_tools_given(&format!("other-gone-{whole}"), json!(["assist"]));
+        if whole {
+            ha.remove_entry(&ai);
+            ha.subs.remove(&ai);
+        } else {
+            (ha.subs.get_mut(&ai).unwrap()).retain(|x| x["title"] != "Jarvis");
+        }
+        assert!(super::super::other::take_all_back(&mut ha, &st).is_empty());
+    }
+}
+
+/// Two devices on one assistant: each puts and takes its own tools, also those at an address that
+/// was this one's.
+#[test]
+fn another_devices_tools_stay() {
+    let (mut ha, mut st, file, ai) = with_ai("other-two");
+    let second = ha.left_behind("mcp", OLD_MCP);
+    ha.set_state(&second, "loaded");
+    st.mcp_left = second.clone();
+    let jarvis = ha.add_assistant(&ai, "Jarvis", json!([mcp_api(&second)]));
+    let mut b = body();
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", &jarvis);
+    fix(&mut ha, &mut st, &file, &b, Scope::Row("agent".into()));
+    let both = json!([mcp_api(&second), mcp_api(&st.mcp_entry)]);
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), both);
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", "");
+    assert_eq!(ha.tools_of(&ai, "Jarvis"), json!([mcp_api(&second)]));
+}
+
+/// A pipeline of the user's with the body's own agent: its tools are never taken off.
+#[test]
+fn the_bodys_own_agent_under_another_pipeline() {
+    let (mut ha, mut st, file, ai) = with_ai("other-same");
+    let jarvis = ha.add_assistant(&ai, "Jarvis", json!([]));
+    let own = (ha
+        .pipelines
+        .iter()
+        .find(|p| p["id"] == st.pipeline.as_str()))
+    .unwrap()["conversation_engine"]
+        .clone();
+    ha.pipelines.last_mut().unwrap()["conversation_engine"] = own;
+    let mut b = body();
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", &jarvis);
+    all_well(&fix(
+        &mut ha,
+        &mut st,
+        &file,
+        &b,
+        Scope::Row("agent".into()),
+    ));
+    assert!(st.tools_given.is_empty());
+    pick(&mut ha, &mut st, &file, &mut b, "assistant", "");
+    assert_eq!(ha.tools_of(&ai, "Alfred"), json!([mcp_api(&st.mcp_entry)]));
 }

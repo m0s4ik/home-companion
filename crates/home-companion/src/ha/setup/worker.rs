@@ -201,6 +201,10 @@ pub(super) struct ByItself {
     again: seal::Again,
     /// The next try of what waits to be written into the agent.
     agent: seal::Again,
+    /// The memory was switched on or off and Home Assistant has not read the tools since; the next
+    /// try.
+    pub(super) tools_late: bool,
+    tools: seal::Again,
 }
 
 impl ByItself {
@@ -215,6 +219,8 @@ impl ByItself {
             last: None,
             again: Default::default(),
             agent: Default::default(),
+            tools_late: false,
+            tools: Default::default(),
         }
     }
 
@@ -257,6 +263,9 @@ impl ByItself {
         let waits = !st.agent_waits.is_empty();
         if self.agent.due(!waits, away, now) && waits && st.configured && cfg.auth.has_token() {
             try_agent_again(cfg, st);
+        }
+        if self.tools.due(!self.tools_late, away, now) && self.tools_late {
+            self.tools_late = !tools_again(cfg, st, Duration::ZERO);
         }
         if !st.room_locked {
             return;
@@ -319,21 +328,8 @@ pub(super) fn run(
             continue;
         }
         if cmd == SetupCmd::Tools {
-            if st.configured && cfg.auth.is_linked() && !st.mcp_entry.is_empty() {
-                let on = cfg.settings.memory();
-                // The switch goes to the brain within a few seconds (brain_link::feed_ha_token).
-                let info = brain_with_memory(cfg.brain, on, Duration::from_secs(20));
-                let r = connect(&cfg).and_then(|mut api| follow_tools(&mut api, &mut st, &info));
-                match r {
-                    Ok(true) => {
-                        if let Err(e) = st.save(&cfg.state_file) {
-                            log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(e) => log::info!(event = "ha_setup"; "the tools: {e}"),
-                }
-            }
+            // The switch goes to the brain at once (brain_link::feed_ha_token).
+            by_itself.tools_late = !tools_again(&cfg, &mut st, Duration::from_secs(3));
             continue;
         }
         let _ = ev.send(SetupEvent::Started(cmd.clone()));
@@ -504,7 +500,11 @@ pub(super) fn run(
             let _ = ev.send(SetupEvent::Failed(format!("{key}\u{1f}{e}")));
             if cmd == SetupCmd::Unlink {
                 // Home Assistant away: the link goes anyway (what was made stays, listed in
-                // the log), so the user is never stuck.
+                // the log), so the user is never stuck. The tools' entry stays too, so an
+                // assistant that has them still works.
+                if st.tools_given.iter().any(|g| !g.api.is_empty()) {
+                    log::warn!(event = "ha_setup"; "unlink: an assistant of the user's keeps the body's tools");
+                }
                 cfg.settings.forget_assistant();
                 cfg.auth.unlink();
                 let _ = ev.send(SetupEvent::Unlinked);
@@ -600,7 +600,34 @@ pub(super) fn brain_with_memory(brain: BrainFn, on: bool, most: Duration) -> Opt
         if info.as_ref().is_some_and(|b| b.memory == on) || Instant::now() >= until {
             return info;
         }
-        std::thread::sleep(Duration::from_millis(500).min(most));
+        std::thread::sleep(Duration::from_millis(200).min(most));
+    }
+}
+
+/// After the memory's switch: Home Assistant reads the tools again once the brain has changed them
+/// (waited for at most `most`). False: still to be done.
+fn tools_again(cfg: &SetupConfig, st: &mut State, most: Duration) -> bool {
+    if !st.configured || !cfg.auth.is_linked() || st.mcp_entry.is_empty() {
+        return true;
+    }
+    let Some(on) = cfg.settings.for_the_brain().0 else {
+        return true;
+    };
+    let info = brain_with_memory(cfg.brain, on, most);
+    if info.as_ref().is_none_or(|b| b.memory != on) {
+        return false;
+    }
+    match connect(cfg).and_then(|mut api| follow_tools(&mut api, st, &info)) {
+        Ok(changed) => {
+            if changed && let Err(e) = st.save(&cfg.state_file) {
+                log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+            }
+            true
+        }
+        Err(e) => {
+            log::info!(event = "ha_setup"; "the tools: {e}");
+            false
+        }
     }
 }
 
@@ -684,18 +711,23 @@ fn try_agent_again(cfg: &SetupConfig, st: &mut State) {
     let r = body_of(cfg).and_then(|body| {
         let mut api = connect(cfg)?;
         let seen = read(&mut api)?;
+        let waits = other::settle(&mut api, &seen, st, &body, false, &save)?;
         if body.other() {
-            let r = other::give_tools(&mut api, &seen, st, &body);
-            save(st);
-            return r;
-        }
-        if agent_of(&seen, st, &body).is_none() {
+            // Nothing else is written: what still waits is kept as it is, and not said again.
+            if waits.is_none() {
+                st.agent_waits.clear();
+            }
+        } else if agent_of(&seen, st, &body).is_none() {
             // Gone meanwhile: a repair makes another, up to date.
             st.agent_waits.clear();
-            save(st);
-            return Ok(());
+        } else {
+            agent_to_date(&mut api, &seen, st, &body, &save)?;
         }
-        agent_to_date(&mut api, &seen, st, &body, &save)
+        if let Some(server) = waits {
+            st.wait_for(server);
+        }
+        save(st);
+        Ok(())
     });
     if let Err(e) = r {
         log::info!(event = "ha_setup"; "agent, still to be written: {e}");

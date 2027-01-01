@@ -74,9 +74,12 @@ fn nothing_is_kept_and_nothing_is_lost() {
     let before = b.memory_context();
     assert_eq!(before["text"], "- Il gatto si chiama Neve");
     handover(&b, Some(false));
-    // What the agent reads is empty, and new: the body writes it in Home Assistant.
+    // What the agent reads says only that, and is new: the body writes it in Home Assistant.
     let off = b.memory_context();
-    assert_eq!((&off["text"], &off["shown"]), (&json!(""), &json!(0)));
+    let says = off["text"].as_str().unwrap();
+    assert!(says.starts_with("Memory is switched off"), "{says}");
+    assert!(!says.contains("Neve"));
+    assert_eq!((&off["shown"], &off["active"]), (&json!(0), &json!(0)));
     assert_ne!(off["rev"], before["rev"]);
     // Said again at every token: nothing changes.
     handover(&b, Some(false));
@@ -99,7 +102,7 @@ fn nothing_is_kept_and_nothing_is_lost() {
     drop(b);
     let b = Brain::new(cfg).unwrap();
     assert!(!b.memory_on());
-    assert_eq!(b.memory_context()["text"], "");
+    assert_eq!(b.memory_context()["text"], off["text"]);
     // On again: as before, and the conversation is nowhere.
     handover(&b, Some(true));
     let back = b.memory_context();
@@ -112,16 +115,16 @@ fn nothing_is_kept_and_nothing_is_lost() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// What was said before the switch waits: read by the model only once the memory is on again.
+/// What was said before the switch is not learned when the memory comes back on, days later.
 #[test]
-fn a_conversation_from_before_waits() {
+fn a_conversation_from_before_is_not_learned_later() {
     let f = Fake::default();
     f.ai.lock().unwrap().push(
         r#"{"summary": "La caldaia.", "ops": [{"op": "add", "text": "La caldaia di casa è in cantina",
             "kind": "house", "quote": "la caldaia è in cantina", "importance": 6}]}"#
             .into(),
     );
-    let (mut cfg, dir) = setup("memory-waits", &fake_ha(f.clone()));
+    let (mut cfg, dir) = setup("memory-before", &fake_ha(f.clone()));
     cfg.memory.session_gap_minutes = 0;
     let b = Brain::new(cfg).unwrap();
     b.turn(1, "la caldaia è in cantina, ricordatelo", None);
@@ -130,6 +133,12 @@ fn a_conversation_from_before_waits() {
     b.close_sessions();
     assert!(f.asked.lock().unwrap().is_empty());
     handover(&b, Some(true));
+    b.close_sessions();
+    assert!(f.asked.lock().unwrap().is_empty());
+    assert!(b.facts("caldaia").is_empty());
+    // From here on it learns as always.
+    b.turn(2, "la caldaia è in cantina, ricordatelo", None);
+    b.turn_end(2, "Va bene.");
     b.close_sessions();
     assert_eq!(b.facts("caldaia").len(), 1);
     let _ = std::fs::remove_dir_all(dir);

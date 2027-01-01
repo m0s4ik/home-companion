@@ -77,7 +77,8 @@ pub(super) fn rows(
     let Some(p) = in_use(seen, st, body) else {
         // Deleted: the satellite's row says it.
         return [
-            Row::new("agent", Level::Unknown, "unknown"),
+            Row::new("agent", Level::Unknown, "unknown")
+                .arg("assistant", st.assistant_name.clone()),
             Row::new("pipeline", Level::Unknown, "unknown"),
         ];
     };
@@ -96,7 +97,10 @@ pub(super) fn rows(
         (Some(_), Some(_), Some(_)) => {
             Row::new("agent", Level::Warn, "other_no_tools").repairable()
         }
-        _ => Row::new("agent", Level::Warn, "other_no_tools"),
+        (Some(_), Some(_), None) => Row::new("agent", Level::Warn, "other_no_tools"),
+        (None, ..) if seen.registry.is_empty() => Row::new("agent", Level::Unknown, "unknown"),
+        // Home Assistant's own, or one with its settings elsewhere: nothing to put right.
+        (None, ..) => Row::new("agent", Level::Skipped, "other_cannot"),
     };
     let engine = s(p, "conversation_engine");
     let (stt, tts) = (s(p, "stt_engine"), s(p, "tts_engine"));
@@ -134,32 +138,162 @@ pub(super) fn satellite_row(row: Row, seen: &Seen, st: &State, body: &Body) -> R
     .arg("assistant", s(p, "name"))
 }
 
-/// The body's tools beside the ones its agent has: only when the user asks ("Repair" on the row).
-pub(super) fn give_tools(
+/// The body's tools (`api`) on an agent of the user's, put there by the body. Empty: asked for, still
+/// to be written.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Given {
+    pub ai: String,
+    pub sub: String,
+    pub api: String,
+}
+
+/// The agent of the assistant chosen, when it can have tools.
+fn chosen(seen: &Seen, st: &State, body: &Body) -> Option<(String, String)> {
+    let p = in_use(seen, st, body).filter(|_| body.other())?;
+    agent_sub(seen, p)
+}
+
+/// "Repair" on the agent's row: it is to have the body's tools ([`settle`] writes them). The body's own
+/// agent, under another pipeline, is not the user's: as always.
+pub(super) fn ask(seen: &Seen, st: &mut State, body: &Body) {
+    let Some((ai, sub)) = chosen(seen, st, body) else {
+        return;
+    };
+    if is_own(st, &ai, &sub) {
+        st.retool = true;
+    } else if !(st.tools_given.iter()).any(|g| (&g.ai, &g.sub) == (&ai, &sub)) {
+        let api = String::new();
+        st.tools_given.push(Given { ai, sub, api });
+    }
+}
+
+fn is_own(st: &State, ai: &str, sub: &str) -> bool {
+    (st.ai_entry.as_str(), st.agent_sub.as_str()) == (ai, sub)
+}
+
+/// The agents the body gave its tools to, as they are to be: the one of the assistant chosen has them
+/// from the MCP entry there is now, the others not any more (Home Assistant fails every
+/// conversation of an agent that names tools it does not have). Only what the body added is taken
+/// off. Some: what is left waits for this server. Err: with `again` ("Repair" on the row), why the
+/// chosen one could not be given them; the rest is in the log, and is tried again.
+pub(super) fn settle(
     api: &mut dyn Api,
     seen: &Seen,
     st: &mut State,
     body: &Body,
-) -> Result<(), String> {
-    let Some((ai, sub)) = in_use(seen, st, body).and_then(|p| agent_sub(seen, p)) else {
-        st.agent_waits.clear();
-        return Ok(());
-    };
-    let Some(mcp) = find_mcp(seen, st, body) else {
-        return Ok(());
-    };
-    match agent::add_tools(api, &ai, &sub, &mcp, &agent::mcp_apis(seen, st))? {
-        Step::Waits(server) => st.wait_for(server),
-        Step::Done | Step::Nothing => {
-            st.agent_waits.clear();
-            log::info!(event = "ha_setup"; "the body's tools given to the assistant chosen");
-            // Its AI loads again after a write: until then it tells nothing.
-            let _ = repair::wait_for(api, 20, |api| {
-                sub_settings(api, &ai, "conversation", &sub)
-                    .ok()
-                    .filter(|v| has_api(v, &mcp_api(&mcp)))
-            });
+    again: bool,
+    save: &dyn Fn(&State),
+) -> Result<Option<String>, String> {
+    // Not read: which one is chosen is not known.
+    if body.other() && (seen.registry.is_empty() || seen.pipelines.is_empty()) {
+        return Ok(None);
+    }
+    let mut waits = None;
+    let mut failed = None;
+    let chosen = chosen(seen, st, body);
+    let ours = find_mcp(seen, st, body).map(|m| mcp_api(&m));
+    if let Some((ai, sub)) = chosen.as_ref().filter(|(a, b)| is_own(st, a, b))
+        && let (true, Some(mcp)) = (st.retool, find_mcp(seen, st, body))
+    {
+        match agent::add_tools(api, ai, sub, &mcp, &agent::mcp_apis(seen, st))? {
+            Step::Waits(server) => waits = Some(server),
+            _ => {
+                st.retool = false;
+                st.mcp_left.clear();
+                save(st);
+                readable(api, ai, sub);
+            }
         }
     }
-    Ok(())
+    for g in st.tools_given.clone() {
+        let here = (g.ai.clone(), g.sub.clone());
+        let stays = chosen.as_ref() == Some(&here);
+        let add = match &ours {
+            _ if !stays => "",
+            Some(m) if again || *m != g.api => m,
+            // As it is, or no tools to give now.
+            _ => continue,
+        };
+        let r = if is_own(st, &g.ai, &g.sub) || (!stays && g.api.is_empty()) || gone(api, &g) {
+            // Its own by now, never written, or deleted in Home Assistant.
+            forget(st, &here);
+            save(st);
+            continue;
+        } else {
+            let take = if g.api == add { "" } else { &g.api };
+            // Kept before: if Home Assistant's answer is lost, what was added is still known.
+            agent::swap_tools(api, (&g.ai, &g.sub), take, add, &mut || {
+                if stays && let Some(x) = st.tools_given.iter_mut().find(|x| **x == g) {
+                    x.api = add.into();
+                    save(st);
+                }
+            })
+        };
+        match r {
+            Ok(Step::Waits(server)) => waits = Some(server),
+            Ok(step) => {
+                // There already, and not by the body: the user's.
+                if !stays || (step == Step::Nothing && g.api != add) {
+                    forget(st, &here);
+                    save(st);
+                }
+                if step == Step::Done {
+                    let what = if stays { "given to" } else { "taken off" };
+                    log::info!(event = "ha_setup"; "the body's tools {what} an assistant of the user's");
+                    readable(api, &g.ai, &g.sub);
+                }
+            }
+            Err(e) => {
+                log::warn!(event = "ha_setup"; "the body's tools on an assistant of the user's: {e}");
+                if stays && again {
+                    failed = Some(e);
+                } else {
+                    let ai = seen.entry(&g.ai).map(|e| s(e, "title").to_string());
+                    waits = waits.or(ai);
+                }
+            }
+        }
+    }
+    failed.map_or(Ok(waits), Err)
+}
+
+fn forget(st: &mut State, (ai, sub): &(String, String)) {
+    st.tools_given.retain(|g| (&g.ai, &g.sub) != (ai, sub));
+}
+
+/// Its AI loads again after a write: until then it tells nothing, and takes nothing.
+fn readable(api: &mut dyn Api, ai: &str, sub: &str) {
+    let _ = repair::wait_for(api, 20, |api| {
+        sub_settings(api, ai, "conversation", sub)
+            .ok()
+            .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+    });
+}
+
+/// The agent, or its AI, was deleted in Home Assistant.
+fn gone(api: &mut dyn Api, g: &Given) -> bool {
+    let Ok((200, Value::Array(all))) = api.rest("GET", "/api/config/config_entries/entry", None)
+    else {
+        return false;
+    };
+    !all.iter().any(|e| s(e, "entry_id") == g.ai)
+        || agent::subentries(api, &g.ai).is_ok_and(|a| !a.contains(&g.sub))
+}
+
+/// "Unlink": the body's tools off every agent of the user's that it gave them to. What could not be
+/// done: the MCP entry has to stay, or those assistants would fail on every device of the house.
+pub(super) fn take_all_back(api: &mut dyn Api, st: &State) -> Vec<String> {
+    let mut left = Vec::new();
+    for g in &st.tools_given {
+        if g.api.is_empty() || is_own(st, &g.ai, &g.sub) || gone(api, g) {
+            continue;
+        }
+        match agent::swap_tools(api, (&g.ai, &g.sub), &g.api, "", &mut || {}) {
+            Ok(Step::Waits(server)) => left.push(format!("{server} is not loaded")),
+            Ok(_) => readable(api, &g.ai, &g.sub),
+            Err(e) => left.push(e),
+        }
+    }
+    left
 }

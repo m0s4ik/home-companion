@@ -23,6 +23,10 @@ impl Brain {
     /// The sentence of the turn `id` is carried out, if it is one for here. Waits for Home
     /// Assistant.
     pub fn do_directly(&self, id: u64) {
+        // Another assistant answers: what the voice does in the house is decided there.
+        if !self.own_agent() {
+            return;
+        }
         let _doing = lock(&self.directing);
         // The model was faster, or the turn is over.
         let Some(turn) = self
@@ -83,7 +87,11 @@ impl Brain {
 
     /// The actions, all to be done at once; or why the model should look at it.
     fn sure(&self, plain: &Plain, turn: Turn) -> Result<Vec<Action>, String> {
-        let facts = self.mem().list_context().map_err(|e| e.to_string())?;
+        // Off, the memory has no say here either.
+        let facts = match self.memory_on() {
+            true => self.mem().list_context().map_err(|e| e.to_string())?,
+            false => Vec::new(),
+        };
         if facts.iter().any(|f| plain.is_in(&f.text)) {
             return Err("a memory speaks of it".into());
         }

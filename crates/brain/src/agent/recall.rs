@@ -8,13 +8,18 @@ use super::*;
 /// The tools that are the memory: not offered, and refused, while it is off.
 const MEMORY_TOOLS: [&str; 4] = ["remember", "recall", "forget", "forget_all"];
 
+/// What the agent always knows then, in place of the facts: its instructions still name the tools.
+pub(super) const MEMORY_OFF_CONTEXT: &str = "Memory is switched off in the device's settings: you store and \
+     recall nothing. If asked to remember or recall, say so.";
+
 /// What they answer then (Home Assistant may still have the list from before).
 pub(super) const MEMORY_OFF: &str = "the memory is switched off in the device's settings: nothing was stored, \
      recalled or forgotten. Say so";
 
 impl Brain {
     /// The memory's switch (`memory` of `ha.token`). The body says it at every token: the same
-    /// again changes nothing, but is saved if it was not.
+    /// again changes nothing, but is saved if it was not. Off, the conversations still open are
+    /// closed unread: nothing said before is learned when it comes back on.
     pub fn set_memory(&self, on: bool) {
         let m = self.mem();
         let same = self.memory_on() == on;
@@ -34,6 +39,21 @@ impl Brain {
 
     pub fn memory_on(&self) -> bool {
         self.memory_on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Who answers on the device (`own_agent` of `ha.token`): its own agent, or an assistant of the
+    /// user's, whose commands are all its own.
+    pub fn set_own_agent(&self, own: bool) {
+        let was = self
+            .own_agent
+            .swap(own, std::sync::atomic::Ordering::Relaxed);
+        if was != own {
+            log::info!(event = "brain_agent", own = own; "{} answers on the device", if own { "its own agent" } else { "another assistant" });
+        }
+    }
+
+    pub(super) fn own_agent(&self) -> bool {
+        self.own_agent.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// This tool is the memory's, and the memory is off.

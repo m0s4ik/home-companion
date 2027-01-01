@@ -95,11 +95,12 @@ impl Brain {
     }
 
     /// `memory.context`: what the agent always knows, as the body publishes it in Home
-    /// Assistant. Nothing while the memory is off.
+    /// Assistant. While the memory is off only that it is, which is nobody's fact.
     pub fn memory_context(&self) -> Value {
         let m = self.mem();
         if !self.memory_on() {
-            return json!({"text": "", "shown": 0, "active": 0, "rev": m.facts_rev()});
+            let text = super::recall::MEMORY_OFF_CONTEXT;
+            return json!({"text": text, "shown": 0, "active": 0, "rev": m.facts_rev()});
         }
         let (text, shown, active) = m
             .context(self.cfg.memory.context_chars())
