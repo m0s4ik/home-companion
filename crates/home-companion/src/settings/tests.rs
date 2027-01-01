@@ -666,6 +666,14 @@ fn lists_and_calendars_round_trip() {
     };
     s.save_assistant(&c);
     assert_eq!(s.assistant(), c);
+    let other = crate::ha::setup::Choice {
+        assistant: "01PIPELINE".into(),
+        ..c.clone()
+    };
+    s.save_assistant(&other);
+    assert_eq!(s.assistant(), other);
+    s.forget_assistant();
+    assert_eq!(s.assistant(), c, "the rest stays");
     assert_eq!(s.lists(), Vec::<String>::new());
     assert_eq!(s.calendars(), ["calendar.family"]);
     let _ = std::fs::remove_dir_all(&dir);

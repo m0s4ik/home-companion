@@ -32,7 +32,7 @@ pub struct Demo {
     pub night: bool,
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set"… 7 = its Settings row, with
-    /// something to fix.
+    /// something to fix, 8 = another assistant.
     pub ha: u8,
     /// Home Assistant answers but does not find the satellite.
     pub lost: bool,
@@ -142,7 +142,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 288] = [
+pub const DEMO_STATES: [&str; 290] = [
     "home",
     "cards",
     "cards-setup",
@@ -195,6 +195,8 @@ pub const DEMO_STATES: [&str; 288] = [
     "ha-fix",
     "ha-left",
     "ha-pick",
+    "ha-pick-assistant",
+    "ha-assistant",
     "ha-pick-model",
     "ha-pick-model-free",
     "ha-model-refused",
@@ -1319,6 +1321,15 @@ impl Demo {
             "ha-pick-voice" => Demo {
                 pick: "voice",
                 ..page("ha-pick")
+            },
+            "ha-pick-assistant" => Demo {
+                pick: "assistant",
+                ..page("ha-pick")
+            },
+            // One of the user's answers, without the device's tools.
+            "ha-assistant" => Demo {
+                ha: 8,
+                ..page("ha")
             },
             "ha-pick-model" => Demo {
                 pick: "model",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
+mod assistant;
 mod choices;
 mod fake_ha;
 mod moved;

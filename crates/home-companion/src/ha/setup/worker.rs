@@ -15,6 +15,7 @@ pub enum SetupCmd {
     /// "Repair" on a row.
     RepairRow(String),
     /// A choice on the screen: its kind ("ai", "stt", "tts") and what was picked; then a repair.
+    /// "assistant": before the first setup only kept, for it to find.
     /// "room": only the room ([`choose_room`]), no repair; "model": only the agent's model
     /// ([`model`]), then a check.
     Choose(String, String),
@@ -43,7 +44,7 @@ pub enum SetupEvent {
     Busy(bool),
     Rows(Vec<Row>),
     /// What may be chosen on the screen, and what is in use.
-    Choices(Choices),
+    Choices(Box<Choices>),
     /// A run ended badly: the locale key of the reason, and its error.
     Failed(String),
     /// After a check by itself: something needs the user (a home card).
@@ -167,7 +168,7 @@ fn send_choices(cfg: &SetupConfig, ev: &Sender<SetupEvent>, c: Choices) {
     {
         log::warn!(event = "ha_setup"; "{}: {e}", super::super::tts::TARGET_FILE);
     }
-    let _ = ev.send(SetupEvent::Choices(c));
+    let _ = ev.send(SetupEvent::Choices(Box::new(c)));
 }
 
 /// A check's outcome told to the core, and kept.
@@ -383,8 +384,20 @@ pub(super) fn run(
                     let _ = ev.send(if renamed {
                         SetupEvent::Renamed(new_name(&body.name, &before, &cfg.settings))
                     } else {
-                        SetupEvent::Choices(choices(&mut api, &st, &body)?)
+                        SetupEvent::Choices(Box::new(choices(&mut api, &st, &body)?))
                     });
+                }
+                SetupCmd::Choose(kind, id)
+                    if kind == "assistant" && (st.room_locked || !st.configured) =>
+                {
+                    if st.room_locked {
+                        log::warn!(event = "ha_setup"; "only its own room: no other assistant");
+                    } else {
+                        choose(&mut api, &mut st, &mut body.choice, kind, id)?;
+                        cfg.settings.save_assistant(&body.choice);
+                        let _ = st.save(&cfg.state_file);
+                    }
+                    send_choices(&cfg, &ev, choices(&mut api, &st, &body)?);
                 }
                 SetupCmd::Models => match choices_asked(&mut api, &st, &body, true) {
                     Ok(c) => send_choices(&cfg, &ev, c),
@@ -423,6 +436,11 @@ pub(super) fn run(
                         SetupCmd::RepairSeal(_) => Scope::Seal,
                         _ => Scope::Missing,
                     };
+                    if other::back_to_own(&mut st, &mut body.choice, &scope) {
+                        cfg.settings.save_assistant(&body.choice);
+                        let _ = st.save(&cfg.state_file);
+                        log::info!(event = "ha_setup"; "only its own room: back to the body's assistant");
+                    }
                     let ev2 = ev.clone();
                     let mut progress = move |rows: &[Row]| {
                         let _ = ev2.send(SetupEvent::Rows(rows.to_vec()));
@@ -467,6 +485,7 @@ pub(super) fn run(
                     if let Some(dir) = cfg.state_file.parent() {
                         let _ = super::super::tts::TtsTarget::publish(dir, None);
                     }
+                    cfg.settings.forget_assistant();
                     cfg.auth.unlink();
                     let _ = ev.send(SetupEvent::Unlinked);
                 }
@@ -486,6 +505,7 @@ pub(super) fn run(
             if cmd == SetupCmd::Unlink {
                 // Home Assistant away: the link goes anyway (what was made stays, listed in
                 // the log), so the user is never stuck.
+                cfg.settings.forget_assistant();
                 cfg.auth.unlink();
                 let _ = ev.send(SetupEvent::Unlinked);
             }
@@ -623,14 +643,14 @@ pub(super) fn background(
         if at_start {
             follow_tools(&mut api, st, &brain)?;
         }
-        if at_start {
+        if at_start && !body.other() {
             match refresh_prompt(&mut api, st, &body) {
                 Ok(Step::Waits(server)) => st.wait_for(server),
                 Ok(_) => {}
                 Err(e) => log::warn!(event = "ha_setup"; "agent instructions: {e}"),
             }
         }
-        if at_start && !st.pipeline.is_empty() {
+        if at_start && !st.pipeline.is_empty() && !body.other() {
             match read(&mut api).and_then(|seen| refresh_speech(&mut api, &seen, st, &body)) {
                 Ok(true) => {
                     if let Err(e) = st.save(&cfg.state_file) {
@@ -664,6 +684,11 @@ fn try_agent_again(cfg: &SetupConfig, st: &mut State) {
     let r = body_of(cfg).and_then(|body| {
         let mut api = connect(cfg)?;
         let seen = read(&mut api)?;
+        if body.other() {
+            let r = other::give_tools(&mut api, &seen, st, &body);
+            save(st);
+            return r;
+        }
         if agent_of(&seen, st, &body).is_none() {
             // Gone meanwhile: a repair makes another, up to date.
             st.agent_waits.clear();

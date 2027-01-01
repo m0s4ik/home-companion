@@ -296,6 +296,8 @@ pub struct HaPageView {
     pub done: bool,
     /// The choices (kind, label, the one in use): the AI, speech-to-text, voice.
     pub picks: Vec<(String, String, String)>,
+    /// The assistant may not be chosen now ("only its own room").
+    pub assistant_fixed: bool,
     /// What the setup is doing right now (the pop-up while busy; "" = "a few seconds").
     pub step: String,
     /// The working pop-up is up: a run the user asked for.

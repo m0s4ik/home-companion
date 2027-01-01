@@ -257,10 +257,19 @@ pub(super) fn subentries(api: &mut dyn Api, ai: &str) -> Result<Vec<String>, Str
         .collect())
 }
 
+/// The tools of the MCP integrations there are, without the one the body left to another.
+pub(super) fn mcp_apis(seen: &Seen, st: &State) -> Vec<String> {
+    seen.entries
+        .iter()
+        .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
+        .map(|e| mcp_api(s(e, "entry_id")))
+        .collect()
+}
+
 /// The body's tools attached to the agent, the rest of its settings kept: "Repair" on its row,
 /// or the MCP integration was made again. The tools of MCP integrations that are gone go
 /// (`mcps`: the ones there are), or Home Assistant refuses the settings.
-fn add_tools(
+pub(super) fn add_tools(
     api: &mut dyn Api,
     ai: &str,
     sub: &str,
@@ -356,12 +365,7 @@ pub(super) fn agent_to_date(
 ) -> Result<(), String> {
     let (ai, sub) = (st.ai_entry.clone(), st.agent_sub.clone());
     if st.retool {
-        let mcps: Vec<String> = seen
-            .entries
-            .iter()
-            .filter(|e| s(e, "domain") == "mcp" && s(e, "entry_id") != st.mcp_left)
-            .map(|e| mcp_api(s(e, "entry_id")))
-            .collect();
+        let mcps = mcp_apis(seen, st);
         if let Step::Waits(server) = add_tools(api, &ai, &sub, &st.mcp_entry, &mcps)? {
             st.wait_for(server);
             save(st);

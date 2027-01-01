@@ -23,7 +23,8 @@
 //! body made it); an AI with speech-to-text or voice entities of its own preselects them. The
 //! voice engine's voices (`tts/engine/voices`) may be chosen too; until one is, a voice engine the
 //! body puts in speaks with the character's preferred voice when it has one. The model of the
-//! agent is chosen too, from its own form ([`model`]).
+//! agent is chosen too, from its own form ([`model`]). Or another assistant of Home Assistant's
+//! answers on the device, and then none of this is made or changed ([`other`]).
 //!
 //! The Wyoming and the MCP integration hold the body's address: when they point at another one
 //! (the device installed again, a new lease), the run brings them here, whoever made them
@@ -56,6 +57,7 @@ mod api;
 mod check;
 mod choices;
 pub mod model;
+mod other;
 mod repair;
 pub mod seal;
 mod worker;
@@ -212,6 +214,10 @@ pub struct State {
     /// The room chosen on the screen as last given to the satellite's device: once, a later change
     /// made in Home Assistant stays.
     pub applied_room: String,
+    /// The assistant chosen on the screen as last put on the satellite (empty = the body's own):
+    /// once, likewise; and its name, for when it is deleted in Home Assistant.
+    pub applied_assistant: String,
+    pub assistant_name: String,
     /// The AI task entity the body made Home Assistant's preferred one (none was): it follows
     /// the chosen AI while it is still the preferred one, and goes with "Unlink".
     pub ai_task_set: String,
@@ -253,6 +259,8 @@ pub struct Choice {
     pub stt: String,
     pub tts: String,
     pub voice: String,
+    /// The pipeline that answers on the device; empty = the body's own, made for it.
+    pub assistant: String,
     /// The area the device is in; chosen, it is kept apart ([`crate::settings::Room`]).
     pub room: String,
 }
@@ -275,6 +283,10 @@ pub struct Choices {
     pub voice: Vec<Pick>,
     /// The areas of Home Assistant.
     pub room: Vec<Pick>,
+    /// The assistants: first the body's own (no id, no name: the screen has words for it).
+    pub assistant: Vec<Pick>,
+    /// The name of the one chosen, also when it cannot be chosen any more.
+    pub assistant_name: String,
     /// The model of the body's agent (None: no agent, or its form tells nothing of one).
     pub model: Option<Box<model::Model>>,
     /// In use: `voice` empty = the engine's default timbre.
@@ -284,10 +296,11 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// The options of one kind ("room", "ai", "model", "stt", "tts", "voice").
+    /// The options of one kind ("room", "assistant", "ai", "model", "stt", "tts", "voice").
     pub fn of(&self, kind: &str) -> &[Pick] {
         match kind {
             "room" => &self.room,
+            "assistant" => &self.assistant,
             "ai" => &self.ai,
             "model" => self.model.as_ref().map_or(&[], |m| &m.offered),
             "stt" => &self.stt,
@@ -300,6 +313,7 @@ impl Choices {
     pub fn current_of(&self, kind: &str) -> &str {
         match kind {
             "room" => &self.current.room,
+            "assistant" => &self.current.assistant,
             "ai" => &self.current.ai,
             "model" => self.model.as_ref().map_or("", |m| &m.now),
             "stt" => &self.current.stt,
@@ -308,8 +322,11 @@ impl Choices {
         }
     }
 
-    /// The name of what is in use of one kind ("" = none).
+    /// The name of what is in use of one kind ("" = none; the assistant: the body's own).
     pub fn current_name(&self, kind: &str) -> String {
+        if kind == "assistant" {
+            return self.assistant_name.clone();
+        }
         let id = self.current_of(kind);
         self.of(kind)
             .iter()
@@ -320,7 +337,7 @@ impl Choices {
 }
 
 /// The kinds of choice, in screen order.
-pub const CHOICES: [&str; 6] = ["room", "ai", "model", "stt", "tts", "voice"];
+pub const CHOICES: [&str; 7] = ["room", "assistant", "ai", "model", "stt", "tts", "voice"];
 
 /// Home Assistant's own addresses, from its network adapters (`network`, admin only): the
 /// enabled ones (all of them when none is), never loopback. Empty when it cannot tell.
@@ -462,6 +479,11 @@ pub struct Body {
 }
 
 impl Body {
+    /// Another assistant than the body's own was chosen on the screen ([`other`]).
+    fn other(&self) -> bool {
+        !self.choice.assistant.is_empty()
+    }
+
     pub fn mcp_url(&self) -> String {
         let host = if self.host.contains(':') {
             format!("[{}]", self.host)

@@ -335,6 +335,7 @@ pub fn ha_setup(cfg: &Config, action: &str, row: Option<&str>) -> Result<(), Str
             }
             let _ = std::fs::remove_file(&sc.state_file);
             drop(api);
+            sc.settings.forget_assistant();
             auth.unlink();
             println!("unlinked");
         }

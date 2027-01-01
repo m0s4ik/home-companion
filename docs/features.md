@@ -674,6 +674,13 @@ setup again and redoes what is missing; **Unlink** takes away what the device ad
 installed again finds its old entries there: [what it does with them, and when to remove one by
 hand](../packaging/INSTALL.md).
 
+**Assistant** (preview) says who answers on the device: Alfred, made for it, or one of the assistants you already have
+in Home Assistant. With one of yours Alfred keeps his look, his sounds and what he does without Home Assistant; the AI
+and the voice are your assistant's, and what the voice may do in the house is decided in Home Assistant. If its agent
+lacks this device's tools (reminders, lists, the intercom) the page says so, and when the agent belongs to an AI
+integration **Repair** adds them, nothing else of it changed. Alfred's own assistant stays as it was, and choosing it
+again brings it back. "Only its own room" needs Alfred's own.
+
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the
 [OpenAI with Token & Cost Tracking](https://github.com/m0s4ik/ha-openai-usage) integration.
