@@ -127,13 +127,15 @@ fn clean(args: &Value) -> Result<Value, String> {
     for (i, v) in list(args, "steps", MAX_STEPS)?.iter().enumerate() {
         let what = format!("step {}", i + 1);
         let mut one = json!({"text": needed(v.get("text"), &format!("{what}, text"), MAX_STEP)?});
+        // Asked of every step, 0 for none: left to choose, the models leave it out of them all.
         match v.get("minutes") {
             None | Some(Value::Null) => {}
             Some(m) => match m.as_i64() {
+                Some(0) => {}
                 Some(m) if (1..=MAX_MINUTES).contains(&m) => one["minutes"] = json!(m),
                 _ => {
                     return Err(format!(
-                        "{what}, minutes: a whole number from 1 to {MAX_MINUTES}, or leave it out"
+                        "{what}, minutes: a whole number up to {MAX_MINUTES}, 0 for none"
                     ));
                 }
             },
@@ -167,6 +169,10 @@ mod tests {
         let mut want = recipe();
         want.as_object_mut().unwrap().remove("action");
         assert_eq!(clean(&recipe()).unwrap(), want);
+        // 0 minutes are no timer, as none.
+        let mut zero = recipe();
+        zero["steps"][1]["minutes"] = json!(0);
+        assert_eq!(clean(&zero).unwrap(), want);
     }
 
     #[test]
@@ -193,8 +199,11 @@ mod tests {
             |r| r["steps"][1]["text"] = json!("x".repeat(401)),
             "step 2, text: 401",
         );
-        for bad in [json!(0), json!(601), json!(1.5), json!("ten")] {
-            refused(|r| r["steps"][0]["minutes"] = bad.clone(), "from 1 to 600");
+        for bad in [json!(-1), json!(601), json!(1.5), json!("ten")] {
+            refused(
+                |r| r["steps"][0]["minutes"] = bad.clone(),
+                "up to 600, 0 for none",
+            );
         }
         // Exactly at the limits it passes.
         let mut r = recipe();

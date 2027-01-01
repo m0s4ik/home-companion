@@ -150,8 +150,8 @@ impl Brain {
                           through a carbonara'. action show: write the whole recipe yourself, in the \
                           user's language, and call this once. Amounts as text ('320 g', 'a pinch'). \
                           Many short steps, each better under 150 characters, one thing to do in each, plain sentences without numbers \
-                          in front. minutes only in a step where one waits (cooking, resting). Then \
-                          say only the sentence in `say`: never read out ingredients or steps. A new \
+                          in front. A step whose text says a time ('cook for 9-10 minutes') has them in \
+                          minutes too: the device makes a timer of them. Then say only the sentence in `say`: never read out ingredients or steps. A new \
                           recipe takes the place of the one open. action next or back: the step after or \
                           before the one on the screen ('what now?', 'and then?', 'the step before'); \
                           never call show again to change step. action close: takes it off the \
@@ -180,9 +180,9 @@ impl Brain {
                             "type": "object",
                             "properties": {
                                 "text": {"type": "string", "description": "at most 400 characters, better under 150"},
-                                "minutes": {"type": "integer", "description": "how long to wait, 1 to 600; omit when there is no waiting"}
+                                "minutes": {"type": "integer", "description": "for the step's timer: the minutes its text says (the lower number of a range), up to 600; 0 when it says none"}
                             },
-                            "required": ["text"]
+                            "required": ["text", "minutes"]
                         }
                     }
                 }),
