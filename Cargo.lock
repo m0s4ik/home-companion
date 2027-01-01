@@ -326,7 +326,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "alsa",
  "cpal",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "brain"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "httpd",
  "libc",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "character"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "png",
  "serde",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "home-companion"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "alsa",
  "audio",
@@ -1893,7 +1893,7 @@ checksum = "48ce8546b993eaf241d69ded33b1be6d205dd9857ec879d9d18bd05d3676e144"
 
 [[package]]
 name = "httpd"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 
 [[package]]
 name = "hybrid-array"
@@ -2683,7 +2683,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "locale"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "character",
  "serde",
@@ -3435,7 +3435,7 @@ dependencies = [
 
 [[package]]
 name = "panel"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "httpd",
  "serde_json",
@@ -3869,7 +3869,7 @@ dependencies = [
 
 [[package]]
 name = "reflex"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "libc",
  "serde",
@@ -4085,7 +4085,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "safety"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "serde",
 ]
@@ -4138,7 +4138,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "sendspin"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -5361,7 +5361,7 @@ dependencies = [
 
 [[package]]
 name = "wakeword"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "cc",
  "hound",
@@ -5624,7 +5624,7 @@ dependencies = [
 
 [[package]]
 name = "webview-fake"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "drm",
  "gbm",
@@ -5634,7 +5634,7 @@ dependencies = [
 
 [[package]]
 name = "webview-proto"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
@@ -5642,7 +5642,7 @@ dependencies = [
 
 [[package]]
 name = "webview-viewer"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "drm",
  "gbm",
@@ -6127,7 +6127,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wyoming"
-version = "0.10.0-rc1"
+version = "0.10.0-rc2"
 dependencies = [
  "hound",
  "log",
