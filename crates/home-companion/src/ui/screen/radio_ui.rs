@@ -23,7 +23,7 @@ use slint::Timer;
 
 use super::{Screen, Ui};
 use crate::core::UiEvent;
-use crate::radio::{Command, Event, Refusal, Station, Status};
+use crate::radio::{Command, Event, PlayState, Refusal, Station, Status};
 use crate::ui::radio_view::{self, RadioSource, StationList};
 use crate::ui::widgets::{Kind as WidgetKind, Page};
 
@@ -144,7 +144,8 @@ impl<S: Screen> Ui<S> {
             Event::Status(s) => {
                 {
                     let mut r = self.radio.borrow_mut();
-                    if let Some(s) = &s {
+                    // As the radio keeps it: the last one heard, not one that never opened.
+                    if let Some(s) = s.as_ref().filter(|s| s.state == PlayState::Playing) {
                         r.last = Some(s.station.clone());
                     }
                     r.status = s;

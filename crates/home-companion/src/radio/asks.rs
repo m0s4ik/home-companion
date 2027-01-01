@@ -88,8 +88,9 @@ const GENERIC: [&str; 8] = [
 ];
 
 /// How well a station's name answers what was asked (lower is better; None: not at all):
-/// the same words (0), the same letters without spaces ("dee jay" = "deejay", 1), every word
-/// asked in the name ("jazz" in "Jazz Example", 2), every word of the name in what was asked
+/// the same words (0), the same letters without spaces ("dee jay" = "deejay", 1), a name that
+/// begins so ("radio 24" for "Radio 24 News", "lo-fi" for "Lofi Example", 2), every word asked
+/// somewhere in the name ("24" in "Jazz 24", 3), every word of the name in what was asked
 /// ("example fm tonight" for "Example FM", 3; the longer name first among those; only for a
 /// name with a word of its own, not one of [`GENERIC`] only).
 fn rank(asked: &[String], name: &[String]) -> Option<u16> {
@@ -100,8 +101,10 @@ fn rank(asked: &[String], name: &[String]) -> Option<u16> {
         Some(0)
     } else if asked.concat() == name.concat() {
         Some(1)
-    } else if asked.iter().all(|w| name.contains(w)) {
+    } else if (1..name.len()).any(|n| name[..n].concat() == asked.concat()) {
         Some(2)
+    } else if asked.iter().all(|w| name.contains(w)) {
+        Some(3)
     } else if name.iter().all(|w| asked.contains(w))
         && name.iter().any(|w| !GENERIC.contains(&w.as_str()))
     {
@@ -113,10 +116,17 @@ fn rank(asked: &[String], name: &[String]) -> Option<u16> {
 
 /// The favourite a spoken name means: the best [`rank`], ties to the favourites' order.
 pub fn match_favourite<'a>(favourites: &'a [Station], name: &str) -> Option<&'a Station> {
+    best_match(favourites, name, true)
+}
+
+/// The best [`rank`], ties to the list's order; `begins`: a name that begins with what was asked
+/// comes before one that has it somewhere.
+fn best_match<'a>(list: &'a [Station], name: &str, begins: bool) -> Option<&'a Station> {
     let asked = name_words(name);
     let mut best: Option<(u16, &Station)> = None;
-    for s in favourites {
-        if let Some(r) = rank(&asked, &name_words(&s.name))
+    for s in list {
+        if let Some(r) =
+            rank(&asked, &name_words(&s.name)).map(|r| if r == 2 && !begins { 3 } else { r })
             && best.is_none_or(|(b, _)| r < b)
         {
             best = Some((r, s));
@@ -126,10 +136,11 @@ pub fn match_favourite<'a>(favourites: &'a [Station], name: &str) -> Option<&'a 
 }
 
 /// The station to play from the directory's answer (most voted first): the best match of the
-/// name, ties to the directory's order; a list without any match: the first one (the directory
+/// name, ties to the directory's order ("radio 1": the most voted that has it, wherever in its
+/// name); a list without any match: the first one (the directory
 /// found it by the name already).
 pub fn pick_found<'a>(found: &'a [Station], name: &str) -> Option<&'a Station> {
-    match_favourite(found, name).or_else(|| found.first())
+    best_match(found, name, false).or_else(|| found.first())
 }
 
 // ---- doing it ------------------------------------------------------------------------------
@@ -326,6 +337,13 @@ mod tests {
         assert_eq!(m("rock"), None);
         assert_eq!(m(""), None);
         assert_eq!(match_favourite(&[], "jazz"), None);
+        // The one that begins with what was said, not the first that has it somewhere.
+        let numbers = [st("Lofi 24/7"), st("Radio 24 News"), st("Example 24")];
+        let n = |n: &str| match_favourite(&numbers, n).map(|s| s.name.as_str());
+        assert_eq!(n("Radio 24"), Some("Radio 24 News"));
+        assert_eq!(n("lo-fi"), Some("Lofi 24/7"));
+        assert_eq!(n("7"), Some("Lofi 24/7"));
+        assert_eq!(n("lo"), None, "not half a word");
         // A name of generic words only does not take a request that names others (m11).
         let generic = [st("Radio FM"), st("Example FM")];
         let g = |n: &str| match_favourite(&generic, n).map(|s| s.name.as_str());
@@ -349,6 +367,11 @@ mod tests {
             "Example Rock"
         );
         assert_eq!(pick_found(&[], "jazz"), None);
+        let voted = [st("Example Radio 1"), st("Radio 1 Rock")];
+        assert_eq!(
+            pick_found(&voted, "radio 1").unwrap().name,
+            "Example Radio 1"
+        );
     }
 
     /// A radio with a fake curl: the directory answers a search for "jazz" with one Ogg
@@ -482,6 +505,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         std::fs::remove_file(dir.join("fail")).unwrap();
+        // It never played: it is not the last one heard.
+        let last = || crate::settings::Settings::in_dir(&dir).radio_last();
+        assert_eq!(last(), None);
         // The command reaches the core later than the brain looks.
         let rc = r.clone();
         let act = move |c| {
@@ -495,6 +521,12 @@ mod tests {
         for ask in [Ask::Play(None), Ask::Play(Some("example fm".into()))] {
             let a = answer(&r, &ask, &act, &|_| false, waits);
             assert_eq!(a["playing"], "Radio Example FM", "{ask:?}: {a}");
+            // Written just after "playing" is told.
+            let t0 = Instant::now();
+            while last().is_none() && t0.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(last().as_ref(), Some(&fav));
             std::fs::write(dir.join("fail"), "").unwrap();
             r.command(Command::Stop);
             r.command(Command::PlayStation(fav.clone()));

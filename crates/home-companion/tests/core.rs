@@ -1788,6 +1788,11 @@ fn the_radio_is_the_music_until_airplay_starts() {
         .expect("the radio on the music page, named by the station");
     assert!(n.playing);
     assert!(sounding(true));
+    // The last one heard, once it is heard: "playing" is told from the connection on.
+    let t0 = std::time::Instant::now();
+    while settings.radio_last().is_none() && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(
         settings.radio_last().unwrap().url,
         "http://radio.example/live"

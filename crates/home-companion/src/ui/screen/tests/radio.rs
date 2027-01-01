@@ -490,3 +490,26 @@ fn the_music_s_timer_on_the_radio_and_music_pages() {
     assert_eq!(tap(header.0, header.1), []);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The page of a silent radio shows the station its play key plays: the last one heard, not one
+/// that never opened.
+#[test]
+fn a_station_that_never_played_is_not_the_last_one() {
+    use crate::radio::{Event, Failure, PlayState};
+    let (ui, dir, _rx) = headless_ui_rx("radio-last");
+    let heard = samples::radio_status(&ui.locale.borrow().clone());
+    let mut dead = heard.clone();
+    dead.station.name = "Example Dead".into();
+    for state in [
+        PlayState::Connecting { attempt: 0 },
+        PlayState::Failed(Failure::Http(451)),
+    ] {
+        ui.on_radio_event(Event::Status(Some(heard.clone())));
+        dead.state = state;
+        ui.on_radio_event(Event::Status(Some(dead.clone())));
+        ui.on_radio_event(Event::Status(None));
+        assert_eq!(ui.radio.borrow().last.as_ref(), Some(&heard.station));
+    }
+    drop(ui);
+    let _ = std::fs::remove_dir_all(&dir);
+}
