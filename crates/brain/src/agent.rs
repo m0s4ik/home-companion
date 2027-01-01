@@ -118,6 +118,8 @@ pub struct Brain {
     clips: crate::intercom::Clips,
     /// This device's satellite, its room and when it was asked.
     own_room: Mutex<Option<(String, String, std::time::Instant)>>,
+    /// The voice satellites as Home Assistant last said them: the body asks again when they change.
+    house: Mutex<Option<crate::intercom::Satellites>>,
     /// When the commands for later are looked at next (seconds; 0 = as soon as Home Assistant is
     /// known): see [`Brain::later_pass`].
     later_look_at: Mutex<i64>,
@@ -686,6 +688,7 @@ impl Brain {
             timer_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
+            house: Mutex::new(None),
             later_look_at: Mutex::new(0),
             later_making: Mutex::new(()),
             directing: Mutex::new(()),
