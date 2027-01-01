@@ -610,16 +610,22 @@ radio tonight") is not a command.
 **The news** (in preview): "the news", "play the news" (in Italian "le notizie", "il giornale radio", "dimmi le notizie")
 play the latest bulletin of a newsroom's podcast, then the station that was on comes back; "stop" ends them, and nothing
 comes back. Longer requests, and the other languages, go to Home Assistant's agent. The source is the first of the
-language until another is chosen, in **News** on the Stations page or in the browser panel's Radio editor, which also
-takes the address of any podcast feed (RSS) with audio the device plays (MP3, Ogg, FLAC; not `.m4a`):
+language until another is chosen, in **News bulletin** on the Stations page or in the browser panel's Radio editor, which
+also takes the address of any podcast feed (RSS) with audio the device plays (MP3, Ogg, FLAC; not `.m4a`):
 
 | Language | Sources |
 |---|---|
-| English | NPR News Now (5 min), RNZ News (6 min), BBC Global News Podcast (about half an hour) |
+| English | NPR News Now (5 min), RNZ News (6 min) |
 | Italian | Sky TG24 (3 min), Giornale radio RDS (2 min) |
 | German | Deutschlandfunk (5 min), tagesschau in 100 Sekunden (2 min) |
 | Dutch | NU.nl (2 min) |
 | Japanese | NHKラジオニュース (5 min) |
+
+A bulletin more than six hours old plays with its time, said and shown; one more than a day old does not play, and the
+device says that there is no recent bulletin. Other music goes on until the bulletin is there; with none within 15
+seconds, the device says that it cannot get the news. "What's in the news?" plays the bulletin; a question about one
+subject ("who won the election?") the agent answers like any other. With the radio off, these phrases go to Home
+Assistant.
 
 One music at a time: the last one started, of a station, AirPlay and Music Assistant, ends the other.
 
@@ -630,10 +636,11 @@ One music at a time: the last one started, of a station, AirPlay and Music Assis
 
 **Privacy**: nothing is asked of anyone until the radio is used. Then the directory sees your searches and your home's
 IP address, the station's server sees your IP address while it plays, and the directory counts a click for a station
-when it starts (that is how its popularity list works). The news' source sees your IP address when the news are asked, and
-so do the services its feed sends the audio through. An address added by hand, or a station's redirect, makes the
-device open that address, also one inside your home network; only devices let into the browser panel can add
-addresses.
+when it starts (that is how its popularity list works). The news' source sees your IP address when the news is asked for,
+and so do the services its feed sends the audio through; for the sources above, all of it goes over https and nothing is
+asked of an address of your home network. An address added by hand (a station, or a podcast's feed and the audio
+it names), or a station's redirect, makes the device open that address, also one inside your home network; only
+devices let into the browser panel can add addresses.
 
 **Formats**: MP3, AAC, Ogg Vorbis and FLAC streams play. AAC+ (HE-AAC), Opus and HLS streams (`.m3u8`) do not:
 stations the directory lists in those formats are left out of the searches, and a stream that turns out to be one

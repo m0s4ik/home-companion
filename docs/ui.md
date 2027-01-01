@@ -391,7 +391,7 @@ its ring and the gold fill) and No stays a target that wins.
 - **Stations** (`page == "stations"`, from the Radio page and from Settings → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
-  favourite, a tap adds or removes it). A tap on a row plays it. Between the chips and the list, a row **News** with
+  favourite, a tap adds or removes it). A tap on a row plays it. Between the chips and the list, a row **News bulletin** with
   its source opens the News page. The country comes from the time zone's country in
   tzdata's `zone.tab`, else the locale's region; the chip says "Your country" (no table of country names), and
   without a country it is "Popular" (the most voted everywhere). Lists come from Radio Browser through the core
@@ -400,9 +400,10 @@ its ring and the gold fill) and No stays a target that wins.
   failed with **Try again**. 24 favourites at most: the heart then says so in a short line for 4 s.
   Radio and Stations stay while the radio plays (as the Music page with music on); else, left alone, they go home
   after a minute.
-- **News** (`page == "news"`, from Stations, in preview): a line that says how to ask, the sources as check rows (a feed typed in
+- **News bulletin** (`page == "news"`, from Stations, in preview): a line that says how to ask, the sources as check rows (a feed typed in
   the browser panel first, then the language's, then the others with their language; "about 3 min"), and at the bottom
-  **Listen**, or **Stop** with the bulletin's title while the news are on. It stays as Radio and Stations do.
+  **Listen**, or **Stop** with the bulletin's title while it is on (after it "from 14:06 yesterday", for one more than six
+  hours old). It stays as Radio and Stations do.
 - **Screen mirroring** (AirPlay from a phone or a tablet, `page == "mirror"`, `crates/home-companion/src/ui/mirror.rs`):
   opens by itself when a session starts (over any page; Home Assistant's view and the control centre close) and
   closes back to that page when it ends. The sender's video centred on the character's background, as large as it
