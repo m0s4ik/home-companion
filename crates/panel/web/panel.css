@@ -574,6 +574,8 @@ body.out .toast { left: 50%; max-width: calc(100vw - 32px); }
 .hits .add.have { padding: 0 9px; }
 .group.mine .row { gap: 10px; padding-left: 6px; }
 .group.mine .row.playing .txt b { color: var(--accent); }
+.newsrow { display: flex; gap: 8px; }
+.newsrow select { flex: 1; min-width: 0; }
 .byhand { margin-top: 14px; }
 .byhand > .btn.inl { padding: 0 6px; color: var(--accent); }
 .byhand > .btn.inl svg.i { width: 18px; height: 18px; }

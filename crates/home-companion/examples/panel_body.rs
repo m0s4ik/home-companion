@@ -702,6 +702,9 @@ impl PanelHost for Demo {
             *self.sounds.borrow_mut() = v;
         }
     }
+    fn news_source(&self) -> Option<home_companion::radio::news::Source> {
+        home_companion::radio::news::source(self.settings.news_source(), "en")
+    }
     fn radio_do(&self, c: RadioCommand) {
         eprintln!("radio: {c:?}");
         if let Some(v) =
@@ -717,9 +720,17 @@ impl PanelHost for Demo {
                         state: PlayState::Connecting { attempt: 0 },
                         artist: String::new(),
                         title: String::new(),
+                        news: false,
                     },
                     Instant::now(),
                 ))
+            }
+            RadioCommand::News => {
+                let l = locale::load_or_english(&locale::repo_locales(), "en").expect("locales");
+                *self.radio.borrow_mut() = samples::news_status(&l).map(|s| (s, Instant::now()));
+            }
+            RadioCommand::NewsSource(s) => {
+                self.settings.save_news_source(&s);
             }
             RadioCommand::Stop => *self.radio.borrow_mut() = None,
             _ => {}

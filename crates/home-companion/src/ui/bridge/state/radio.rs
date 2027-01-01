@@ -53,6 +53,22 @@ macro_rules! methods {
             to.set_stations_state(p.state.as_str().into());
             to.set_stations_rows(model!(rows));
         }
+        fn set_news(&self, source: &str, rows: &[radio_view::NewsRow], on: bool, line: &str) {
+            let to = self.global::<$m::RadioState>();
+            let rows: Vec<$m::NewsRow> = rows
+                .iter()
+                .map(|r| $m::NewsRow {
+                    key: r.key.as_str().into(),
+                    name: r.name.as_str().into(),
+                    detail: r.detail.as_str().into(),
+                    on: r.on,
+                })
+                .collect();
+            to.set_news_source(source.into());
+            to.set_news_rows(model!(rows));
+            to.set_news_on(on);
+            to.set_news_line(line.into());
+        }
         fn set_radio_notice(&self, line: &str) {
             self.global::<$m::RadioState>()
                 .set_radio_notice(line.into());

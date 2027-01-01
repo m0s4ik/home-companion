@@ -515,6 +515,9 @@ pub struct Core {
     /// A short notice about the question ("Chiudo …", "Va bene, lascio stare") awaited from
     /// the voice: played when it comes in time, in any phase but a ringing bell.
     notice_wait: Option<(u64, Instant)>,
+    /// The news were asked by voice, and could not be had: said when the answer is over.
+    news_by_voice: bool,
+    news_sorry: bool,
     /// A spoken yes to that question was received: its commands run then, unless a no comes
     /// first (the stop word listens meanwhile).
     confirming: Option<(i64, Instant)>,
@@ -692,6 +695,8 @@ impl Core {
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
+            news_by_voice: false,
+            news_sorry: false,
             confirming: None,
             dinged: None,
             run: None,
@@ -1411,6 +1416,7 @@ impl Core {
         }
         self.sendspin_expire(now);
         self.music_timer_ends();
+        self.news_sorry_step();
         self.morning_tick();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(

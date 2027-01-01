@@ -557,6 +557,36 @@ impl Settings {
         }
     }
 
+    /// Where the news come from (`[news] source`, and the feed's own name for an address typed by
+    /// hand); None: not chosen, or nothing this body knows.
+    pub fn news_source(&self) -> Option<crate::radio::news::Source> {
+        let t = self.table()?;
+        let t = t.get("news")?.as_table()?;
+        let s = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        crate::radio::news::Source::of(s("source"), s("name"))
+    }
+
+    /// Writes it; false when the file could not be written.
+    pub fn save_news_source(&self, source: &crate::radio::news::Source) -> bool {
+        let r = self.update(|table| {
+            let mut t = table
+                .get("news")
+                .and_then(|n| n.as_table().cloned())
+                .unwrap_or_default();
+            t.insert("source".into(), source.key.clone().into());
+            if source.is_built_in() {
+                t.remove("name");
+            } else {
+                t.insert("name".into(), source.name.clone().into());
+            }
+            table.insert("news".into(), t.into());
+        });
+        if let Err(e) = &r {
+            log::warn!("{}: {e}", self.path.display());
+        }
+        r.is_ok()
+    }
+
     fn radio_table(&self) -> toml::Table {
         self.table()
             .and_then(|t| t.get("radio")?.as_table().cloned())

@@ -750,7 +750,9 @@ impl Core {
                     }
                 }
             }
-            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff | Reflex::News => {
+                self.radio_reflex(&cmd)
+            }
             Reflex::MusicTimer { minutes } => {
                 let key = match (self.set_music_timer(*minutes), minutes) {
                     (false, _) => "reflex_no_music",
@@ -888,9 +890,11 @@ impl Core {
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {
                 Some("done")
             }
-            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff | Reflex::MusicTimer { .. } => {
-                Some("done")
-            }
+            Reflex::RadioOn
+            | Reflex::RadioNext
+            | Reflex::RadioOff
+            | Reflex::News
+            | Reflex::MusicTimer { .. } => Some("done"),
             // The intercom has its own.
             Reflex::IntercomReply | Reflex::IntercomHangUp => None,
             Reflex::SoundOn { .. }
@@ -969,13 +973,24 @@ impl Core {
         let Some(r) = self.d.radio.clone() else {
             return self.reflex_text("reflex_radio_unavailable", &[]);
         };
-        let playing = r.status().filter(|s| s.sounding()).map(|s| s.station);
+        // The news are no station: "radio" during them goes back to one.
+        let playing = r
+            .status()
+            .filter(|s| s.sounding() && !s.news)
+            .map(|s| s.station);
         let target = match cmd {
             Reflex::RadioNext => r.next_target(),
+            Reflex::News => r.news_source().map(|s| crate::radio::Station {
+                name: s.name,
+                url: s.url,
+                ..Default::default()
+            }),
             _ => r.resume_target(),
         };
         match radio_plan(cmd, r.is_on(), playing.as_ref(), target.as_ref()) {
             RadioPlan::Do(c, key, station) => {
+                self.news_by_voice = c == crate::radio::Command::News;
+                self.news_sorry = false;
                 self.radio_command(c);
                 self.reflex_text(key, &[("station", &station)])
             }
@@ -1208,7 +1223,7 @@ impl Core {
 /// what the command would play (the radio's [`crate::radio::Radio::resume_target`] or
 /// `next_target`). "Radio" while a station plays changes nothing (no restart of its stream);
 /// with nothing to play (no favourite, none played yet) it says where to choose them; "spegni
-/// la radio" leaves AirPlay's music alone.
+/// la radio" leaves AirPlay's music alone. For the news `target` is their source.
 pub fn radio_plan(
     cmd: &Reflex,
     on: bool,
@@ -1220,6 +1235,10 @@ pub fn radio_plan(
     match cmd {
         Reflex::RadioOff if on => RadioPlan::Do(Command::Stop, "reflex_radio_off", String::new()),
         Reflex::RadioOff => say("reflex_radio_not_on"),
+        Reflex::News => match target {
+            Some(t) => RadioPlan::Do(Command::News, "reflex_news", t.name.clone()),
+            None => say("reflex_news_none"),
+        },
         _ => {
             let next = *cmd == Reflex::RadioNext;
             match (target, playing) {

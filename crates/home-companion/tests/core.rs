@@ -436,6 +436,8 @@ struct RadioSetup {
     favourites: Vec<home_companion::radio::Station>,
     /// The radio, once the run built it (to look at it from `then`).
     made: Arc<Mutex<Option<home_companion::radio::Radio>>>,
+    /// Where the news come from, when chosen.
+    news: Option<home_companion::radio::news::Source>,
 }
 
 fn radio_setup(tag: &str, favourites: &[&str]) -> RadioSetup {
@@ -453,6 +455,7 @@ fn radio_setup(tag: &str, favourites: &[&str]) -> RadioSetup {
                 ..Default::default()
             })
             .collect(),
+        news: None,
         made: Arc::new(Mutex::new(None)),
     }
 }
@@ -471,7 +474,12 @@ fn make_radio(
     std::fs::write(
         &curl,
         format!(
-            "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'\ncat '{t}' '{t}' '{t}'\nexec sleep 30\n",
+            "#!/bin/sh\n\
+             case \"$*\" in\n\
+             *gone.example*) exit 22 ;;\n\
+             *news.example/feed*) echo '<item><title>Nine</title><enclosure url=\"https://news.example/9.ogg\"/></item>'; exit 0 ;;\n\
+             esac\n\
+             printf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'\ncat '{t}' '{t}' '{t}'\nexec sleep 30\n",
             t = tone.display()
         ),
     )
@@ -480,6 +488,9 @@ fn make_radio(
     let curl = curl.to_str().unwrap().to_string();
     let settings = home_companion::settings::Settings::in_dir(&r.dir);
     settings.save_radio_favourites(&r.favourites);
+    if let Some(s) = &r.news {
+        settings.save_news_source(s);
+    }
     let radio = home_companion::radio::Radio::with_parts(
         &home_companion::radio::RadioCfg::default(),
         player,
@@ -706,6 +717,59 @@ fn the_radio_by_a_reflex() {
     r.shutdown();
     let _ = std::fs::remove_dir_all(&empty.dir);
     let _ = std::fs::remove_dir_all(&favs.dir);
+}
+
+/// "Le notizie": said where they come from, and they play; a feed that does not answer is said
+/// aloud after the answer. Nothing goes to Home Assistant.
+#[test]
+fn the_news_by_a_reflex() {
+    let wait = |r: &home_companion::radio::Radio,
+                f: &dyn Fn(&home_companion::radio::Radio) -> bool| {
+        let t0 = std::time::Instant::now();
+        while !f(r) {
+            assert!(t0.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let source = |u: &str| home_companion::radio::news::Source::of(u, "");
+    let mut set = radio_setup("news", &["Example FM"]);
+    set.news = source("https://news.example/feed");
+    let made = set.made.clone();
+    let (ui, _, summary) = reflex_run_radio("le notizie", 1.0, None, Some(&set), |_| {
+        let r = made.lock().unwrap().clone().unwrap();
+        wait(&r, &|r| {
+            r.status().is_some_and(|s| s.news && s.title == "Nine")
+        });
+    });
+    let said = |ui: &[UiCommand], text: &str| {
+        ui.iter()
+            .any(|c| matches!(c, UiCommand::Answer(a) if a == text))
+    };
+    assert!(said(&ui, "Le notizie, da news.example."), "{ui:?}");
+    assert_eq!(summary.detections_sent, 0);
+    made.lock().unwrap().clone().unwrap().shutdown();
+
+    set.news = source("https://gone.example/feed");
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let voice = Box::new(FakeVoice(asked.clone()));
+    let heard = asked.clone();
+    reflex_run_radio("dimmi le notizie", 1.0, Some(voice), Some(&set), |_| {
+        let r = made.lock().unwrap().clone().unwrap();
+        wait(&r, &|r| r.news_failures() == 1);
+        wait(&r, &|_| heard.lock().unwrap().len() == 2);
+    });
+    let words: Vec<String> = (asked.lock().unwrap().iter())
+        .map(|(_, text, _)| text.clone())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "Le notizie, da gone.example.",
+            "Non riesco a prendere le notizie adesso."
+        ]
+    );
+    made.lock().unwrap().clone().unwrap().shutdown();
+    let _ = std::fs::remove_dir_all(&set.dir);
 }
 
 /// "Spegni la musica fra mezz'ora": the music goes off by itself, another station keeps the time,

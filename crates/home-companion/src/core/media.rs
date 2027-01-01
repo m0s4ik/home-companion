@@ -207,7 +207,10 @@ impl Core {
             log::info!(event = "radio_off"; "radio: not enabled, {c:?} ignored");
             return;
         };
-        let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
+        // News with no source play nothing: the other music goes on.
+        let nothing = c == crate::radio::Command::News && r.news_source().is_none();
+        let starts = (c.starts_playing() && !nothing)
+            || (c == crate::radio::Command::Toggle && !r.sounding());
         if starts {
             self.airplay_off("radio");
             self.sendspin_off("radio");
@@ -230,7 +233,29 @@ impl Core {
             self.send_music();
             self.send_control();
         }
+        use crate::radio::{Event, PlayState};
+        // They came, or were stopped: a failure of later ones is not this request's.
+        if let Event::Status(s) = &e
+            && s.as_ref()
+                .is_none_or(|s| s.news && s.state == PlayState::Playing)
+        {
+            self.news_by_voice = false;
+        }
+        if e == Event::Refused(crate::radio::Refusal::NoNews) {
+            self.news_sorry |= std::mem::take(&mut self.news_by_voice);
+            self.news_sorry_step();
+        }
         self.ui(UiCommand::Radio(e));
+    }
+
+    /// "I can't get the news right now", to who asked by voice: once the answer that announced
+    /// them is over.
+    pub(super) fn news_sorry_step(&mut self) {
+        if self.news_sorry && !self.phase.in_conversation() && self.bell.is_none() {
+            self.news_sorry = false;
+            let text = self.reflex_text("reflex_news_failed", &[]);
+            self.say_later(&text);
+        }
     }
 
     /// What the music page shows: the radio while a station is current, else Music

@@ -130,6 +130,8 @@ pub enum Command {
     RadioNext,
     /// The radio off ("spegni la radio"); AirPlay's music is left alone.
     RadioOff,
+    /// The newest bulletin of the news ("le notizie").
+    News,
     /// The music that plays, the radio too, off in so many minutes (one of [`SLEEP_MINUTES`]);
     /// None: it stays on ("lascia accesa la radio").
     MusicTimer {
@@ -471,6 +473,7 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "radio_on" => plain(&b, Command::RadioOn)?,
         "radio_next" => plain(&b, Command::RadioNext)?,
         "radio_off" => plain(&b, Command::RadioOff)?,
+        "news" => plain(&b, Command::News)?,
         "sound_on" => Command::SoundOn {
             sound: only_sound(&b)?,
         },

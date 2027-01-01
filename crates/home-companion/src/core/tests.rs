@@ -163,6 +163,18 @@ fn the_radio_reflexes_plan() {
         plan(Reflex::RadioOff, false, None, Some(&a)),
         say("reflex_radio_not_on", "")
     );
+    // The news: from their source, over a station too; with none to take them from, where to
+    // choose it.
+    for playing in [None, Some(&b)] {
+        assert_eq!(
+            plan(Reflex::News, playing.is_some(), playing, Some(&a)),
+            RadioPlan::Do(Command::News, "reflex_news", "Example FM".into())
+        );
+    }
+    assert_eq!(
+        plan(Reflex::News, true, Some(&b), None),
+        say("reflex_news_none", "")
+    );
 }
 
 #[test]

@@ -71,6 +71,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("music", true),
     ("radio", true),
     ("stations", true),
+    ("news", true),
     ("sounds", true),
     ("what", true),
     ("camera", true),

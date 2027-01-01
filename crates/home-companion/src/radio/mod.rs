@@ -54,6 +54,13 @@
 //! previous) and the Music page's buttons act on the radio while it is the source. Night and do
 //! not disturb leave it playing.
 //!
+//! **The news** ([`news`]). `Command::News` reads the chosen feed on the directory thread and
+//! plays its newest bulletin as a file (`Status::news`); whatever plays goes on until the
+//! bulletin is found. At its end the station that was sounding when it began plays again, else
+//! the radio is off; stopped, paused or replaced, nothing comes back. No bulletin (the feed or
+//! its file does not answer): `Refusal::NoNews`, and that station again. It is never the last
+//! station played. `Command::NewsSource` chooses the feed, answered by `Event::NewsSource`.
+//!
 //! **By voice.** The reflexes ("radio", "cambia stazione", "spegni la radio": core.rs,
 //! `radio_plan`) use [`Radio::resume_target`] / [`Radio::next_target`] to say what will play;
 //! the brain's `radio` tool asks the body through [`asks`] (a subscription of its own to the
@@ -66,6 +73,7 @@
 pub mod asks;
 pub mod directory;
 pub mod icy;
+pub mod news;
 pub mod player;
 pub mod playlist;
 
@@ -201,6 +209,8 @@ pub struct Status {
     /// The station's StreamTitle split at " - " ("" when it sends none).
     pub artist: String,
     pub title: String,
+    /// The news' bulletin (`title`), not a station; `station` has its source's name.
+    pub news: bool,
 }
 
 impl Status {
@@ -219,8 +229,12 @@ pub enum Refusal {
     NoStation,
     BadAddress,
     NotFound,
-    /// The favourites could not be written (settings.toml).
+    /// The favourites (or the news' source) could not be written (settings.toml).
     NotSaved,
+    /// The news could not be had: the feed or its bulletin did not come.
+    NoNews,
+    /// No source of news chosen, and none for the device's language.
+    NoNewsSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +259,9 @@ pub enum Command {
         key: String,
         to: usize,
     },
+    /// The newest bulletin of the news' source.
+    News,
+    NewsSource(news::Source),
 }
 
 impl Command {
@@ -258,6 +275,7 @@ impl Command {
                 | Command::Resume
                 | Command::Next
                 | Command::Previous
+                | Command::News
         )
     }
 }
@@ -271,6 +289,8 @@ pub enum Event {
         result: Result<Vec<Station>, DirError>,
     },
     Favourites(Vec<Station>),
+    /// Where the news come from, after every change (None: to choose).
+    NewsSource(Option<news::Source>),
     Refused(Refusal),
 }
 
@@ -338,6 +358,15 @@ struct St {
     fade: f32,
     /// Since when the status is paused or failed.
     idle_since: Option<std::time::Instant>,
+    /// The station that was sounding when the news began: it plays again after them.
+    after: Option<Station>,
+    /// The news' feed being read, by number; any other command forgets it.
+    reading: Option<u64>,
+    /// How many times the news were asked, and how many they did not come.
+    news_asked: u64,
+    news_failed: u64,
+    /// The device's language, when the settings have none.
+    language: String,
 }
 
 impl St {
@@ -463,6 +492,11 @@ impl Radio {
                 ducked: false,
                 fade: 1.0,
                 idle_since: None,
+                after: None,
+                reading: None,
+                news_asked: 0,
+                news_failed: 0,
+                language: locale::DEFAULT.to_string(),
             }),
             jobs: Mutex::new(Some(tx)),
             waiting,
@@ -488,6 +522,30 @@ impl Radio {
         (st.status.clone(), st.generation)
     }
 
+    /// The language of the configuration: the news' default source, unless the settings have one.
+    pub fn set_language(&self, language: &str) {
+        lock(&self.0.st).language = language.to_string();
+    }
+
+    /// Where the news come from; None: to choose ([`news::source`]).
+    pub fn news_source(&self) -> Option<news::Source> {
+        let s = self.0.settings.as_ref();
+        let language = s
+            .and_then(|s| s.language())
+            .unwrap_or_else(|| lock(&self.0.st).language.clone());
+        news::source(s.and_then(|s| s.news_source()), &language)
+    }
+
+    /// The news are what plays (or what is being looked for, with nothing else on).
+    pub fn news_on(&self) -> bool {
+        lock(&self.0.st).status.as_ref().is_some_and(|s| s.news)
+    }
+
+    /// How many times the news could not be had: it grows at each ([`asks`]).
+    pub fn news_failures(&self) -> u64 {
+        lock(&self.0.st).news_failed
+    }
+
     /// A station is current (playing, connecting, paused or failed): the radio is the music.
     pub fn is_on(&self) -> bool {
         lock(&self.0.st).status.is_some()
@@ -510,9 +568,17 @@ impl Radio {
     }
 
     /// The station `Command::Resume` (and `Toggle` from off) would play: the current one, else
-    /// the last one played, else the first favourite; None when there is nothing to play.
+    /// the last one played, else the first favourite; None when there is nothing to play. Under
+    /// the news, the station they interrupted stands for the current one.
     pub fn resume_target(&self) -> Option<Station> {
-        self.status().map(|s| s.station).or_else(|| {
+        let current = {
+            let st = lock(&self.0.st);
+            match &st.status {
+                Some(s) if s.news => st.after.clone(),
+                s => s.as_ref().map(|s| s.station.clone()),
+            }
+        };
+        current.or_else(|| {
             self.0
                 .settings
                 .as_ref()
@@ -595,6 +661,10 @@ impl Radio {
             Command::Toggle => self.toggle(),
             Command::Pause => self.pause(),
             Command::Resume => match self.status() {
+                Some(s) if s.news => match self.resume_target() {
+                    Some(st) => self.play(st),
+                    None => self.refuse(Refusal::NoStation),
+                },
                 Some(s) if !s.sounding() => self.play(s.station),
                 Some(_) => {}
                 None => self.toggle(),
@@ -616,6 +686,14 @@ impl Radio {
             }
             Command::MoveFavourite { key, to } => {
                 self.save_favourites(move_favourite(&self.favourites(), &key, to))
+            }
+            Command::News => self.news(),
+            Command::NewsSource(s) => {
+                let saved = (self.0.settings.as_ref()).is_some_and(|f| f.save_news_source(&s));
+                if !saved {
+                    self.emit(Event::Refused(Refusal::NotSaved));
+                }
+                self.emit(Event::NewsSource(self.news_source()));
             }
         }
     }
@@ -719,10 +797,17 @@ impl Radio {
     /// Ends the current session (outside the lock: its thread may be reporting); a new
     /// status, emitted.
     fn replace(&self, status: Option<Status>) -> u64 {
+        self.replace_then(status, None)
+    }
+
+    /// The same, with what plays after the news.
+    fn replace_then(&self, status: Option<Status>, after: Option<Station>) -> u64 {
         let (old, generation) = {
             let mut st = lock(&self.0.st);
             st.generation += 1;
             st.status = status.clone();
+            st.after = after;
+            st.reading = None;
             st.note_idle();
             (st.session.take(), st.generation)
         };
@@ -732,13 +817,27 @@ impl Radio {
     }
 
     fn play(&self, station: Station) {
+        self.start_playing(station, String::new(), false, None);
+    }
+
+    /// `news`: `station` is a bulletin called `title`, and `after` what plays when it is over.
+    fn start_playing(&self, station: Station, title: String, news: bool, after: Option<Station>) {
         log::info!(event = "radio_play", station = station.name.as_str(), codec = station.codec.as_str(), url = playlist::for_log(&station.url).as_str(); "radio: {} ({})", station.name, playlist::for_log(&station.url));
-        let generation = self.replace(Some(Status {
+        let status = Status {
             station: station.clone(),
             state: PlayState::Connecting { attempt: 0 },
             artist: String::new(),
-            title: String::new(),
-        }));
+            title,
+            news,
+        };
+        let generation = self.replace_then(Some(status), after);
+        let mut opts = self.0.opts.clone();
+        if news {
+            // Nobody waits half a minute for the news: a file is there or it is not.
+            let soon = std::time::Duration::from_secs(1);
+            opts.waits = opts.waits.map(|w| w.min(soon));
+            opts.connect_deadline = opts.connect_deadline.min(soon * 10);
+        }
         let weak: Weak<Inner> = Arc::downgrade(&self.0);
         let mut st = lock(&self.0.st);
         if st.generation != generation {
@@ -748,7 +847,7 @@ impl Radio {
         st.session = Some(player::Session::start(
             station.url.clone(),
             self.0.player.clone(),
-            self.0.opts.clone(),
+            opts,
             gain,
             move |r| {
                 if let Some(i) = weak.upgrade() {
@@ -769,7 +868,137 @@ impl Radio {
         }
     }
 
+    /// The news: the feed is read on the directory thread. What plays goes on meanwhile; with
+    /// nothing on, the source is shown connecting.
+    fn news(&self) {
+        let Some(source) = self.news_source() else {
+            return self.emit(Event::Refused(Refusal::NoNewsSource));
+        };
+        log::info!(event = "radio_news", source = source.name.as_str(), url = playlist::for_log(&source.url).as_str(); "radio: the news from {}", source.name);
+        if !self.sounding() {
+            self.replace(Some(Status {
+                station: Station {
+                    name: source.name.clone(),
+                    url: source.url.clone(),
+                    ..Station::default()
+                },
+                state: PlayState::Connecting { attempt: 0 },
+                artist: String::new(),
+                title: String::new(),
+                news: true,
+            }));
+        }
+        let asked = {
+            let mut st = lock(&self.0.st);
+            st.news_asked += 1;
+            st.reading = Some(st.news_asked);
+            st.news_asked
+        };
+        let weak = Arc::downgrade(&self.0);
+        let url = source.url.clone();
+        let job: Job = Box::new(move |d| {
+            // Asked to stop, or for something else, while it waited.
+            let wanted = |i: &Arc<Inner>| lock(&i.st).reading == Some(asked);
+            if !weak.upgrade().is_some_and(|i| wanted(&i)) {
+                return;
+            }
+            let found = news::fetch(d.fetcher(), &url);
+            let Some(i) = weak.upgrade().filter(wanted) else {
+                return;
+            };
+            match found {
+                Ok(b) => Radio(i).bulletin(source, b),
+                Err(e) => {
+                    log::info!(event = "radio_news", ok = false, reason = e.as_str(); "radio: no news from {}: {e}", source.name);
+                    Radio(i).no_news();
+                }
+            }
+        });
+        if !self.queue(job) {
+            self.no_news();
+        }
+    }
+
+    /// The newest bulletin, found: it plays.
+    fn bulletin(&self, mut source: news::Source, b: news::Bulletin) {
+        // A feed given by its address is called as it calls itself, once that is known.
+        if !source.is_built_in()
+            && !b.feed.is_empty()
+            && source.name == playlist::host(&source.url)
+            && let Some(named) = news::Source::by_hand(&source.url, &b.feed)
+        {
+            source = named;
+            let same = |s: &crate::settings::Settings| {
+                s.news_source().is_some_and(|now| now.key == source.key)
+            };
+            if let Some(s) = self.0.settings.as_ref().filter(|s| same(s)) {
+                s.save_news_source(&source);
+                self.emit(Event::NewsSource(Some(source.clone())));
+            }
+        }
+        let after = {
+            let st = lock(&self.0.st);
+            match &st.status {
+                // Asked again during the news: still the station before them.
+                Some(s) if s.news => st.after.clone(),
+                s => (s.as_ref().filter(|s| s.sounding())).map(|s| s.station.clone()),
+            }
+        };
+        let station = Station {
+            name: source.name,
+            url: b.url,
+            ..Station::default()
+        };
+        self.start_playing(station, b.title, true, after);
+    }
+
+    /// The news did not come: what they stopped plays again (a feed that did not answer stopped
+    /// nothing).
+    fn no_news(&self) {
+        let (news, after) = {
+            let mut st = lock(&self.0.st);
+            st.news_failed += 1;
+            st.reading = None;
+            (st.status.as_ref().is_some_and(|s| s.news), st.after.clone())
+        };
+        // Asked again during the news and not had: these go on.
+        let goes_on = lock(&self.0.st).session.is_some();
+        self.emit(Event::Refused(Refusal::NoNews));
+        if news && !goes_on {
+            self.after_news(after);
+        }
+    }
+
+    /// The news are over: the station before them again, else off.
+    fn after_news(&self, after: Option<Station>) {
+        match after {
+            Some(st) => self.play(st),
+            None => {
+                self.replace(None);
+            }
+        }
+    }
+
     fn on_report(&self, generation: u64, r: player::Report) {
+        let over = matches!(
+            r,
+            player::Report::Ended | player::Report::State(PlayState::Failed(_))
+        );
+        if over {
+            let news = {
+                let st = lock(&self.0.st);
+                let news =
+                    st.generation == generation && st.status.as_ref().is_some_and(|s| s.news);
+                news.then(|| st.after.clone())
+            };
+            if let Some(after) = news {
+                if r != player::Report::Ended {
+                    lock(&self.0.st).news_failed += 1;
+                    self.emit(Event::Refused(Refusal::NoNews));
+                }
+                return self.after_news(after);
+            }
+        }
         if r == player::Report::Ended {
             // A file played to its end: off (from the session's own thread: its drop does
             // not join itself).
@@ -804,6 +1033,8 @@ impl Radio {
                     }
                     s.state = p;
                 }
+                // The news are called as their feed says.
+                player::Report::Title(_) | player::Report::Name(_) if s.news => return,
                 player::Report::Title(t) => {
                     let (a, t) = icy::artist_title(&t);
                     if (a.as_str(), t.as_str()) == (s.artist.as_str(), s.title.as_str()) {
@@ -829,7 +1060,10 @@ impl Radio {
             s
         };
         // The last one heard: one that never played would fail again at every "turn on the radio".
-        if heard && let Some(s) = &self.0.settings {
+        if heard
+            && !status.news
+            && let Some(s) = &self.0.settings
+        {
             s.save_radio_last(&status.station);
         }
         self.emit(Event::Status(Some(status)));
@@ -837,6 +1071,10 @@ impl Radio {
 
     fn pause(&self) {
         let Some(mut s) = self.status() else { return };
+        if s.news {
+            // Not taken up again halfway: over.
+            return self.stop();
+        }
         if !s.sounding() {
             return;
         }
@@ -846,6 +1084,7 @@ impl Radio {
     }
 
     fn stop(&self) {
+        lock(&self.0.st).reading = None;
         if self.is_on() {
             log::info!(event = "radio_stop"; "radio: off");
             self.replace(None);
@@ -1137,6 +1376,7 @@ mod tests {
             state: PlayState::Paused,
             artist: String::new(),
             title: n.to_string(),
+            news: false,
         };
         const CHANGES: u64 = 20_000;
         let w = r.clone();
@@ -1207,5 +1447,194 @@ mod tests {
             .cleaned()
             .is_none()
         );
+    }
+
+    /// A curl that gives a feed (`feed` of its address), a bulletin that ends (`bulletin`), and a
+    /// station that goes on. `bulletin`: what the bulletin's request does instead.
+    fn news_curl(bulletin: Option<&str>) -> String {
+        let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+        let (size, t) = (std::fs::metadata(&tone).unwrap().len(), tone.display());
+        let head = r"printf 'HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n";
+        let file = format!("{head}Content-Length: {size}\\r\\n\\r\\n'; cat '{t}'; exit 0");
+        let bulletin = bulletin.unwrap_or(&file);
+        format!(
+            r#"case "$*" in
+*gone.example*) exit 22 ;;
+*radio-browser*) exit 7 ;;
+*news.example/feed*) echo '<rss><channel><title>Example News</title><item><title>Nine</title>'
+  echo '<enclosure url="https://news.example/bulletin.ogg?a=1&amp;b=2" type="audio/ogg"/></item>'
+  exec sleep 30 ;;
+*"bulletin.ogg?a=1&b=2"*) {bulletin} ;;
+*) {head}\r\n'; cat '{t}' '{t}'; exec sleep 30 ;;
+esac"#
+        )
+    }
+
+    fn until(what: &str, mut f: impl FnMut() -> bool) {
+        let t0 = std::time::Instant::now();
+        while !f() {
+            assert!(t0.elapsed().as_secs() < 15, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The station that is heard (not the news).
+    fn heard(r: &Radio) -> Option<Station> {
+        r.status()
+            .filter(|s| s.state == PlayState::Playing && !s.news)
+            .map(|s| s.station)
+    }
+
+    fn from_feed(r: &Radio, url: &str) {
+        let source = news::Source::by_hand(url, "").unwrap();
+        r.command(Command::NewsSource(source));
+    }
+
+    /// The news play from their feed (read no further than the bulletin: this one never ends),
+    /// then the station before them comes back; with none, silence. They are not the last
+    /// station, and the feed's own name is kept.
+    #[test]
+    fn the_news_then_the_station_again() {
+        let (r, _audio, dir, got) = radio_on("news", &news_curl(None));
+        let settings = crate::settings::Settings::in_dir(&dir);
+        from_feed(&r, "https://news.example/feed");
+        assert_eq!(r.news_source().unwrap().name, "news.example");
+        r.command(Command::News);
+        assert!(r.news_on(), "looked for, and Stop has something to stop");
+        until("the news end", || !r.is_on());
+        assert_eq!(settings.radio_last(), None);
+        assert_eq!(r.news_source().unwrap().name, "Example News");
+        let statuses = |got: &Arc<Mutex<Vec<Event>>>| -> Vec<(String, String, bool)> {
+            let mut v: Vec<_> = (lock(got).iter())
+                .filter_map(|e| match e {
+                    Event::Status(Some(s)) if s.state == PlayState::Playing => {
+                        Some((s.station.name.clone(), s.title.clone(), s.news))
+                    }
+                    _ => None,
+                })
+                .collect();
+            v.dedup();
+            v
+        };
+        let news = ("Example News".to_string(), "Nine".to_string(), true);
+        assert_eq!(statuses(&got), std::slice::from_ref(&news));
+
+        // Over a station: it sounds until the bulletin is there, and again after it.
+        lock(&got).clear();
+        r.command(Command::PlayStation(st(1)));
+        until("a station", || heard(&r).is_some());
+        r.command(Command::News);
+        assert_eq!(r.status().unwrap().station, st(1), "it goes on meanwhile");
+        until("the station again", || statuses(&got).len() == 3);
+        let played = statuses(&got);
+        assert_eq!((&played[1], played[2].0.as_str()), (&news, "Example 1"));
+        assert_eq!(settings.radio_last(), Some(st(1)));
+        assert!(
+            !lock(&got)
+                .iter()
+                .any(|e| matches!(e, Event::Status(None) | Event::Refused(_))),
+            "no silence between them"
+        );
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every way of stopping ends the news for good: the station before them stays off.
+    #[test]
+    fn the_news_stopped() {
+        let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+        let long = format!(
+            r"printf 'HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n\r\n'; cat '{t}' '{t}'; exec sleep 30",
+            t = tone.display()
+        );
+        let (r, _audio, dir, got) = radio_on("news-stop", &news_curl(Some(&long)));
+        from_feed(&r, "https://news.example/feed");
+        for stop in [Command::Stop, Command::Pause, Command::Toggle] {
+            r.command(Command::PlayStation(st(1)));
+            until("a station", || heard(&r).is_some());
+            r.command(Command::News);
+            until("the news", || {
+                r.status()
+                    .is_some_and(|s| s.news && s.state == PlayState::Playing)
+            });
+            // "Radio" and Resume would give the station back.
+            assert_eq!(r.resume_target(), Some(st(1)));
+            r.command(stop.clone());
+            assert_eq!(r.status(), None, "{stop:?}");
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            assert_eq!(r.status(), None, "{stop:?}");
+        }
+        // Stopped while their feed is read: nothing plays when it comes.
+        r.command(Command::News);
+        r.command(Command::Stop);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(r.status(), None);
+        // Another station, or the next favourite, during the news: no way back to the first.
+        r.command(Command::AddFavourite(st(2)));
+        r.command(Command::PlayStation(st(1)));
+        until("a station", || heard(&r).is_some());
+        r.command(Command::News);
+        until("the news", || r.news_on());
+        r.command(Command::Next);
+        assert_eq!(r.status().unwrap().station, st(2));
+        assert_eq!(lock(&r.0.st).after, None);
+        // The news asked during the news: still the station before both.
+        r.command(Command::News);
+        until("the news", || r.news_on());
+        let n = lock(&r.0.st).generation;
+        r.command(Command::News);
+        until("once more", || lock(&r.0.st).generation > n);
+        assert_eq!(lock(&r.0.st).after, Some(st(2)));
+        // Resume gives it back at once.
+        r.command(Command::Resume);
+        assert_eq!(r.status().unwrap().station, st(2));
+        assert!(!lock(&got).iter().any(|e| matches!(e, Event::Refused(_))));
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// News that do not come: said once, and what was sounding goes on (the feed), or comes back
+    /// (the bulletin's file); no source: refused at once.
+    #[test]
+    fn the_news_that_do_not_come() {
+        let (r, _audio, dir, got) = radio_on("news-gone", &news_curl(Some("exit 22")));
+        let refused = || {
+            let mut l = lock(&got);
+            let v: Vec<Refusal> = (l.iter())
+                .filter_map(|e| match e {
+                    Event::Refused(r) => Some(r.clone()),
+                    _ => None,
+                })
+                .collect();
+            l.clear();
+            v
+        };
+        r.set_language("fr");
+        assert_eq!(r.news_source(), None);
+        r.command(Command::News);
+        assert_eq!(refused(), [Refusal::NoNewsSource]);
+        assert_eq!(r.status(), None);
+        r.set_language("it");
+        assert_eq!(r.news_source().unwrap().key, "builtin:sky-tg24");
+        // The feed, with nothing on, then over a station.
+        from_feed(&r, "https://gone.example/feed");
+        r.command(Command::News);
+        until("no feed", || r.news_failures() == 1 && !r.is_on());
+        assert_eq!(refused(), [Refusal::NoNews]);
+        r.command(Command::PlayStation(st(1)));
+        until("a station", || heard(&r).is_some());
+        let n = lock(&r.0.st).generation;
+        r.command(Command::News);
+        until("no feed", || r.news_failures() == 2);
+        assert_eq!(lock(&r.0.st).generation, n, "the station never stopped");
+        // The bulletin's file.
+        from_feed(&r, "https://news.example/feed");
+        refused();
+        r.command(Command::News);
+        until("no file", || r.news_failures() == 3);
+        until("the station", || heard(&r) == Some(st(1)));
+        assert_eq!(refused(), [Refusal::NoNews]);
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

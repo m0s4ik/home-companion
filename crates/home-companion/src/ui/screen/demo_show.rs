@@ -313,6 +313,9 @@ impl<S: Screen> Ui<S> {
             return;
         }
         let mut r = self.radio.borrow_mut();
+        if d.radio == 3 {
+            r.status = samples::news_status(l);
+        }
         r.favourites = samples::radio_favourites(l);
         let mut st = samples::radio_status(l);
         if d.radio_long {

@@ -143,6 +143,10 @@ pub trait PanelHost: model::Host {
     fn radio_favourites(&self) -> Vec<crate::radio::Station> {
         Vec::new()
     }
+    /// Where the news come from (None: to choose).
+    fn news_source(&self) -> Option<crate::radio::news::Source> {
+        None
+    }
     /// A command for the radio, sent to the core as the screen's own (already checked); a
     /// change of the favourites shows on the screen at once (radio_ops::favourites_after).
     fn radio_do(&self, c: crate::radio::Command) {
@@ -162,7 +166,8 @@ pub trait PanelHost: model::Host {
     fn radio_enabled(&self) -> bool {
         true
     }
-    /// What the radio refused a moment ago (`list_full`, `bad_address`, `not_saved`): the
+    /// What the radio refused a moment ago (`list_full`, `bad_address`, `not_saved`,
+    /// `no_news`): the
     /// panel's answers come before the radio has done the change, its next status says so.
     fn radio_refused(&self) -> Option<&'static str> {
         None
@@ -399,6 +404,14 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_radio_why_bad_answer",
     "panel_radio_src",
     "panel_radio_off",
+    "panel_news",
+    "panel_news_help",
+    "panel_news_choose",
+    "panel_news_address",
+    "panel_news_use",
+    "panel_news_starting",
+    "panel_no_news",
+    "panel_no_news_source",
     "panel_not_saved",
     "sounds_all_off",
     "panel_sounds_mine",

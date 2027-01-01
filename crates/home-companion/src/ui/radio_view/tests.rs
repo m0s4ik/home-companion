@@ -49,6 +49,7 @@ fn status(state: PlayState, title: &str, artist: &str) -> Status {
         state,
         artist: artist.into(),
         title: title.into(),
+        news: false,
     }
 }
 

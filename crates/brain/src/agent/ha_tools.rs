@@ -56,10 +56,13 @@ impl Brain {
     /// `radio.result` becomes the fact the agent says (radio.rs). Playing only when the user
     /// asked for it: a model must not start music nobody wanted.
     pub(super) fn radio(&self, args: &Value) -> Result<Value, String> {
-        use crate::radio::{ASK_PLAY, Action};
+        use crate::radio::{ASK_NEWS, ASK_PLAY, Action};
         let action = Action::parse(args)?;
         if matches!(action, Action::Play(_)) && !self.asked(ASK_PLAY) {
             return Err("the user did not ask for the radio: nothing plays".into());
+        }
+        if action == Action::News && !self.asked(ASK_NEWS) {
+            return Err("the user did not ask for the news: nothing plays".into());
         }
         let hub = self
             .hub

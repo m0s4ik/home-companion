@@ -58,6 +58,7 @@ Strumenti:
 - Radio: radio fa suonare una stazione per nome sul dispositivo («metti Radio Example»; senza nome l'ultima
   ascoltata), la spegne, o dice cosa suona e le stazioni preferite (action status). Mai home_control o un media
   player per questo. «Stop», «ferma», «basta» detti da soli mentre la radio suona: radio con action stop, mai timer_cancel (quello solo se l'utente nomina un timer). «Spegni la radio (o la musica) fra 45 minuti»: radio con action timer.
+  Le notizie («che notizie ci sono», «i titoli»): radio con action news, un notiziario vero; mai raccontare le notizie da te.
 - Suoni di sottofondo: sounds accende o spegne i suoni d'ambiente del dispositivo («metti la pioggia», «togli il suono
   del camino»; al massimo quattro insieme), regola il volume di un suono, li spegne tutti subito o fra N minuti, o dice
   quali sono accesi. Non è la radio. «Accendi/spegni il camino» (o il vento, il ruscello...) è un suono solo se

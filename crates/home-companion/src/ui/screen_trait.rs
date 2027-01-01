@@ -196,7 +196,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str);
     /// The Stations page: its chips, its list.
     fn set_stations(&self, p: &radio_view::StationsPage);
-    /// A short line over the Stations page ("" none).
+    /// The news: their source ("" to choose), the News page's rows, whether they are on and the
+    /// line that says what goes on.
+    fn set_news(&self, source: &str, rows: &[radio_view::NewsRow], on: bool, line: &str);
+    /// A short line over the Stations and the News page ("" none).
     fn set_radio_notice(&self, line: &str);
     fn set_timers_at_end(&self, end: bool);
     /// Settings → Advanced → Suspend, the row: only where the body may suspend the device (suspend.rs).

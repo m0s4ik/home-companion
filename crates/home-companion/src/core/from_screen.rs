@@ -366,7 +366,14 @@ impl Core {
     /// A notice about the question said aloud ("Chiudo la tapparella.", "Va bene, lascio
     /// stare."), never with do not disturb (the cues are enough there).
     pub(super) fn notice(&mut self, text: &str) {
-        if text.is_empty() || self.dnd(now_unix()) {
+        if !self.dnd(now_unix()) {
+            self.say_later(text);
+        }
+    }
+
+    /// The same with Do Not Disturb on too: the end of what somebody just asked by voice.
+    pub(super) fn say_later(&mut self, text: &str) {
+        if text.is_empty() {
             return;
         }
         if let Some(v) = &self.d.voice {
