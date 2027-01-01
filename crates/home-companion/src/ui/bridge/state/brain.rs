@@ -80,6 +80,8 @@ macro_rules! methods {
                 .set_memories_sent(m.sent.as_str().into());
             self.global::<$m::BrainState>()
                 .set_memories_more(m.more.as_str().into());
+            self.global::<$m::BrainState>()
+                .set_memories_off(m.off.as_str().into());
             let rows = |v: &[MemoryLine]| -> Vec<$m::MemoryRow> {
                 v.iter()
                     .map(|f| $m::MemoryRow {

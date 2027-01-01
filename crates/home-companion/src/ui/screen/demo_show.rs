@@ -855,6 +855,11 @@ impl<S: Screen> Ui<S> {
                 ),
                 sent: word(&l, "memories_sent", &self.character.name),
                 more: more_line(&l, 1),
+                off: if d.memory_off {
+                    l.text("memories_off").into()
+                } else {
+                    String::new()
+                },
                 facts: vec![
                     MemoryLine {
                         id: 2,

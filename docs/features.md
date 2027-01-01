@@ -431,6 +431,11 @@ only standing facts said by you (never what was done today, nor dates), and a na
 "To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Language
 and voice → Keep conversations).
 
+**Settings → Language and voice → Memory** (preview; on at first) turns only this off: nothing new is learned, kept or
+recalled, and Home Assistant no longer receives what he knows. What is stored stays on the device and is used again
+when you turn it back on; More → Memories says that it is off and can still forget everything. Reminders, timers,
+lists and the house work as before.
+
 Alfred listens again by himself when his answer is a question. With **Settings → Language and voice → Conversation mode** (off by default)
 he also does after any other answer of Home Assistant he speaks (not after a reflex, which he answers by himself),
 for a few seconds and without the wake word, so you can go on talking; a

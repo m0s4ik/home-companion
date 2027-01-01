@@ -341,7 +341,8 @@ its ring and the gold fill) and No stays a target that wins.
   `[conversation] follow_up_seconds`, and a window nobody speaks in closes quietly; "Times in a row", a row shown only
   while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows (a question of his within them counts
   as one) before the wake word is needed again; `conversation_mode` and `conversation_max` in settings.toml, both on the
-  browser panel too; Keep conversations.
+  browser panel too; Keep conversations; Memory, a switch, on at first, with what off means under the group (`memory` in
+  settings.toml, on the screen only).
 - **Volume** (`page == "volume"`, `pages/volume.slint`): the device's volume on the control centre's bar; no volume HUD
   over it.
 - **Screen**: night mode on/off, from, to; the compact home.
@@ -485,6 +486,8 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
+  With Settings → Language and voice → Memory off: "Memory is off" and what that means in place of the lists (the
+  tile says it too); Forget all stays.
 - **Agenda** (`page == "agenda"`; `ui/agenda.rs` the model, `ui/screen/agenda_ui.rs`, `pages/agenda.slint`): the appointments of
   today and the six days after, a title for each day, one of several days on each of them, 40 at most (then a line says that there
   are more), "Busy" for one without a title, read by the brain in Home Assistant's calendars. With calendars

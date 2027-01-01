@@ -603,6 +603,9 @@ pub(super) fn rows_of(
                 .map(String::from)
         });
     rows.push(match preferred.or(first_task) {
+        _ if brain.as_ref().is_some_and(|b| !b.memory) => {
+            Row::new("ai_task", Level::Skipped, "off")
+        }
         Some(t) => Row::new("ai_task", Level::Ok, "ok").arg("entity", seen.friendly(&t)),
         None => Row::new("ai_task", Level::Skipped, "none"),
     });

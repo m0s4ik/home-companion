@@ -26,6 +26,8 @@ pub enum SetupCmd {
     Usage,
     /// The body's own satellite may have another name ([`follow_satellite`]); quiet too.
     Satellite,
+    /// The memory was switched on or off ([`follow_tools`]): the brain has other tools; quiet too.
+    Tools,
     /// Whether the voice is sealed, now ([`Setup::check_seal`]): a check, and its outcome there.
     CheckSeal(SealTo),
     /// A repair up to a sealed voice ([`Setup::repair_seal`]), and the outcome there.
@@ -315,6 +317,24 @@ pub(super) fn run(
             }
             continue;
         }
+        if cmd == SetupCmd::Tools {
+            if st.configured && cfg.auth.is_linked() && !st.mcp_entry.is_empty() {
+                let on = cfg.settings.memory();
+                // The switch goes to the brain within a few seconds (brain_link::feed_ha_token).
+                let info = brain_with_memory(cfg.brain, on, Duration::from_secs(20));
+                let r = connect(&cfg).and_then(|mut api| follow_tools(&mut api, &mut st, &info));
+                match r {
+                    Ok(true) => {
+                        if let Err(e) = st.save(&cfg.state_file) {
+                            log::warn!(event = "ha_setup"; "{}: {e}", cfg.state_file.display());
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => log::info!(event = "ha_setup"; "the tools: {e}"),
+                }
+            }
+            continue;
+        }
         let _ = ev.send(SetupEvent::Started(cmd.clone()));
         if ev.send(SetupEvent::Busy(true)).is_err() {
             return;
@@ -435,7 +455,7 @@ pub(super) fn run(
                     }
                 }
                 // Answered above, without "busy".
-                SetupCmd::Usage | SetupCmd::Satellite => {}
+                SetupCmd::Usage | SetupCmd::Satellite | SetupCmd::Tools => {}
                 SetupCmd::Unlink => {
                     // The satellite goes back to the assistant it had before.
                     conclude(&cfg, &mut st, &mut unsaved, Seal::default());
@@ -552,6 +572,41 @@ fn check_again(cfg: &SetupConfig, st: &mut State, unsaved: &mut Unsaved, ev: &Se
     }
 }
 
+/// What the brain says once it has the memory as the settings do; after `most` whatever it says.
+pub(super) fn brain_with_memory(brain: BrainFn, on: bool, most: Duration) -> Option<BrainInfo> {
+    let until = Instant::now() + most;
+    loop {
+        let info = brain();
+        if info.as_ref().is_some_and(|b| b.memory == on) || Instant::now() >= until {
+            return info;
+        }
+        std::thread::sleep(Duration::from_millis(500).min(most));
+    }
+}
+
+/// The brain's tools are not the ones Home Assistant last read: it reads them again. True: `st`
+/// changed.
+pub(super) fn follow_tools(
+    api: &mut dyn Api,
+    st: &mut State,
+    brain: &Option<BrainInfo>,
+) -> Result<bool, String> {
+    let Some(b) = brain else {
+        return Ok(false);
+    };
+    if b.tools_hash.is_empty() || b.tools_hash == st.tools_hash || st.mcp_entry.is_empty() {
+        return Ok(false);
+    }
+    api.rest(
+        "POST",
+        &format!("/api/config/config_entries/entry/{}/reload", st.mcp_entry),
+        None,
+    )?;
+    st.tools_hash = b.tools_hash.clone();
+    log::info!(event = "ha_setup"; "the tools changed: Home Assistant reads them again");
+    Ok(true)
+}
+
 /// The check by itself: at start the tools are read again if they changed; then the rows.
 pub(super) fn background(
     cfg: &SetupConfig,
@@ -565,19 +620,8 @@ pub(super) fn background(
         let body = body_of(cfg)?;
         let mut api = connect(cfg)?;
         learn_addresses(&mut api, st, &cfg.learned);
-        if at_start
-            && let Some(b) = &brain
-            && !b.tools_hash.is_empty()
-            && b.tools_hash != st.tools_hash
-            && !st.mcp_entry.is_empty()
-        {
-            api.rest(
-                "POST",
-                &format!("/api/config/config_entries/entry/{}/reload", st.mcp_entry),
-                None,
-            )?;
-            st.tools_hash = b.tools_hash.clone();
-            log::info!(event = "ha_setup"; "the tools changed: Home Assistant reads them again");
+        if at_start {
+            follow_tools(&mut api, st, &brain)?;
         }
         if at_start {
             match refresh_prompt(&mut api, st, &body) {

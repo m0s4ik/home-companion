@@ -36,6 +36,7 @@ fn ha_token_request_carries_the_choices() {
         &["todo.shopping".to_string(), "todo.bring_home".to_string()],
         &[],
         "Alfred Kitchen",
+        true,
     );
     // The same shape as the brain's contract (crates/brain/contract).
     let line = include_str!("../../../brain/contract/requests.jsonl")
@@ -352,7 +353,12 @@ fn contract_requests_match() {
     assert_eq!(req[27]["cmd"], "alarms.result");
     assert_eq!(briefing_now(23, "weather.home"), req[30]);
     assert_eq!(briefing_done(), req[31]);
-    assert_eq!(req.len(), 32);
+    // The memory switched off on the screen (the same request as at every token).
+    assert_eq!(
+        (&req[32]["cmd"], &req[32]["memory"]),
+        (&json!("ha.token"), &json!(false))
+    );
+    assert_eq!(req.len(), 33);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.

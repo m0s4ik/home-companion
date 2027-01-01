@@ -13,7 +13,7 @@
 //! | `pipeline` | the pipeline "<name>": speech-to-text and voice copied from the preferred one, the agent, local intents off | yes |
 //! | `satellite` | the satellite on that pipeline | yes (first time; afterwards only with "Repair") |
 //! | `vad` | end of speech "relaxed" | yes (idem) |
-//! | `ai_task` | an AI task entity for the memory jobs | no: the user's; "skipped" without |
+//! | `ai_task` | an AI task entity for the memory jobs | no: the user's; "skipped" without, or with the memory off |
 //!
 //! The user may choose, on the screen, the AI the agent lives under, the speech-to-text and the
 //! voice of the pipeline "<name>" ([`Choice`], in the body's settings): whatever Home Assistant
@@ -473,12 +473,14 @@ impl Body {
 }
 
 /// What the brain says about the tools (its `status`): when Home Assistant last read them, their
-/// hash and the name its MCP server gives. None = the brain does not answer.
+/// hash, the name its MCP server gives, whether the memory is on. None = the brain does not answer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BrainInfo {
     pub tools_listed_at: u64,
     pub tools_hash: String,
     pub name: String,
+    /// The memory is on (the switch of the settings, as the brain has it).
+    pub memory: bool,
 }
 
 /// Home Assistant as one check saw it.

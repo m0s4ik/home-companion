@@ -110,6 +110,8 @@ pub struct Demo {
     pub card_pose: bool,
     /// `--state settings-conversation`: Language and voice with conversation mode on.
     pub conversation_mode: bool,
+    /// `--state memories-off`: the memories' page with the memory off.
+    pub memory_off: bool,
     /// `--state widget-radio*`, `radio`, `stations`, `more-full`: the sample favourites (2),
     /// the first of them on air (1); none (0, `widget-radio-empty*`).
     pub radio: u8,
@@ -140,7 +142,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 287] = [
+pub const DEMO_STATES: [&str; 288] = [
     "home",
     "cards",
     "cards-setup",
@@ -197,6 +199,7 @@ pub const DEMO_STATES: [&str; 287] = [
     "ha-pick-model-free",
     "ha-model-refused",
     "memories",
+    "memories-off",
     "shopping",
     "reminders",
     "scheduled",
@@ -958,6 +961,10 @@ impl Demo {
                     "altro-recipe" => "altro",
                     _ => recipe_ui::PAGE,
                 })
+            },
+            "memories-off" => Demo {
+                memory_off: true,
+                ..page("memories")
             },
             "update" => page("update"),
             "updating" => page(UPDATING),

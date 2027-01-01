@@ -353,6 +353,8 @@ pub struct MemoriesView {
     /// none).
     pub sent: String,
     pub more: String,
+    /// "Memory is off", in place of the lists ("" = on).
+    pub off: String,
     /// What Alfred knows, in the order the assistant reads it.
     pub facts: Vec<MemoryLine>,
     /// What was heard once, to confirm on the screen.

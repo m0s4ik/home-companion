@@ -801,3 +801,38 @@ fn find_view_per_outcome() {
         ("none", 0, "find_failed x")
     );
 }
+
+/// Settings → Language and voice → Memory: on at first; the switch is in the file at once (the
+/// brain is told from there), the setup has the tools read again, and the memories' page and tile
+/// say it in place of the list.
+#[test]
+fn the_memory_switch() {
+    use crate::ha::setup::{Setup, SetupCmd};
+    let (ui, dir, _rx) = headless_ui_rx("memory-switch");
+    let (setup, cmds, _events) = Setup::by_hand();
+    ui.set_ha_setup(setup);
+    let asked = || cmds.try_iter().filter(|c| *c == SetupCmd::Tools).count();
+    let w = &ui.screen;
+    {
+        let mut d = ui.desk.borrow_mut();
+        d.memories.present = true;
+        d.memories.tile = "6".into();
+    }
+    ui.show_memories();
+    assert!(w.settings().get_memory_on());
+    assert_eq!(w.brain().get_memories_off(), "");
+    assert_eq!(w.settings().get_tile_memories(), "6");
+    w.settings().invoke_memory_toggled(false);
+    assert!(!w.settings().get_memory_on());
+    assert!(!Settings::in_dir(&dir).memory(), "written at once");
+    assert_eq!(asked(), 1);
+    let off = ui.locale.borrow().text("memories_off").to_string();
+    assert_eq!(w.brain().get_memories_off(), off.as_str());
+    assert_eq!(w.settings().get_tile_memories(), off.as_str());
+    w.settings().invoke_memory_toggled(true);
+    assert!(Settings::in_dir(&dir).memory());
+    assert_eq!(asked(), 1);
+    assert_eq!(w.brain().get_memories_off(), "");
+    assert_eq!(w.settings().get_tile_memories(), "6");
+    let _ = std::fs::remove_dir_all(&dir);
+}

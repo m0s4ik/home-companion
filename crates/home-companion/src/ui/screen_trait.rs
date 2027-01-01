@@ -481,6 +481,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_listen_step(&self) -> i32;
     fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
     /// Settings → Language and voice → Conversation mode (he listens again after every spoken answer).
+    fn set_memory_on(&self, on: bool);
+    fn on_memory_toggled(&self, f: impl Fn(bool) + 'static);
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;
     fn on_conversation_mode_changed(&self, f: impl Fn(bool) + 'static);

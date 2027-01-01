@@ -100,7 +100,52 @@ fn brain() -> Option<BrainInfo> {
         tools_listed_at: LISTED.with(|l| l.get()),
         tools_hash: "abc".into(),
         name: String::new(),
+        memory: true,
     })
+}
+
+/// The brain with its memory off: other tools.
+fn brain_off() -> Option<BrainInfo> {
+    Some(BrainInfo {
+        tools_hash: "abd".into(),
+        memory: false,
+        ..brain()?
+    })
+}
+
+/// The memory switched off on the screen: Home Assistant reads the tools again, once, and the AI
+/// task of the memory is not needed; nothing else of the setup changes.
+#[test]
+fn the_memory_off() {
+    use super::worker::{brain_with_memory, follow_tools};
+    let mut ha = FakeHa::new();
+    ha.add_ai();
+    let file = tmp("memory-off");
+    let mut st = State::default();
+    let on = run(&mut ha, &mut st, &file, Scope::Missing);
+    ha.reloads.clear();
+    let wait = Duration::from_secs(20);
+    assert!(!follow_tools(&mut ha, &mut st, &brain_with_memory(brain, true, wait)).unwrap());
+    assert!(ha.reloads.is_empty());
+    let info = brain_with_memory(brain_off, false, wait);
+    assert!(follow_tools(&mut ha, &mut st, &info).unwrap());
+    assert_eq!(ha.reloads, [st.mcp_entry.as_str()]);
+    assert_eq!(st.tools_hash, "abd");
+    assert!(!follow_tools(&mut ha, &mut st, &info).unwrap());
+    // A brain that does not say it in time, or does not answer.
+    let now = Duration::ZERO;
+    assert_eq!(brain_with_memory(brain, false, now), brain());
+    assert!(!follow_tools(&mut ha, &mut st, &None).unwrap());
+    assert_eq!(ha.reloads.len(), 1);
+
+    let off = check(&mut ha, &st, &body(), brain_off);
+    assert_eq!(
+        level(&off, "ai_task"),
+        (Level::Skipped, "ha_ai_task_off".into())
+    );
+    for (a, b) in on.iter().zip(&off).filter(|(a, _)| a.id != "ai_task") {
+        assert_eq!(a, b);
+    }
 }
 
 fn level(rows: &[Row], id: &str) -> (Level, String) {

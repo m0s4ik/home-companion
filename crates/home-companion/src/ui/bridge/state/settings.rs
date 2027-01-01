@@ -111,6 +111,12 @@ macro_rules! methods {
         fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static) {
             self.global::<$m::SettingsState>().on_listen_step_changed(f)
         }
+        fn set_memory_on(&self, on: bool) {
+            self.global::<$m::SettingsState>().set_memory_on(on);
+        }
+        fn on_memory_toggled(&self, f: impl Fn(bool) + 'static) {
+            self.global::<$m::SettingsState>().on_memory_toggled(f)
+        }
         fn set_conversation_mode(&self, on: bool) {
             self.global::<$m::SettingsState>().set_conversation_mode(on);
         }

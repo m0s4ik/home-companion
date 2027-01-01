@@ -208,6 +208,11 @@ other covers and valves only after a spoken yes the satellite heard).
   characters), which the body writes into Home Assistant as the state `sensor.<name>_memory` (attribute `text`); the
   agent's instructions read it as a template at every conversation, with the names of the people registered in Home
   Assistant. The rest, and past conversations, the agent finds with `recall`.
+- **The memory can be off** (`memory` in `settings.toml`, on by default; the body tells the brain with every
+  `ha.token`, and within two seconds of a change; the brain keeps it in its database). Off: the memory's tools are not
+  listed and are refused if called, no exchange is stored, no extraction nor nightly tidy-up runs, and the state
+  `sensor.<name>_memory` is written empty. Facts stay; raw exchanges still go at the end of their days. The body has
+  Home Assistant read the tools again (a reload of its MCP entry) once the brain has changed them.
 - **Reminders**: a card on the screen first, then Home Assistant speaks it on the device if nobody touched it;
   never by voice in the quiet hours. Late ones say so; missed ones become one card.
 - The body talks to the brain over a Unix control socket (`crates/home-companion/src/brain_link.rs`): what the

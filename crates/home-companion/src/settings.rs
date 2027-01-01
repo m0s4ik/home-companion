@@ -387,6 +387,16 @@ impl Settings {
         self.save_logged("keep_conversations", keep.into());
     }
 
+    /// Settings → Language and voice → Memory: the brain learns and remembers (`memory` of its
+    /// `ha.token`); on by default. Off, what it knows stays stored.
+    pub fn memory(&self) -> bool {
+        self.flag("memory").unwrap_or(true)
+    }
+
+    pub fn save_memory(&self, on: bool) {
+        self.save_logged("memory", on.into());
+    }
+
     /// Settings → Screen → "Home compatta": the clock higher and four cards; off by default.
     pub fn home_compact(&self) -> bool {
         self.flag("home_compact").unwrap_or(false)

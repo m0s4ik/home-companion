@@ -382,6 +382,8 @@ pub struct Ui<S: Screen> {
     /// and whether the volume keys took that away until morning.
     voice_offset: Cell<i8>,
     night_cap: Cell<u8>,
+    /// Settings → Language and voice → Memory.
+    memory: Cell<bool>,
     cap_lifted: Cell<bool>,
     /// The next alarm as Home Assistant is told of it, again at every connection.
     next_alarm: RefCell<Option<serde_json::Value>>,
@@ -674,6 +676,7 @@ impl<S: Screen> Ui<S> {
         let night = settings.as_ref().map_or((true, 23, 7), Settings::night);
         let voice_offset = settings.as_ref().map_or(0, Settings::voice_offset);
         let night_cap = settings.as_ref().map_or(0, Settings::night_cap);
+        let memory = settings.as_ref().is_none_or(Settings::memory);
         let compact = match &opts.demo {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
@@ -772,6 +775,7 @@ impl<S: Screen> Ui<S> {
             volume: Cell::new(0),
             voice_offset: Cell::new(voice_offset),
             night_cap: Cell::new(night_cap),
+            memory: Cell::new(memory),
             cap_lifted: Cell::new(false),
             next_alarm: RefCell::new(None),
             cards_slots: Cell::new(0),
