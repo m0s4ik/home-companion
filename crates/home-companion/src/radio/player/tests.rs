@@ -230,6 +230,7 @@ fn shared() -> Arc<Shared> {
         child: Mutex::new(None),
         stream: Mutex::new(None),
         gain: AtomicU32::new(1.0f32.to_bits()),
+        sounds: AtomicU32::new(0),
     })
 }
 

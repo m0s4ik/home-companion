@@ -15,7 +15,7 @@ SupplementaryGroups=audio video input tty render
 # "Casa" (Home Assistant's frontend, [web]) sets the CPU governor to performance while it is shown
 # and back when hidden: group video may write the governors (as root, before the body starts)
 ExecStartPre=-+/bin/sh -c 'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do chgrp video "$g" && chmod g+w "$g"; done'
-# Settings -> Suspend (crates/home-companion/src/suspend.rs): group home-companion may suspend the system and set the RTC wake alarm
+# Settings -> Advanced -> Suspend (crates/home-companion/src/suspend.rs): group home-companion may suspend the system and set the RTC wake alarm
 # (no polkit, no sudo; as root, before the body starts)
 ExecStartPre=-+/bin/sh -c 'for f in /sys/power/state /sys/class/rtc/rtc0/wakealarm; do chgrp home-companion "$f" && chmod g+w "$f"; done'
 # Automatic brightness (crates/home-companion/src/ui/light.rs): group home-companion may use the I2C bus of the light sensor (the

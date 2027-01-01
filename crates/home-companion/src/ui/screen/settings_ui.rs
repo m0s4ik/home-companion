@@ -8,6 +8,9 @@ use super::*;
 /// Settings changed within this are written together.
 const SETTINGS_WRITE_AFTER: Duration = Duration::from_secs(1);
 
+/// The night's limit when it is switched on.
+const NIGHT_CAP_FIRST: u8 = 30;
+
 impl<S: Screen> Ui<S> {
     /// What the settings show now, and what a change of them does.
     pub(super) fn wire_settings(self: &Rc<Self>) {
@@ -65,6 +68,37 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_volume_voice_step(move |d| {
+            if let Some(ui) = ui.upgrade() {
+                let most = crate::volume::VOICE_STEPS as i32;
+                let steps = (ui.voice_offset.get() as i32 + d).clamp(-most, most);
+                model::commit(&*ui, Change::VoiceOffset(steps as i8));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_voice_test(move || {
+            if let Some(ui) = ui.upgrade() {
+                let said = ui.locale.borrow().text("volume_test_say").to_string();
+                ui.send(UiEvent::SayAnyway(said));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_cap_on(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::NightCap(if on { NIGHT_CAP_FIRST } else { 0 }));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_volume_cap_step(move |d| {
+            if let Some(ui) = ui.upgrade() {
+                // The first one is "no limit": the switch's.
+                let caps = &crate::volume::NIGHT_CAPS[1..];
+                let at = caps.iter().position(|c| *c == ui.night_cap.get());
+                let to = (at.unwrap_or(0) as i32 + d).clamp(0, caps.len() as i32 - 1);
+                model::commit(&*ui, Change::NightCap(caps[to as usize]));
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_conversation_mode_changed(move |on| {
             if let Some(ui) = ui.upgrade() {
                 model::commit(&*ui, Change::ConversationMode(on));
@@ -83,6 +117,48 @@ impl<S: Screen> Ui<S> {
             if let Some(ui) = ui.upgrade() {
                 model::commit(&*ui, Change::Night(on, start, end));
             }
+        });
+    }
+
+    /// Settings → Volume: his voice and the night's limit, their words on the row of Settings, and when
+    /// the limit holds.
+    pub(super) fn refresh_volume_more(&self) {
+        let l = self.locale.borrow();
+        let (steps, cap) = (self.voice_offset.get(), self.night_cap.get());
+        let voice = match steps {
+            0 => "0".to_string(),
+            n => format!("{n:+}").replace('-', "−"),
+        };
+        let mut summary = String::new();
+        if steps != 0 {
+            summary += &l.text("volume_summary_voice").replace("{n}", &voice);
+        }
+        if cap > 0 {
+            let p = cap.to_string();
+            summary += &l.text("volume_summary_cap").replace("{percent}", &p);
+        }
+        // Under the limit, when it holds; then what the voice's steps are.
+        let (night, start, end) = self.desk.borrow().night;
+        let cap_note = match () {
+            _ if cap == 0 => String::new(),
+            _ if !night => l.text("volume_cap_no_night").to_string(),
+            _ if self.cap_lifted.get() => l.text("volume_cap_lifted").to_string(),
+            _ => (l.text("volume_cap_when"))
+                .replace("{from}", &format!("{start:02}"))
+                .replace("{to}", &format!("{end:02}")),
+        };
+        let help = l.text("volume_voice_help");
+        let name = &self.character.name;
+        self.screen.set_volume_more(&VolumeMoreView {
+            voice_label: word(&l, "volume_voice", name),
+            voice,
+            test_label: word(&l, "volume_test_label", name),
+            test: l.text("volume_test").into(),
+            cap_label: l.text("volume_night_cap").into(),
+            cap_to: l.text("volume_night_cap_to").into(),
+            cap,
+            note: format!("{cap_note}\n{help}").trim().into(),
+            summary,
         });
     }
 
@@ -133,6 +209,8 @@ impl<S: Screen> model::Host for Ui<S> {
         let hub = self.hub_tx.borrow().is_some();
         Some(match key {
             "volume" => json!(self.volume.get()),
+            "voice_offset" => json!(self.voice_offset.get()),
+            "night_cap" => json!(model::cap_key(self.night_cap.get())),
             "language" => json!(self.locale.borrow().code),
             "widgets" => json!(
                 self.widget_on
@@ -167,6 +245,7 @@ impl<S: Screen> model::Host for Ui<S> {
             "conversation_max" => json!(self.screen.get_conversation_max()),
             "lists" if hub => json!(self.choice.borrow().lists),
             "calendars" if hub => json!(self.choice.borrow().calendars),
+            "agenda_notice" => json!(crate::ui::agenda::lead_key(self.agenda.borrow().lead)),
             "music_assistant" => json!(self.player.borrow().on),
             "panel" => json!(self.panel.borrow().on),
             // Not held by the screen: the file (or a change still to write, below).
@@ -359,6 +438,7 @@ impl<S: Screen> Ui<S> {
             Change::Night(on, start, end) => {
                 self.desk.borrow_mut().night = (on, start, end);
                 self.refresh_desk();
+                self.refresh_volume_more();
                 self.tick_clock();
             }
             Change::HomeCompact(on) => {
@@ -372,6 +452,16 @@ impl<S: Screen> Ui<S> {
                 self.volume.set(p);
                 let r = crate::volume::VolumeRequest::Set(p);
                 let _ = self.core.send(CoreEvent::Volume(r));
+            }
+            Change::VoiceOffset(steps) => {
+                self.voice_offset.set(steps);
+                self.send(UiEvent::VoiceOffset(steps));
+                self.refresh_volume_more();
+            }
+            Change::NightCap(percent) => {
+                self.night_cap.set(percent);
+                self.send(UiEvent::NightCap(percent));
+                self.refresh_volume_more();
             }
             Change::WakeSensitivity(s) => {
                 self.screen.set_wake_step(s.step());
@@ -411,6 +501,7 @@ impl<S: Screen> Ui<S> {
                 self.choice.borrow_mut().calendars = calendars;
                 self.render_choices();
             }
+            Change::AgendaNotice(minutes) => self.agenda_notice_set(minutes),
             Change::Panel(on) => self.panel_switched(on),
             Change::MusicAssistant(on) => self.player_switched(on),
             Change::PanelScreen(on) => self.remote_switched(on),
@@ -439,6 +530,9 @@ impl<S: Screen> Ui<S> {
                 // answers come: asked again so they come in the new language.
                 self.refresh_memories();
                 self.show_later();
+                self.show_agenda_notice();
+                self.refresh_agenda();
+                self.render_recipe();
                 self.show(self.phase.get());
                 self.send(UiEvent::Language(code.to_string()));
                 if app.get_page() == "welcome" {
@@ -460,13 +554,6 @@ impl<S: Screen> Ui<S> {
         self.refresh_player();
         let l = self.locale.borrow();
         let (on, start, end) = self.desk.borrow().night;
-        let ha = if !self.ha_linked.get() {
-            l.text("ha_not_linked")
-        } else if self.link_state.get() == ha_ui::Link::Away {
-            l.text("ha_not_answering")
-        } else {
-            l.text("ha_connected")
-        };
         let screen = if on {
             l.text("night_on")
                 .replace("{from}", &format!("{start:02}"))
@@ -476,15 +563,20 @@ impl<S: Screen> Ui<S> {
         };
         self.screen
             .set_ha_linked(self.ha_linked.get() && self.ha_setup.borrow().is_some());
-        let ha = if self.ha_page.borrow().attention && self.ha_linked.get() {
-            l.text("ha_attention")
-        } else {
-            ha
+        let wake = match self.screen.get_wake_step() {
+            ..0 => "wake_less",
+            0 => "wake_normal",
+            1.. => "wake_more",
         };
+        self.refresh_volume_more();
         self.screen.set_settings_values(&SettingsView {
             language_name: l.name.clone(),
+            voice_summary: l
+                .text("settings_voice_value")
+                .replace("{language}", &l.name)
+                .replace("{wake}", &l.text(wake).to_lowercase()),
             brains: BRAIN.into(),
-            ha_status: ha.into(),
+            ha_status: l.text(self.ha_line()).into(),
             version: match self.updater.as_ref().and_then(|u| u.state().latest) {
                 Some(r) => l
                     .text("update_available_short")
@@ -500,5 +592,22 @@ impl<S: Screen> Ui<S> {
             night_start: start,
             night_end: end,
         });
+        drop(l);
+        // More's Settings tile says how Home Assistant is.
+        self.refresh_tiles();
+    }
+
+    /// How Home Assistant is, in a word or two (a key of the locales; "ha_connected": all fine):
+    /// its Settings row and More's tile. What needs fixing is on its page.
+    pub(super) fn ha_line(&self) -> &'static str {
+        if !self.ha_linked.get() {
+            "ha_not_linked"
+        } else if self.ha_page.borrow().attention {
+            "cc_check"
+        } else if self.link_state.get() == ha_ui::Link::Away {
+            "ha_not_answering"
+        } else {
+            "ha_connected"
+        }
     }
 }

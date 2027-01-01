@@ -4,6 +4,7 @@
 //! The methods of [`Screen`](super::Screen) over each state group of the screen: one file per file
 //! of ui/state/, a macro because they are written over the types Slint generates.
 
+pub(super) mod agenda;
 pub(super) mod app;
 pub(super) mod ask;
 pub(super) mod board;
@@ -23,6 +24,7 @@ pub(super) mod pin;
 pub(super) mod player;
 pub(super) mod poses;
 pub(super) mod radio;
+pub(super) mod recipe;
 pub(super) mod settings;
 pub(super) mod setup;
 pub(super) mod sounds;
@@ -60,6 +62,7 @@ pub(crate) mod by_name {
         pin: PinState,
         player: PlayerState,
         brain: BrainState,
+        agenda: AgendaState,
         ha: HaState,
         setup: SetupState,
         update: UpdateState,
@@ -69,6 +72,7 @@ pub(crate) mod by_name {
         control: ControlState,
         music: MusicState,
         radio: RadioState,
+        recipe: RecipeState,
         sounds: SoundsState,
         settings: SettingsState,
     }

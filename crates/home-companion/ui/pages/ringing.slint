@@ -13,6 +13,10 @@ import { TimersState } from "../state/timers.slint";
 // Its name large, how long ago, "Ferma"; a touch anywhere stops it too, "+1 minuto" (an alarm's
 // "Posticipa 10 min") is the one exception.
 export component RingingPage inherits Rectangle {
+    // Over the landscape of a sunrise everything is written in the light ink.
+    property <bool> dawn: AppState.dawn-shown;
+    property <color> ink: self.dawn ? Theme.text : Theme.text-2;
+    property <color> gold: self.dawn ? Theme.text : Theme.accent;
     TouchArea {
         x: Grid.stage-width;
         width: Grid.screen-width - Grid.stage-width;
@@ -33,13 +37,13 @@ export component RingingPage inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 source: TimersState.ringing-alarm ? Icons.alarm-32 : Icons.timer-32;
-                color: Theme.accent;
+                color: root.gold;
             }
         }
         Text {
             text: TimersState.ringing-alarm ? AppState.t.alarm : AppState.t.timer-finished;
             font-size: Fit.text(28px);
-            color: Theme.accent;
+            color: root.gold;
             vertical-alignment: center;
         }
     }
@@ -61,10 +65,36 @@ export component RingingPage inherits Rectangle {
         text: TimersState.ringing-since;
         font-family: "Inter Tnum";
         font-size: Fit.text(34px);
-        color: Theme.text-2;
+        color: root.ink;
         horizontal-alignment: center;
     }
-    Text {
+    // The station that wakes, or that it is the bell in its place.
+    if TimersState.ringing-radio != "": HorizontalLayout {
+        x: Grid.col-cx - self.width / 2;
+        // Under the sun, on the far hill.
+        y: root.dawn ? 576px : 400px;
+        width: min(self.preferred-width, Grid.col-width);
+        height: 40px;
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+            Icon {
+                y: 6px;
+                width: 28px;
+                height: 28px;
+                source: TimersState.ringing-radio-plays ? Icons.radio-28 : Icons.bell-32;
+                color: root.gold;
+            }
+        }
+        Text {
+            text: TimersState.ringing-radio;
+            font-size: Fit.text(28px);
+            color: root.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if !root.dawn: Text {
         x: Grid.col-x;
         y: 548px;
         width: Grid.col-width;
@@ -95,6 +125,7 @@ export component RingingPage inherits Rectangle {
         y: Grid.band-y;
         icon: TimersState.ringing-alarm ? Icons.timer-plus-48 : Icons.plus-48;
         label: TimersState.snooze-label;
+        ink: root.ink;
         clicked => {
             TimersState.snoozed();
         }

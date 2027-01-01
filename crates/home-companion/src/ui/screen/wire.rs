@@ -9,8 +9,10 @@ impl<S: Screen> Ui<S> {
     pub(super) fn wire(self: &Rc<Self>) {
         self.wire_home();
         self.wire_brain();
+        self.wire_agenda();
         self.wire_desk();
         self.wire_lists();
+        self.wire_recipe();
         self.wire_control();
         self.wire_settings();
         self.wire_camera();
@@ -105,6 +107,7 @@ impl<S: Screen> Ui<S> {
             });
         }
         self.page_motion();
+        self.recipe_page_is(page);
         if matches!(page, "radio" | "stations") && !self.opts.radio
             || page == "sounds" && !self.opts.sounds
         {
@@ -137,7 +140,7 @@ impl<S: Screen> Ui<S> {
         }
         if page == "poses" {
             self.poses_refresh();
-        } else if page == "settings" {
+        } else if page == "advanced" {
             // The row's count of installed poses.
             self.render_poses();
             // Suspend is on this page: the reminders as they are now ([`Ui::suspend`]).
@@ -196,6 +199,10 @@ impl<S: Screen> Ui<S> {
                 self.later_for_tile();
             }
             later_ui::PAGE => self.scheduled_opened(),
+            agenda_ui::PAGE => {
+                self.refresh_notes(); // a tab's name
+                self.refresh_agenda();
+            }
             "radio" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),

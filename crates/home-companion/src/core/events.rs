@@ -5,6 +5,23 @@
 
 use super::*;
 
+/// What a new alarm wakes with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AlarmSound {
+    Bell,
+    Station(Box<crate::radio::Station>),
+    /// The station "radio" would start: the one on, the last one, the first favourite; with none
+    /// the bell.
+    Radio,
+}
+
+/// The station of an alarm that rings; `bell`: it could not be heard, and the bell rings instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WakesWith {
+    pub station: String,
+    pub bell: bool,
+}
+
 /// What the screen sends.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiEvent {
@@ -14,6 +31,12 @@ pub enum UiEvent {
     CountdownTick,
     /// A reminder or message card appeared (by day): its soft sound.
     Reminder,
+    /// A card of Home Assistant came, with its sound: the reminder's or the doorbell; `urgent`: also
+    /// with do not disturb.
+    CardSound {
+        doorbell: bool,
+        urgent: bool,
+    },
     /// Back home from Home Assistant's view, by the user: its own sound.
     Home,
     /// Something the user waited for worked (linked to Home Assistant): the "ok" sound.
@@ -24,6 +47,8 @@ pub enum UiEvent {
     /// Something the character says aloud in Home Assistant's voice (Home Assistant's setup is
     /// done: "Tutto pronto"): the success sound now, the words when they come.
     Say(String),
+    /// The same, with do not disturb too: a finger asked for these very words.
+    SayAnyway(String),
     Talk,
     Stop,
     /// "Falso allarme": Stop, and the wake word's audio kept as a mistake (to train it).
@@ -63,7 +88,7 @@ pub enum UiEvent {
     Language(String),
     HomeAssistant,
     Screenshot,
-    /// Settings → Suspend, confirmed: the whole device to sleep (suspend.rs).
+    /// Settings → Advanced → Suspend, confirmed: the whole device to sleep (suspend.rs).
     Suspend,
     /// Settings → how readily the character answers to his wake word: saved, and applied by the
     /// wake word thread before its next frame.
@@ -74,6 +99,11 @@ pub enum UiEvent {
     ConversationMode(bool),
     /// Settings → how many of its windows may follow one another.
     ConversationMax(u32),
+    /// Settings → Volume: his voice so many steps over the rest, or under it (the screen saves it).
+    VoiceOffset(i8),
+    /// Settings → Volume: what his voice is held under at night, in percent (0: nothing; the
+    /// screen saves it).
+    NightCap(u8),
     /// Timer e sveglie: a new timer of this many seconds (a local one).
     /// Seconds and what it is for, when said.
     TimerStart(u64, Option<String>),
@@ -86,10 +116,12 @@ pub enum UiEvent {
     /// How the alarms wake somebody (the screen saves it): from the next ringing on.
     Alarms(crate::alarms::Manner),
     /// A new alarm: hour, minute, days (bit 0 = Monday; 0 = once).
-    AlarmSave(u8, u8, u8),
+    AlarmSave(u8, u8, u8, AlarmSound),
     AlarmToggle(u32, bool),
     /// Delete an alarm (after the 5 s chip).
     AlarmDelete(u32),
+    /// Alarms quieted by voice are to ring as before (the "Undo" chip, "skipped" touched).
+    AlarmsBack(crate::alarms::Undo),
     /// When the next reminder of the brain's is due (seconds since the epoch): a suspended device
     /// wakes for it.
     NextReminder(Option<i64>),
@@ -99,6 +131,8 @@ pub enum UiEvent {
     ControlTile(String),
     /// The control center's pause/play of AirPlay (a local mute: the sender keeps playing).
     MusicToggle,
+    /// The music off after so many minutes; None: it stays on (the Radio and Music pages).
+    MusicTimer(Option<u32>),
     /// The screen's next / previous track.
     MusicNext,
     /// "Interrompi" on the mirroring page.
@@ -127,6 +161,25 @@ pub enum UiEvent {
     Player(crate::sendspin::FromScreen),
     /// The intercom (crate::intercom): a signal, a button of its window, the brain's tool.
     Intercom(crate::intercom::Cmd),
+    /// A recipe is open on the screen and in use, or not any more, and whether the step shown has minutes to
+    /// wait: its reflexes are only for then.
+    RecipeState {
+        open: bool,
+        timer: bool,
+    },
+    /// Words of the recipe's page to be said: a `step` just shown, or a phrase of the character's.
+    RecipeSay {
+        words: String,
+        step: bool,
+    },
+    /// Nothing more of the recipe is said, also what was about to be.
+    RecipeQuiet,
+    /// The timer of the recipe's `step`: answered with UiCommand::RecipeTimer.
+    RecipeTimer {
+        step: usize,
+        seconds: u64,
+        name: String,
+    },
 }
 
 pub enum CoreEvent {
@@ -156,6 +209,11 @@ pub enum CoreEvent {
     Radio(crate::radio::Event),
     /// The background sounds: what is on, refusals (crate::sounds).
     Sounds(crate::sounds::Event),
+    /// The brain asks for its timers' tools (crate::alarm_asks), by the id of the question.
+    Ask(i64, crate::alarm_asks::Ask),
+    /// The brain's radio tool: the music off after so many minutes (None: it stays on). Whether
+    /// anything plays is told on the channel.
+    MusicTimer(Option<u32>, std::sync::mpsc::Sender<bool>),
     /// A reflex's answer in Home Assistant's voice (crates/home-companion/src/voice.rs).
     Voice(crate::voice::VoiceReply),
     /// The microphone's switch on the device (the keys thread): on or muted; `initial` = how
@@ -226,6 +284,8 @@ pub enum UiCommand {
     Timers(Vec<TimerView>),
     /// The alarms, by time of day.
     Alarms(Vec<Alarm>),
+    /// Alarms were quieted by voice just now: the chip that takes it back.
+    AlarmsQuiet(crate::alarms::Undo),
     /// The snoozed alarms, soonest first.
     Snoozed(Vec<Snoozed>),
     /// This alarm ("07:00") rang to its end and nobody stopped it.
@@ -267,6 +327,16 @@ pub enum UiCommand {
         trigger: &'static str,
         handled_by: Option<&'static str>,
     },
+    /// Something of the alarms for Home Assistant's bus ([`crate::ha::events::ALARM_EVENT`],
+    /// [`crate::ha::events::NEXT_ALARM_EVENT`]); `fresh`: soon or not at all.
+    AlarmEvent {
+        event_type: &'static str,
+        data: serde_json::Value,
+        fresh: bool,
+    },
+    /// The volume keys took the night's cap away from his voice, until the night is over (true),
+    /// or it holds again.
+    NightCapLifted(bool),
     /// What plays, AirPlay's or the radio's (None: nothing); `playing` false while paused or
     /// muted here.
     Music(Option<crate::airplay::NowPlaying>),
@@ -281,6 +351,17 @@ pub enum UiCommand {
     Intercom(Option<crate::intercom::View>),
     /// What the intercom's widget shows: the other rooms, the last message.
     IntercomHome(crate::intercom::Home),
+    /// The station of the alarm that rings (None: the bell's own).
+    WakesWith(Option<WakesWith>),
+    /// "Good morning": the day's words for a card; `said`: he says them now.
+    Morning {
+        text: String,
+        said: bool,
+    },
+    /// One of the screen's pages opens, asked by voice.
+    Page(&'static str),
+    /// The music's timer (None: it plays on).
+    MusicTimer(Option<super::MusicOff>),
     /// The music page's spectrum: band levels and peaks, 0..1.
     MusicSpectrum(Vec<f32>, Vec<f32>),
     /// AirPlay screen mirroring: the sender's name and the frames' socket (None = over).
@@ -306,6 +387,27 @@ pub enum UiCommand {
     /// None: the session is over, the page closes back to where it was. The frames themselves
     /// do not come this way (the transport sets the image on the UI thread).
     Mirror(Option<MirrorInfo>),
+    /// Something for the recipe that is open.
+    Recipe(RecipeDo),
+    /// The timer of a recipe's step runs, by this id.
+    RecipeTimer {
+        step: usize,
+        id: String,
+    },
+}
+
+/// What a voice asks of the recipe on the screen (UiCommand::Recipe).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeDo {
+    Next,
+    Back,
+    /// The step shown, said again.
+    Repeat,
+    Timer,
+    Ingredients,
+    Close,
+    /// The words of its page begin to be said, until the next view: the page stays.
+    Reading,
 }
 
 /// A screen-mirroring session (UiCommand::Mirror).

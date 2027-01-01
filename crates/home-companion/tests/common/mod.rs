@@ -86,6 +86,9 @@ pub struct FakeBrain(
 );
 
 impl BrainPort for FakeBrain {
+    fn there(&self) -> bool {
+        self.1.get().is_none_or(|real| real.there())
+    }
     fn send(&self, req: Value) {
         self.0.lock().unwrap().push((Instant::now(), req.clone()));
         if let Some(real) = self.1.get() {
@@ -96,7 +99,7 @@ impl BrainPort for FakeBrain {
 
 /// A real brain behind the core's port: given the way to the core (what the screen forwards of
 /// the brain's events), where the core's requests go.
-pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort>>;
+pub type Wire = Box<dyn FnOnce(Sender<CoreEvent>) -> Box<dyn BrainPort> + Send>;
 
 impl FakeBrain {
     pub fn all(&self) -> Vec<Value> {
@@ -115,13 +118,29 @@ impl FakeBrain {
     }
 }
 
-/// Home Assistant's voice: what it is asked to say, in order (it never comes: the sounds play).
+/// Home Assistant's voice: what it is asked to say, in order. It never comes (the sounds play), or
+/// at once, so long ([`Setup::speech`]).
 #[derive(Clone, Default)]
-pub struct FakeVoice(pub Arc<Mutex<Vec<String>>>);
+pub struct FakeVoice(
+    pub Arc<Mutex<Vec<String>>>,
+    Option<(Arc<Mutex<Sender<CoreEvent>>>, Duration)>,
+);
 
 impl home_companion::voice::VoiceLink for FakeVoice {
-    fn say(&self, _: u64, text: &str, _: bool) {
+    fn say(&self, id: u64, text: &str, _: bool) {
         self.0.lock().unwrap().push(text.into());
+        let Some((tx, long)) = &self.1 else { return };
+        let speech = home_companion::voice::Speech {
+            format: audio::StreamFormat {
+                rate: 16_000,
+                width: 2,
+                channels: 1,
+            },
+            pcm: vec![0; long.as_millis() as usize * 32],
+        };
+        let speech = Some(speech);
+        let r = home_companion::voice::VoiceReply { id, speech };
+        let _ = tx.lock().unwrap().send(CoreEvent::Voice(r));
     }
 }
 
@@ -556,12 +575,20 @@ pub struct Setup {
     pub held: bool,
     /// The stop word is said once, as soon as it is listened for.
     pub stop_word: bool,
+    /// And this long after that, in milliseconds.
+    pub stop_word_after: u64,
     /// The brain itself (None: only what it is sent is recorded).
     pub brain: Option<Wire>,
     /// There is a voice: what it says is in [`Run::said`].
     pub voice: bool,
+    /// How long each thing it says lasts (None: its audio never comes).
+    pub speech: Option<Duration>,
     /// Another device hears the wake word too (None: the setting is off).
     pub other: Option<OtherDevice>,
+    /// The device has a radio; how an alarm's station is played (the tests shorten it).
+    pub radio: Option<home_companion::radio::player::Opts>,
+    /// The station that radio played last.
+    pub radio_last: Option<home_companion::radio::Station>,
     /// The way to it never comes up (Home Assistant refuses it).
     pub refused: bool,
 }
@@ -595,10 +622,14 @@ impl Setup {
             sealed: false,
             held: false,
             stop_word: false,
+            stop_word_after: 0,
             brain: None,
             voice: false,
+            speech: None,
             other: None,
             refused: false,
+            radio: None,
+            radio_last: None,
         }
     }
     /// An alarm set once for this very minute: it rings at the first tick.
@@ -826,7 +857,8 @@ pub fn run_setup(setup: Setup) -> Run {
             "it",
         )
     });
-    let said = FakeVoice::default();
+    let tx = Arc::new(Mutex::new(core_tx.clone()));
+    let said = FakeVoice(Default::default(), setup.speech.map(|long| (tx, long)));
     let brain = FakeBrain::default();
     if let Some(wire) = setup.brain {
         let _ = brain.1.set(wire(core_tx.clone()));
@@ -857,6 +889,7 @@ pub fn run_setup(setup: Setup) -> Run {
         std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) {
                 if mic.stop_listening() {
+                    std::thread::sleep(Duration::from_millis(setup.stop_word_after));
                     let _ = tx.send(CoreEvent::StopWord(wakeword::Detection {
                         name: "stop_alfred".into(),
                         probability: 0.98,
@@ -872,6 +905,28 @@ pub fn run_setup(setup: Setup) -> Run {
     let device = setup.other.map(|says| match setup.refused {
         true => FakeDevice::out_of_reach(&core_tx, says),
         false => FakeDevice::new(&core_tx, says),
+    });
+    let radio_settings = setup.radio_last.as_ref().map(|last| {
+        let dir = std::env::temp_dir().join(format!(
+            "hc-radio-last-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = home_companion::settings::Settings::in_dir(&dir);
+        s.save_radio_favourites(std::slice::from_ref(last));
+        s
+    });
+    let radio = setup.radio.as_ref().map(|opts| {
+        home_companion::radio::Radio::with_parts(
+            &Default::default(),
+            player.clone(),
+            radio_settings,
+            opts.clone(),
+            home_companion::feeds::http::Curl::with_program("false"),
+            |_| {},
+        )
     });
     let deps = Deps {
         presence,
@@ -907,7 +962,7 @@ pub fn run_setup(setup: Setup) -> Run {
         music: None,
         sendspin: None,
         sendspin_start: None,
-        radio: None,
+        radio,
         sounds,
         voice: setup
             .voice
@@ -928,6 +983,13 @@ pub fn run_setup(setup: Setup) -> Run {
         alarm_rise: setup.alarm_rise,
         ..Default::default()
     };
+    if let Some(opts) = setup.radio {
+        // The tests' own times, unless they are the device's.
+        if opts.connect_deadline < core_cfg.alarm_radio.connect_deadline {
+            core_cfg.alarm_silence = Duration::from_secs(2);
+        }
+        core_cfg.alarm_radio = opts;
+    }
     if let Some(t) = setup.think_timeout {
         core_cfg.think_timeout = t;
     }

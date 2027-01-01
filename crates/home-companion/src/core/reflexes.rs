@@ -3,6 +3,7 @@
 
 //! The commands the body understands by itself: judged, held or sent on, and done.
 
+use super::by_voice::Which;
 use super::*;
 
 /// The words of `language` in `dir` (None: no such folder, the keys are said; tests).
@@ -353,6 +354,16 @@ impl Core {
                 | Reflex::SoundsTimer { .. },
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
+            // Without the brain a "buongiorno" is for Home Assistant's agent.
+            (Reflex::GoodMorning | Reflex::AgendaShow, _)
+                if !self.d.brain.as_ref().is_some_and(|b| b.there()) =>
+            {
+                self.release(true, "no brain")
+            }
+            // Nothing was ringing: "rimanda" is about something else.
+            (Reflex::Snooze { .. }, _) if self.rang.is_empty() => {
+                self.release(true, "nothing was ringing")
+            }
             // Nobody to answer, no call to close: the words are for Home Assistant.
             (Reflex::IntercomReply, _) if !self.intercom.can_reply(Instant::now()) => {
                 self.release(true, "nobody to answer")
@@ -360,7 +371,10 @@ impl Core {
             (Reflex::IntercomHangUp, _) if !self.intercom.in_call() => {
                 self.release(true, "no call")
             }
-            _ => self.act(cmd, heard),
+            _ => match self.not_for_recipe(&cmd) {
+                Some(why) => self.release(true, why),
+                None => self.act(cmd, heard),
+            },
         }
     }
 
@@ -539,6 +553,7 @@ impl Core {
     /// A reflex: done by the body, answered on the screen with the done sound.
     fn act(&mut self, cmd: Reflex, heard: &str) {
         self.gate = None;
+        self.rang_heard(by::VOICE);
         self.mic_idle();
         self.d.mic.request_reset();
         self.listen_deadline = None;
@@ -550,6 +565,7 @@ impl Core {
         let mut replay_for: Option<Duration> = None;
         // The words said aloud when they differ from the screen's ("5 minuti" for "05:00").
         let mut spoken: Option<String> = None;
+        let repeat_step = cmd == Reflex::Repeat && self.repeats_recipe();
         let answer = match &cmd {
             Reflex::Time => {
                 let n = crate::alarms::Now::at(self.now() as i64);
@@ -649,36 +665,31 @@ impl Core {
                     format!("{}.", items.join("; "))
                 }
             }
+            Reflex::TimerAdd { .. } | Reflex::TimerPause { .. } | Reflex::TimerResume { .. } => {
+                use crate::timers::Change;
+                let (change, name) = match &cmd {
+                    Reflex::TimerAdd { seconds, name } => (Change::Add(*seconds), name),
+                    Reflex::TimerPause { name } => (Change::Pause, name),
+                    Reflex::TimerResume { name } => (Change::Resume, name),
+                    _ => unreachable!(),
+                };
+                let (words, said) = self.timer_reflex(change, name.as_deref());
+                spoken = said;
+                words
+            }
             Reflex::AlarmSet { hour, minute } => {
                 let (hour, minute) = (*hour, *minute);
-                let id = self.d.alarms.add(hour, minute, 0);
-                log::info!(event = "alarm_set", id = id, days = 0, by = "reflex"; "alarm {hour:02}:{minute:02} set (reflex)");
-                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+                self.set_alarm((hour, minute), 0, AlarmSound::Bell, "reflex");
                 let time = format!("{hour:02}:{minute:02}");
                 self.reflex_text("reflex_alarm_set", &[("time", &time)])
             }
-            // The one that just rang and is to ring again, before those of tomorrow.
-            Reflex::AlarmCancel if !self.d.timers.snoozed().is_empty() => {
-                let time = self.d.timers.snoozed()[0].time.clone();
-                self.drop_snoozed(&time);
-                self.reflex_text("reflex_alarm_cancelled", &[("time", &time)])
-            }
-            Reflex::AlarmCancel => {
-                let next = self
-                    .d
-                    .alarms
-                    .next_within(crate::alarms::Now::at(self.now() as i64), 24 * 60)
-                    .map(|(a, _)| a.clone());
-                match next {
-                    Some(a) if a.days == 0 => {
-                        self.d.alarms.remove(a.id);
-                        self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
-                        self.reflex_text("reflex_alarm_cancelled", &[("time", &a.time())])
-                    }
-                    Some(a) => self.reflex_text("reflex_alarm_repeats", &[("time", &a.time())]),
-                    None => self.reflex_text("reflex_no_alarm", &[]),
-                }
-            }
+            Reflex::AlarmSetRadio { hour, minute } => self.radio_alarm_reflex(*hour, *minute),
+            Reflex::AlarmCancel => self.quiet_reflex(Which::Next),
+            Reflex::AlarmCancelAt { hour, minute } => self.quiet_reflex(Which::At(*hour, *minute)),
+            Reflex::AlarmSkip => self.quiet_reflex(Which::Coming),
+            Reflex::AlarmSkipTomorrow => self.quiet_reflex(Which::Tomorrow),
+            Reflex::AlarmList => self.alarm_list_reflex(),
+            Reflex::Snooze { minutes } => self.snooze_reflex(*minutes),
             Reflex::VolumeUp | Reflex::VolumeDown => {
                 let dir = if cmd == Reflex::VolumeUp { 1 } else { -1 };
                 // Two steps: a spoken "alza" should be heard.
@@ -706,11 +717,8 @@ impl Core {
                 };
                 // A bare "stop" silences what sounds, as the Stop key at home: the music first,
                 // else the background sounds (all off, their own confirmation).
-                let music_sounds = self.d.radio.as_ref().is_some_and(|r| r.sounding())
-                    || self.d.music.as_ref().is_some_and(|m| m.playing())
-                    || self.sendspin_sounds();
                 if remote == Remote::Pause
-                    && !music_sounds
+                    && !self.music_plays()
                     && self.d.sounds.as_ref().is_some_and(|s| s.sounding())
                 {
                     log::info!(event = "sounds_stop", by = "reflex"; "\"stop\" with only the background sounds: all off");
@@ -743,6 +751,15 @@ impl Core {
                 }
             }
             Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => self.radio_reflex(&cmd),
+            Reflex::MusicTimer { minutes } => {
+                let key = match (self.set_music_timer(*minutes), minutes) {
+                    (false, _) => "reflex_no_music",
+                    (true, Some(_)) => "reflex_music_timer",
+                    (true, None) => "reflex_music_stays",
+                };
+                let minutes = minutes.unwrap_or(0).to_string();
+                self.reflex_text(key, &[("minutes", &minutes)])
+            }
             Reflex::SoundOn { .. }
             | Reflex::SoundOff { .. }
             | Reflex::SoundsOff
@@ -755,6 +772,25 @@ impl Core {
                     self.intercom.hang_up(now)
                 };
                 self.intercom_do(acts);
+                String::new()
+            }
+            // The screen goes to the step and asks to have it said.
+            Reflex::RecipeNext
+            | Reflex::RecipeBack
+            | Reflex::RecipeTimer
+            | Reflex::RecipeIngredients
+            | Reflex::RecipeClose => {
+                after.push(UiCommand::Recipe(match &cmd {
+                    Reflex::RecipeNext => RecipeDo::Next,
+                    Reflex::RecipeBack => RecipeDo::Back,
+                    Reflex::RecipeTimer => RecipeDo::Timer,
+                    Reflex::RecipeIngredients => RecipeDo::Ingredients,
+                    _ => RecipeDo::Close,
+                }));
+                String::new()
+            }
+            Reflex::Repeat if repeat_step => {
+                after.push(UiCommand::Recipe(RecipeDo::Repeat));
                 String::new()
             }
             Reflex::Repeat => match self.tape.last(Instant::now()) {
@@ -798,6 +834,22 @@ impl Core {
                     self.reflex_text("reflex_dnd_on", &[("time", &time)])
                 }
             }
+            Reflex::GoodMorning => {
+                // The alarm he was greeted over is stopped: he gives no second good morning for it.
+                for r in self.rang.iter().filter(|r| r.alarm) {
+                    let time = r.name.as_deref().unwrap_or("");
+                    self.tell_alarm(time, AlarmFact::Stopped { by: by::VOICE });
+                }
+                if self.rang.iter().any(|r| r.alarm) {
+                    self.awake_at_night();
+                }
+                self.morning_by_voice();
+                self.good_morning()
+            }
+            Reflex::AgendaShow => {
+                after.push(UiCommand::Page("agenda"));
+                String::new()
+            }
             Reflex::DoNotDisturbOff => {
                 self.set_dnd(None);
                 after.push(UiCommand::DoNotDisturb(None));
@@ -812,16 +864,23 @@ impl Core {
         }
         // Each reflex has its own sound: it is clear the body did it (Home Assistant answers aloud).
         let cue_name: Option<&'static str> = match &cmd {
-            Reflex::Time => Some("time"),
-            Reflex::TimerStart { .. } => Some("timer_set"),
-            Reflex::AlarmSet { .. } => Some("alarm_set"),
-            Reflex::TimerCancel { .. } | Reflex::AlarmCancel => Some("cancelled"),
+            Reflex::Time | Reflex::GoodMorning => Some("time"),
+            Reflex::TimerStart { .. } | Reflex::TimerAdd { .. } => Some("timer_set"),
+            Reflex::AlarmSet { .. } | Reflex::AlarmSetRadio { .. } => Some("alarm_set"),
+            Reflex::Snooze { .. } => Some("alarm_set"),
+            Reflex::AlarmList | Reflex::AgendaShow => Some("done"),
+            Reflex::TimerCancel { .. }
+            | Reflex::AlarmCancel
+            | Reflex::AlarmCancelAt { .. }
+            | Reflex::AlarmSkip
+            | Reflex::AlarmSkipTomorrow => Some("cancelled"),
             // Soft and low: the screen goes dark, the evening goes quiet.
             Reflex::Silence | Reflex::No | Reflex::ScreenOff | Reflex::GoodNight => Some("silence"),
             // The countdown ticks on the camera page.
             Reflex::TakePhoto => None,
             // The house card shows what follows (done, with Undo).
             Reflex::Yes => None,
+            Reflex::TimerPause { .. } | Reflex::TimerResume { .. } => Some("done"),
             Reflex::TimerLeft { .. } | Reflex::TimerList => Some("done"),
             Reflex::DoNotDisturb { .. } | Reflex::DoNotDisturbMorning | Reflex::DoNotDisturbOff => {
                 Some("done")
@@ -829,7 +888,9 @@ impl Core {
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {
                 Some("done")
             }
-            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff => Some("done"),
+            Reflex::RadioOn | Reflex::RadioNext | Reflex::RadioOff | Reflex::MusicTimer { .. } => {
+                Some("done")
+            }
             // The intercom has its own.
             Reflex::IntercomReply | Reflex::IntercomHangUp => None,
             Reflex::SoundOn { .. }
@@ -837,7 +898,9 @@ impl Core {
             | Reflex::SoundsOff
             | Reflex::SoundsTimer { .. } => Some("done"),
             // The voice itself is the answer; with nothing to repeat, the done sound.
-            Reflex::Repeat if replay_for.is_some() => None,
+            Reflex::Repeat if replay_for.is_some() || repeat_step => None,
+            Reflex::RecipeNext | Reflex::RecipeBack | Reflex::RecipeTimer => None,
+            Reflex::RecipeIngredients | Reflex::RecipeClose => Some("done"),
             Reflex::Repeat => Some("done"),
             // The volume keys' own tick already plays at the new level.
             Reflex::VolumeUp | Reflex::VolumeDown | Reflex::VolumeSet { .. } => None,
@@ -850,7 +913,10 @@ impl Core {
         // said: the user asked and waits for it.
         let just_asked_quiet = matches!(
             cmd,
-            Reflex::DoNotDisturb { .. } | Reflex::DoNotDisturbMorning | Reflex::GoodNight
+            Reflex::DoNotDisturb { .. }
+                | Reflex::DoNotDisturbMorning
+                | Reflex::GoodNight
+                | Reflex::GoodMorning
         );
         let quiet = self.dnd(now_unix()) && !just_asked_quiet;
         let voiced = cue
@@ -962,6 +1028,9 @@ impl Core {
 
     /// The voice of a reflex's answer: played if still awaited, else (late) dropped.
     pub(super) fn on_voice(&mut self, r: crate::voice::VoiceReply) {
+        if self.morning_voice(&r) || self.recipe_voice(&r) {
+            return;
+        }
         if self.asking_voice.as_ref().is_some_and(|a| a.voice == r.id) {
             self.on_ask_voice(r.speech);
             return;
@@ -1040,18 +1109,30 @@ impl Core {
             self.d.player.play(&w.cue);
             return;
         };
-        let dur = sp.duration();
-        self.speaking_since = Some(Instant::now());
-        self.speaking_len = Some(dur);
-        let s = self.d.player.open_stream(sp.format);
-        if let Err(e) = s.push(&sp.pcm) {
-            log::warn!("reflex voice: {e}");
+        self.play_own(std::slice::from_ref(&sp), &w.text);
+    }
+
+    /// Words of his own, in one voice, played as an answer of his: the view ends with them.
+    pub(super) fn play_own(&mut self, speech: &[crate::voice::Speech], text: &str) {
+        let Some(format) = speech.first().map(|s| s.format) else {
+            return;
+        };
+        let s = self.d.player.open_stream(format);
+        // "Ripeti" repeats it as it repeats Home Assistant's answers.
+        self.tape.start(format);
+        let mut dur = Duration::ZERO;
+        // One voice has one format.
+        for sp in speech.iter().filter(|s| s.format == format) {
+            if let Err(e) = s.push(&sp.pcm) {
+                log::warn!("reflex voice: {e}");
+            }
+            self.tape.push(&sp.pcm);
+            dur += sp.duration();
         }
         s.finish();
-        // "Ripeti" repeats it as it repeats Home Assistant's answers.
-        self.tape.start(sp.format);
-        self.tape.push(&sp.pcm);
-        self.tape.commit(&w.text, Instant::now());
+        self.tape.commit(text, Instant::now());
+        self.speaking_since = Some(Instant::now());
+        self.speaking_len = Some(dur);
         log::info!(event = "reflex_voice", voiced = true, seconds = dur.as_secs_f64(); "reflex answer said aloud ({:.1} s)", dur.as_secs_f64());
         if let Some(old) = self.replay.replace(s) {
             old.abort();

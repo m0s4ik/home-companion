@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(pick(&list, "0.3.1", false, "arm64"), None);
         // Another architecture: nothing.
         assert_eq!(pick(&list, "0.3.0", true, "amd64"), None);
-        // The poses' releases (Settings → Poses, src/poses.rs) share the repository: never a
+        // The poses' releases (Settings → Advanced → Poses, src/poses.rs) share the repository: never a
         // version, even the newest, the "Latest" one, or one carrying a bundle's name.
         let mut with_poses = vec![
             rel("poses-v2", false, &["poses.json", "SHA256SUMS"]),

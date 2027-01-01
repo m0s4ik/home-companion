@@ -6,7 +6,7 @@
 import { WeatherHero, WidgetRow } from "../design/widget-data.slint";
 import { ForecastRow } from "../design/ha-parts.slint";
 
-// More → Widgets: one page of the widget, in the turn's order.
+// Settings → Widgets: one page of the widget, in the turn's order.
 export struct WidgetPage {
     key: string,
     label: string,
@@ -17,8 +17,8 @@ export struct WidgetPage {
 
 // A card of the home's middle band, in priority order (Rust picks at most three):
 // "status" (the body's own problem), "setup" (Home Assistant needs the user), "message",
-// "reminder" (due, OK), "timer", "more" (more timers), "alarm", "upcoming" (next reminder),
-// "shopping", "music", "answer" (the last long answer).
+// "reminder" (due, OK), "briefing" (the good morning, OK), "timer", "more" (more timers), "alarm", "upcoming" (next reminder),
+// "event" (next appointment), "shopping", "music", "answer" (the last long answer).
 export struct CardRow {
     kind: string,
     title: string,
@@ -26,9 +26,14 @@ export struct CardRow {
     left: string,
     remaining: float,
     paused: bool,
-    // A card of Home Assistant with a camera, and whether its picture is on it (two places high).
+    // A card of Home Assistant with a camera; two places high; whether its picture is on it.
     camera: bool,
     tall: bool,
+    picture: bool,
+    // Up to three words, each a button in place of the OK; drawn on a `tall` card.
+    buttons: [string],
+    // The one touched, while Home Assistant is told (-1: none).
+    asked: int,
 }
 
 export global HomeState {
@@ -39,7 +44,12 @@ export global HomeState {
     in property <string> weather-condition: "Partly cloudy";
     in property <string> temperature: "14°";
     // The middle band of the home: at most three, the most urgent first.
+    // Button n of card i.
+    callback card-action(int, int);
     in property <[CardRow]> cards: [{ kind: "timer", title: "Pasta", left: "07:42", remaining: 0.77 }];
+    // The words of the "briefing" card, whole: a touch on it opens them (dialog "briefing").
+    in property <string> briefing-title;
+    in property <string> briefing-text;
     // The places they take (each one, a `tall` one two).
     in property <int> cards-slots: 1;
     // The home's widget (ui/widgets.rs) under the cards, in the slots they leave free: its
@@ -58,7 +68,7 @@ export global HomeState {
     in property <bool> widget-tappable: true;
     callback widget-tapped();
     callback widget-swiped(int);
-    // More → Widgets: every page in the turn's order with its switch, the interval
+    // Settings → Widgets: every page in the turn's order with its switch, the interval
     // in seconds (0 = by hand), the Screen page's line.
     in property <[WidgetPage]> widget-pages: [];
     in property <int> widget-every: 20;

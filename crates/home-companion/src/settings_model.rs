@@ -14,6 +14,7 @@
 use serde_json::{Value, json};
 
 use crate::settings::{ListenSound, Settings, WakeSensitivity};
+use crate::ui::agenda;
 use crate::ui::widgets::{EVERY_CHOICES, Page as WidgetPage};
 
 /// What kind of value an item holds.
@@ -62,66 +63,10 @@ const fn on_panel(mut i: Item) -> Item {
     i
 }
 
-/// Every setting, in the order the panel shows them.
+/// Every setting, in the order the panel shows them: the groups as the rows of the screen's
+/// Settings.
 pub const ITEMS: &[Item] = &[
-    on_panel(item("widgets", "widgets_pages", "widgets", Kind::Multi)),
-    on_panel(item(
-        "widgets_every",
-        "widgets_every",
-        "widgets",
-        Kind::Choice,
-    )),
-    on_panel(item(
-        "widgets_currency",
-        "widgets_currency",
-        "widgets",
-        Kind::Choice,
-    )),
-    on_panel(item(
-        "check_openings",
-        "check_openings",
-        "widgets",
-        Kind::Bool,
-    )),
-    on_panel(item(
-        "check_batteries",
-        "check_batteries",
-        "widgets",
-        Kind::Bool,
-    )),
-    on_panel(item("night_on", "night_mode", "screen", Kind::Bool)),
-    on_panel(item(
-        "night_start",
-        "night_from",
-        "screen",
-        Kind::Int {
-            min: 0,
-            max: 23,
-            step: 1,
-        },
-    )),
-    on_panel(item(
-        "night_end",
-        "night_to",
-        "screen",
-        Kind::Int {
-            min: 0,
-            max: 23,
-            step: 1,
-        },
-    )),
-    on_panel(item("home_compact", "home_compact", "screen", Kind::Bool)),
     on_panel(item("language", "language", "voice", Kind::Choice)),
-    on_panel(item(
-        "volume",
-        "volume",
-        "voice",
-        Kind::Int {
-            min: 0,
-            max: 100,
-            step: 5,
-        },
-    )),
     on_panel(item(
         "wake_sensitivity",
         "wake_sensitivity",
@@ -152,12 +97,91 @@ pub const ITEMS: &[Item] = &[
             step: 1,
         },
     )),
+    on_panel(item(
+        "volume",
+        "volume",
+        "volume",
+        Kind::Int {
+            min: 0,
+            max: 100,
+            step: 5,
+        },
+    )),
+    on_panel(item(
+        "voice_offset",
+        "volume_voice",
+        "volume",
+        Kind::Int {
+            min: -(crate::volume::VOICE_STEPS as i64),
+            max: crate::volume::VOICE_STEPS as i64,
+            step: 1,
+        },
+    )),
+    on_panel(item(
+        "night_cap",
+        "volume_night_cap",
+        "volume",
+        Kind::Choice,
+    )),
+    on_panel(item("night_on", "night_mode", "screen", Kind::Bool)),
+    on_panel(item(
+        "night_start",
+        "night_from",
+        "screen",
+        Kind::Int {
+            min: 0,
+            max: 23,
+            step: 1,
+        },
+    )),
+    on_panel(item(
+        "night_end",
+        "night_to",
+        "screen",
+        Kind::Int {
+            min: 0,
+            max: 23,
+            step: 1,
+        },
+    )),
+    on_panel(item("home_compact", "home_compact", "screen", Kind::Bool)),
+    on_panel(item("widgets", "widgets_pages", "widgets", Kind::Multi)),
+    on_panel(item(
+        "widgets_every",
+        "widgets_every",
+        "widgets",
+        Kind::Choice,
+    )),
+    on_panel(item(
+        "widgets_currency",
+        "widgets_currency",
+        "widgets",
+        Kind::Choice,
+    )),
+    on_panel(item(
+        "check_openings",
+        "check_openings",
+        "widgets",
+        Kind::Bool,
+    )),
+    on_panel(item(
+        "check_batteries",
+        "check_batteries",
+        "widgets",
+        Kind::Bool,
+    )),
     on_panel(item("lists", "lists_todo_label", "lists", Kind::Multi)),
     on_panel(item(
         "calendars",
         "lists_calendars_label",
         "lists",
         Kind::Multi,
+    )),
+    on_panel(item(
+        "agenda_notice",
+        "agenda_notice",
+        "lists",
+        Kind::Choice,
     )),
     // Updates stay on the screen (what runs on the device is chosen in front of it).
     item(
@@ -185,24 +209,27 @@ pub const ITEMS: &[Item] = &[
 /// The keys the browser panel may read and set: the list the security review looked at. A test
 /// compares it with the `panel` flags of [`ITEMS`].
 pub const PANEL_KEYS: &[&str] = &[
-    "widgets",
-    "widgets_every",
-    "widgets_currency",
-    "check_openings",
-    "check_batteries",
-    "night_on",
-    "night_start",
-    "night_end",
-    "home_compact",
     "language",
-    "volume",
     "wake_sensitivity",
     "listen_sound",
     "keep_conversations",
     "conversation_mode",
     "conversation_max",
+    "volume",
+    "voice_offset",
+    "night_cap",
+    "night_on",
+    "night_start",
+    "night_end",
+    "home_compact",
+    "widgets",
+    "widgets_every",
+    "widgets_currency",
+    "check_openings",
+    "check_batteries",
     "lists",
     "calendars",
+    "agenda_notice",
 ];
 
 /// What is to be done once a value is written.
@@ -233,6 +260,10 @@ pub enum Change {
     HomeCompact(bool),
     Language(String),
     Volume(u8),
+    /// His voice, in steps from the volume.
+    VoiceOffset(i8),
+    /// What his voice is held under at night, in percent (0: nothing).
+    NightCap(u8),
     WakeSensitivity(WakeSensitivity),
     ListenSound(ListenSound),
     KeepConversations(bool),
@@ -240,6 +271,8 @@ pub enum Change {
     ConversationMax(u32),
     Lists(Vec<String>),
     Calendars(Vec<String>),
+    /// Minutes before an appointment ([`agenda::LEADS`]).
+    AgendaNotice(u32),
     UpdatePrerelease(bool),
     MusicAssistant(bool),
     Panel(bool),
@@ -338,9 +371,23 @@ pub fn options(
         .iter()
         .map(|s| (s.key().to_string(), word(&format!("wake_{}", s.key()))))
         .collect(),
+        "night_cap" => crate::volume::NIGHT_CAPS
+            .iter()
+            .map(|c| match c {
+                0 => ("off".to_string(), word("volume_night_cap_off")),
+                c => (c.to_string(), format!("{c}%")),
+            })
+            .collect(),
         "listen_sound" => ListenSound::ALL
             .iter()
             .map(|s| (s.key().to_string(), word(&format!("listen_{}", s.key()))))
+            .collect(),
+        "agenda_notice" => agenda::LEADS
+            .iter()
+            .map(|m| {
+                let text = agenda::lead_text(*m, &word("agenda_notice_off"));
+                (agenda::lead_key(*m), text)
+            })
             .collect(),
         k => host.dynamic_options(k),
     }
@@ -398,6 +445,14 @@ pub fn widget_ha(host: &dyn Host) -> crate::ha::widgets::Want {
     w
 }
 
+/// The night's cap as an option of its item: "off", "20"...
+pub fn cap_key(percent: u8) -> String {
+    match percent {
+        0 => "off".into(),
+        p => p.to_string(),
+    }
+}
+
 fn int(v: i64) -> Value {
     json!(v)
 }
@@ -420,6 +475,8 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "home_compact" => json!(s.home_compact()),
         "language" => json!(s.language()?),
         "volume" => int(s.volume()? as i64),
+        "voice_offset" => int(s.voice_offset() as i64),
+        "night_cap" => json!(cap_key(s.night_cap())),
         "wake_sensitivity" => json!(s.wake_sensitivity().key()),
         "listen_sound" => json!(s.listen_sound().key()),
         "keep_conversations" => json!(s.keep_conversations()),
@@ -427,6 +484,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "conversation_max" => int(s.conversation_max() as i64),
         "lists" => json!(s.lists()),
         "calendars" => json!(s.calendars()),
+        "agenda_notice" => json!(agenda::lead_key(s.agenda_notice())),
         "update_prerelease" => json!(s.update_prerelease().unwrap_or(false)),
         "music_assistant" => json!(s.music_assistant().unwrap_or(false)),
         "panel" => json!(s.panel_on()),
@@ -559,6 +617,9 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
         "home_compact" => Change::HomeCompact(v.as_bool().unwrap_or(false)),
         "language" => Change::Language(v.as_str().unwrap_or_default().to_string()),
         "volume" => Change::Volume(v.as_i64().unwrap_or(0) as u8),
+        "voice_offset" => Change::VoiceOffset(v.as_i64().unwrap_or(0) as i8),
+        // Checked already: "off" is the one that is no number.
+        "night_cap" => Change::NightCap(v.as_str().and_then(|c| c.parse().ok()).unwrap_or(0)),
         "wake_sensitivity" => Change::WakeSensitivity(
             v.as_str()
                 .and_then(WakeSensitivity::from_key)
@@ -588,6 +649,11 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
                 Change::Calendars(chosen)
             }
         }
+        "agenda_notice" => Change::AgendaNotice(
+            v.as_str()
+                .and_then(agenda::lead_from_key)
+                .ok_or(SetError::Invalid)?,
+        ),
         "update_prerelease" => Change::UpdatePrerelease(v.as_bool().unwrap_or(false)),
         "music_assistant" => Change::MusicAssistant(v.as_bool().unwrap_or(false)),
         "panel" => Change::Panel(v.as_bool().unwrap_or(false)),
@@ -615,6 +681,8 @@ pub fn save(s: &Settings, change: &Change) {
         Change::HomeCompact(on) => s.save_home_compact(*on),
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),
+        Change::VoiceOffset(steps) => s.save_voice_offset(*steps),
+        Change::NightCap(p) => s.save_night_cap(*p),
         Change::WakeSensitivity(w) => s.save_wake_sensitivity(*w),
         Change::ListenSound(l) => s.save_listen_sound(*l),
         Change::KeepConversations(k) => s.save_keep_conversations(*k),
@@ -622,6 +690,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::ConversationMax(n) => s.save_conversation_max(*n),
         Change::Lists(l) => s.save_lists(l),
         Change::Calendars(c) => s.save_calendars(c),
+        Change::AgendaNotice(m) => s.save_agenda_notice(*m),
         Change::UpdatePrerelease(on) => s.save_update_prerelease(*on),
         Change::Panel(on) => s.save_panel_on(*on),
         Change::MusicAssistant(on) => s.save_music_assistant(*on),
@@ -851,6 +920,8 @@ pub(crate) mod tests {
             ("home_compact", json!(true), Change::HomeCompact(true)),
             ("language", json!("it"), Change::Language("it".into())),
             ("volume", json!(35), Change::Volume(35)),
+            ("voice_offset", json!(-2), Change::VoiceOffset(-2)),
+            ("night_cap", json!("30"), Change::NightCap(30)),
             (
                 "wake_sensitivity",
                 json!("more"),
@@ -883,6 +954,7 @@ pub(crate) mod tests {
                 // All of them: stored as "all".
                 Change::Calendars(vec![]),
             ),
+            ("agenda_notice", json!("15"), Change::AgendaNotice(15)),
             (
                 "update_prerelease",
                 json!(true),
@@ -923,6 +995,9 @@ pub(crate) mod tests {
         assert!(s.home_compact());
         assert_eq!(s.language().as_deref(), Some("it"));
         assert_eq!(s.volume(), Some(35));
+        assert_eq!((s.voice_offset(), s.night_cap()), (-2, 30));
+        set(&h, "night_cap", &json!("off")).unwrap();
+        assert_eq!(s.night_cap(), 0);
         assert_eq!(s.wake_sensitivity(), WakeSensitivity::More);
         assert_eq!(s.listen_sound(), ListenSound::Never);
         assert!(!s.keep_conversations());
@@ -951,6 +1026,12 @@ pub(crate) mod tests {
             ("night_start", json!("3")),
             ("volume", json!(33)),
             ("volume", json!(105)),
+            ("voice_offset", json!(4)),
+            ("voice_offset", json!(-4)),
+            ("voice_offset", json!("1")),
+            ("night_cap", json!("25")),
+            ("night_cap", json!(30)),
+            ("night_cap", json!("100")),
             ("home_compact", json!(1)),
             ("conversation_mode", json!("on")),
             ("conversation_max", json!(0)),
@@ -966,6 +1047,7 @@ pub(crate) mod tests {
             ("widgets_currency", json!("btc")),
             ("widgets_currency", json!("EUR")),
             ("lists", json!(["todo.unknown"])),
+            ("agenda_notice", json!("7")),
             ("lists", json!("todo.shopping")),
         ] {
             assert_eq!(
@@ -1028,21 +1110,21 @@ pub(crate) mod tests {
         let s = panel_schema(&h, &|k| format!("<{k}>"));
         let groups = s["groups"].as_array().unwrap();
         let keys: Vec<&str> = groups.iter().map(|g| g["key"].as_str().unwrap()).collect();
-        assert_eq!(keys, ["widgets", "screen", "voice", "lists"]);
-        assert_eq!(groups[0]["label"], "<panel_group_widgets>");
-        let every = &groups[0]["items"][1];
+        assert_eq!(keys, ["voice", "volume", "screen", "widgets", "lists"]);
+        assert_eq!(groups[0]["label"], "<panel_group_voice>");
+        let every = &groups[3]["items"][1];
         assert_eq!(every["kind"], "choice");
         assert_eq!(
             every["options"],
             json!([{"value": "20", "label": "20 s"}, {"value": "30", "label": "30 s"},
                    {"value": "60", "label": "1 min"}, {"value": "0", "label": "<widgets_by_hand>"}])
         );
-        let volume = &groups[2]["items"][1];
+        let volume = &groups[1]["items"][0];
         assert_eq!(volume["key"], "volume");
         assert_eq!(
             (volume["min"].as_i64(), volume["max"].as_i64()),
             (Some(0), Some(100))
         );
-        assert_eq!(groups[3]["items"][0]["options"][1]["label"], "Hardware");
+        assert_eq!(groups[4]["items"][0]["options"][1]["label"], "Hardware");
     }
 }

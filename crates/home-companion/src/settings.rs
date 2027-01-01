@@ -10,8 +10,9 @@
 //! and voice chosen on the Home Assistant page), `wake_sensitivity = "more"` (how readily the
 //! character answers to his wake word: less, normal, more), `listen_sound = "never"` (the sound
 //! that says he listens: always, auto, never), `conversation_mode = true` (he listens again after
-//! every spoken answer, not only after a question of his) and `conversation_max = 3` (how many
-//! times in a row).
+//! every spoken answer, not only after a question of his), `conversation_max = 3` (how many
+//! times in a row), `voice_offset = 1` (his voice, in steps from the volume) and `night_cap = 30`
+//! (what it is held under at night, in percent; 0 nothing).
 
 mod widgets;
 
@@ -257,6 +258,33 @@ impl Settings {
         }
     }
 
+    /// Settings → Volume: his voice, in steps from the volume (0: the same).
+    pub fn voice_offset(&self) -> i8 {
+        let v = self.number("voice_offset").unwrap_or(0);
+        let most = i64::from(crate::volume::VOICE_STEPS);
+        v.clamp(-most, most) as i8
+    }
+
+    pub fn save_voice_offset(&self, steps: i8) {
+        self.save_logged("voice_offset", i64::from(steps).into());
+    }
+
+    /// Settings → Volume: what his voice is held under at night, in percent (0: nothing).
+    pub fn night_cap(&self) -> u8 {
+        (self.number("night_cap"))
+            .and_then(|v| u8::try_from(v).ok())
+            .filter(|v| crate::volume::NIGHT_CAPS.contains(v))
+            .unwrap_or(0)
+    }
+
+    pub fn save_night_cap(&self, percent: u8) {
+        self.save_logged("night_cap", i64::from(percent).into());
+    }
+
+    fn number(&self, key: &str) -> Option<i64> {
+        self.table()?.get(key)?.as_integer()
+    }
+
     /// Where the user left "Casa"'s home button: (edge, offset), unchecked.
     pub fn casa_home_button(&self) -> Option<(String, f32)> {
         let t = self.table()?;
@@ -322,6 +350,7 @@ impl Settings {
             sunrise: one_of("sunrise", &SUNRISES, d.sunrise),
             snooze: one_of("snooze", &SNOOZES, d.snooze),
             rising: (t.get("rising").and_then(|v| v.as_bool())).unwrap_or(d.rising),
+            morning: (t.get("morning").and_then(|v| v.as_bool())).unwrap_or(d.morning),
         }
     }
 
@@ -332,8 +361,21 @@ impl Settings {
             .unwrap_or_default();
         t.insert("snooze".into(), (m.snooze as i64).into());
         t.insert("rising".into(), m.rising.into());
+        t.insert("morning".into(), m.morning.into());
         t.insert("sunrise".into(), (m.sunrise as i64).into());
         self.save_logged("alarms", t.into());
+    }
+
+    /// The local day of the last good morning (core/morning.rs; "" = none).
+    pub fn good_morning(&self) -> String {
+        let day = self
+            .table()
+            .and_then(|t| Some(t.get("good_morning")?.as_str()?.to_string()));
+        day.unwrap_or_default()
+    }
+
+    pub fn save_good_morning(&self, day: &str) {
+        self.save_logged("good_morning", day.into());
     }
 
     /// Settings → "Salva le conversazioni" (history.rs); on by default.
@@ -451,7 +493,7 @@ impl Settings {
         self.save_logged("airplay", on.into());
     }
 
-    /// Settings → Music Assistant; None: never touched, as the configuration says (`[sendspin] enabled`).
+    /// Settings → Advanced → Music Assistant; None: never touched, as the configuration says (`[sendspin] enabled`).
     /// Here and not in the configuration, which a version without it would refuse.
     pub fn music_assistant(&self) -> Option<bool> {
         self.flag("music_assistant")
@@ -631,6 +673,19 @@ impl Settings {
 
     pub fn save_calendars(&self, calendars: &[String]) {
         self.save_string_list("calendars", calendars);
+    }
+
+    /// The notice before an appointment, in minutes; 0 (as it is at first): none.
+    pub fn agenda_notice(&self) -> u32 {
+        self.table()
+            .and_then(|t| t.get("agenda_notice")?.as_integer())
+            .and_then(|m| u32::try_from(m).ok())
+            .filter(|m| crate::ui::agenda::LEADS.contains(m))
+            .unwrap_or(0)
+    }
+
+    pub fn save_agenda_notice(&self, minutes: u32) {
+        self.save_logged("agenda_notice", (minutes as i64).into());
     }
 
     fn string_list(&self, key: &str) -> Vec<String> {

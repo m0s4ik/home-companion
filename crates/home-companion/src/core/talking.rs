@@ -16,7 +16,10 @@ impl Core {
         trigger: Trigger,
         handled_by: Option<&'static str>,
     ) {
-        if trigger != Trigger::Announcement {
+        if !matches!(
+            trigger,
+            Trigger::Announcement | Trigger::Morning | Trigger::Recipe
+        ) {
             self.ui(UiCommand::Conversation {
                 state,
                 trigger: trigger.name(),
@@ -538,7 +541,7 @@ impl Core {
     /// Stop (the button, the stop word, "Falso allarme"). In the conversation opened to hear
     /// the answer to the brain's question, or in the second a spoken yes can be taken back, it
     /// is a No; never otherwise (a question open on the screen stays).
-    pub(super) fn on_stop(&mut self) {
+    pub(super) fn on_stop(&mut self, by: &'static str) {
         log::info!(event = "stop", phase = self.phase.name(); "Stop pressed in {}", self.phase.name());
         self.cancel_check("stop");
         if self.intercom_stop() {
@@ -578,7 +581,10 @@ impl Core {
                 return;
             }
         }
-        self.stop_conversation();
+        match self.phase {
+            Phase::Ringing => self.stop_ringing(by),
+            _ => self.stop_conversation(),
+        }
     }
 
     /// What Stop does to what is going on (no answer to the brain's question).
@@ -638,16 +644,14 @@ impl Core {
                 self.close("stopped");
                 self.go_idle();
             }
-            Phase::Ringing => self.stop_bell(),
+            Phase::Ringing => self.stop_ringing(by::VOICE),
             Phase::Home | Phase::Offline => {
                 // Stop at home silences what sounds: the music first (paused), else the
                 // background sounds (off, with their fade). In a conversation it touches neither.
                 if let Some(r) = self.d.radio.as_ref().filter(|r| r.sounding()) {
                     r.command(crate::radio::Command::Pause);
-                } else if let Some(m) = self.d.music.as_ref().filter(|m| m.playing()) {
-                    m.mute();
-                } else if self.sendspin_sounds() {
-                    self.sendspin_remote(crate::airplay::Remote::Pause);
+                } else if self.quiet_music() {
+                    log::info!(event = "music_stop", by = "stop"; "Stop at home: the music is silent");
                 } else if let Some(s) = self.d.sounds.as_ref().filter(|s| s.sounding()) {
                     log::info!(event = "sounds_stop", by = "stop"; "Stop at home: the background sounds off");
                     s.command(crate::sounds::Command::AllOff);

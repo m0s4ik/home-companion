@@ -5,7 +5,7 @@
 
 use crate::backend::Playback;
 use crate::clock::{ClockFit, Point, raw_micros};
-use crate::mixer::{MixBus, StreamShared};
+use crate::mixer::{Group, MixBus, StreamShared};
 use crate::resample::{Quality, StreamResampler, resample_clip};
 use crate::stats::{StatsShared, thread_cpu_seconds, try_realtime};
 use crate::timed::{Gain, TimedStream};
@@ -86,27 +86,37 @@ pub struct StreamFormat {
 #[derive(Clone)]
 pub struct Player(
     Arc<MixBus>,
-    /// What it plays is an alarm's.
-    bool,
+    /// Whose volume what it plays has.
+    Group,
 );
 
 impl Player {
     pub(crate) fn new(m: Arc<MixBus>) -> Self {
-        Self(m, false)
+        Self(m, Group::Rest)
     }
 
     /// The same speaker for the sounds of an alarm, which have their own gain.
     pub fn for_alarm(&self) -> Player {
-        Player(self.0.clone(), true)
+        Player(self.0.clone(), Group::Alarm)
     }
 
-    /// The gain of an alarm's sounds and of everything else, 0 to 1.
-    pub fn set_gains(&self, alarm: f32, rest: f32) {
-        self.0.set_gains(alarm, rest);
+    /// The same speaker for the character's voice and his short sounds, which have theirs.
+    pub fn for_voice(&self) -> Player {
+        Player(self.0.clone(), Group::Voice)
     }
 
-    /// The gains set last: an alarm's, the rest's.
-    pub fn gains(&self) -> (f32, f32) {
+    /// The same speaker for everything else (as [`crate::Audio::player`] gives it).
+    pub fn for_rest(&self) -> Player {
+        Player(self.0.clone(), Group::Rest)
+    }
+
+    /// The gain of an alarm's sounds, of the voice and of everything else, 0 to 1.
+    pub fn set_gains(&self, alarm: f32, voice: f32, rest: f32) {
+        self.0.set_gains(alarm, voice, rest);
+    }
+
+    /// The gains set last: an alarm's, the voice's, the rest's.
+    pub fn gains(&self) -> [f32; 3] {
         self.0.gains()
     }
 

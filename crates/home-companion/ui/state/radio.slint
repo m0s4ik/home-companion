@@ -17,6 +17,9 @@ export global RadioState {
     // ---- The radio (ui/radio_view.rs). `radio-on`: it is what plays (paused too): the music's
     // ways (More's tile, the home's card) open the Radio page instead of the Music page.
     in property <bool> radio-on: false;
+    // `[radio] enabled`: More has its tile, also while nothing plays: "6 favourites".
+    in property <bool> radio-offered: false;
+    in property <string> radio-tile: "";
     // Nothing to show on the Radio page (no station on, none played, no favourite).
     in property <bool> radio-empty: true;
     in property <RadioStation> radio-now;

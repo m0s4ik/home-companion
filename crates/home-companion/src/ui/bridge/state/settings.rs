@@ -20,14 +20,8 @@ macro_rules! methods {
             self.global::<$m::SettingsState>()
                 .set_tile_widgets(line.into());
         }
-        fn set_settings_at_end(&self, end: bool) {
-            self.global::<$m::SettingsState>().set_settings_at_end(end);
-        }
         fn set_suspend_shown(&self, shown: bool) {
             self.global::<$m::SettingsState>().set_suspend_shown(shown);
-        }
-        fn set_more_at_end(&self, end: bool) {
-            self.global::<$m::SettingsState>().set_more_at_end(end);
         }
         fn set_tiles(&self, chat: &str, timers: &str, settings: &str) {
             let state = self.global::<$m::SettingsState>();
@@ -38,6 +32,8 @@ macro_rules! methods {
         fn set_settings_values(&self, v: &SettingsView) {
             self.global::<$m::SettingsState>()
                 .set_language_name(v.language_name.as_str().into());
+            self.global::<$m::SettingsState>()
+                .set_voice_summary(v.voice_summary.as_str().into());
             self.global::<$m::SettingsState>()
                 .set_brains(v.brains.as_str().into());
             self.global::<$m::HaState>()
@@ -70,6 +66,32 @@ macro_rules! methods {
                 .on_night_changed(move |on, a, b| {
                     f(on, a.rem_euclid(24) as u32, b.rem_euclid(24) as u32)
                 })
+        }
+        fn set_volume_more(&self, v: &VolumeMoreView) {
+            self.global::<$m::SettingsState>()
+                .set_volume_more($m::VolumeMore {
+                    voice_label: v.voice_label.as_str().into(),
+                    voice: v.voice.as_str().into(),
+                    test_label: v.test_label.as_str().into(),
+                    test: v.test.as_str().into(),
+                    cap_label: v.cap_label.as_str().into(),
+                    cap_to: v.cap_to.as_str().into(),
+                    cap: v.cap as i32,
+                    note: v.note.as_str().into(),
+                    summary: v.summary.as_str().into(),
+                })
+        }
+        fn on_volume_voice_step(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::SettingsState>().on_volume_voice_step(f)
+        }
+        fn on_volume_voice_test(&self, f: impl Fn() + 'static) {
+            self.global::<$m::SettingsState>().on_volume_voice_test(f)
+        }
+        fn on_volume_cap_on(&self, f: impl Fn(bool) + 'static) {
+            self.global::<$m::SettingsState>().on_volume_cap_on(f)
+        }
+        fn on_volume_cap_step(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::SettingsState>().on_volume_cap_step(f)
         }
         fn get_wake_step(&self) -> i32 {
             self.global::<$m::SettingsState>().get_wake_step()

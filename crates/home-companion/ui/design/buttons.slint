@@ -59,6 +59,7 @@ export component Disc inherits Rectangle {
 // same as PrimaryButton's so the three slots line up; the whole 160 x 136 box is the target.
 export component BareButton inherits Rectangle {
     in property <image> icon;
+    in property <color> ink: Theme.text-2;
     in property <string> label;
     in property <bool> enabled: true;
     // It leaves the page (Later, Close): the home sound when it lands on the home, as a page's
@@ -82,7 +83,7 @@ export component BareButton inherits Rectangle {
         width: 48px;
         height: 48px;
         source: root.icon;
-        color: !root.enabled ? Theme.text-2.with-alpha(0.35) : touch.pressed ? Theme.text : Theme.text-2;
+        color: !root.enabled ? Theme.text-2.with-alpha(0.35) : touch.pressed ? Theme.text : root.ink;
     }
     if root.label != "": Text {
         x: -20px;
@@ -91,7 +92,7 @@ export component BareButton inherits Rectangle {
         text: root.label;
         font-size: Fit.text(24px);
         font-weight: 500;
-        color: root.enabled ? Theme.text-2 : Theme.text-2.with-alpha(0.35);
+        color: root.enabled ? root.ink : Theme.text-2.with-alpha(0.35);
         horizontal-alignment: center;
         overflow: elide;
     }

@@ -41,7 +41,7 @@ chosen on the device's screen at first start, or given here:
 `./install.sh --language it --ha-url http://192.0.2.10:8123 --name Alfred`. `./install.sh --help` lists every flag;
 `--dry-run` shows what it would do.
 
-Then, on the device's screen, **Altro → Home Assistant** shows a QR code: open it with a phone logged in to
+Then, on the device's screen, **More → Settings → Home Assistant** shows a QR code: open it with a phone logged in to
 Home Assistant and confirm. The device links itself and sets up the rest in Home Assistant (the Wyoming
 satellite, its tools, the conversation agent, the voice pipeline). Say "Okay Alfred".
 

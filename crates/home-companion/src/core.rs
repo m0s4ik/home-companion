@@ -28,22 +28,32 @@ use reflex::proto::Request as ReflexRequest;
 use reflex::vad::Vad;
 use reflex::verdict::{self as rv, Verdict};
 
+mod alarm_events;
 mod answers;
+mod by_voice;
 mod events;
 mod from_screen;
 mod intercom;
 mod late;
 mod listen_sound;
 mod media;
+mod morning;
+mod music_timer;
 mod nearest;
 mod questions;
+mod recipe;
 mod reflexes;
 mod ringing;
 mod sendspin;
 mod talking;
 mod wake;
+mod waking;
+use crate::ha::events::{AlarmFact, by};
 use answers::AFTER_TRANSCRIPT;
-pub use events::{CoreEvent, MicControl, MicMode, MirrorInfo, Phase, UiCommand, UiEvent};
+pub use events::{
+    AlarmSound, CoreEvent, MicControl, MicMode, MirrorInfo, Phase, RecipeDo, UiCommand, UiEvent,
+    WakesWith,
+};
 use reflexes::MORNING_HOUR;
 pub use reflexes::RadioPlan;
 use wake::CHECK_FRAMES;
@@ -51,9 +61,11 @@ use wake::{ECHO_AFTER_S, ECHO_BEFORE_S, Echo};
 
 use answers::{AfterAnswer, after_answer, live_speech_over};
 pub use media::radio_now_playing;
+pub use music_timer::{MAX_MUSIC_TIMER, MusicOff};
 pub use reflexes::{SoundsPlan, radio_plan, sound_name_key, sounds_plan, stop_is_a_false_wake};
 use reflexes::{echo_at, load_words, next_morning, quiet_after_command};
 pub use sendspin::sendspin_events;
+pub use waking::RadioRang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HaLink {
@@ -118,6 +130,14 @@ pub struct CoreConfig {
     pub alarm_ring: Duration,
     /// How long the bell of an alarm takes to rise to its volume (if so chosen).
     pub alarm_rise: Duration,
+    /// How an alarm's station is played, and how long it has before the bell comes instead.
+    pub alarm_radio: crate::radio::player::Opts,
+    /// How long it may be silent.
+    pub alarm_silence: Duration,
+    /// How long a minute of the music's timer lasts (shorter in the tests).
+    pub music_minute: Duration,
+    /// The weather of the screen, for "good morning" ("" = none).
+    pub weather_entity: String,
     /// The time the timers and the alarms go by.
     pub clock: crate::clock::Clock,
     pub listen_timeout: Duration,
@@ -158,6 +178,10 @@ impl Default for CoreConfig {
             bell_gap: Duration::from_secs(1),
             alarm_ring: Duration::from_secs(300),
             alarm_rise: ringing::RISE,
+            alarm_radio: waking::alarm_radio(),
+            alarm_silence: Duration::from_secs(5),
+            music_minute: Duration::from_secs(60),
+            weather_entity: String::new(),
             clock: Default::default(),
             listen_timeout: Duration::from_secs(20),
             think_timeout: Duration::from_secs(60), // a language model with tools can take 20-40 s
@@ -188,6 +212,8 @@ pub struct Summary {
     pub cues: Vec<&'static str>,
     /// Each time the bell began: the volume that sounded (percent) and how much under it (dB).
     pub bells: Vec<(u8, f32)>,
+    /// The alarms that woke with a station, or tried to.
+    pub radio_rings: Vec<RadioRang>,
     /// Each time the device went to sleep, the seconds to its RTC alarm (None: none set).
     pub suspends: Vec<Option<u64>>,
 }
@@ -393,6 +419,11 @@ pub struct Core {
     bell: Option<SourceId>,
     /// The beep of the last volume step (a new step replaces it).
     volume_beep: Option<SourceId>,
+    /// What his voice is held under at night (0: nothing), whether the keys took that away as the
+    /// screen was last told, and the minute the night was last looked at (since the epoch).
+    night_cap: u8,
+    cap_lifted: bool,
+    night_looked: i64,
     ringing: Vec<String>,
     /// A due reminder is full screen (UiEvent::Notice).
     noticing: bool,
@@ -417,7 +448,15 @@ pub struct Core {
     last_rows: Vec<TimerView>,
     /// An alarm rings: its bell starts again until then.
     alarm_until: Option<Instant>,
+    /// What sounds of it (core/waking.rs).
+    waking: waking::Waking,
     watch: ringing::Watch,
+    morning: morning::Morning,
+    recipe: recipe::Recipe,
+    /// What was ringing when this conversation began (ringing.rs).
+    rang: Vec<ringing::Rang>,
+    /// Nothing understood since: an alarm of these rings again ([`Core::rang_is_over`]).
+    rang_unsure: bool,
     last_stats: Instant,
     last_cpu: f64,
     chunk_buf: Vec<u8>,
@@ -448,6 +487,10 @@ pub struct Core {
     airplay_leaving: bool,
     /// Its switch.
     ma_on: bool,
+    /// The music goes off then (core/music_timer.rs).
+    music_timer: Option<music_timer::MusicTimer>,
+    /// The timer last sent to the screen.
+    music_off_shown: Option<MusicOff>,
     /// The music last sent to the screen.
     music_shown: Option<crate::airplay::NowPlaying>,
     /// The last spoken answer, for "ripeti".
@@ -576,6 +619,12 @@ impl Core {
             .as_ref()
             .map(|_| crate::nearest::Nearest::new(crate::ha::ws::random_u64(), &cfg.wake_name));
         let ma_on = d.sendspin.is_some();
+        // Whatever the core plays is his voice or a sound of his, but for what asks for another
+        // speaker (an alarm, a timer's bell, the volume keys).
+        let d = Deps {
+            player: d.player.for_voice(),
+            ..d
+        };
         Core {
             words,
             cfg,
@@ -587,6 +636,9 @@ impl Core {
             next_id: 1,
             bell: None,
             volume_beep: None,
+            night_cap: 0,
+            cap_lifted: false,
+            night_looked: 0,
             ringing: Vec::new(),
             noticing: false,
             error_until: None,
@@ -603,7 +655,12 @@ impl Core {
             wave_t0: Instant::now(),
             last_rows: Vec::new(),
             alarm_until: None,
+            waking: Default::default(),
             watch: Default::default(),
+            morning: Default::default(),
+            recipe: Default::default(),
+            rang: Vec::new(),
+            rang_unsure: false,
             last_stats: Instant::now(),
             last_cpu: audio::process_cpu_seconds(),
             chunk_buf: Vec::with_capacity(640),
@@ -622,6 +679,8 @@ impl Core {
             ma: Default::default(),
             airplay_leaving: false,
             ma_on,
+            music_timer: None,
+            music_off_shown: None,
             music_shown: None,
             tape: crate::repeat::Tape::default(),
             replay: None,
@@ -693,6 +752,11 @@ impl Core {
             self.conversation_mode = s.conversation_mode();
             self.follow_up_max = s.conversation_max();
             self.watch.manner = s.alarms();
+            self.night_cap = s.night_cap();
+            if let Some(v) = &mut self.d.volume {
+                v.set_voice_steps(s.voice_offset());
+            }
+            self.morning.given = s.good_morning();
             if let Some(dir) = s.path.parent() {
                 self.usage = Some(crate::usage::Usage::in_dir(dir));
             }
@@ -706,6 +770,7 @@ impl Core {
         self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
         for time in self.d.timers.take_missed() {
             log::warn!(event = "alarm_missed", restart = true; "alarm {time} rang to its end while the program was not running");
+            self.tell_alarm(&time, AlarmFact::Missed { rang: true });
             self.ui(UiCommand::AlarmMissed(time));
         }
         if let Some(v) = &self.d.volume {
@@ -717,6 +782,7 @@ impl Core {
         let mut next_tick = Instant::now() + second;
         let mut next_wave = Instant::now() + frame;
         while !self.quit {
+            self.rang_is_over();
             let now = Instant::now();
             let mut until = next_tick;
             if self.phase.in_conversation() {
@@ -740,6 +806,22 @@ impl Core {
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.radio_ring_deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.morning_deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.recipe_deadline() {
+                until = until.min(d);
+            }
+            if let Some(d) = self.music_timer_deadline() {
+                until = until.min(d);
+            }
+            let raise = self.d.volume.as_ref().and_then(|v| v.raise_at());
+            if let Some(d) = raise {
+                until = until.min(d);
+            }
             match rx.recv_timeout(
                 until
                     .saturating_duration_since(now)
@@ -754,6 +836,11 @@ impl Core {
                 self.quit = true;
             }
             let now = Instant::now();
+            if let Some(v) = &mut self.d.volume
+                && v.raise_at().is_some_and(|d| now >= d)
+            {
+                v.raise();
+            }
             if self.voice_wait.as_ref().is_some_and(|w| now >= w.deadline) {
                 self.voice_late();
             }
@@ -769,6 +856,10 @@ impl Core {
             if self.held_deadline().is_some_and(|d| now >= d) {
                 self.intercom_sync();
             }
+            self.music_timer_step();
+            self.morning_step();
+            self.recipe_step();
+            self.radio_ring_step();
             if self.ring_wait.is_some_and(|(_, until)| now >= until) {
                 log::info!(event = "ring_voice", voiced = false; "no voice in time for the ringing: the bell");
                 self.ring_wait = None;
@@ -813,6 +904,10 @@ impl Core {
             CoreEvent::Sendspin(e) => self.on_sendspin(e),
             CoreEvent::Radio(e) => self.on_radio(e),
             CoreEvent::Sounds(e) => self.ui(UiCommand::Sounds(e)),
+            CoreEvent::Ask(id, a) => self.on_ask(id, a),
+            CoreEvent::MusicTimer(minutes, done) => {
+                let _ = done.send(self.set_music_timer(minutes));
+            }
             CoreEvent::Voice(r) => self.on_voice(r),
             CoreEvent::MicSwitch { on, initial } => self.on_mic_switch(on, initial),
             CoreEvent::Quit => self.quit = true,
@@ -992,6 +1087,8 @@ impl Core {
                 "success" => &c.success,
                 "silence" => &c.silence,
                 "reminder" => &c.reminder,
+                "doorbell" => &c.doorbell,
+                "urgent" => &c.urgent,
                 "tap" => &c.tap,
                 "home" => &c.home,
                 "tick" => &c.tick,
@@ -1106,6 +1203,10 @@ impl Core {
             }
             first
         });
+        if first {
+            // Something was done, and it was no alarm's bell that did it.
+            self.rang_heard(by::VOICE);
+        }
         if first && self.dinged.is_none() {
             self.success_cue();
         }
@@ -1286,7 +1387,14 @@ impl Core {
     fn tick(&mut self) {
         let now = Instant::now();
         self.d.mic.set_sounding(self.sounding());
+        // The night begins and ends on the minute, as an alarm rings: the night first.
+        let minute = self.now() as i64 / 60;
+        if minute != self.night_looked {
+            self.night_looked = minute;
+            self.hold_for_the_night();
+        }
         self.ring_due();
+        self.tell_next_alarm();
         self.intercom_tick(now);
         self.nearest_here(now);
         self.refresh_rows(false);
@@ -1302,6 +1410,8 @@ impl Core {
             r.expire(now);
         }
         self.sendspin_expire(now);
+        self.music_timer_ends();
+        self.morning_tick();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(
                 self.phase,
@@ -1522,6 +1632,7 @@ impl Core {
             self.stop_recorder();
             self.close("shutdown");
         }
+        self.rang_not_understood();
         self.d.mic.set(MicMode::Off);
         self.save_volume(Duration::ZERO);
         if let Some(v) = &mut self.d.volume {

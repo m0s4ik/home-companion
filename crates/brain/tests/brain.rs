@@ -223,6 +223,38 @@ fn a_reminder_by_voice_is_delivered_as_a_card() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The day ahead for the body has no greeting; once given, the summary of `[briefing] at` does not
+/// come that day, and a card of it still on the screen is over.
+#[test]
+fn the_day_ahead_is_given_once() {
+    let now = brain::memory::now();
+    let (mut cfg, dir) = setup("briefing", "");
+    let l = brain::clock::local(now);
+    cfg.briefing.at = format!("{:02}:{:02}", l.minute / 60, l.minute % 60);
+    let b = Brain::new(cfg.clone()).unwrap();
+    let e = b.briefing_now(7, "weather.home");
+    assert_eq!((&e["event"], &e["id"]), (&json!("briefing"), &json!(7)));
+    assert_eq!(e["text"], "Oggi nessun promemoria.");
+    let cards = |v: Vec<Value>| v.iter().filter(|e| e["kind"] == "briefing").count();
+    // Asked for and never given: the summary comes at its time.
+    let ev = b.tick(now);
+    assert_eq!(cards(ev.clone()), 1);
+    let text = &ev.iter().find(|e| e["kind"] == "briefing").unwrap()["text"];
+    assert_eq!(*text, "Buongiorno. Oggi nessun promemoria.");
+    assert_eq!(cards(b.replay()), 1);
+    let (r, _) = brain::control::answer(&b, &json!({"cmd": "briefing.done"}));
+    assert_eq!(r["ok"], true);
+    assert_eq!(cards(b.replay()), 0);
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (_, dir) = setup("briefing-first", "");
+    cfg.memory.dir = dir.display().to_string();
+    let b = Brain::new(cfg).unwrap();
+    b.briefing_done();
+    assert_eq!(cards(b.tick(now)), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ---- the shopping list against the fake Home Assistant
 
 #[test]
@@ -363,6 +395,17 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
     assert_eq!(titles, ["Stand-up", "Dentist"], "{u}");
     assert_eq!(u["items"][0]["calendar"], "calendar.work");
     assert_eq!(u["items"][0]["all_day"], false);
+    // The agenda from the same read, with the calendars' names.
+    let a = screen.event("agenda");
+    assert_eq!(a["items"][1]["title"], "Dentist");
+    assert_eq!(a["items"][1]["calendar_name"], "Family");
+    let reads = |f: &Fake| {
+        services(f)
+            .iter()
+            .filter(|s| s.starts_with("calendar.get_events"))
+            .count()
+    };
+    assert_eq!(reads(&f), 1);
     let ask = f
         .calls
         .lock()
@@ -377,10 +420,10 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
         json!(["calendar.family", "calendar.work"])
     );
     // Nothing changed: no new event; a new choice reads again and sends the new list.
-    assert!(b.refresh_upcoming(now + 30).is_none());
+    assert!(b.refresh_upcoming(now + 30).is_empty());
     b.set_chosen(None, Some(vec!["calendar.family".into()]));
     // The fake answers both calendars anyway: same events, nothing to send, but it did read again.
-    assert!(b.refresh_upcoming(now + 60).is_none());
+    assert!(b.refresh_upcoming(now + 60).is_empty());
     let ask = f
         .calls
         .lock()
@@ -392,12 +435,12 @@ fn upcoming_events_on_subscribe_and_with_the_chosen_calendars() {
         .unwrap();
     assert_eq!(ask["target"]["entity_id"], json!(["calendar.family"]));
     // Ten minutes later the calendars are read again; same events: nothing to send.
-    assert!(b.refresh_upcoming(now + 60 + 599).is_none());
+    assert!(b.refresh_upcoming(now + 60 + 599).is_empty());
     *f.calendar.lock().unwrap() = json!({"calendar.family": {"events": []}});
-    let ev = b
-        .refresh_upcoming(now + 60 + 601)
-        .expect("the events changed");
-    assert_eq!(ev["items"], json!([]));
+    let ev = b.refresh_upcoming(now + 60 + 601);
+    let kinds: Vec<&Value> = ev.iter().map(|e| &e["event"]).collect();
+    assert_eq!(kinds, ["upcoming", "agenda"], "the events changed");
+    assert!(ev.iter().all(|e| e["items"] == json!([])));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -659,6 +702,52 @@ fn show_view_opens_paths_and_exposed_cameras_only() {
         let (r, err) = tool(&b, "show_view", args.clone());
         assert!(err, "{args}: {r}");
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_recipe_goes_to_the_screen_and_is_not_read_aloud() {
+    let (cfg, dir) = setup("recipe", &fake_ha(Fake::default()));
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    let recipe = json!({
+        "action": "show", "title": "**Risotto**", "servings": "4 people",
+        "ingredients": [{"name": "Rice", "amount": "320 g"}, {"name": "Salt"}],
+        "steps": [{"text": "Toast\nthe rice.", "minutes": 2}, {"text": "Serve."}]
+    });
+    let (r, err) = tool(&b, "recipe", recipe.clone());
+    assert!(err && r.to_string().contains("not connected"), "{r}");
+    let mut screen = Screen::connect(&b, &dir);
+    let (r, err) = tool(&b, "recipe", recipe.clone());
+    assert!(!err && r["shown"] == true && r["steps"] == 2, "{r}");
+    // One sentence, without the recipe in it.
+    let say = r["say"].as_str().unwrap();
+    assert!(say.starts_with("La ricetta è sullo schermo."), "{say}");
+    let e = screen.event("recipe");
+    assert_eq!(e["title"], "Risotto");
+    assert_eq!(
+        e["steps"][0],
+        json!({"text": "Toast the rice.", "minutes": 2})
+    );
+    // Over 16 KB, over a limit, no action: an error, nothing shown.
+    let mut big = recipe.clone();
+    big["notes"] = json!("x".repeat(17 * 1024));
+    let (r, err) = tool(&b, "recipe", big);
+    assert!(err && r.to_string().contains("16 KB"), "{r}");
+    let mut long = recipe.clone();
+    long["steps"][0]["text"] = json!("x".repeat(401));
+    let (r, err) = tool(&b, "recipe", long);
+    assert!(err && r.to_string().contains("at most 400"), "{r}");
+    let (_, err) = tool(&b, "recipe", json!({}));
+    assert!(err);
+    // Another step: the screen knows which.
+    for go in ["next", "back"] {
+        let (r, err) = tool(&b, "recipe", json!({"action": go}));
+        assert!(!err && r["say"] == "Ecco.", "{r}");
+        assert_eq!(screen.event("recipe")["action"], go);
+    }
+    let (r, err) = tool(&b, "recipe", json!({"action": "close"}));
+    assert!(!err, "{r}");
+    assert_eq!(screen.event("recipe")["action"], "close");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1413,6 +1502,97 @@ fn the_radio_asks_the_body() {
     assert_eq!(ask(2), (json!("play"), Some(json!("jazz"))));
     assert_eq!(ask(4), (json!("play"), None), "\"la radio\" is no name");
     assert_eq!(a.len(), 6);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The timers' tool against a fake body: listed only while the body subscribes to its events, whose
+/// answer is what the agent says.
+#[test]
+fn the_timers_and_alarms_ask_the_body() {
+    use std::io::{BufRead, Write};
+    use std::os::unix::net::UnixStream;
+    let (cfg, dir) = setup("alarms", "");
+    let b = Arc::new(Brain::new(cfg).unwrap());
+    let listed = |b: &Brain| {
+        let is = |n: &str| b.mcp_tools().iter().any(|t| t.name == n);
+        assert_eq!(is("timer_change"), is("alarms"));
+        is("alarms")
+    };
+    let _screen = Screen::connect(&b, &dir);
+    assert!(!listed(&b), "an older body: no tool");
+    let path = dir.join("c.sock");
+    let mut sub = UnixStream::connect(&path).unwrap();
+    sub.write_all(b"{\"cmd\":\"subscribe\",\"only\":[\"timer_change\",\"alarms\"]}\n")
+        .unwrap();
+    let mut events = std::io::BufReader::new(sub);
+    let mut line = String::new();
+    events.read_line(&mut line).unwrap();
+    assert!(line.contains("\"ok\":true"), "{line}");
+    for _ in 0..100 {
+        if listed(&b) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(listed(&b));
+    std::thread::spawn(move || {
+        loop {
+            let mut line = String::new();
+            if events.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            let v: Value = serde_json::from_str(line.trim()).unwrap();
+            let what = |k: &str| v[k].as_str().unwrap_or("").to_string();
+            let result = match (&what("event")[..], &what("action")[..]) {
+                ("alarms", "list") => {
+                    json!({"alarms": [{"time": "07:00", "days": 127, "next": "2027-01-15"}]})
+                }
+                ("alarms", "snooze") => json!({"snoozed_minutes": v["minutes"]}),
+                ("alarms", _) => {
+                    json!({"done": "skipped", "time": v["time"], "date": "2027-01-15"})
+                }
+                _ if what("name") == "Pasta" => {
+                    json!({"name": "Pasta", "left_s": 480, "paused": false})
+                }
+                _ => json!({"error": "no_timer"}),
+            };
+            let req = json!({"cmd": "alarms.result", "id": v["id"], "result": result});
+            let mut c = UnixStream::connect(&path).unwrap();
+            writeln!(c, "{req}").unwrap();
+            let mut ok = String::new();
+            std::io::BufReader::new(c).read_line(&mut ok).unwrap();
+            assert!(ok.contains("\"taken\":true"), "{ok}");
+        }
+    });
+    let args = json!({"action": "add", "seconds": 300, "name": "Pasta"});
+    let (r, err) = tool(&b, "timer_change", args);
+    assert_eq!(
+        (r, err),
+        (json!("Timer \"Pasta\": running, 8 min left."), false)
+    );
+    let (r, err) = tool(&b, "timer_change", json!({"action": "resume"}));
+    assert!(err && r.to_string().contains("no such timer"), "{r}");
+    let (r, err) = tool(&b, "timer_change", json!({"action": "add"}));
+    assert!(err && r.to_string().contains("seconds"), "{r}");
+    let alarms = |args| tool(&b, "alarms", args);
+    let (r, err) = alarms(json!({"action": "list"}));
+    assert_eq!(
+        (r, err),
+        (
+            json!("Alarms on: 07:00 every day, next on 2027-01-15."),
+            false
+        )
+    );
+    let (r, err) = alarms(json!({"action": "snooze", "minutes": 20}));
+    assert_eq!((r, err), (json!("It rings again in 20 minutes."), false));
+    let cancel = || alarms(json!({"action": "cancel", "time": "07:00"}));
+    // Nobody spoke of an alarm: none is taken away.
+    b.turn(1, "Che tempo fa domani?", None);
+    let (r, err) = cancel();
+    assert!(err && r.to_string().contains("did not speak"), "{r}");
+    b.turn(2, "Togli la sveglia delle sette", None);
+    let (r, err) = cancel();
+    assert!(!err && r.to_string().contains("only that once"), "{r}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

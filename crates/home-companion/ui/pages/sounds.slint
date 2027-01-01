@@ -7,9 +7,10 @@ import { Disc, Feedback, Icon } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { LevelBar } from "../design/levels.slint";
 import { PageHeader } from "../design/page.slint";
-import { SoundGlyph, SoundsNotice } from "../design/stations.slint";
+import { RadioTabs, SoundGlyph, SoundsNotice } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
+import { RadioState } from "../state/radio.slint";
 import { SoundsState } from "../state/sounds.slint";
 
 // Sounds: every background sound in the user's order, two columns: its glyph turns it
@@ -23,6 +24,15 @@ export component SoundsPage inherits Rectangle {
         clock: AppState.clock;
         back => {
             AppState.page = SoundsState.sounds-back;
+        }
+    }
+    if RadioState.radio-offered && SoundsState.sounds-offered: RadioTabs {
+        sounds: true;
+        radio-label: AppState.t.radio;
+        sounds-label: AppState.t.sounds;
+        chosen => {
+            RadioState.radio-back = SoundsState.sounds-back;
+            AppState.page = "radio";
         }
     }
     for t[i] in SoundsState.sounds-tiles: Rectangle {

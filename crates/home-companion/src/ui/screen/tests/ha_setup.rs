@@ -676,7 +676,7 @@ fn first_start_controls_do_something() {
         .collect();
     use ListenSound::{Always, Never};
     assert_eq!(sent, [Never, Never, Always]);
-    // Settings → conversation mode: off at first; the switch shows it, tells the core and
+    // Settings → Language and voice → Conversation mode: off at first; the switch shows it, tells the core and
     // writes it.
     assert!(!w.get_conversation_mode());
     w.settings().invoke_conversation_mode_changed(true);

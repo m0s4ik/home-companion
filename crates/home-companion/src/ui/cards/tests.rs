@@ -28,6 +28,28 @@ fn a_done_house_command_is_the_first_card() {
     );
 }
 
+/// The recipe left open comes before its timer, after what asks for attention.
+#[test]
+fn the_recipe_left_open() {
+    let timers = vec![timer("Risotto, step 4", "09:32")];
+    let msgs = [("Reminder".to_string(), "Dentist".to_string())];
+    let (of, more) = words();
+    let w = CardWords {
+        of: &of,
+        more_timers: &more,
+        paused: "Paused",
+    };
+    let a = Alive {
+        messages: &msgs,
+        recipe: Some(("Recipe: Risotto".into(), "Step 4 of 8".into())),
+        timers: &timers,
+        ..Default::default()
+    };
+    let c = pick(&a, &w);
+    assert_eq!(kinds(&c), ["reminder", "recipe", "timer"]);
+    assert_eq!(c[1].text, "Step 4 of 8");
+}
+
 fn timer(name: &str, left: &str) -> TimerView {
     TimerView {
         id: name.into(),
@@ -78,13 +100,17 @@ fn most_urgent_first_three_at_most() {
         setup: None,
         panel: None,
         cameras: &[],
+        buttons: &[],
+        asked: &[],
         messages: &msgs,
         mirror: None,
         ready: None,
+        recipe: None,
         timers: &timers,
         ha: &[],
         alarm: None,
         upcoming: None,
+        upcoming_event: false,
         shopping: None,
         music: Some(("Clair de lune".into(), "Debussy · AirPlay".into(), true)),
         answer: None,
@@ -199,6 +225,12 @@ fn next_reminder_after_timers_before_shopping() {
         ..Default::default()
     };
     assert_eq!(kinds(&pick(&b, &w)), ["alarm", "upcoming"]);
+    // An appointment: a tap opens the agenda.
+    let c = Alive {
+        upcoming_event: true,
+        ..b
+    };
+    assert_eq!(kinds(&pick(&c, &w)), ["alarm", "event"]);
 }
 
 #[test]
@@ -332,6 +364,45 @@ fn mdi_names_map_to_known_icons() {
     }
 }
 
+/// The notices of appointments have their own places.
+#[test]
+fn notices_push_out_no_card_of_home_assistant() {
+    let t0 = Instant::now();
+    let mut c = HaCards::default();
+    let mut show = |id: String| {
+        c.apply(
+            CardEvent::Show(HaCard {
+                id: Some(id),
+                ..Default::default()
+            }),
+            t0,
+        );
+    };
+    for i in 0..MAX_HA_CARDS {
+        show(format!("ha-{i}"));
+    }
+    for i in 0..5 {
+        show(format!("{}{i}", crate::ui::agenda::CARD));
+    }
+    let notices = |c: &HaCards| {
+        (0..5)
+            .filter(|i| c.has(&format!("{}{i}", crate::ui::agenda::CARD)))
+            .collect::<Vec<_>>()
+    };
+    assert!((0..MAX_HA_CARDS).all(|i| c.has(&format!("ha-{i}"))));
+    assert_eq!(notices(&c), [2, 3, 4]);
+    // Nor does one of Home Assistant's a notice.
+    c.apply(
+        CardEvent::Show(HaCard {
+            id: Some("ha-new".into()),
+            ..Default::default()
+        }),
+        t0,
+    );
+    assert!(!c.has("ha-0") && c.has("ha-new"));
+    assert_eq!(notices(&c), [2, 3, 4]);
+}
+
 #[test]
 fn ha_cards_come_after_messages() {
     let (of, more) = words();
@@ -435,4 +506,35 @@ fn a_camera_card_takes_two_places() {
     assert_eq!(c.position(&gate), Some(0));
     c.apply(CardEvent::Dismiss("gate".into()), t0);
     assert_eq!(c.position(&gate), None);
+}
+
+/// A card with buttons takes two places too, one next to the other; where there is one only it says
+/// its words, and has no OK.
+#[test]
+fn a_card_with_buttons_takes_two_places() {
+    let (of, more) = words();
+    let w = CardWords {
+        of: &of,
+        more_timers: &more,
+        paused: "P",
+    };
+    let ha: Vec<_> = (["door", "washing", "note"].iter())
+        .map(|t| (String::new(), t.to_string(), "message"))
+        .collect();
+    let two = |n: &str| vec![n.to_string(); 2];
+    let buttons = [two("a"), two("b")];
+    let a = Alive {
+        ha: &ha,
+        cameras: &[true],
+        buttons: &buttons,
+        ..Default::default()
+    };
+    let shown = |max| -> Vec<(String, usize, bool, bool)> {
+        (pick_n(&a, &w, max).into_iter())
+            .map(|c| (c.text, c.buttons.len(), c.picture, c.tall))
+            .collect()
+    };
+    let door = ("door".to_string(), 2, true, true);
+    assert_eq!(shown(4), [door.clone(), ("washing".into(), 2, false, true)]);
+    assert_eq!(shown(3), [door, ("washing".into(), 2, false, false)]);
 }

@@ -18,6 +18,8 @@
 //!   plays once, then the still pose again (no frame drawn in between). When the screen wakes up
 //!   or the night ends: `wake_from_sleep` once, then the home as by day, skipping `wake`. A
 //!   conversation cuts any of these at once (they are decoration).
+//! - **an alarm over its sunrise**: `wake_from_sleep` once, then still on its last frame while it
+//!   rings.
 //! - **the settings pages**: the home clip under way is finished, then `settings_in` once, then
 //!   still on its last frame; every `pause` seconds (the `settings_hold` animation's, while the
 //!   screen is awake) `settings_hold` plays once. Leaving them for the home: the settings clip
@@ -135,6 +137,9 @@ pub enum Show {
     },
 }
 
+/// The clip in which he wakes up.
+const RISE: &str = "wake_from_sleep";
+
 /// How many frames a clip started from the middle of a loop fades in over the loop's picture.
 pub const FADE_FRAMES: u32 = 4;
 
@@ -151,6 +156,8 @@ pub enum Mode {
     Loop(&'static str),
     /// Night mode, the home at rest: `fall_asleep`, then asleep (`sleeping` now and then).
     Night,
+    /// The alarm rings over the sunrise: `wake_from_sleep`, then still on its last frame.
+    Rise,
     /// A settings page: `settings_in`, then `settings_hold` now and then.
     Settings,
     /// The More page: `more_in`, then `more_hold` now and then.
@@ -905,6 +912,15 @@ impl Sequencer {
             Mode::Loop(name) => self.looped(name, now),
             Mode::Home => self.home(now, awake),
             Mode::Night => self.night(now),
+            Mode::Rise => match self.clips.get(RISE) {
+                Some(t) => Show::Frame {
+                    clip: RISE,
+                    index: t
+                        .at(now.saturating_duration_since(self.since))
+                        .min(t.frames - 1),
+                },
+                None => Show::Pose,
+            },
             Mode::Settings
             | Mode::More
             | Mode::Ha
@@ -932,6 +948,7 @@ impl Sequencer {
                     || self.home != Home::Still
             }
             Mode::Night => !matches!(self.night, Night::Still { .. }),
+            Mode::Rise => self.has(RISE),
             Mode::Settings
             | Mode::More
             | Mode::Ha
@@ -956,6 +973,10 @@ impl Sequencer {
         let name = match self.mode {
             Mode::Loading => "loading",
             Mode::Loop(name) => name,
+            Mode::Rise => {
+                let t = self.clips.get(RISE);
+                return t.is_some_and(|t| now < self.since + t.length());
+            }
             _ => return self.moving(awake),
         };
         let resting = self.clips.get(name).is_some_and(|t| {
@@ -1304,7 +1325,7 @@ pub fn load_in_background(
 }
 
 /// The animation of a downloaded pose a card of Home Assistant shows (`<name>.toml` next to its
-/// picture, Settings → Poses): one at a time, under this name.
+/// picture, Settings → Advanced → Poses): one at a time, under this name.
 pub const CARD_POSE: &str = "card_pose";
 
 /// The name as a `&'static str` (the sequencer's keys), if it is a known animation.

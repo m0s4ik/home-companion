@@ -15,6 +15,10 @@ pub enum Trigger {
     /// The answer was a question: the microphone opens again by itself (Home Assistant's
     /// `continue_conversation` never reaches a Wyoming satellite).
     FollowUp,
+    /// Not a conversation: he says good morning (core/morning.rs).
+    Morning,
+    /// A step of the recipe on the screen.
+    Recipe,
 }
 
 impl Trigger {
@@ -24,6 +28,8 @@ impl Trigger {
             Trigger::Talk => "talk",
             Trigger::Announcement => "announcement",
             Trigger::FollowUp => "follow_up",
+            Trigger::Morning => "morning",
+            Trigger::Recipe => "recipe",
         }
     }
 }

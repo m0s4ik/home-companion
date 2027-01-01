@@ -219,7 +219,7 @@ only the spoken answer can be dropped. That is why reflexes are decided before t
 
 ### Conversation mode
 
-Off by default (Settings → Conversation mode, also on the browser panel). After a question of Alfred's the body
+Off by default (Settings → Language and voice → Conversation mode, also on the browser panel). After a question of Alfred's the body
 always listens again; with conversation mode on it also does after any other answer of Home Assistant it speaks
 (never after a reflex), for `[conversation] follow_up_seconds` (6 s) and without the wake word (`core.rs`,
 `AfterAnswer`). A window nobody speaks in closes without a sound; noise Home Assistant finds no words in closes it the
@@ -230,7 +230,7 @@ with the microphone off.
 
 ### Only its own room
 
-For a device in a child's room. Settings → Only its own room holds the voice to the Home Assistant area the device is
+For a device in a child's room. Settings → Advanced → Only its own room holds the voice to the Home Assistant area the device is
 in; anything else asks for a 4-digit PIN **typed on the screen**, never taken by voice nor from a browser. Off, nothing
 changes. This is the body's half; which command is outside the room is the brain's.
 
@@ -401,7 +401,7 @@ poses, colours, phrases and sounds at run time.
 - **Order and latency**: the utterance is buffered while Vosk decodes it as a stream. At end of speech: match → act
   locally (an answer on the screen and a cue); no match → the buffered audio goes to Home Assistant in one burst
   followed by `audio-stop`, so Home Assistant does not wait for its own end-of-speech detection.
-- **The listening sound** (`wake.wav`, 0.72 s; Settings, `listen_sound`): *Always* plays it as soon as he listens;
+- **The listening sound** (`wake.wav`, 0.72 s; Settings → Language and voice, `listen_sound`): *Always* plays it as soon as he listens;
   *Never* leaves it to the screen; *Automatic*, the default, plays it after the wake word only to who stops there
   (`core/listen_sound.rs`). There it plays after 0.7 s of silence counted from the end of the name, about 1 s after the
   detection: as long a pause as the one that ends a sentence, so somebody who goes on is not talked over and the sound is
@@ -493,12 +493,17 @@ Timers and alarms always ring from the body, even with the Wi-Fi or Home Assista
   at a time (`[alarms] rising`, on by default); then come the words with the time, and the bell as it is. Timers sound at the volume
   of the device and do not rise.
 - **Light before the alarm** (`[alarms] sunrise`: 0, 15 or 30 minutes; off by default, since it lights a bedroom where
-  somebody else may sleep; `ui/screen/sunrise_ui.rs`): on the night's layout a sun comes up in warm colours while the
+  somebody else may sleep; `ui/screen/sunrise_ui.rs`): behind the night's layout the sun rises over a landscape while the
   backlight goes from dim to full, over the ceilings of the night and of do not disturb. It is worked out every second
   from the list of the alarms and drawn every five seconds, so an alarm deleted or moved takes it along. A touch, a
   volume key or the screen put to sleep ends it for the alarms it was for; a conversation or a page only hides it; over
-  Home Assistant's view, the board or a mirrored screen there is none. Its light stays while the alarm rings. A suspended
-  device wakes for its start.
+  Home Assistant's view, the board or a mirrored screen there is none. It stays while the alarm rings, and no longer: every
+  other page and the conversation have the plain ground the character is painted on. A suspended device wakes for its start.
+- **The landscape is painted by the body** (`ui/dawn.rs`), one opaque picture the size of the panel every five seconds: the
+  same with both renderers, no gradient in bands, 3 MB at 1280x800 that go with it. The poses and sheets have the
+  background painted in, and by night much of a dark coat is exactly its colour, so the character is cut out with a
+  sheet of its own (`cut` in character.toml), read in a thread when a sunrise begins and kept as runs. The light on
+  the character is a table per colour, worked out with each frame. Landscape and figure change in the same picture.
 - **An alarm is judged by the time that passed, not by the minute seen** (`Alarms::due`): each remembers up to when it
   was looked after, so one whose time came while the device was off, asleep or slow still rings if that was less than
   `alarm_ring_seconds` ago, and otherwise leaves a card once ("It did not ring: the device was off, or did not know the
@@ -551,7 +556,7 @@ models, training the stop words).
   switched off through DRM (it does not come back on the ThinkSmart View). **Vol+ and Vol− together** outside the
   Home Assistant view put the screen to sleep: backlight 0 until the next touch, key, movement, wake word or ringing
   timer; the body keeps running and listening.
-- **Suspend** (Settings → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
+- **Suspend** (Settings → Advanced → Suspend {name}, `crates/home-companion/src/suspend.rs`): after a question, the whole device
   sleeps (s2idle, under 0.5 W). Vol+ or Vol− wakes it (touch does not); if a timer or a reminder is pending or an alarm
   is on, an RTC alarm wakes it shortly before the first of them (the brain looks at its reminders once a minute, so one
   may come up to a minute late). The body writes `/sys/power/state` and the RTC's `wakealarm` itself, as its own user
@@ -656,8 +661,8 @@ The body runs **UxPlay** as a child process (patched, `tools/airplay/`) and stay
 
 ## 9a. Music Assistant (preview)
 
-The device is a player of Music Assistant's **Sendspin** protocol, off unless switched on in Settings → Music
-Assistant. `crates/sendspin` is the protocol alone (messages, encryption, clock, admission); the body runs it on one
+The device is a player of Music Assistant's **Sendspin** protocol, off unless switched on in Settings → Advanced →
+Music Assistant. `crates/sendspin` is the protocol alone (messages, encryption, clock, admission); the body runs it on one
 thread (`src/sendspin/`), which is not there until the switch is first on.
 
 - **The server calls the device**, on TCP 8928, on the address that leads to Home Assistant and only from private
@@ -691,7 +696,7 @@ thread (`src/sendspin/`), which is not there until the switch is first on.
 - **Logs**: structured logs to the journal (`journalctl -u home-companion`); every conversation ends with one log line
   carrying its latencies.
 - **Language**: on-screen text, phrases and the reflex grammar per language (English, the default, Italian, Dutch and German),
-  chosen on the first start's screen or in Settings → Language. The body's own words are in `locales/<code>.toml`
+  chosen on the first start's screen or in Settings → Language and voice → Language. The body's own words are in `locales/<code>.toml`
   (checked by `cargo test -p locale`), the character's phrases in its `character.toml`.
 
 ## 11. Privacy

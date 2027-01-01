@@ -317,7 +317,7 @@ fn widgets_default_on_and_read_back() {
 }
 
 /// A file saved before a page existed (0.4.0 and the radio): the new page, on by default,
-/// comes right after the last page that is on, not at the end of More → Widgets; saved
+/// comes right after the last page that is on, not at the end of Settings → Widgets; saved
 /// once, its place sticks.
 #[test]
 fn a_new_page_takes_its_place_among_the_pages_on() {

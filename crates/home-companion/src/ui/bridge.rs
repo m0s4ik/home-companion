@@ -167,12 +167,14 @@ macro_rules! impl_screen {
             state::home::methods!($m);
             state::widget_pages::methods!($m);
             state::lists::methods!($m);
+            state::recipe::methods!($m);
             state::panel::methods!($m);
             state::ask::methods!($m);
             state::pin::methods!($m);
             state::player::methods!($m);
             state::chat::methods!($m);
             state::brain::methods!($m);
+            state::agenda::methods!($m);
             state::intercom::methods!($m);
             state::radio::methods!($m);
             state::sounds::methods!($m);

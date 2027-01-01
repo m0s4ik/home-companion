@@ -14,10 +14,12 @@ format = 1
 name = "Italiano"            # the language named in itself, for the language menu
 days = [...]                 # 7 names, from Sunday, as shown in the date (upper case)
 months = [...]               # 12 names
+date = "{weekday} {day} {month}"    # optional: the order of a date (this one when missing)
+day_month = "{day} {month}"         # optional: the same without the day of the week
 [text]                       # the interface's words, keys of en.toml (missing ones are shown in English)
 [sample]                     # sample data for the simulator, keys of en.toml
 ```
 
-Text uses only the characters of the screen fonts (characters/README.md, "Text"). `cargo test -p locale` checks every
+Text uses only the characters of the screen fonts (characters/README.md, "Text"); Japanese its own signs too. `cargo test -p locale` checks every
 file (a pull request adding a language must pass it) and prints the keys each language has not translated yet
 (`cargo test -p locale -- --nocapture`).

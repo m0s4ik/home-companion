@@ -3,13 +3,14 @@
 
 // Timers and alarms, and the dialogs that make them.
 
-import { BareButton, Chip, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { BareButton, Chip, Feedback, Icon, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { AlarmLine, TimerLine } from "../design/lines.slint";
 import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
+import { BrainState } from "../state/brain.slint";
 import { TimersState } from "../state/timers.slint";
 
 // Timers and alarms: what runs and what is set; new ones by touch or by voice.
@@ -34,7 +35,6 @@ export component TimersPage inherits Rectangle {
             alignment: start;
             spacing: 8px;
             SectionTitle {
-                x: 8px;
                 text: AppState.t.timers-section;
             }
             if TimersState.timer-rows.length == 0: Text {
@@ -86,6 +86,10 @@ export component TimersPage inherits Rectangle {
                     days: a.days;
                     on: a.on;
                     snoozed: a.snoozed != "";
+                    skipped: a.skipped;
+                    unskip => {
+                        TimersState.alarm-unskip(a.id);
+                    }
                     toggled(v) => {
                         TimersState.alarm-toggled(a.id, v);
                     }
@@ -103,7 +107,7 @@ export component TimersPage inherits Rectangle {
             }
             // How they ring, all of them.
             Group {
-                height: 3 * 76px;
+                height: (BrainState.brain-present ? 4 : 3) * 76px;
                 Row {
                     y: 0;
                     width: parent.width;
@@ -146,6 +150,18 @@ export component TimersPage inherits Rectangle {
                     value: TimersState.sunrise-text;
                     step(d) => {
                         TimersState.sunrise-step(d);
+                    }
+                }
+                // The brain's words.
+                if BrainState.brain-present: Row {
+                    y: 3 * 76px;
+                    width: parent.width;
+                    kind: "toggle";
+                    icon: Icons.weather-sunny-32;
+                    label: AppState.t.alarm-morning;
+                    on: TimersState.morning;
+                    toggled(v) => {
+                        TimersState.morning-toggled(v);
                     }
                 }
             }
@@ -243,15 +259,58 @@ export component NewTimerDialog inherits Dialog {
     }
 }
 
+// What an alarm wakes with: a glyph and a name, as wide as the name (long ones end in "…").
+component SoundChip inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> chosen;
+    callback clicked();
+    width: 24px + 28px + 12px + min(name.preferred-width, 260px) + 24px;
+    height: 64px;
+    border-radius: 32px;
+    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
+    border-width: 2px;
+    border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
+    Icon {
+        x: 24px;
+        y: 18px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.chosen ? Theme.accent : Theme.text-2;
+    }
+    name := Text {
+        x: 64px;
+        width: parent.width - 88px;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.chosen ? Theme.accent : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
 export component NewAlarmDialog inherits Dialog {
     property <int> hour: 7;
     property <int> minute: 0;
     // Bit i (Monday = 0) set: the alarm rings that day.
     property <int> days: 31;
+    // What it wakes with: the bell (""), or the key of a favourite station. Not its place: the
+    // favourites may change under the dialog (the browser panel).
+    property <string> sound: "";
+    property <bool> sounds: TimersState.alarm-sounds.length > 0;
     title: AppState.t.new-alarm;
     cancel: AppState.t.cancel;
     confirm: AppState.t.save;
-    content-height: 64px + 24px + 64px;
+    content-height: 64px + 24px + 64px + (root.sounds ? 24px + 32px + 8px + 64px : 0px);
     Stepper {
         x: 48px;
         y: 0;
@@ -293,10 +352,50 @@ export component NewAlarmDialog inherits Dialog {
             root.days = root.days + (self.on ? -1 : 1) * pow(2, i);
         }
     }
+    if root.sounds: Text {
+        x: 48px;
+        y: 176px;
+        width: 672px - 96px;
+        height: 32px;
+        text: AppState.t.alarm-wakes-with;
+        font-size: Fit.text(22px);
+        color: Theme.text-3;
+        vertical-alignment: center;
+    }
+    // One row, scrolled sideways: as many as the favourites are.
+    if root.sounds: Flickable {
+        x: 2px;
+        y: 216px;
+        width: 672px - 4px;
+        height: 64px;
+        content-width: max(self.width, sounds-row.preferred-width);
+        sounds-row := HorizontalLayout {
+            spacing: 12px;
+            padding-left: 38px;
+            padding-right: 38px;
+            alignment: start;
+            SoundChip {
+                label: AppState.t.alarm-bell;
+                icon: Icons.bell-32;
+                chosen: root.sound == "";
+                clicked => {
+                    root.sound = "";
+                }
+            }
+            for s in TimersState.alarm-sounds: SoundChip {
+                label: s.name;
+                icon: Icons.radio-28;
+                chosen: root.sound == s.key;
+                clicked => {
+                    root.sound = s.key;
+                }
+            }
+        }
+    }
     answered(yes) => {
         AppState.dialog = "";
         if (yes) {
-            TimersState.alarm-save(root.hour, root.minute, root.days);
+            TimersState.alarm-save(root.hour, root.minute, root.days, root.sound);
         }
     }
 }

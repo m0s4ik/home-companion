@@ -273,7 +273,7 @@ fn another_room_only_with_the_pin() {
     assert_eq!(
         ev[0],
         json!({"event": "confirm", "id": q, "text": "To turn off Living room light, the PIN is needed.",
-            "names": ["Living room light"], "expires_at": 1_794_150_060, "needs": "pin"})
+            "names": ["Living room light"], "expires_at": 1_794_150_060, "needs": "pin", "undo": false})
     );
     let a = r.answer(q, true, "pin");
     assert_eq!(a["ok"], true, "{a}");
@@ -955,10 +955,12 @@ fn the_list_of_devices_says_pin() {
 }
 
 /// The events that stay on the device or between the companions: none is a command of the house.
-const OWN_EVENTS: [&str; 10] = [
+const OWN_EVENTS: [&str; 13] = [
     "notify",
     "timer",
     "timer_cancel",
+    "timer_change",
+    "alarms",
     "alarm",
     "dnd",
     "notes",
@@ -966,6 +968,7 @@ const OWN_EVENTS: [&str; 10] = [
     "radio",
     "sounds",
     "intercom",
+    "recipe",
 ];
 
 /// No tool turns the lock off or answers its question, and none reaches the house by another

@@ -186,6 +186,8 @@ cp -R locales "$STAGE/opt/locales"
 # The background sounds (sounds/ambient, credits in its CREDITS.md): beside the locales, as the body
 # looks for them.
 cp -R sounds "$STAGE/opt/sounds"
+# The Japanese signs of the screen (tools/make-font-ja.sh): install.sh shows them to fontconfig.
+cp -R fonts "$STAGE/opt/fonts"
 # The board's icons (every MDI icon as path data, read by the body only for a tile's icon that is
 # not built in): beside the locales, as the body looks for them.
 if [ -z "${MDI_JS:-}" ]; then
@@ -234,6 +236,8 @@ cp tools/airplay/uxplay-1.73.7-home-companion.patch tools/airplay/build-uxplay.s
     echo "- opt/sounds/ambient: ten recordings from Blanket's sounds (freesound.org, soundbible.com): CC0-1.0,"
     echo "  public domain, CC-BY-4.0 and CC-BY-3.0, each one's author, source and changes in"
     echo "  opt/sounds/ambient/CREDITS.md (mono, 48 kHz, levelled, re-encoded)."
+    echo "- opt/fonts: Noto Sans JP 2.004 (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1"
+    echo "  (opt/fonts/NotoSansJP-LICENSE.txt), only the signs Japanese normally uses."
     echo "- opt/icons/mdi.json and the board's built-in icons in both bodies: Material Design Icons 7.4.47"
     echo "  (Pictogrammers, https://pictogrammers.com/library/mdi/), path data from @mdi/js, Apache-2.0"
     echo "  (licenses/Apache-2.0.txt); the screen's other icons are the same set."

@@ -37,13 +37,51 @@ pub enum Command {
     },
     /// Every running timer with its time left ("che timer ho?").
     TimerList,
+    /// So much more on the timer that rings first (None) or on the one with this name.
+    TimerAdd {
+        seconds: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Pause it.
+    TimerPause {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// A paused one goes on.
+    TimerResume {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// A one-time alarm at this time of day.
     AlarmSet {
         hour: u8,
         minute: u8,
     },
-    /// Cancel the next alarm.
+    /// The same, waking with the radio ("svegliami alle sette con la radio").
+    AlarmSetRadio {
+        hour: u8,
+        minute: u8,
+    },
+    /// Cancel the next alarm; one that repeats is skipped once.
     AlarmCancel,
+    /// The same for the one at this time ("cancella la sveglia delle sette"), which may be twelve
+    /// hours later (19:00).
+    AlarmCancelAt {
+        hour: u8,
+        minute: u8,
+    },
+    /// The next alarm does not ring this time; the ones after it do.
+    AlarmSkip,
+    /// The same for all those of the next 24 hours ("domani non svegliarmi").
+    AlarmSkipTomorrow,
+    /// The alarms that are on ("che sveglie ho?").
+    AlarmList,
+    /// What was ringing rings again after this long; None: as long as usual.
+    Snooze {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+    },
     VolumeUp,
     VolumeDown,
     VolumeSet {
@@ -81,6 +119,10 @@ pub enum Command {
     DoNotDisturbOff,
     /// The screen off and do not disturb until the morning.
     GoodNight,
+    /// The time, the weather and what the day has ("buongiorno").
+    GoodMorning,
+    /// The agenda's page opens ("mostra l'agenda").
+    AgendaShow,
     /// The internet radio on: the station current, else the last one played, else the first
     /// favourite ("radio", "metti la radio"); nothing changes when it already plays.
     RadioOn,
@@ -88,6 +130,11 @@ pub enum Command {
     RadioNext,
     /// The radio off ("spegni la radio"); AirPlay's music is left alone.
     RadioOff,
+    /// The music that plays, the radio too, off in so many minutes (one of [`SLEEP_MINUTES`]);
+    /// None: it stays on ("lascia accesa la radio").
+    MusicTimer {
+        minutes: Option<u32>,
+    },
     /// One background sound on, by its key ("metti la pioggia": `rain`); the others stay.
     SoundOn {
         sound: String,
@@ -102,9 +149,19 @@ pub enum Command {
     SoundsTimer {
         minutes: u32,
     },
+    /// The recipe on the screen, only while one is open: its next step ("avanti").
+    RecipeNext,
+    /// The step before ("indietro").
+    RecipeBack,
+    /// A timer for the minutes of the step shown ("avvia il timer").
+    RecipeTimer,
+    /// The list of ingredients ("ingredienti").
+    RecipeIngredients,
+    /// The recipe is put away ("chiudi la ricetta").
+    RecipeClose,
 }
 
-pub use crate::slots::SLEEP_MINUTES;
+pub use crate::slots::{SLEEP_MINUTES, SNOOZE_MINUTES};
 
 /// One word of a Vosk result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -216,7 +273,8 @@ fn table_key<'a>(t: &'a str, slot: &str) -> &'a str {
 }
 
 /// A template with every slot replaced by each of its spoken forms. Slots: `{duration}`,
-/// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{time}`, `{percent}`,
+/// `{whole_duration}`, `{sleep}` (the durations of [`SLEEP_MINUTES`]), `{snooze}` (those of
+/// [`SNOOZE_MINUTES`]), `{time}`, `{time:of}` (as an alarm is named by its time), `{time:five}` (every five minutes), `{percent}`,
 /// `{name:<key>}` (the timer names that have that form; one name per template),
 /// `{sound:<key>}` (the background sounds that have that form; one per template).
 fn expand(
@@ -252,7 +310,7 @@ fn expand(
         name: None,
         sound: None,
     };
-    let durations = ["{duration}", "{whole_duration}", "{sleep}"];
+    let durations = ["{duration}", "{whole_duration}", "{sleep}", "{snooze}"];
     if durations.iter().filter(|d| t.contains(**d)).count() > 1 {
         return Err(format!("{t:?}: two durations"));
     }
@@ -278,6 +336,30 @@ fn expand(
             .sleep
             .iter()
             .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
+            .collect(),
+    );
+    cross(
+        "{snooze}",
+        slots
+            .snooze
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(Some(*v), None, None)))
+            .collect(),
+    );
+    cross(
+        "{time:of}",
+        slots
+            .times_of
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(None, Some(*v), None)))
+            .collect(),
+    );
+    cross(
+        "{time:five}",
+        slots
+            .times_five
+            .iter()
+            .map(|(s, v)| (s.clone(), bind(None, Some(*v), None)))
             .collect(),
     );
     cross(
@@ -357,6 +439,9 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "time" => plain(&b, Command::Time)?,
         "timer_list" => plain(&b, Command::TimerList)?,
         "alarm_cancel" => plain(&b, Command::AlarmCancel)?,
+        "alarm_skip" => plain(&b, Command::AlarmSkip)?,
+        "alarm_skip_tomorrow" => plain(&b, Command::AlarmSkipTomorrow)?,
+        "alarm_list" => plain(&b, Command::AlarmList)?,
         "volume_up" => plain(&b, Command::VolumeUp)?,
         "volume_down" => plain(&b, Command::VolumeDown)?,
         "volume_max" => plain(&b, Command::VolumeSet { percent: 100 })?,
@@ -376,6 +461,13 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
         "dnd_morning" => plain(&b, Command::DoNotDisturbMorning)?,
         "dnd_off" => plain(&b, Command::DoNotDisturbOff)?,
         "good_night" => plain(&b, Command::GoodNight)?,
+        "good_morning" => plain(&b, Command::GoodMorning)?,
+        "agenda_show" => plain(&b, Command::AgendaShow)?,
+        "recipe_next" => plain(&b, Command::RecipeNext)?,
+        "recipe_back" => plain(&b, Command::RecipeBack)?,
+        "recipe_timer" => plain(&b, Command::RecipeTimer)?,
+        "recipe_ingredients" => plain(&b, Command::RecipeIngredients)?,
+        "recipe_close" => plain(&b, Command::RecipeClose)?,
         "radio_on" => plain(&b, Command::RadioOn)?,
         "radio_next" => plain(&b, Command::RadioNext)?,
         "radio_off" => plain(&b, Command::RadioOff)?,
@@ -386,7 +478,8 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             sound: only_sound(&b)?,
         },
         "sounds_off" => plain(&b, Command::SoundsOff)?,
-        "sounds_timer" => match b {
+        "music_stays" => plain(&b, Command::MusicTimer { minutes: None })?,
+        "sounds_timer" | "music_timer" => match b {
             Bound {
                 duration: Some(d),
                 time: None,
@@ -394,15 +487,28 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
                 name: None,
                 sound: None,
             } if d % 60 == 0 && SLEEP_MINUTES.contains(&((d / 60) as u32)) => {
-                Command::SoundsTimer {
-                    minutes: (d / 60) as u32,
+                let minutes = (d / 60) as u32;
+                match name {
+                    "music_timer" => Command::MusicTimer {
+                        minutes: Some(minutes),
+                    },
+                    _ => Command::SoundsTimer { minutes },
                 }
             }
             _ => return Err("needs a {sleep} only".into()),
         },
         "timer_cancel" if named(&b) => Command::TimerCancel { name: b.name },
         "timer_left" if named(&b) => Command::TimerLeft { name: b.name },
-        "timer_start" => match b {
+        "timer_pause" if named(&b) => Command::TimerPause { name: b.name },
+        "timer_resume" if named(&b) => Command::TimerResume { name: b.name },
+        "timer_start" | "timer_add" => match b {
+            Bound {
+                duration: Some(seconds),
+                time: None,
+                percent: None,
+                name: n,
+                sound: None,
+            } if name == "timer_add" => Command::TimerAdd { seconds, name: n },
             Bound {
                 duration: Some(seconds),
                 time: None,
@@ -422,7 +528,33 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             } => Command::DoNotDisturb { seconds: duration },
             _ => return Err("takes a {whole_duration} only".into()),
         },
-        "alarm_set" => match b {
+        "snooze" => match b {
+            Bound {
+                duration,
+                time: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } => Command::Snooze {
+                minutes: duration.map(|d| (d / 60) as u32),
+            },
+            _ => return Err("takes a {snooze} only".into()),
+        },
+        "alarm_set" | "alarm_set_radio" | "alarm_cancel_at" => match b {
+            Bound {
+                time: Some((hour, minute)),
+                duration: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } if name == "alarm_cancel_at" => Command::AlarmCancelAt { hour, minute },
+            Bound {
+                time: Some((hour, minute)),
+                duration: None,
+                percent: None,
+                name: None,
+                sound: None,
+            } if name == "alarm_set_radio" => Command::AlarmSetRadio { hour, minute },
             Bound {
                 time: Some((hour, minute)),
                 duration: None,
@@ -442,7 +574,9 @@ fn command(name: &str, b: Bound) -> Result<Command, String> {
             } => Command::VolumeSet { percent },
             _ => return Err("needs a {percent} only".into()),
         },
-        "timer_cancel" | "timer_left" => return Err("takes a {name:...} only".into()),
+        "timer_cancel" | "timer_left" | "timer_pause" | "timer_resume" => {
+            return Err("takes a {name:...} only".into());
+        }
         other => return Err(format!("unknown command {other:?}")),
     })
 }

@@ -87,6 +87,10 @@ timer_left = [
     "quanto manca al timer {name:of}",
 ]
 timer_list = ["che timer ho", "quali timer ho", "che timer ci sono", "quali timer ci sono", "quanti timer ho", "elenca i timer"]
+# "Togli due minuti al timer" is not here: too near "togli il timer".
+timer_add = ["aggiungi {whole_duration} al timer", "aggiungi {whole_duration} al timer {name:of}"]
+timer_pause = ["metti in pausa il timer", "metti in pausa il timer {name:of}"]
+timer_resume = ["riprendi il timer", "riprendi il timer {name:of}"]
 alarm_set = [
     "metti la sveglia {time}",
     "metti una sveglia {time}",
@@ -95,7 +99,16 @@ alarm_set = [
     "svegliami {time}",
     "sveglia {time}",
 ]
+# In steps of five minutes ({time:five}); any other time is for the assistant.
+alarm_set_radio = ["svegliami {time:five} con la radio"]
 alarm_cancel = ["annulla la sveglia", "togli la sveglia", "cancella la sveglia", "spegni la sveglia"]
+# With their own time in steps of five minutes ({time:of}: "delle sette e mezza"): an alarm that is there has one.
+alarm_cancel_at = ["cancella la sveglia {time:of}"]
+alarm_skip = ["salta la prossima sveglia"]
+alarm_skip_tomorrow = ["domani non svegliarmi", "non svegliarmi domani"]
+alarm_list = ["che sveglie ho", "a che ora è la sveglia"]
+# What was ringing, again later; said when nothing was, it is for Home Assistant. {snooze}: 5, 10 or 15 minutes.
+snooze = ["rimanda", "rimanda la sveglia", "posticipa la sveglia", "rimanda di {snooze}", "ancora {snooze}", "altri {snooze}"]
 volume_up = ["alza il volume", "alza", "più forte", "volume più alto"]
 volume_down = ["abbassa il volume", "abbassa", "più piano", "volume più basso"]
 volume_set = ["metti il volume al {percent}", "metti il volume a {percent}", "volume al {percent}", "volume a {percent}"]
@@ -192,11 +205,23 @@ dnd_on = [
 dnd_morning = ["non disturbare fino a domattina", "non disturbarmi fino a domattina", "non disturbare fino a domani mattina"]
 dnd_off = ["disattiva non disturbare", "disattiva la modalità non disturbare", "togli non disturbare", "spegni non disturbare"]
 good_night = ["buonanotte", "buona notte"]
+# The day ahead; for Home Assistant on a device without the brain.
+good_morning = ["buongiorno"]
+# The agenda's page. What there is on a day is a question for Home Assistant.
+agenda_show = ["apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"]
 # The internet radio. "radio" alone, right after the wake word, is the shortest way to it; a sentence that
 # only mentions it ("ho sentito alla radio che domani piove") is not one of these phrases: Home Assistant's.
 radio_on = ["radio", "metti la radio", "accendi la radio"]
 radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
 radio_off = ["ferma la radio", "spegni la radio"]
+# Whatever music plays, off in half an hour, an hour or an hour and a half ({sleep}); and not any more.
+music_timer = [
+    "spegni la radio fra {sleep}",
+    "spegni la radio tra {sleep}",
+    "spegni la musica fra {sleep}",
+    "spegni la musica tra {sleep}",
+]
+music_stays = ["lascia accesa la radio", "lascia accesa la musica"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: mezz'ora, un'ora, un'ora e mezza; the screen's 30/60/90 minutes).
 # No "accendi/spegni {sound:the}": "accendi il camino", "spegni il vento" may be the house (a stove, a
@@ -217,6 +242,13 @@ sounds_timer = [
     "spegni i suoni tra {sleep}",
     "ferma i suoni fra {sleep}",
 ]
+
+# The recipe on the screen: only while one is open, else these go to Home Assistant.
+recipe_next = ["avanti", "vai avanti", "prossimo passo", "passo successivo"]
+recipe_back = ["indietro", "torna indietro", "passo precedente"]
+recipe_timer = ["avvia il timer", "timer del passo"]
+recipe_ingredients = ["ingredienti", "mostra gli ingredienti"]
+recipe_close = ["chiudi la ricetta"]
 
 # The timers a name can be given by voice ("timer pasta dieci minuti"). A closed grammar takes no
 # free words, so the names are a list; edit it freely (label = what the screen shows).

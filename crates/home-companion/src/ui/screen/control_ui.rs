@@ -200,7 +200,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_night(false, "", false);
             return;
         }
-        let now = crate::alarms::Now::at(self.now() as i64);
+        let now = self.now() as i64;
         let alarms = crate::alarms::Alarms::from_list(d.alarms.clone());
         if let Some(s) = d.snoozed.first() {
             self.screen

@@ -26,6 +26,7 @@ use crate::safety::{Gate, acts_anywhere, sanitize};
 use reflex::grammar::AnswerWords;
 
 mod asked;
+mod calendars;
 mod control_ops;
 mod direct;
 mod ha_tools;
@@ -34,6 +35,7 @@ mod intercom_tools;
 mod mcp;
 mod planned;
 mod recall;
+mod recipe;
 mod turns;
 mod upkeep;
 use asked::{ASK_ADD, ASK_NOTE, ASK_REMIND, ASK_REMOVE, asked_in};
@@ -45,6 +47,8 @@ pub use upkeep::parse_tidy;
 use upkeep::{external, local_time_text};
 
 pub struct Brain {
+    /// How long an appointment may take to be written (ms, [`calendars::WRITE`]): the tests wait less.
+    calendar_wait_ms: std::sync::atomic::AtomicU64,
     cfg: Config,
     /// The time of the questions, the turns and the undo (tests drive it by hand).
     clock: Arc<dyn Clock>,
@@ -89,7 +93,7 @@ pub struct Brain {
     /// The `todo.*` lists and `calendar.*` entities chosen on the body's screen (empty = all).
     chosen_lists: Mutex<Vec<String>>,
     chosen_calendars: Mutex<Vec<String>>,
-    /// The `upcoming` event last sent and when the calendars were last read (0 = read again).
+    /// The `upcoming` and `agenda` events last sent and when the calendars were last read (0 = read again).
     upcoming: Mutex<UpcomingState>,
     /// Ids for `confirm` and `changed` events.
     seq: std::sync::atomic::AtomicI64,
@@ -102,6 +106,8 @@ pub struct Brain {
     radio_wait: crate::radio::Waiting,
     /// The sounds tool's questions to the body, waiting for their `sounds.result`.
     sounds_wait: crate::radio::Waiting,
+    /// The questions to the body about its timers, waiting for their `alarms.result`.
+    alarms_wait: crate::radio::Waiting,
     /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
     intercom_wait: crate::radio::Waiting,
     clips: crate::intercom::Clips,
@@ -206,6 +212,20 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct UpcomingState {
     checked: i64,
     last: Option<Value>,
+    /// The `agenda` event last sent: from the same read.
+    agenda: Option<Value>,
+    /// What the calendars are called, by entity id: read again only for one not known yet.
+    names: std::collections::HashMap<String, String>,
+    /// How many times they were wanted again ([`UpcomingState::again`]).
+    wanted: u64,
+}
+
+impl UpcomingState {
+    /// Read them at the next pass, also when a read that began before is still going on.
+    fn again(&mut self) {
+        self.checked = 0;
+        self.wanted += 1;
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -639,6 +659,7 @@ impl Brain {
             entities: Mutex::new(None),
             hub: std::sync::OnceLock::new(),
             chosen_lists: Mutex::new(Vec::new()),
+            calendar_wait_ms: (calendars::WRITE.as_millis() as u64).into(),
             chosen_calendars: Mutex::new(Vec::new()),
             upcoming: Mutex::new(UpcomingState::default()),
             seq: std::sync::atomic::AtomicI64::new(now_ms() % 1_000_000),
@@ -646,6 +667,7 @@ impl Brain {
             residents: Mutex::new(None),
             radio_wait: crate::radio::Waiting::default(),
             sounds_wait: crate::radio::Waiting::default(),
+            alarms_wait: crate::radio::Waiting::default(),
             intercom_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
@@ -830,6 +852,13 @@ impl Brain {
         }
     }
 
+    /// Less than [`calendars::WRITE`] for an appointment to be written, for the tests.
+    #[doc(hidden)]
+    pub fn set_calendar_wait(&self, ms: u64) {
+        self.calendar_wait_ms
+            .store(ms, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// The `todo.*` lists and `calendar.*` entities chosen on the body's screen (each token
     /// handover; None = the body did not say, an empty list = all of them). The list tools use
     /// the lists, the "next" card and the morning summary the calendars.
@@ -856,10 +885,7 @@ impl Brain {
             if *cur != c {
                 *cur = c;
                 // The "next" card is read again at the next pass.
-                self.upcoming
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .checked = 0;
+                lock(&self.upcoming).again();
             }
         }
     }
@@ -946,7 +972,9 @@ impl Brain {
             "list_add" if !self.asked_going_on(ASK_ADD) => Err(NOT_ASKED.into()),
             "list_done" | "list_remove" if !self.asked(ASK_REMOVE) => Err(NOT_ASKED.into()),
             "schedule" if !self.asked_going_on(ASK_REMIND) => Err(NOT_ASKED.into()),
-            "home_control" | "home_later" if self.nobody_spoke() => Err(NOBODY_SPOKE.into()),
+            "home_control" | "home_later" | "calendar_add" if self.nobody_spoke() => {
+                Err(NOBODY_SPOKE.into())
+            }
             "home_later" if !self.asked_for_later() => Err(planned::NO_TIME_SAID.into()),
             "list_add" | "list_read" | "list_done" | "list_remove" => match self.ha() {
                 Some(ha) => self.pick_list(&s("list")).and_then(|(entity, name)| {
@@ -981,6 +1009,7 @@ impl Brain {
             },
             "show_view" => self.show_view(&call.args),
             "take_photo" => self.take_photo(),
+            "recipe" => self.recipe(&call.args),
             "announce" => self.announce_tool(&call.args),
             "intercom" => self.intercom(&call.args),
             "schedule" => self.schedule(&call.args),
@@ -1006,8 +1035,13 @@ impl Brain {
                     "every_day" => 0b1111111,
                     _ => 0,
                 };
+                let radio = call.args.get("radio").and_then(Value::as_bool) == Some(true);
                 match (hm, self.hub.get()) {
                     (None, _) => Err("time: HH:MM, 24 hours".into()),
+                    // The device says with which station, or that there is none.
+                    (Some((h, m)), Some(hub)) if radio && hub.subscribers_of("alarms") > 0 => {
+                        self.alarms(crate::alarms::Action::SetRadio(h, m, days))
+                    }
                     (Some((h, m)), Some(hub)) if hub.subscribers() > 0 => {
                         hub.broadcast(&[crate::events::alarm(h, m, days)]);
                         log::info!(event = "brain_alarm"; "alarm {h:02}:{m:02} to the device");
@@ -1035,6 +1069,10 @@ impl Brain {
                     _ => Err("the device's screen is not connected: the timer cannot start".into()),
                 }
             }
+            "alarms" => crate::alarms::Action::alarms(&call.args).and_then(|a| self.alarms(a)),
+            "timer_change" => crate::alarms::Action::timer(&call.args).and_then(|a| self.alarms(a)),
+            "calendar_add" => self.calendar_add(&call.args),
+            "calendar_read" => self.calendar_read(&call.args),
             "timer_cancel" => {
                 let all = call
                     .args

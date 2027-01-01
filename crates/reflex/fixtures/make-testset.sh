@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
 #
-# The synthetic reflex test set: every line of phrases-it.tsv (`id<TAB>text`;
+# The synthetic reflex test set: every line of phrases-<lang>.tsv (`id<TAB>text`;
 # ids p* are commands, n* must go to the brain) said by Piper at two speeds, 16 kHz mono, -14 dB
 # (the device's microphone is low), 0.3 s of silence before and 1.2 s after; plus eval.tsv for
 # `home-companion-reflex --eval`.
 #
-#   make-testset.sh OUT_DIR PIPER VOICE.onnx      (needs sox)
+#   make-testset.sh OUT_DIR PIPER VOICE.onnx [LANG]      (needs sox; LANG: it, or en)
 set -euo pipefail
 out=${1:?output directory}
 piper=${2:?piper binary}
 voice=${3:?piper voice .onnx}
+lang=${4:-it}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out/wav"
 tmp=$(mktemp --suffix .wav)
@@ -28,6 +29,6 @@ while IFS=$'\t' read -r id text; do
         case $id in p*) want=$text ;; *) want=- ;; esac
         printf '%s\t%s\n' "$f" "$want" >> "$out/eval.tsv"
     done
-done < "$here/phrases-it.tsv"
+done < "$here/phrases-$lang.tsv"
 echo "$(wc -l < "$out/eval.tsv") files in $out; run:"
-echo "  home-companion-reflex --model MODEL_DIR --grammar characters/alfred/grammar/it.toml --eval $out/eval.tsv"
+echo "  home-companion-reflex --model MODEL_DIR --grammar characters/alfred/grammar/$lang.toml --eval $out/eval.tsv"

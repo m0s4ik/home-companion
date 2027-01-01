@@ -11,6 +11,8 @@ mod lamp;
 mod panel;
 mod player;
 mod radio;
+mod recipe;
+mod settings;
 mod sounds;
 mod widget;
 
@@ -56,7 +58,7 @@ use super::*;
 
 use crate::ha::discover::{Found, Outcome};
 
-pub(super) fn headless_ui(name: &str) -> (Rc<Ui<crate::ui::sw::CompanionWindow>>, PathBuf) {
+pub(in crate::ui) fn headless_ui(name: &str) -> (Rc<Ui<crate::ui::sw::CompanionWindow>>, PathBuf) {
     let (ui, dir, _rx) = headless_ui_rx(name);
     (ui, dir)
 }

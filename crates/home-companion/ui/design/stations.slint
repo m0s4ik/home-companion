@@ -3,9 +3,9 @@
 
 // The radio's stations and the background sounds, wherever they are drawn.
 
-import { Disc, Icon } from "buttons.slint";
+import { Chip, Disc, Icon } from "buttons.slint";
 import { Icons } from "icons.slint";
-import { Fit, Theme } from "tokens.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
 
 // A station's "logo": its initials in gold on a rounded tile (ui/radio_view.rs: initials),
 // the radio's icon when there are none. Nothing is fetched.
@@ -204,4 +204,38 @@ export component SoundGlyph inherits Icon {
         : root.key == "train" ? Icons.train-36
         : root.key == "pink-noise" ? Icons.sine-wave-36
         : Icons.waveform-36;
+}
+
+// Radio · Sounds: the two pages behind More's Radio tile, a tab each in the header (the pages are
+// full down to their bar). `sounds`: the one they are on.
+export component RadioTabs inherits HorizontalLayout {
+    in property <bool> sounds;
+    in property <string> radio-label;
+    in property <string> sounds-label;
+    callback chosen();
+    x: Grid.col-cx - self.width / 2;
+    y: Grid.header-y;
+    width: self.preferred-width;
+    height: 64px;
+    spacing: 12px;
+    Chip {
+        width: 150px;
+        label: root.radio-label;
+        chosen: !root.sounds;
+        clicked => {
+            if (root.sounds) {
+                root.chosen();
+            }
+        }
+    }
+    Chip {
+        width: 150px;
+        label: root.sounds-label;
+        chosen: root.sounds;
+        clicked => {
+            if (!root.sounds) {
+                root.chosen();
+            }
+        }
+    }
 }

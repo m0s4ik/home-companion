@@ -90,7 +90,7 @@ weather, 28 rows and the HUD, 24 inside the timer ring. Glyphs: dock `view-dashb
 `dots-horizontal` (More); `home` only means "back to the character" (the button over Home Assistant);
 `timer-sand-full` for a heavy view, `plus` for "+1 minute", `timer-plus`/`alarm-plus` for new timers and alarms,
 `radio` for the radio, `equalizer` for the station on air, `heart` (gold) and `heart-plus` (`text-3`) for a
-favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for More's Widgets tile, `stop` for the radio off.
+favourite and a station to keep (filled glyphs only: no outline heart), `widgets` for Settings' row Widgets, `stop` for the radio off.
 `Path` stays only for shapes that are data (the timer ring, the curves) and for the board's tiles, whose icons are
 the user's choice among the whole set (§7): drawn from their path data at their size.
 
@@ -137,7 +137,7 @@ its ring and the gold fill) and No stays a target that wins.
   (`crates/home-companion/src/ui/cards.rs`): (1) the body's status ("Home Assistant is not answering · I retry by
   myself · timers and alarms work", or "Home Assistant cannot find Alfred · tap to fix"; a tap opens the Home
   Assistant page and repairs at once), then the setup in Home Assistant when it needs the user, (2) due reminders that
-  need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, (3) timers, soonest first, at most
+  need an OK ("1 of 3" when more wait), then a screen mirroring left for the home, then the recipe left open ("Recipe: Mushroom risotto · Step 3 of 8"), (3) timers, soonest first, at most
   two (more become one "+N timers" card that opens the timers page), (4) the next alarm within a day, (5) the next
   reminder, (6) the shopping list, (7) what plays, (8) the last long answer for a few minutes (opens Conversations).
   A tap on a card opens what it belongs to. A card of Home Assistant with a `camera` (automations.md) is two cards and
@@ -183,7 +183,7 @@ its ring and the gold fill) and No stays a target that wins.
   next reminder and the shopping list are pages of the widget, not cards; everything that asks for attention or a
   gesture stays a card and wins its slot. A page with nothing to say is not in the turn (no "No events today"); one
   page: no dots, no turn. The invitation shows only with neither a card nor a widget.
-  **The turn**: every 20 s (More → Widgets: 20 s, 30 s, 1 min or by hand), driven by the body's
+  **The turn**: every 20 s (Settings → Widgets: 20 s, 30 s, 1 min or by hand), driven by the body's
   one-second tick, never by an animation of the screen; it stands still while the home is not what is on screen
   (another page, Home Assistant's view, a mirrored screen, a conversation, a ring, a reminder full screen, the
   night, the screen off, the control centre, a dialog) and the page stays a whole interval when the home is back.
@@ -223,10 +223,10 @@ its ring and the gold fill) and No stays a target that wins.
   sentence says so. **One line**: the last message with its two keys, else the only room with its own, else "Tell
   everyone"; a tap elsewhere on it opens the Intercom page. On the full size, which has it all, a tap elsewhere does
   nothing. A drag across, also from a key, turns the page.
-  More → Widgets (it was under Settings → Screen): the interval, then a switch per page in the turn's order (scrolls),
+  Settings → Widgets: the interval, then a switch per page in the turn's order (scrolls),
   with a line in `text-3` under the pages whose content is chosen from the browser ("3 chosen · in Settings > Access
   from the browser"); Radio's line names the favourites ("Jazz Lane and 5 more", or the widget's invitation without any) and a tap on its row (not the switch, a
-  chevron left of it) opens the Stations page; back goes to More. The
+  chevron left of it) opens the Stations page; back goes to Settings. The
   default order (`Kind::ALL`) goes by how little a page needs to have something to say: Coming up, Weather, Radio,
   Sounds, Intercom, Shopping, Notes, To check, Now playing, Sensors, Markets, Other cities, At home, the custom ones; it is only
   for pages without a saved place, a saved order never changes. The
@@ -261,8 +261,8 @@ its ring and the gold fill) and No stays a target that wins.
   them), **city** (the weather page with another city's data in its own time zone: "local time 15:02" in the
   condition's line; the cities as chips above; "Weather data by Open-Meteo.com (CC BY 4.0)" under the forecast),
   **Notes** (a row per note with its date, ✕ asks "Delete?" and Undo stays 5 s; "To write one: by voice or from the
-  browser"; the chips "Scheduled · Notes" join it to the Scheduled page, which has the same chips: More has no room
-  for a ninth tile), **To check** (`page == "to-check"`: "Doors and windows open" and "Low batteries", a group each with
+  browser"; the chips "Scheduled · Notes" join it to the Scheduled page, which has the same chips (`ScheduledTabs`):
+  they share one tile of More), **To check** (`page == "to-check"`: "Doors and windows open" and "Low batteries", a group each with
   a row per thing, the batteries from the emptiest with their percent; read only),
   **Intercom** (`page == "intercom"`, from the widget's one line only): the widget's full size, the same `IntercomPage`,
   with every room and no windows (it scrolls past six); "Tell everyone" takes the row the title has on the widget.
@@ -289,47 +289,70 @@ its ring and the gold fill) and No stays a target that wins.
   "Timer finished" (or "Alarm") in gold, the name 96 Light, the time since it ended counting up, "Touch anywhere to
   stop"; band "+1 minute" (each timer that rings again for a minute, with its own name; for an alarm "Snooze 10 min", as long as
   chosen) and Stop, with a ring that breathes.
+  Under it the station of an alarm that wakes with one, or "Jazz Lane cannot be heard: the bell".
+  After a sunrise its landscape stays behind the page as long as it rings: all in `text`, the station on the hill under the
+  sun, no "Touch anywhere to stop" (a touch still does), and the character wakes up (`wake_from_sleep`) and waits.
   The character uses `timer_finished`, falling back to `speaking`. An alarm nobody stops in five minutes leaves a
   card with an OK on the home.
-- **More**: tiles in the order of use: Timers and alarms, Scheduled (when the brain answers; "3 coming", reminders and
-  house commands together), Music (while something plays; the radio's page while the radio is what plays), Shopping
-  (when a list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations,
-  Home Assistant, **Widgets** ("5 on the home · Radio on air"), and Settings last in the bottom right corner; each says
-  what is going on there. With more than four tiles they become compact (two columns, the icon left of the words), with
-  more than six dense (four rows on the page). Past eight (Music with every other tile there) the tiles scroll in the
-  desk column, with the bottom `ScrollFade` as Widgets; Settings stays the last tile. HA stays in the left slot, Talk
-  in the middle.
+- **Good morning** (in preview; `core/morning.rs`): after an alarm stopped between 4 and 12, or asked by voice, the
+  conversation view with "Good morning. It's 7:32." and the brain's words, said as an answer is; Stop, "stop" and the wake
+  word end it. On the home it leaves a card like a reminder's ("Good morning", a sun, the words on one line, OK; a touch opens them whole in a pop-up with a cross), in the place
+  of the brain's own summary of the day. Words not ready within 6 s of Stop, or no voice: only the card, with the chime.
+- **More**: what is used, **eight tiles at most, never a scroll**, in the order of use: Timers and alarms, Scheduled (when
+  the brain answers; "3 coming", reminders and house commands together), Recipe (only while one is open: "Step 3 of 8 ·
+  Mushroom risotto"), Radio (always, while the radio is enabled: "6
+  favourites", or the station on; it is **Music** while something else plays, and opens the Music page; with the radio
+  off and the background sounds enabled it is **Sounds**), Shopping (when a
+  list is configured), Memories (when the brain answers; "2 to confirm" when something waits), Conversations, and
+  Settings last in the bottom right corner (the whole last row when the tiles are odd); each says what is going on
+  there, and Settings says it when Home Assistant is not fine ("HA · Not answering"; a device that never had Home
+  Assistant is fine without). A new function gets a tile only while it is alive, or a tab on the
+  page of a tile it belongs to (Scheduled · Notes, Radio · Sounds), or none; what is set up goes to Settings. With more
+  than four tiles they become compact (two columns, the icon left of the words), with more than six dense (four rows on
+  the page). HA stays in the left slot, Talk in the middle.
 - **Conversations**: sessions separated by "Today · 14:02 · Home Assistant", the user's lines in bubbles on the right,
   the answers on the left with a gold rule, newest at the bottom, scrolling. Band: **Start over** (the next exchange
   starts a new session), Talk, **Clear** (asks first). The history (`crates/home-companion/src/history.rs`): text only,
-  on the device (`<state_dir>/conversations.json`, mode 600), the last 7 days or 50 exchanges; Settings → "Keep
+  on the device (`<state_dir>/conversations.json`, mode 600), the last 7 days or 50 exchanges; Settings → Language and voice → "Keep
   conversations" off keeps nothing and deletes the file. Never audio.
 - **Timers and alarms**: TIMERS rows (ring, name, "Ends at 14:33" or "Paused", countdown, pause/resume, cancel),
-  ALARMS rows (time, days, switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only) and under
-  them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
-  the alarm: off, 15 or 30 minutes); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
-  before it really happens (no question). Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
-  stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once).
+  ALARMS rows (time, days and the station it wakes with ("Monday – Friday · Jazz Lane"), switch, delete; first the snoozed ones, "Snoozed until 07:10", with delete only; one that
+  skips its next time says "Skipped Friday" under its days, and a touch there makes it ring) and under them how alarms ring (Snooze: 5, 10 or 15 minutes; The sound rises slowly, on by default; Light before
+  the alarm: off, 15 or 30 minutes; Good morning after the alarm, off by default, only when the brain answers); a cancel or a delete hides the row and shows a 5 s chip with "Undo"
+  before it really happens (no question); after an alarm cancelled or skipped by voice the chip stays 15 s and takes it
+  back. Band: **New timer** (a dialog: preset chips 1, 3, 5, 10, 15, 30 min and a
+  stepper, gold "Start"), Talk, **New alarm** (hour and minute steppers, day chips, gold "Save"; no day = once;
+  with favourite stations, "Wakes you with" and a row of chips that scrolls sideways: Bell, then the favourites).
   Timers set by touch are the body's own (`local-N`); pausing or cancelling one of Home Assistant's timers is local
   only (Wyoming cannot tell Home Assistant). Alarms are the body's (`crates/home-companion/src/alarms.rs`,
   `<state_dir>/alarms.json`) and ring on the same screen as a timer, for up to five minutes.
-- **Settings** (grouped rows, scrolling): the character's group (Language → its page, Keep
-  conversations, "Answers to his name" with − and +: Less often · Normal · More often, a step around the wake word's
-  cutoff — the configuration's `wake_word.cutoff`, else the model's — of +0.02 or −0.04, applied at once and kept in
-  settings.toml; the log's near misses tell which one a voice needs; "Listening sound" with − and +: Always · Automatic
-  · Never, `listen_sound` in settings.toml, Automatic at first, on the browser panel too; Conversation mode, a switch, off by default: after
-  every spoken answer of Home Assistant (not a reflex's, nor with the microphone off) the microphone opens again
-  without the wake word for `[conversation] follow_up_seconds`, and
-  a window nobody speaks in closes quietly; "Times in a row", a row shown only while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows
-  (a question of his within them counts as one) before the wake word is needed again; `conversation_mode` and
-  `conversation_max` in settings.toml, both on the browser panel too), DEVICE (Volume, Screen → night mode on/off, from, to; Access from the browser; Only its own room, with the room or Off; **Suspend {name}** →
-  "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or a reminder wakes
-  him." Cancel · **Suspend**, only on a device that can be suspended; About, with the version, always the last row). Reached from More, or a double tap on the mouth.
-- **Only its own room** (Settings, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
+- **Settings** (`pages/settings.slint`; reached from More, or a double tap on the mouth): **one screen, eight rows at
+  most, never a scroll**, each with what it is set to: Language and voice ("English · answers: normal"), Volume, Screen,
+  Widgets ("5 on the home · Radio on air"), Access from the browser, Home Assistant ("Connected", or what is wrong),
+  Advanced, and About, with the version, always the last. A new setting goes inside one of these pages, not among the
+  rows; how a function behaves is at the end of the function's own page (the alarms' snooze under Timers and alarms),
+  since Settings is about Alfred and the device.
+- **Language and voice** (`page == "voice"`): Language → its page; "Answers to his name" with − and +: Less often · Normal
+  · More often, a step around the wake word's cutoff — the configuration's `wake_word.cutoff`, else the model's — of
+  +0.02 or −0.04, applied at once and kept in settings.toml; the log's near misses tell which one a voice needs;
+  "Listening sound" with − and +: Always · Automatic · Never, `listen_sound` in settings.toml, Automatic at first, on the
+  browser panel too; Conversation mode, a switch, off by default: after every spoken answer of Home Assistant (not a
+  reflex's, nor with the microphone off) the microphone opens again without the wake word for
+  `[conversation] follow_up_seconds`, and a window nobody speaks in closes quietly; "Times in a row", a row shown only
+  while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows (a question of his within them counts
+  as one) before the wake word is needed again; `conversation_mode` and `conversation_max` in settings.toml, both on the
+  browser panel too; Keep conversations.
+- **Volume** (`page == "volume"`, `pages/volume.slint`): the device's volume on the control centre's bar; no volume HUD
+  over it.
+- **Screen**: night mode on/off, from, to; the compact home.
+- **Advanced** (`page == "advanced"`): what is set once: Music Assistant; Only its own room, with the room or Off; Poses;
+  **Suspend {name}** → "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or
+  a reminder wakes him." Cancel · **Suspend**, only on a device that can be suspended. Their pages go back here.
+- **Only its own room** (Settings → Advanced, `pages/room-lock.slint`; [design.md](design.md#only-its-own-room)): what it does, the room the
   device is in, what keeps it from being turned on (no room yet, the brain not answering or not able to tell) with "Try again", or
   "Repair"; **Turn on** asks for the PIN twice. On: Turn off · Change the PIN (each asks for the PIN first), and a notice while the brain has not
   taken it, turned on or off. Only on the screen, not in the browser panel nor sent to the remote screen.
-- **Home Assistant** (the tile in More, the setup card, the control centre): linked, one row per check of the setup
+- **Home Assistant** (its row in Settings, the setup card, the control centre): linked, one row per check of the setup
   in Home Assistant (link, listening and voice, the brain's tools, the AI, the character's agent, speech and voice,
   who answers, the pause at the end of a sentence, the nightly tidy-up), each green, yellow or red with one line.
   Over them, where it stands: what the setup will do (before the first one), checking, "All set", "Something is not as
@@ -342,17 +365,19 @@ its ring and the gold fill) and No stays a target that wins.
   tried again by themselves), speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
-  page instead (one page for it): while the radio is what plays, More's Music tile, the home's card and the widget
+  page instead (one page for it): while the radio is what plays, More's tile, the home's card and the widget
   open **Radio**, and the Music page (still reachable) shows "Radio · <station>" with the radio's icon in its bar.
+  While the music has a timer (set by voice, or on the Radio page), "Off in 24 min ×" is in the header's middle.
   Music Assistant's music is on this page too, without the previous and next keys its server does not take.
-- **Music Assistant** (`page == "player"`, `ui/screen/player_ui.rs`, from Settings → Device): the switch, a line in
+- **Music Assistant** (`page == "player"`, `ui/screen/player_ui.rs`, from Settings → Advanced): the switch, a line in
   `text-3` (off: what it does; on: whether a server can find it, and under which name), "Who may play here" with a
   Forget each (two touches, 3 s, as Revoke). The question about a new server is the dialog `player-ask` (its name in
   `accent` on one line, elided; No · Yes, which answer after 0.7 s), the PIN pad when held to its room. It opens only
   over a quiet screen and leaves it to anything that rings, speaks or calls, to come back after.
 - **Radio** (`page == "radio"`, `ui/screen/radio_ui.rs`): the station on (or the last one, or the first favourite,
   ready to play) as a 176 px tile, its name 48, the StreamTitle 28 `text-2` (or what goes on, `danger` when it
-  failed), a small line "Jazz · MP3 128 kbps" in `text-3`; then "Favourites" with "All stations ›" on the right and
+  failed), a small line "Jazz · MP3 128 kbps" in `text-3`; while it is on, the music's timer under them: 30, 60 and 90
+  minutes (the one lit cancels it) and "Off in 24 min ×" (`MusicOffPill`), which takes away one set by voice too; then "Favourites" with "All stations ›" on the right and
   up to six favourites in two columns of tiles (the one on air `accent-deep` with a gold line and the
   `equalizer` glyph; a tap plays it) that share the 276 px down to the bar (84 px each with three rows, 132 with
   two, the whole with one: `StationCell`, the name on two lines from 110 px), "Add a station" beside an odd one or
@@ -363,7 +388,7 @@ its ring and the gold fill) and No stays a target that wins.
   file ends after playing once. With `[radio] enabled = false` there is no Radio page, no Stations page, no Radio in
   the widget's turn or in Widgets, and the browser panel's Radio editor says the radio is off. The gramophone stands at the character's feet as with AirPlay. Without any station: "No
   station yet · Choose some in All stations", and "Add a station" below.
-- **Stations** (`page == "stations"`, from the Radio page and from More → Widgets → Radio; no keyboard): chips
+- **Stations** (`page == "stations"`, from the Radio page and from Settings → Widgets → Radio; no keyboard): chips
   scrolled sideways to the screen's edge (Favourites, the device's country, the genres), the list under them in
   rows of 92 px (the initials' tile 52, the name 28, "Jazz, lounge · 192 kbps" in `text-3`, the heart: gold for a
   favourite, a tap adds or removes it). A tap on a row plays it. The country comes from the time zone's country in
@@ -398,7 +423,7 @@ its ring and the gold fill) and No stays a target that wins.
 - **First start** (the device; the installer asks nothing): **Welcome** (`page == "welcome"`, when neither the
   configuration nor the settings have a language): the character on his stage, each locale's `first_welcome` side by
   side ("Welcome · Benvenuto"), one 88 px button (a card, the cards' gap) per locale file named in itself ("English", "Italiano"); a tap
-  applies it at once as Settings → Language does (the reflexes' model and the brain included) and goes on. Then
+  applies it at once as Settings → Language and voice → Language does (the reflexes' model and the brain included) and goes on. Then
   **Where is Home Assistant?** (`page == "find-ha"`, when the configuration has no `[home_assistant] url` and none
   was picked): `avahi-browse -rpt _home-assistant._tcp` (`crates/home-companion/src/ha/discover.rs`) while a sliding
   line runs, then one row per instance (its name 28, its address 24 in `text-2`; one that answers https only is dimmed, cannot be picked, and a line under the rows says
@@ -431,10 +456,13 @@ its ring and the gold fill) and No stays a target that wins.
   animations ([characters/README.md](../characters/README.md)) it falls asleep (`fall_asleep`), then breathes once a
   minute (`sleeping`, nothing redraws in between), and a touch or the morning plays `wake_from_sleep` before the
   home. A touch shows the normal home for the awake time; the backlight never goes above the night levels.
-- **Light before the alarm** (off by default): the night's layout, by day too, and over it a sun that comes up behind the
-  bottom edge of the column: a dark red glow, then orange, at the alarm a pale gold that fills the column. The clock and
-  its line go from `night` to `text`. The character sleeps on; little of the glow falls on him. One step every five
-  seconds.
+- **Light before the alarm** (off by default): the night's layout, by day too, and a landscape behind everything,
+  the stage included (`AppState.dawn`, painted by `ui/dawn.rs`): from the night's ground, without a jump, stars, a red
+  sky over three hills, the sun rising in the middle of the desk column, a blue morning at the alarm. The character
+  sleeps on, cut out, from the night's 60 % to full light, a warm edge on the side of the sun. The clock and its line go
+  from `night` to `text`: light ink at any hour, so the sky stays deep behind the words, the clouds under them, and
+  a test keeps the contrast (3:1 the large words, 4.5:1 the buttons' labels). One step every five seconds; between two of them only the
+  character's box is drawn. A character without a cut-out keeps its own ground, and the landscape begins beside it.
 - **Screen off**: Vol+ with Vol− (outside Home Assistant's view) puts the backlight to 0 until a touch, a key, the
   wake word or a finished timer; a key press that only wakes the screen is not a volume step.
 - **Volume**: a 360 x 56 HUD **top right**, next to the keys (on the ThinkSmart View, mounted at 270 degrees, they are
@@ -457,6 +485,15 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
+- **Agenda** (`page == "agenda"`; `ui/agenda.rs` the model, `ui/screen/agenda_ui.rs`, `pages/agenda.slint`): the appointments of
+  today and the six days after, a title for each day, one of several days on each of them, 40 at most (then a line says that there
+  are more), "Busy" for one without a title, read by the brain in Home Assistant's calendars. With calendars
+  it takes Scheduled's tile in More ("2 today · 1 scheduled") and the first of the chips (Agenda · Scheduled · Notes); without,
+  both stay as they were. With "Only its own room" it is behind the PIN, and the tile stays Scheduled's. Never on the remote screen.
+  A cloud line says since when Home Assistant does not answer, or the brain, which reads the calendars; "nothing" is said only of
+  calendars that were read. At the end: the notice before an appointment (off at first) and the way to "Lists and calendars". The
+  home's card of the next appointment opens it, and a voice (`UiCommand::Page`); writing one is the brain's (`calendar_add`), after a yes (its question waits 45 s).
+  What a yes cannot put back (an appointment, a cancellation, a command that took the PIN) has no Cancel once it is being carried out.
 - **Scheduled** (`page == "reminders"`; `ui/later.rs` the model, `ui/screen/later_ui.rs`, `design/later.slint`): what is still
   to come, in one column that scrolls. HOUSE COMMANDS first, the ones for later of the whole house as the brain reads
   them in Home Assistant: a row of 96 px or more (the house in gold, `danger` when something is wrong; the name 24 on
@@ -477,6 +514,21 @@ its ring and the gold fill) and No stays a target that wins.
 - **Shopping** (`[lists] shopping`, any to-do list of Home Assistant): a home card (cart, "Shopping list · 4 items", the
   first items; tap = the page), a tile in More and a page of open items (a circle and the text; a tap ticks it in
   Home Assistant and it goes).
+- **A recipe** (`page == "recipe"`, `pages/recipe.slint`, `ui/recipe.rs`, `ui/screen/recipe_ui.rs`; `--state recipe-…`):
+  read from the stove, so one thing at a time and as large as it fits. **Ingredients**: the servings, "Written by the AI:
+  check amounts and cooking times" (`warn`, above the list: it never scrolls away), a 68 px row each with the amount in
+  gold; a tap puts it on the first shopping list (named, when there are more), and then the row says "on the list" and is
+  not a button any more (without lists none is). **Step**: "Step 3 of 8" with the AI's line, short, on its right, and a
+  thin bar; the text at the largest of 80, 64, 48, 40 and 34 that fits whole (at 34 a longer one scrolls, and a round
+  arrow over its end says so: a tap shows the rest); under it three keys, 80 px tall and 88 on a small panel:
+  Ingredients, the step's timer (gold, a clock and the time left while it runs; then a tap opens the timers) and Close;
+  in the band Back, **Next** (the gold one), Repeat, which is Stop while the character reads. He reads every step from
+  his place and the page stays (`AppState.reading`), once it has been still for 0.6 s; a timer or an alarm cuts him short,
+  another page too. A conversation takes the desk as anywhere and gives back the same step. The page does not go home by
+  itself and stays bright, at night too, for two hours after the last touch or step. **Finished**: a page as the others,
+  and ten minutes later the recipe goes. The header's back only leaves the page: the recipe is on the home as a card,
+  also after a restart, for twelve hours; its spoken words ("next step") are its own for two hours after the last use, or
+  while the page is shown. Close has an Undo.
 
 ## 7. The board
 
@@ -546,7 +598,7 @@ browser panel. Named "Board" ("Plancia" in Italian).
   board.
 - **The custom widgets** (`widgets::Kind::Custom`): each of the board's widget canvases (`w1`…`w4`) is a page of
   the widget's turn of its own ("custom", "custom-2"…), with its place, its switch and its name (the canvas's) in
-  More → Widgets and the browser's Home; added and removed with its canvas in the browser's Board; one without
+  Settings → Widgets and the browser's Home; added and removed with its canvas in the browser's Board; one without
   tiles has nothing to show. **4 x 2 cells of
   193 x 130** drawn in the slot itself (no panel around them; 272 px, the dots in the last 16). With one free slot:
   row 0 only, in one 88 px line, each tile its icon (32), name (20 Medium) and value or state (18). Its tiles take
@@ -599,8 +651,8 @@ browser panel. Named "Board" ("Plancia" in Italian).
 
 ```
                  ┌───────────── More ─────────────┐
- Home ──tap───▶  │ Conversations  Timers  Settings │ ──tap──▶ page ──back / 60 s alone──▶ home
-  │  │           │ Home Assistant  Widgets (Music…) │   (Widgets ──Radio's row──▶ Stations)
+ Home ──tap───▶  │ Timers  Scheduled  Radio  …     │ ──tap──▶ page ──back / 60 s alone (a recipe: 2 h)──▶ home
+  │  │           │ Conversations  Settings         │   (Settings ──▶ its eight pages ──▶ theirs)
   │  ├─card──▶ the page of that card                └──────────────────────────────┘
   │  └─the widget ──tap──▶ its page (the radio's: Radio ──All stations──▶ Stations)
   ├─pull from the top──▶ control centre
@@ -631,7 +683,7 @@ turn: about ten frames every 20 s; nothing moves between two turns), the board's
 arrows, a turn in 1.4 s, its angle from the clock so that a row made anew goes on from where it was; every frame with
 the GPU, every 33 ms with the software renderer, where a step is about a pixel and draws only the sign's box, 17 x 18
 pixels in a row of the Echo Show 5). Not allowed: blur, shadows, full-screen alpha animations
-(a static scrim behind a dialog is fine), animated font sizes, anything moving on the idle home but the character
+(a static scrim behind a dialog is fine; the sunrise before an alarm is one opaque picture, a new one every five seconds), animated font sizes, anything moving on the idle home but the character
 (and the widget's fade, once a turn).
 The night pose is dimmed once in Rust (no opacity layer).
 

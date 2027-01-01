@@ -51,12 +51,12 @@ path = "/lovelace/0"
 enabled = @AIRPLAY@
 @AIRPLAY_VIDEO@
 
-# Settings -> Conversation mode (off unless switched on there): how long the microphone stays open
+# Settings -> Language and voice -> Conversation mode (off unless switched on there): how long the microphone stays open
 # after a spoken answer, without the wake word (0 to 30 s; 0 = never)
 # [conversation]
 # follow_up_seconds = 6
 
-# Music Assistant's player is switched on and off on the screen (Settings -> Music Assistant), not here. This
+# Music Assistant's player is switched on and off on the screen (Settings -> Advanced -> Music Assistant), not here. This
 # is only for what the screen does not have. Versions before 0.8 refuse this section and do not start: take it
 # out before going back to one
 # [sendspin]

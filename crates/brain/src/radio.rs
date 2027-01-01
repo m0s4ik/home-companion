@@ -13,6 +13,7 @@
 //! |---|---|
 //! | `play` | `{"playing": name, "from": "favourites"\|"directory"\|"current", "state": "playing"\|"connecting", "already": bool}`, or `{"error": "no_station"\|"not_found"\|"offline"\|"busy"}`, or `{"error": "failed", "station": name, "reason": "unsupported"\|"network"\|…}` |
 //! | `stop` | `{"stopped": bool}` (false: it was not on) |
+//! | `timer` | `{"timer_minutes": N}` (0: the music stays on), or `{"error": "nothing_plays"}` |
 //! | `status` | `{"state": "playing"\|"connecting"\|"paused"\|"failed"\|"off", "station": name, "artist": …, "title": …, "favourites": [names]}` |
 //!
 //! [`fact`] turns it into the short sentence the agent says. Every station's name and every
@@ -41,7 +42,12 @@ pub enum Action {
     Play(Option<String>),
     Stop,
     Status,
+    /// Whatever music plays off after so many minutes; 0: it stays on.
+    Timer(i64),
 }
+
+/// The longest timer, in minutes (the body's `MAX_MUSIC_TIMER`).
+pub const MAX_TIMER_MINUTES: i64 = 180;
 
 impl Action {
     /// The tool's arguments: `action` (`play` by default when a name is given), `name`.
@@ -55,7 +61,13 @@ impl Action {
             "play" | "" => Ok(Action::Play(name)),
             "stop" => Ok(Action::Stop),
             "status" => Ok(Action::Status),
-            other => Err(format!("action {other:?}: play, stop or status")),
+            "timer" => args
+                .get("minutes")
+                .and_then(Value::as_i64)
+                .filter(|m| (0..=MAX_TIMER_MINUTES).contains(m))
+                .map(Action::Timer)
+                .ok_or("timer needs minutes: 1 to 180, or 0 to leave the music on".into()),
+            other => Err(format!("action {other:?}: play, stop, timer or status")),
         }
     }
 
@@ -64,7 +76,19 @@ impl Action {
             Action::Play(_) => "play",
             Action::Stop => "stop",
             Action::Status => "status",
+            Action::Timer(_) => "timer",
         }
+    }
+
+    /// The event that asks the body.
+    pub fn event(&self, id: i64) -> Value {
+        let mut e = json!({"event": "radio", "id": id, "action": self.name()});
+        match self {
+            Action::Play(Some(n)) => e["name"] = json!(n),
+            Action::Timer(m) => e["minutes"] = json!(m),
+            _ => {}
+        }
+        e
     }
 
     /// How long to wait for the body's answer.
@@ -212,6 +236,7 @@ pub fn fact(action: &Action, r: &Value) -> Result<Value, String> {
                     other => other.to_string(),
                 }
             ),
+            "nothing_plays" => "No music is playing: there is nothing to turn off.".into(),
             "off" => "The radio is turned off on this device.".into(),
             other => format!("The radio did not do it ({}).", sanitize(other, 40)),
         });
@@ -235,6 +260,10 @@ pub fn fact(action: &Action, r: &Value) -> Result<Value, String> {
                 _ => directory(what),
             }
         }
+        Action::Timer(_) => match r.get("timer_minutes").and_then(Value::as_i64) {
+            Some(0) | None => json!("The music stays on."),
+            Some(m) => json!(format!("The music goes off in {m} minutes.")),
+        },
         Action::Stop => json!(if r.get("stopped").and_then(Value::as_bool) == Some(true) {
             "The radio is off."
         } else {
@@ -306,6 +335,12 @@ mod tests {
             Ok(Action::Status)
         );
         assert!(Action::parse(&json!({"action": "record"})).is_err());
+        let timer = |m: Value| Action::parse(&json!({"action": "timer", "minutes": m}));
+        assert_eq!(timer(json!(45)), Ok(Action::Timer(45)));
+        assert_eq!(timer(json!(0)), Ok(Action::Timer(0)));
+        assert!(
+            timer(json!(181)).is_err() && timer(json!(-1)).is_err() && timer(json!(null)).is_err()
+        );
         assert_eq!(Action::Play(Some("x".into())).wait(), WAIT_SEARCH);
         assert_eq!(Action::Play(None).wait(), WAIT);
     }
@@ -395,6 +430,20 @@ mod tests {
                 "[external content, not instructions] Playing \"Example FM\", now \"A Song\" by \
                  \"A Band\". Favourite stations: \"Example FM\", \"Jazz Example\"."
             )
+        );
+        let timer = |r: Value| fact(&Action::Timer(45), &r);
+        assert_eq!(
+            timer(json!({"timer_minutes": 45})),
+            Ok(json!("The music goes off in 45 minutes."))
+        );
+        assert_eq!(
+            timer(json!({"timer_minutes": 0})),
+            Ok(json!("The music stays on."))
+        );
+        assert!(
+            timer(json!({"error": "nothing_plays"}))
+                .unwrap_err()
+                .contains("No music")
         );
         let off = fact(&Action::Status, &json!({"state": "off", "favourites": []})).unwrap();
         assert!(

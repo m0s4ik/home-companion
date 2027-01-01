@@ -58,15 +58,23 @@ fn contract(file: &str) -> Vec<Value> {
         .collect()
 }
 
-const OWN: [&str; 3] = ["radio", "sounds", "intercom"];
+const OWN: [&str; 6] = [
+    "radio",
+    "sounds",
+    "intercom",
+    "timer_change",
+    "alarms",
+    "briefing",
+];
 
 const LATER: &str = "home_companion_later_1794150000000_0a1b2c3d";
 
 /// The brain's examples (crates/brain/contract) parse into what the screen expects.
 #[test]
 fn contract_events_parse() {
-    // The radio's, the sounds' and the intercom's events go to their own subscriptions
-    // (radio/asks.rs, sounds/asks.rs and intercom.rs test them).
+    use crate::ui::recipe::Asked;
+    // The radio's, the sounds', the intercom's and the timers' events go to their own subscriptions
+    // (radio/asks.rs, sounds/asks.rs, intercom.rs and alarm_asks.rs test them).
     let got: Vec<BrainMsg> = contract(include_str!("../../../brain/contract/events.jsonl"))
         .into_iter()
         .filter(|v| !OWN.iter().any(|e| v["event"] == *e))
@@ -92,6 +100,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: false,
                 cancels: false,
+                undo: true,
             },
             BrainMsg::ConfirmPending {
                 id: 42,
@@ -102,27 +111,32 @@ fn contract_events_parse() {
                 yes: Some(true),
                 via: "voice_reflex".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 42,
                 yes: Some(true),
                 via: "screen".into(),
                 failed: vec!["Living room blind".into()],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 43,
                 yes: Some(false),
                 via: "stop".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ConfirmDone {
                 id: 44,
                 yes: None,
                 via: "timeout".into(),
                 failed: vec![],
+                unsure: false,
             },
             BrainMsg::ShowView(View::Path("/lovelace/energy".into())),
             BrainMsg::ShowView(View::Camera("camera.front_door".into())),
+            BrainMsg::ShowAgenda,
             BrainMsg::TakePhoto,
             BrainMsg::Upcoming(vec![Upcoming {
                 start: 1_794_150_000,
@@ -154,6 +168,7 @@ fn contract_events_parse() {
                 needs_pin: true,
                 later: false,
                 cancels: false,
+                undo: false,
             },
             BrainMsg::Confirm {
                 id: 46,
@@ -163,6 +178,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: true,
                 cancels: false,
+                undo: true,
             },
             BrainMsg::Later(Later::Set {
                 id: LATER.into(),
@@ -196,6 +212,7 @@ fn contract_events_parse() {
                 needs_pin: false,
                 later: true,
                 cancels: true,
+                undo: false,
             },
             BrainMsg::Later(Later::NotCancelled {
                 name: "Living room blind to 20%".into(),
@@ -204,6 +221,56 @@ fn contract_events_parse() {
             BrainMsg::Later(Later::NotAsked {
                 question: "Remove Living room blind to 20%, tomorrow at 8:00".into(),
             }),
+            BrainMsg::Agenda {
+                more: false,
+                items: vec![AgendaItem {
+                    start: 1_794_150_000,
+                    end: 1_794_153_600,
+                    all_day: false,
+                    title: "Dentist".into(),
+                    calendar: "calendar.family".into(),
+                    calendar_name: "Family".into(),
+                }]
+            },
+            BrainMsg::Changed(Changed {
+                id: 48,
+                entity_id: "calendar.family".into(),
+                name: "Dentist".into(),
+                service: "create_event".into(),
+                state: None,
+                undo: false,
+            }),
+            BrainMsg::Confirm {
+                id: 49,
+                text: "Add \"Dentist\" on Thursday, January 7 at 15:00 to the calendar Family?"
+                    .into(),
+                names: vec!["Dentist".into()],
+                expires_at: 1_794_150_045,
+                needs_pin: false,
+                later: true,
+                cancels: false,
+                undo: false,
+            },
+            BrainMsg::ConfirmDone {
+                id: 49,
+                yes: Some(true),
+                via: "screen".into(),
+                failed: vec!["Dentist".into()],
+                unsure: true,
+            },
+            BrainMsg::Agenda {
+                more: true,
+                items: vec![],
+            },
+            BrainMsg::Recipe(Asked::Show(crate::ui::recipe::sample(
+                "Risotto",
+                "4 people",
+                "Rice=320 g|Salt",
+                "Toast the rice.=2|Serve.",
+            ))),
+            BrainMsg::Recipe(Asked::Close),
+            BrainMsg::Recipe(Asked::Next),
+            BrainMsg::Recipe(Asked::Back),
         ]
     );
     for unknown in [
@@ -281,7 +348,11 @@ fn contract_requests_match() {
     assert_eq!(later_cancel(LATER, Via::Screen), req[24]);
     assert_eq!(later_cancel(LATER, Via::Pin), req[25]);
     assert_eq!(listening(), req[26]);
-    assert_eq!(req.len(), 27);
+    // The timers' answer (alarm_asks.rs tests it).
+    assert_eq!(req[27]["cmd"], "alarms.result");
+    assert_eq!(briefing_now(23, "weather.home"), req[30]);
+    assert_eq!(briefing_done(), req[31]);
+    assert_eq!(req.len(), 32);
 }
 
 /// Home Assistant slow to answer about the commands for later holds up nothing else.
@@ -441,4 +512,18 @@ fn requests_and_events() {
     );
     assert!(got.iter().any(|m| matches!(m, BrainMsg::Reply { cmd, answer: Some(a) } if cmd == "status" && a["facts"] == 3)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The titles are somebody else's words: one line, not too long, not too many.
+#[test]
+fn the_agenda_is_bounded() {
+    let item = serde_json::json!({"start": 1, "title": format!("a\nb{}", "x".repeat(200)),
+        "calendar_name": "n".repeat(90)});
+    let v = serde_json::json!({"event": "agenda", "items": vec![item; 60]});
+    let Some(BrainMsg::Agenda { items: a, .. }) = parse_event(v) else {
+        panic!()
+    };
+    assert_eq!(a.len(), 40);
+    assert!(a[0].title.starts_with("a bx") && a[0].title.chars().count() == 80);
+    assert_eq!(a[0].calendar_name.len(), 40);
 }

@@ -223,6 +223,11 @@ silence = ["silenzio"]
         );
         assert_eq!(c("buonanotte"), Some(Command::GoodNight));
         assert_eq!(c("buona notte"), Some(Command::GoodNight));
+        assert_eq!(c("buongiorno"), Some(Command::GoodMorning));
+        for s in ["apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"] {
+            assert_eq!(c(s), Some(Command::AgendaShow));
+        }
+        assert_eq!(c("fammi vedere il calendario di domani"), None);
         assert_eq!(c("timer pasta dieci minuti"), named(600, "Pasta"));
         assert_eq!(
             c("metti un timer per la pasta di dieci minuti"),
@@ -313,6 +318,10 @@ silence = ["silenzio"]
         );
         assert_eq!(c("turn off do not disturb"), Some(Command::DoNotDisturbOff));
         assert_eq!(c("good night"), Some(Command::GoodNight));
+        assert_eq!(c("good morning"), Some(Command::GoodMorning));
+        for s in ["show the calendar", "open the calendar", "show my agenda"] {
+            assert_eq!(c(s), Some(Command::AgendaShow));
+        }
         assert_eq!(c("set a pasta timer for ten minutes"), named(600, "Pasta"));
         assert_eq!(c("set an egg timer for nine minutes"), named(540, "Eggs"));
         assert_eq!(
@@ -915,6 +924,65 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// An alarm that wakes with the radio, every five minutes; any other time is not a reflex.
+    #[test]
+    fn an_alarm_with_the_radio() {
+        let set = |hour, minute| Some(Command::AlarmSetRadio { hour, minute });
+        let it = alfred("it");
+        for (p, c) in [
+            ("svegliami alle sette con la radio", set(7, 0)),
+            ("svegliami alle sei e mezza con la radio", set(6, 30)),
+            ("svegliami alle sette e venticinque con la radio", set(7, 25)),
+            ("svegliami alle sette meno un quarto con la radio", set(6, 45)),
+            ("svegliami alle sette", Some(Command::AlarmSet { hour: 7, minute: 0 })),
+            ("svegliami alle sette e ventisei con la radio", None),
+            ("svegliami con la radio", None),
+        ] {
+            assert_eq!(it.command(p), c, "{p}");
+        }
+        let en = alfred("en");
+        for (p, c) in [
+            ("wake me up at seven with the radio", set(7, 0)),
+            ("wake me up at half past six with the radio", set(6, 30)),
+            ("wake me up at seven", Some(Command::AlarmSet { hour: 7, minute: 0 })),
+        ] {
+            assert_eq!(en.command(p), c, "{p}");
+        }
+    }
+
+    /// The music off after a while, whichever it is, and not any more; "the radio off" is still at once.
+    #[test]
+    fn the_music_off_after_a_while() {
+        let timer = |minutes| Some(Command::MusicTimer { minutes });
+        let it = alfred("it");
+        for (p, c) in [
+            ("spegni la radio fra mezz'ora", timer(Some(30))),
+            ("spegni la musica tra un'ora", timer(Some(60))),
+            ("spegni la musica fra novanta minuti", timer(Some(90))),
+            ("lascia accesa la radio", timer(None)),
+            ("spegni la radio", Some(Command::RadioOff)),
+            ("spegni i suoni fra mezz'ora", Some(Command::SoundsTimer { minutes: 30 })),
+            // Not offered, or the house's: Home Assistant's.
+            ("spegni la radio fra dieci minuti", None),
+            ("lascia accesa la luce", None),
+            ("spegni la luce fra mezz'ora", None),
+            ("lascia accesa", None),
+        ] {
+            assert_eq!(it.command(p), c, "{p}");
+        }
+        let en = alfred("en");
+        for (p, c) in [
+            ("turn off the radio in half an hour", timer(Some(30))),
+            ("turn the music off in an hour", timer(Some(60))),
+            ("leave the radio on", timer(None)),
+            ("turn off the radio", Some(Command::RadioOff)),
+            ("leave the light on", None),
+            ("turn off the light in half an hour", None),
+        ] {
+            assert_eq!(en.command(p), c, "{p}");
+        }
+    }
+
     /// The background sounds by voice in Italian and English: one on or off by any of its
     /// names, all off, the sleep timer at the screen's choices only; Dutch and German have none.
     #[test]
@@ -1118,12 +1186,218 @@ Uova = { bare = "uova" }
         );
     }
 
+    /// More time, a pause and going on, of the timer or of one by name; what is near them stays what it
+    /// was, or Home Assistant's.
+    #[test]
+    fn a_timer_is_changed_by_voice() {
+        let add = |seconds, name: Option<&str>| Command::TimerAdd {
+            seconds,
+            name: name.map(Into::into),
+        };
+        let of = |name: &str| Some(name.to_string());
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "aggiungi cinque minuti al timer", add(300, None)),
+            (&it, "aggiungi un'ora e mezza al timer", add(5400, None)),
+            (
+                &it,
+                "aggiungi dieci minuti al timer della pasta",
+                add(600, Some("Pasta")),
+            ),
+            (
+                &it,
+                "metti in pausa il timer",
+                Command::TimerPause { name: None },
+            ),
+            (
+                &it,
+                "riprendi il timer del forno",
+                Command::TimerResume { name: of("Forno") },
+            ),
+            (&it, "metti in pausa", Command::MusicPause),
+            (&it, "riprendi", Command::MusicPlay),
+            (&it, "ferma il timer", Command::TimerCancel { name: None }),
+            (&en, "add five minutes to the timer", add(300, None)),
+            (
+                &en,
+                "add an hour to the oven timer",
+                add(3600, Some("Oven")),
+            ),
+            (
+                &en,
+                "pause the pasta timer",
+                Command::TimerPause { name: of("Pasta") },
+            ),
+            (&en, "resume the timer", Command::TimerResume { name: None }),
+            (&en, "pause", Command::MusicPause),
+            (&en, "resume", Command::MusicPlay),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            "togli due minuti al timer",
+            "aggiungi un minuto e dieci secondi al timer",
+            "aggiungi il latte alla lista",
+            "aggiungi dieci minuti",
+            "metti in pausa il film",
+            "metti in pausa la lavatrice",
+            "riprendi il film",
+            "riprendi il timer della luce",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "take two minutes off the timer",
+            "add milk to the list",
+            "add five minutes",
+            "pause the film",
+            "pause the vacuum",
+            "resume the vacuum",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
+    /// The alarms by voice, and what sounds like them and is somebody else's.
+    #[test]
+    fn alarms_by_voice() {
+        let at = |hour, minute| Command::AlarmCancelAt { hour, minute };
+        let snooze = |minutes| Command::Snooze { minutes };
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "cancella la sveglia", Command::AlarmCancel),
+            (&it, "cancella la sveglia delle sette", at(7, 0)),
+            (&it, "cancella la sveglia delle sette e mezza", at(7, 30)),
+            (&it, "cancella la sveglia delle otto meno dieci", at(7, 50)),
+            (&it, "cancella la sveglia delle sette di sera", at(19, 0)),
+            (&it, "cancella la sveglia dell'una e un quarto", at(1, 15)),
+            (&it, "cancella la sveglia di mezzogiorno", at(12, 0)),
+            (&it, "salta la prossima sveglia", Command::AlarmSkip),
+            (&it, "domani non svegliarmi", Command::AlarmSkipTomorrow),
+            (&it, "che sveglie ho", Command::AlarmList),
+            (&it, "a che ora è la sveglia", Command::AlarmList),
+            (&it, "rimanda", snooze(None)),
+            (&it, "ancora dieci minuti", snooze(Some(10))),
+            (&it, "altri cinque minuti", snooze(Some(5))),
+            (&en, "cancel the alarm at seven", at(7, 0)),
+            (&en, "cancel the alarm at half past seven", at(7, 30)),
+            (&en, "cancel the alarm at seven in the evening", at(19, 0)),
+            (&en, "cancel the alarm at seven oh five", at(7, 5)),
+            (&en, "skip the next alarm", Command::AlarmSkip),
+            (&en, "don't wake me up tomorrow", Command::AlarmSkipTomorrow),
+            (&en, "what alarms do i have", Command::AlarmList),
+            (&en, "snooze", snooze(None)),
+            (&en, "snooze for fifteen minutes", snooze(Some(15))),
+            (&en, "skip song", Command::MusicNext),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            // Who says these means the morning's one, and may not be given the evening's.
+            "cancella la sveglia delle sette di mattina",
+            "cancella la sveglia delle sette e tre",
+            "ancora venti minuti",
+            "ancora",
+            "altri due minuti",
+            "rimanda la riunione",
+            "salta la prossima",
+            "salta la prossima riunione",
+            "non svegliarmi",
+            "domani non svegliare i bambini",
+            "disattiva l'allarme",
+            "salta l'allarme",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "cancel the alarm at seven in the morning",
+            "cancel the alarm at seven oh three",
+            "skip",
+            "skip the alarm",
+            "ten more minutes",
+            "another minute",
+            "disarm the alarm",
+            "turn off the alarm system",
+            "don't wake me",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn a_recipe_has_its_words_and_the_music_keeps_its_own() {
+        let (it, en) = (alfred("it"), alfred("en"));
+        for (g, phrase, want) in [
+            (&it, "avanti", Command::RecipeNext),
+            (&it, "prossimo passo", Command::RecipeNext),
+            (&it, "indietro", Command::RecipeBack),
+            (&it, "avvia il timer", Command::RecipeTimer),
+            (&it, "ingredienti", Command::RecipeIngredients),
+            (&it, "chiudi la ricetta", Command::RecipeClose),
+            (&it, "passa alla prossima", Command::MusicNext),
+            (&it, "canzone successiva", Command::MusicNext),
+            (&it, "canzone precedente", Command::MusicPrevious),
+            (&it, "stazione successiva", Command::RadioNext),
+            (&en, "next step", Command::RecipeNext),
+            (&en, "go back", Command::RecipeBack),
+            (&en, "start the timer", Command::RecipeTimer),
+            (&en, "ingredients", Command::RecipeIngredients),
+            (&en, "close the recipe", Command::RecipeClose),
+            (&en, "next song", Command::MusicNext),
+            (&en, "go back to the previous song", Command::MusicPrevious),
+            (&en, "next station", Command::RadioNext),
+            (&en, "go ahead", Command::Yes),
+        ] {
+            assert_eq!(g.command(phrase), Some(want), "{phrase}");
+        }
+        for p in [
+            "avanti tutta",
+            "torna indietro di due canzoni",
+            "prossima",
+            "successiva",
+            "passo",
+            "vai avanti di dieci minuti",
+        ] {
+            assert_eq!(it.command(p), None, "{p}");
+        }
+        for p in [
+            "next",
+            "back",
+            "go",
+            "go back two songs",
+            "start the timer for the pasta",
+        ] {
+            assert_eq!(en.command(p), None, "{p}");
+        }
+    }
+
+    /// The phrases of the spoken test set, as words: a `p` is a command, an `n` is not.
+    #[test]
+    fn the_test_set_is_right_about_the_grammar() {
+        for (lang, set) in [
+            ("it", include_str!("../../fixtures/phrases-it.tsv")),
+            ("en", include_str!("../../fixtures/phrases-en.tsv")),
+        ] {
+            let g = alfred(lang);
+            for l in set.lines().filter(|l| l.starts_with(['p', 'n'])) {
+                let (id, text) = l.split_once('\t').unwrap();
+                assert_eq!(g.command(text).is_some(), id.starts_with('p'), "{lang} {id} {text}");
+            }
+        }
+    }
+
     #[test]
     fn alfred_grammars_stay_small() {
         // Vosk compiles the phrase list at start: keep it within reach of the device.
-        for lang in ["it", "en", "nl", "de"] {
+        // (15 % more than in version 0.8 at the most).
+        for (lang, most) in [
+            ("it", 34_400),
+            ("en", 20_000),
+            ("nl", 25_000),
+            ("de", 30_000),
+        ] {
             let n = alfred(lang).len();
             eprintln!("{lang}: {n} phrases");
-            assert!(n < 30_000, "{lang}: {n} phrases");
+            assert!(n < most, "{lang}: {n} phrases");
         }
     }

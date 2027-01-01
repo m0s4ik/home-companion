@@ -362,7 +362,12 @@ impl Brain {
 
     /// The offset of Home Assistant's time zone at `at`. For a repeating command also half a year
     /// later: two zones may agree in winter only.
-    pub(super) fn their_zone(&self, ha: &Ha, at: i64, repeat: Repeat) -> Result<i64, Trouble> {
+    pub(in crate::agent) fn their_zone(
+        &self,
+        ha: &Ha,
+        at: i64,
+        repeat: Repeat,
+    ) -> Result<i64, Trouble> {
         let half_year = at + 182 * 86_400;
         let mut moments = vec![at];
         if repeat != Repeat::Once {
@@ -391,7 +396,7 @@ impl Brain {
                     Why::TimeZone,
                     format!(
                         "nothing was set: this device's time zone ({}) is not Home Assistant's ({}), \
-                         and the command would run at the wrong hour. Tell the user to set the same \
+                         and it would be at the wrong hour. Tell the user to set the same \
                          time zone on both",
                         clock::offset_text(zone(*t)),
                         clock::offset_text(*o)

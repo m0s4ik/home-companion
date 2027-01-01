@@ -334,11 +334,18 @@ struct St {
     /// Every start, pause or stop: reports of an older session are dropped.
     generation: u64,
     ducked: bool,
+    /// How loud it is under its own level as its timer runs out (1 = as it is).
+    fade: f32,
     /// Since when the status is paused or failed.
     idle_since: Option<std::time::Instant>,
 }
 
 impl St {
+    /// The session's gain, with `duck` the one under the character's voice.
+    fn gain(&self, duck: f32) -> f32 {
+        self.fade * if self.ducked { duck } else { 1.0 }
+    }
+
     /// Keeps `idle_since` with the state: set when it becomes paused or failed, gone otherwise.
     fn note_idle(&mut self) {
         let idle = self
@@ -454,6 +461,7 @@ impl Radio {
                 session: None,
                 generation: 0,
                 ducked: false,
+                fade: 1.0,
                 idle_since: None,
             }),
             jobs: Mutex::new(Some(tx)),
@@ -557,7 +565,18 @@ impl Radio {
         if st.ducked != on {
             st.ducked = on;
             if let Some(s) = &st.session {
-                s.set_gain(if on { self.0.duck } else { 1.0 });
+                s.set_gain(st.gain(self.0.duck));
+            }
+        }
+    }
+
+    /// Softer as its timer runs out (the core's): 1 as it is, 0 silent. The next station too.
+    pub fn fade(&self, level: f32) {
+        let mut st = lock(&self.0.st);
+        if st.fade != level {
+            st.fade = level;
+            if let Some(s) = &st.session {
+                s.set_gain(st.gain(self.0.duck));
             }
         }
     }
@@ -725,7 +744,7 @@ impl Radio {
         if st.generation != generation {
             return;
         }
-        let gain = if st.ducked { self.0.duck } else { 1.0 };
+        let gain = st.gain(self.0.duck);
         st.session = Some(player::Session::start(
             station.url.clone(),
             self.0.player.clone(),
@@ -738,9 +757,6 @@ impl Radio {
             },
         ));
         drop(st);
-        if let Some(s) = &self.0.settings {
-            s.save_radio_last(&station);
-        }
         // Radio Browser counts a click per station played (it ranks the lists): best effort,
         // never queued in front of a list someone waits for.
         if directory::valid_uuid(&station.uuid) && self.0.waiting.load(Ordering::Relaxed) == 0 {
@@ -770,6 +786,7 @@ impl Radio {
             self.emit(Event::Status(None));
             return;
         }
+        let mut heard = false;
         let status = {
             let mut st = lock(&self.0.st);
             if st.generation != generation {
@@ -783,6 +800,7 @@ impl Radio {
                     }
                     if p == PlayState::Playing && s.state != PlayState::Playing {
                         log::info!(event = "radio_playing", station = s.station.name.as_str(); "radio: playing {}", s.station.name);
+                        heard = true;
                     }
                     s.state = p;
                 }
@@ -810,6 +828,10 @@ impl Radio {
             st.note_idle();
             s
         };
+        // The last one heard: one that never played would fail again at every "turn on the radio".
+        if heard && let Some(s) = &self.0.settings {
+            s.save_radio_last(&status.station);
+        }
         self.emit(Event::Status(Some(status)));
     }
 

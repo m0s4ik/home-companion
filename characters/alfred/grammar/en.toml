@@ -43,8 +43,22 @@ timer_left = [
     "how long is left on the {name:bare} timer",
 ]
 timer_list = ["what timers do i have", "what timers are running", "which timers are running", "list the timers", "list my timers"]
+# "Take two minutes off the timer" is not here: a word missed and the timer would be gone.
+timer_add = ["add {whole_duration} to the timer", "add {whole_duration} to the {name:bare} timer"]
+timer_pause = ["pause the timer", "pause the {name:bare} timer"]
+timer_resume = ["resume the timer", "resume the {name:bare} timer"]
 alarm_set = ["set an alarm {time}", "set the alarm {time}", "wake me up {time}", "alarm {time}"]
+# In steps of five minutes ({time:five}); any other time is for the assistant.
+alarm_set_radio = ["wake me up {time:five} with the radio"]
 alarm_cancel = ["cancel the alarm", "delete the alarm", "turn off the alarm"]
+# With their own time in steps of five minutes ({time:of}): an alarm that is there has one.
+alarm_cancel_at = ["cancel the alarm {time:of}"]
+# Never a bare "skip": it is the music's.
+alarm_skip = ["skip the next alarm"]
+alarm_skip_tomorrow = ["don't wake me up tomorrow", "don't wake me tomorrow"]
+alarm_list = ["what alarms do i have", "what time is my alarm"]
+# What was ringing, again later; said when nothing was, it is for Home Assistant. {snooze}: 5, 10 or 15 minutes.
+snooze = ["snooze", "snooze the alarm", "snooze for {snooze}", "another {snooze}"]
 volume_up = ["volume up", "turn the volume up", "turn it up", "louder"]
 volume_down = ["volume down", "turn the volume down", "turn it down", "quieter"]
 volume_set = ["set the volume to {percent}", "volume {percent}", "volume to {percent}"]
@@ -99,11 +113,23 @@ dnd_on = [
 dnd_morning = ["do not disturb until tomorrow morning", "do not disturb until morning", "do not disturb me until morning"]
 dnd_off = ["turn off do not disturb", "disable do not disturb", "stop do not disturb"]
 good_night = ["good night", "goodnight", "good night alfred", "goodnight alfred"]
+# The day ahead; for Home Assistant on a device without the brain.
+good_morning = ["good morning"]
+# The agenda's page. What there is on a day is a question for Home Assistant.
+agenda_show = ["show the calendar", "open the calendar", "show my agenda"]
 # The internet radio. "radio" alone, right after the wake word, is the shortest way to it; a sentence that
 # only mentions the radio ("what is on the radio tonight") is not one of these phrases and goes to Home Assistant.
 radio_on = ["radio", "play the radio", "turn on the radio", "turn the radio on"]
 radio_next = ["change station", "change the station", "next station"]
 radio_off = ["stop the radio", "turn off the radio", "turn the radio off"]
+# Whatever music plays, off in half an hour, an hour or an hour and a half ({sleep}); and not any more.
+music_timer = [
+    "turn off the radio in {sleep}",
+    "turn the radio off in {sleep}",
+    "turn off the music in {sleep}",
+    "turn the music off in {sleep}",
+]
+music_stays = ["leave the radio on", "leave the music on"]
 # The background sounds: one by name ({sound:<key>}, the table [sound_names] below), all of them,
 # and their sleep timer ({sleep}: half an hour, an hour, an hour and a half; the screen's 30/60/90).
 # No "turn on/off {sound:the}": "turn off the fireplace" may be the house (a stove): those go to Home
@@ -134,6 +160,14 @@ sounds_timer = [
     "turn off the sounds in {sleep}",
     "stop the sounds in {sleep}",
 ]
+
+# The recipe on the screen: only while one is open, else these go to Home Assistant. Never "next" or
+# "back" alone: too short, and the music's too.
+recipe_next = ["next step", "go on", "go to the next step"]
+recipe_back = ["previous step", "go back", "go back one step"]
+recipe_timer = ["start the timer", "start the step timer"]
+recipe_ingredients = ["show the ingredients", "ingredients"]
+recipe_close = ["close the recipe"]
 
 # The timers a name can be given by voice ("set a pasta timer for ten minutes"). A closed grammar
 # takes no free words, so the names are a list; edit it freely (label = what the screen shows).

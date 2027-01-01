@@ -95,10 +95,15 @@ macro_rules! methods {
                 undo,
                 snooze,
                 alarm_rising,
+                alarm_morning,
+                alarm_bell,
+                alarm_wakes_with,
                 sunrise,
                 timer_finished,
                 touch_to_stop,
-                section_device,
+                settings_voice,
+                settings_advanced,
+                settings_advanced_value,
                 brains,
                 save_conversations,
                 volume,
@@ -141,6 +146,7 @@ macro_rules! methods {
                 sounds,
                 sounds_all,
                 sounds_all_off,
+                sounds_none,
                 intercom_tell_all,
                 intercom_ring,
                 intercom_leave,
@@ -228,6 +234,9 @@ macro_rules! methods {
                 shopping,
                 shopping_empty,
                 calendar_events,
+                agenda,
+                agenda_notice,
+                agenda_calendars,
                 weather_title,
                 weather_forecast,
                 weather_no_forecast,
@@ -282,6 +291,17 @@ macro_rules! methods {
                 what_title,
                 what_intro,
                 dnd,
+                recipe_ai,
+                recipe_ai_short,
+                recipe_added,
+                recipe_start,
+                recipe_go_on,
+                recipe_back,
+                recipe_next,
+                recipe_finish,
+                recipe_repeat,
+                recipe_ingredients,
+                recipe,
             );
             self.global::<$m::AppState>().set_t(w)
         }
@@ -321,6 +341,13 @@ macro_rules! methods {
         }
         fn set_sunrise(&self, t: f32) {
             self.global::<$m::AppState>().set_sunrise(t)
+        }
+        fn set_dawn(&self, i: Image) {
+            self.global::<$m::AppState>().set_dawn(i)
+        }
+        fn get_column(&self) -> (f32, f32) {
+            let grid = self.global::<$m::Grid>();
+            (grid.get_col_x(), grid.get_col_cx())
         }
         fn set_heard(&self, s: &str) {
             self.global::<$m::AppState>().set_heard(s.into())

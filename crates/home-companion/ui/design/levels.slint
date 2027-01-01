@@ -78,6 +78,44 @@ export component LevelBar inherits Rectangle {
 // The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
 // mirrored screen's bottom bar and the music page's, so they look the same). The Radio page's
 // has a stop key too, before the others (`stoppable`): AirPlay is stopped from the phone.
+// The music's timer: "Off in 29 min" and the cross that takes it away.
+export component MusicOffPill inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: words.preferred-width + 16px + 24px + 28px;
+    height: 48px;
+    border-radius: 24px;
+    background: touch.pressed ? Theme.accent-deep.brighter(0.5) : Theme.accent-deep;
+    border-width: max(1px, 1phx);
+    border-color: Theme.accent.with-alpha(0.35);
+    words := Text {
+        x: 20px;
+        height: parent.height;
+        text: root.text;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(22px);
+        color: Theme.accent;
+        vertical-alignment: center;
+    }
+    Icon {
+        x: parent.width - 16px - 24px;
+        y: 12px;
+        width: 24px;
+        height: 24px;
+        source: Icons.close-36;
+        color: Theme.accent;
+    }
+    // Taller than it looks, for the finger.
+    touch := TouchArea {
+        y: -8px;
+        height: 64px;
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
 export component MusicBar inherits Rectangle {
     in property <string> source;
     // Where the sound comes from: AirPlay (the default), the radio.

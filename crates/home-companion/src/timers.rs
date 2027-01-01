@@ -29,6 +29,20 @@ pub struct Timer {
     /// restart of the body ([`Timers::load`]).
     #[serde(default)]
     pub rings_until: Option<f64>,
+    /// Paused, resumed, made longer or shorter here since Home Assistant last told about it: it
+    /// does not know, so the end it announces is not this one ([`Timers::ends_elsewhere`]).
+    #[serde(default)]
+    pub changed_here: bool,
+    /// The station of an alarm that wakes with one: also after a snooze, or a restart.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::alarms::station_or_bell"
+    )]
+    pub station: Option<crate::radio::Station>,
+    /// Only in the file: [`Timers::hold_alarm`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
 }
 
 impl Timer {
@@ -58,6 +72,20 @@ pub fn format_left(secs: f64) -> String {
         format!("{:02}:{:02}", s / 60, s % 60)
     }
 }
+
+/// What the voice does to a timer that runs or is paused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// So many seconds more.
+    Add(u64),
+    /// Or less ([`LEAST_LEFT`]).
+    Take(u64),
+    Pause,
+    Resume,
+}
+
+/// A timer made shorter keeps at least this many seconds.
+pub const LEAST_LEFT: f64 = 5.0;
 
 /// A timer ticks softly each second of its last this many seconds.
 pub const FINAL_SECONDS: u64 = 10;
@@ -96,6 +124,9 @@ pub struct Snoozed {
 #[derive(Debug, Default)]
 pub struct Timers {
     list: Vec<Timer>,
+    /// Alarms being talked over: in the file, so that they are not lost with the program, and
+    /// nowhere else.
+    held: Vec<Timer>,
     path: Option<PathBuf>,
     /// Ids rung and removed recently (a late `timer-finished` is matched against these).
     rung: VecDeque<String>,
@@ -134,6 +165,8 @@ impl Timers {
             Err(_) => Vec::new(),
         };
         for mut timer in list {
+            // The program went away while somebody talked over it: it rings again.
+            timer.held = false;
             if timer.alarm {
                 let over = match timer.rings_until {
                     Some(until) => until <= now,
@@ -186,6 +219,9 @@ impl Timers {
             finished_locally: false,
             alarm: false,
             rings_until: None,
+            changed_here: false,
+            station: None,
+            held: false,
         });
         self.save();
     }
@@ -199,6 +235,7 @@ impl Timers {
                 t.due_unix = now + left;
                 t.active = u.is_active;
                 t.remaining_at_pause = left;
+                t.changed_here = false;
                 if left > 0.0 {
                     t.finished_locally = false;
                 }
@@ -215,6 +252,9 @@ impl Timers {
                     finished_locally: false,
                     alarm: false,
                     rings_until: None,
+                    changed_here: false,
+                    station: None,
+                    held: false,
                 });
                 true
             }
@@ -244,10 +284,15 @@ impl Timers {
 
     /// When the next active timer rings (seconds since the epoch), if any.
     pub fn next_due(&self) -> Option<f64> {
+        self.next_due_early(|_| 0.0)
+    }
+
+    /// The same, each `early` seconds before: given whether it wakes with a station.
+    pub fn next_due_early(&self, early: impl Fn(bool) -> f64) -> Option<f64> {
         self.list
             .iter()
             .filter(|t| t.active && !t.finished_locally)
-            .map(|t| t.due_unix)
+            .map(|t| t.due_unix - early(t.station.is_some()))
             .min_by(f64::total_cmp)
     }
 
@@ -278,6 +323,19 @@ impl Timers {
             .filter(|t| t.label().to_lowercase() == name.to_lowercase())
             .map(|t| t.id.clone())
             .collect()
+    }
+
+    /// The timer a change said aloud is for: of that name, or of any; the one that rings first, and
+    /// to go on the paused one with the least left. Never a snoozed alarm.
+    pub fn to_change(&self, name: Option<&str>, change: Change, now: f64) -> Option<String> {
+        let name = name.map(str::to_lowercase);
+        self.timers()
+            .filter(|t| (name.as_ref()).is_none_or(|n| t.label().to_lowercase() == *n))
+            .min_by(|a, b| {
+                let other = |t: &Timer| t.active == (change == Change::Resume);
+                (other(a).cmp(&other(b))).then(a.remaining(now).total_cmp(&b.remaining(now)))
+            })
+            .map(|t| t.id.clone())
     }
 
     pub fn mark_rung(&mut self, id: &str) {
@@ -329,10 +387,7 @@ impl Timers {
     /// A timer of the body's own (set by touch, "+1 minuto", an alarm): `local-<n>` ids, never
     /// sent to Home Assistant.
     pub fn start_local(&mut self, name: Option<String>, seconds: u64, now: f64) -> String {
-        let n = (0..)
-            .find(|n| !self.list.iter().any(|t| t.id == format!("local-{n}")))
-            .unwrap_or(0);
-        let id = format!("local-{n}");
+        let id = self.free_id();
         self.start(
             &wyoming::TimerStarted {
                 id: id.clone(),
@@ -345,6 +400,40 @@ impl Timers {
             now,
         );
         id
+    }
+
+    fn free_id(&self) -> String {
+        let taken = |id: &String| self.list.iter().chain(&self.held).any(|t| t.id == *id);
+        let mut ids = (0..).map(|n| format!("local-{n}"));
+        ids.find(|id| !taken(id)).unwrap_or_default()
+    }
+
+    /// An alarm somebody talks over, by its name: until [`Timers::let_go`] it is in the file as one
+    /// that rings again in `seconds`, for the program that starts after a crash or a power cut. In
+    /// this one it is no timer and no alarm: it does not ring, is not shown nor found by anything.
+    pub fn hold_alarm(&mut self, name: String, seconds: u64, now: f64) {
+        self.held.push(Timer {
+            id: self.free_id(),
+            name: Some(name),
+            due_unix: now + seconds as f64,
+            total_seconds: seconds,
+            active: true,
+            remaining_at_pause: 0.0,
+            finished_locally: false,
+            alarm: true,
+            rings_until: None,
+            changed_here: false,
+            station: None,
+            held: true,
+        });
+        self.save();
+    }
+
+    /// What was talked over is decided: stopped, or snoozed as any other.
+    pub fn let_go(&mut self) {
+        if !std::mem::take(&mut self.held).is_empty() {
+            self.save();
+        }
     }
 
     /// An alarm that is due, by its name ("07:00"): a local timer that is already over.
@@ -367,6 +456,16 @@ impl Timers {
             self.save();
         }
         id
+    }
+
+    /// The alarm `id` wakes with this station (None: the bell).
+    pub fn wakes_with(&mut self, id: &str, station: Option<crate::radio::Station>) {
+        if let Some(t) = self.list.iter_mut().find(|t| t.id == id && t.alarm)
+            && t.station != station
+        {
+            t.station = station;
+            self.save();
+        }
     }
 
     /// The snoozed alarms, soonest first (not one that is due and waits for a conversation to end).
@@ -423,20 +522,53 @@ impl Timers {
         std::mem::take(&mut self.missed)
     }
 
-    /// Pauses a running timer or resumes a paused one (by touch). For Home Assistant's timers
-    /// this is local only: Wyoming has no way to tell Home Assistant.
+    /// A timer that has not rung, to be changed here: never an alarm that was snoozed.
+    fn changeable(&mut self, id: &str) -> Option<&mut Timer> {
+        (self.list.iter_mut()).find(|t| t.id == id && !t.alarm && !t.finished_locally)
+    }
+
+    /// Pauses a running timer or resumes a paused one (by touch).
     pub fn toggle_pause(&mut self, id: &str, now: f64) {
-        let Some(t) = self.list.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        if t.active {
-            t.remaining_at_pause = (t.due_unix - now).max(0.0);
-            t.active = false;
-        } else {
-            t.due_unix = now + t.remaining_at_pause;
-            t.active = true;
+        if let Some(t) = self.get(id) {
+            self.set_paused(id, t.active, now);
         }
+    }
+
+    /// Pauses a timer or lets it go on; what is left of it (None: no such timer). For Home
+    /// Assistant's timers this is local only: Wyoming has no way to tell Home Assistant.
+    pub fn set_paused(&mut self, id: &str, paused: bool, now: f64) -> Option<f64> {
+        let t = self.changeable(id)?;
+        let left = t.remaining(now);
+        if t.active == paused {
+            t.remaining_at_pause = left;
+            t.due_unix = now + left;
+            t.active = !paused;
+            t.changed_here = true;
+            self.save();
+        }
+        Some(left)
+    }
+
+    /// `seconds` more for a timer, running or paused, or less (it keeps [`LEAST_LEFT`] then, or
+    /// the little it had); what is left of it (None: no such timer). Local only, as a pause.
+    pub fn add(&mut self, id: &str, seconds: i64, now: f64) -> Option<f64> {
+        let t = self.changeable(id)?;
+        let had = t.remaining(now);
+        let left = (had + seconds as f64).max(had.min(LEAST_LEFT));
+        t.due_unix = now + left;
+        t.remaining_at_pause = left;
+        // The whole grows with it, for the bar.
+        t.total_seconds = t.total_seconds.saturating_add_signed(seconds.max(0));
+        t.changed_here = true;
         self.save();
+        Some(left)
+    }
+
+    /// Home Assistant says that this timer is over, but it was changed here and goes on.
+    pub fn ends_elsewhere(&self, id: &str, now: f64) -> bool {
+        (self.get(id)).is_some_and(|t| {
+            t.changed_here && !t.finished_locally && !(t.active && t.due_unix <= now)
+        })
     }
 
     /// Cancelled by touch: gone, and a late `timer-finished` for it is ignored.
@@ -451,7 +583,8 @@ impl Timers {
     /// Written on every change: to `.tmp`, then renamed.
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let r = serde_json::to_string_pretty(&self.list)
+        let all: Vec<&Timer> = self.list.iter().chain(&self.held).collect();
+        let r = serde_json::to_string_pretty(&all)
             .map_err(std::io::Error::other)
             .and_then(|text| crate::keep::write(path, &text, false));
         if let Err(e) = r {
@@ -561,6 +694,8 @@ mod tests {
         let path = dir.join("timers.json");
         let (mut t, _) = Timers::load(&path, 600, 0.0);
         let a = t.start_alarm("07:00".into(), 1000.0);
+        let station = crate::radio::Station::from_url("https://radio.example/a");
+        t.wakes_with(&a, station.clone());
         assert_eq!(t.alarm_rings(&a, 1300.0), Some(1300.0));
         t.mark_rung(&a);
         let plain = t.start_local(None, 0, 1000.0);
@@ -569,6 +704,7 @@ mod tests {
         // Two minutes in: due again, until the same end; the timer that rang is gone.
         let (mut t, _) = Timers::load(&path, 600, 1120.0);
         assert!(t.is_alarm(&a) && t.take_missed().is_empty());
+        assert_eq!(t.get(&a).unwrap().station, station);
         assert_eq!(t.due(1120.0), std::slice::from_ref(&a));
         assert_eq!(t.alarm_rings(&a, 1420.0), Some(1300.0));
         t.mark_rung(&a);
@@ -614,6 +750,94 @@ mod tests {
         assert!(t.cancel(&b).is_some());
         assert!(t.was_rung(&b), "a late timer-finished is ignored");
         assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn a_timer_is_made_longer_or_shorter() {
+        let mut t = Timers::in_memory();
+        t.start(&started("a", 600), 0.0);
+        assert_eq!(t.add("a", 300, 100.0), Some(800.0));
+        let r = &t.rows(100.0)[0];
+        assert_eq!((r.left.as_str(), r.due_unix), ("13:20", 900.0));
+        assert!((r.fraction - 800.0 / 900.0).abs() < 1e-6, "{}", r.fraction);
+        // Never under five seconds, nor longer than it was when it had less.
+        assert_eq!(t.add("a", -3600, 100.0), Some(5.0));
+        assert_eq!(t.add("a", -60, 102.0), Some(3.0));
+        // Paused: it stays so, and goes on from there.
+        assert_eq!(t.add("a", 57, 102.0), Some(60.0));
+        assert_eq!(t.set_paused("a", true, 110.0), Some(52.0));
+        assert_eq!(t.add("a", 60, 500.0), Some(112.0));
+        assert!(t.due(5000.0).is_empty());
+        assert_eq!(t.set_paused("a", false, 5000.0), Some(112.0));
+        assert_eq!(t.next_due(), Some(5112.0));
+        // One whose time came while somebody spoke starts from now.
+        assert_eq!(t.add("a", 60, 6000.0), Some(60.0));
+        assert_eq!(t.next_due(), Some(6060.0));
+        t.mark_rung("a");
+        assert_eq!(t.add("a", 60, 6060.0), None, "it rings");
+        assert_eq!(t.add("z", 60, 0.0), None);
+    }
+
+    #[test]
+    fn the_timer_the_voice_means() {
+        let mut t = Timers::in_memory();
+        t.snooze_alarm("07:00".into(), 10, 0.0);
+        assert_eq!(t.to_change(None, Change::Pause, 0.0), None);
+        let pasta = t.start_local(Some("Pasta".into()), 600, 0.0);
+        let eggs = t.start_local(Some("Eggs".into()), 300, 0.0);
+        let rice = t.start_local(Some("Rice".into()), 900, 0.0);
+        let means = |t: &Timers, name, c| t.to_change(name, c, 0.0);
+        assert_eq!(means(&t, None, Change::Add(60)), Some(eggs.clone()));
+        assert_eq!(means(&t, Some("pasta"), Change::Add(60)), Some(pasta));
+        assert_eq!(means(&t, Some("Tea"), Change::Add(60)), None);
+        // Of those that run, but to go on, of those that are paused.
+        t.set_paused(&eggs, true, 0.0);
+        t.set_paused(&rice, true, 0.0);
+        assert_ne!(means(&t, None, Change::Pause), Some(eggs.clone()));
+        assert_eq!(means(&t, None, Change::Resume), Some(eggs));
+        assert_eq!(means(&t, Some("rice"), Change::Take(60)), Some(rice));
+    }
+
+    /// A snoozed alarm is not to be put off for ever by what is meant for the timers.
+    #[test]
+    fn a_snoozed_alarm_is_not_paused() {
+        let mut t = Timers::in_memory();
+        let id = t.snooze_alarm("07:00".into(), 600, 0.0);
+        t.toggle_pause(&id, 10.0);
+        assert_eq!(t.set_paused(&id, true, 10.0), None);
+        assert_eq!(t.add(&id, 600, 10.0), None);
+        assert_eq!(t.due(600.0), [id]);
+    }
+
+    /// Home Assistant's own end of a timer changed here is not its end, also after a restart; one
+    /// it changed itself afterwards is its again.
+    #[test]
+    fn home_assistant_ends_only_what_it_knows() {
+        let dir = std::env::temp_dir().join(format!("home-companion-here-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("timers.json");
+        let (mut t, _) = Timers::load(&path, 600, 0.0);
+        for id in ["as it was", "paused", "longer", "shorter"] {
+            t.start(&started(id, 60), 0.0);
+        }
+        t.toggle_pause("paused", 10.0);
+        t.add("longer", 60, 10.0);
+        t.add("shorter", -30, 10.0);
+        let (mut t, _) = Timers::load(&path, 600, 60.0);
+        assert!(!t.ends_elsewhere("as it was", 60.0));
+        assert!(t.ends_elsewhere("paused", 60.0));
+        assert!(t.ends_elsewhere("longer", 60.0));
+        assert!(!t.ends_elsewhere("shorter", 60.0), "due here too");
+        assert!(!t.ends_elsewhere("longer", 120.0), "and now it is over");
+        assert!(!t.ends_elsewhere("unknown", 60.0));
+        let u = wyoming::TimerUpdated {
+            id: "paused".into(),
+            is_active: true,
+            total_seconds: 30,
+        };
+        t.update(&u, 60.0);
+        assert!(!t.ends_elsewhere("paused", 60.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

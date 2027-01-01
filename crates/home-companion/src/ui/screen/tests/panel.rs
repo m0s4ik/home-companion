@@ -391,8 +391,8 @@ fn remote_screen_from_the_screen() {
     }
     ui.apply(UiCommand::Intercom(None));
     assert!(ui.remote_accepts(epoch));
-    // The memories and the conversations: read only on the device.
-    for page in ["memories", "chat"] {
+    // The memories, the conversations and the agenda: read only on the device.
+    for page in ["memories", "chat", "agenda"] {
         w.set_page(page);
         assert_eq!(
             call("screen.frame", json!({}))["hidden"],

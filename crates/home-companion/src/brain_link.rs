@@ -55,6 +55,8 @@ pub enum BrainMsg {
         later: bool,
         /// Whether to cancel commands for later: "cancel" said to it is a yes.
         cancels: bool,
+        /// What its yes does can be put back: false, no Cancel once it is being carried out.
+        undo: bool,
     },
     /// A spoken yes to question `id` (`confirm_pending`): the commands run at `until_ms` (unix
     /// ms) unless a no comes first.
@@ -67,6 +69,8 @@ pub enum BrainMsg {
         yes: Option<bool>,
         via: String,
         failed: Vec<String>,
+        /// Home Assistant did not answer: what failed may have been done all the same.
+        unsure: bool,
     },
     /// What happened to a house command for later (`later`).
     Later(Later),
@@ -75,10 +79,17 @@ pub enum BrainMsg {
     LaterReply { req: Value, answer: Option<Value> },
     /// Open Home Assistant's view there (`show_view`).
     ShowView(View),
+    /// Open the agenda's page (`calendar_read`).
+    ShowAgenda,
     /// The camera page with its countdown (`take_photo`).
     TakePhoto,
+    /// A recipe to read one step at a time, or something of the one open (`recipe`).
+    Recipe(crate::ui::recipe::Asked),
     /// The calendar events for the "next" card, soonest first (`upcoming`).
     Upcoming(Vec<Upcoming>),
+    /// The same events of the next seven days, for the agenda's page (`agenda`).
+    /// `more`: there are others, left out.
+    Agenda { items: Vec<AgendaItem>, more: bool },
     /// The board's notes, all of them, oldest first (`notes`).
     Notes(Vec<Note>),
     /// The subscription is up (true) or lost (false).
@@ -151,6 +162,32 @@ pub struct Upcoming {
     pub all_day: bool,
     pub title: String,
     pub calendar: String,
+}
+
+/// One appointment of the agenda (BrainMsg::Agenda). Whoever can write in a calendar wrote the
+/// title and the names: words to show, nothing else.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AgendaItem {
+    pub start: i64,
+    /// 0: Home Assistant did not say.
+    pub end: i64,
+    pub all_day: bool,
+    pub title: String,
+    /// The calendar's entity and its name.
+    pub calendar: String,
+    pub calendar_name: String,
+}
+
+/// As many as the brain sends, checked here too.
+const MAX_AGENDA: usize = 40;
+
+/// Somebody else's words on one line, at most `max` characters.
+fn one_line(s: &str, max: usize) -> String {
+    let words: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    words.trim().chars().take(max).collect()
 }
 
 /// A note of the board (BrainMsg::Notes).
@@ -270,6 +307,16 @@ pub fn undo(id: i64) -> Value {
     json!({"cmd": "control.undo", "id": id})
 }
 
+/// The day ahead in words: they come as a `briefing` event with this id (crate::alarm_asks).
+pub fn briefing_now(id: i64, weather: &str) -> Value {
+    json!({"cmd": "briefing.now", "id": id, "weather": weather})
+}
+
+/// They were given: the brain's own summary does not come again today.
+pub fn briefing_done() -> Value {
+    json!({"cmd": "briefing.done"})
+}
+
 /// The house commands for later, of the whole house ([`BrainLink::send_later`]).
 pub fn later_list() -> Value {
     json!({"cmd": "later.list"})
@@ -353,6 +400,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             needs_pin: v.get("needs").is_some_and(|n| !n.is_null()),
             later: v.get("later").and_then(Value::as_bool).unwrap_or(false),
             cancels: v.get("cancels").and_then(Value::as_bool).unwrap_or(false),
+            undo: v.get("undo").and_then(Value::as_bool).unwrap_or(true),
         },
         "confirm_pending" => BrainMsg::ConfirmPending {
             id: int_of(&v, "id")?,
@@ -363,6 +411,7 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             yes: v.get("yes").and_then(Value::as_bool),
             via: str_of(&v, "via").unwrap_or_default(),
             failed: strs_of(&v, "failed"),
+            unsure: v.get("unsure").and_then(Value::as_bool).unwrap_or(false),
         },
         "later" => {
             let name = str_of(&v, "name").unwrap_or_default();
@@ -401,7 +450,21 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
             (_, Some(c)) if c.starts_with("camera.") => BrainMsg::ShowView(View::Camera(c)),
             _ => return None,
         },
+        "show_agenda" => BrainMsg::ShowAgenda,
         "take_photo" => BrainMsg::TakePhoto,
+        "recipe" => match str_of(&v, "action")?.as_str() {
+            "show" => match crate::ui::recipe::Recipe::from_event(&v) {
+                Some(r) => BrainMsg::Recipe(crate::ui::recipe::Asked::Show(r)),
+                None => {
+                    log::warn!(event = "recipe"; "a recipe that is not as it must be: not shown");
+                    return None;
+                }
+            },
+            "next" => BrainMsg::Recipe(crate::ui::recipe::Asked::Next),
+            "back" => BrainMsg::Recipe(crate::ui::recipe::Asked::Back),
+            "close" => BrainMsg::Recipe(crate::ui::recipe::Asked::Close),
+            _ => return None,
+        },
         "upcoming" => BrainMsg::Upcoming(
             v.get("items")?
                 .as_array()?
@@ -417,6 +480,26 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
                 })
                 .collect(),
         ),
+        "agenda" => BrainMsg::Agenda {
+            more: v.get("more").and_then(Value::as_bool).unwrap_or(false),
+            items: v
+                .get("items")?
+                .as_array()?
+                .iter()
+                .filter_map(|i| {
+                    let name = |k, max| one_line(&str_of(i, k).unwrap_or_default(), max);
+                    Some(AgendaItem {
+                        start: int_of(i, "start")?,
+                        end: int_of(i, "end").unwrap_or(0),
+                        all_day: i.get("all_day").and_then(Value::as_bool).unwrap_or(false),
+                        title: name("title", 80),
+                        calendar: str_of(i, "calendar").unwrap_or_default(),
+                        calendar_name: name("calendar_name", 40),
+                    })
+                })
+                .take(MAX_AGENDA)
+                .collect(),
+        },
         "notes" => BrainMsg::Notes(
             v.get("items")?
                 .as_array()?
@@ -537,6 +620,10 @@ impl BrainLink {
 pub trait BrainPort: Send + Sync {
     /// Queues one request; never blocks the caller.
     fn send(&self, req: Value);
+    /// The brain is on this device.
+    fn there(&self) -> bool {
+        true
+    }
 }
 
 /// Requests that must reach the brain in the order they were made (a turn before its end, a
@@ -545,11 +632,13 @@ pub trait BrainPort: Send + Sync {
 /// brain is not installed or not running) a request is dropped at once.
 pub struct Ordered {
     tx: Mutex<Sender<Value>>,
+    path: PathBuf,
 }
 
 impl Ordered {
     pub fn start(path: PathBuf) -> Ordered {
         let (tx, rx) = channel::<Value>();
+        let there = path.clone();
         let _ = std::thread::Builder::new()
             .name("brain-ordered".into())
             .spawn(move || {
@@ -562,11 +651,17 @@ impl Ordered {
                     }
                 }
             });
-        Ordered { tx: Mutex::new(tx) }
+        Ordered {
+            tx: Mutex::new(tx),
+            path: there,
+        }
     }
 }
 
 impl BrainPort for Ordered {
+    fn there(&self) -> bool {
+        self.path.exists()
+    }
     fn send(&self, req: Value) {
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(req);
     }

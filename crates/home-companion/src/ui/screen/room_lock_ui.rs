@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The screen's side of "Only its own room" ([`crate::room_lock`]): the pages and Home Assistant's
-//! view behind the PIN, the pad wherever it opens, Settings → Only its own room, and what the brain
+//! view behind the PIN, the pad wherever it opens, Settings → Advanced → Only its own room, and what the brain
 //! is told of it.
 //!
 //! - Which pages are free is [`LOCK_PAGES`], the only list: the layout asks it (`page-free`) and
@@ -61,6 +61,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("timers", true),
     ("reminders", true),
     ("shopping", true),
+    ("recipe", true),
     ("notes", true),
     ("to-check", true),
     ("intercom", true),
@@ -84,12 +85,17 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     // itself when there is none (update_ui.rs, `watch_update`). The Updates page asks for the PIN.
     ("updating", true),
     ("settings", false),
+    ("voice", false),
     ("language", false),
+    ("volume", false),
     ("screen", false),
+    ("advanced", false),
     ("widgets", false),
     ("poses", false),
     ("usage", false),
     ("ha-lists", false),
+    // The family's week; the home's card says the next one only.
+    ("agenda", false),
     ("memories", false),
     ("chat", false),
     ("panel", false),
@@ -110,6 +116,8 @@ const LOCK_DIALOGS: &[(&str, bool)] = &[
     ("pin", true),
     ("new-timer", true),
     ("new-alarm", true),
+    // What the home's card says, whole.
+    ("briefing", true),
     ("photo-delete", true),
     ("update-result", true),
     ("board-intro", true),
@@ -144,7 +152,7 @@ pub(super) enum Wanted {
     HaView,
     /// The view at what the brain was asked for.
     Show(View),
-    /// Settings → Only its own room: "Turn off".
+    /// Settings → Advanced → Only its own room: "Turn off".
     TurnOff,
     /// The same page: "Change the PIN".
     ChangePin,
@@ -167,11 +175,11 @@ enum Pad {
     Player,
     /// Something behind the PIN was touched ([`Wanted`]).
     Door,
-    /// Settings → Only its own room: a new PIN.
+    /// Settings → Advanced → Only its own room: a new PIN.
     New,
 }
 
-/// Settings → Only its own room: where the new PIN stands.
+/// Settings → Advanced → Only its own room: where the new PIN stands.
 #[derive(Debug, Clone, Default, PartialEq)]
 enum Step {
     #[default]
@@ -433,6 +441,8 @@ impl<S: Screen> Ui<S> {
             (r.lock.on(), r.unlocked.is_some())
         };
         self.screen.set_room_lock(on && !open, on);
+        // The cards' buttons come and go with it.
+        self.refresh_home();
         self.refresh_room_lock();
     }
 
@@ -834,7 +844,7 @@ impl<S: Screen> Ui<S> {
         self.render_pin();
     }
 
-    // ---- Settings → Only its own room ----------------------------------------------------------
+    // ---- Settings → Advanced → Only its own room ----------------------------------------------------------
 
     /// Whether the voice reaches the house only through the brain, now (`ha/setup/seal.rs`), the
     /// one place where the page asks it; `repair`: after having made it so. The answer comes on

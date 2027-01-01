@@ -42,7 +42,7 @@ pub fn load_pose(path: &Path, crop: Crop, bg: Rgb) -> Result<Image, String> {
 }
 
 /// A pose of the character on the home: one of its own (by state), or one downloaded from
-/// Settings → Poses (by name, src/poses.rs) that a card of Home Assistant asks for.
+/// Settings → Advanced → Poses (by name, src/poses.rs) that a card of Home Assistant asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Look {
     Own(State),
@@ -508,6 +508,10 @@ impl<S: Screen> Ui<S> {
             p
         };
         let prev = self.view.replace(p);
+        if prev == Phase::Ringing && self.phase.get() != Phase::Ringing {
+            // At once, not at the next second: the page after the alarm's has the plain ground.
+            self.sunrise_over("ringing");
+        }
         {
             let mut m = self.motion.borrow_mut();
             if m.loading_until.is_some() && p != Phase::Offline {
@@ -601,6 +605,8 @@ impl<S: Screen> Ui<S> {
         }
         match p {
             Phase::Home if night => Mode::Night,
+            // Over its sunrise he wakes up with it.
+            Phase::Ringing if self.sunrise.cut_out().is_some() => Mode::Rise,
             Phase::Home => {
                 // The home's pose (a card's, or the moment's: idle on the settings and More
                 // pages unless a job or the link asks), else the page's own animation.
@@ -611,9 +617,7 @@ impl<S: Screen> Ui<S> {
                     Look::Own(State::Idle) if SETTINGS_PAGES.contains(&page.as_str()) => {
                         Mode::Settings
                     }
-                    Look::Own(State::Idle) if matches!(page.as_str(), "altro" | "widgets") => {
-                        Mode::More
-                    }
+                    Look::Own(State::Idle) if page.as_str() == "altro" => Mode::More,
                     // The first start's pages: at work on the laptop, as while the Home
                     // Assistant page checks.
                     Look::Own(State::Idle) if matches!(page.as_str(), "welcome" | "find-ha") => {
@@ -781,7 +785,7 @@ impl<S: Screen> Ui<S> {
     /// The panel pixels of an animation's frames, where the layout is scaled (None: as they are).
     /// Those of a scene fitted to the stage are reduced with it (stage.rs); the others need no pose
     /// read to know.
-    fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
+    pub(super) fn reduced_size(&self, a: &Animation) -> Option<(u32, u32)> {
         if super::super::fit::scale() == 1.0 {
             return None;
         }
@@ -941,6 +945,8 @@ pub(super) struct Motion {
     /// The picture a clip fades in over (`Show::Fade`): what was on screen when it started.
     pub(super) fade_from: Option<Vec<u8>>,
     pub(super) shown: Show,
+    /// The sunrise the frame on the screen is cut out for.
+    pub(super) lit: Option<f32>,
     pub(super) awake: Awake,
     pub(super) backlight: Backlight,
     /// Start-up: until when the loading animation may play (None = over).
@@ -953,7 +959,7 @@ pub(super) struct Motion {
 /// The downloaded poses' pictures read so far, by name (None: not downloaded).
 pub(super) type PosePictures = HashMap<String, Option<Image>>;
 
-/// Settings → Poses as the downloads' thread told it last.
+/// Settings → Advanced → Poses as the downloads' thread told it last.
 #[derive(Debug, Default)]
 pub(super) struct PoseView {
     /// The catalogue's poses of the character (None: not read yet), or why it could not be read.
@@ -1002,8 +1008,12 @@ const LAZY_CLIPS: [&[&str]; 5] = [
 ];
 
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 8] = [
+const SETTINGS_PAGES: [&str; 12] = [
     "settings",
+    "voice",
+    "volume",
+    "widgets",
+    "advanced",
     "language",
     "screen",
     "panel",
@@ -1022,7 +1032,7 @@ pub(super) fn lazy_clip(name: &str) -> bool {
 /// Home Assistant page): no card's pose there, and of the moment's only the link and a job
 /// (`Ui::home_state`).
 fn paged(page: &str) -> bool {
-    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "widgets" | "ha")
+    SETTINGS_PAGES.contains(&page) || matches!(page, "altro" | "ha")
 }
 
 /// How long before and after the night hours its animations are kept.

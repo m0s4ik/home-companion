@@ -5,13 +5,15 @@
 
 import { Feedback, Icon, PillButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
-import { MusicBar } from "../design/levels.slint";
+import { MusicBar, MusicOffPill } from "../design/levels.slint";
 import { PageHeader, ScrollFade, Separator } from "../design/page.slint";
-import { StationCell, StationTile } from "../design/stations.slint";
+import { RadioTabs, StationCell, StationTile } from "../design/stations.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { ControlState } from "../state/control.slint";
+import { MusicState } from "../state/music.slint";
 import { RadioState } from "../state/radio.slint";
+import { SoundsState } from "../state/sounds.slint";
 
 // Radio: the station on (or the one the button would start), large; the first six
 // favourites; the bar of the Music page. One page for the radio: while it is what plays,
@@ -27,6 +29,15 @@ export component RadioPage inherits Rectangle {
             AppState.page = RadioState.radio-back;
         }
     }
+    if RadioState.radio-offered && SoundsState.sounds-offered: RadioTabs {
+        sounds: false;
+        radio-label: AppState.t.radio;
+        sounds-label: AppState.t.sounds;
+        chosen => {
+            SoundsState.sounds-back = RadioState.radio-back;
+            AppState.page = "sounds";
+        }
+    }
     if !RadioState.radio-empty: Rectangle {
         StationTile {
             x: Grid.col-x + 24px;
@@ -36,7 +47,7 @@ export component RadioPage inherits Rectangle {
         }
         Text {
             x: Grid.col-x + 24px + 176px + 28px;
-            y: 128px;
+            y: RadioState.radio-on ? 108px : 128px;
             width: Grid.col-width - 48px - 176px - 28px;
             text: RadioState.radio-now.name;
             font-size: Fit.text(48px);
@@ -45,7 +56,7 @@ export component RadioPage inherits Rectangle {
         }
         Text {
             x: Grid.col-x + 24px + 176px + 28px;
-            y: 190px;
+            y: RadioState.radio-on ? 166px : 190px;
             width: Grid.col-width - 48px - 176px - 28px;
             text: RadioState.radio-subtitle;
             font-size: Fit.text(28px);
@@ -54,12 +65,68 @@ export component RadioPage inherits Rectangle {
         }
         Text {
             x: Grid.col-x + 24px + 176px + 28px;
-            y: RadioState.radio-subtitle != "" ? 236px : 196px;
+            y: RadioState.radio-on ? (RadioState.radio-subtitle != "" ? 204px : 172px) : 196px;
             width: Grid.col-width - 48px - 176px - 28px;
             text: RadioState.radio-detail;
             font-size: Fit.text(20px);
             color: Theme.text-3;
             overflow: elide;
+        }
+        // Off after a while, as on the Sounds page (the choice lit cancels it), and what is left.
+        if RadioState.radio-on: Rectangle {
+            x: Grid.col-x + 24px + 176px + 28px;
+            y: 244px;
+            width: Grid.col-width - 48px - 176px - 28px;
+            height: 48px;
+            Icon {
+                x: 0;
+                y: 10px;
+                width: 28px;
+                height: 28px;
+                source: Icons.timer-28;
+                color: MusicState.music-timer > 0 ? Theme.accent : Theme.text-3;
+            }
+            for m[j] in [30, 60, 90]: timer-chip := Rectangle {
+                x: 40px + j * (64px + 8px);
+                width: 64px;
+                height: 48px;
+                border-radius: 24px;
+                background: MusicState.music-timer == m ? Theme.accent-deep
+                    : timer-touch.pressed ? Theme.line : Theme.surface-2;
+                border-width: MusicState.music-timer == m ? max(1px, 1phx) : 0px;
+                border-color: Theme.accent.with-alpha(0.35);
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: m;
+                    font-family: "Inter Tnum";
+                    font-size: Fit.text(22px);
+                    color: MusicState.music-timer == m ? Theme.accent : Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                timer-touch := TouchArea {
+                    clicked => {
+                        Feedback.tap();
+                        MusicState.music-timer-set(MusicState.music-timer == m ? 0 : m);
+                    }
+                }
+            }
+            if MusicState.music-timer == 0: Text {
+                x: 40px + 3 * 72px + 4px;
+                height: parent.height;
+                text: AppState.t.minutes;
+                font-size: Fit.text(20px);
+                color: Theme.text-3;
+                vertical-alignment: center;
+            }
+            if MusicState.music-timer > 0: MusicOffPill {
+                x: 40px + 3 * 72px + 4px;
+                text: MusicState.music-timer-text;
+                clicked => {
+                    MusicState.music-timer-set(0);
+                }
+            }
         }
     }
     if RadioState.radio-empty: Text {

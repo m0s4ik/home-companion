@@ -25,6 +25,14 @@ macro_rules! methods {
         fn on_music_toggle(&self, f: impl Fn() + 'static) {
             self.global::<$m::MusicState>().on_music_toggle(f)
         }
+        fn set_music_timer(&self, minutes: i32, text: &str) {
+            let state = self.global::<$m::MusicState>();
+            state.set_music_timer(minutes);
+            state.set_music_timer_text(text.into());
+        }
+        fn on_music_timer(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::MusicState>().on_music_timer_set(f)
+        }
         fn on_music_next(&self, f: impl Fn() + 'static) {
             self.global::<$m::MusicState>().on_music_next(f)
         }

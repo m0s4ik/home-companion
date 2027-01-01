@@ -87,8 +87,11 @@ export component AlarmLine inherits Rectangle {
     in property <bool> first: false;
     // It rang and rings again: nothing to switch, only to cancel.
     in property <bool> snoozed: false;
+    // The time it does not ring, in words: a touch and it does.
+    in property <string> skipped;
     callback toggled(bool);
     callback delete();
+    callback unskip();
     height: 88px;
     if !root.first: Separator {
         y: 0;
@@ -114,12 +117,48 @@ export component AlarmLine inherits Rectangle {
     Text {
         x: 72px + time-text.preferred-width + 24px;
         width: parent.width - self.x - (root.snoozed ? 88px : 200px);
-        height: parent.height;
+        y: root.skipped == "" ? 0px : 10px;
+        height: root.skipped == "" ? parent.height : 34px;
         text: root.days;
         font-size: Fit.text(24px);
         color: Theme.text-2;
         vertical-alignment: center;
         overflow: elide;
+    }
+    if root.skipped != "": Rectangle {
+        x: 72px + time-text.preferred-width + 24px;
+        y: 44px;
+        width: min(skipped-text.preferred-width + 34px, parent.width - self.x - 200px);
+        height: 34px;
+        skipped-text := Text {
+            x: 0;
+            width: parent.width - 34px;
+            height: parent.height;
+            text: root.skipped;
+            font-size: Fit.text(24px);
+            color: Theme.accent;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            x: parent.width - 24px;
+            y: 5px;
+            width: 24px;
+            height: 24px;
+            source: Icons.close-36;
+            color: Theme.accent;
+        }
+        // The whole of the row that is not a button.
+        TouchArea {
+            x: -parent.x;
+            y: -parent.y;
+            width: root.width - 200px;
+            height: root.height;
+            clicked => {
+                Feedback.tap();
+                root.unskip();
+            }
+        }
     }
     if !root.snoozed: Toggle {
         x: parent.width - 192px;

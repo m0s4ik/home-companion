@@ -90,12 +90,16 @@ impl Core {
                 log::info!(event = "stop_word_near", name = d.name.as_str(), word = e.word.as_str(), at_s = e.at_s as f64, heard_s = e.heard_s.unwrap_or(-1.0) as f64; "stop word {}: {:?} is said at another time, so it is the user's", d.name, e.word);
             }
         }
+        if self.phase.in_conversation() {
+            self.rang_heard(by::STOP_WORD);
+        }
         match self.phase {
+            Phase::Ringing if self.radio_wakes() => self.snooze_the_station("stop word"),
             // Thinking: a wrong transcript on the screen; the answer is dropped (the pipeline
             // itself cannot be cancelled).
-            Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(),
-            _ if self.confirming_now().is_some() => self.on_stop(),
-            Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(),
+            Phase::Thinking | Phase::Speaking | Phase::Ringing => self.on_stop(by::STOP_WORD),
+            _ if self.confirming_now().is_some() => self.on_stop(by::STOP_WORD),
+            Phase::Home | Phase::Offline if self.intercom.in_call() => self.on_stop(by::STOP_WORD),
             Phase::Home | Phase::Offline if self.noticing => self.ui(UiCommand::NoticeStop),
             _ => {
                 if let Some(id) = self.pin_waits(self.phase) {
@@ -199,7 +203,7 @@ impl Core {
     /// recordings, out of their rotation: negatives to train the wake word again.
     pub(super) fn on_false_wake(&mut self, via: &str) {
         let wake = self.last_wake.clone();
-        self.on_stop();
+        self.on_stop(by::TOUCH);
         // The recording of this conversation (stopped just now or at the end of the speech).
         let started = self.conv_started_wall;
         let Some(p) = self.last_recording.clone() else {
@@ -496,10 +500,7 @@ impl Core {
         self.last_wake = Some((d.name.clone(), d.probability));
         match self.phase {
             Phase::Home | Phase::Offline | Phase::Error => self.start_conversation(Trigger::Wake),
-            Phase::Ringing => {
-                self.stop_bell();
-                self.start_conversation(Trigger::Wake);
-            }
+            Phase::Ringing => self.talk_over_the_bell(Trigger::Wake),
             _ if self.interruptible() => self.interrupt(),
             _ => log::debug!("wake word ignored in {}", self.phase.name()),
         }

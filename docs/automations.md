@@ -24,10 +24,15 @@ event_data:
   pose: working        # optional: a pose of the character instead of its home pose while the card shows
   camera: camera.front_door   # optional: that camera's picture on the card
   quiet: true          # optional: no sound and no waking the screen
+  sound: doorbell      # optional: default | doorbell | none
+  urgent: true         # optional: heard, and seen, at night and with do not disturb too
+  buttons:             # optional, with an id: up to three, in place of the OK
+    - {id: later, label: In an hour}
 ```
 
 The card plays the soft reminder sound by day and goes away with its OK. `home_companion_card_dismiss` with an `id`
-takes a card away.
+takes a card away. **Without an `id` every event is a new card**: give one to what may be sent again. Words are plain and on one
+line: line breaks become spaces, and `*`, `#`, `_` and backticks are left out.
 
 A card that is sent again and again with fresh values under the same `id` (the barbecue's probes every minute, the hot
 tub warming up) takes `quiet: true`: it replaces the card in its place without the sound and without waking the screen.
@@ -93,7 +98,7 @@ you downloaded (below), looked for first, or one of the character's own by its s
 `link`, `nod`, `offline`, `thinking`, ...: the poses in its `character.toml`). Lowercase letters, digits, `-`
 and `_`; any other name, and the card shows alone.
 
-**Settings → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
+**Settings → Advanced → Poses** downloads extra poses of the character (taking the washing out, at the barbecue): the newest
 release of `[update] repo` (the updates' repository, from the root-owned configuration only) whose tag starts with
 `poses-` lists them in its `poses.json` (drafts and pre-releases are skipped); a switch per pose of the character
 downloads it (every file checked against its size and SHA-256) into `/var/lib/home-companion/poses/<character>/`, or
@@ -101,6 +106,53 @@ takes it away. A card then asks for it by its name. Making such a release:
 [tools/make-pose-catalogue.py](../tools/make-pose-catalogue.py). The updates never take a `poses-` release for a version,
 but publish it with `--latest=false` so the repository's "Latest" stays the newest home-companion, and keep it among
 the newest 500 releases (the device looks through them page by page).
+
+**`urgent: true`** is for what cannot wait (water on the floor, a freezer left open): the card comes before the others with
+the alert icon, wakes the screen and plays its own three notes also at night and with do not disturb on, at the device's
+volume. It calls once: sent again with the same `id` it is an update, and two urgent cards call at least a minute apart,
+whoever sends them (the second one shows without a sound). While an alarm rings it only shows.
+**`sound: doorbell`** plays a ding-dong instead of the reminder's sound; `none` wakes the screen without a sound. Both keep
+quiet at night and with do not disturb, unless the card is `urgent`.
+
+**`buttons`** ask for an answer. Each has an `id` (lowercase letters, digits, `-` and `_`, 40 at most) and a `label` of up to
+16 characters. A touch fires `home_companion_card_action` with the card's `id` and the button's as `action`, and the card goes
+once Home Assistant has it; what happens then is your automation's. For example, the washing machine that asks to be told again:
+
+```yaml
+automation:
+  - alias: The laundry is done
+    triggers:
+      - trigger: state
+        entity_id: sensor.washing_machine
+        to: "done"
+      - trigger: event
+        event_type: home_companion_card_action
+        event_data: {id: washing, action: later}
+        id: later
+    actions:
+      - if: "{{ trigger.id == 'later' }}"
+        then:
+          - delay: {hours: 1}
+      - event: home_companion_card
+        event_data:
+          id: washing
+          title: Laundry
+          text: The washing machine is done
+          icon: mdi:washing-machine
+          buttons:
+            - {id: taken, label: Taken out}
+            - {id: later, label: In an hour}
+```
+
+The buttons are for fingers only: no sentence touches them, and a "yes" said to Alfred is not for them. A card with
+buttons has no OK, and `seconds` and `home_companion_card_dismiss` take it away as any other. If Home Assistant is away,
+does not answer within five seconds or refuses (events are for administrators: the user of the QR link must be one), the
+card stays, says so, and has an OK that takes it away from the screen without telling anybody; the touch is not sent
+later. The buttons are back once Home Assistant is, or when the card is sent again. With `camera` they are beside the
+picture: keep the labels short, one word each if there are three. Where other cards leave it one place only, a card with
+buttons shows its words alone, and the buttons when there is room. On a device [kept to its
+room](features.md#-only-its-own-room) the card shows without its buttons, with the OK. **Do not tie a button to a lock, an
+alarm, a gate or a garage door**: whoever stands in front of the screen can touch it, and nothing asks who they are.
 
 The screen can be put to sleep and woken the same way, for example from a presence sensor:
 
@@ -126,7 +178,7 @@ automation:
 ```
 
 `state: "off"` does what "screen off" does by voice (the backlight goes dark); `state: "on"` wakes it like a touch.
-Touching the screen or moving in front of it still wakes it, and the screen's own idle timeout still applies.
+Touching the screen or moving the device (its accelerometer feels it) still wakes it, and the screen's own idle timeout still applies.
 
 Tapping **OK** on a card tells Home Assistant: the body fires `home_companion_card_ok` with the `id` the card was
 sent with (a card without an `id`, one that expires by itself, and one taken away with `home_companion_card_dismiss`
@@ -221,6 +273,91 @@ automation:
       - action: media_player.volume_set
         target: {entity_id: media_player.kitchen}
         data: {volume_level: "{{ before }}"}
+```
+
+## The alarm
+
+The body says what becomes of its alarms (only the alarms, not the timers) with `home_companion_alarm`:
+
+```yaml
+event_type: home_companion_alarm
+event_data:
+  device: Alfred          # the character's name; with a room, "Alfred Kitchen" (see the top of this page)
+  state: ringing          # ringing | snoozed | stopped | skipped | missed
+  time: "07:00"           # the alarm's time
+  at: 1793689200          # when this happened, in seconds since 1970
+  sound: bell             # only on "ringing": bell | radio
+  until: 1793689800       # only on "snoozed": when it rings again
+  by: touch               # only on "snoozed" and "stopped": touch | voice | stop_word | not_understood
+  why: "off"              # only on "missed": off (the device was off or suspended) | unanswered (it rang to its end)
+```
+
+`stopped` comes also when a snoozed alarm is called off before it rings again. `not_understood` goes with `snoozed`:
+somebody called over the bell and nothing was understood, so it rings again. `skipped` comes when the one time an alarm
+was told not to ring goes by. An alarm whose device or Home Assistant is away rings the same: the events only tell.
+`ringing`, `snoozed`, `stopped` and `skipped` are thrown away if Home Assistant does not come back within two minutes;
+`missed` waits for it. As above, firing an event needs an administrator user.
+
+The bedroom light with the alarm, and the coffee once it is stopped, in the morning only:
+
+```yaml
+automation:
+  - alias: Light with the alarm
+    triggers:
+      - trigger: event
+        event_type: home_companion_alarm
+        event_data: {state: ringing, device: Alfred Bedroom}
+    actions:
+      - action: light.turn_on
+        target: {entity_id: light.bedroom}
+        data: {brightness_pct: 30, transition: 60}
+
+  - alias: Coffee after the alarm
+    triggers:
+      - trigger: event
+        event_type: home_companion_alarm
+        event_data: {state: stopped, device: Alfred Bedroom}
+    conditions:
+      - condition: time
+        after: "05:00:00"
+        before: "10:00:00"
+    actions:
+      - action: switch.turn_on
+        target: {entity_id: switch.coffee_machine}
+```
+
+`home_companion_next_alarm` says which alarm rings next: `time` and `at`, both empty (`null`) when there is none. It comes
+each time the next one is another (a new alarm, one switched off, skipped, snoozed or rung) and each time the device
+connects to Home Assistant. A template sensor keeps it (in `configuration.yaml`):
+
+```yaml
+template:
+  - triggers:
+      - trigger: event
+        event_type: home_companion_next_alarm
+        event_data: {device: Alfred Bedroom}
+    sensor:
+      - name: Next alarm
+        unique_id: alfred_bedroom_next_alarm
+        device_class: timestamp
+        state: >-
+          {{ trigger.event.data.at | as_datetime if trigger.event.data.at else none }}
+```
+
+and an automation can start before it, here the heating half an hour earlier:
+
+```yaml
+automation:
+  - alias: Warm bathroom for the alarm
+    triggers:
+      - trigger: time
+        at:
+          entity_id: sensor.next_alarm
+          offset: "-00:30:00"
+    actions:
+      - action: climate.set_temperature
+        target: {entity_id: climate.bathroom}
+        data: {temperature: 22}
 ```
 
 ## Sentences, and a device kept to its room

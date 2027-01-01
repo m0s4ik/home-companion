@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
-//! The screen's side of Music Assistant's player (crate::sendspin): Settings → Music Assistant (the
+//! The screen's side of Music Assistant's player (crate::sendspin): Settings → Advanced → Music Assistant (the
 //! switch, who may play here with Forget) and the question about a new server.
 //!
 //! The question comes when the screen is free for it ([`Ui::sync_player`]) and leaves it to an alarm, a
@@ -235,7 +235,7 @@ impl<S: Screen> Ui<S> {
         self.sync_player();
     }
 
-    /// Settings → Music Assistant and its row, as they are.
+    /// Settings → Advanced → Music Assistant and its row, as they are.
     pub(super) fn refresh_player(&self) {
         let l = self.locale.borrow();
         let p = self.player.borrow();

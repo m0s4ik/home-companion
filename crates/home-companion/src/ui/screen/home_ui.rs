@@ -4,6 +4,7 @@
 //! The home and its widget: clock, weather, markets, cities, notes, trends, and their settings.
 
 use super::*;
+use crate::ha::events::NotFired;
 
 /// The words of the widget's pages.
 pub(super) fn widget_words(l: &Locale) -> widgets::Words<'_> {
@@ -38,7 +39,66 @@ pub(super) fn widget_words(l: &Locale) -> widgets::Words<'_> {
     }
 }
 
+/// A card of the home as it was drawn.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spot {
+    /// Which of Home Assistant's cards it is ([`cards::HaCards::serials`]); None: another's.
+    serial: Option<u64>,
+    /// How many places down it starts, and how many it takes.
+    at: (usize, usize),
+    /// It is there, as it is, since then.
+    since: Instant,
+}
+
+/// A card that has just come, or moved, does not answer: the finger was for what was there before.
+const MOVED_FOR: Duration = Duration::from_millis(500);
+
 impl<S: Screen> Ui<S> {
+    /// Card `i` of the home has just come where it is.
+    pub(super) fn card_moved(&self, i: usize) -> bool {
+        let spots = self.card_spots.borrow();
+        spots.get(i).is_none_or(|s| s.since.elapsed() < MOVED_FOR)
+    }
+
+    /// Which of Home Assistant's cards card `i` of the home is, as it was drawn, if it is one and is
+    /// still there.
+    pub(super) fn ha_card_nth(&self, i: usize) -> Option<usize> {
+        let serial = self.card_spots.borrow().get(i)?.serial?;
+        let now = self.desk.borrow().ha_cards.serials();
+        now.iter().position(|s| *s == serial)
+    }
+
+    /// The cards that are drawn now.
+    fn note_spots(&self, picked: &[super::super::CardView], serials: Vec<u64>) {
+        let mut serials = serials.into_iter();
+        let mut spots = self.card_spots.borrow_mut();
+        let mut start = 0;
+        let new = (picked.iter().enumerate())
+            .map(|(i, c)| {
+                let ha = cards::HA_KINDS.contains(&c.kind);
+                let serial = if ha { serials.next() } else { None };
+                let at = (start, c.slots());
+                start += c.slots();
+                let same = |s: &&Spot| (s.serial, s.at) == (serial, at);
+                let since = spots.get(i).filter(same).map(|s| s.since);
+                Spot {
+                    serial,
+                    at,
+                    since: since.unwrap_or_else(Instant::now),
+                }
+            })
+            .collect();
+        *spots = new;
+    }
+
+    /// As if the cards had been there for long.
+    #[cfg(test)]
+    pub(super) fn cards_settled(&self) {
+        for s in self.card_spots.borrow_mut().iter_mut() {
+            s.since -= MOVED_FOR;
+        }
+    }
+
     /// What a touch on the home, its cards and its widget does.
     pub(super) fn wire_home(self: &Rc<Self>) {
         self.screen.set_home_compact(self.home_compact.get());
@@ -59,8 +119,11 @@ impl<S: Screen> Ui<S> {
         self.screen.on_message_ok(move |i| {
             // A card from Home Assistant: its own OK.
             if let Some(ui) = ui.upgrade()
-                && ui.ha_card_ok(i)
+                && ui.ha_card_nth(i).is_some()
             {
+                if !ui.card_moved(i) {
+                    ui.ha_card_ok(i);
+                }
                 return;
             }
             // The message card on the home is the first reminder while there is one.
@@ -70,6 +133,12 @@ impl<S: Screen> Ui<S> {
                 return;
             }
             let _ = tx.send(CoreEvent::Ui(UiEvent::MessageOk(i)));
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_card_action(move |i, n| {
+            if let Some(ui) = ui.upgrade() {
+                ui.ha_card_action(i, n);
+            }
         });
         let ui = Rc::downgrade(self);
         self.screen.on_ready_dismissed(move || {
@@ -166,7 +235,14 @@ impl<S: Screen> Ui<S> {
             });
         let now = self.now() as i64; // the demo clock in screenshots
         // The next reminder or calendar event, whichever comes first.
-        let next = next::merge(&d.upcoming, &d.events, now);
+        let mut next = next::merge(&d.upcoming, &d.events, now);
+        // An appointment with its notice on is on that card already.
+        next.retain(|n| {
+            !n.event
+                || !d
+                    .ha_cards
+                    .has(&crate::ui::agenda::card_id(n.at, &n.text, &n.calendar))
+        });
         let upcoming = next.first().map(|n| {
             let (hm, day) = local_hm(n.at);
             let today = local_hm(now).1;
@@ -195,21 +271,28 @@ impl<S: Screen> Ui<S> {
                 n.text.clone(),
             )
         });
-        let ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        let upcoming_event = next.first().is_some_and(|n| n.event);
+        let mut ha_cards = d.ha_cards.views(l.text("ha_card_title"));
+        for (c, why) in ha_cards.iter_mut().zip(d.ha_cards.failed()) {
+            match why {
+                Some(NotFired::Away) => c.1 = l.text("card_no_ha").to_string(),
+                Some(NotFired::Refused) => c.1 = l.text("card_not_admin").to_string(),
+                None => (),
+            }
+        }
+        let ha_buttons = match self.card_buttons_shown() {
+            true => d.ha_cards.buttons(),
+            false => Vec::new(),
+        };
         let snoozed = (d.snoozed.first()).map(|s| {
             let when = w("when_today").replace("{t}", &s.time);
             let title = w("next_alarm").replace("{when}", &when);
             (title, desk_ui::snoozed_until(&l, s))
         });
         let next = crate::alarms::Alarms::from_list(d.alarms.clone())
-            .next_within(crate::alarms::Now::at(now), 24 * 60)
-            .map(|(a, minutes)| {
-                let at = now + minutes as i64 * 60;
-                let when = if local_hm(at).1 == local_hm(now).1 {
-                    w("when_today").replace("{t}", &a.time())
-                } else {
-                    w("when_tomorrow").replace("{t}", &a.time())
-                };
+            .next_within(now, 24 * 60)
+            .map(|(a, at)| {
+                let when = crate::alarms::when_text(&l, now, at);
                 // "Una volta" says nothing on a card: only repeating alarms show their days.
                 let days = if a.days == 0 {
                     String::new()
@@ -275,10 +358,14 @@ impl<S: Screen> Ui<S> {
             mirror,
             alarm,
             upcoming,
+            upcoming_event,
             shopping,
             messages: &reminders,
             ha: &ha_cards,
             cameras: &d.ha_cards.cameras(),
+            buttons: &ha_buttons,
+            asked: &d.ha_cards.asked(),
+            recipe: self.recipe_card(),
             timers: &timers,
             // The sound of a mirrored screen is not music: no card for it.
             music: d.music.as_ref().filter(|_| d.mirror.is_none()).map(|m| {
@@ -295,27 +382,34 @@ impl<S: Screen> Ui<S> {
             answer: d
                 .last_answer
                 .as_ref()
+                // The good morning just said has its own card, with the same words.
+                .filter(|(a, _)| d.reminders.first().is_none_or(|r| r.2 != *a))
                 .map(|(a, _)| (w("last_answer"), a.clone())),
             next_in_widget: on.contains(&WidgetKind::Next.into()),
             shopping_in_widget: on.contains(&WidgetKind::Shopping.into()),
             music_in_widget: self.radio.borrow().on() && on.contains(&WidgetKind::Radio.into()),
         };
-        let picked = cards::pick_n(&alive, &cw, self.max_cards());
+        let mut picked = cards::pick_n(&alive, &cw, self.max_cards());
+        // The good morning is longer than a line: its card opens.
+        let title = l.text("briefing_title");
+        if let Some((_, _, text)) = d.reminders.first().filter(|r| r.1 == title)
+            && let Some(c) = picked.iter_mut().find(|c| c.kind == "reminder")
+        {
+            c.kind = "briefing";
+            self.screen.set_briefing(title, text);
+        }
         *self.card_kinds.borrow_mut() = picked.iter().map(|c| c.kind).collect();
+        self.note_spots(&picked, d.ha_cards.serials());
+        self.cards_slots.set(picked.iter().map(|c| c.slots()).sum());
         self.screen.set_cards(&picked);
         self.house_camera.borrow_mut().on_home = picked
             .iter()
-            .position(|c| c.tall)
+            .position(|c| c.picture)
             .and_then(|i| self.ha_card_at(i))
             .and_then(|c| c.camera);
         drop(d);
         drop(l);
         self.refresh_widget();
-    }
-
-    /// The places the home's cards take.
-    fn cards_slots(&self) -> usize {
-        self.card_kinds.borrow().len() + usize::from(self.house_camera.borrow().on_home.is_some())
     }
 
     /// The widget's pages from the data as it is now, offered to the turn with the slots the
@@ -326,7 +420,7 @@ impl<S: Screen> Ui<S> {
         let slots = if on.is_empty() {
             0
         } else {
-            widgets::size(self.max_cards().saturating_sub(self.cards_slots()))
+            widgets::size(self.max_cards().saturating_sub(self.cards_slots.get()))
         };
         let l = self.locale.borrow();
         let d = self.desk.borrow();
@@ -418,7 +512,7 @@ impl<S: Screen> Ui<S> {
         )
     }
 
-    /// More → Widgets as they are.
+    /// Settings → Widgets as they are.
     pub(super) fn refresh_widget_settings(&self) {
         let l = self.locale.borrow();
         let on = self.widget_on.borrow();
@@ -448,7 +542,7 @@ impl<S: Screen> Ui<S> {
         self.screen.set_widget_settings(&pages, every, &summary);
     }
 
-    /// The line under a page in More → Widgets: what it shows is chosen from the
+    /// The line under a page in Settings → Widgets: what it shows is chosen from the
     /// browser (and how many are chosen).
     fn widget_hint(&self, page: WidgetPage, l: &Locale) -> String {
         let kind = page.kind;
@@ -484,7 +578,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A switch of More → Widgets: the page joins or leaves the turn (and Next and
+    /// A switch of Settings → Widgets: the page joins or leaves the turn (and Next and
     /// Shopping go back to being cards when theirs is off); saved.
     pub(super) fn widget_toggled(&self, key: &str, on: bool) {
         let Some(kind) = WidgetPage::from_key(key) else {
@@ -863,7 +957,11 @@ impl<S: Screen> Ui<S> {
     /// Clock and date (every second; only a change redraws); the backlight when nothing moves;
     /// the night; a page left alone; the ringing time; the undo chip.
     pub fn tick_clock(&self) {
-        if self.opts.demo.is_some() {
+        if let Some(demo) = &self.opts.demo {
+            // The window has its size by now: the landscape waits for it.
+            if demo.sunrise.is_some() {
+                self.step();
+            }
             return;
         }
         self.tick_panel();
@@ -873,7 +971,13 @@ impl<S: Screen> Ui<S> {
         self.feed_light();
         let now = Instant::now();
         self.board_home_tick(now);
-        if self.desk.borrow_mut().ha_cards.expire(now) {
+        let (gone, late) = {
+            let cards = &mut self.desk.borrow_mut().ha_cards;
+            (cards.expire(now), cards.give_up(now))
+        };
+        if late {
+            self.ha_cards_changed();
+        } else if gone {
             self.refresh_home();
         }
         let lighter = self.tick_sunrise();
@@ -900,7 +1004,11 @@ impl<S: Screen> Ui<S> {
                 .set_date(&self.locale.borrow().date(wday, day as u32, month));
             self.refresh_night_line();
             self.refresh_tiles();
+            self.agenda_look();
+            self.refresh_agenda();
+            self.refresh_agenda_tile();
         }
+        self.tick_recipe();
         self.tick_room_lock(now, new_minute);
         // A page left alone goes home (not the setup page, not with a question open, not the
         // music page while there is music, not the board: like Home Assistant's view, it is
@@ -915,6 +1023,7 @@ impl<S: Screen> Ui<S> {
             && page != "find-ha"
             && page != super::super::mirror::PAGE
             && page != "board"
+            && !self.recipe_lit(now)
             && !(page == "update" && self.update_going())
             && page != UPDATING
             && !(matches!(page.as_str(), "ha" | "ha-pick") && self.ha_page_waits(touched, now))
@@ -1029,7 +1138,7 @@ pub(super) fn event_rows(events: &[Upcoming], l: &Locale, now: i64) -> Vec<(Stri
         .collect()
 }
 
-pub(in crate::ui) fn short_date(l: &Locale, ts: i64) -> String {
+pub(crate) fn short_date(l: &Locale, ts: i64) -> String {
     let t = ts as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r writes into `tm` only.

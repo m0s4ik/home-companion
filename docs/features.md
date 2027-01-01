@@ -12,6 +12,12 @@ playing, a mirrored screen to go back to. When somebody rings, an [automation](a
 on a card, and a touch shows it full page. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
 forecast. Settings → Screen has a compact home, with room for a fourth card.
 
+**Cards from your automations** (buttons, doorbell and urgent in preview): a card can ask for an answer with up to three buttons ("Taken out", "In an hour"): the touch goes back to your automation. It can
+ring like a doorbell, or be **urgent**: then it wakes the screen and is heard at night and with do not disturb on too, once a minute
+at most. The card goes when Home Assistant has the touch; if it does not take it, the card says so and has an OK. The buttons
+answer to fingers only, never to a voice, and a device kept to its room does not show them. Fields and examples:
+[automations.md](automations.md).
+
 At night Alfred sleeps: the clock stays, dimmed, with the next alarm, and a touch brings the home back for a few
 seconds. By day the brightness follows the room's light. When Home Assistant does not answer, the home says so and
 retries by itself; timers and alarms go on working.
@@ -85,7 +91,7 @@ browser says which happened. *Ask on the screen first* can be switched off on th
 let in could then watch and control the screen with nobody there agreeing); never from the browser. One device
 controls it at a time, a sign above Alfred says which, and **Stop** on it ends the session at once (a real finger
 always wins) and keeps that device out until the switch is turned off and on again. The camera, the photos, the page of a
-camera of the house (its card is sent without the picture), the memories, the conversations, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
+camera of the house (its card is sent without the picture), the memories, the conversations, the agenda, Home Assistant's own view, the update and Home Assistant link pages, the codes that let
 devices in, AirPlay mirroring, an intercom call or recording and every confirmation but a new timer or alarm are never
 sent nor touched (every page is classified as shown or hidden, and a page added later is hidden until it is). The
 intercom's Call, Message, Tell everyone and Reply do nothing from the browser: they open the microphone of the room, so
@@ -101,7 +107,8 @@ answers on the screen and out loud. "Stop" or "basta" interrupts him, and **"Oka
 he thinks, interrupts him and listens to you again (not while he says his own name, or words very like it); "repeat" says the last answer again; after a
 question of his, a "no thanks" closes it.
 
-Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > **Listening sound**:
+Go straight on after his name, or stop and wait: a short sound then says that he listens (Settings > Language and
+voice > **Listening sound**:
 always, automatic, never). The screen always shows it at once.
 
 If he woke up by mistake, **False alarm** next to Stop ends it and keeps that recording on the device, to train
@@ -171,7 +178,7 @@ Where timers and other cards leave it a single line, a tap on the line opens the
 arrow or by itself after a minute. A message that was not played when it came waits there, still to be heard. The last
 message is kept in memory only, for twelve hours at most. The rooms appear by themselves, and go when their device is
 removed from Home Assistant; with no other device in the house the widget says so. It is turned off, like the others,
-in More → Widgets.
+in Settings → Widgets.
 
 Everything goes through Home Assistant, so the two devices may be on different networks. Any voice satellite can
 hear announcements and messages; replies and calls need home-companion at both ends.
@@ -189,11 +196,38 @@ they ring even with the Wi-Fi or Home Assistant down. Several timers at a time, 
 resume, alarms on chosen days; the last ten seconds tick and a named timer says its name when it rings. Home
 Assistant sees the timers as the satellite's.
 
+Everything can be changed by voice too (in preview): "add five minutes to the timer", "pause the pasta timer", "what
+alarms do I have", "cancel the alarm at seven", "skip the next alarm", "don't wake me up tomorrow" (the day after; before
+four in the morning, the next 24 hours). An alarm that repeats only skips that time: its row says so, and a touch there,
+or Undo, has it ring all the same. Said over the bell, after his name, "snooze" or "another ten minutes" has it ring
+again.
+
+If nothing is understood after his name (silence, an error, Home Assistant away) the alarm is snoozed, not lost: it rings
+again after the snooze minutes, and the screen says when. An answer from your AI is not enough to stop it, for it may be
+answering the television: a command he knows ("stop", "what time is it"), something done in the house, or your AI told
+that you are awake ("I'm awake", "turn off the alarm") is. A touch on Stop always ends it.
+
+An alarm can wake you with **a radio station** instead of the bell (in preview): choose one of your favourites under
+"Wakes you with" when you make it, or say "wake me up at seven with the radio" for the one played last. The station rises
+as the bell does, and says nothing over it; if it is not heard within eight seconds, or goes silent, the bell rings
+in its place, at the alarm's volume. A touch on Stop ends it; "stop", said over a station, snoozes it, for somebody on the
+radio may have said it, and it rings again with the bell.
+
 An alarm rings for up to five minutes and can be snoozed, for 5, 10 or 15 minutes as you choose. Its bell
 starts soft and rises for half a minute, and it is heard also with the volume at its lowest step; the volume keys, while it rings, change the alarm alone. If you
-like, the screen turns slowly into a sunrise in the 15 or 30 minutes before. It leaves a card if
+like, a landscape comes up behind Alfred in the 15 or 30 minutes before: the stars go, the sun rises over the hills, and when the alarm rings he wakes up and takes off his nightcap. It leaves a card if
 nobody stopped it, or if its time came while the device was off; after a power cut no alarm rings by a clock that is not
-right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Suspend) is in preview.
+right yet. That an alarm or a reminder wakes a **suspended** device (Settings → Advanced → Suspend) is in preview.
+
+**The alarm and Home Assistant** (in preview): Home Assistant is told when an alarm rings, is snoozed, stopped, skipped or missed, and which one is next: the light on with the
+bell, the coffee once it is stopped, the heating half an hour before. The alarm waits for nothing and rings the same without Home
+Assistant. Events and examples: [automations.md](automations.md#the-alarm).
+
+**Good morning after the alarm** (in preview, off by default, under the alarms; it needs Alfred's AI): stop an alarm
+between 4 and noon and he tells you the time, the weather, today's appointments and reminders. It also stays on a card:
+touch it to read it whole. Once a day, however many alarms you have. Snooze, and it waits for the alarm you really get up with; "stop" or a touch cuts it short. If the words are not
+ready within six seconds, or Home Assistant's voice cannot be reached, only the card comes. "Good morning", said to him
+at any hour, asks for it, with the setting off too.
 
 Reminders come from your AI ("remind me to call mum at five"): Alfred keeps them on the device and, when one is
 due, shows it full screen with a chime until you tap OK, or say "stop", or put it off ten minutes.
@@ -203,8 +237,40 @@ due, shows it full screen with a chime until you tap OK, or say "stop", or put i
 <img src="images/reminder-due.png" width="400" alt="A due reminder full screen: Call mum, at 14:25, with OK and In 10 minutes"> <!-- state: reminder-due -->
 </p>
 <p align="center">
-<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm"> <!-- state: alarm-settings -->
-<img src="images/sunrise.png" width="400" alt="Before the alarm: a sun comes up on the screen while Alfred still sleeps, at 06:48 with the alarm at 07:00"> <!-- state: sunrise-middle -->
+<img src="images/alarm-settings.png" width="400" alt="Timers and alarms: two alarms and, under them, Snooze 10 min, The sound rises slowly, Light before the alarm, Good morning after the alarm"> <!-- state: alarm-settings -->
+<img src="images/sunrise.png" width="400" alt="Before the alarm: the sun rises over the hills behind Alfred, who still sleeps, at 06:50 with the alarm at 07:00"> <!-- state: sunrise-middle -->
+</p>
+<p align="center">
+<img src="images/new-alarm-radio.png" width="400" alt="New alarm: 07:00, Monday to Friday, and under Wakes you with the bell or one of the favourite stations"> <!-- state: new-alarm-radio -->
+<img src="images/good-morning-read.png" width="400" alt="Good morning: the weather, the day's appointments and reminders, read whole on the screen"> <!-- state: good-morning-read -->
+</p>
+
+## 🍳 Recipes, one step at a time (preview)
+
+Ask "give me the recipe for mushroom risotto" and your AI writes it on the screen instead of reading it all aloud: first
+the ingredients with their amounts, then one step at a time, in letters as large as the page allows, to be read from the
+stove. Your AI writes the recipe: a line on every page says so, and asks to check amounts and cooking times.
+It needs an AI conversation agent and `home-companion-brain`.
+
+- **Hands in the dough**: "Okay Alfred, next step", "go back", "repeat", "show the ingredients", "close the recipe". These are
+  understood on the device, without the AI, while the recipe is on the screen and for two hours after you last used it;
+  "next song" is still for the music. Say it another way ("and now?"), or in another language, and your AI turns the
+  page. The same with the large buttons: Back, Next, Repeat. He reads every step he shows; Stop, or his name, interrupts
+  him, and a timer or an alarm does not wait for him to finish.
+- **The step's timer**: where there is something to wait for, a button (or "start the timer") starts a timer with the
+  recipe's name and the step's number. It is an ordinary timer: it rings on the device, also without the network, and
+  the recipe is there again after it.
+- **The shopping list**: tap the ingredients you are missing and they go on your first shopping list in Home Assistant, with
+  the amount (with more lists than one, the page says which). If Home Assistant is away they are sent when it comes back.
+- **It waits for you**: ask anything in the middle ("how much is a cup in grams?") and the recipe is still at the same
+  step. The page stays on, and bright, for two hours after the last step or touch. Leave it, or restart the device,
+  and a card on the home opens it again where it was; after twelve hours it goes away by itself, or ten minutes after its last step.
+
+One recipe at a time, up to 30 ingredients and 24 steps. It is kept only on the device and is deleted when you close it.
+
+<p align="center">
+<img src="images/recipe-step.png" width="400" alt="A recipe's step in large letters, with Back, Repeat and Next under it"> <!-- state: recipe-step -->
+<img src="images/recipe-ingredients.png" width="400" alt="The ingredients of the recipe with their amounts"> <!-- state: recipe-ingredients -->
 </p>
 
 ## 💡 The house, with a safety net
@@ -264,7 +330,7 @@ exist because the clocks go forward that night is refused, and you are asked for
 
 ## 🔒 Only its own room
 
-For a device in a child's room. **Settings → Only its own room** keeps his voice commands to the room the device is in
+For a device in a child's room. **Settings → Advanced → Only its own room** keeps his voice commands to the room the device is in
 (its area in Home Assistant):
 
 - what is in that room works as always: lights at once, a blind after the yes;
@@ -274,7 +340,7 @@ For a device in a child's room. **Settings → Only its own room** keeps his voi
   the PIN;
 - scenes, scripts and buttons always need the PIN, even in the room: they can act anywhere. So does a group with a
   member elsewhere, and a device without a room;
-- the settings, the memories, the conversations, Home Assistant's pages and view, and letting in a new browser are
+- the settings, the memories, the conversations, the agenda, Home Assistant's pages and view, and letting in a new browser are
   behind the same PIN. They lock again as soon as you leave them, with the screen off, or after two minutes without a
   touch (ten while Home Assistant is being linked or repaired);
 - locks, alarms, doors and gates stay out of reach, PIN or not.
@@ -307,6 +373,23 @@ What it does **not** stop:
 A change of the AI or of the voice assistant made in Home Assistant is noticed at the next check: at start, when Home
 Assistant connects again, once a day, or when that page is opened.
 
+## 🔊 His voice and the night (preview)
+
+The volume keys and the slider set the volume of everything, as before. **Settings → Volume → Voice** then moves Alfred's voice
+alone, up to three steps under or over the rest: lower than the radio, or clearer over it. "Try it" says a sentence at that volume, with do
+not disturb on too.
+At 100 % there is nothing left above the music, so over it the voice cannot be louder than that. Music, sounds, the timers' bell and
+the alarm do not move.
+
+**Night limit**: in the night hours (Settings → Screen) his voice goes no louder than the level chosen, 20 to 50 %. Turning the
+volume up over it, with the keys, the bar or your voice, lifts the limit until morning, and so does stopping an alarm (snoozing it
+does not). Off by default, and with night mode off there is no limit. Alarms, timers and urgent cards ring as always.
+
+<p align="center">
+<img src="images/settings-volume.png" width="400" alt="Settings, Volume: the volume of everything, the voice one step over it with Try it, and the night limit at 30 %"> <!-- state: settings-volume-night -->
+<img src="images/home-card-buttons.png" width="400" alt="The home with a card from an automation and its buttons to answer it"> <!-- state: home-card-buttons -->
+</p>
+
 ## 🔕 The control centre and do not disturb
 
 A pull from the top edge opens the control centre: Wi-Fi, AirPlay, the microphone, night mode, do not disturb and
@@ -333,10 +416,10 @@ a red "Microphone off" over the clock and Alfred's lamp, and the control centre'
 What you tell Alfred to remember ("remember that the boiler is in the cellar") is kept **on the device** and tidied
 at night; "forget that…" or one tap on More → Memories forgets a memory, another tap forgets everything. Alfred keeps
 only standing facts said by you (never what was done today, nor dates), and a name he heard only once waits under
-"To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Keep
-conversations).
+"To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Language
+and voice → Keep conversations).
 
-Alfred listens again by himself when his answer is a question. With **Settings → Conversation mode** (off by default)
+Alfred listens again by himself when his answer is a question. With **Settings → Language and voice → Conversation mode** (off by default)
 he also does after any other answer of Home Assistant he speaks (not after a reflex, which he answers by himself),
 for a few seconds and without the wake word, so you can go on talking; a
 window nobody speaks in closes without a sound. "Times in a row", shown under it while it is on (1 to 10, 3 at
@@ -360,6 +443,60 @@ Lists and calendars are Home Assistant's: "add milk to the shopping list" writes
 Assistant's own, Bring!, ...), and the home's next card reads your `calendar.*` calendars. Home Assistant page →
 "Lists and calendars" has a switch for each; all of them are used until you switch some off, and several lists make
 a section each on the Shopping page.
+
+## 🗓️ The agenda (preview)
+
+The page **Agenda** shows the appointments of today and the six days after, from Home Assistant's calendars: a title for
+each day, then the hour (or "all day"), what it is and whose calendar. It is read only and holds 40
+appointments at most; when there are more, a line at the end says so. One that lasts several days is on each of them, and one
+whose title the calendar keeps to itself is shown as "Busy".
+It opens with a touch on the home's card of the next appointment, or by voice, with no AI: "show the calendar", "open the
+calendar", "show my agenda" (Italian: "apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"). What there is on a
+day ("what do I have tomorrow?", "am I free on Friday evening?") is a question for your assistant, which reads the calendars
+with the tool `calendar_read` of `home-companion-brain`: from today on, at most 31 days at a time. The calendars need not be
+exposed to Assist. It can open the page too, for a sentence said in other words.
+
+The calendars are the ones chosen in *Lists and calendars* (none ticked: all of them), read every ten minutes. When Home
+Assistant does not answer, the page keeps the last appointments it had and says since when it has not been answering; after a restart without
+Home Assistant it says that it is not answering. Nothing of the calendars is written on the device. With *Only its own room*
+the page, and the notice set on it, are behind the PIN, and the assistant does not read the appointments; the home's card of the next appointment stays. The page is never shown on
+the remote screen.
+
+### An appointment by voice (preview)
+
+"Add the dentist on Thursday at three" is for your assistant (the AI), through the tool `calendar_add` of
+`home-companion-brain`. It never writes by itself: Alfred always asks first, with the weekday, the date, the hour and the
+calendar in the question (*Add "Dentist" on Thursday, January 7 at 15:00 to the calendar Family?*). Yes and No are on the
+screen, or said; without an answer in 45 seconds nothing is written. Once it is being
+written there is no Cancel: Alfred cannot take an appointment back. On a device held to its room the question takes the
+PIN instead of a yes.
+
+- It lasts an hour, or the whole day, unless you say when it ends. An appointment cannot be in the past, more than two years
+  away or longer than two weeks.
+- With several calendars that can be written, and none named, the assistant asks which one. A name that is not there is never
+  replaced by another calendar, and of two with the same name neither is chosen: give one another name in Home Assistant.
+- The device and Home Assistant must have the same time zone, or the appointment is refused.
+- When Home Assistant takes too long to answer, Alfred looks in the calendar: if the appointment is there, it was added; if not,
+  the card says that it is not known, and to look at the agenda. It is never sent twice.
+- It adds and nothing else: changing and deleting an appointment is done in Home Assistant.
+
+A calendar that Home Assistant can write in is needed: Google, CalDAV, or a **Local Calendar**, which needs no account. In Home
+Assistant: *Settings → Devices & services → Add integration → Local Calendar*, give it a name ("Family"), and it is there.
+Calendars that are read only (holidays, a subscribed address) show on the page, and an appointment is refused.
+
+### A notice before an appointment (preview)
+
+At the end of the page, **Notice before**: off (as it is at first), 5, 10, 15, 30 or 60 minutes; also in the browser panel, under
+the lists and calendars. A card with the hour and the title comes on the home, with the reminders' sound, and goes away with
+OK or five minutes after the start. Once for each appointment, never for the all-day ones. At night the card comes alone, the
+screen stays dark; with do not disturb, while an alarm rings or during a conversation there is no sound. After a restart, an
+appointment that is already near gets its card without a sound. One that is moved or cancelled takes its card away.
+
+In `settings.toml`: `agenda_notice = 10` (minutes; 0 or missing: off).
+
+<p align="center">
+<img src="images/agenda.png" width="400" alt="The agenda: today, tomorrow and the days after, each appointment with its hour and its calendar"> <!-- state: agenda -->
+</p>
 
 ## 📊 Home Assistant on the screen
 
@@ -425,7 +562,7 @@ controls come with a tap. On the Echo Show 5 there is the music only.
 
 ## 🎶 Music Assistant (preview)
 
-Switched on in **Settings → Music Assistant** (off by default, no restart), the device is one of
+Switched on in **Settings → Advanced → Music Assistant** (off by default, no restart), the device is one of
 [Music Assistant](https://www.music-assistant.io)'s players, alone or in a group with others, in time with them.
 Music Assistant finds it by itself. The first time a server wants to play, Alfred shows its name and asks: only a
 Yes touched on the screen lets it in, no answer is a no, and a server that got a no does not ask again for an hour.
@@ -446,6 +583,10 @@ turns the radio off, and a radio left paused (or a station that cannot be reache
 minutes. A stream that is a file, not a live station, plays once and ends. Not wanted at all: `enabled = false`
 in the `[radio]` section of `/etc/home-companion/home-companion.toml` takes the radio off the screen, the widgets
 and the browser panel.
+
+Radio or music can go off by itself (in preview): 30, 60 or 90 minutes on the Radio page, or by voice, for AirPlay's and Music
+Assistant's music too: "turn off the radio in half an hour", "leave the radio on" ("spegni la musica fra un'ora",
+"lascia accesa la radio"). The radio fades out; what is left is on the Radio and Music pages, with a cross to cancel it.
 
 By voice: **"radio"** right after the wake word plays the station heard last (else the first favourite); "play the
 radio", "change station", "turn off the radio" (in Italian "metti la radio", "cambia stazione", "spegni la radio")
@@ -507,7 +648,7 @@ over MCP, Alfred's agent under your AI and his voice pipeline. Nothing to type, 
 
 ## 🎛️ The Home Assistant page
 
-More → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
+Settings → Home Assistant is where the link is looked after. Choose the AI Alfred thinks with, the speech-to-text, the
 text-to-speech and the voice among those your Home Assistant has. **Model** says which model of that AI he uses and
 changes it: the list is the one Home Assistant offers, with the one it recommends first. An AI that gives no list
 (OpenAI: there the model is typed in Home Assistant) shows the one in use and the recommended one. Instructions, tools,

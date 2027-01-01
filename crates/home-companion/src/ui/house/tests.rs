@@ -178,6 +178,40 @@ fn a_yes_works_as_long_as_it_takes() {
     assert_eq!(c.take_closed().map(|x| x.via), Some("brain".into()));
 }
 
+/// An appointment cannot be put back: Cancel only while a no is still in time.
+#[test]
+fn no_cancel_for_what_cannot_be_put_back() {
+    let t0 = Instant::now();
+    let mut c = HouseCards::default();
+    ask(&mut c, 50);
+    c.takes_long(50);
+    c.for_good(50);
+    c.pending(50, 1_002_000);
+    assert!(c.ask.as_ref().unwrap().can_cancel(1_001_999));
+    assert!(!c.tick(t0, 1001.9));
+    assert!(c.tick(t0, 1002.0), "the button goes: drawn again");
+    assert!(!c.tick(t0, 1002.1), "once");
+    assert_eq!(c.cancel(1_002_100), Cancel::Nothing);
+    assert!(!c.clone().ask.unwrap().can_cancel(1_002_100));
+    let mut c = HouseCards::default();
+    ask(&mut c, 51);
+    c.for_good(51);
+    c.pending(51, 1_002_000);
+    assert_eq!(c.cancel(1_001_000), Cancel::No(51), "in time");
+    // Touched: it is written at once.
+    let mut c = HouseCards::default();
+    ask(&mut c, 52);
+    c.for_good(52);
+    assert_eq!(c.answer(1001.0, true), Some(52));
+    assert_eq!(c.cancel(1_001_001), Cancel::Nothing);
+    // A command has its Cancel to the end.
+    let mut c = HouseCards::default();
+    ask(&mut c, 53);
+    assert_eq!(c.answer(1001.0, true), Some(53));
+    assert!(c.ask.as_ref().unwrap().can_cancel(1_005_000));
+    assert_eq!(c.cancel(1_005_000), Cancel::Later);
+}
+
 /// A yes to a command for now is carried out in a moment: as before there were any for later.
 #[test]
 fn a_yes_for_now_does_not_wait_long() {
@@ -514,6 +548,11 @@ fn the_done_line() {
         "Scena: fatto"
     );
     assert_eq!(done_line("", Some("off"), "turn_off", &it), "spenta");
+    let created = |k: &str| (k == "house_state_created").then(|| "aggiunto".to_string());
+    assert_eq!(
+        done_line("Dentista", None, "create_event", &created),
+        "Dentista: aggiunto"
+    );
 }
 
 #[test]
@@ -565,5 +604,5 @@ fn what_rows_have_the_name() {
             "«Che ore sono?»   «Timer di 5 minuti»".to_string()
         )
     );
-    assert_eq!(r[6].2, "«Alfred, spegni lo schermo»");
+    assert_eq!(r[7].2, "«Alfred, spegni lo schermo»");
 }

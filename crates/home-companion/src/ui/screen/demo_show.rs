@@ -24,12 +24,10 @@ impl<S: Screen> Ui<S> {
                             title: Some(l.sample("ha_card_title_sample").into()),
                             text: l.sample("ha_card_text").into(),
                             icon: Some("mdi:washing-machine".into()),
-                            seconds: None,
                             // Shown only if a pose "laundry" was downloaded (none in the
                             // screenshots); `card-pose`: the character's own "satisfied".
                             pose: Some(if d.card_pose { "satisfied" } else { "laundry" }.into()),
-                            camera: None,
-                            quiet: false,
+                            ..Default::default()
                         }),
                         Instant::now(),
                     );
@@ -52,6 +50,83 @@ impl<S: Screen> Ui<S> {
                     },
                 ]);
             }
+            what if what.starts_with("home-card-") => {
+                use crate::ha::events::{CardButton, CardEvent, HaCard, NotFired};
+                let urgent = what == "home-card-urgent";
+                let words = l.sample("card_buttons").split('|');
+                let card = HaCard {
+                    id: Some("demo".into()),
+                    title: Some(
+                        l.sample(if urgent {
+                            "card_urgent_title"
+                        } else {
+                            "ha_card_title_sample"
+                        })
+                        .into(),
+                    ),
+                    text: l
+                        .sample(if urgent {
+                            "card_urgent_text"
+                        } else {
+                            "ha_card_text"
+                        })
+                        .into(),
+                    icon: Some("mdi:washing-machine".into()),
+                    urgent,
+                    buttons: words
+                        .filter(|_| !urgent)
+                        .enumerate()
+                        .map(|(i, w)| CardButton {
+                            id: i.to_string(),
+                            label: w.into(),
+                        })
+                        .collect(),
+                    ..Default::default()
+                };
+                let (now, cards) = (Instant::now(), &mut self.desk.borrow_mut().ha_cards);
+                cards.apply(CardEvent::Show(card), now);
+                if matches!(what, "home-card-asked" | "home-card-failed")
+                    && let Some(ask) = cards.ask(0, 1, now)
+                    && what == "home-card-failed"
+                {
+                    cards.answered(ask, Err(NotFired::Refused));
+                }
+            }
+            // The agenda's page is drawn once it is open ([`Ui::show_demo`]).
+            what if what.starts_with("agenda") => {
+                let mut a = self.agenda.borrow_mut();
+                a.lead = 10;
+                a.brain(true, DEMO_NOW as i64);
+                a.link(true, DEMO_NOW as i64);
+                a.more = what == "agenda-end";
+                a.items = Some(match what {
+                    "agenda-empty" => Vec::new(),
+                    _ => demo_agenda(l),
+                });
+                if what == "agenda-offline" {
+                    // Since 13:40.
+                    a.link(false, DEMO_NOW as i64 - 45 * 60);
+                }
+                drop(a);
+                self.show_agenda_notice();
+                self.show_agenda_tile(1);
+                self.screen.set_agenda_at_end(what == "agenda-end");
+                if what == "agenda-notice" {
+                    let start = DEMO_NOW as i64 + 35 * 60;
+                    let title = l.text("agenda_notice_card");
+                    let mut desk = self.desk.borrow_mut();
+                    desk.timers.clear();
+                    desk.ha_cards.apply(
+                        crate::ha::events::CardEvent::Show(crate::ha::events::HaCard {
+                            title: Some(title.replace("{t}", &local_hm(start).0)),
+                            text: l.sample("event_dentist").into(),
+                            icon: Some("mdi:calendar-clock".into()),
+                            ..Default::default()
+                        }),
+                        Instant::now(),
+                    );
+                }
+            }
             what if what.starts_with("camera-card") || what.starts_with("camera-page") => {
                 let title = l.sample(if what.ends_with("-long") {
                     "camera_title_long"
@@ -64,6 +139,14 @@ impl<S: Screen> Ui<S> {
                         title: Some(title.into()),
                         text: text.into(),
                         camera: Some("camera.front_door".into()),
+                        id: Some("door".into()),
+                        buttons: (l.sample("card_buttons").split('|'))
+                            .filter(|_| what.ends_with("-buttons"))
+                            .map(|w| crate::ha::events::CardButton {
+                                id: "demo".into(),
+                                label: w.into(),
+                            })
+                            .collect(),
                         ..Default::default()
                     }),
                     Instant::now(),
@@ -191,10 +274,7 @@ impl<S: Screen> Ui<S> {
                     title: Some(l.sample("ha_card_title_sample").into()),
                     text: l.sample("ha_card_text").into(),
                     icon: Some("mdi:washing-machine".into()),
-                    seconds: None,
-                    pose: None,
-                    camera: None,
-                    quiet: false,
+                    ..Default::default()
                 }),
                 Instant::now(),
             );
@@ -215,6 +295,16 @@ impl<S: Screen> Ui<S> {
                 .with_sample_hours(hour)
                 .with_sample_sun(DEMO_NOW as i64 / 86400, now),
         );
+    }
+
+    /// The music's timer, a while after it was set.
+    fn show_demo_music_off(&self, d: &Demo) {
+        if d.music_off {
+            self.show_music_timer(Some(crate::core::MusicOff {
+                minutes: 30,
+                left: 24,
+            }));
+        }
     }
 
     /// The radio's sample: the favourites, the first on air with a title (as the music too).
@@ -282,10 +372,10 @@ impl<S: Screen> Ui<S> {
             self.screen.set_intercom(Some(&w));
         }
         let w = |k: &str| l.text(k).to_string();
-        let minutes = 30 + (d.sunrise * 30.0) as u32;
+        let minutes = 30 + (d.sunrise.unwrap_or(0.0) * 30.0 + 0.01) as u32;
         let dawn = format!("{:02}:{:02}", 6 + minutes / 60, minutes % 60);
-        self.screen.set_sunrise(d.sunrise);
-        self.screen.set_clock(if d.sunrise > 0.0 {
+        self.screen.set_sunrise(d.sunrise.unwrap_or(0.0));
+        self.screen.set_clock(if d.sunrise.is_some() {
             &dawn
         } else if d.night {
             "23:48"
@@ -345,6 +435,8 @@ impl<S: Screen> Ui<S> {
                     on: true,
                     rung_minute: 0,
                     since: 0,
+                    skip: 0,
+                    station: None,
                 },
                 Alarm {
                     id: 2,
@@ -354,10 +446,28 @@ impl<S: Screen> Ui<S> {
                     on: false,
                     rung_minute: 0,
                     since: 0,
+                    skip: 0,
+                    station: None,
                 },
             ];
+            if d.alarm == "skipped" {
+                let mut all = crate::alarms::Alarms::from_list(std::mem::take(&mut desk.alarms));
+                all.quiet(1, DEMO_NOW as i64);
+                desk.alarms = all.list().to_vec();
+            }
             desk.ringing = vec![(eggs.clone(), "timer".into())];
-            if d.alarm == "rings" {
+            if d.alarm == "radio" {
+                let l = self.locale.borrow();
+                desk.alarms[0].station = samples::radio_favourites(&l).into_iter().next();
+            }
+            if d.alarm == "rings-radio" {
+                let l = self.locale.borrow();
+                desk.wakes_with = Some(crate::core::WakesWith {
+                    station: samples::radio_favourites(&l).remove(0).name,
+                    bell: false,
+                });
+            }
+            if d.alarm.starts_with("rings") {
                 desk.ringing = vec![("07:00".into(), "alarm".into())];
             }
             if d.alarm == "snoozed" {
@@ -451,6 +561,12 @@ impl<S: Screen> Ui<S> {
         if !d.player.is_empty() {
             self.demo_player(d.player);
         }
+        if d.night_cap {
+            self.voice_offset.set(1);
+            self.night_cap.set(30);
+            self.cap_lifted.set(true);
+            self.refresh_volume_more();
+        }
         if !d.room_lock.is_empty() {
             self.demo_room_lock(d.room_lock);
         }
@@ -503,6 +619,16 @@ impl<S: Screen> Ui<S> {
         );
         self.screen.set_setup_link(qr_image(&sample), "", false);
         self.show_demo_radio(&d, &l);
+        self.show_demo_music_off(&d);
+        if d.alarm == "end" {
+            self.screen.set_memories(&MemoriesView {
+                present: true,
+                ..Default::default()
+            });
+        }
+        if d.alarm == "morning" {
+            self.morning_card(l.sample("morning_text").to_string(), true);
+        }
         if let Some((rooms, last)) = d.intercom_home {
             *self.intercom.borrow_mut() = samples::intercom_home(&l, rooms, last);
         }
@@ -514,11 +640,60 @@ impl<S: Screen> Ui<S> {
             }
             self.refresh_sounds();
         }
-        self.screen.set_more_at_end(d.more_end);
-        self.screen.set_settings_at_end(d.settings_end);
         self.screen.set_timers_at_end(d.alarm == "end");
         if d.no_suspend {
             self.screen.set_suspend_shown(false);
+        }
+        if d.ha == 7 {
+            self.ha_linked.set(true);
+            self.ha_page.borrow_mut().attention = true;
+        }
+        if !d.recipe.is_empty() {
+            let s = |k: &str| l.sample(k).to_string();
+            let mut r = super::super::recipe::sample(
+                &s("recipe_title"),
+                &s("recipe_servings"),
+                &s("recipe_items"),
+                &s("recipe_steps"),
+            );
+            let step = match d.recipe {
+                "recipe-ingredients" => 0,
+                "recipe-step" => 2,
+                "recipe-step-timer" => 4,
+                "recipe-last" => r.steps.len(),
+                "recipe-finished" => r.steps.len() + 1,
+                _ => 3,
+            };
+            if matches!(d.recipe, "recipe-step-long" | "recipe-step-scroll") {
+                r.steps[2].text = s("recipe_long");
+            }
+            if d.recipe == "recipe-step-scroll" {
+                // As many characters, wider: more than the page has room for.
+                r.steps[2].text = r.steps[2].text.to_uppercase();
+            }
+            if d.recipe == "recipe-step-timer" {
+                let name = l.text("recipe_timer_name").replace("{i}", "4");
+                let mut desk = self.desk.borrow_mut();
+                desk.timers = vec![TimerView {
+                    id: "local-1".into(),
+                    name: name.replace("{title}", &r.title),
+                    left: "09:32".into(),
+                    fraction: 0.6,
+                    paused: false,
+                    due_unix: DEMO_NOW + 572.0,
+                }];
+            }
+            if d.recipe == "recipe-ingredients" {
+                let names = l.sample("list_names").split('|').take(2);
+                let lists = names.map(|n| ShopList {
+                    entity: "todo.groceries".into(),
+                    name: n.trim().into(),
+                    items: Vec::new(),
+                });
+                self.desk.borrow_mut().shopping = Some(lists.collect());
+            }
+            let timer = (d.recipe == "recipe-step-timer").then_some("local-1");
+            self.recipe_demo(r, step, timer);
         }
         self.refresh_desk();
         // The widget on the demo's page (as if swiped there).
@@ -614,6 +789,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_cards(&shown);
             // The widget in the slots these cards leave (refresh_home is skipped for them).
             *self.card_kinds.borrow_mut() = shown.iter().map(|c| c.kind).collect();
+            self.cards_slots.set(shown.iter().map(|c| c.slots()).sum());
             self.refresh_widget();
         }
         if d.notice {
@@ -644,6 +820,11 @@ impl<S: Screen> Ui<S> {
         self.screen.set_still(true);
         if let Some((clip, _)) = d.frame {
             self.demo_clip(clip);
+        }
+        if let Some(at) = d.sunrise {
+            self.demo_clip("sleeping");
+            self.sunrise.hold(at);
+            self.sunrise_cut();
         }
         if d.starting {
             // The start-up screen: as `show` draws it while the loading animation plays.
@@ -728,7 +909,7 @@ impl<S: Screen> Ui<S> {
             self.screen.set_later(&v);
             self.screen.set_scheduled_at_end(d.scheduled == "end");
         }
-        if matches!(d.page, "poses" | "settings") {
+        if matches!(d.page, "poses" | "advanced") {
             self.render_poses_demo();
         }
         if d.page == "ha" || d.page == "ha-pick" {
@@ -909,6 +1090,10 @@ impl<S: Screen> Ui<S> {
             }
             "city" => self.refresh_city(),
             "notes" | "reminders" => self.refresh_notes(),
+            agenda_ui::PAGE => {
+                self.refresh_notes();
+                self.refresh_agenda();
+            }
             "to-check" => self.refresh_to_check(),
             "intercom" => self.refresh_intercom_page(),
             "radio" => self.refresh_radio(),
@@ -1063,8 +1248,9 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_done_from_ask(d.house_from_ask);
             }
             2 => {
-                let question = match d.room_lock {
-                    "" => "house_question",
+                let question = match (d.v02, d.room_lock) {
+                    ("agenda-confirm", _) => "agenda_question",
+                    (_, "") => "house_question",
                     _ => "house_pin_question",
                 };
                 self.screen.set_ask(true, l.sample(question), "", 0.62);

@@ -98,6 +98,7 @@ export component PageHeader inherits Rectangle {
 // link and first-start pages). Right-aligned in its own width.
 export component CornerClock inherits Rectangle {
     in property <string> clock;
+    in property <color> ink: Theme.text-2;
     width: 240px;
     height: 64px;
     if Status.wifi-level >= 0 && root.clock != "": Icon {
@@ -106,7 +107,7 @@ export component CornerClock inherits Rectangle {
         width: 28px;
         height: 28px;
         source: Status.wifi-icon(Status.wifi-level, false);
-        color: Status.wifi-level == 0 ? Theme.danger : Theme.text-2;
+        color: Status.wifi-level == 0 ? Theme.danger : root.ink;
     }
     corner-text := Text {
         x: parent.width - self.width;
@@ -115,7 +116,7 @@ export component CornerClock inherits Rectangle {
         text: root.clock;
         font-family: "Inter Tnum";
         font-size: Fit.text(28px);
-        color: Theme.text-2;
+        color: root.ink;
         vertical-alignment: center;
     }
 }
@@ -184,7 +185,7 @@ export component Row inherits Rectangle {
         source: root.icon;
         color: Theme.text-2;
     }
-    Text {
+    label-text := Text {
         x: root.icon.width > 0 ? 72px : 28px;
         // A choice has nothing but its check at the end: long names (a model's) keep the rest.
         width: parent.width - self.x - (root.kind == "check" && root.value == "" ? 72px : 140px);
@@ -199,7 +200,8 @@ export component Row inherits Rectangle {
         : root.switch || root.kind == "busy" ? 116px : 64px;
     if root.value != "": Text {
         x: parent.width - root.end - self.width;
-        width: min(self.preferred-width, 320px);
+        // What the label leaves, on a row that is wide enough for more than 320 px.
+        width: min(self.preferred-width, max(320px, parent.width - label-text.x - label-text.preferred-width - root.end - 24px));
         height: parent.height;
         text: root.value;
         font-size: Fit.text(24px);

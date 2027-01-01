@@ -47,6 +47,48 @@ impl Brain {
                 &[],
             ),
         });
+        if (self.hub.get()).is_some_and(|h| h.subscribers_of("timer_change") > 0) {
+            v.push(ToolSpec {
+                name: "timer_change",
+                description: "Change a timer that is there on the device: action add ('aggiungi 5 minuti al \
+                              timer della pasta', '5 more minutes') or take ('togli due minuti al timer') \
+                              with seconds; pause; resume. name: as the user said it; omit it for the one \
+                              that rings first. Say the result, with the time left. Never timer_cancel \
+                              followed by a new timer for this.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": crate::alarms::CHANGES},
+                        "seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "with add and take"},
+                        "name": {"type": "string", "description": "the timer's name, when the user said one"}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
+        if (self.hub.get()).is_some_and(|h| h.subscribers_of("alarms") > 0) {
+            v.push(ToolSpec {
+                name: "alarms",
+                description: "The alarms that are on the device (a new one: alarm). action list: which are \
+                              on and when they ring next; cancel: the one at time ('togli la sveglia \
+                              delle 7'; one that repeats only skips its next time); skip_next: the next \
+                              one does not ring, once ('salta la prossima sveglia'); skip_tomorrow: all of tomorrow's do not ring \
+                              ('domani non svegliarmi'); stop: what was ringing when the \
+                              user began to talk is over ('sono sveglio', 'spegni la sveglia'); without \
+                              it, or snooze, it rings again; snooze: what was \
+                              ringing when the user began to talk rings again in minutes ('ancora 20 \
+                              minuti', 'lasciami dormire un'altra mezz'ora'; without minutes, as long as \
+                              usual). When two alarms may be meant, list and ask. Always say the result, \
+                              with the time and the day.",
+                parameters: obj(
+                    json!({
+                        "action": {"type": "string", "enum": crate::alarms::ACTIONS},
+                        "time": {"type": "string", "description": "with cancel: HH:MM, 24 hours"},
+                        "minutes": {"type": "integer", "minimum": 1, "maximum": crate::alarms::MAX_SNOOZE, "description": "with snooze"}
+                    }),
+                    &["action"],
+                ),
+            });
+        }
         v.push(ToolSpec {
             name: "do_not_disturb",
             description: "Do not disturb on the device: no sounds, no announcements, a dim screen, the \
@@ -65,12 +107,14 @@ impl Brain {
             name: "alarm",
             description: "Set an alarm clock on the device: 'svegliami alle 7', 'metti una sveglia alle \
                           14:15'. It rings on the device and shows on the home. days: '' (once, the next \
-                          time that hour comes), 'weekdays', 'weekend' or 'every_day'. Not for reminders \
+                          time that hour comes), 'weekdays', 'weekend' or 'every_day'. radio: true only when the \
+                          user wants to wake with the radio ('svegliami alle 7 con la radio'). Not for reminders \
                           with a text (schedule) nor for durations (timer).",
             parameters: obj(
                 json!({
                     "time": {"type": "string", "description": "HH:MM, 24 hours"},
-                    "days": {"type": "string", "enum": ["once", "weekdays", "weekend", "every_day"]}
+                    "days": {"type": "string", "enum": ["once", "weekdays", "weekend", "every_day"]},
+                    "radio": {"type": "boolean"}
                 }),
                 &["time"],
             ),
@@ -100,18 +144,66 @@ impl Brain {
             parameters: obj(json!({}), &[]),
         });
         v.push(ToolSpec {
+            name: "recipe",
+            description: "A recipe on the device's screen, one step at a time, read aloud by the \
+                          device: 'dammi la ricetta del risotto', 'how do I make pancakes', 'guide me \
+                          through a carbonara'. action show: write the whole recipe yourself, in the \
+                          user's language, and call this once. Amounts as text ('320 g', 'a pinch'). \
+                          Many short steps, each better under 150 characters, one thing to do in each, plain sentences without numbers \
+                          in front. A step whose text says a time ('cook for 9-10 minutes') has them in \
+                          minutes too: the device makes a timer of them. Then say only the sentence in `say`: never read out ingredients or steps. A new \
+                          recipe takes the place of the one open. action next or back: the step after or \
+                          before the one on the screen ('what now?', 'and then?', 'the step before'); \
+                          never call show again to change step. action close: takes it off the \
+                          screen. Over a limit it answers with an error: shorten and call again.",
+            parameters: obj(
+                json!({
+                    "action": {"type": "string", "enum": ["show", "next", "back", "close"]},
+                    "title": {"type": "string", "description": "with show: the dish, at most 60 characters"},
+                    "servings": {"type": "string", "description": "for how many ('4 people'), at most 20 characters"},
+                    "ingredients": {
+                        "type": "array",
+                        "description": "with show: from 1 to 30",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "description": "at most 60 characters"},
+                                "amount": {"type": "string", "description": "at most 24 characters; omit when it does not matter"}
+                            },
+                            "required": ["name"]
+                        }
+                    },
+                    "steps": {
+                        "type": "array",
+                        "description": "with show: from 1 to 24, in order",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": {"type": "string", "description": "at most 400 characters, better under 150"},
+                                "minutes": {"type": "integer", "description": "for the step's timer: the minutes its text says (the lower number of a range), up to 600; 0 when it says none"}
+                            },
+                            "required": ["text", "minutes"]
+                        }
+                    }
+                }),
+                &["action"],
+            ),
+        });
+        v.push(ToolSpec {
             name: "radio",
             description: "The device's internet radio. action play: a station by name ('metti Radio \
                           Example', 'play Jazz Example'): the user's favourite stations first, then \
                           the public station directory (not added to the favourites); without a name \
                           ('metti la radio', 'turn on the radio') the one heard last. action stop: \
                           the radio off. action status: what is playing and the favourites, to \
-                          answer 'cosa sta suonando?'. Only when the user asked for the radio or a \
+                          answer 'cosa sta suonando?'. action timer: whatever music plays goes off in \
+                          minutes ('spegni la radio fra 45 minuti'), 0 = it stays on. Only when the user asked for the radio or a \
                           station; never home_control or media players for this. Say the result in \
                           a few words.",
             parameters: obj(
                 json!({
-                    "action": {"type": "string", "enum": ["play", "stop", "status"]},
+                    "action": {"type": "string", "enum": ["play", "stop", "status", "timer"]},
+                    "minutes": {"type": "integer", "minimum": 0, "maximum": crate::radio::MAX_TIMER_MINUTES, "description": "with timer"},
                     "name": {"type": "string", "description": "the station's name as the user said it; omit for the last one heard"}
                 }),
                 &["action"],
@@ -226,6 +318,8 @@ impl Brain {
                 ),
             });
             v.push(planned::spec());
+            v.push(calendars::spec());
+            v.push(calendars::read_spec());
         }
         v
     }

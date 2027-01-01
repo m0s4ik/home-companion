@@ -168,6 +168,7 @@ fn the_card_shows_the_picture_and_a_touch_its_page() {
 fn ok_on_the_card_and_on_the_page() {
     let d = Door::new("ok", picture(480, 270));
     d.card("Someone rang");
+    d.ui.cards_settled();
     // Bottom right of the card.
     tap_on(&d.ui.screen, COLUMN + WIDTH - 60.0, CARDS + 188.0 - 40.0);
     assert_eq!((d.page().as_str(), d.oks()), ("home", 1));

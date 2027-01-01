@@ -708,11 +708,71 @@ fn the_radio_by_a_reflex() {
     let _ = std::fs::remove_dir_all(&favs.dir);
 }
 
+/// "Spegni la musica fra mezz'ora": the music goes off by itself, another station keeps the time,
+/// "lascia accesa la radio" takes it away; with nothing that plays the answer says so.
+#[test]
+fn the_music_goes_off_after_a_while() {
+    let answer = |ui: &[UiCommand]| {
+        let last = ui.iter().rev().find_map(|c| match c {
+            UiCommand::Answer(a) if !a.is_empty() => Some(a.clone()),
+            _ => None,
+        });
+        last.unwrap_or_default()
+    };
+    let phrase = "spegni la musica fra mezz'ora";
+    let (ui, _, _) = reflex_run_radio(phrase, 1.0, None, None, |_| {});
+    assert_eq!(answer(&ui), "Non sta suonando niente.");
+    let (ui, _, _) = reflex_run_radio("lascia accesa la radio", 1.0, None, None, |_| {});
+    assert_eq!(answer(&ui), "Non sta suonando niente.");
+
+    // A minute of the timer lasts 1.2 s in these runs.
+    let favs = radio_setup("timer", &["Example FM", "Jazz Example"]);
+    let made = favs.made.clone();
+    let radio = || made.lock().unwrap().clone().unwrap();
+    let sounds = |r: &home_companion::radio::Radio| r.status().is_some_and(|s| s.sounding());
+    let (ui, _, _) = reflex_run_radio("radio", 1.0, None, Some(&favs), |tx| {
+        let timer = |minutes| {
+            let (done, said) = mpsc::channel();
+            tx.send(CoreEvent::MusicTimer(minutes, done)).unwrap();
+            said.recv_timeout(Duration::from_secs(5)).unwrap()
+        };
+        let r = radio();
+        while !sounds(&r) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Taken away: it plays on.
+        assert!(timer(Some(1)) && timer(None));
+        std::thread::sleep(Duration::from_millis(1600));
+        assert!(sounds(&r), "nothing stops it");
+        // The next station keeps the time.
+        assert!(timer(Some(1)));
+        let t0 = std::time::Instant::now();
+        let next = home_companion::radio::Command::Next;
+        tx.send(CoreEvent::Ui(UiEvent::Radio(next))).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(sounds(&r) && r.status().unwrap().station.name == "Jazz Example");
+        while r.is_on() && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let took = t0.elapsed().as_secs_f32();
+        assert!((1.0..2.0).contains(&took), "off after {took} s");
+        assert!(!timer(Some(1)), "nothing plays");
+    });
+    assert!(
+        ui.contains(&UiCommand::Radio(home_companion::radio::Event::Status(
+            None
+        )))
+    );
+    radio().shutdown();
+    let _ = std::fs::remove_dir_all(&favs.dir);
+}
+
 /// The body's words in Italian, the rest as it is.
 fn in_italian() -> CoreConfig {
     CoreConfig {
         locales_dir: locale::repo_locales(),
         language: "it".into(),
+        music_minute: Duration::from_millis(1200),
         ..Default::default()
     }
 }
@@ -1728,6 +1788,11 @@ fn the_radio_is_the_music_until_airplay_starts() {
         .expect("the radio on the music page, named by the station");
     assert!(n.playing);
     assert!(sounding(true));
+    // The last one heard, once it is heard: "playing" is told from the connection on.
+    let t0 = std::time::Instant::now();
+    while settings.radio_last().is_none() && t0.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(
         settings.radio_last().unwrap().url,
         "http://radio.example/live"

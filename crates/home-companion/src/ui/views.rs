@@ -6,8 +6,8 @@
 /// A card of the home's middle band (cards.rs picks them).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardView {
-    /// "status", "reminder" (due, with OK), "timer", "more", "alarm", "upcoming" (the next
-    /// reminder), "shopping", "music", "answer".
+    /// "status", "reminder" (due, with OK), "briefing" (the good morning), "timer", "more", "alarm", "upcoming" (the next
+    /// reminder), "event" (the next appointment), "shopping", "music", "answer", "recipe" (the one left open).
     pub kind: &'static str,
     pub title: String,
     pub text: String,
@@ -16,8 +16,14 @@ pub struct CardView {
     pub paused: bool,
     /// A card of Home Assistant with a camera: a touch opens its page.
     pub camera: bool,
-    /// Two places high, the camera's picture beside its words.
+    /// Two places high: the camera's picture beside its words, or its buttons under them.
     pub tall: bool,
+    /// The camera's picture is on it (one card at a time).
+    pub picture: bool,
+    /// The words on its buttons, in place of the OK; drawn when it is `tall`.
+    pub buttons: Vec<String>,
+    /// The one touched, while Home Assistant is told: none answers to a finger meanwhile.
+    pub asked: Option<usize>,
 }
 
 impl CardView {
@@ -45,6 +51,8 @@ pub struct AlarmLineView {
     pub time: String,
     pub days: String,
     pub on: bool,
+    /// The time it does not ring ("Skipped Friday"; "" = none).
+    pub skipped: String,
     /// Not the alarm itself but its next ringing, snoozed: what to cancel ("" = an alarm).
     pub snoozed: String,
 }
@@ -53,6 +61,8 @@ pub struct AlarmLineView {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsView {
     pub language_name: String,
+    /// The row Language and voice: "English · answers: normal".
+    pub voice_summary: String,
     pub brains: String,
     pub ha_status: String,
     pub version: String,
@@ -61,6 +71,20 @@ pub struct SettingsView {
     pub night_on: bool,
     pub night_start: u32,
     pub night_end: u32,
+}
+
+/// Settings → Volume, under the device's own (state/settings.slint).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VolumeMoreView {
+    pub voice_label: String,
+    pub voice: String,
+    pub test_label: String,
+    pub test: String,
+    pub cap_label: String,
+    pub cap_to: String,
+    pub cap: u8,
+    pub note: String,
+    pub summary: String,
 }
 
 /// Settings → Info, updates, in the screen's words.
@@ -122,7 +146,7 @@ pub struct PinView {
     pub why: (String, String),
 }
 
-/// Settings → Only its own room as the screen draws it.
+/// Settings → Advanced → Only its own room as the screen draws it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RoomLockView {
     /// "off", "on", "new" (the PIN the first time), "again".
@@ -290,7 +314,7 @@ pub struct MusicView {
     pub no_previous: bool,
 }
 
-/// Settings → Music Assistant and its row (screen/player_ui.rs).
+/// Settings → Advanced → Music Assistant and its row (screen/player_ui.rs).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlayerView {
     pub on: bool,
@@ -338,5 +362,26 @@ pub struct MemoriesView {
     pub events: Vec<(String, String)>,
 }
 
-/// A row of Settings → Poses: name, label, value (its size), installed, being downloaded.
+/// A row of Settings → Advanced → Poses: name, label, value (its size), installed, being downloaded.
 pub type PoseRowData = (String, String, String, bool, bool);
+
+/// The recipe's page (screen/recipe_ui.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RecipeView {
+    pub title: String,
+    /// "ingredients", "step" or "finished".
+    pub view: &'static str,
+    /// For how many, and what a tap on an ingredient does.
+    pub about: String,
+    /// (name, amount, on the shopping list).
+    pub rows: Vec<(String, String, bool)>,
+    /// There is a shopping list to put them on.
+    pub can_add: bool,
+    /// The ingredients lead back to a step.
+    pub begun: bool,
+    /// "Step 3 of 8", its text, how far (0 to 1), the last one.
+    pub count: String,
+    pub text: String,
+    pub progress: f32,
+    pub last: bool,
+}

@@ -25,6 +25,8 @@ pub struct Locale {
     /// From Sunday.
     pub days: Vec<String>,
     pub months: Vec<String>,
+    date: String,
+    day_month: String,
     text: BTreeMap<String, String>,
     sample: BTreeMap<String, String>,
     /// Keys this language lacks, shown in English ("text.key", "sample.key").
@@ -42,9 +44,20 @@ impl Locale {
         self.sample.get(key).map_or(key, String::as_str)
     }
 
-    /// "Tuesday 3 November" (as the locale writes the names) (day of week from Sunday = 0, month from 0).
+    /// "Tuesday 3 November", in the order the locale's `date` gives (day of week from Sunday = 0,
+    /// month from 0).
     pub fn date(&self, weekday: usize, day: u32, month: usize) -> String {
-        format!("{} {day} {}", self.days[weekday % 7], self.months[month % 12])
+        self.date
+            .replace("{weekday}", &self.days[weekday % 7])
+            .replace("{day}", &day.to_string())
+            .replace("{month}", &self.months[month % 12])
+    }
+
+    /// "3 November", in the order the locale's `day_month` gives (month from 0).
+    pub fn day_month(&self, day: u32, month: usize) -> String {
+        self.day_month
+            .replace("{day}", &day.to_string())
+            .replace("{month}", &self.months[month % 12])
     }
 }
 
@@ -55,8 +68,20 @@ struct Raw {
     name: String,
     days: Vec<String>,
     months: Vec<String>,
+    #[serde(default = "date_order")]
+    date: String,
+    #[serde(default = "day_month_order")]
+    day_month: String,
     text: BTreeMap<String, String>,
     sample: BTreeMap<String, String>,
+}
+
+fn date_order() -> String {
+    "{weekday} {day} {month}".into()
+}
+
+fn day_month_order() -> String {
+    "{day} {month}".into()
 }
 
 fn read(dir: &Path, code: &str) -> Result<Raw, String> {
@@ -77,6 +102,14 @@ pub fn load(dir: &Path, code: &str) -> Result<Locale, Vec<String>> {
     }
     if raw.months.len() != 12 {
         errors.push(format!("months: {} names, 12 needed", raw.months.len()));
+    }
+    for (what, order, needed) in [
+        ("date", &raw.date, &["{weekday}", "{day}", "{month}"][..]),
+        ("day_month", &raw.day_month, &["{day}", "{month}"][..]),
+    ] {
+        for part in needed.iter().filter(|p| !order.contains(**p)) {
+            errors.push(format!("{what}: {part} is missing"));
+        }
     }
     let mut raw = raw;
     let mut missing = Vec::new();
@@ -104,13 +137,15 @@ pub fn load(dir: &Path, code: &str) -> Result<Locale, Vec<String>> {
             Err(e) => errors.push(e),
         }
     }
-    let all = std::iter::once(("name".to_string(), &raw.name))
+    let all = [("name", &raw.name), ("date", &raw.date), ("day_month", &raw.day_month)]
+        .into_iter()
+        .map(|(what, s)| (what.to_string(), s))
         .chain(raw.days.iter().map(|d| ("days".to_string(), d)))
         .chain(raw.months.iter().map(|m| ("months".to_string(), m)))
         .chain(raw.text.iter().map(|(k, v)| (format!("text.{k}"), v)))
         .chain(raw.sample.iter().map(|(k, v)| (format!("sample.{k}"), v)));
     for (what, s) in all {
-        if let Some(c) = s.chars().find(|c| !character::printable(*c)) {
+        if let Some(c) = s.chars().find(|c| !character::printable_in(code, *c)) {
             errors.push(format!("{what}: character {c:?} (U+{:04X}) is not in the screen fonts", c as u32));
         }
     }
@@ -122,6 +157,8 @@ pub fn load(dir: &Path, code: &str) -> Result<Locale, Vec<String>> {
         name: raw.name,
         days: raw.days,
         months: raw.months,
+        date: raw.date,
+        day_month: raw.day_month,
         text: raw.text,
         sample: raw.sample,
         missing,
@@ -189,7 +226,16 @@ mod tests {
         let it = load(&repo_locales(), "it").unwrap();
         assert_eq!(it.text("talk"), "Parla");
         assert_eq!(it.date(2, 3, 10), "martedì 3 novembre");
+        assert_eq!(it.day_month(3, 10), "3 novembre");
         assert_eq!(load_or_english(&repo_locales(), "xx").unwrap().code, "en");
+    }
+
+    #[test]
+    fn japanese_dates_and_signs() {
+        let ja = load(&repo_locales(), "ja").unwrap();
+        assert_eq!(ja.text("settings"), "設定");
+        assert_eq!(ja.date(4, 31, 11), "12月31日 木曜日");
+        assert_eq!(ja.day_month(31, 11), "12月31日");
     }
 
     #[test]

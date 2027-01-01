@@ -684,7 +684,7 @@ setInterval(() => { for (const c of document.querySelectorAll('.scr .clock')) c.
 
 const SECTIONS = [['home', 'panel_tab_home', 'grid'], ['plancia', 'panel_tab_board', 'board'], ['schermo', 'panel_tab_screen', 'screen'],
   ['spesa', 'panel_tab_shopping', 'shopping'], ['impostazioni', 'panel_tab_settings', 'sliders']];
-const GROUPS = ['screen', 'voice', 'lists'];
+const GROUPS = ['voice', 'volume', 'screen', 'lists'];
 // The addresses of the panel before v6.
 const OLD = { widgets: 'home', shopping: 'spesa', settings: 'impostazioni', access: 'impostazioni/access',
   accessi: 'impostazioni/access', ordine: 'home', aggiungi: 'home', menu: 'home' };

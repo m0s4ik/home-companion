@@ -17,20 +17,18 @@ impl Core {
                 Phase::Home | Phase::Offline | Phase::Error => {
                     self.start_conversation(Trigger::Talk)
                 }
-                Phase::Ringing => {
-                    self.stop_bell();
-                    self.start_conversation(Trigger::Talk);
-                }
+                Phase::Ringing => self.talk_over_the_bell(Trigger::Talk),
                 _ => {}
             },
             UiEvent::Stop => {
+                self.rang_heard(by::TOUCH);
                 let trigger = self.conv.as_ref().map(|c| c.trigger);
                 if stop_is_a_false_wake(self.phase, trigger) {
                     // Andrea, 2026-11-15: Stop right after the wake word means it woke by mistake.
                     log::info!(event = "false_wake", via = "stop"; "Stop while listening after the wake word: a false alarm");
                     self.on_false_wake("stop");
                 } else {
-                    self.on_stop();
+                    self.on_stop(by::TOUCH);
                 }
             }
             UiEvent::FalseWake => self.on_false_wake("button"),
@@ -49,7 +47,7 @@ impl Core {
             UiEvent::MessageOk(_) => {
                 if !self.ringing.is_empty() {
                     log::info!(event = "bell_stopped", by = "ok"; "bell stopped (OK)");
-                    self.stop_bell();
+                    self.stop_ringing(by::TOUCH);
                 }
             }
             UiEvent::Language(code) => {
@@ -81,6 +79,17 @@ impl Core {
                 log::info!(event = "conversation_max", times = n; "conversation mode: {n} in a row at most");
                 self.follow_up_max = n;
             }
+            UiEvent::VoiceOffset(steps) => {
+                log::info!(event = "voice_offset", steps = steps; "his voice: {steps:+} steps from the volume");
+                if let Some(v) = &mut self.d.volume {
+                    v.set_voice_steps(steps);
+                }
+            }
+            UiEvent::NightCap(percent) => {
+                log::info!(event = "night_cap", percent = percent; "his voice at night: {percent}% at most (0: as by day)");
+                self.night_cap = percent;
+                self.hold_for_the_night();
+            }
             UiEvent::ControlTile(k) => self.on_control_tile(&k),
             UiEvent::MusicToggle if self.radio_is_music() => {
                 self.radio_command(crate::radio::Command::Toggle)
@@ -95,6 +104,9 @@ impl Core {
             UiEvent::Sounds(c) => self.sounds_command(c),
             UiEvent::Player(e) => self.sendspin_from_screen(e),
             UiEvent::MusicToggle => self.on_music_toggle(),
+            UiEvent::MusicTimer(minutes) => {
+                self.set_music_timer(minutes);
+            }
             UiEvent::MusicNext => self.music_remote(crate::airplay::Remote::Next),
             UiEvent::HouseDone => self.on_house_done(),
             UiEvent::SentenceDone(conv) => self.on_sentence_done(conv),
@@ -138,29 +150,47 @@ impl Core {
                 self.refresh_rows(true);
             }
             UiEvent::TimerCancel(id) => {
+                let snoozed = self.d.timers.snoozed().into_iter().find(|s| s.id == id);
                 if self.d.timers.cancel(&id).is_some() {
+                    if let Some(s) = snoozed {
+                        self.tell_alarm(&s.time, AlarmFact::Stopped { by: by::TOUCH });
+                    }
                     log::info!(event = "timer_cancelled", id = id.as_str(), by = "touch"; "timer {id} cancelled (touch)");
                 }
                 self.refresh_rows(true);
             }
             UiEvent::Snooze => self.snooze(),
+            UiEvent::RecipeState { open, timer } => self.recipe_state(open, timer),
+            UiEvent::RecipeSay { words, step } => self.recipe_say(words, step),
+            UiEvent::RecipeQuiet => self.recipe_quiet(),
+            UiEvent::RecipeTimer {
+                step,
+                seconds,
+                name,
+            } => {
+                let now = self.now();
+                let id = self.d.timers.start_local(Some(name), seconds, now);
+                log::info!(event = "timer_started", id = id.as_str(), seconds = seconds, by = "recipe"; "timer {id}: {seconds} s (recipe)");
+                // Before its row, which the screen looks for by this id.
+                self.ui(UiCommand::RecipeTimer { step, id });
+                self.refresh_rows(true);
+            }
             UiEvent::Alarms(m) => {
                 log::info!(event = "alarm_manner"; "alarms: {m:?}");
                 self.watch.manner = m;
             }
-            UiEvent::AlarmSave(h, m, days) => {
-                let id = self.d.alarms.add(h, m, days);
-                log::info!(event = "alarm_set", id = id, days = days; "alarm {h:02}:{m:02} set");
-                self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
+            UiEvent::AlarmSave(h, m, days, sound) => {
+                self.set_alarm((h, m), days, sound, "screen");
             }
             UiEvent::AlarmToggle(id, on) => {
                 self.d.alarms.set_on(id, on);
                 let time = (self.d.alarms.list().iter().find(|a| a.id == id)).map(|a| a.time());
                 if let Some(time) = time.filter(|_| !on) {
-                    self.drop_snoozed(&time);
+                    self.drop_snoozed(&time, by::TOUCH);
                 }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
+            UiEvent::AlarmsBack(undo) => self.alarms_back(undo),
             UiEvent::NextReminder(at) => self.watch.reminder = at,
             UiEvent::Notice(on) => {
                 self.noticing = on;
@@ -168,7 +198,7 @@ impl Core {
             }
             UiEvent::AlarmDelete(id) => {
                 if let Some(a) = self.d.alarms.remove(id) {
-                    self.drop_snoozed(&a.time());
+                    self.drop_snoozed(&a.time(), by::TOUCH);
                 }
                 self.ui(UiCommand::Alarms(self.d.alarms.list().to_vec()));
             }
@@ -196,18 +226,10 @@ impl Core {
                 }
             }
             UiEvent::Say(text) => {
-                if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
-                    self.cue("success");
-                }
-                if let Some(v) = &self.d.voice
-                    && !self.dnd(now_unix())
-                {
-                    let id = self.next_voice_id;
-                    self.next_voice_id += 1;
-                    v.say(id, &text, self.ha.is_connected());
-                    self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
-                }
+                let quiet = self.dnd(now_unix());
+                self.say_of_the_screen(&text, quiet);
             }
+            UiEvent::SayAnyway(text) => self.say_of_the_screen(&text, false),
             UiEvent::Failed => {
                 if !self.speaker_busy()
                     && !matches!(self.phase, Phase::Speaking | Phase::Ringing)
@@ -226,6 +248,27 @@ impl Core {
                     log::info!("card sound muted (do not disturb)");
                 } else if !self.speaker_busy() {
                     self.cue("reminder");
+                }
+            }
+            UiEvent::CardSound { doorbell, urgent } => {
+                let cue = match (doorbell, urgent) {
+                    (true, _) => "doorbell",
+                    (_, true) => "urgent",
+                    _ => "reminder",
+                };
+                // An alarm is never covered, by nothing.
+                if self.phase == Phase::Ringing || self.bell.is_some() || self.radio_wakes() {
+                    log::info!("card sound muted (the bell rings)");
+                } else if urgent {
+                    if let Some(clip) = self.clip(cue) {
+                        // At the volume of the device, the night's cap left out.
+                        self.d.player.for_rest().play(&clip);
+                        self.summary.cues.push(cue);
+                    }
+                } else if self.dnd(now_unix()) {
+                    log::info!("card sound muted (do not disturb)");
+                } else if !self.speaker_busy() {
+                    self.cue(cue);
                 }
             }
             UiEvent::Screenshot => {
@@ -305,6 +348,19 @@ impl Core {
         }
         self.ui(UiCommand::Resumed);
         self.refresh_rows(true);
+    }
+
+    /// The words of a [`UiEvent::Say`]: the success sound now, the words when they come, or not (`quiet`).
+    fn say_of_the_screen(&mut self, text: &str, quiet: bool) {
+        if !self.speaker_busy() && !matches!(self.phase, Phase::Speaking | Phase::Ringing) {
+            self.cue("success");
+        }
+        if let Some(v) = self.d.voice.as_ref().filter(|_| !quiet) {
+            let id = self.next_voice_id;
+            self.next_voice_id += 1;
+            v.say(id, text, self.ha.is_connected());
+            self.say_wait = Some((id, Instant::now() + Duration::from_secs(6)));
+        }
     }
 
     /// A notice about the question said aloud ("Chiudo la tapparella.", "Va bene, lascio

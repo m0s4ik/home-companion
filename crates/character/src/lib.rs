@@ -261,6 +261,8 @@ pub struct Animation {
     pub pause: f32,
     /// x0, y0, x1, y1 in the pose pictures: where the frames are drawn (scaled to fill it).
     pub rect: [f32; 4],
+    /// The figure without its plate, frame by frame of the whole sheet (`cut`).
+    pub cut: Option<PathBuf>,
 }
 
 impl Animation {
@@ -425,6 +427,8 @@ pub struct RawAnimation {
     #[serde(default)]
     pub pause: f32,
     pub rect: [f32; 4],
+    #[serde(default)]
+    pub cut: Option<String>,
 }
 
 impl RawAnimation {
@@ -432,13 +436,15 @@ impl RawAnimation {
     pub fn named(&self, name: &str, file: PathBuf) -> Animation {
         Animation {
             name: name.into(),
-            file,
             size: (self.size[0], self.size[1]),
             first: self.frames[0],
             end: self.frames[1],
             fps: self.fps,
             pause: self.pause,
             rect: self.rect,
+            // Next to the sheet.
+            cut: self.cut.as_ref().map(|c| file.with_file_name(c)),
+            file,
         }
     }
 }
@@ -447,6 +453,14 @@ impl RawAnimation {
 /// Keep in step with the subsets of crates/home-companion/tools/make-font-inter.sh.
 pub fn printable(c: char) -> bool {
     matches!(c, ' '..='~' | '\u{a0}'..='\u{ff}' | '…' | '–' | '—' | '•')
+}
+
+/// Characters a text in `lang` may use: the screen fonts', and for Japanese its own signs too, which
+/// the Japanese font carries (kana, the common ideographs, full-width forms).
+pub fn printable_in(lang: &str, c: char) -> bool {
+    printable(c)
+        || lang == "ja"
+            && matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}' | '−')
 }
 
 /// Loads `dir/character.toml` and checks every rule; `Err` lists all the problems.
@@ -488,19 +502,19 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
         ));
     }
 
-    let mut check_text = |what: &str, s: &str| {
+    let mut check_text = |what: &str, lang: &str, s: &str| {
         if s.trim().is_empty() {
             errors.push(format!("{what} is empty"));
         }
-        if let Some(c) = s.chars().find(|c| !printable(*c)) {
+        if let Some(c) = s.chars().find(|c| !printable_in(lang, *c)) {
             errors.push(format!(
                 "{what}: character {c:?} (U+{:04X}) is not in the screen fonts",
                 c as u32
             ));
         }
     };
-    check_text("name", &raw.name);
-    check_text("wake_word", &raw.wake_word);
+    check_text("name", "", &raw.name);
+    check_text("wake_word", "", &raw.wake_word);
     for (lang, p) in &raw.phrases {
         for (key, s) in [
             ("idle", &p.idle),
@@ -509,7 +523,7 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
             ("error", &p.error),
             ("offline", &p.offline),
         ] {
-            check_text(&format!("phrases.{lang}.{key}"), s);
+            check_text(&format!("phrases.{lang}.{key}"), lang, s);
         }
     }
     if raw.languages.is_empty() {
@@ -671,7 +685,20 @@ pub fn load(dir: &Path) -> Result<Character, Vec<String>> {
                 Err(e) => errors.push(format!("{what}: {}: {e}", a.file)),
             }
         }
-        animations.insert(name.clone(), a.named(name, file));
+        let a = a.named(name, file);
+        if let Some(cut) = &a.cut {
+            if cut.parent() != a.file.parent() {
+                errors.push(format!("{what}.cut: must be next to its sheet"));
+            }
+            match (grey_size(cut), sheet_size(&a.file)) {
+                (Ok(c), Ok(s)) if c != s => {
+                    errors.push(format!("{what}.cut: not the size of {}", a.file.display()))
+                }
+                (Err(e), _) => errors.push(format!("{what}.cut: {}: {e}", cut.display())),
+                _ => {}
+            }
+        }
+        animations.insert(name.clone(), a);
     }
 
     let lamp = raw.lamp.as_ref().map(|l| {
@@ -897,6 +924,19 @@ fn png_size(path: &Path) -> Result<(u32, u32), String> {
             "{:?} {:?}: must be 8-bit RGB or RGBA",
             info.color_type, info.bit_depth
         ));
+    }
+    Ok((info.width, info.height))
+}
+
+/// Width and height of a sheet's cut-out, which must be an 8-bit grey PNG.
+fn grey_size(path: &Path) -> Result<(u32, u32), String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .map_err(|e| e.to_string())?;
+    let info = reader.info();
+    if (info.color_type, info.bit_depth) != (png::ColorType::Grayscale, png::BitDepth::Eight) {
+        return Err("must be 8-bit grey".into());
     }
     Ok((info.width, info.height))
 }

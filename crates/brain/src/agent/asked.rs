@@ -224,7 +224,7 @@ impl Brain {
     }
 
     /// The questions' clock work, with the brain's clock: an open question unanswered for 30 s
-    /// (60 s with the PIN) closes (`confirm_done`, timeout); a spoken yes whose second has passed,
+    /// (45 s for an appointment, 60 s with the PIN) closes (`confirm_done`, timeout); a spoken yes whose second has passed,
     /// a yes on the screen, or the PIN, runs: each action on a fresh list of the exposed
     /// entities, only if still exposed and not "never" (`changed`, without Undo after the PIN),
     /// then one `confirm_done` with the devices that failed. No lock is held while Home Assistant
@@ -276,6 +276,7 @@ impl Brain {
             State::Executing { via } => via,
             _ => Via::Screen,
         };
+        let mut unsure = false;
         let failed = match (&q.then, self.ha()) {
             (Then::Do, _) => self.do_now(&q, pass),
             (Then::Schedule(timing), Some(ha)) => {
@@ -284,6 +285,12 @@ impl Brain {
             }
             (Then::Schedule(_), None) => q.names.clone(),
             (Then::Cancel(commands), _) => self.cancel_answered(commands, &q.names, pass),
+            (Then::Event(new), Some(ha)) => {
+                let (failed, late) = self.event_answered(ha, new, pass);
+                unsure = late;
+                failed
+            }
+            (Then::Event(_), None) => q.names.clone(),
         };
         log::info!(event = "brain_gate", gate = "confirmed", via = via.name(), failed = failed.len(); "question {} carried out", q.id);
         let id = q.id;
@@ -291,17 +298,17 @@ impl Brain {
             via,
             failed: failed.clone(),
         };
+        q.unsure = unsure;
         {
             let mut qs = lock(&self.questions);
             qs.run.retain(|(x, _)| x.id != id);
             qs.closed = Some(q);
         }
-        self.broadcast(&[crate::events::confirm_done(
-            id,
-            Some(true),
-            via.name(),
-            &failed,
-        )]);
+        self.broadcast(&[if unsure {
+            crate::events::confirm_unsure(id, via.name(), &failed)
+        } else {
+            crate::events::confirm_done(id, Some(true), via.name(), &failed)
+        }]);
     }
 
     /// The commands of a question answered yes, now. The names of the devices that did not do it.
@@ -384,17 +391,22 @@ impl Brain {
         let turn = self.open_turn().map(|t| t.seq);
         let mut q = Question::new(id, actions, text.clone(), self.now_ms(), turn, needs).then(then);
         q.names.extend(names);
+        // What somebody has to do on a day stays out of the log.
+        let logged = match q.then {
+            Then::Event(_) => "an appointment".to_string(),
+            _ => text.clone(),
+        };
         let mut events = Vec::new();
         {
             let mut qs = lock(&self.questions);
             let in_the_way = qs.live.as_ref().is_some_and(|old| {
-                (old.then.cancels() || q.then.cancels())
+                (old.then.keeps_its_place() || q.then.keeps_its_place())
                     && (matches!(old.state, State::Confirming { .. })
                         || (old.turn.is_some() && old.turn == turn))
             });
             if in_the_way {
                 drop(qs);
-                log::info!(event = "brain_gate", gate = "not_asked"; "another question waits, not asked: {text}");
+                log::info!(event = "brain_gate", gate = "not_asked"; "another question waits, not asked: {logged}");
                 let question = text.trim_end_matches(['?', '.']);
                 let told = crate::events::Change::NotAsked { question };
                 self.broadcast(&[crate::events::later(told)]);
@@ -411,7 +423,7 @@ impl Brain {
                 needs,
                 &q.then,
             ));
-            log::info!(event = "brain_gate", gate = needs.name().unwrap_or("confirm"), devices = q.names.len(); "question {id}: {text}");
+            log::info!(event = "brain_gate", gate = needs.name().unwrap_or("confirm"), devices = q.names.len(); "question {id}: {logged}");
             qs.live = Some(q);
             qs.dirty = true;
         }
@@ -470,6 +482,12 @@ impl Brain {
                 }
                 _ => ("cancelled", "cancelled"),
             },
+            Then::Event(_) => match &q.state {
+                State::Executing { .. } => ("added", "being written now"),
+                State::Yes { .. } if q.unsure => ("added", "not known whether it was added"),
+                State::Yes { failed, .. } if !failed.is_empty() => ("added", "not added"),
+                _ => ("added", "added"),
+            },
         };
         let mut r = json!({"state": match q.state.reported() {
             "done" => state,
@@ -493,6 +511,21 @@ impl Brain {
                 r["failed"] = json!(failed);
             }
             _ => {}
+        }
+        if let (Then::Event(new), true) = (&q.then, r.get(did).is_some()) {
+            // One, true or false once it is known, and as it was written.
+            match &q.state {
+                State::Yes { failed, .. } if !q.unsure => r[did] = json!(failed.is_empty()),
+                _ => r[did] = Value::Null,
+            }
+            if q.unsure {
+                r["say"] = json!(
+                    "Home Assistant did not answer, it may be there or not: the user should look \
+                     at the agenda. Do not add it again"
+                );
+            }
+            r["calendar"] = json!(new.calendar_name);
+            r["start"] = json!(new.span.start_text());
         }
         // When it was set for: maybe not what this call says.
         if let (Then::Schedule(timing), true) = (&q.then, r.get(did).is_some()) {

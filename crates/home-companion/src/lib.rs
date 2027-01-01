@@ -6,6 +6,7 @@
 //! the threads; the pieces live here so the tests can drive them.
 
 pub mod airplay;
+pub mod alarm_asks;
 pub mod alarms;
 pub mod args;
 pub mod audio_down;

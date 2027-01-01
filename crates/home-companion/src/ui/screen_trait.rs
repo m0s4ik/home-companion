@@ -63,10 +63,14 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The weather on the date line: (Home Assistant's condition, its words, "14°"); `None`
     /// removes it.
     fn set_weather(&self, w: Option<(&str, &str, &str)>);
+    /// The good morning's card, whole (a touch on it opens it).
+    fn set_briefing(&self, title: &str, text: &str);
     fn set_cards(&self, cards: &[CardView]);
+    /// A button of a card of the home: which card, which of its buttons.
+    fn on_card_action(&self, f: impl Fn(usize, usize) + 'static);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
-    /// More → Widgets: every page in the turn's order (kind, label, on, the line
+    /// Settings → Widgets: every page in the turn's order (kind, label, on, the line
     /// under it), the interval in seconds (0 = by hand), and the Screen page's line ("3 on").
     fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str);
     fn on_widget_toggled(&self, f: impl Fn(String, bool) + 'static);
@@ -105,7 +109,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The access dialog's lines: who asks, the code; whether its buttons answer yet.
     fn set_panel_ask(&self, line: &str, code: &str);
     fn set_panel_ask_ready(&self, ready: bool);
-    /// Settings → Music Assistant and its row.
+    /// Settings → Advanced → Music Assistant and its row.
     fn set_player(&self, p: &PlayerView);
     /// The question of a new server: its name; whether its buttons answer yet.
     fn set_player_ask(&self, name: &str);
@@ -123,7 +127,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The PIN pad, wherever it is open, and its keys ("0".."9", "delete", "cancel").
     fn set_pin(&self, p: &PinView);
     fn on_pin_key(&self, f: impl Fn(String) + 'static);
-    /// Settings → Only its own room, its Settings row, and its buttons ("on", "off", "change",
+    /// Settings → Advanced → Only its own room, its Settings row, and its buttons ("on", "off", "change",
     /// "repair", "check").
     fn set_room_lock_page(&self, p: &RoomLockView);
     fn on_room_lock_action(&self, f: impl Fn(String) + 'static);
@@ -152,11 +156,20 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// Night mode: on, its one line ("" none), whether that line is an alarm.
     fn set_night(&self, on: bool, line: &str, alarm: bool);
     fn set_sunrise(&self, t: f32);
+    /// The landscape of the sunrise, behind everything (`Image::default()`: none).
+    fn set_dawn(&self, i: Image);
+    /// The left edge of the desk column and its middle, in layout pixels.
+    fn get_column(&self) -> (f32, f32);
     fn set_heard(&self, s: &str);
     fn set_answer(&self, s: &str);
     fn set_wave(&self, bars: &[f32]);
     /// What rings: its name, how long ago, whether an alarm, the button that rings it again later.
     fn set_ringing(&self, name: &str, since: &str, alarm: bool, snooze: &str);
+    /// The station that wakes, or (`plays` false) that it could not be heard; "": the bell's own.
+    fn set_ringing_radio(&self, text: &str, plays: bool);
+    /// What a new alarm may wake with besides the bell: the favourites' names.
+    /// (key, name)
+    fn set_alarm_sounds(&self, stations: &[(String, String)]);
     /// The due reminder full screen (shown, title, its words, when it was for, "in 10 min").
     fn set_notice(&self, shown: bool, title: &str, text: &str, when: &str, later: &str);
     /// (kind, text): "sep", "user", "character".
@@ -173,20 +186,20 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_intercom_page(&self, s: &intercom_view::IntercomSource);
     fn on_note_delete(&self, f: impl Fn(i64) + 'static);
     fn set_tiles(&self, chat: &str, timers: &str, settings: &str);
-    /// More's Widgets tile: "5 on the home · Radio on air".
+    /// Settings' row Widgets: "5 on the home · Radio on air".
     fn set_tile_widgets(&self, line: &str);
     /// The radio (radio_view.rs): it is what plays (the music's ways open its page), the Radio
     /// page.
     fn set_radio(&self, on: bool, p: &radio_view::RadioPage);
+    /// The radio and the background sounds are enabled on this device: More's Radio tile, with
+    /// this line while nothing plays, and the tabs Radio · Sounds.
+    fn set_radio_offered(&self, radio: bool, sounds: bool, line: &str);
     /// The Stations page: its chips, its list.
     fn set_stations(&self, p: &radio_view::StationsPage);
     /// A short line over the Stations page ("" none).
     fn set_radio_notice(&self, line: &str);
-    /// More opens scrolled to its end (the demo's `more-nine`, to show Settings last).
-    fn set_more_at_end(&self, end: bool);
-    fn set_settings_at_end(&self, end: bool);
     fn set_timers_at_end(&self, end: bool);
-    /// Settings → Suspend, the row: only where the body may suspend the device (suspend.rs).
+    /// Settings → Advanced → Suspend, the row: only where the body may suspend the device (suspend.rs).
     fn set_suspend_shown(&self, shown: bool);
     /// The radio's controls, anywhere: (action, key or index), see ui/state/radio.slint.
     fn on_radio_action(&self, f: impl Fn(String, String) + 'static);
@@ -243,7 +256,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The install under way keeps its page: no arrow.
     fn set_update_held(&self, held: bool);
     fn on_update_check(&self, f: impl Fn() + 'static);
-    /// Settings → Poses: a row per pose of the catalogue.
+    /// Settings → Advanced → Poses: a row per pose of the catalogue.
     fn set_pose_rows(&self, rows: &[PoseRowData]);
     /// What is going on (looking, downloading, a failure); "" = nothing to say.
     fn set_poses_state(&self, s: &str);
@@ -284,6 +297,10 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn get_board_home_shown(&self) -> bool;
     fn on_board_home_moved(&self, f: impl Fn(f32, f32) + 'static);
     fn on_music_toggle(&self, f: impl Fn() + 'static);
+    /// The music's timer: the minutes it was set to (0: none), what is left in words; a tap asks
+    /// for so many minutes (0: it stays on).
+    fn set_music_timer(&self, minutes: i32, text: &str);
+    fn on_music_timer(&self, f: impl Fn(i32) + 'static);
     fn on_music_next(&self, f: impl Fn() + 'static);
     /// "Interrompi" on the mirroring page: the sender's session is closed.
     fn on_mirror_stop(&self, f: impl Fn() + 'static);
@@ -307,7 +324,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_message_ok(&self, f: impl Fn(usize) + 'static);
     fn on_language_chosen(&self, f: impl Fn(&Self, String) + 'static);
     fn on_home_assistant_clicked(&self, f: impl Fn() + 'static);
-    /// Settings → Suspend, confirmed.
+    /// Settings → Advanced → Suspend, confirmed.
     fn on_suspend_confirmed(&self, f: impl Fn() + 'static);
     fn on_screenshot_requested(&self, f: impl Fn(&Self) + 'static);
     /// A control of the screen was pressed (the tap sound).
@@ -322,13 +339,17 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_timer_cancel(&self, f: impl Fn(String) + 'static);
     fn on_undo_clicked(&self, f: impl Fn() + 'static);
     /// Hour, minute, days (bit 0 = Monday).
-    fn on_alarm_save(&self, f: impl Fn(u8, u8, u8) + 'static);
+    /// Hour, minute, days, and the key of one of [`Screen::set_alarm_sounds`] ("": the bell).
+    fn on_alarm_save(&self, f: impl Fn(u8, u8, u8, &str) + 'static);
     fn on_alarm_toggled(&self, f: impl Fn(u32, bool) + 'static);
+    /// "Skipped" touched: it rings that time too.
+    fn on_alarm_unskip(&self, f: impl Fn(u32) + 'static);
     fn on_alarm_delete(&self, f: impl Fn(u32) + 'static);
     fn on_snoozed(&self, f: impl Fn() + 'static);
     /// How the alarms wake somebody, and its minutes in words.
     fn set_alarm_manner(&self, m: crate::alarms::Manner, snooze: &str, sunrise: &str);
     fn get_alarm_manner(&self) -> crate::alarms::Manner;
+    fn on_morning_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_sunrise_step(&self, f: impl Fn(i32) + 'static);
     fn on_rising_toggled(&self, f: impl Fn(bool) + 'static);
     fn on_snooze_step(&self, f: impl Fn(i32) + 'static);
@@ -361,6 +382,15 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_later_again(&self, f: impl Fn() + 'static);
     /// The page scrolled to its end (demo).
     fn set_scheduled_at_end(&self, on: bool);
+    /// The agenda's page: its rows, whether it is out of date, what it says without any and when
+    /// some were left out (agenda.rs).
+    fn set_agenda(&self, rows: &[agenda::Row], note: &str, empty: &str, more: &str);
+    /// The notice before an appointment, in words, and its keys.
+    fn set_agenda_notice(&self, text: &str);
+    fn on_agenda_notice_step(&self, f: impl Fn(i32) + 'static);
+    /// Home Assistant has calendars, and the tile's words then.
+    fn set_agenda_tile(&self, calendars: bool, text: &str);
+    fn set_agenda_at_end(&self, on: bool);
     /// The shopping list: configured, open items (uid, text), the tile's line.
     /// The shopping list's rows: (uid, text, ticked and waiting a few seconds).
     fn set_shopping(&self, on: bool, items: &[(String, String, bool)], tile: &str);
@@ -370,6 +400,19 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_memories_forget(&self, f: impl Fn() + 'static);
     fn on_job_cancel(&self, f: impl Fn(i64) + 'static);
     fn on_shop_done(&self, f: impl Fn(String) + 'static);
+    /// The recipe's page (recipe_ui.rs), and where its back goes.
+    fn set_recipe(&self, v: &RecipeView);
+    /// "Timer 10 min", or (`runs`) what is left of it ("" = nothing to wait for in this step).
+    fn set_recipe_timer(&self, text: &str, runs: bool);
+    /// Its tile in More ("" = none).
+    fn set_recipe_tile(&self, line: &str);
+    fn set_recipe_back(&self, page: &str);
+    /// "next", "back", "repeat", "stop", "ingredients", "timer", "close".
+    fn on_recipe_action(&self, f: impl Fn(String) + 'static);
+    /// An ingredient touched, by its place.
+    fn on_ingredient_tapped(&self, f: impl Fn(usize) + 'static);
+    /// The character reads the page aloud: it stays, no conversation takes its place.
+    fn set_reading(&self, on: bool);
     /// Settings → Home Assistant.
     fn set_ha_page(&self, v: &HaPageView);
     /// Linked: the Home Assistant row of Settings opens its page, else the QR code.
@@ -402,8 +445,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_ask(&self, shown: bool, title: &str, text: &str, left: f32);
     fn set_ask_left(&self, left: f32);
     /// A yes came (spoken or touched): the question's window says "Doing it…" under the
-    /// devices' names (`title`), Cancel only (gone once touched: `cancelled`), until its done
-    /// goes on in the same window.
+    /// devices' names (`title`), Cancel only (gone once touched, or when nothing can put it
+    /// back: `cancelled`), until its done goes on in the same window.
     fn set_ask_working(&self, on: bool, title: &str, cancelled: bool);
     /// The done pop-up goes on from the question's window (its size and place).
     fn set_done_from_ask(&self, on: bool);
@@ -424,6 +467,12 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
+    /// Settings → Volume: his voice and the night's limit.
+    fn set_volume_more(&self, v: &VolumeMoreView);
+    fn on_volume_voice_step(&self, f: impl Fn(i32) + 'static);
+    fn on_volume_voice_test(&self, f: impl Fn() + 'static);
+    fn on_volume_cap_on(&self, f: impl Fn(bool) + 'static);
+    fn on_volume_cap_step(&self, f: impl Fn(i32) + 'static);
     /// Settings → how readily the character answers to his wake word (-1 less, 0, 1 more).
     fn set_wake_step(&self, step: i32);
     fn get_wake_step(&self) -> i32;
@@ -431,7 +480,7 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_listen_step(&self, step: i32);
     fn get_listen_step(&self) -> i32;
     fn on_listen_step_changed(&self, f: impl Fn(i32) + 'static);
-    /// Settings → conversation mode (he listens again after every spoken answer).
+    /// Settings → Language and voice → Conversation mode (he listens again after every spoken answer).
     fn set_conversation_mode(&self, on: bool);
     fn get_conversation_mode(&self) -> bool;
     fn on_conversation_mode_changed(&self, f: impl Fn(bool) + 'static);

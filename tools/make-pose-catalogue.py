@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Andrea Mattera
-"""Makes the files of a poses release (Settings → Poses, src/poses.rs): the poses of a
+"""Makes the files of a poses release (Settings → Advanced → Poses, src/poses.rs): the poses of a
 directory, renamed to the release's asset names, and the catalogue `poses.json` with each file's
 size and SHA-256.
 

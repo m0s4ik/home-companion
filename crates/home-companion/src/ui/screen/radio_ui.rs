@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The screen's side of the radio (crate::radio, drawn through ui/radio_view.rs): the widget's
-//! radio page, the Radio page, the Stations page, More's Widgets tile.
+//! radio page, the Radio page, the Stations page, Settings' row Widgets.
 //!
 //! - **What it knows** comes as `UiCommand::Radio` events: the status, the favourites after a
 //!   change (at the start they are read from the settings), the Stations page's lists (each
@@ -23,7 +23,7 @@ use slint::Timer;
 
 use super::{Screen, Ui};
 use crate::core::UiEvent;
-use crate::radio::{Command, Event, Refusal, Station, Status};
+use crate::radio::{Command, Event, PlayState, Refusal, Station, Status};
 use crate::ui::radio_view::{self, RadioSource, StationList};
 use crate::ui::widgets::{Kind as WidgetKind, Page};
 
@@ -144,7 +144,8 @@ impl<S: Screen> Ui<S> {
             Event::Status(s) => {
                 {
                     let mut r = self.radio.borrow_mut();
-                    if let Some(s) = &s {
+                    // As the radio keeps it: the last one heard, not one that never opened.
+                    if let Some(s) = s.as_ref().filter(|s| s.state == PlayState::Playing) {
                         r.last = Some(s.station.clone());
                     }
                     r.status = s;
@@ -290,15 +291,21 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// The Radio page and More's Widgets tile.
+    /// The Radio page, More's tile and Settings' row Widgets.
     pub(super) fn refresh_radio(&self) {
         let l = self.locale.borrow();
         let t = |k: &str| l.text(k).to_string();
         let r = self.radio.borrow();
         let page = radio_view::radio_page(r.status.as_ref(), r.last.as_ref(), &r.favourites, &t);
         self.screen.set_radio(r.on(), &page);
+        let sounds: Vec<_> = (r.favourites.iter())
+            .map(|s| (s.key().to_string(), s.name.clone()))
+            .collect();
+        self.screen.set_alarm_sounds(&sounds);
         let line = radio_view::tile_line(self.widget_on.borrow().len(), r.status.as_ref(), &t);
         self.screen.set_tile_widgets(&line);
+        let line = radio_view::silent_line(r.favourites.len(), &t);
+        (self.screen).set_radio_offered(self.opts.radio, self.opts.sounds, &line);
         drop(r);
         drop(l);
         if self.screen.get_page() == "stations" {

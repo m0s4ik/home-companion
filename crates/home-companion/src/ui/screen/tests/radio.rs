@@ -143,7 +143,7 @@ fn radio_controls_reach_the_core() {
     );
     // The music's ways lead to the Radio page while the radio is what plays.
     assert!(w.radio().get_radio_on());
-    // More's tile says it.
+    // Settings' row Widgets says it.
     ui.refresh_tiles();
     assert!(
         w.settings().get_tile_widgets().contains("Radio on air"),
@@ -255,7 +255,7 @@ fn radio_volume_follows_the_device() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Stations opened from More → Widgets goes back to Widgets, from the Radio page back to
+/// Stations opened from Settings → Widgets goes back to Widgets, from the Radio page back to
 /// the Radio page; a page's own `page-back` is not touched (M2 of the review).
 #[test]
 fn back_from_stations_goes_where_it_came_from() {
@@ -396,7 +396,7 @@ fn the_empty_radio_widget_opens_the_stations() {
     ui.on_page("stations");
     tap_on(w, 440.0, 64.0);
     assert_eq!(w.get_page(), "home");
-    // Its row in More → Widgets says the same.
+    // Its row in Settings → Widgets says the same.
     ui.refresh_widget_settings();
     let pages = w.home().get_widget_pages();
     let radio = (0..slint::Model::row_count(&pages))
@@ -435,5 +435,81 @@ fn the_radio_turned_off_is_nowhere_on_the_screen() {
         !rx.try_iter()
             .any(|e| matches!(e, CoreEvent::Ui(UiEvent::Radio(_))))
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Off after a while: the Radio page's chips (the one lit cancels), what is left with its cross,
+/// there and on the Music page.
+#[test]
+fn the_music_s_timer_on_the_radio_and_music_pages() {
+    use crate::core::MusicOff;
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (ui, dir, rx) = headless_ui_rx("music-timer");
+    let w = &ui.screen;
+    let tap = |x: f32, y: f32| {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        w.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+        rx.try_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Ui(UiEvent::MusicTimer(m)) => Some(m),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (chip_60, pill, header) = ((796.0, 268.0), (960.0, 268.0), (828.0, 64.0));
+    ui.show(Phase::Home);
+    w.set_page("radio");
+    ui.on_page("radio");
+    assert_eq!(tap(chip_60.0, chip_60.1), [], "the radio is off: no timer");
+    let l = ui.locale.borrow().clone();
+    ui.on_radio_event(crate::radio::Event::Status(Some(samples::radio_status(&l))));
+    assert_eq!(tap(chip_60.0, chip_60.1), [Some(60)]);
+    assert_eq!(tap(pill.0, pill.1), [], "nothing to take away");
+    let left = |minutes, left| ui.show_music_timer(Some(MusicOff { minutes, left }));
+    left(60, 42);
+    assert_eq!(w.music().get_music_timer_text(), "Off in 42 min");
+    assert_eq!(tap(chip_60.0, chip_60.1), [None], "the one lit");
+    assert_eq!(tap(pill.0, pill.1), [None]);
+    left(45, 45);
+    assert_eq!(
+        tap(chip_60.0, chip_60.1),
+        [Some(60)],
+        "set by voice: another"
+    );
+    // The Music page: only while there is one.
+    w.set_page("music");
+    ui.on_page("music");
+    assert_eq!(tap(header.0, header.1), [None]);
+    ui.show_music_timer(None);
+    assert_eq!(tap(header.0, header.1), []);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The page of a silent radio shows the station its play key plays: the last one heard, not one
+/// that never opened.
+#[test]
+fn a_station_that_never_played_is_not_the_last_one() {
+    use crate::radio::{Event, Failure, PlayState};
+    let (ui, dir, _rx) = headless_ui_rx("radio-last");
+    let heard = samples::radio_status(&ui.locale.borrow().clone());
+    let mut dead = heard.clone();
+    dead.station.name = "Example Dead".into();
+    for state in [
+        PlayState::Connecting { attempt: 0 },
+        PlayState::Failed(Failure::Http(451)),
+    ] {
+        ui.on_radio_event(Event::Status(Some(heard.clone())));
+        dead.state = state;
+        ui.on_radio_event(Event::Status(Some(dead.clone())));
+        ui.on_radio_event(Event::Status(None));
+        assert_eq!(ui.radio.borrow().last.as_ref(), Some(&heard.station));
+    }
+    drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }

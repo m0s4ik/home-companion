@@ -12,7 +12,8 @@ export struct SoundTile {
 }
 
 export global SoundsState {
-    // ---- The background sounds (ui/sounds_view.rs).
+    // ---- The background sounds (ui/sounds_view.rs). `[sounds] enabled`: a tab beside the radio's.
+    in property <bool> sounds-offered: false;
     in property <[SoundTile]> sounds-tiles;
     in property <int> sounds-on-count: 0;
     // The bar's words: what is on and when it ends, or how to start.

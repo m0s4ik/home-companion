@@ -30,11 +30,11 @@ use super::stage;
 use super::widgets::{self, Band, Kind as WidgetKind, Lists, Page as WidgetPage};
 use super::{
     AlarmLineView, MemoriesView, MemoryLine, MusicView, Screen, SettingsView, TimerLineView,
-    UpdateView,
+    UpdateView, VolumeMoreView,
 };
 use crate::alarms::{Alarm, Manner};
 use crate::brain_link::{self, BrainLink, BrainMsg, Upcoming};
-use crate::core::{CoreEvent, MirrorInfo, Phase, UiCommand, UiEvent};
+use crate::core::{AlarmSound, CoreEvent, MirrorInfo, Phase, UiCommand, UiEvent};
 use crate::ha::hub::{HubCmd, HubMsg};
 use crate::ha::weather::Weather;
 use crate::history::History;
@@ -44,6 +44,7 @@ use crate::settings::{
 };
 use crate::settings_model::{self as model, Change};
 
+mod agenda_ui;
 mod board_ui;
 mod brain_ui;
 mod camera_ui;
@@ -67,6 +68,7 @@ mod panel_ui;
 mod player_ui;
 mod poses_ui;
 mod radio_ui;
+mod recipe_ui;
 mod remote_ui;
 mod room_lock_ui;
 pub mod samples;
@@ -81,7 +83,9 @@ pub use camera_ui::{CAMERA_IDLE, COUNTDOWN, SHOT_SHOWN};
 pub use control_ui::{NIGHT_ALARM_MINUTES, is_night};
 use demo::SESSION_DEMO;
 use demo::{DEMO_DATE, DEMO_EVENING, DEMO_NOW};
-use demo_data::{demo_cities, demo_events, demo_ha, demo_quotes, later_sample, radio_sample};
+use demo_data::{
+    demo_agenda, demo_cities, demo_events, demo_ha, demo_quotes, later_sample, radio_sample,
+};
 pub(crate) use figure::BAR_ANSWER;
 use figure::{
     BOW, Motion, NIGHT_CLIPS, PosePictures, PoseView, SATISFIED_FOR, character_state, lazy_clip,
@@ -90,7 +94,7 @@ use figure::{
 pub use figure::{NIGHT_DIM, set_character, set_mouth};
 use home_ui::Notice;
 use home_ui::event_rows;
-pub(in crate::ui) use home_ui::short_date;
+pub(crate) use home_ui::short_date;
 pub use home_ui::{
     ANSWER_CARD, NOTICE_AGAIN, NOTICE_AGAIN_FOR, NOTICE_AGAIN_LATER, NOTICE_BRIGHT, PAGE_IDLE,
 };
@@ -238,7 +242,7 @@ pub struct UiOptions {
     /// Show the setup page at start when not linked (the device, not the simulator); the
     /// first-start pages too.
     pub setup_at_start: bool,
-    /// Settings → Suspend is offered (suspend.rs, `available`; always in the simulator).
+    /// Settings → Advanced → Suspend is offered (suspend.rs, `available`; always in the simulator).
     pub can_suspend: bool,
     /// What the first start still has to ask (the language, Home Assistant's address).
     pub first_start: crate::settings::FirstStart,
@@ -268,6 +272,10 @@ enum Undo {
     Alarm(u32),
     /// A note of the board (the brain's id).
     Note(i64),
+    /// The recipe that was open, where it was.
+    Recipe(Box<super::recipe::Reading>),
+    /// Alarms quieted by voice, already: "Undo" makes them ring again.
+    Quiet(crate::alarms::Undo),
 }
 
 /// What the desk shows besides the core's phase.
@@ -280,6 +288,8 @@ struct Desk {
     alarms: Vec<Alarm>,
     /// Those that rang and ring again.
     snoozed: Vec<crate::timers::Snoozed>,
+    /// The station of the alarm that rings.
+    wakes_with: Option<crate::core::WakesWith>,
     undo: Option<Undo>,
     /// The sentence heard in the conversation going on, and the answer.
     heard: String,
@@ -368,6 +378,15 @@ pub struct Ui<S: Screen> {
     lux_seq: Cell<u32>,
     /// The percentage on the HUD.
     volume: Cell<u8>,
+    /// Settings → Volume: his voice in steps from it, what it is held under at night (0: nothing),
+    /// and whether the volume keys took that away until morning.
+    voice_offset: Cell<i8>,
+    night_cap: Cell<u8>,
+    cap_lifted: Cell<bool>,
+    /// The next alarm as Home Assistant is told of it, again at every connection.
+    next_alarm: RefCell<Option<serde_json::Value>>,
+    /// The places the home's cards take.
+    cards_slots: Cell<usize>,
     /// The weather from Home Assistant (None = no real data: the box is hidden).
     weather: RefCell<Option<Weather>>,
     desk: RefCell<Desk>,
@@ -433,6 +452,8 @@ pub struct Ui<S: Screen> {
     choice: RefCell<Choice>,
     /// The kinds of the cards on the home, in order (what an OK on card `i` means).
     card_kinds: RefCell<Vec<&'static str>>,
+    /// The same cards as they were drawn, for the touches on Home Assistant's.
+    card_spots: RefCell<Vec<home_ui::Spot>>,
     /// The setup of Home Assistant (crate::ha::setup) and what its page shows.
     ha_setup: RefCell<Option<crate::ha::setup::Setup>>,
     ha_page: RefCell<ha_ui::HaPage>,
@@ -509,6 +530,8 @@ pub struct Ui<S: Screen> {
     ask_left: Cell<f32>,
     /// The house commands for later (later_ui.rs), as the brain last said.
     scheduled: RefCell<Scheduled>,
+    /// The appointments of the next days (agenda_ui.rs).
+    agenda: RefCell<super::agenda::Agenda>,
     /// Do not disturb (UiCommand::DoNotDisturb).
     dnd: Cell<Dnd>,
     /// The browser panel (panel_ui.rs): who is let in, and what the screen shows of it. Apart:
@@ -540,7 +563,7 @@ pub struct Ui<S: Screen> {
     card_pose: RefCell<(Option<Look>, PosePictures)>,
     /// An announcement plays (UiCommand::Announcing): a pose stays on while it is said.
     announcing: Cell<bool>,
-    /// Settings → Poses: the downloads' thread (src/poses.rs), and what it said last.
+    /// Settings → Advanced → Poses: the downloads' thread (src/poses.rs), and what it said last.
     pose_downloads: Option<(
         Sender<crate::poses::Cmd>,
         RefCell<Receiver<crate::poses::Msg>>,
@@ -556,6 +579,8 @@ pub struct Ui<S: Screen> {
     radio: RefCell<radio_ui::RadioUi>,
     /// The background sounds (sounds_ui.rs): what is on, the sleep timer chosen.
     sounds: RefCell<sounds_ui::SoundsUi>,
+    /// The recipe that is open (recipe_ui.rs).
+    recipe: RefCell<recipe_ui::RecipeUi>,
     /// The intercom's widget (intercom_ui.rs): the other rooms, the last message.
     intercom: RefCell<crate::intercom::Home>,
     /// The intercom's window is a call's or a recording's (crate::intercom::Shown::live).
@@ -629,6 +654,7 @@ impl<S: Screen> Ui<S> {
             playhead: None,
             fade_from: None,
             shown: Show::Pose,
+            lit: None,
             awake: Awake::new(opts.screen.awake_seconds),
             backlight: Backlight::open(if demo { "" } else { &opts.screen.backlight }),
             loading_until: loading
@@ -646,11 +672,13 @@ impl<S: Screen> Ui<S> {
             _ => History::in_memory(),
         };
         let night = settings.as_ref().map_or((true, 23, 7), Settings::night);
+        let voice_offset = settings.as_ref().map_or(0, Settings::voice_offset);
+        let night_cap = settings.as_ref().map_or(0, Settings::night_cap);
         let compact = match &opts.demo {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
         };
-        // The widget's pages and interval (More → Widgets); the demos: all, 20 s.
+        // The widget's pages and interval (Settings → Widgets); the demos: all, 20 s.
         let (widget_on, widget_every) = match (&opts.demo, &settings) {
             (None, Some(s)) => s.widgets(),
             _ => (
@@ -703,7 +731,7 @@ impl<S: Screen> Ui<S> {
             }
             c
         });
-        // Settings → Poses: from the releases of the updates' repository, into the state.
+        // Settings → Advanced → Poses: from the releases of the updates' repository, into the state.
         let pose_downloads = opts_update
             .as_ref()
             .filter(|c| !demo && crate::update::valid_repo(&c.repo))
@@ -742,6 +770,11 @@ impl<S: Screen> Ui<S> {
             auto: RefCell::new(opts_auto),
             lux_seq: Cell::new(0),
             volume: Cell::new(0),
+            voice_offset: Cell::new(voice_offset),
+            night_cap: Cell::new(night_cap),
+            cap_lifted: Cell::new(false),
+            next_alarm: RefCell::new(None),
+            cards_slots: Cell::new(0),
             weather: RefCell::new(None),
             desk: RefCell::new(Desk {
                 night,
@@ -784,6 +817,7 @@ impl<S: Screen> Ui<S> {
             hub_tx: RefCell::new(None),
             choice: RefCell::new(Choice::default()),
             card_kinds: RefCell::new(Vec::new()),
+            card_spots: RefCell::new(Vec::new()),
             ha_setup: RefCell::new(None),
             ha_page: RefCell::new(ha_ui::HaPage::default()),
             usage_estimate: RefCell::new(None),
@@ -827,6 +861,7 @@ impl<S: Screen> Ui<S> {
             asking: Cell::new(None),
             ask_left: Cell::new(0.0),
             scheduled: RefCell::new(Scheduled::default()),
+            agenda: RefCell::default(),
             dnd: Cell::new(Dnd::default()),
             room_lock: RefCell::new(room_lock_ui::LockUi::new(
                 opts_state_dir.as_deref().filter(|_| !demo),
@@ -861,6 +896,7 @@ impl<S: Screen> Ui<S> {
             level_timer: Timer::default(),
             radio: RefCell::new(Default::default()),
             sounds: RefCell::new(Default::default()),
+            recipe: RefCell::default(),
             intercom: RefCell::new(Default::default()),
             intercom_live: Cell::new(false),
             intercom_window: Cell::new(false),
@@ -940,6 +976,7 @@ impl<S: Screen> Ui<S> {
                 ui.screen.set_wave(&[0.0; 72]);
                 ui.screen.set_music(None);
                 ui.render_weather();
+                ui.recipe_load();
                 ui.refresh_desk();
                 ui.show(Phase::Offline);
                 ui.tick_clock();
@@ -973,7 +1010,11 @@ impl<S: Screen> Ui<S> {
 
     fn send(&self, e: UiEvent) {
         // Do not disturb: the cards' sounds stay quiet (the screen's side of it).
-        if matches!(e, UiEvent::Reminder) && self.dnd_on() {
+        let quiet = matches!(
+            e,
+            UiEvent::Reminder | UiEvent::CardSound { urgent: false, .. }
+        );
+        if quiet && self.dnd_on() {
             log::debug!("do not disturb: no card sound");
             return;
         }
@@ -1101,7 +1142,9 @@ impl<S: Screen> Ui<S> {
             let casa = super::webview::visible() || self.mirror_shown();
             let awake = m.awake.is_awake(now) && !casa;
             let show = m.seq.show(now, awake);
+            let reads = self.recipe_lit(now);
             let dim_home = !casa
+                && !reads
                 && m.loading_until.is_none()
                 && matches!(self.view.get(), Phase::Home | Phase::Offline);
             // The light sensor's levels (or the configured ones); night mode caps them.
@@ -1115,8 +1158,9 @@ impl<S: Screen> Ui<S> {
                 levels = manual_levels(self.opts.screen.levels, p);
             }
             let full = levels.active;
-            // Night, or do not disturb: the night's ceiling (the view excepted).
-            if (night || self.dnd_on()) && !casa {
+            // Night, or do not disturb: the night's ceiling (the view and a recipe being cooked
+            // excepted).
+            if (night || self.dnd_on()) && !casa && !reads {
                 levels = levels.min(self.opts.screen.night_levels);
             }
             let level = if m.awake.is_asleep() && !casa {
@@ -1137,6 +1181,8 @@ impl<S: Screen> Ui<S> {
                 None => self.backlight_to(level),
             }
         }
+        self.sunrise_cut();
+        self.draw_dawn(show);
         self.present(show);
         self.draw_lamp(now);
         if moving && !self.frame_timer.running() {
@@ -1170,9 +1216,20 @@ impl<S: Screen> Ui<S> {
         let t = Instant::now();
         let mut guard = self.motion.borrow_mut();
         let m = &mut *guard;
-        if show == m.shown {
+        // In front of the sunrise there is no still pose: a frame can be cut out.
+        let dawn = self.sunrise.cut_out();
+        let show = match show {
+            Show::Pose if dawn.is_some() => Show::Frame {
+                clip: "sleeping",
+                index: 0,
+            },
+            s => s,
+        };
+        let relit = m.lit != dawn;
+        if show == m.shown && !relit {
             return;
         }
+        m.lit = dawn;
         let (clip, index, step) = match show {
             Show::Frame { clip, index } => (clip, index, None),
             Show::Fade { clip, index, step } => (clip, index, Some(step)),
@@ -1213,7 +1270,7 @@ impl<S: Screen> Ui<S> {
         }
         m.shown = show;
         let p = m.playhead.as_mut().expect("set above");
-        let changed = p.seek(index) || new_clip || step.is_some();
+        let changed = p.seek(index) || new_clip || step.is_some() || relit;
         if !changed {
             return;
         }
@@ -1227,6 +1284,12 @@ impl<S: Screen> Ui<S> {
             let buf =
                 SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&blended, c.width(), c.height());
             self.screen.set_frame(Image::from_rgba8(buf));
+            m.presented += 1;
+            m.present_time += t.elapsed();
+            return;
+        }
+        if let Some(cut) = (self.sunrise).figure(&c, index, &p.pixels, self.character.background) {
+            self.screen.set_frame(Image::from_rgba8(cut));
             m.presented += 1;
             m.present_time += t.elapsed();
             return;
@@ -1297,7 +1360,14 @@ impl<S: Screen> Ui<S> {
             return;
         }
         match cmd {
-            UiCommand::View(p) => self.show(p),
+            UiCommand::View(p) => {
+                if p != Phase::Speaking {
+                    self.screen.set_reading(false);
+                }
+                self.show(p)
+            }
+            UiCommand::Recipe(what) => self.recipe_do(what),
+            UiCommand::RecipeTimer { step, id } => self.recipe_timer_started(step, id),
             UiCommand::Heard(s) => {
                 if !s.trim().is_empty() {
                     self.desk.borrow_mut().heard = s.clone();
@@ -1322,11 +1392,13 @@ impl<S: Screen> Ui<S> {
                 self.desk.borrow_mut().timers = rows;
                 self.refresh_home();
                 self.refresh_timers();
+                self.recipe_timers();
             }
             UiCommand::Alarms(list) => {
                 self.desk.borrow_mut().alarms = list;
                 self.refresh_timers();
             }
+            UiCommand::AlarmsQuiet(undo) => self.offer_undo(Undo::Quiet(undo), brain_ui::UNDO_SAID),
             UiCommand::Snoozed(list) => {
                 self.desk.borrow_mut().snoozed = list;
                 self.refresh_home();
@@ -1387,6 +1459,15 @@ impl<S: Screen> Ui<S> {
                         data: crate::ha::events::conversation_data(state, trigger, handled_by),
                     });
                 }
+            }
+            UiCommand::AlarmEvent {
+                event_type,
+                data,
+                fresh,
+            } => self.fire_alarm(event_type, data, fresh),
+            UiCommand::NightCapLifted(on) => {
+                self.cap_lifted.set(on);
+                self.refresh_settings();
             }
             UiCommand::Suspending => {
                 self.remote_suspended(true);
@@ -1457,6 +1538,17 @@ impl<S: Screen> Ui<S> {
                 self.screen.set_music_cover(cover, paused);
                 self.refresh_home();
             }
+            UiCommand::Morning { text, said } => self.morning_card(text, said),
+            UiCommand::Page(page) => {
+                if let Some(me) = self.this.borrow().upgrade() {
+                    me.open_page(page);
+                }
+            }
+            UiCommand::WakesWith(w) => {
+                self.desk.borrow_mut().wakes_with = w;
+                self.refresh_ringing();
+            }
+            UiCommand::MusicTimer(t) => self.show_music_timer(t),
             UiCommand::MusicSpectrum(b, p) => self.screen.set_music_spectrum(&b, &p),
             // What plays reaches the music's card through `Music` too; the radio's own pages and
             // its widget are radio_ui.rs's.
@@ -1533,4 +1625,4 @@ const BRAIN: &str = "Home Assistant";
 const MISSED_ALARM: &str = "home-companion-missed-alarm-";
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
