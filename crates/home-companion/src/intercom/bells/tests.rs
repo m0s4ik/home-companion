@@ -78,12 +78,13 @@ fn asked(t: Instant) -> Bells {
     b
 }
 
-fn bell(id: &str, call: Option<&str>, what: What) -> Bell {
+/// One with a call was asked for by the kitchen.
+fn bell(id: &str, call: Option<&str>) -> Bell {
     Bell {
         id: id.into(),
         call: call.map(String::from),
-        what,
-        text: "Pasta".into(),
+        asked_by: call.map(|_| THERE.into()),
+        name: "Pasta".into(),
     }
 }
 
@@ -231,7 +232,7 @@ fn the_limits_of_what_the_others_may_ask() {
 fn only_satellites_of_known_rooms_are_heard() {
     let (t, r) = (Instant::now(), rooms());
     let mut b = Bells::default();
-    b.ringing(vec![bell("local-1", None, What::Timer)], &r, || "x".into());
+    b.ringing(vec![bell("local-1", None)], &r, || "x".into());
     for kind in [
         "timer",
         "timer_set",
@@ -271,9 +272,9 @@ fn stop_is_only_for_an_announced_bell_that_still_rings() {
     b.signal(&sig("timer", "c"), around(&r), t);
     let out = b.signal(&sig("stop", "c"), around(&r), t);
     assert_eq!(short(&out), ["ring_over→there"], "its card is to close");
-    let on = vec![bell("local-1", Some("c"), What::Timer)];
+    let on = vec![bell("local-1", Some("c"))];
     let out = b.ringing(on.clone(), &r, || unreachable!());
-    assert_eq!(short(&out), ["rings→there+there_too"]);
+    assert_eq!(short(&out), ["rings→there", "rings→there_too"]);
     assert!(b.ringing(on, &r, || unreachable!()).is_empty(), "said once");
     let out = b.signal(&sig("stop", "c"), around(&r), t);
     assert_eq!(short(&out), ["silence local-1"]);
@@ -284,31 +285,38 @@ fn stop_is_only_for_an_announced_bell_that_still_rings() {
 }
 
 #[test]
-fn a_reminders_words_stay_at_home() {
-    let (t, r) = (Instant::now(), rooms());
+fn only_who_asked_for_it_hears_its_name() {
+    let r = rooms();
     let mut b = Bells::default();
     let out = b.ringing(
-        vec![
-            bell("r", None, What::Reminder),
-            bell("t", None, What::Timer),
-        ],
+        vec![bell("own", None), bell("theirs", Some("c"))],
         &r,
         || "x".into(),
     );
-    let texts: Vec<(&str, &str)> = (out.iter())
+    let texts: Vec<(&str, &str, usize)> = (out.iter())
         .map(|d| match d {
-            Do::Signal { why, text, .. } => (*why, text.as_str()),
+            Do::Signal { why, text, to, .. } => (*why, text.as_str(), to.len()),
             _ => unreachable!(),
         })
         .collect();
-    assert_eq!(texts, [("reminder", ""), ("timer", "Pasta")]);
-    // Nor is one shown, should a signal carry it.
-    let s = Signal {
-        why: "reminder".into(),
-        ..sig("rings", "c")
+    assert_eq!(texts, [("", "", 2), ("asked", "Pasta", 1), ("", "", 1)]);
+}
+
+#[test]
+fn in_the_dark_only_what_was_asked_for_here_has_a_card() {
+    let (t, r) = (Instant::now(), rooms());
+    let mut b = Bells::default();
+    let asked = Signal {
+        why: "asked".into(),
+        ..sig("rings", "a")
     };
-    b.signal(&s, around(&r), t);
-    assert_eq!(b.view().unwrap().what, "");
+    b.signal(&asked, around(&r), t);
+    rings(&mut b, "c", t);
+    assert_eq!(shown(&b), far(false, false));
+    b.unseen();
+    assert_eq!(shown(&b), far(true, false));
+    b.unseen();
+    assert!(b.view().is_some());
 }
 
 fn rings(b: &mut Bells, call: &str, t: Instant) {
@@ -318,8 +326,8 @@ fn rings(b: &mut Bells, call: &str, t: Instant) {
     );
 }
 
-fn far(what: What, stopping: bool) -> Option<Shown> {
-    Some(Shown::FarBell { what, stopping })
+fn far(asked: bool, stopping: bool) -> Option<Shown> {
+    Some(Shown::FarBell { asked, stopping })
 }
 
 fn shown(b: &Bells) -> Option<Shown> {
@@ -334,7 +342,7 @@ fn the_card_of_a_bell_elsewhere() {
     let v = b.view().unwrap();
     assert_eq!((v.name.as_str(), v.what.as_str()), ("Kitchen", "Pasta"));
     assert_eq!(short(&b.button(Button::No, t)), ["stop→there"]);
-    assert_eq!(shown(&b), far(What::Timer, true));
+    assert_eq!(shown(&b), far(false, true));
     assert!(b.button(Button::No, t).is_empty(), "once is enough");
     assert_eq!(short(&b.tick(t + ms(2_000))), ["stop→there"]);
     // Another satellite cannot close it.

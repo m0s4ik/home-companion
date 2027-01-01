@@ -322,16 +322,18 @@ fn a_messages_window_repeats_and_closes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What rings in another room: the card says it without the words of a reminder, and its Stop
-/// reaches the core, also from the remote screen (it opens no microphone).
+/// What rings in another room: the card says it, by name if it is known, and its Stop reaches the core, also from the remote screen (it opens no microphone).
 #[test]
 fn a_bell_of_another_room_is_stopped_from_its_card() {
-    use crate::intercom::{Button, Cmd, Shown, View, What};
+    use crate::intercom::{Button, Cmd, Shown, View};
     let (ui, dir, rx) = headless_ui_rx("far-bell");
     let w = &ui.screen;
-    let show = |what: What, stopping: bool, name: &str| {
+    let show = |stopping: bool, name: &str| {
         ui.apply(UiCommand::Intercom(Some(View {
-            shown: Shown::FarBell { what, stopping },
+            shown: Shown::FarBell {
+                asked: false,
+                stopping,
+            },
             name: "Kitchen".into(),
             what: name.into(),
         })));
@@ -343,18 +345,10 @@ fn a_bell_of_another_room_is_stopped_from_its_card() {
         )
     };
     let stop = |t: &str| (t.to_string(), "Stop".to_string(), true);
-    assert_eq!(
-        show(What::Timer, false, "Pasta"),
-        stop("Kitchen: Pasta is ringing")
-    );
-    assert_eq!(
-        show(What::Timer, false, ""),
-        stop("Kitchen: the timer is ringing")
-    );
-    assert_eq!(
-        show(What::Reminder, false, ""),
-        stop("A reminder in Kitchen")
-    );
+    assert_eq!(show(false, "Pasta"), stop("Kitchen: Pasta is ringing"));
+    assert_eq!(show(false, ""), stop("A timer in Kitchen"));
+    let hint = w.intercom().get_intercom_text().to_string();
+    assert_eq!(hint, "Touch Stop, or say «Okay Alfred, stop»");
     while rx.try_recv().is_ok() {}
     for remote in [true, false] {
         ui.press_starts(remote);
@@ -368,7 +362,7 @@ fn a_bell_of_another_room_is_stopped_from_its_card() {
         .collect();
     assert_eq!(sent, [Cmd::Button(Button::No), Cmd::Button(Button::No)]);
     // On its way: nothing to press twice.
-    assert_eq!(show(What::Timer, true, "Pasta").1, "");
+    assert_eq!(show(true, "Pasta").1, "");
     drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -412,6 +406,57 @@ fn a_reminder_of_another_room_is_answered_to_it() {
     ui.apply(UiCommand::FarReminderOver("d".into()));
     assert!(!ui.noticing() && ui.desk.borrow().reminders.is_empty());
     assert!(answers().is_empty());
+    drop(ui);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// No card of another room's bell in the night, nor on a screen put to sleep on purpose; the one
+/// asked for from here is there, and wakes only the night's.
+#[test]
+fn a_bell_of_another_room_lights_up_no_dark_screen() {
+    use crate::intercom::{Cmd, Shown, View};
+    let (ui, dir, rx) = headless_ui_rx("far-dark");
+    let show = |asked: bool| {
+        ui.apply(UiCommand::Intercom(Some(View {
+            shown: Shown::FarBell {
+                asked,
+                stopping: false,
+            },
+            name: "Kitchen".into(),
+            what: String::new(),
+        })));
+        let on = ui.intercom_window.get();
+        ui.apply(UiCommand::Intercom(None));
+        let unseen = (rx.try_iter())
+            .filter(|e| matches!(e, CoreEvent::Ui(UiEvent::Intercom(Cmd::FarUnseen))))
+            .count();
+        (on, unseen)
+    };
+    let asleep = || ui.motion.borrow().awake.is_asleep();
+    assert_eq!(show(false), (true, 0));
+    ui.desk.borrow_mut().night_now = true;
+    assert_eq!(show(false), (false, 1));
+    assert_eq!(show(true), (true, 0));
+    ui.desk.borrow_mut().night_now = false;
+    for (asked, seen) in [(false, (false, 1)), (true, (true, 0))] {
+        ui.sleep();
+        assert!(asleep());
+        assert_eq!(show(asked), seen);
+        assert!(asleep(), "asked {asked}: it stays dark");
+    }
+    drop(ui);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// This device took a reminder back, and it was answered in its room after all: its card goes.
+#[test]
+fn a_reminder_done_in_its_room_goes_from_here() {
+    let (ui, dir, _rx) = headless_ui_rx("far-done");
+    (ui.desk.borrow_mut().reminders).push((5, "Reminder".into(), "The oven".into()));
+    ui.apply(UiCommand::ReminderOver(4));
+    assert_eq!(ui.desk.borrow().reminders.len(), 1);
+    ui.apply(UiCommand::ReminderOver(5));
+    assert!(ui.desk.borrow().reminders.is_empty());
     drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }

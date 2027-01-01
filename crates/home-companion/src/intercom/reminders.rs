@@ -13,7 +13,10 @@
 //! ```
 //!
 //! The owner asks again now and then until it is done: a room that started again shows it again,
-//! and one whose `stop` was lost says it again.
+//! and one whose `stop` was lost says it again. Home Assistant may keep every signal: the words
+//! are only in the first `remind`, and for a room that answers `remind_what`. A room that showed
+//! it may be away for a while ([`MISSES`]) before the owner takes it back; what was given up is
+//! remembered, and closed there as soon as that room is heard.
 
 use super::bells::{Around, Calls, FAR_MAX, signal};
 use super::*;
@@ -25,6 +28,9 @@ const ASK_AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(4)
 const STILL: Duration = Duration::from_secs(60);
 const STILL_FOR: Duration = Duration::from_secs(300);
 const STILL_LATER: Duration = Duration::from_secs(300);
+/// A room that showed it may miss so many of those, a [`STILL`] apart (it starts again, its
+/// network is away), before it is shown here: two at once are worse than one that waits.
+const MISSES: usize = 5;
 /// The words of a reminder in a signal.
 pub const WORDS: usize = 200;
 
@@ -39,13 +45,16 @@ struct Away {
     /// When it was last asked for, and how often since then without an answer.
     asked: Instant,
     again: usize,
-    /// The last time the room said that it shows it, and when it did first.
+    /// The last time the room said that it shows it.
     shown: Option<Instant>,
+    /// How many times in a row it did not, and whether the next is still to come.
+    missed: usize,
+    rests: bool,
 }
 
 impl Away {
     fn waits(&self) -> bool {
-        self.shown.is_none_or(|t| t < self.asked)
+        !self.rests && self.shown.is_none_or(|t| t < self.asked)
     }
 
     fn next(&self) -> Instant {
@@ -53,10 +62,15 @@ impl Away {
             return self.asked + ASK_AGAIN.get(self.again).copied().unwrap_or(ANSWERS);
         }
         let young = self.asked.saturating_duration_since(self.since) < STILL_FOR;
-        self.asked + if young { STILL } else { STILL_LATER }
+        self.asked
+            + if young || self.rests {
+                STILL
+            } else {
+                STILL_LATER
+            }
     }
 
-    fn signal(&self, unix: i64) -> Do {
+    fn signal(&self, unix: i64, words: bool) -> Do {
         Do::Signal {
             kind: "remind",
             call: self.call.clone(),
@@ -64,9 +78,20 @@ impl Away {
             why: "",
             // How long ago it was due.
             seconds: unix.saturating_sub(self.due).max(0) as u64,
-            text: self.text.clone(),
+            text: match words {
+                true => self.text.clone(),
+                false => String::new(),
+            },
         }
     }
+}
+
+/// A reminder that this device took back, by its call: the satellites not heard since then.
+#[derive(Clone)]
+struct Back {
+    job: i64,
+    to: Vec<String>,
+    owed: Vec<String>,
 }
 
 /// What became of a reminder that another device had shown here.
@@ -84,6 +109,7 @@ enum Fate {
 #[derive(Default)]
 pub struct Reminders {
     away: Vec<Away>,
+    back: Calls<Back>,
     /// By [`key`].
     here: Calls<Fate>,
 }
@@ -132,19 +158,35 @@ impl Reminders {
             asked: now,
             again: 0,
             shown: None,
+            missed: 0,
+            rests: false,
         };
-        let out = vec![a.signal(unix)];
+        let out = vec![a.signal(unix, true)];
         self.away.push(a);
         out
     }
 
+    /// `entity` is there again: what it may still show of ours is over.
+    pub fn heard(&mut self, entity: &str) -> Vec<Do> {
+        let mut out = vec![];
+        for (call, b) in self.back.iter_mut() {
+            if let Some(i) = b.owed.iter().position(|e| e == entity) {
+                b.owed.remove(i);
+                out.push(signal("ring_over", call, vec![entity.to_string()]));
+            }
+        }
+        out
+    }
+
     /// A signal about reminders: None when it is not (`stop` and `ring_over` are also the bells').
-    pub fn signal(&mut self, s: &Signal, is: &Around, now: Instant) -> Option<Vec<Do>> {
+    pub fn signal(&mut self, s: &Signal, is: &Around, unix: i64, now: Instant) -> Option<Vec<Do>> {
         let ours = (self.away.iter()).position(|a| a.call == s.call && a.to.contains(&s.from));
+        let back = (self.back.get(&s.call)).filter(|b| b.to.contains(&s.from));
+        let back = back.map(|b| b.job);
         let k = key(&s.from, &s.call);
         match s.kind.as_str() {
-            "remind" | "remind_shown" => {}
-            "stop" if ours.is_some() => {}
+            "remind" | "remind_shown" | "remind_what" => {}
+            "stop" if ours.is_some() || back.is_some() => {}
             "ring_over" if self.here.get(&k).is_some() => {}
             _ => return None,
         }
@@ -160,7 +202,11 @@ impl Reminders {
                 Some(Fate::Shown) => vec![shown()],
                 Some(Fate::Done { later }) => vec![done(&s.from, &s.call, *later)],
                 Some(Fate::Over) => vec![],
-                None if s.text.is_empty() || self.shown_here() >= FAR_MAX => vec![],
+                None if self.shown_here() >= FAR_MAX => vec![],
+                // This device has started again: its words, please.
+                None if s.text.is_empty() => {
+                    vec![signal("remind_what", &s.call, vec![s.from.clone()])]
+                }
                 None => {
                     let show = Do::Show {
                         key: k.clone(),
@@ -176,20 +222,48 @@ impl Reminders {
                 Some(i) => {
                     let a = &mut self.away[i];
                     (a.shown, a.again) = (Some(now), 0);
+                    (a.missed, a.rests) = (0, false);
                     vec![]
                 }
                 // Too late, or done meanwhile.
                 None => vec![signal("ring_over", &s.call, vec![s.from.clone()])],
             },
+            "remind_what" => match ours {
+                Some(i) => {
+                    let Do::Signal {
+                        kind,
+                        call,
+                        why,
+                        seconds,
+                        text,
+                        ..
+                    } = self.away[i].signal(unix, true)
+                    else {
+                        unreachable!("a signal");
+                    };
+                    let to = vec![s.from.clone()];
+                    vec![Do::Signal {
+                        kind,
+                        call,
+                        to,
+                        why,
+                        seconds,
+                        text,
+                    }]
+                }
+                None => vec![],
+            },
             "stop" => {
-                let a = self.away.remove(ours?);
-                vec![
-                    Do::Done {
-                        job: a.job,
-                        later: s.why == "later",
-                    },
-                    signal("ring_over", &a.call, a.to),
-                ]
+                let later = s.why == "later";
+                let (job, to) = match ours {
+                    Some(i) => {
+                        let a = self.away.remove(i);
+                        (a.job, a.to)
+                    }
+                    // It was shown there all the same: done for good.
+                    None => (back?, self.back.take(&s.call)?.to),
+                };
+                vec![Do::Done { job, later }, signal("ring_over", &s.call, to)]
             }
             _ => {
                 let on = self.here.get(&k) == Some(&Fate::Shown);
@@ -225,23 +299,37 @@ impl Reminders {
 
     pub fn tick(&mut self, unix: i64, now: Instant) -> Vec<Do> {
         let mut out = vec![];
-        self.away.retain_mut(|a| {
+        let mut i = 0;
+        while i < self.away.len() {
+            let a = &mut self.away[i];
             if now < a.next() {
-                return true;
+                i += 1;
+                continue;
             }
+            let once = a.shown.is_some();
             if !a.waits() {
-                (a.asked, a.again) = (now, 0);
-                out.push(a.signal(unix));
+                (a.asked, a.again, a.rests) = (now, 0, false);
+                out.push(a.signal(unix, false));
             } else if now < a.asked + ANSWERS {
                 a.again += 1;
-                out.push(a.signal(unix));
+                out.push(a.signal(unix, !once));
+            } else if once && a.missed + 1 < MISSES {
+                a.missed += 1;
+                a.rests = true;
             } else {
+                let a = self.away.remove(i);
                 out.push(Do::RemindHere { job: a.job });
-                out.push(signal("ring_over", &a.call, std::mem::take(&mut a.to)));
-                return false;
+                out.push(signal("ring_over", &a.call, a.to.clone()));
+                let back = Back {
+                    job: a.job,
+                    owed: a.to.clone(),
+                    to: a.to,
+                };
+                self.back.put(a.call, back);
+                continue;
             }
-            true
-        });
+            i += 1;
+        }
         out
     }
 }

@@ -374,8 +374,11 @@ fn a_silent_kitchen_leaves_the_timer_in_the_hall() {
     assert_eq!(r["where"], "this device", "{r}");
     h.hall
         .until("rings here", SOON, |s| s.view == Some(Phase::Ringing));
-    // From the kitchen it is stopped as any other.
-    h.kitchen.until("the card", SOON, |s| s.card.is_some());
+    // From the kitchen it is stopped as any other,
+    // without hearing its name.
+    h.kitchen.until("the card", SOON, |s| {
+        s.card.as_ref().is_some_and(|c| c.what.is_empty())
+    });
     h.kitchen.touch(Button::No);
     h.hall
         .until("silent", SOON, |s| s.view != Some(Phase::Ringing));
@@ -417,4 +420,32 @@ fn a_reminder_nobody_shows_comes_back() {
     remind(&h);
     h.hall.until("here", SOON, |s| s.own == ["The oven"]);
     assert!(h.kitchen.seen.lock().unwrap().reminder.is_none());
+}
+
+/// What the hall's "stop" used to do to a reminder that the kitchen had not read: nothing now.
+#[test]
+fn a_reminder_shown_in_the_kitchen_is_not_stopped_from_the_hall() {
+    let h = House::new("remind-stop");
+    remind(&h);
+    h.kitchen
+        .until("shown there", SOON, |s| s.reminder.is_some());
+    let _ = (h.kitchen.core).send(CoreEvent::Ui(UiEvent::Notice(true)));
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(h.hall.seen.lock().unwrap().card.is_none());
+    let call = {
+        let key = h.kitchen.seen.lock().unwrap().reminder.clone().unwrap().0;
+        key.split_once(' ').unwrap().1.to_string()
+    };
+    let stop = home_companion::intercom::Signal {
+        kind: "stop".into(),
+        call,
+        from: HALL.into(),
+        to: vec![KITCHEN.into()],
+        ..Default::default()
+    };
+    let _ = (h.kitchen.core).send(CoreEvent::Ui(UiEvent::Intercom(Cmd::Signal(stop))));
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(h.kitchen.seen.lock().unwrap().reminder.is_some());
+    let acked = (h.hall.asked.lock().unwrap().iter()).any(|r| r["cmd"] == "job.ack");
+    assert!(!acked && !h.hall.brain.replay().is_empty());
 }

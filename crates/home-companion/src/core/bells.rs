@@ -5,11 +5,9 @@
 //! ([`crate::intercom::Bells`]).
 
 use super::*;
-use crate::intercom::{Around, Bell, Button, Do, Shown, Signal, View, What};
+use crate::intercom::{Around, Bell, Button, Do, Peer, Shown, Signal, View};
 use crate::timers::{Origin, Timer};
 
-/// A reminder on the screen, among what rings.
-const REMINDER: &str = "reminder";
 /// Somebody unknown speaks: the rooms are asked again at most this often.
 const ROOMS_AGAIN: Duration = Duration::from_secs(20);
 
@@ -44,7 +42,7 @@ impl Core {
             held: self.d.presence.held(),
             dnd: self.dnd(now_unix()),
             far: self.d.timers.of_others().count(),
-            fell_back: (self.d.timers.of_call(call)).is_some_and(|t| t.origin.is_none()),
+            fell_back: self.d.timers.fell_back(call),
         }
     }
 
@@ -62,12 +60,36 @@ impl Core {
     /// True: it was about a reminder.
     pub(super) fn reminder_signal(&mut self, s: &Signal, me: &str, now: Instant) -> bool {
         let mut reminders = std::mem::take(&mut self.reminders);
-        let out = reminders.signal(s, &self.around(me, &s.call), now);
+        let unix = now_unix() as i64;
+        let out = reminders.signal(s, &self.around(me, &s.call), unix, now);
+        // Not its own signals, which come back too.
+        let late = match s.from == me {
+            true => vec![],
+            false => reminders.heard(&s.from),
+        };
         self.reminders = reminders;
+        self.bells_do(late);
         let Some(out) = out else { return false };
         log::info!(event = "intercom_signal", kind = s.kind.as_str(), from = s.from.as_str(); "intercom: {} from {}", s.kind, s.from_name);
         self.bells_do(out);
         true
+    }
+
+    /// The satellites of these rooms that were not there before: turned on again.
+    pub(super) fn rooms_back(&mut self, rooms: &[Peer]) {
+        let all = |r: &[Peer]| -> Vec<String> {
+            r.iter().flat_map(|p| p.entities.iter().cloned()).collect()
+        };
+        let before = all(self.rooms.as_deref().unwrap_or_default());
+        for e in all(rooms).iter().filter(|e| !before.contains(e)) {
+            let out = self.reminders.heard(e);
+            self.bells_do(out);
+        }
+    }
+
+    /// The screen shows no card now, but for what was asked for from here.
+    pub(super) fn bells_unseen(&mut self) {
+        self.bells.unseen();
     }
 
     /// A due reminder of this device's brain, for another room.
@@ -170,7 +192,6 @@ impl Core {
                         self.refresh_rows(true);
                     }
                 }
-                Do::Silence { id } if id == REMINDER => self.ui(UiCommand::NoticeStop),
                 Do::Silence { id } => {
                     if self.ringing.contains(&id) && !self.d.timers.is_alarm(&id) {
                         log::info!(event = "far_stop", id = id.as_str(); "timer {id} stopped from another room");
@@ -199,6 +220,7 @@ impl Core {
                         true => serde_json::json!({"cmd": "job.snooze", "id": job, "minutes": 10}),
                         false => serde_json::json!({"cmd": "job.ack", "id": job}),
                     });
+                    self.ui(UiCommand::ReminderOver(job));
                 }
                 Do::AskRooms => {
                     let now = Instant::now();
@@ -224,6 +246,9 @@ impl Core {
         let now = self.now();
         let id = self.d.timers.start_local(name, seconds, now);
         let by = if origin.is_some() { "room" } else { "fallback" };
+        if origin.is_none() {
+            self.d.timers.falls_back(&call);
+        }
         self.d.timers.comes_from(&id, Some(call), origin);
         log::info!(event = "timer_started", id = id.as_str(), seconds = seconds, by = by; "timer {id}: {seconds} s ({by})");
         self.refresh_rows(true);
@@ -246,23 +271,15 @@ impl Core {
             self.bells.hide();
         }
         let Some(rooms) = &self.rooms else { return };
-        let mut bells: Vec<Bell> = (self.ringing.iter())
+        let bells: Vec<Bell> = (self.ringing.iter())
             .filter_map(|id| timers.get(id).filter(|t| !t.alarm))
             .map(|t| Bell {
                 id: t.id.clone(),
                 call: t.call.clone(),
-                what: What::Timer,
-                text: t.name.clone().unwrap_or_default(),
+                asked_by: t.origin.as_ref().map(|o| o.entity.clone()),
+                name: t.name.clone().unwrap_or_default(),
             })
             .collect();
-        if self.noticing {
-            bells.push(Bell {
-                id: REMINDER.into(),
-                call: None,
-                what: What::Reminder,
-                text: String::new(),
-            });
-        }
         let out = self.bells.ringing(bells, rooms, new_call);
         self.bells_do(out);
     }

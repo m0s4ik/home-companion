@@ -329,6 +329,8 @@ pub enum UiCommand {
     ReflexDone,
     /// "Stop" or "basta" over a due reminder: its OK.
     NoticeStop,
+    /// The reminder `id` of this device's brain was answered in another room.
+    ReminderOver(i64),
     /// The audio did not start (crate::audio_down; sent by main, not by the core): home says so.
     AudioDown,
     /// A conversation started or ended: Home Assistant is told (`home_companion_conversation`).

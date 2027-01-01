@@ -199,6 +199,7 @@ impl Core {
                 if self.rooms.as_ref() != Some(&r) {
                     log::info!(event = "intercom_rooms", rooms = r.len(); "intercom: {} other rooms", r.len());
                 }
+                self.rooms_back(&r);
                 self.rooms = Some(r);
                 return;
             }
@@ -220,6 +221,10 @@ impl Core {
             }
             Cmd::Remind { job, to, text, due } => {
                 self.remind_there(job, to, &text, due, now);
+                return;
+            }
+            Cmd::FarUnseen => {
+                self.bells_unseen();
                 return;
             }
             Cmd::Reminded { key, later } => {

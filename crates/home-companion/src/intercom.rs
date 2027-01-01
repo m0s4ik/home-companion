@@ -31,7 +31,7 @@ mod reminders;
 mod signals;
 mod sound;
 
-pub use bells::{Around, Bell, Bells, Do, FAR_MAX, What};
+pub use bells::{Around, Bell, Bells, Do, FAR_MAX};
 pub use link::{BrainWay, Link, parse_rooms};
 pub use reminders::Reminders;
 pub use signals::{
@@ -136,7 +136,8 @@ pub enum Shown {
     Ended,
     /// Something rings in the other room ([`Bells`]).
     FarBell {
-        what: What,
+        /// The timer was asked for from this device.
+        asked: bool,
         stopping: bool,
     },
 }
@@ -1170,6 +1171,8 @@ pub enum Cmd {
         text: String,
         due: i64,
     },
+    /// The card of another room's bell was not shown: it is night, or the screen is off on purpose.
+    FarUnseen,
     /// A reminder of another room shown here ([`Do::Show`]) was answered: OK, or `later`.
     Reminded { key: String, later: bool },
 }

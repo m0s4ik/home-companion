@@ -11,7 +11,8 @@
 //!                 kept  ─────────► sure: it is that room's
 //!                 …no timer_set in time: the timer is set here
 //!                 timer_cancel ──► dropped there, whenever its timer_set comes
-//! a room where a timer rings:  rings ──► a card on all the others; ring_over ──► gone
+//! a room where a timer rings:  rings ──► a card on all the others (its name only to who asked
+//!                                        for it); ring_over ──► gone
 //! a card's Stop:               stop  ──► that bell, if it is announced and still rings
 //! ```
 //!
@@ -49,21 +50,8 @@ const STOP_GIVEN_UP: Duration = Duration::from_secs(6);
 /// A timer's name in a signal.
 pub const TEXT: usize = 40;
 
-/// What rings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum What {
-    Timer,
-    Reminder,
-}
-
-impl What {
-    fn word(self) -> &'static str {
-        match self {
-            What::Timer => "timer",
-            What::Reminder => "reminder",
-        }
-    }
-}
+/// `why` of a `rings` for the room that asked for that timer: the only one that hears its name.
+const ASKED: &str = "asked";
 
 /// What the core does for the bells.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +100,7 @@ pub enum Do {
     Hide { key: String },
     /// The other room shows nothing: this device does.
     RemindHere { job: i64 },
-    /// Done there, or to come again in ten minutes.
+    /// Done there, or to come again in ten minutes; should this device show it too, no more.
     Done { job: i64, later: bool },
 }
 
@@ -137,15 +125,14 @@ impl Around<'_> {
     }
 }
 
-/// Something that rings here.
+/// A timer that rings here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bell {
-    /// The timer's, or the reminder's.
     pub id: String,
-    /// A timer's of another room.
+    /// Of one that another room asked for: its call, and that satellite.
     pub call: Option<String>,
-    pub what: What,
-    pub text: String,
+    pub asked_by: Option<String>,
+    pub name: String,
 }
 
 struct Ask {
@@ -205,7 +192,8 @@ struct Card {
     call: String,
     entity: String,
     room: String,
-    what: What,
+    /// The timer was asked for here; its name, known only then.
+    asked: bool,
     text: String,
     since: Instant,
     stage: Stage,
@@ -232,6 +220,15 @@ impl<T> Default for Calls<T> {
 impl<T> Calls<T> {
     pub(super) fn values(&self) -> impl Iterator<Item = &T> {
         self.0.iter().map(|(_, t)| t)
+    }
+
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&str, &mut T)> {
+        self.0.iter_mut().map(|(c, t)| (c.as_str(), t))
+    }
+
+    pub(super) fn take(&mut self, call: &str) -> Option<T> {
+        let i = self.0.iter().position(|(c, _)| c == call)?;
+        self.0.remove(i).map(|(_, t)| t)
     }
 
     pub(super) fn get(&self, call: &str) -> Option<&T> {
@@ -450,19 +447,12 @@ impl Bells {
             return out;
         }
         if !(self.cards.iter()).any(|c| c.call == s.call && c.entity == s.from) {
-            let what = match s.why.as_str() {
-                "reminder" => What::Reminder,
-                _ => What::Timer,
-            };
             self.cards.push(Card {
                 call: s.call.clone(),
                 entity: s.from.clone(),
                 room: room.to_string(),
-                what,
-                text: match what {
-                    What::Timer => s.text.clone(),
-                    What::Reminder => String::new(),
-                },
+                asked: s.why == ASKED,
+                text: s.text.clone(),
                 since: now,
                 stage: Stage::Rings,
             });
@@ -497,18 +487,21 @@ impl Bells {
             }
             let call = bell.call.clone().unwrap_or_else(&mut id);
             let to: Vec<String> = rooms.iter().flat_map(|p| p.entities.clone()).collect();
-            if !to.is_empty() {
+            // Every event stays in Home Assistant's history: its name only where it is known.
+            let (who, others): (Vec<String>, Vec<String>) =
+                (to.iter().cloned()).partition(|t| Some(t) == bell.asked_by.as_ref());
+            if !who.is_empty() {
                 out.push(Do::Signal {
                     kind: "rings",
                     call: call.clone(),
-                    to: to.clone(),
-                    why: bell.what.word(),
+                    to: who,
+                    why: ASKED,
                     seconds: 0,
-                    text: match bell.what {
-                        What::Timer => crate::feeds::clean_text(&bell.text, TEXT),
-                        What::Reminder => String::new(),
-                    },
+                    text: crate::feeds::clean_text(&bell.name, TEXT),
                 });
+            }
+            if !others.is_empty() {
+                out.push(signal("rings", &call, others));
             }
             self.announced.push(Announced { bell, call, to });
         }
@@ -523,7 +516,7 @@ impl Bells {
         let shown = match c.stage {
             Stage::Failed { .. } => Shown::Failed(Why::Unreachable),
             stage => Shown::FarBell {
-                what: c.what,
+                asked: c.asked,
                 stopping: matches!(stage, Stage::Stopping { .. }),
             },
         };
@@ -562,6 +555,11 @@ impl Bells {
     /// Do not disturb, or kept to its room, since now: nothing of the others is shown.
     pub fn hide(&mut self) {
         self.cards.clear();
+    }
+
+    /// The screen is dark for the night, or on purpose: only what was asked for from here stays.
+    pub fn unseen(&mut self) {
+        self.cards.retain(|c| c.asked);
     }
 
     // ---- time -------------------------------------------------------------------------------

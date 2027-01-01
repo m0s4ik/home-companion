@@ -107,12 +107,20 @@ impl<S: Screen> Ui<S> {
 
     /// The room that asked for it has closed it.
     pub(super) fn far_reminder_over(&self, key: &str) {
-        {
+        let id = {
             let mut d = self.desk.borrow_mut();
             let Some(i) = d.far_reminders.iter().position(|(_, k)| k == key) else {
                 return;
             };
-            let (id, _) = d.far_reminders.remove(i);
+            d.far_reminders.remove(i).0
+        };
+        self.reminder_over(id);
+    }
+
+    /// The card of a reminder goes: it was answered in another room.
+    pub(super) fn reminder_over(&self, id: i64) {
+        {
+            let mut d = self.desk.borrow_mut();
             d.reminders.retain(|r| r.0 != id);
             if d.notice.as_ref().is_some_and(|n| n.id == id) {
                 d.notice = None;
