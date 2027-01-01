@@ -7,7 +7,7 @@
 //!
 //! | request | answer |
 //! |---|---|
-//! | `{"cmd":"status"}` | `{"ok":true,"key":…,"provider":…,"model":…,"facts":N,"jobs":N,"tidy":{…}\|null}` |
+//! | `{"cmd":"status"}` | `{"ok":true,"key":…,"provider":…,"model":…,"facts":N,"memory":B,"jobs":N,"tidy":{…}\|null}` |
 //! | `{"cmd":"memory.list"}` | `{"ok":true,"facts":[{id,text,kind,importance,created,updated,status,origin}],"shown":N,"profile":"","notes":""}`: the active facts in the order the agent reads them (the first `shown` fit in its instructions), then the candidates (`status` = `candidate`); `profile`/`notes` always empty (kept for an older body) |
 //! | `{"cmd":"memory.context"}` | `{"ok":true,"text":"- …\n- …","shown":N,"active":N,"rev":N}`: what the agent always knows; the body publishes `text` in Home Assistant when `rev` changes |
 //! | `{"cmd":"memory.confirm","id":N}` | `{"ok":true,"confirmed":0\|1}`: "Right" on the screen |
@@ -29,7 +29,7 @@
 //! | `{"cmd":"intercom.rooms"}` | `{"ok":true,"rooms":[{"name":"Kitchen","entities":["assist_satellite.…"]}]}`: the other rooms with a voice satellite, for the widget. An error while this device's own satellite is not known (or not in Home Assistant any more); the `intercom` event with `action` `rooms` says when to ask again |
 //! | `{"cmd":"intercom.signal","kind":K,"call":C,"to":[…],"why":…}` | `{"ok":true}`: a signal to the companions of those satellites, an event on Home Assistant's bus (intercom.rs) |
 //! | `{"cmd":"intercom.send","kind":K,"call":C,"to":[…],"bytes":N}`, then N bytes (16 kHz mono 16-bit samples) | `{"ok":true}` once those satellites have played them: the user's recorded voice (at most 65 s), after the signal `kind` (`message`, `talk`) |
-//! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all) |
+//! | `{"cmd":"ha.token","token":…,"expires_at":…,"url":…,"satellite_entity":…,"allow":[…],"language":…,"lists":[…],"calendars":[…],"name":…,"memory":B}` | `{"ok":true}`: the body's Home Assistant link; `name` = the device's name, which Home Assistant calls the tools' entry by (absent = the character's); `lists`/`calendars` are the `todo.*`/`calendar.*` entities chosen on the screen (absent = unchanged, empty = all); `memory` = the memory's switch on the screen (absent = unchanged): false, nothing is kept or recalled, the facts stay, `memory.context` is empty. Kept in the database: a brain that starts has it off at once |
 //! | `{"cmd":"listening"}` | `{"ok":true}`: a conversation began on the body: the brain reads the house from Home Assistant, after the answer, to have it ready for the command |
 //! | `{"cmd":"turn","id":N,"text":…,"answers":Q\|null,"follows":true}` | `{"ok":true}`: Home Assistant's transcript of the body's conversation `id` (the body's counter, used only to pair `turn.end`); it becomes the open turn, which the model's tool calls belong to. With `answers` = the id of a question still waiting, a whole-sentence yes or no answers it (via `voice_ha`). `follows` (absent = false; `answers` implies it): the microphone opened by itself after the last answer, so the sentence goes on from the turn before. A sentence that is only "turn on" or "turn off" and one sure target is carried out at once (agent/direct.rs): a `changed` event, as for the model's own commands |
 //! | `{"cmd":"turn.end","id":N,"said":…}` | `{"ok":true}`: Home Assistant's answer to the open turn `id`: the exchange is kept for the memory and the turn closes (another id: nothing) |
@@ -213,6 +213,9 @@ pub fn answer(brain: &Brain, req: &Value) -> (Value, bool) {
                     })
                 };
                 brain.set_chosen(entities("lists"), entities("calendars"));
+                if let Some(on) = req.get("memory").and_then(Value::as_bool) {
+                    brain.set_memory(on);
+                }
                 brain
                     .set_ha_token(
                         t.to_string(),

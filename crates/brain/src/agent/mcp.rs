@@ -15,6 +15,7 @@ impl Brain {
         let mut v: Vec<ToolSpec> = tools()
             .into_iter()
             .filter(|t| !matches!(t.name, "home_assist" | "home_state" | "web_search"))
+            .filter(|t| !self.memory_forbids(t.name))
             .filter(|t| {
                 lists
                     || !matches!(
@@ -331,6 +332,9 @@ impl Brain {
 
     /// One MCP tool call: (result, is an error).
     pub fn mcp_call(&self, name: &str, args: &Value) -> (Value, bool) {
+        if self.memory_forbids(name) {
+            return (json!({"error": recall::MEMORY_OFF}), true);
+        }
         let Some(spec) = self.mcp_tools().into_iter().find(|t| t.name == name) else {
             return (json!({"error": format!("unknown tool {name}")}), true);
         };
@@ -340,10 +344,14 @@ impl Brain {
         {
             t.tools.push(spec.name);
         }
-        let session = self
-            .mem()
-            .session(self.cfg.memory.session_gap_minutes as i64 * 60, now())
-            .unwrap_or(0);
+        // No conversation is opened for a memory that is off.
+        let session = if self.memory_on() {
+            self.mem()
+                .session(self.cfg.memory.session_gap_minutes as i64 * 60, now())
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let call = ToolCall {
             id: String::new(),
             name: name.to_string(),

@@ -147,6 +147,9 @@ impl Brain {
         {
             last.answer = answer.clone();
         }
+        if !self.memory_on() {
+            return;
+        }
         if answer.is_empty() || turn.text.is_empty() || self.now_ms() - turn.at_ms > TURN_MS {
             return;
         }
