@@ -69,7 +69,16 @@ pub fn result_request(id: i64, result: Value) -> Value {
 /// trailing "radio" (or "the") left out ("Radio Example" and "Example Radio" are "example");
 /// a name of only such words keeps them.
 pub fn name_words(s: &str) -> Vec<String> {
-    let all = reflex::text::words(s);
+    let mut all = Vec::new();
+    for w in reflex::text::words(s) {
+        // "Radio24", as speech-to-text may write it.
+        match w.strip_prefix("radio") {
+            Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                all.extend(["radio".to_string(), n.to_string()]);
+            }
+            _ => all.push(w),
+        }
+    }
     let filler = |w: &str| matches!(w, "radio" | "the");
     let mut w: &[String] = &all;
     while w.first().is_some_and(|x| filler(x)) {
@@ -341,6 +350,7 @@ mod tests {
         let numbers = [st("Lofi 24/7"), st("Radio 24 News"), st("Example 24")];
         let n = |n: &str| match_favourite(&numbers, n).map(|s| s.name.as_str());
         assert_eq!(n("Radio 24"), Some("Radio 24 News"));
+        assert_eq!(n("Radio24"), Some("Radio 24 News"));
         assert_eq!(n("lo-fi"), Some("Lofi 24/7"));
         assert_eq!(n("7"), Some("Lofi 24/7"));
         assert_eq!(n("lo"), None, "not half a word");
