@@ -31,3 +31,4 @@
 {"cmd":"briefing.now","id":23,"weather":"weather.home"}
 {"cmd":"briefing.done"}
 {"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":false}
+{"cmd":"ha.token","token":"t","expires_at":1794150000,"url":"http://ha.example:8123","satellite_entity":"assist_satellite.x","allow":["192.0.2.10"],"language":"it","lists":["todo.shopping","todo.bring_home"],"calendars":[],"name":"Alfred Kitchen","memory":true,"own_agent":false}

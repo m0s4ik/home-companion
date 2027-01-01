@@ -457,6 +457,14 @@ impl Memory {
         self.recent(session, 200)
     }
 
+    pub fn session_open(&self, session: i64) -> rusqlite::Result<bool> {
+        self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND closed = 0)",
+            params![session],
+            |r| r.get(0),
+        )
+    }
+
     pub fn close_session(&self, session: i64, summary: &str) -> rusqlite::Result<()> {
         self.db.execute(
             "UPDATE sessions SET closed = 1, summary = ?2 WHERE id = ?1",
@@ -872,12 +880,17 @@ impl Memory {
         Ok(off.is_none())
     }
 
-    /// The switch kept. What the agent always knows is another thing from now on: a new `rev`.
+    /// The switch kept. What the agent always knows is another thing from now on: a new `rev`. Off,
+    /// the open conversations are closed with no summary, and what was to be remembered of them goes.
     pub fn set_on(&self, on: bool) -> rusqlite::Result<()> {
         if on {
             self.del_meta(MEMORY_OFF)?;
         } else {
             self.set_meta(MEMORY_OFF, "1")?;
+            self.db.execute_batch(
+                "UPDATE sessions SET closed = 1, summary = '' WHERE closed = 0;
+                 DELETE FROM meta WHERE key GLOB 'explicit_*';",
+            )?;
         }
         self.bump_rev()
     }

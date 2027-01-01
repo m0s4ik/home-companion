@@ -395,6 +395,31 @@ impl Settings {
 
     pub fn save_memory(&self, on: bool) {
         self.save_logged("memory", on.into());
+        crate::brain_link::TOKEN_NOW.ring();
+    }
+
+    /// What the brain is told of the memory and of who answers: the memory's switch, and whether the
+    /// device's own agent does. None: the file is there and cannot be read, so it is not known (a
+    /// memory switched off is not switched on by a broken file).
+    pub fn for_the_brain(&self) -> (Option<bool>, Option<bool>) {
+        let t = match std::fs::read_to_string(&self.path) {
+            Ok(text) => match toml::from_str::<toml::Table>(&text) {
+                Ok(t) => t,
+                Err(e) => {
+                    log::warn!("{}: {e}", self.path.display());
+                    return (None, None);
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Some(true), Some(true)),
+            Err(e) => {
+                log::warn!("{}: {e}", self.path.display());
+                return (None, None);
+            }
+        };
+        let memory = t.get("memory").map_or(Some(true), toml::Value::as_bool);
+        let pipeline = t.get("assistant").and_then(|a| a.get("pipeline"));
+        let own = pipeline.is_none_or(|p| p.as_str().is_some_and(str::is_empty));
+        (memory, Some(own))
     }
 
     /// Settings → Screen → "Home compatta": the clock higher and four cards; off by default.
@@ -756,6 +781,8 @@ impl Settings {
             }
         }
         self.save_logged("assistant", t.into());
+        // Who answers decides what the brain does by itself.
+        crate::brain_link::TOKEN_NOW.ring();
     }
 
     /// "Più tardi" on the setup page: it does not come back by itself at start.

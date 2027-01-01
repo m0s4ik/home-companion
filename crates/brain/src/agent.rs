@@ -74,6 +74,9 @@ pub struct Brain {
     /// The memory's switch on the body's screen (`memory` of `ha.token`): off, nothing is kept or
     /// recalled and the facts stay as they are. Kept in the database, like the room lock.
     memory_on: std::sync::atomic::AtomicBool,
+    /// The agent that answers is the device's own (`own_agent` of `ha.token`): only then are plain
+    /// commands done without it ([`Brain::do_directly`]).
+    own_agent: std::sync::atomic::AtomicBool,
     /// One memory job at a time.
     busy: Mutex<()>,
     /// The turns: the one going on (Home Assistant's transcript of the body's conversation,
@@ -660,6 +663,7 @@ impl Brain {
             ai,
             memory: Mutex::new(memory),
             memory_on: memory_on.into(),
+            own_agent: true.into(),
             busy: Mutex::new(()),
             turns: Mutex::new(Turns::default()),
             questions: Mutex::new(Questions::default()),
@@ -1131,7 +1135,7 @@ impl Brain {
 
     /// Closes the conversations quiet for `session_gap_minutes`: a summary, and the lasting facts
     /// through the gate (collect.rs). Conversations of commands only never reach the model.
-    /// With the memory off they wait as they are; only what was said too long ago still goes.
+    /// With the memory off none is open ([`Brain::set_memory`]); what was said too long ago still goes.
     pub fn close_sessions(&self) {
         if !self.memory_on() {
             let _ = self.mem().prune(self.cfg.memory.keep_days, now());
@@ -1172,8 +1176,8 @@ impl Brain {
             };
             let residents = self.residents();
             let found = self.extract(&ex, &known, &candidates, &residents, explicit.as_deref());
-            // Switched off while the model was reading it.
-            if !self.memory_on() {
+            // Switched off while the model was reading it (and maybe on again): closed by that.
+            if !self.memory_on() || !self.mem().session_open(id).unwrap_or(true) {
                 return;
             }
             match found {
