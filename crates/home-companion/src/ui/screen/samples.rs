@@ -340,6 +340,7 @@ pub fn news_status(l: &Locale) -> Option<Status> {
         artist: String::new(),
         title: l.sample("news_title").into(),
         news: true,
+        from: None,
     })
 }
 
@@ -358,6 +359,7 @@ pub fn radio_status(l: &Locale) -> Status {
         artist: l.sample("radio_artist").into(),
         title: l.sample("radio_track").into(),
         news: false,
+        from: None,
     }
 }
 

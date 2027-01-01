@@ -28,10 +28,10 @@ impl Core {
         }
     }
 
-    /// Music goes down under the character's voice, a ringing timer and the user's, and for a
+    /// Music goes down under the character's voice (a notice too), a ringing timer and the user's, and for a
     /// moment after a wake word almost heard under it (near_wake).
     pub(super) fn duck_music(&self, p: Phase) {
-        let duck = ducks(p) || self.near_wake.active();
+        let duck = ducks(p) || self.near_wake.active() || self.notice_until.is_some();
         if let Some(m) = &self.d.music {
             m.duck(duck);
         }

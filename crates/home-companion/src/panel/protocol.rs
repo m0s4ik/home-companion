@@ -411,6 +411,7 @@ pub const STRING_KEYS: &[&str] = &[
     "panel_news_use",
     "panel_news_starting",
     "panel_no_news",
+    "panel_no_recent_news",
     "panel_no_news_source",
     "panel_not_saved",
     "sounds_all_off",

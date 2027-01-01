@@ -52,6 +52,49 @@ pub fn host(url: &str) -> String {
     h.to_ascii_lowercase()
 }
 
+/// An https address whose host is a name of the internet, or a public IP address: not written as
+/// one of this device or of its network (`localhost`, `.local`, 192.168…), however it is spelled.
+/// What a name leads to is not looked up: over https whoever answers there must prove that name.
+pub fn outside(url: &str) -> bool {
+    use std::net::{IpAddr, Ipv6Addr};
+    let https = url
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let host = host(url);
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    // curl decodes `%31` and maps other alphabets' digits: no honest feed writes a host so.
+    if !https || host.is_empty() || !host.is_ascii() || host.contains(['%', '\\']) {
+        return false;
+    }
+    if let Some(v6) = host.strip_prefix('[') {
+        let Some(ip) = (v6.strip_suffix(']')).and_then(|s| s.parse::<Ipv6Addr>().ok()) else {
+            return false;
+        };
+        return match ip.to_canonical() {
+            IpAddr::V4(ip) => public_v4(ip),
+            // The old form of an IPv4 address in IPv6 (`::127.0.0.1`), `::` and `::1` with it.
+            IpAddr::V6(ip) => {
+                ip.segments()[..6] != [0; 6] && !ip.is_unique_local() && !ip.is_unicast_link_local()
+            }
+        };
+    }
+    if let Ok(ip) = host.parse() {
+        return public_v4(ip);
+    }
+    // `127.1`, `2130706433`, `0x7f.1`: IPv4 too, for curl; a name's last part is never a number.
+    let last = host.rsplit('.').next().unwrap_or("");
+    let number = last.starts_with("0x") || last.bytes().all(|b| b.is_ascii_digit());
+    !number && last != "localhost" && last != "local"
+}
+
+fn public_v4(ip: std::net::Ipv4Addr) -> bool {
+    !(ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_broadcast()
+        || ip.octets()[0] == 0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     M3u,
@@ -137,6 +180,51 @@ mod tests {
             "http://radio.example/{}",
             "a".repeat(MAX_URL)
         )));
+    }
+
+    #[test]
+    fn addresses_of_the_internet() {
+        for u in [
+            "https://news.example/9.mp3?x=http://127.0.0.1",
+            "HTTPS://user@News.Example.:8443/9.mp3",
+            "https://9.9.9.9/a",
+            "https://3.local.example/a", // check-private: allow
+            "https://[2001:db8::1]:8443/a",
+        ] {
+            assert!(outside(u), "{u}");
+        }
+        for u in [
+            "http://news.example/9.mp3",
+            "https://localhost/a",
+            "https://LOCALHOST.:443/a",
+            "https://nas.local/a", // check-private: allow
+            "https://a.localhost/a",
+            "https://192.168.1.2/a",   // check-private: allow
+            "https://10.0.0.1:8123/a", // check-private: allow
+            "https://172.16.0.1/a",    // check-private: allow
+            "https://127.0.0.1/a",
+            "https://169.254.1.1/a", // check-private: allow
+            "https://0.0.0.0/a",
+            "https://news.example@192.168.1.2/a", // check-private: allow
+            // The same address as curl reads it.
+            "https://127.1/a",
+            "https://2130706433/a",
+            "https://0x7f.1/a",
+            "https://0x7f000001/a",
+            "https://192.168.1.2./a", // check-private: allow
+            "https://127%2e0.0.1/a",
+            "https://１２７.0.0.1/a",
+            "https://[::1]/a",
+            "https://[::]/a",
+            "https://[::127.0.0.1]/a",
+            "https://[::ffff:192.168.1.2]/a", // check-private: allow
+            "https://[fe80::1%25eth0]/a",
+            "https://[fe80::1]/a",
+            "https://[fd00::1]:443/a",
+            "https://",
+        ] {
+            assert!(!outside(u), "{u}");
+        }
     }
 
     #[test]

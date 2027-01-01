@@ -354,6 +354,9 @@ impl Core {
                 | Reflex::SoundsTimer { .. },
                 _,
             ) if self.d.sounds.is_none() => self.release(true, "sounds not enabled"),
+            // The radio turned off on the device: the news are asked of Home Assistant, as before
+            // they were a reflex.
+            (Reflex::News, _) if self.d.radio.is_none() => self.release(true, "radio not enabled"),
             // Without the brain a "buongiorno" is for Home Assistant's agent.
             (Reflex::GoodMorning | Reflex::AgendaShow, _)
                 if !self.d.brain.as_ref().is_some_and(|b| b.there()) =>
@@ -989,8 +992,9 @@ impl Core {
         };
         match radio_plan(cmd, r.is_on(), playing.as_ref(), target.as_ref()) {
             RadioPlan::Do(c, key, station) => {
-                self.news_by_voice = c == crate::radio::Command::News;
-                self.news_sorry = false;
+                if c == crate::radio::Command::News {
+                    self.news_asked = super::media::NewsAsked::by_voice();
+                }
                 self.radio_command(c);
                 self.reflex_text(key, &[("station", &station)])
             }
@@ -1063,6 +1067,8 @@ impl Core {
                     log::warn!("question notice: {e}");
                 }
                 s.finish();
+                self.notice_until = Some(Instant::now() + sp.duration());
+                self.duck_music(self.phase);
                 log::info!(event = "question_notice", seconds = sp.duration().as_secs_f64(); "question notice said aloud");
             }
             return;

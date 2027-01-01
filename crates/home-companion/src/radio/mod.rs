@@ -58,8 +58,9 @@
 //! plays its newest bulletin as a file (`Status::news`); whatever plays goes on until the
 //! bulletin is found. At its end the station that was sounding when it began plays again, else
 //! the radio is off; stopped, paused or replaced, nothing comes back. No bulletin (the feed or
-//! its file does not answer): `Refusal::NoNews`, and that station again. It is never the last
-//! station played. `Command::NewsSource` chooses the feed, answered by `Event::NewsSource`.
+//! its file does not answer, or nothing sounds within [`NEWS_LIMIT`]): `Refusal::NoNews`; the
+//! newest is over a day old: `Refusal::OldNews`; and that station again. Cut halfway, it is over:
+//! it never starts again. It is never the last station played. `Command::NewsSource` chooses the feed, answered by `Event::NewsSource`.
 //!
 //! **By voice.** The reflexes ("radio", "cambia stazione", "spegni la radio": core.rs,
 //! `radio_plan`) use [`Radio::resume_target`] / [`Radio::next_target`] to say what will play;
@@ -211,6 +212,9 @@ pub struct Status {
     pub title: String,
     /// The news' bulletin (`title`), not a station; `station` has its source's name.
     pub news: bool,
+    /// When that bulletin is from (seconds since 1970), if it is not a fresh one
+    /// ([`news::OLD`]): told and shown.
+    pub from: Option<i64>,
 }
 
 impl Status {
@@ -233,6 +237,8 @@ pub enum Refusal {
     NotSaved,
     /// The news could not be had: the feed or its bulletin did not come.
     NoNews,
+    /// Their source's newest bulletin is over a day old: not played.
+    OldNews,
     /// No source of news chosen, and none for the device's language.
     NoNewsSource,
 }
@@ -294,6 +300,12 @@ pub enum Event {
     Refused(Refusal),
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 // ---- the favourites, pure -------------------------------------------------------------------
 
 /// Adds at the end (already there: unchanged).
@@ -348,6 +360,21 @@ pub fn step<'a>(list: &'a [Station], current: Option<&str>, dir: i32) -> Option<
 
 type Job = Box<dyn FnOnce(&mut Directory<Curl>) + Send>;
 
+/// The news sound within this of being asked, or they are not had: their feed answers in 10 s at
+/// most, then their bulletin has to start.
+pub const NEWS_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A bulletin to play.
+struct OnAir {
+    title: String,
+    /// [`Status::from`].
+    from: Option<i64>,
+    /// [`player::Opts::secure`].
+    secure: bool,
+    /// What plays when it is over.
+    after: Option<Station>,
+}
+
 struct St {
     status: Option<Status>,
     session: Option<player::Session>,
@@ -365,6 +392,10 @@ struct St {
     /// How many times the news were asked, and how many they did not come.
     news_asked: u64,
     news_failed: u64,
+    /// Why the last ones did not come.
+    news_why: Option<Refusal>,
+    /// The news asked sound by then, or are given up.
+    news_until: Option<std::time::Instant>,
     /// The device's language, when the settings have none.
     language: String,
 }
@@ -496,6 +527,8 @@ impl Radio {
                 reading: None,
                 news_asked: 0,
                 news_failed: 0,
+                news_why: None,
+                news_until: None,
                 language: locale::DEFAULT.to_string(),
             }),
             jobs: Mutex::new(Some(tx)),
@@ -544,6 +577,11 @@ impl Radio {
     /// How many times the news could not be had: it grows at each ([`asks`]).
     pub fn news_failures(&self) -> u64 {
         lock(&self.0.st).news_failed
+    }
+
+    /// Why the last ones were not had.
+    pub fn news_refusal(&self) -> Option<Refusal> {
+        lock(&self.0.st).news_why.clone()
     }
 
     /// A station is current (playing, connecting, paused or failed): the radio is the music.
@@ -817,27 +855,30 @@ impl Radio {
     }
 
     fn play(&self, station: Station) {
-        self.start_playing(station, String::new(), false, None);
+        self.start_playing(station, None);
     }
 
-    /// `news`: `station` is a bulletin called `title`, and `after` what plays when it is over.
-    fn start_playing(&self, station: Station, title: String, news: bool, after: Option<Station>) {
+    /// `news`: `station` is this bulletin.
+    fn start_playing(&self, station: Station, news: Option<OnAir>) {
         log::info!(event = "radio_play", station = station.name.as_str(), codec = station.codec.as_str(), url = playlist::for_log(&station.url).as_str(); "radio: {} ({})", station.name, playlist::for_log(&station.url));
         let status = Status {
             station: station.clone(),
             state: PlayState::Connecting { attempt: 0 },
             artist: String::new(),
-            title,
-            news,
+            title: news.as_ref().map_or(String::new(), |n| n.title.clone()),
+            news: news.is_some(),
+            from: news.as_ref().and_then(|n| n.from),
         };
-        let generation = self.replace_then(Some(status), after);
         let mut opts = self.0.opts.clone();
-        if news {
+        if let Some(n) = &news {
+            opts.once = true;
+            opts.secure = n.secure;
             // Nobody waits half a minute for the news: a file is there or it is not.
             let soon = std::time::Duration::from_secs(1);
             opts.waits = opts.waits.map(|w| w.min(soon));
             opts.connect_deadline = opts.connect_deadline.min(soon * 10);
         }
+        let generation = self.replace_then(Some(status), news.and_then(|n| n.after));
         let weak: Weak<Inner> = Arc::downgrade(&self.0);
         let mut st = lock(&self.0.st);
         if st.generation != generation {
@@ -886,36 +927,41 @@ impl Radio {
                 artist: String::new(),
                 title: String::new(),
                 news: true,
+                from: None,
             }));
         }
         let asked = {
             let mut st = lock(&self.0.st);
             st.news_asked += 1;
             st.reading = Some(st.news_asked);
+            st.news_until = Some(std::time::Instant::now() + NEWS_LIMIT);
             st.news_asked
         };
         let weak = Arc::downgrade(&self.0);
-        let url = source.url.clone();
         let job: Job = Box::new(move |d| {
             // Asked to stop, or for something else, while it waited.
             let wanted = |i: &Arc<Inner>| lock(&i.st).reading == Some(asked);
             if !weak.upgrade().is_some_and(|i| wanted(&i)) {
                 return;
             }
-            let found = news::fetch(d.fetcher(), &url);
+            let found = news::fetch(d.fetcher(), &source);
             let Some(i) = weak.upgrade().filter(wanted) else {
                 return;
             };
             match found {
+                Ok(b) if b.date.is_some_and(|d| unix_now() - d > news::TOO_OLD) => {
+                    log::info!(event = "radio_news", ok = false, reason = "old"; "radio: the newest bulletin of {} is over a day old", source.name);
+                    Radio(i).no_news(Refusal::OldNews, false);
+                }
                 Ok(b) => Radio(i).bulletin(source, b),
                 Err(e) => {
                     log::info!(event = "radio_news", ok = false, reason = e.as_str(); "radio: no news from {}: {e}", source.name);
-                    Radio(i).no_news();
+                    Radio(i).no_news(Refusal::NoNews, false);
                 }
             }
         });
         if !self.queue(job) {
-            self.no_news();
+            self.no_news(Refusal::NoNews, false);
         }
     }
 
@@ -944,26 +990,57 @@ impl Radio {
                 s => (s.as_ref().filter(|s| s.sounding())).map(|s| s.station.clone()),
             }
         };
+        let on_air = OnAir {
+            title: b.title,
+            from: b.date.filter(|d| unix_now() - d > news::OLD),
+            secure: source.is_built_in(),
+            after,
+        };
         let station = Station {
             name: source.name,
             url: b.url,
             ..Station::default()
         };
-        self.start_playing(station, b.title, true, after);
+        self.start_playing(station, Some(on_air));
+    }
+
+    /// News asked and not sounding by now ([`NEWS_LIMIT`]; the core's clock) are given up: whoever
+    /// asked is told. True if they were.
+    pub fn news_late(&self, now: std::time::Instant) -> bool {
+        let late = lock(&self.0.st).news_until.is_some_and(|t| now >= t);
+        late && self.give_up_news()
+    }
+
+    /// The news that were asked and do not sound yet are not had.
+    pub(crate) fn give_up_news(&self) -> bool {
+        let waiting = {
+            let mut st = lock(&self.0.st);
+            st.news_until = None;
+            let silent = |s: &Status| s.news && s.state != PlayState::Playing;
+            st.reading.is_some() || st.status.as_ref().is_some_and(silent)
+        };
+        if waiting {
+            log::info!(event = "radio_news", ok = false, reason = "late"; "radio: no news in time");
+            self.no_news(Refusal::NoNews, true);
+        }
+        waiting
     }
 
     /// The news did not come: what they stopped plays again (a feed that did not answer stopped
-    /// nothing).
-    fn no_news(&self) {
-        let (news, after) = {
+    /// nothing). `late`: a bulletin that is there and silent is given up too.
+    fn no_news(&self, why: Refusal, late: bool) {
+        let (news, goes_on, after) = {
             let mut st = lock(&self.0.st);
             st.news_failed += 1;
+            st.news_why = Some(why.clone());
             st.reading = None;
-            (st.status.as_ref().is_some_and(|s| s.news), st.after.clone())
+            let on = st.status.as_ref().filter(|s| s.news);
+            let sounds = on.is_some_and(|s| s.state == PlayState::Playing);
+            // Asked again during the news and not had: these go on.
+            let goes_on = st.session.is_some() && (sounds || !late);
+            (on.is_some(), goes_on, st.after.clone())
         };
-        // Asked again during the news and not had: these go on.
-        let goes_on = lock(&self.0.st).session.is_some();
-        self.emit(Event::Refused(Refusal::NoNews));
+        self.emit(Event::Refused(why));
         if news && !goes_on {
             self.after_news(after);
         }
@@ -993,7 +1070,10 @@ impl Radio {
             };
             if let Some(after) = news {
                 if r != player::Report::Ended {
-                    lock(&self.0.st).news_failed += 1;
+                    let mut st = lock(&self.0.st);
+                    st.news_failed += 1;
+                    st.news_why = Some(Refusal::NoNews);
+                    drop(st);
                     self.emit(Event::Refused(Refusal::NoNews));
                 }
                 return self.after_news(after);
@@ -1377,6 +1457,7 @@ mod tests {
             artist: String::new(),
             title: n.to_string(),
             news: false,
+            from: None,
         };
         const CHANGES: u64 = 20_000;
         let w = r.clone();
@@ -1634,6 +1715,128 @@ esac"#
         until("no file", || r.news_failures() == 3);
         until("the station", || heard(&r) == Some(st(1)));
         assert_eq!(refused(), [Refusal::NoNews]);
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bulletin with no length (`bulletin`) that ends, or is cut, is over: one request for it,
+    /// and the station again.
+    #[test]
+    fn the_news_cut_halfway() {
+        let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/radio/tone.ogg");
+        let t = tone.display();
+        let head = r"printf 'HTTP/1.1 200 OK\r\nContent-Type: audio/ogg\r\n";
+        for (tag, end) in [
+            ("end", format!(r"{head}\r\n'; cat '{t}'; exit 0")),
+            (
+                "cut",
+                format!(r"{head}Content-Length: 999999\r\n\r\n'; cat '{t}'; exit 18"),
+            ),
+        ] {
+            let count = std::env::temp_dir().join(format!("hc-news-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_file(&count);
+            let end = format!("echo >> '{}'; {end}", count.display());
+            let (r, _audio, dir, got) = radio_on(&format!("news-{tag}"), &news_curl(Some(&end)));
+            from_feed(&r, "https://news.example/feed");
+            r.command(Command::PlayStation(st(1)));
+            until("a station", || heard(&r).is_some());
+            r.command(Command::News);
+            until("the news", || r.news_on());
+            until("the station again", || heard(&r) == Some(st(1)));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert_eq!(heard(&r), Some(st(1)), "{tag}");
+            assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+            assert!(!lock(&got).iter().any(|e| matches!(e, Event::Refused(_))));
+            r.shutdown();
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(&count);
+        }
+    }
+
+    /// How old the newest bulletin is: told past six hours, not played past a day.
+    #[test]
+    fn the_age_of_the_news() {
+        let months = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        for (hours, plays, told) in [(1, true, false), (7, true, true), (25, false, false)] {
+            let at = unix_now() - hours * 3600;
+            let (y, m, d) = crate::logger::civil_from_days(at.div_euclid(86400));
+            let s = at.rem_euclid(86400);
+            let date = format!(
+                "{d} {} {y} {:02}:{:02}:{:02} GMT",
+                months[m as usize - 1],
+                s / 3600,
+                s / 60 % 60,
+                s % 60
+            );
+            let script = news_curl(None).replace(
+                "<title>Nine</title>",
+                &format!("<title>Nine</title><pubDate>{date}</pubDate>"),
+            );
+            let (r, _audio, dir, got) = radio_on(&format!("news-age-{hours}"), &script);
+            from_feed(&r, "https://news.example/feed");
+            r.command(Command::News);
+            until("the news end", || !r.is_on());
+            let l = lock(&got).clone();
+            let from = l.iter().find_map(|e| match e {
+                Event::Status(Some(s)) if s.state == PlayState::Playing => Some(s.from),
+                _ => None,
+            });
+            assert_eq!(from, plays.then_some(told.then_some(at)), "{hours} h");
+            let old = l.contains(&Event::Refused(Refusal::OldNews));
+            assert_eq!(old, !plays, "{hours} h");
+            r.shutdown();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// News that do not sound in time are given up: a feed that hangs leaves the station on, a
+    /// silent bulletin gives it back; news that sound go on.
+    #[test]
+    fn the_news_that_are_late() {
+        let (r, _audio, dir, got) = radio_on("news-late", &news_curl(Some("exec sleep 30")));
+        let late = || r.news_late(std::time::Instant::now() + NEWS_LIMIT);
+        let refused = || {
+            let n = (lock(&got).iter())
+                .filter(|e| **e == Event::Refused(Refusal::NoNews))
+                .count();
+            lock(&got).clear();
+            n
+        };
+        assert!(!late(), "not asked");
+        r.command(Command::PlayStation(st(1)));
+        until("a station", || heard(&r).is_some());
+        let n = lock(&r.0.st).generation;
+        // This feed never says a bulletin.
+        from_feed(&r, "https://radio.example/feed");
+        r.command(Command::News);
+        assert!(!r.news_late(std::time::Instant::now()), "not yet");
+        assert!(late() && !late(), "once");
+        assert_eq!((refused(), lock(&r.0.st).generation), (1, n));
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (r, _audio, dir, got) = radio_on("news-mute", &news_curl(Some("exec sleep 30")));
+        from_feed(&r, "https://news.example/feed");
+        r.command(Command::PlayStation(st(1)));
+        until("a station", || heard(&r).is_some());
+        r.command(Command::News);
+        until("the bulletin", || r.news_on());
+        assert!(r.news_late(std::time::Instant::now() + NEWS_LIMIT));
+        until("the station", || heard(&r) == Some(st(1)));
+        assert!(lock(&got).contains(&Event::Refused(Refusal::NoNews)));
+        r.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (r, _audio, dir, _got) = radio_on("news-there", &news_curl(None));
+        from_feed(&r, "https://news.example/feed");
+        r.command(Command::News);
+        until("the news", || {
+            r.status().is_some_and(|s| s.state == PlayState::Playing)
+        });
+        assert!(!r.news_late(std::time::Instant::now() + NEWS_LIMIT));
+        assert!(r.news_on());
         r.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
     }

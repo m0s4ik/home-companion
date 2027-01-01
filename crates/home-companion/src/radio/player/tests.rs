@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn curl_gets_only_http_and_the_url_last() {
-    let a = stream_args("ua/1", "https://radio.example/live?token=x", 15);
+    let a = stream_args("ua/1", "https://radio.example/live?token=x", 15, false);
     assert_eq!(a[0], "-q");
     let pos = |s: &str| a.iter().position(|x| x == s).unwrap();
     assert_eq!(a[pos("--proto") + 1], "=http,https");
@@ -18,13 +18,17 @@ fn curl_gets_only_http_and_the_url_last() {
     assert!(a.contains(&"-L".to_string()));
     // Brackets and braces are part of the address, not curl's globs.
     assert!(a.contains(&"-g".to_string()));
-    let b = stream_args("ua/1", "http://radio.example/[1-9]/{a,b}", 15);
+    let b = stream_args("ua/1", "http://radio.example/[1-9]/{a,b}", 15, false);
     assert_eq!(b.last().unwrap(), "http://radio.example/[1-9]/{a,b}");
     assert!(
         b[..b.len() - 1]
             .iter()
             .all(|x| !x.contains('[') && !x.contains('{'))
     );
+    // A built-in source of news: nothing but https, the redirects too.
+    let c = stream_args("ua/1", "https://news.example/", 15, true);
+    assert_eq!(c.iter().filter(|x| *x == "=https").count(), 2);
+    assert!(!c.iter().any(|x| x == "=http,https"));
 }
 
 #[test]
@@ -105,6 +109,8 @@ fn quick(program: &str) -> Opts {
         stall_s: 15,
         played_resets: Duration::from_secs(60),
         connect_deadline: Duration::from_secs(5),
+        once: false,
+        secure: false,
     }
 }
 
@@ -231,6 +237,7 @@ fn shared() -> Arc<Shared> {
         stream: Mutex::new(None),
         gain: AtomicU32::new(1.0f32.to_bits()),
         sounds: AtomicU32::new(0),
+        began: AtomicBool::new(false),
     })
 }
 

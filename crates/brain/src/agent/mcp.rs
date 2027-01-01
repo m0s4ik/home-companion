@@ -195,8 +195,8 @@ impl Brain {
                           Example', 'play Jazz Example'): the user's favourite stations first, then \
                           the public station directory (not added to the favourites); without a name \
                           ('metti la radio', 'turn on the radio') the one heard last. action news: the latest \
-                          news bulletin, spoken by a newsroom ('che notizie ci sono?', 'the \
-                          headlines'). action stop: the radio (the news too) off. action status: what is playing and the favourites, to \
+                          news bulletin, spoken by a newsroom, for the news in general ('che notizie ci sono?', \
+                          'the headlines'), not for a question about a subject in the news. action stop: the radio (the news too) off. action status: what is playing and the favourites, to \
                           answer 'cosa sta suonando?'. action timer: whatever music plays goes off in \
                           minutes ('spegni la radio fra 45 minuti'), 0 = it stays on. Only when the user asked for the radio, a \
                           station or the news; never home_control or media players for this. Say the result in \

@@ -30,8 +30,8 @@ pub struct BuiltIn {
 }
 
 /// The feeds to choose from; the first of a language is its default. Each was read on 1 January
-/// 2027: the newest bulletin comes first, its sound is MP3, and the publisher offers the feed to
-/// podcast apps. Short bulletins first.
+/// 2027: the newest bulletin came first, its sound was MP3, and every address from the feed to the
+/// sound was https. Of the publishers' terms nothing is said here.
 pub const BUILT_IN: &[BuiltIn] = &[
     BuiltIn {
         id: "npr",
@@ -46,13 +46,6 @@ pub const BUILT_IN: &[BuiltIn] = &[
         name: "RNZ News",
         url: "https://www.rnz.co.nz/feeds/apple/bulletin.xml",
         minutes: 6,
-    },
-    BuiltIn {
-        id: "bbc-global",
-        language: "en",
-        name: "BBC Global News Podcast",
-        url: "https://podcasts.files.bbci.co.uk/p02nq0gn.rss",
-        minutes: 30,
     },
     BuiltIn {
         id: "sky-tg24",
@@ -179,11 +172,14 @@ pub struct Bulletin {
     pub title: String,
     /// The feed's own name.
     pub feed: String,
+    /// When it was published (seconds since 1970), if the feed says it readably.
+    pub date: Option<i64>,
 }
 
 /// curl's arguments for a feed: fixed options, the address last after `--url` and only there.
-/// An HTTP error is an error (`-f`), not a page to read.
-fn args(ua: &str, url: &str) -> Vec<String> {
+/// An HTTP error is an error (`-f`), not a page to read. `secure`: https alone, the redirects too.
+fn args(ua: &str, url: &str, secure: bool) -> Vec<String> {
+    let protocols = if secure { "=https" } else { "=http,https" };
     let fixed = [
         "-q",
         "-sSf",
@@ -192,9 +188,9 @@ fn args(ua: &str, url: &str) -> Vec<String> {
         "--max-redirs",
         "5",
         "--proto",
-        "=http,https",
+        protocols,
         "--proto-redir",
-        "=http,https",
+        protocols,
         "--connect-timeout",
         "5",
         "--max-time",
@@ -207,22 +203,96 @@ fn args(ua: &str, url: &str) -> Vec<String> {
     a
 }
 
-/// Reads the feed up to its newest bulletin. Err: why there is none, for the log.
-pub fn fetch(curl: &Curl, url: &str) -> Result<Bulletin, String> {
+/// Reads the source's feed up to its newest bulletin. Err: why there is none, for the log. A
+/// built-in source's bulletin is on the internet, over https ([`playlist::outside`]).
+pub fn fetch(curl: &Curl, source: &Source) -> Result<Bulletin, String> {
+    let (url, secure) = (source.url.as_str(), source.is_built_in());
     if !playlist::http_url(url) {
         return Err("not an http(s) address".into());
     }
     // Looked for again only as the answer grows: reading stays linear in practice, the newest
     // bulletin is in the first kilobytes.
     let mut looked = 0;
-    let body = curl.read_until(&args(curl.user_agent(), url), MAX_FEED, &mut |got| {
-        if got.len() < looked + looked / 2 {
-            return false;
+    let body = curl.read_until(
+        &args(curl.user_agent(), url, secure),
+        MAX_FEED,
+        &mut |got| {
+            if got.len() < looked + looked / 2 {
+                return false;
+            }
+            looked = got.len();
+            scan(got).1
+        },
+    )?;
+    let b = first_bulletin(&body).ok_or("no bulletin in the feed")?;
+    if secure && !playlist::outside(&b.url) {
+        let to = playlist::for_log(&b.url);
+        return Err(format!("its bulletin's address is refused: {to}"));
+    }
+    Ok(b)
+}
+
+/// Older than this, a bulletin is told with its hour.
+pub const OLD: i64 = 6 * 3600;
+/// Older than this, it is not news any more: it does not play.
+pub const TOO_OLD: i64 = 24 * 3600;
+
+/// When a bulletin is from, in words: `key` with `_today` or `_yesterday` (its `{time}` is the
+/// hour). Bulletins that play are never older ([`TOO_OLD`]).
+pub fn when(at: i64, now: i64, key: &str, t: &dyn Fn(&str) -> String) -> String {
+    let (time, day) = crate::ui::screen::local_hm(at);
+    let today = crate::ui::screen::local_hm(now).1 == day;
+    let key = format!("{key}_{}", if today { "today" } else { "yesterday" });
+    t(&key).replace("{time}", &time)
+}
+
+/// A feed's date (RFC 2822: `Fri, 1 Jan 2027 14:06:01 +0100`) in seconds since 1970. None when it
+/// is anything else, or has no zone this knows.
+fn date(s: &str) -> Option<i64> {
+    // The day's name says nothing more.
+    let s = s.split_once(',').map_or(s, |(_, rest)| rest);
+    let mut parts = s.split_whitespace();
+    let mut next = || parts.next();
+    let (day, month, year, time, zone) = (next()?, next()?, next()?, next()?, next()?);
+    let number = |s: &str, max: i64| {
+        let digits = (1..=4).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+        digits
+            .then(|| s.parse().ok())
+            .flatten()
+            .filter(|n| *n <= max)
+    };
+    let months = "janfebmaraprmayjunjulaugsepoctnovdec";
+    let month = month.get(..3)?.to_ascii_lowercase();
+    let month = months.find(&month).filter(|n| n % 3 == 0)? as i64 / 3 + 1;
+    let year = match (number(year, 9999)?, year.len()) {
+        (y, 2) => y + if y < 50 { 2000 } else { 1900 },
+        (y, 4) => y,
+        _ => return None,
+    };
+    let day = number(day, 31).filter(|d| *d > 0)?;
+    let mut hms = time.split(':');
+    let (h, m) = (number(hms.next()?, 23)?, number(hms.next()?, 59)?);
+    // 60: a leap second.
+    let s = hms.next().map_or(Some(0), |s| number(s, 60))?;
+    let zone = match zone.to_ascii_uppercase().as_str() {
+        "GMT" | "UT" | "UTC" | "Z" => 0,
+        "EDT" => -4 * 60,
+        "EST" | "CDT" => -5 * 60,
+        "CST" | "MDT" => -6 * 60,
+        "MST" | "PDT" => -7 * 60,
+        "PST" => -8 * 60,
+        z => {
+            let sign = match z.as_bytes() {
+                [b'+', ..] => 1,
+                [b'-', ..] => -1,
+                _ => return None,
+            };
+            let n = Some(&z[1..]).filter(|n| n.len() == 4)?;
+            sign * (number(n.get(..2)?, 23)? * 60 + number(n.get(2..)?, 59)?)
         }
-        looked = got.len();
-        scan(got).1
-    })?;
-    first_bulletin(&body).ok_or_else(|| "no bulletin in the feed".into())
+    };
+    let days = crate::logger::days_from_civil(year, month, day);
+    Some(days * 86400 + h * 3600 + m * 60 + s - zone * 60)
 }
 
 /// The first bulletin with a sound this body may play, in the order of the feed. A feed cut off
@@ -236,13 +306,16 @@ fn scan(xml: &[u8]) -> (Option<Bulletin>, bool) {
     let text = String::from_utf8_lossy(xml);
     let mut rest: &str = &text;
     let (mut feed, mut title) = (String::new(), String::new());
+    // The outer one: the element was read, whatever it said.
+    let mut dated: Option<Option<i64>> = None;
     let mut in_item = false;
     let mut found: Option<String> = None;
-    let bulletin = |url: &Option<String>, title: &str, feed: &str| {
+    let bulletin = |url: &Option<String>, title: &str, feed: &str, dated: Option<Option<i64>>| {
         url.clone().map(|url| Bulletin {
             url,
             title: title.into(),
             feed: feed.into(),
+            date: dated.flatten(),
         })
     };
     while let Some(at) = rest.find('<') {
@@ -260,10 +333,11 @@ fn scan(xml: &[u8]) -> (Option<Bulletin>, bool) {
             "item" => {
                 in_item = true;
                 title.clear();
+                dated = None;
             }
             "" if tag.trim_end() == "/item" => {
                 if found.is_some() {
-                    return (bulletin(&found, &title, &feed), true);
+                    return (bulletin(&found, &title, &feed, dated), true);
                 }
                 in_item = false;
             }
@@ -274,14 +348,18 @@ fn scan(xml: &[u8]) -> (Option<Bulletin>, bool) {
                     *to = clean_text(&t, MAX_TITLE);
                 }
             }
+            "pubDate" if in_item && dated.is_none() && !tag.ends_with('/') => {
+                let Some(t) = element_text(rest) else { break };
+                dated = Some(date(&t));
+            }
             "enclosure" if in_item && found.is_none() => found = sound(tag),
             _ => {}
         }
-        if found.is_some() && !title.is_empty() {
-            return (bulletin(&found, &title, &feed), true);
+        if found.is_some() && !title.is_empty() && dated.is_some() {
+            return (bulletin(&found, &title, &feed, dated), true);
         }
     }
-    (bulletin(&found, &title, &feed), false)
+    (bulletin(&found, &title, &feed, dated), false)
 }
 
 /// A comment or a CDATA section at the start of `s`: what it holds, and what follows it (None: it
@@ -479,15 +557,22 @@ mod tests {
     /// Cut anywhere, a feed gives the whole bulletin or none: never half an address.
     #[test]
     fn a_feed_cut_off_anywhere() {
-        let xml = r#"<rss><title>Notizie è</title><item><title>Alle 9</title>
-            <enclosure url="https://n.example/9.mp3?a=1&amp;b=2" type="audio/mpeg"/></item>"#;
-        for n in 0..=xml.len() {
-            let (b, enough) = scan(&xml.as_bytes()[..n]);
-            if let Some(b) = b {
-                assert_eq!(b.url, "https://n.example/9.mp3?a=1&b=2", "{n}");
-                assert!(enough && b.title == "Alle 9");
-            } else {
-                assert!(!enough, "{n}");
+        // Its date before the sound, and after it: read to the date, not further.
+        let sound = r#"<enclosure url="https://n.example/9.mp3?a=1&amp;b=2" type="audio/mpeg"/>"#;
+        let day = "<pubDate>Fri, 01 Jan 2027 09:00:00 GMT</pubDate>";
+        for (one, two) in [(day, sound), (sound, day)] {
+            let xml = format!(
+                "<rss><title>Notizie è</title><item><title>Alle 9</title>{one}{two}</item>"
+            );
+            for n in 0..=xml.len() {
+                let (b, enough) = scan(&xml.as_bytes()[..n]);
+                if let Some(b) = b {
+                    assert_eq!(b.url, "https://n.example/9.mp3?a=1&b=2", "{n}");
+                    assert_eq!(b.title, "Alle 9");
+                    assert_eq!(enough, b.date == Some(1_798_794_000), "{n}");
+                } else {
+                    assert!(!enough, "{n}");
+                }
             }
         }
         // Without its title, more of the feed may still bring it.
@@ -532,9 +617,116 @@ mod tests {
 
     #[test]
     fn the_address_is_only_an_address() {
-        let a = args("ua", "https://n.example/-o");
+        let a = args("ua", "https://n.example/-o", false);
         assert_eq!(a[a.len() - 2..], ["--url", "https://n.example/-o"]);
         assert!(a.iter().any(|x| x == "=http,https"));
+        let of = |a: &[String], k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        let a = args("ua", "https://n.example/", true);
+        assert_eq!(
+            (of(&a, "--proto"), of(&a, "--proto-redir")),
+            ("=https".to_string(), "=https".to_string())
+        );
+    }
+
+    /// As the built-in feeds write them, and what is no date.
+    #[test]
+    fn a_feed_s_dates() {
+        // 2027-01-01 09:00:00 UTC.
+        const NINE: i64 = 1_798_794_000;
+        for s in [
+            "Fri, 01 Jan 2027 09:00:00 +0000",
+            "Fri, 01 Jan 2027 09:00:00 -0000",
+            "Fri, 1 Jan 2027 10:00:00 +0100",
+            "Fri, 01 Jan 2027 22:00:00 +1300",
+            "Fri, 01 Jan 2027 18:00:00 +0900",
+            "Thu, 31 Dec 2026 23:30:00 -0930",
+            "Fri, 01 Jan 2027 09:00:00 GMT",
+            "Fri,1 January 2027 04:00 EST (New York)",
+            "  01 jan 27 09:00:00\n utc ",
+        ] {
+            assert_eq!(date(s), Some(NINE), "{s}");
+        }
+        assert_eq!(date("Thu, 29 Feb 2024 00:00:00 Z"), Some(1_709_164_800));
+        for s in [
+            "",
+            "2027-01-01T09:00:00Z",
+            "Fri, 01 Jan 2027 09:00:00",
+            "Fri, 01 Jan 2027 09:00:00 CET",
+            "Fri, 01 Jan 2027 09:00:00 +01:00",
+            "Fri, 01 Jan 2027 09:00:00 +01è",
+            "Fri, 32 Jan 2027 09:00:00 GMT",
+            "Fri, 00 Jan 2027 09:00:00 GMT",
+            "Fri, 01 Gen 2027 09:00:00 GMT",
+            "Fri, 01 anf 2027 09:00:00 GMT",
+            "Fri, 01 Jan 2027 24:00:00 GMT",
+            "Fri, 01 Jan 2027 0900 GMT",
+            "Fri, 01 Jan 99999999999999999999 09:00:00 GMT",
+            "Fri, -1 Jan 2027 09:00:00 GMT",
+        ] {
+            assert_eq!(date(s), None, "{s}");
+        }
+    }
+
+    /// The first bulletin's own date, in CDATA too; not the feed's nor the next one's.
+    #[test]
+    fn when_a_bulletin_is_from() {
+        let of = |xml: &str| first_bulletin(xml.as_bytes()).unwrap().date;
+        let sound = r#"<enclosure url="https://n.example/9.mp3"/>"#;
+        let day = "<pubDate>Fri, 01 Jan 2027 09:00:00 GMT</pubDate>";
+        let cdata = "<pubDate><![CDATA[Fri, 01 Jan 2027 09:00:00 GMT]]></pubDate>";
+        assert_eq!(
+            of(&format!(
+                "{day}<item>{sound}</item><item>{day}{sound}</item>"
+            )),
+            None
+        );
+        assert_eq!(
+            of(&format!("<item>{cdata}{sound}</item>")),
+            Some(1_798_794_000)
+        );
+        assert_eq!(
+            of(&format!(
+                "<item><pubDate>today</pubDate>{sound}{day}</item>"
+            )),
+            None
+        );
+        let t = |k: &str| format!("{k} {{time}}");
+        let now = crate::ui::screen::local_hm(1_798_794_000);
+        assert_eq!(
+            when(1_798_794_000, 1_798_794_001, "from", &t),
+            format!("from_today {}", now.0)
+        );
+        assert_eq!(
+            when(1_798_794_000, 1_798_794_000 + 86_400, "from", &t),
+            format!("from_yesterday {}", now.0)
+        );
+    }
+
+    /// A built-in source's bulletin is never at home, nor over plain http.
+    #[test]
+    fn where_a_bulletin_may_be() {
+        let dir = std::env::temp_dir().join(format!("hc-news-where-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let curl = dir.join("curl");
+        let built_in = source(None, "it").unwrap();
+        let by_hand = Source::by_hand("http://n.example/feed", "").unwrap();
+        for (url, outside) in [
+            ("https://n.example/9.mp3", true),
+            ("http://n.example/9.mp3", false),
+            ("https://192.168.1.2/9.mp3", false), // check-private: allow
+            ("https://nas.local/9.mp3", false),   // check-private: allow
+        ] {
+            let feed = format!(
+                "#!/bin/sh\necho '<item><title>T</title><enclosure url=\"{url}\"/></item>'\n"
+            );
+            std::fs::write(&curl, feed).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let c = Curl::with_program(curl.to_str().unwrap());
+            assert_eq!(fetch(&c, &built_in).is_ok(), outside, "{url}");
+            assert!(fetch(&c, &by_hand).is_ok(), "{url}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The built-in feeds as they are today, on the internet: run by hand before a release.
@@ -545,13 +737,17 @@ mod tests {
         let mut bad = Vec::new();
         for b in BUILT_IN {
             let t0 = std::time::Instant::now();
-            let body = curl.read_until(&args("podcast-client/1.0", b.url), MAX_FEED, &mut |got| {
-                scan(got).1
-            });
+            let body = curl.read_until(
+                &args("podcast-client/1.0", b.url, true),
+                MAX_FEED,
+                &mut |got| scan(got).1,
+            );
             let read = body.as_ref().map_or(0, Vec::len);
             let found = body.and_then(|x| first_bulletin(&x).ok_or("none".into()));
             println!("{} {read} bytes {:?}: {found:?}", b.id, t0.elapsed());
-            if !found.is_ok_and(|f| !f.title.is_empty()) {
+            let fine =
+                |f: Bulletin| !f.title.is_empty() && f.date.is_some() && playlist::outside(&f.url);
+            if !found.is_ok_and(fine) {
                 bad.push(b.id);
             }
         }

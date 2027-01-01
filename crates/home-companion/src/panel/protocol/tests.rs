@@ -1626,6 +1626,7 @@ fn the_news_from_the_browser() {
         artist: String::new(),
         title: "Nine".into(),
         news: true,
+        from: None,
     });
     let r = go(&h, &mut s, json!({"op": "radio.status"}));
     assert_eq!(r["radio"]["news"]["on"], true);
@@ -1895,6 +1896,7 @@ fn the_radio_from_the_browser() {
         artist: "Miles".into(),
         title: "Blue".into(),
         news: false,
+        from: None,
     });
     let r = go(&h, &mut s, json!({"op": "radio.status"}));
     assert_eq!(

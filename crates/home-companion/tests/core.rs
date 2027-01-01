@@ -770,6 +770,18 @@ fn the_news_by_a_reflex() {
     );
     made.lock().unwrap().clone().unwrap().shutdown();
     let _ = std::fs::remove_dir_all(&set.dir);
+
+    // The radio turned off on the device: no reflex, as before there was one.
+    let (ui, _, summary) = reflex_run_radio("le notizie", 1.0, None, None, |_| {});
+    assert!(
+        !ui.iter()
+            .any(|c| matches!(c, UiCommand::Answer(a) if !a.is_empty())),
+        "{ui:?}"
+    );
+    assert_eq!(
+        summary.conversations.last().map(|r| r.outcome.as_str()),
+        Some("no_home_assistant")
+    );
 }
 
 /// "Spegni la musica fra mezz'ora": the music goes off by itself, another station keeps the time,

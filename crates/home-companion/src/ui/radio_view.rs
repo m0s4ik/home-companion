@@ -159,7 +159,9 @@ pub fn state_key(s: &Status) -> &'static str {
 /// The line under the station's name: the StreamTitle ("Blue in Green · Miles Davis"), or what
 /// is going on when there is nothing to say of the music (connecting, a failure).
 pub fn subtitle(s: &Status, t: &dyn Fn(&str) -> String) -> String {
-    let track = join_dot([s.title.clone(), s.artist.clone()]);
+    let now = crate::timers::now_unix() as i64;
+    let from = s.from.map(|at| news::when(at, now, "news_from", t));
+    let track = join_dot([s.title.clone(), s.artist.clone(), from.unwrap_or_default()]);
     match &s.state {
         PlayState::Connecting { attempt: 0 } => t("radio_connecting"),
         PlayState::Connecting { .. } => t("radio_reconnecting"),

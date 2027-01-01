@@ -103,6 +103,7 @@ fn panel_word(r: &Refusal) -> Option<&'static str> {
         Refusal::BadAddress => Some("bad_address"),
         Refusal::NotSaved => Some("not_saved"),
         Refusal::NoNews => Some("no_news"),
+        Refusal::OldNews => Some("no_recent_news"),
         Refusal::NoNewsSource => Some("no_news_source"),
         Refusal::NoStation | Refusal::NotFound => None,
     }
@@ -190,10 +191,16 @@ impl<S: Screen> Ui<S> {
                 self.radio.borrow_mut().news = s;
                 self.refresh_radio();
             }
-            Event::Refused(r @ (Refusal::FavouritesFull | Refusal::NotSaved | Refusal::NoNews)) => {
+            Event::Refused(
+                r @ (Refusal::FavouritesFull
+                | Refusal::NotSaved
+                | Refusal::NoNews
+                | Refusal::OldNews),
+            ) => {
                 let key = match r {
                     Refusal::NotSaved => "radio_not_saved",
                     Refusal::NoNews => "reflex_news_failed",
+                    Refusal::OldNews => "reflex_news_old",
                     _ => "radio_full",
                 };
                 let line = self.locale.borrow().text(key).to_string();

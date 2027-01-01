@@ -515,9 +515,10 @@ pub struct Core {
     /// A short notice about the question ("Chiudo …", "Va bene, lascio stare") awaited from
     /// the voice: played when it comes in time, in any phase but a ringing bell.
     notice_wait: Option<(u64, Instant)>,
-    /// The news were asked by voice, and could not be had: said when the answer is over.
-    news_by_voice: bool,
-    news_sorry: bool,
+    /// Until when a notice is being said: the music is down under it.
+    notice_until: Option<Instant>,
+    /// The news asked by voice, and what is left to say of them.
+    news_asked: media::NewsAsked,
     /// A spoken yes to that question was received: its commands run then, unless a no comes
     /// first (the stop word listens meanwhile).
     confirming: Option<(i64, Instant)>,
@@ -695,8 +696,8 @@ impl Core {
             question_text: String::new(),
             asking_voice: None,
             notice_wait: None,
-            news_by_voice: false,
-            news_sorry: false,
+            notice_until: None,
+            news_asked: Default::default(),
             confirming: None,
             dinged: None,
             run: None,
@@ -808,6 +809,9 @@ impl Core {
             if let Some(d) = self.near_wake.deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.notice_until {
+                until = until.min(d);
+            }
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
@@ -856,6 +860,10 @@ impl Core {
                 self.nearest_step(now, crate::nearest::In::Tick);
             }
             if self.near_wake.expire(now) {
+                self.duck_music(self.phase);
+            }
+            if self.notice_until.is_some_and(|d| now >= d) {
+                self.notice_until = None;
                 self.duck_music(self.phase);
             }
             if self.held_deadline().is_some_and(|d| now >= d) {
@@ -1413,10 +1421,11 @@ impl Core {
         // card, the tile and the music reflexes with it).
         if let Some(r) = &self.d.radio {
             r.expire(now);
+            r.news_late(now);
         }
         self.sendspin_expire(now);
         self.music_timer_ends();
-        self.news_sorry_step();
+        self.news_told_step();
         self.morning_tick();
         if self.d.timers.in_final_seconds(unix)
             && final_tick_allowed(

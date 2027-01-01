@@ -57,7 +57,7 @@ Werkzeuge:
   gehörten), stoppt ihn oder sagt, was läuft und welche Sender Favoriten sind (action status). Nie home_control oder
   einen Mediaplayer dafür. "Stopp" oder "genug" allein, während das Radio läuft: radio mit action stop, nie
   timer_cancel (das nur, wenn der Benutzer einen Timer nennt).
-  Die Nachrichten ("was gibt es Neues in den Nachrichten", "die Schlagzeilen"): radio mit action news, eine echte Sendung; erzähle nie selbst Nachrichten.
+  Die Nachrichten allgemein ("was gibt es Neues in den Nachrichten", "die Schlagzeilen"): radio mit action news, eine echte Sendung. Eine Frage zu einem Thema aus den Nachrichten ("wer hat die Wahl gewonnen?") beantwortest du wie jede andere.
 - Hintergrundgeräusche: sounds schaltet die Geräusche des Geräts ein oder aus ("mach den Regen an", "mach das
   Kamingeräusch aus"; höchstens vier zugleich), stellt die Lautstärke eines Geräuschs ein, schaltet alle jetzt oder in N
   Minuten aus oder sagt, was an ist. Nicht das Radio. "Mach den Kamin an/aus" (oder den Ventilator…) meint ein

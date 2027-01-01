@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Command, PlayState, Query, Radio, Station};
+use super::{Command, PlayState, Query, Radio, Refusal, Station};
 
 /// The directory's answer is waited for this long; later, nothing plays (the brain gives up
 /// after 13 s: crates/brain/src/radio.rs).
 pub const SEARCH_WAIT: Duration = Duration::from_secs(8);
 /// After a station is asked to play, how long to wait for it to sound (or fail).
 pub const START_WAIT: Duration = Duration::from_secs(3);
-/// The news: their feed (10 s at most), then the start.
-const NEWS_WAIT: Duration = Duration::from_secs(8);
+/// The news: past the time they have to sound, so that the answer is always whether they do.
+/// The brain waits 18 s (crates/brain/src/radio.rs).
+const NEWS_WAIT: Duration = Duration::from_secs(super::NEWS_LIMIT.as_secs() + 1);
 /// Stations asked of the directory for a name.
 const SEARCH_LIMIT: usize = 10;
 
@@ -201,35 +202,41 @@ fn started(radio: &Radio, station: &Station, from: &str, wait: Duration, asked_a
 }
 
 /// The same for the news, which end on their own when they cannot be had.
-fn news_started(
-    radio: &Radio,
-    source: &str,
-    wait: Duration,
-    asked_at: u64,
-    failures: u64,
-) -> Value {
+fn news_started(radio: &Radio, wait: Duration, asked_at: u64, failures: u64) -> Value {
     let until = Instant::now() + wait;
     loop {
         if radio.news_failures() > failures {
-            return json!({"error": "no_news"});
+            return json!({"error": match radio.news_refusal() {
+                Some(Refusal::OldNews) => "no_recent_news",
+                _ => "no_news",
+            }});
         }
         let (s, changes) = radio.status_and_changes();
         let plays = s.filter(|s| s.news && s.state == PlayState::Playing && changes > asked_at);
         // By the name the feed gives itself, known by now.
         if let Some(s) = &plays {
-            return json!({"playing": s.station.name, "from": "news", "state": "playing",
-                          "already": false});
+            let mut v = json!({"playing": s.station.name, "from": "news", "state": "playing",
+                               "already": false});
+            if let Some(at) = s.from {
+                let (day, time) = (
+                    crate::usage::local_day(at),
+                    crate::ui::screen::local_hm(at).0,
+                );
+                v["published"] = json!(format!("{day} {time}"));
+            }
+            return v;
         }
         if Instant::now() >= until {
-            return json!({"playing": source, "from": "news", "state": "connecting",
-                          "already": false});
+            // Never "it is starting" of something that may not start: given up, and said.
+            radio.give_up_news();
+            return json!({"error": "no_news"});
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
 /// Does what the brain asked and returns the result (blocks for the directory and the start,
-/// [`SEARCH_WAIT`] and [`START_WAIT`] at most: run it on a thread of its own). `act` hands a
+/// [`SEARCH_WAIT`] and [`START_WAIT`] at most, [`NEWS_WAIT`] for the news: run it on a thread of its own). `act` hands a
 /// command to the core, `timer` the music's timer (false: nothing plays).
 pub fn answer(
     radio: &Radio,
@@ -256,17 +263,11 @@ pub fn answer(
             false => json!({"error": "nothing_plays"}),
         },
         Ask::News => {
-            let Some(source) = radio.news_source() else {
+            if radio.news_source().is_none() {
                 return json!({"error": "no_news_source"});
-            };
+            }
             act(Command::News);
-            news_started(
-                radio,
-                &source.name,
-                start_wait.max(NEWS_WAIT),
-                asked_at,
-                failures,
-            )
+            news_started(radio, NEWS_WAIT, asked_at, failures)
         }
         Ask::Stop => {
             let on = radio.is_on();
@@ -648,6 +649,17 @@ mod tests {
         r2.command(Command::NewsSource(source.unwrap()));
         assert_eq!(ask(&r2), json!({"error": "no_news"}));
         assert!(!r2.is_on());
+        // A feed that hangs: given up, never "it is starting".
+        let (r3, _a3, dir3) = radio_with("news-slow", &[], "exec sleep 30");
+        r3.command(Command::NewsSource(r2.news_source().unwrap()));
+        r3.command(Command::News);
+        assert_eq!(
+            news_started(&r3, Duration::from_millis(200), 0, 0),
+            json!({"error": "no_news"})
+        );
+        assert!(!r3.is_on());
+        r3.shutdown();
+        let _ = std::fs::remove_dir_all(&dir3);
         r.shutdown();
         r2.shutdown();
         let _ = std::fs::remove_dir_all(&dir);

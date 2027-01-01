@@ -721,6 +721,7 @@ impl PanelHost for Demo {
                         artist: String::new(),
                         title: String::new(),
                         news: false,
+                        from: None,
                     },
                     Instant::now(),
                 ))
