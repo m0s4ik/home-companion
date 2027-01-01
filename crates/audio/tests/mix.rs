@@ -123,13 +123,14 @@ fn repeated_bell_has_its_gaps() {
 fn overlapping_clips_saturate_in_the_output() {
     let dir = tmpdir("sat");
     let out = dir.join("sat.wav");
-    let (audio, rx) = start(&file_cfg(None, Some(out.clone()), false));
+    // Real-time pacing: without it the mix can be past the moment before the second clip is given.
+    let (audio, rx) = start(&file_cfg(None, Some(out.clone()), true));
     let p = audio.player();
     let loud = std::sync::Arc::new(Clip {
         samples: vec![30000; 4800],
     });
-    p.play_at(&loud, Duration::from_millis(100));
-    let id = p.play_at(&loud, Duration::from_millis(100));
+    p.play_at(&loud, Duration::from_millis(500));
+    let id = p.play_at(&loud, Duration::from_millis(500));
     let mut seen = Vec::new();
     assert!(wait_event(
         &rx,
@@ -139,9 +140,9 @@ fn overlapping_clips_saturate_in_the_output() {
     ));
     audio.stop();
     let (left, _) = read_left(&out);
-    assert!(left[4800..9600].iter().all(|&s| s == i16::MAX));
-    assert!(left[..4800].iter().all(|&s| s == 0));
-    assert!(left[9600..].iter().all(|&s| s == 0));
+    assert!(left[24000..28800].iter().all(|&s| s == i16::MAX));
+    assert!(left[..24000].iter().all(|&s| s == 0));
+    assert!(left[28800..].iter().all(|&s| s == 0));
 }
 
 #[test]
