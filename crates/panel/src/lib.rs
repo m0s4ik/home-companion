@@ -673,6 +673,8 @@ impl<B: Body> Panel<B> {
                     "remove" => ("radio.remove", &["ref"]),
                     "move" => ("radio.move", &["ref", "to"]),
                     "play" => ("radio.play", &["search", "ref", "url", "name"]),
+                    "news" => ("radio.news", &[]),
+                    "news_set" => ("radio.news_set", &["source", "url"]),
                     "stop" => ("radio.stop", &[]),
                     _ => return error(404, "not_found"),
                 };

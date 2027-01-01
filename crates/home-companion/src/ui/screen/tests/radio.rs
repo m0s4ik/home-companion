@@ -103,9 +103,9 @@ fn radio_controls_reach_the_core() {
     assert_eq!(w.radio().get_stations_state(), "ready");
     assert_eq!(w.radio().get_stations_rows().row_count(), 6);
     // The first row's heart: a favourite, removed; the second row: played.
-    tap(1180.0, 230.0);
+    tap(1180.0, 314.0);
     assert_eq!(sent(), [Command::RemoveFavourite(favs[0].key().into())]);
-    tap(700.0, 322.0);
+    tap(700.0, 406.0);
     assert_eq!(sent(), [Command::PlayStation(favs[1].clone())]);
     // A genre: asked for, its answer drawn; an older answer dropped.
     w.radio().invoke_radio_action("chip".into(), "2".into());
@@ -131,8 +131,35 @@ fn radio_controls_reach_the_core() {
         "Smooth Corner"
     );
     assert!(!w.radio().get_stations_rows().row_data(1).unwrap().favourite);
-    tap(1180.0, 322.0);
+    tap(1180.0, 406.0);
     assert!(matches!(&sent()[..], [Command::AddFavourite(st)] if st.name == "Smooth Corner"));
+    // The news: their row opens their page; a source is chosen, Listen asks for them, and while
+    // they are on the same key stops them.
+    tap(640.0, 218.0);
+    assert_eq!(w.get_page(), "news");
+    ui.on_page("news");
+    assert_eq!(w.radio().get_news_source(), "NPR News Now");
+    let rows = w.radio().get_news_rows();
+    assert!(rows.row_data(0).unwrap().on);
+    w.radio()
+        .invoke_radio_action("news-source".into(), rows.row_data(1).unwrap().key);
+    let Some(Command::NewsSource(rnz)) = sent().pop() else {
+        panic!("no source")
+    };
+    ui.on_radio_event(Event::NewsSource(Some(rnz)));
+    assert_eq!(w.radio().get_news_source(), "RNZ News");
+    let key = (580.0, 708.0);
+    tap(key.0, key.1);
+    assert_eq!(sent(), [Command::News]);
+    ui.on_radio_event(Event::Status(samples::news_status(&l)));
+    assert!(w.radio().get_news_on());
+    assert_ne!(
+        ui.radio.borrow().last,
+        ui.radio.borrow().status.as_ref().map(|s| s.station.clone())
+    );
+    tap(key.0, key.1);
+    assert_eq!(sent(), [Command::Stop]);
+    w.set_page("stations");
     // 24 favourites at most: a short line.
     ui.on_radio_event(Event::Refused(crate::radio::Refusal::FavouritesFull));
     assert!(!w.radio().get_radio_notice().is_empty());

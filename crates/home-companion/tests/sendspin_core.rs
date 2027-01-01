@@ -306,7 +306,12 @@ fn radio(dir: &Path, player: Player, tx: Sender<CoreEvent>) -> Radio {
     script(
         &curl,
         &format!(
-            "#!/bin/sh\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'\ncat '{t}' '{t}' '{t}'\nexec sleep 30\n",
+            "#!/bin/sh\ncase \"$*\" in\n\
+             *gone.example*) exit 22 ;;\n\
+             *news.example/feed*) while [ ! -e '{d}/feed' ]; do sleep 0.05; done\n\
+             echo '<item><title>Nine</title><enclosure url=\"https://news.example/9.ogg\"/></item>'; exit 0 ;;\n\
+             esac\nprintf 'HTTP/1.1 200 OK\\r\\nContent-Type: audio/ogg\\r\\n\\r\\n'\ncat '{t}' '{t}' '{t}'\nexec sleep 30\n",
+            d = dir.display(),
             t = tone.display()
         ),
     );
@@ -314,7 +319,7 @@ fn radio(dir: &Path, player: Player, tx: Sender<CoreEvent>) -> Radio {
     Radio::with_parts(
         &radio::RadioCfg::default(),
         player,
-        None,
+        Some(home_companion::settings::Settings::in_dir(dir)),
         radio::player::Opts {
             program: curl.clone(),
             ..Default::default()
@@ -413,6 +418,69 @@ fn turns_with_the_radio() {
     // When it is over there is no radio under it.
     ma.end_stream().unwrap();
     d.music(MusicSource::Sendspin, false);
+    d.quit();
+}
+
+/// The news asked while other music plays: it goes on while they are looked for, and when they are
+/// not had; it ends when they are there.
+#[test]
+fn the_news_take_the_turn_when_they_are_there() {
+    let d = Device::new(
+        "news",
+        With {
+            radio: true,
+            airplay: true,
+            ..With::default()
+        },
+    );
+    let news = |url: &str| {
+        let source = radio::news::Source::by_hand(url, "N").unwrap();
+        d.touch(UiEvent::Radio(radio::Command::NewsSource(source)));
+        d.touch(UiEvent::Radio(radio::Command::News));
+    };
+    let mut ma = d.playing();
+    news("https://gone.example/feed");
+    d.music(MusicSource::Radio, true);
+    d.music(MusicSource::Sendspin, true);
+    assert!(d.player().playing());
+    silent_about(&mut ma, "client/leave");
+    news("https://news.example/feed");
+    d.music(MusicSource::Radio, true);
+    silent_about(&mut ma, "client/leave");
+    assert!(d.player().playing());
+    std::fs::write(d.dir.join("feed"), "").unwrap();
+    left(&mut ma);
+    assert!(!d.player().playing());
+
+    // A phone: a new title of its own while they are looked for does not stop them.
+    std::fs::write(d.dir.join("phone"), "").unwrap();
+    d.music(MusicSource::AirPlay, true);
+    std::fs::remove_file(d.dir.join("feed")).unwrap();
+    news("https://news.example/feed");
+    d.music(MusicSource::Radio, true);
+    let song = |title: &str| {
+        CoreEvent::Music(MusicEvent::Now(NowPlaying {
+            title: title.into(),
+            source: "Phone".into(),
+            playing: true,
+            ..Default::default()
+        }))
+    };
+    d.send(song("Another"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!matches!(
+        d.latest_music(),
+        Some(Some(n)) if n.kind == MusicSource::AirPlay
+    ));
+    std::fs::write(d.dir.join("feed"), "").unwrap();
+    let t0 = std::time::Instant::now();
+    loop {
+        let n = d.music(MusicSource::Radio, true);
+        if n.title == "Nine" {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(10));
+    }
     d.quit();
 }
 

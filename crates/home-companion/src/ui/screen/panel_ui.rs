@@ -675,6 +675,9 @@ impl<S: Screen> PanelHost for Ui<S> {
     fn radio_favourites(&self) -> Vec<crate::radio::Station> {
         self.radio.borrow().favourites.clone()
     }
+    fn news_source(&self) -> Option<crate::radio::news::Source> {
+        Ui::news_source(self)
+    }
     fn radio_do(&self, c: crate::radio::Command) {
         self.radio_from_panel(c);
     }

@@ -24,6 +24,7 @@ struct Host {
     board: RefCell<crate::ui::board::Board>,
     radio_favs: RefCell<Vec<crate::radio::Station>>,
     radio_on: RefCell<Option<crate::radio::Status>>,
+    news: RefCell<Option<crate::radio::news::Source>>,
     radio_cmds: RefCell<Vec<crate::radio::Command>>,
     radio_searches: RefCell<crate::panel::radio_ops::Searches>,
     /// What the directory answers a search at once (None: no answer yet).
@@ -342,7 +343,13 @@ impl PanelHost for Host {
     fn radio_favourites(&self) -> Vec<crate::radio::Station> {
         self.radio_favs.borrow().clone()
     }
+    fn news_source(&self) -> Option<crate::radio::news::Source> {
+        self.news.borrow().clone()
+    }
     fn radio_do(&self, c: crate::radio::Command) {
+        if let crate::radio::Command::NewsSource(s) = &c {
+            *self.news.borrow_mut() = Some(s.clone());
+        }
         let after = crate::panel::radio_ops::favourites_after(&self.radio_favs.borrow(), &c);
         if let Some(v) = after {
             *self.radio_favs.borrow_mut() = v;
@@ -409,6 +416,7 @@ fn host(name: &str) -> Host {
         board: RefCell::new(Default::default()),
         radio_favs: RefCell::new(Vec::new()),
         radio_on: RefCell::new(None),
+        news: RefCell::new(None),
         radio_cmds: RefCell::new(Vec::new()),
         radio_searches: RefCell::new(Default::default()),
         radio_answer: RefCell::new(None),
@@ -1561,6 +1569,78 @@ fn the_radio_turned_off_and_refusals() {
     assert!(h.radio_favs.borrow().is_empty());
 }
 
+/// The news from the browser: no source (a language with none), one of the list, a feed by its
+/// address, Listen; a wrong one is refused and changes nothing.
+#[test]
+fn the_news_from_the_browser() {
+    use crate::radio::{Command, PlayState, Station, Status};
+    let h = host("news");
+    let mut s = Sessions::default();
+    let t = pair(&h, &mut s);
+    let clock = Cell::new(0);
+    let go = |h: &Host, s: &mut Sessions, mut req: Value| {
+        clock.set(clock.get() + 3);
+        req["token"] = json!(t);
+        handle(h, s, &req, at(clock.get()), &mut rng)
+    };
+    let r = go(&h, &mut s, json!({"op": "radio.status"}));
+    assert_eq!(r["radio"]["news"]["source"], Value::Null);
+    let list = r["radio"]["news"]["list"].as_array().unwrap().clone();
+    assert!(list.len() > 5 && list.iter().all(|x| x["on"] == false));
+    let r = go(&h, &mut s, json!({"op": "radio.news"}));
+    assert_eq!(r["error"], "no_news_source");
+    for (bad, why) in [
+        (json!({"source": "builtin:gone"}), "invalid"),
+        (json!({"source": "https://news.example/feed"}), "invalid"),
+        (json!({"url": "file:///etc/passwd"}), "bad_address"),
+        (json!({}), "bad_address"),
+    ] {
+        let mut req = bad.clone();
+        req["op"] = json!("radio.news_set");
+        assert_eq!(go(&h, &mut s, req)["error"], why, "{bad}");
+    }
+    assert!(h.radio_cmds.borrow().is_empty());
+    let r = go(
+        &h,
+        &mut s,
+        json!({"op": "radio.news_set", "source": "builtin:rds"}),
+    );
+    assert_eq!(r["radio"]["news"]["source"], "Giornale radio RDS");
+    let url = "https://news.example/feed.xml";
+    let r = go(&h, &mut s, json!({"op": "radio.news_set", "url": url}));
+    let news = &r["radio"]["news"];
+    assert_eq!(news["source"], "news.example");
+    assert_eq!(
+        (&news["list"][0]["key"], &news["list"][0]["on"]),
+        (&json!(url), &json!(true))
+    );
+    assert_eq!(news["list"].as_array().unwrap().len(), list.len() + 1);
+    h.radio_cmds.borrow_mut().clear();
+    let r = go(&h, &mut s, json!({"op": "radio.news"}));
+    assert_eq!(r["ok"], true);
+    assert_eq!(h.radio_cmds.borrow()[..], [Command::News]);
+    // On: said so; the bulletin cannot be played as a station.
+    *h.radio_on.borrow_mut() = Some(Status {
+        station: Station::from_url("https://news.example/9.mp3").unwrap(),
+        state: PlayState::Playing,
+        artist: String::new(),
+        title: "Nine".into(),
+        news: true,
+        from: None,
+    });
+    let r = go(&h, &mut s, json!({"op": "radio.status"}));
+    assert_eq!(r["radio"]["news"]["on"], true);
+    let r = go(
+        &h,
+        &mut s,
+        json!({"op": "radio.play", "ref": "https://news.example/9.mp3"}),
+    );
+    assert_eq!(r["error"], "invalid");
+    h.radio_enabled.set(false);
+    let r = go(&h, &mut s, json!({"op": "radio.news"}));
+    assert_eq!(r["error"], "radio_off");
+}
+
 #[test]
 fn the_radio_from_the_browser() {
     use crate::radio::{Command, DirError, PlayState, Status};
@@ -1815,6 +1895,8 @@ fn the_radio_from_the_browser() {
         state: PlayState::Playing,
         artist: "Miles".into(),
         title: "Blue".into(),
+        news: false,
+        from: None,
     });
     let r = go(&h, &mut s, json!({"op": "radio.status"}));
     assert_eq!(

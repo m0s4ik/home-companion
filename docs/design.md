@@ -756,6 +756,13 @@ thread (`src/sendspin/`), which is not there until the switch is first on.
   what they add to it (an automation, an integration) can store it. The linked user must be an **administrator** too:
   if not, the journal says so once and the device answers by itself, as with the setting off.
 - The screen always shows when the microphone is streaming; the microphone switch stops the wake word.
+- **The news** (`radio/news.rs`, in preview): nothing is asked of a source until someone asks for the news, by voice or by touch. Then `curl`
+  reads the chosen podcast feed (http or https only, five redirects, 10 s, 1 MiB at most, killed as soon as the newest
+  bulletin is in) and plays that bulletin, once. A built-in source is asked over https alone, redirects included, and its
+  bulletin is refused at an address of the home network: a redirect or a name that leads there finds nobody with the
+  certificate for it, so the device connects but asks nothing. A feed typed by hand may be at home, and over http. The
+  publisher, and the services its feed sends the audio through, see the home's IP address and `home-companion` as the client, nothing else. A feed is data: its titles are cleaned and shown, and only
+  its first audio address is opened.
 - Reflexes, timers and alarms never leave the device, except as timer state the satellite reports to Home Assistant,
   and what has to do with **another room**. That goes over Home Assistant's event bus (`home_companion_intercom`): which
   room calls or rings, a timer's name between the room that asks for it and the one that has it, and the **words of a

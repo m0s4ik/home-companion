@@ -109,7 +109,7 @@ impl<S: Screen> Ui<S> {
         }
         self.page_motion();
         self.recipe_page_is(page);
-        if matches!(page, "radio" | "stations") && !self.opts.radio
+        if matches!(page, "radio" | "stations" | "news") && !self.opts.radio
             || page == "sounds" && !self.opts.sounds
         {
             // The radio (or the sounds) off on this device: its pages are never shown.
@@ -204,7 +204,7 @@ impl<S: Screen> Ui<S> {
                 self.refresh_notes(); // a tab's name
                 self.refresh_agenda();
             }
-            "radio" => self.refresh_radio(),
+            "radio" | "news" => self.refresh_radio(),
             "stations" => self.radio_stations_opened(),
             "sounds" => self.refresh_sounds(),
             room_lock_ui::PAGE => self.room_lock_opened(),

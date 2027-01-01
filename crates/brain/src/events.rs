@@ -24,7 +24,7 @@
 //! | `upcoming` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar` | the calendar events for the "next" card, soonest first; sent on subscribe and when they change |
 //! | `agenda` | `items`: `start`, `end` (unix s), `all_day`, `title`, `calendar`, `calendar_name`; `more` (true; absent = false) | the same for the agenda's page: today and the six days after it, at most 40 (`more`: there are others); a `title` may be empty; sent on subscribe and when they change |
 //! | `notes` | `items`: `id`, `text`, `created` (unix s) | the board's notes, all of them, oldest first; sent on subscribe and at every change (notes.rs) |
-//! | `radio` | `id`, `action` (`play`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
+//! | `radio` | `id`, `action` (`play`, `news`, `stop`, `status`, `timer`), `name` (with `play`, optional), `minutes` (with `timer`) | only to subscriptions that asked for it (`"only":["radio"]`): the body plays, stops or tells, and answers with `radio.result` (radio.rs) |
 //! | `sounds` | `id`, `action` (`list`, `on`, `off`, `all_off`, `level`, `timer`), `sound` (with on, off, level), `level`, `minutes` | only to subscriptions that asked for it (`"only":["sounds"]`): the body's background sounds, answered with `sounds.result` (sounds.rs) |
 //! | `timer_change` | `id`, `action` (`add`, `take`, `pause`, `resume`), `seconds` (with add, take), `name` (optional) | only to subscriptions that asked for it: a timer of the body's is changed, answered with `alarms.result` (alarms.rs) |
 //! | `alarms` | `id`, `action` (`list`, `cancel`, `skip_next`, `skip_tomorrow`, `stop`, `snooze`), `time` (`HH:MM`, with cancel), `minutes` (with snooze, optional) | only to subscriptions that asked for it: the body's alarms, answered with `alarms.result` (alarms.rs) |
@@ -450,6 +450,7 @@ mod tests {
             crate::alarms::Action::Snooze(Some(20)).event(19),
             crate::alarms::Action::Snooze(None).event(20),
             crate::radio::Action::Timer(45).event(21),
+            crate::radio::Action::News.event(46),
             crate::alarms::Action::SetRadio(7, 0, 31).event(22),
             briefing(23, "Sunny, up to 24 degrees. The dentist at 15:00."),
             crate::alarms::Action::Stop.event(24),

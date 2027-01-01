@@ -15,6 +15,8 @@
 //! | `radio.remove` | `ref` (a favourite) | as `widgets.get`, `undo: true` |
 //! | `radio.move` | `ref`, `to` | as `widgets.get` |
 //! | `radio.play` | `search`+`ref` (a hit), or `ref` (a favourite, the station on), or `url` (+ `name`) | `{radio}`: plays on the device, never in the browser; `slow_down` (one a second) |
+//! | `radio.news` | — | `{radio}`: the newest news bulletin plays on the device; `no_news_source`, `slow_down` |
+//! | `radio.news_set` | `source` (a `key` of `radio.news.list`) or `url` (a podcast feed, http/https) | `{radio}`; `invalid`, `bad_address` |
 //! | `radio.stop` | — | `{radio}` |
 //! | `radio.status` | — | `{radio}` (asked every few seconds while the editor is open) |
 //!
@@ -22,8 +24,8 @@
 //! refused at once with `radio_off`, and `radio.enabled` is false.
 //!
 //! `radio` (also in every answer "as `widgets.get`") is `{enabled, status,
-//! favourites:[{ref,name,detail}], limits, refused}` (`refused`: what the radio refused a
-//! moment ago, `list_full`, `bad_address` or `not_saved`: the answers come before the radio
+//! favourites:[{ref,name,detail}], limits, news:{source,on,list:[{key,name,detail,on}]}, refused}` (`refused`: what the radio refused a
+//! moment ago, `list_full`, `bad_address`, `not_saved` or `no_news`: the answers come before the radio
 //! has done a change, and the favourites are then as really saved); `status` null when the radio is off, else `{ref, name, state, aside, line}` in the
 //! screen's words (ui/radio_view.rs). A station's `ref` is its key (Radio Browser's uuid, or its
 //! address when typed by hand): the panel sends refs, never a station's name or address, except
@@ -36,7 +38,7 @@ use serde_json::{Value, json};
 use super::protocol::PanelHost;
 use super::widget_ops::{Caller, Removed, SearchBook};
 use crate::feeds::What;
-use crate::radio::{self, Command, DirError, MAX_FAVOURITES, MAX_NAME, Station, Status};
+use crate::radio::{self, Command, DirError, MAX_FAVOURITES, MAX_NAME, Station, Status, news};
 use crate::ui::radio_view;
 
 /// The ops of this file.
@@ -45,6 +47,8 @@ pub const OPS: &[&str] = &[
     "radio.remove",
     "radio.move",
     "radio.play",
+    "radio.news",
+    "radio.news_set",
     "radio.stop",
     "radio.status",
 ];
@@ -202,7 +206,14 @@ pub fn radio_json(host: &dyn PanelHost, lang: &str) -> Value {
         .iter()
         .map(|s| json!({"ref": s.key(), "name": s.name, "detail": radio_view::genre_text(s, &t)}))
         .collect();
+    let source = host.news_source();
+    let rows: Vec<Value> = radio_view::news_rows(source.as_ref(), lang, &t)
+        .into_iter()
+        .map(|r| json!({"key": r.key, "name": r.name, "detail": r.detail, "on": r.on}))
+        .collect();
+    let on = host.radio_status().is_some_and(|s| s.news);
     json!({"enabled": host.radio_enabled(),
+           "news": {"source": source.map(|s| s.name), "on": on, "list": rows},
            "status": host.radio_status().map(|s| status_json(&s, &t)), "favourites": favourites,
            "limits": {"favourites": MAX_FAVOURITES, "url": MAX_ADDRESS, "name": MAX_NAME},
            "refused": host.radio_refused()})
@@ -311,7 +322,8 @@ pub fn handle(
                 favourites
                     .iter()
                     .cloned()
-                    .chain(host.radio_status().map(|s| s.station))
+                    // The news' bulletin is no station.
+                    .chain(host.radio_status().filter(|s| !s.news).map(|s| s.station))
                     .find(|s| s.key() == key)
                     .ok_or("invalid")
             } else {
@@ -328,6 +340,40 @@ pub fn handle(
                        url = radio::playlist::for_log(&st.url).as_str();
                        "radio: {} played from the browser", st.name);
             host.radio_do(Command::PlayStation(st));
+            json!({"ok": true, "radio": radio_json(host, lang)})
+        }
+        "radio.news" => {
+            let Some(source) = host.news_source() else {
+                return err("no_news_source");
+            };
+            if let Err(e) = book.allow_play(me, t) {
+                return err(e);
+            }
+            log::info!(event = "panel_radio", action = "news", source = source.name.as_str();
+                       "radio: the news asked from the browser");
+            host.radio_do(Command::News);
+            json!({"ok": true, "radio": radio_json(host, lang)})
+        }
+        "radio.news_set" => {
+            let (key, url) = (str_of(req, "source"), str_of(req, "url"));
+            let source = if key.is_empty() {
+                match clean_address(url) {
+                    Some(u) => news::Source::by_hand(&u, ""),
+                    None => return err("bad_address"),
+                }
+            } else {
+                // One of the list's: a built-in, or the address in use.
+                news::Source::of(key, "")
+                    .filter(news::Source::is_built_in)
+                    .or_else(|| host.news_source().filter(|s| s.key == key))
+            };
+            let Some(source) = source else {
+                return err("invalid");
+            };
+            log::info!(event = "panel_radio", action = "news_set", source = source.name.as_str(),
+                       url = radio::playlist::for_log(&source.url).as_str();
+                       "radio: the news from {}, chosen in the browser", source.name);
+            host.radio_do(Command::NewsSource(source));
             json!({"ok": true, "radio": radio_json(host, lang)})
         }
         "radio.stop" => {

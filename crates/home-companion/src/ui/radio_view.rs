@@ -11,7 +11,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::radio::{DirError, Failure, PlayState, Query, Station, Status};
+use crate::radio::{DirError, Failure, PlayState, Query, Station, Status, news};
 
 use super::widgets::WidgetRow;
 
@@ -159,7 +159,9 @@ pub fn state_key(s: &Status) -> &'static str {
 /// The line under the station's name: the StreamTitle ("Blue in Green · Miles Davis"), or what
 /// is going on when there is nothing to say of the music (connecting, a failure).
 pub fn subtitle(s: &Status, t: &dyn Fn(&str) -> String) -> String {
-    let track = join_dot([s.title.clone(), s.artist.clone()]);
+    let now = crate::timers::now_unix() as i64;
+    let from = s.from.map(|at| news::when(at, now, "news_from", t));
+    let track = join_dot([s.title.clone(), s.artist.clone(), from.unwrap_or_default()]);
     match &s.state {
         PlayState::Connecting { attempt: 0 } => t("radio_connecting"),
         PlayState::Connecting { .. } => t("radio_reconnecting"),
@@ -410,6 +412,49 @@ impl StationList {
             self.rows.get(i).cloned()
         }
     }
+}
+
+// ---- the news -------------------------------------------------------------------------------
+
+/// A source of news to choose (the News page, the browser panel).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewsRow {
+    /// What a tap picks (news::Source::key).
+    pub key: String,
+    pub name: String,
+    /// "about 3 min", after its language when it is not the device's; an address's host.
+    pub detail: String,
+    pub on: bool,
+}
+
+/// The sources: the feed typed by hand when it is the one in use, the built-in ones (the
+/// language's first).
+pub fn news_rows(
+    chosen: Option<&news::Source>,
+    language: &str,
+    t: &dyn Fn(&str) -> String,
+) -> Vec<NewsRow> {
+    let by_hand = chosen.filter(|s| !s.is_built_in()).map(|s| NewsRow {
+        key: s.key.clone(),
+        name: s.name.clone(),
+        detail: crate::radio::playlist::host(&s.url),
+        on: true,
+    });
+    let built_in = news::offered(language).into_iter().map(|b| {
+        let minutes = t("news_minutes").replace("{n}", &b.minutes.to_string());
+        let other = if b.language == language {
+            String::new()
+        } else {
+            b.language.to_uppercase()
+        };
+        NewsRow {
+            on: chosen.is_some_and(|s| s.key == b.key()),
+            key: b.key(),
+            name: b.name.into(),
+            detail: join_dot([other, minutes]),
+        }
+    });
+    by_hand.into_iter().chain(built_in).collect()
 }
 
 // ---- the device's country ------------------------------------------------------------------

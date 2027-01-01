@@ -51,6 +51,12 @@ pub struct Opts {
     pub played_resets: Duration,
     /// An attempt that does not play within this long (heads, playlists, probe) is lost.
     pub connect_deadline: Duration,
+    /// It plays once (a news bulletin): any end after its sound began is its end, and only
+    /// what never sounded is tried again.
+    pub once: bool,
+    /// Only https, redirects included, and never an address of the home network
+    /// ([`playlist::outside`]).
+    pub secure: bool,
 }
 
 impl Default for Opts {
@@ -67,6 +73,8 @@ impl Default for Opts {
             stall_s: 15,
             played_resets: Duration::from_secs(60),
             connect_deadline: Duration::from_secs(30),
+            once: false,
+            secure: false,
         }
     }
 }
@@ -84,7 +92,9 @@ pub enum Report {
 }
 
 /// curl's arguments for a stream: fixed options, the URL last after `--url` and only there.
-pub fn stream_args(ua: &str, url: &str, stall_s: u32) -> Vec<String> {
+/// `secure`: https alone, the redirects too.
+pub fn stream_args(ua: &str, url: &str, stall_s: u32, secure: bool) -> Vec<String> {
+    let protocols = if secure { "=https" } else { "=http,https" };
     let mut a: Vec<String> = [
         "-q",
         "-sS",
@@ -95,9 +105,9 @@ pub fn stream_args(ua: &str, url: &str, stall_s: u32) -> Vec<String> {
         "--max-redirs",
         "5",
         "--proto",
-        "=http,https",
+        protocols,
         "--proto-redir",
-        "=http,https",
+        protocols,
         "--connect-timeout",
         "10",
         "--speed-limit",
@@ -195,6 +205,8 @@ pub(crate) struct Shared {
     gain: AtomicU32,
     /// The packets that went to the speaker and were not silence.
     sounds: AtomicU32,
+    /// Something went to the speaker, in this attempt or in one before.
+    began: AtomicBool,
 }
 
 /// A packet whose loudest sample is under this is silence (-54 dB: no programme stays there).
@@ -239,6 +251,7 @@ impl Session {
             stream: Mutex::new(None),
             gain: AtomicU32::new(gain.to_bits()),
             sounds: AtomicU32::new(0),
+            began: AtomicBool::new(false),
         });
         let s = shared.clone();
         let report: Arc<dyn Fn(Report) + Send + Sync> = Arc::new(report);
@@ -346,6 +359,19 @@ fn run(
         if let Some(s) = lock(&shared.stream).take() {
             s.finish();
         }
+        // What plays once is over when its sound is, however it ended: again, it would start
+        // from its beginning.
+        let end = match end {
+            End::Lost(why, _) if opts.once && shared.began.load(Ordering::Relaxed) => {
+                log::info!(event = "radio_cut", reason = why.as_str(); "radio: {} ended ({why})", playlist::for_log(url));
+                End::Finished
+            }
+            End::Fatal(f) if opts.once && shared.began.load(Ordering::Relaxed) => {
+                log::info!(event = "radio_cut", reason = format!("{f:?}").as_str(); "radio: {} ended: {f:?}", playlist::for_log(url));
+                End::Finished
+            }
+            end => end,
+        };
         match end {
             End::Stopped => return,
             End::Finished => {
@@ -386,12 +412,17 @@ fn run(
 fn spawn(shared: &Shared, opts: &Opts, url: &str) -> Result<ChildStdout, End> {
     let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
     let mut c = Command::new(&opts.program);
-    c.args(stream_args(&opts.user_agent, url, opts.stall_s))
-        .env_clear()
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+    c.args(stream_args(
+        &opts.user_agent,
+        url,
+        opts.stall_s,
+        opts.secure,
+    ))
+    .env_clear()
+    .env("PATH", path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -472,7 +503,7 @@ fn connect(
     depth: u8,
     until: Instant,
 ) -> End {
-    if !playlist::http_url(url) {
+    if !playlist::http_url(url) || (opts.secure && !playlist::outside(url)) {
         return End::Fatal(Failure::BadAddress);
     }
     let mut out = match spawn(shared, opts, url) {
@@ -833,6 +864,7 @@ fn decode(
             if playing_since.is_none() {
                 playing_since = Some(Instant::now());
                 sounding.store(true, Ordering::Relaxed);
+                shared.began.store(true, Ordering::Relaxed);
                 report(Report::State(PlayState::Playing));
             }
         }

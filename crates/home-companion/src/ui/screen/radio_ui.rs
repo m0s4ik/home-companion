@@ -23,7 +23,7 @@ use slint::Timer;
 
 use super::{Screen, Ui};
 use crate::core::UiEvent;
-use crate::radio::{Command, Event, PlayState, Refusal, Station, Status};
+use crate::radio::{Command, Event, PlayState, Refusal, Station, Status, news};
 use crate::ui::radio_view::{self, RadioSource, StationList};
 use crate::ui::widgets::{Kind as WidgetKind, Page};
 
@@ -37,6 +37,8 @@ const REFUSED_FOR: Duration = Duration::from_secs(10);
 pub(in crate::ui::screen) struct RadioUi {
     pub status: Option<Status>,
     pub favourites: Vec<Station>,
+    /// Where the news come from, when it was chosen (else the language's: [`Ui::news_source`]).
+    pub news: Option<news::Source>,
     /// The station played last (the Radio page's, when nothing is on).
     pub last: Option<Station>,
     /// The Stations page's list (made at its first open: the device's country is read then).
@@ -86,7 +88,7 @@ impl RadioUi {
     pub fn station(&self, key: &str) -> Option<Station> {
         self.favourites
             .iter()
-            .chain(self.status.as_ref().map(|s| &s.station))
+            .chain(self.status.iter().filter(|s| !s.news).map(|s| &s.station))
             .chain(self.last.as_ref())
             .chain(self.list.iter().flat_map(|l| l.rows.iter()))
             .find(|s| s.key() == key)
@@ -94,12 +96,15 @@ impl RadioUi {
     }
 }
 
-/// A refusal in the panel's words (the changes of the favourites the panel can ask for).
+/// A refusal in the panel's words (what the panel can ask for).
 fn panel_word(r: &Refusal) -> Option<&'static str> {
     match r {
         Refusal::FavouritesFull => Some("list_full"),
         Refusal::BadAddress => Some("bad_address"),
         Refusal::NotSaved => Some("not_saved"),
+        Refusal::NoNews => Some("no_news"),
+        Refusal::OldNews => Some("no_recent_news"),
+        Refusal::NoNewsSource => Some("no_news_source"),
         Refusal::NoStation | Refusal::NotFound => None,
     }
 }
@@ -124,6 +129,7 @@ impl<S: Screen> Ui<S> {
         let mut r = self.radio.borrow_mut();
         r.favourites = s.radio_favourites();
         r.last = s.radio_last();
+        r.news = s.news_source();
     }
 
     pub(super) fn radio_source(&self) -> RadioSource {
@@ -145,7 +151,10 @@ impl<S: Screen> Ui<S> {
                 {
                     let mut r = self.radio.borrow_mut();
                     // As the radio keeps it: the last one heard, not one that never opened.
-                    if let Some(s) = s.as_ref().filter(|s| s.state == PlayState::Playing) {
+                    if let Some(s) = s
+                        .as_ref()
+                        .filter(|s| s.state == PlayState::Playing && !s.news)
+                    {
                         r.last = Some(s.station.clone());
                     }
                     r.status = s;
@@ -178,11 +187,21 @@ impl<S: Screen> Ui<S> {
                     self.refresh_stations();
                 }
             }
-            Event::Refused(r @ (Refusal::FavouritesFull | Refusal::NotSaved)) => {
-                let key = if r == Refusal::NotSaved {
-                    "radio_not_saved"
-                } else {
-                    "radio_full"
+            Event::NewsSource(s) => {
+                self.radio.borrow_mut().news = s;
+                self.refresh_radio();
+            }
+            Event::Refused(
+                r @ (Refusal::FavouritesFull
+                | Refusal::NotSaved
+                | Refusal::NoNews
+                | Refusal::OldNews),
+            ) => {
+                let key = match r {
+                    Refusal::NotSaved => "radio_not_saved",
+                    Refusal::NoNews => "reflex_news_failed",
+                    Refusal::OldNews => "reflex_news_old",
+                    _ => "radio_full",
                 };
                 let line = self.locale.borrow().text(key).to_string();
                 self.screen.set_radio_notice(&line);
@@ -217,6 +236,10 @@ impl<S: Screen> Ui<S> {
                 "toggle" => Some(Command::Toggle),
                 "stop" => Some(Command::Stop),
                 "next" => Some(Command::Next),
+                "news" => Some(Command::News),
+                "news-source" => news::Source::of(arg, "")
+                    .filter(news::Source::is_built_in)
+                    .map(Command::NewsSource),
                 "previous" => Some(Command::Previous),
                 "row" => row(&r).map(Command::PlayStation),
                 "heart" => row(&r).map(|st| {
@@ -253,7 +276,7 @@ impl<S: Screen> Ui<S> {
         }
     }
 
-    /// A command from the browser panel: a change of the favourites shows at once (the radio's
+    /// A command from the browser panel: a change of the favourites or of the news' source shows at once (the radio's
     /// own `Favourites` event brings the same list a moment later), then the core does it.
     pub(super) fn radio_from_panel(&self, c: Command) {
         let after = {
@@ -262,6 +285,9 @@ impl<S: Screen> Ui<S> {
         };
         if let Some(v) = after {
             self.on_radio_event(Event::Favourites(v));
+        }
+        if let Command::NewsSource(s) = &c {
+            self.on_radio_event(Event::NewsSource(Some(s.clone())));
         }
         self.send(UiEvent::Radio(c));
     }
@@ -308,9 +334,28 @@ impl<S: Screen> Ui<S> {
         (self.screen).set_radio_offered(self.opts.radio, self.opts.sounds, &line);
         drop(r);
         drop(l);
+        self.refresh_news();
         if self.screen.get_page() == "stations" {
             self.refresh_stations();
         }
+    }
+
+    /// Where the news come from, as the radio decides it ([`news::source`]).
+    pub(super) fn news_source(&self) -> Option<news::Source> {
+        news::source(self.radio.borrow().news.clone(), &self.locale.borrow().code)
+    }
+
+    /// The Stations page's row of the news and the News page.
+    fn refresh_news(&self) {
+        let source = self.news_source();
+        let l = self.locale.borrow();
+        let t = |k: &str| l.text(k).to_string();
+        let rows = radio_view::news_rows(source.as_ref(), &l.code, &t);
+        let name = source.map(|s| s.name).unwrap_or_default();
+        let r = self.radio.borrow();
+        let on = r.status.as_ref().filter(|s| s.news);
+        let line = on.map(|s| radio_view::subtitle(s, &t)).unwrap_or_default();
+        self.screen.set_news(&name, &rows, on.is_some(), &line);
     }
 
     pub(super) fn refresh_stations(&self) {

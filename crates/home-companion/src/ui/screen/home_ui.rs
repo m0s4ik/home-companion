@@ -1018,7 +1018,7 @@ impl<S: Screen> Ui<S> {
         let touched = self.desk.borrow().touched;
         let music_on = self.desk.borrow().music.is_some();
         if page != "home"
-            && !(matches!(page.as_str(), "music" | "radio" | "stations") && music_on)
+            && !(matches!(page.as_str(), "music" | "radio" | "stations" | "news") && music_on)
             && page != "setup"
             && page != "welcome"
             && page != "find-ha"

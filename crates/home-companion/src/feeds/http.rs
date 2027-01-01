@@ -272,6 +272,69 @@ impl Curl {
         self.cancel = Some(cancel);
         self
     }
+
+    pub fn user_agent(&self) -> &str {
+        &self.ua
+    }
+
+    /// curl with `args` (the caller's whole command line: not one of the hosts above), its answer
+    /// read until `done` says that is enough or `cap` bytes came; then curl is killed. Err: curl
+    /// failed before that.
+    pub fn read_until(
+        &self,
+        args: &[String],
+        cap: usize,
+        done: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        if self.cancel.as_ref().is_some_and(|c| c.closing()) {
+            return Err("closing".into());
+        }
+        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+        let mut child = spawn(
+            Command::new(&self.program)
+                .args(args)
+                .env_clear()
+                .env("PATH", path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )
+        .map_err(|e| format!("curl: {e}"))?;
+        if let Some(c) = &self.cancel {
+            c.running(Some(child.id()));
+            // Cancelled between the check and the spawn.
+            if c.closing() {
+                let _ = child.kill();
+            }
+        }
+        let mut got = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let mut enough = false;
+        if let Some(out) = child.stdout.as_mut() {
+            while !enough {
+                match out.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&chunk[..n]),
+                }
+                enough = got.len() >= cap || done(&got);
+            }
+        }
+        if let Some(c) = &self.cancel {
+            c.running(None);
+        }
+        if enough {
+            got.truncate(cap);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(got);
+        }
+        match child.wait() {
+            Ok(st) if st.success() => Ok(got),
+            Ok(st) => Err(format!("curl {:?}", st.code())),
+            Err(e) => Err(format!("curl: {e}")),
+        }
+    }
 }
 
 impl Fetch for Curl {

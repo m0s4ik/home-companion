@@ -214,6 +214,8 @@ agenda_show = ["apri l'agenda", "mostra l'agenda", "fammi vedere il calendario"]
 radio_on = ["radio", "metti la radio", "accendi la radio"]
 radio_next = ["cambia stazione", "prossima stazione", "stazione successiva"]
 radio_off = ["ferma la radio", "spegni la radio"]
+# The newest bulletin. What the news say of something is a question for Home Assistant.
+news = ["le notizie", "il notiziario", "il giornale radio", "dimmi le notizie", "metti le notizie"]
 # Whatever music plays, off in half an hour, an hour or an hour and a half ({sleep}); and not any more.
 music_timer = [
     "spegni la radio fra {sleep}",

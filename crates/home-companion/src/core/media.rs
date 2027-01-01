@@ -131,8 +131,10 @@ impl Core {
                 if self.d.music.as_ref().is_some_and(|m| m.muted()) {
                     n.playing = false;
                 }
-                // AirPlay started after another music: the last one started plays.
-                if n.playing {
+                // AirPlay started after another music: the last one started plays. What was playing
+                // already does not end the news that are only looked for.
+                let goes_on = self.now_playing.as_ref().is_some_and(|n| n.playing);
+                if n.playing && !(goes_on && self.news_awaited()) {
                     self.radio_off("airplay");
                     self.sendspin_off("airplay");
                 }
@@ -200,15 +202,22 @@ impl Core {
         self.now_playing = None;
     }
 
+    /// The news were asked and do not sound yet: the other music goes on meanwhile.
+    fn news_awaited(&self) -> bool {
+        let status = self.d.radio.as_ref().and_then(|r| r.status());
+        status.is_some_and(|s| s.news && s.state != crate::radio::PlayState::Playing)
+    }
+
     /// A command for the radio. One music at a time: one that starts sound ends an AirPlay
-    /// session first, as the mirroring page's Stop does.
+    /// session first, as the mirroring page's Stop does; the news end it when they are there
+    /// ([`Self::on_radio`]).
     pub(super) fn radio_command(&mut self, c: crate::radio::Command) {
         let Some(r) = self.d.radio.clone() else {
             log::info!(event = "radio_off"; "radio: not enabled, {c:?} ignored");
             return;
         };
-        let starts = c.starts_playing() || (c == crate::radio::Command::Toggle && !r.sounding());
-        if starts {
+        use crate::radio::Command;
+        if (c.starts_playing() && c != Command::News) || (c == Command::Toggle && !r.sounding()) {
             self.airplay_off("radio");
             self.sendspin_off("radio");
         }
@@ -227,17 +236,48 @@ impl Core {
     pub(super) fn on_radio(&mut self, e: crate::radio::Event) {
         if let crate::radio::Event::Status(s) = &e {
             log::debug!("radio: {s:?}");
+            // The bulletin is there: now the other music ends.
+            if s.as_ref().is_some_and(news_sound) {
+                self.airplay_off("radio");
+                self.sendspin_off("radio");
+            }
             self.send_music();
             self.send_control();
         }
+        self.news_asked.hear(&e);
+        self.news_told_step();
         self.ui(UiCommand::Radio(e));
+    }
+
+    /// What there is to tell who asked the news by voice ("I can't get the news right now"): once
+    /// the answer that announced them is over.
+    pub(super) fn news_told_step(&mut self) {
+        if self.phase.in_conversation() || self.bell.is_some() {
+            return;
+        }
+        let text = match self.news_asked.tell.take() {
+            None => return,
+            Some(NewsTold::Failed) => self.reflex_text("reflex_news_failed", &[]),
+            Some(NewsTold::Old) => self.reflex_text("reflex_news_old", &[]),
+            Some(NewsTold::From(at)) => self.news_when(at, "reflex_news_from"),
+        };
+        self.say_later(&text);
+    }
+
+    fn news_when(&self, at: i64, key: &str) -> String {
+        let t = |k: &str| self.reflex_text(k, &[]);
+        crate::radio::news::when(at, crate::timers::now_unix() as i64, key, &t)
     }
 
     /// What the music page shows: the radio while a station is current, else Music
     /// Assistant's or AirPlay's.
     pub(super) fn shown_music(&self) -> Option<crate::airplay::NowPlaying> {
         if let Some(s) = self.d.radio.as_ref().and_then(|r| r.status()) {
-            return Some(radio_now_playing(&s));
+            let mut now = radio_now_playing(&s);
+            if let Some(at) = s.from {
+                now.artist = self.news_when(at, "news_from");
+            }
+            return Some(now);
         }
         if self.sendspin_is_music() {
             return self.sendspin_music();
@@ -360,6 +400,65 @@ impl Core {
     }
 }
 
+fn news_sound(s: &crate::radio::Status) -> bool {
+    s.news && s.state == crate::radio::PlayState::Playing
+}
+
+/// The news asked by voice, until they play, are not had, or something else is asked: whoever
+/// asked is told aloud what the answer could not say yet. The radio gives them up by itself
+/// ([`crate::radio::NEWS_LIMIT`]), so they never wait for ever.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct NewsAsked {
+    waiting: bool,
+    tell: Option<NewsTold>,
+}
+
+#[derive(Debug, PartialEq)]
+enum NewsTold {
+    Failed,
+    /// The newest bulletin is too old to play.
+    Old,
+    /// It plays, and is from this moment.
+    From(i64),
+}
+
+impl NewsAsked {
+    pub(super) fn by_voice() -> NewsAsked {
+        NewsAsked {
+            waiting: true,
+            tell: None,
+        }
+    }
+
+    fn hear(&mut self, e: &crate::radio::Event) {
+        use crate::radio::{Event, PlayState, Refusal};
+        let tell = match e {
+            Event::Refused(Refusal::NoNews) => Some(NewsTold::Failed),
+            Event::Refused(Refusal::OldNews) => Some(NewsTold::Old),
+            Event::Status(Some(s)) if news_sound(s) => s.from.map(NewsTold::From),
+            // Stopped, or a station started or paused: they are not looked for any more, and the
+            // failure of later ones is not this request's.
+            Event::Status(s)
+                if s.as_ref().is_none_or(|s| {
+                    !s.news
+                        && matches!(
+                            s.state,
+                            PlayState::Paused | PlayState::Connecting { attempt: 0 }
+                        )
+                }) =>
+            {
+                self.waiting = false;
+                self.tell.take_if(|t| matches!(t, NewsTold::From(_)));
+                return;
+            }
+            _ => return,
+        };
+        if std::mem::take(&mut self.waiting) {
+            self.tell = tell;
+        }
+    }
+}
+
 /// The radio's status on the music road: the station is the source, its StreamTitle the
 /// title and artist; playing while it plays or connects.
 pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying {
@@ -370,5 +469,69 @@ pub fn radio_now_playing(s: &crate::radio::Status) -> crate::airplay::NowPlaying
         source: s.station.name.clone(),
         playing: s.sounding(),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::radio::{Event, PlayState, Refusal, Status};
+
+    fn status(news: bool, state: PlayState, from: Option<i64>) -> Event {
+        Event::Status(Some(Status {
+            station: Default::default(),
+            state,
+            artist: String::new(),
+            title: String::new(),
+            news,
+            from,
+        }))
+    }
+
+    /// What is left to tell after these events, of news asked by voice.
+    fn told(events: &[Event]) -> NewsAsked {
+        let mut n = NewsAsked::by_voice();
+        events.iter().for_each(|e| n.hear(e));
+        n
+    }
+
+    #[test]
+    fn the_news_asked_by_voice() {
+        let first = PlayState::Connecting { attempt: 0 };
+        let looked_for = || status(true, first.clone(), None);
+        let station = |state| status(false, state, None);
+        let failed = || Event::Refused(Refusal::NoNews);
+        let tell = |t| NewsAsked {
+            waiting: false,
+            tell: Some(t),
+        };
+        // Not had: said, whatever comes back after them.
+        for after in [Event::Status(None), station(first.clone())] {
+            assert_eq!(
+                told(&[looked_for(), failed(), after]),
+                tell(NewsTold::Failed)
+            );
+        }
+        let old = Event::Refused(Refusal::OldNews);
+        assert_eq!(told(&[old]), tell(NewsTold::Old));
+        // They play: nothing to say, or when they are from.
+        let plays = |from| status(true, PlayState::Playing, from);
+        assert_eq!(told(&[looked_for(), plays(None)]), NewsAsked::default());
+        assert_eq!(told(&[plays(Some(7))]), tell(NewsTold::From(7)));
+        // The station under them says something while they are looked for.
+        let n = told(&[station(PlayState::Playing), looked_for()]);
+        assert_eq!(n, NewsAsked::by_voice());
+        // Dropped for something else: later news that fail, by touch, are not told.
+        for other in [
+            Event::Status(None),
+            station(first.clone()),
+            station(PlayState::Paused),
+        ] {
+            assert_eq!(
+                told(&[looked_for(), other.clone(), failed()]),
+                NewsAsked::default()
+            );
+            assert_eq!(told(&[plays(Some(7)), other]), NewsAsked::default());
+        }
     }
 }

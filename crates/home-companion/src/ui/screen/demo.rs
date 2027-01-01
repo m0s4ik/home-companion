@@ -117,7 +117,8 @@ pub struct Demo {
     /// `--state memories-off`: the memories' page with the memory off.
     pub memory_off: bool,
     /// `--state widget-radio*`, `radio`, `stations`, `more-full`: the sample favourites (2),
-    /// the first of them on air (1); none (0, `widget-radio-empty*`).
+    /// the first of them on air (1); none (0, `widget-radio-empty*`); the news on air (3,
+    /// `news-on`).
     pub radio: u8,
     /// How many favourites the radio's sample has (`--state widget-radio-1`, `radio-3`…); None:
     /// all of them.
@@ -146,7 +147,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 298] = [
+pub const DEMO_STATES: [&str; 300] = [
     "home",
     "cards",
     "cards-setup",
@@ -362,6 +363,8 @@ pub const DEMO_STATES: [&str; 298] = [
     "radio-long-3",
     "radio",
     "stations",
+    "news",
+    "news-on",
     "widget-intercom",
     "widget-intercom-one",
     "widget-intercom-two",
@@ -1033,6 +1036,10 @@ impl Demo {
                 widget: Some(WidgetKind::Radio),
                 widget_cards: if s == "widget-radio-empty-line" { 2 } else { 0 },
                 ..home.clone()
+            },
+            "news" | "news-on" => Demo {
+                radio: if s == "news" { 1 } else { 3 },
+                ..page("news")
             },
             "radio" | "stations" => Demo {
                 radio: 1,

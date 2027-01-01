@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The brain's radio tool on the body's side: the brain sends a `radio` event (play a station
-//! by name, play the last one, stop, what is on) on a subscription of its own
+//! by name, play the last one, the news, stop, what is on) on a subscription of its own
 //! (`{"cmd":"subscribe","only":["radio"]}`, crates/brain/src/control.rs), the body does it and
 //! answers with `radio.result` (the results' shapes: crates/brain/src/radio.rs). A name is
 //! looked for among the favourites first ([`match_favourite`]), then in the directory (the most
@@ -14,13 +14,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Command, PlayState, Query, Radio, Station};
+use super::{Command, PlayState, Query, Radio, Refusal, Station};
 
 /// The directory's answer is waited for this long; later, nothing plays (the brain gives up
 /// after 13 s: crates/brain/src/radio.rs).
 pub const SEARCH_WAIT: Duration = Duration::from_secs(8);
 /// After a station is asked to play, how long to wait for it to sound (or fail).
 pub const START_WAIT: Duration = Duration::from_secs(3);
+/// The news: past the time they have to sound, so that the answer is always whether they do.
+/// The brain waits 18 s (crates/brain/src/radio.rs).
+const NEWS_WAIT: Duration = Duration::from_secs(super::NEWS_LIMIT.as_secs() + 1);
 /// Stations asked of the directory for a name.
 const SEARCH_LIMIT: usize = 10;
 
@@ -28,6 +31,8 @@ const SEARCH_LIMIT: usize = 10;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
     Play(Option<String>),
+    /// The newest bulletin of the news' source.
+    News,
     Stop,
     Status,
     /// The music off after so many minutes; 0: it stays on.
@@ -47,6 +52,7 @@ pub fn parse(v: &Value) -> Option<(i64, Ask)> {
         .filter(|n| !n.is_empty());
     let ask = match v.get("action").and_then(Value::as_str)? {
         "play" => Ask::Play(name),
+        "news" => Ask::News,
         "stop" => Ask::Stop,
         "status" => Ask::Status,
         "timer" => {
@@ -204,8 +210,42 @@ fn started(radio: &Radio, station: &Station, from: &str, wait: Duration, asked_a
     json!({"playing": station.name, "from": from, "state": "playing", "already": false})
 }
 
+/// The same for the news, which end on their own when they cannot be had.
+fn news_started(radio: &Radio, wait: Duration, asked_at: u64, failures: u64) -> Value {
+    let until = Instant::now() + wait;
+    loop {
+        if radio.news_failures() > failures {
+            return json!({"error": match radio.news_refusal() {
+                Some(Refusal::OldNews) => "no_recent_news",
+                _ => "no_news",
+            }});
+        }
+        let (s, changes) = radio.status_and_changes();
+        let plays = s.filter(|s| s.news && s.state == PlayState::Playing && changes > asked_at);
+        // By the name the feed gives itself, known by now.
+        if let Some(s) = &plays {
+            let mut v = json!({"playing": s.station.name, "from": "news", "state": "playing",
+                               "already": false});
+            if let Some(at) = s.from {
+                let (day, time) = (
+                    crate::usage::local_day(at),
+                    crate::ui::screen::local_hm(at).0,
+                );
+                v["published"] = json!(format!("{day} {time}"));
+            }
+            return v;
+        }
+        if Instant::now() >= until {
+            // Never "it is starting" of something that may not start: given up, and said.
+            radio.give_up_news();
+            return json!({"error": "no_news"});
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Does what the brain asked and returns the result (blocks for the directory and the start,
-/// [`SEARCH_WAIT`] and [`START_WAIT`] at most: run it on a thread of its own). `act` hands a
+/// [`SEARCH_WAIT`] and [`START_WAIT`] at most, [`NEWS_WAIT`] for the news: run it on a thread of its own). `act` hands a
 /// command to the core, `timer` the music's timer (false: nothing plays).
 pub fn answer(
     radio: &Radio,
@@ -215,8 +255,12 @@ pub fn answer(
     waits: (Duration, Duration),
 ) -> Value {
     let (search_wait, start_wait) = waits;
-    let asked_at = radio.changes();
-    let sounding = radio.status().filter(|s| s.sounding()).map(|s| s.station);
+    let (asked_at, failures) = (radio.changes(), radio.news_failures());
+    // The news are no station: "play the radio" during them is not "already playing".
+    let sounding = radio
+        .status()
+        .filter(|s| s.sounding() && !s.news)
+        .map(|s| s.station);
     let already = |st: &Station| {
         json!({"playing": st.name, "from": "current", "state": "playing",
                                          "already": true})
@@ -227,6 +271,13 @@ pub fn answer(
             true => json!({"timer_minutes": m}),
             false => json!({"error": "nothing_plays"}),
         },
+        Ask::News => {
+            if radio.news_source().is_none() {
+                return json!({"error": "no_news_source"});
+            }
+            act(Command::News);
+            news_started(radio, NEWS_WAIT, asked_at, failures)
+        }
         Ask::Stop => {
             let on = radio.is_on();
             if on {
@@ -584,6 +635,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir2);
     }
 
+    /// The news asked by the agent: told when they play; no source, and news that do not come.
+    #[test]
+    fn the_brain_asks_the_news() {
+        // The fake curl answers this address with its second script: the feed.
+        let feed = r#"echo '<item><title>Nine</title><enclosure url="https://news.example/9.ogg"/></item>'"#;
+        let source = super::super::news::Source::of("https://news.example/stations/search", "N");
+        let waits = (Duration::from_secs(5), Duration::from_secs(5));
+        let ask = |r: &Radio| {
+            let rc = r.clone();
+            answer(r, &Ask::News, &move |c| rc.command(c), &|_| false, waits)
+        };
+        let (r, _audio, dir) = radio_with("news", &[], feed);
+        r.set_language("fr");
+        assert_eq!(ask(&r), json!({"error": "no_news_source"}));
+        r.command(Command::NewsSource(source.clone().unwrap()));
+        assert_eq!(
+            ask(&r),
+            json!({"playing": "N", "from": "news", "state": "playing", "already": false})
+        );
+        assert!(r.news_on());
+        let (r2, _a2, dir2) = radio_with("news-gone", &[], "exit 22");
+        r2.command(Command::NewsSource(source.unwrap()));
+        assert_eq!(ask(&r2), json!({"error": "no_news"}));
+        assert!(!r2.is_on());
+        // A feed that hangs: given up, never "it is starting".
+        let (r3, _a3, dir3) = radio_with("news-slow", &[], "exec sleep 30");
+        r3.command(Command::NewsSource(r2.news_source().unwrap()));
+        r3.command(Command::News);
+        assert_eq!(
+            news_started(&r3, Duration::from_millis(200), 0, 0),
+            json!({"error": "no_news"})
+        );
+        assert!(!r3.is_on());
+        r3.shutdown();
+        let _ = std::fs::remove_dir_all(&dir3);
+        r.shutdown();
+        r2.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
     #[test]
     fn the_contract_s_events_and_requests() {
         let events: Vec<Value> = include_str!("../../../brain/contract/events.jsonl")
@@ -600,6 +692,7 @@ mod tests {
                 (9, Ask::Stop),
                 (10, Ask::Status),
                 (21, Ask::Timer(45)),
+                (46, Ask::News),
             ]
         );
         assert_eq!(

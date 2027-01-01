@@ -830,6 +830,56 @@ Uova = { bare = "uova" }
         }
     }
 
+    /// The news in Italian and English only; a question about the news, or about what the radio
+    /// has on, is Home Assistant's.
+    #[test]
+    fn alfred_news_reflexes() {
+        for (lang, yes, no) in [
+            (
+                "it",
+                &[
+                    "le notizie",
+                    "il notiziario",
+                    "il giornale radio",
+                    "dimmi le notizie",
+                    "metti le notizie",
+                ][..],
+                &[
+                    "notizie",
+                    "il giornale",
+                    "che notizie ci sono sul calcio",
+                    "cosa danno alla radio",
+                ][..],
+            ),
+            (
+                "en",
+                &["the news", "what is the news", "what's the news", "play the news"],
+                &[
+                    "news",
+                    "what is the news about football",
+                    "what's on the radio",
+                    "what is on the radio tonight",
+                ],
+            ),
+        ] {
+            let g = alfred(lang);
+            for p in yes {
+                assert_eq!(g.command(p), Some(Command::News), "{lang} {p}");
+            }
+            for p in no {
+                assert_eq!(g.command(p), None, "{lang} {p}");
+            }
+        }
+        for (lang, p) in [
+            ("nl", "het nieuws"),
+            ("nl", "wat is het nieuws"),
+            ("de", "die nachrichten"),
+            ("de", "was gibt es neues"),
+        ] {
+            assert_eq!(alfred(lang).command(p), None, "{lang} {p}");
+        }
+    }
+
     /// "radio" alone is a reflex only as the whole, sure utterance: a sentence that mentions the
     /// radio comes from Vosk's closed grammar with `[unk]` around the word, or (when Vosk drops
     /// the words it cannot place) as the word alone inside longer speech; neither is acted on.
