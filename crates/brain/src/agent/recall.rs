@@ -5,7 +5,42 @@
 
 use super::*;
 
+/// The tools that are the memory: not offered, and refused, while it is off.
+const MEMORY_TOOLS: [&str; 4] = ["remember", "recall", "forget", "forget_all"];
+
+/// What they answer then (Home Assistant may still have the list from before).
+pub(super) const MEMORY_OFF: &str = "the memory is switched off in the device's settings: nothing was stored, \
+     recalled or forgotten. Say so";
+
 impl Brain {
+    /// The memory's switch (`memory` of `ha.token`). The body says it at every token: the same
+    /// again changes nothing, but is saved if it was not.
+    pub fn set_memory(&self, on: bool) {
+        let m = self.mem();
+        let same = self.memory_on() == on;
+        if same && m.is_on().is_ok_and(|saved| saved == on) {
+            return;
+        }
+        if let Err(e) = m.set_on(on) {
+            log::warn!(event = "brain_memory"; "the memory's switch was not saved: {e}");
+        }
+        // Not saved, it holds all the same (until the next start).
+        self.memory_on
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+        if !same {
+            log::info!(event = "brain_memory", on = on; "the memory is {}", if on { "on" } else { "off" });
+        }
+    }
+
+    pub fn memory_on(&self) -> bool {
+        self.memory_on.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// This tool is the memory's, and the memory is off.
+    pub(super) fn memory_forbids(&self, tool: &str) -> bool {
+        !self.memory_on() && MEMORY_TOOLS.contains(&tool)
+    }
+
     /// A fact stored directly, active (tests).
     pub fn add_fact(&self, text: &str) -> i64 {
         self.mem().add_fact(text, "other", 5, None).unwrap_or(0)

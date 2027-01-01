@@ -32,7 +32,7 @@ pub struct Demo {
     pub night: bool,
     pub starting: bool,
     /// The Home Assistant page: 1 = a run in progress, 2 = "All set"… 7 = its Settings row, with
-    /// something to fix.
+    /// something to fix, 8 = another assistant.
     pub ha: u8,
     /// Home Assistant answers but does not find the satellite.
     pub lost: bool,
@@ -110,6 +110,8 @@ pub struct Demo {
     pub card_pose: bool,
     /// `--state settings-conversation`: Language and voice with conversation mode on.
     pub conversation_mode: bool,
+    /// `--state memories-off`: the memories' page with the memory off.
+    pub memory_off: bool,
     /// `--state widget-radio*`, `radio`, `stations`, `more-full`: the sample favourites (2),
     /// the first of them on air (1); none (0, `widget-radio-empty*`).
     pub radio: u8,
@@ -140,7 +142,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 287] = [
+pub const DEMO_STATES: [&str; 290] = [
     "home",
     "cards",
     "cards-setup",
@@ -193,10 +195,13 @@ pub const DEMO_STATES: [&str; 287] = [
     "ha-fix",
     "ha-left",
     "ha-pick",
+    "ha-pick-assistant",
+    "ha-assistant",
     "ha-pick-model",
     "ha-pick-model-free",
     "ha-model-refused",
     "memories",
+    "memories-off",
     "shopping",
     "reminders",
     "scheduled",
@@ -959,6 +964,10 @@ impl Demo {
                     _ => recipe_ui::PAGE,
                 })
             },
+            "memories-off" => Demo {
+                memory_off: true,
+                ..page("memories")
+            },
             "update" => page("update"),
             "updating" => page(UPDATING),
             "poses" => page("poses"),
@@ -1312,6 +1321,15 @@ impl Demo {
             "ha-pick-voice" => Demo {
                 pick: "voice",
                 ..page("ha-pick")
+            },
+            "ha-pick-assistant" => Demo {
+                pick: "assistant",
+                ..page("ha-pick")
+            },
+            // One of the user's answers, without the device's tools.
+            "ha-assistant" => Demo {
+                ha: 8,
+                ..page("ha")
             },
             "ha-pick-model" => Demo {
                 pick: "model",

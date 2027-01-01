@@ -86,6 +86,15 @@ under another name is recognised because, reloaded, it reads this device's tools
 Assistant tells (its diagnostics, 2026.11 and later), because its server has this device's name; when none is, the row
 names the ones it may be and asks the user to remove the old one.
 
+**Another assistant may answer** (`setup/other.rs`; `[assistant] pipeline` in `settings.toml`, empty = the body's own):
+the user chooses one of Home Assistant's pipelines and the setup puts the satellite's select on it, once. The body's
+agent and pipeline are neither made nor touched meanwhile, and the other one is the user's: only "Repair" on the
+agent's row writes there, adding the body's tools to those it has (when it is an AI integration's subentry; else the
+row only says that they are missing). Two pipelines of one name are not offered, since the select tells them by name.
+Deleted in Home Assistant it is a red row, and nothing is put in its place. The brain's gates cover only what goes
+through the brain's tools: an agent that also has Home Assistant's own controls whatever is exposed to it, which the
+page says, and "Only its own room" does not go with it (its repair chooses the body's own again).
+
 **"Only its own room" needs the brain in the way** (`crates/home-companion/src/ha/setup/seal.rs`): the commands on other
 rooms are stopped in the brain, and an agent with Home Assistant's own tools, another pipeline on the satellite or Home
 Assistant's local commands would go round it. So the setup's check also says whether the voice reaches the house *only*
@@ -208,6 +217,11 @@ other covers and valves only after a spoken yes the satellite heard).
   characters), which the body writes into Home Assistant as the state `sensor.<name>_memory` (attribute `text`); the
   agent's instructions read it as a template at every conversation, with the names of the people registered in Home
   Assistant. The rest, and past conversations, the agent finds with `recall`.
+- **The memory can be off** (`memory` in `settings.toml`, on by default; the body tells the brain with every
+  `ha.token`, and within two seconds of a change; the brain keeps it in its database). Off: the memory's tools are not
+  listed and are refused if called, no exchange is stored, no extraction nor nightly tidy-up runs, and the state
+  `sensor.<name>_memory` is written empty. Facts stay; raw exchanges still go at the end of their days. The body has
+  Home Assistant read the tools again (a reload of its MCP entry) once the brain has changed them.
 - **Reminders**: a card on the screen first, then Home Assistant speaks it on the device if nobody touched it;
   never by voice in the quiet hours. Late ones say so; missed ones become one card.
 - The body talks to the brain over a Unix control socket (`crates/home-companion/src/brain_link.rs`): what the

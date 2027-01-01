@@ -387,6 +387,16 @@ impl Settings {
         self.save_logged("keep_conversations", keep.into());
     }
 
+    /// Settings → Language and voice → Memory: the brain learns and remembers (`memory` of its
+    /// `ha.token`); on by default. Off, what it knows stays stored.
+    pub fn memory(&self) -> bool {
+        self.flag("memory").unwrap_or(true)
+    }
+
+    pub fn save_memory(&self, on: bool) {
+        self.save_logged("memory", on.into());
+    }
+
     /// Settings → Screen → "Home compatta": the clock higher and four cards; off by default.
     pub fn home_compact(&self) -> bool {
         self.flag("home_compact").unwrap_or(false)
@@ -703,8 +713,8 @@ impl Settings {
     }
 
     /// Home Assistant page → the AI, the speech-to-text, the voice engine and its voice chosen on
-    /// the screen (`[assistant] ai = <config entry>, stt = "stt.…", tts = "tts.…", voice = "<id>"`);
-    /// empty = not chosen.
+    /// the screen (`[assistant] ai = <config entry>, stt = "stt.…", tts = "tts.…", voice = "<id>"`)
+    /// and the assistant that answers (`pipeline = "<id>"`); empty = not chosen.
     pub fn assistant(&self) -> crate::ha::setup::Choice {
         let t = self
             .table()
@@ -716,7 +726,19 @@ impl Settings {
             stt: get("stt"),
             tts: get("tts"),
             voice: get("voice"),
+            assistant: get("pipeline"),
             ..Default::default()
+        }
+    }
+
+    /// Home Assistant is not linked any more: another one's assistants are not this one's.
+    pub fn forget_assistant(&self) {
+        let c = self.assistant();
+        if !c.assistant.is_empty() {
+            self.save_assistant(&crate::ha::setup::Choice {
+                assistant: String::new(),
+                ..c
+            });
         }
     }
 
@@ -727,6 +749,7 @@ impl Settings {
             ("stt", &c.stt),
             ("tts", &c.tts),
             ("voice", &c.voice),
+            ("pipeline", &c.assistant),
         ] {
             if !v.is_empty() {
                 t.insert(k.into(), v.as_str().into());

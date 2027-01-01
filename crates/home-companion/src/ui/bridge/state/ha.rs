@@ -40,6 +40,7 @@ macro_rules! methods {
                 })
                 .collect();
             state.set_ha_picks(model!(picks));
+            state.set_assistant_fixed(v.assistant_fixed);
         }
         fn set_ha_pick(&self, title: &str, hint: &str, rows: &[(String, String, bool)]) {
             let state = self.global::<$m::HaState>();

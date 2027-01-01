@@ -150,6 +150,8 @@ type Known = (i64, String, String, Option<i64>, Option<i64>);
 const TOMBSTONE_DAYS: i64 = 180;
 /// The room lock's key in `meta`: the area id; no row = off.
 const ROOM_LOCK: &str = "room_lock";
+/// The memory switched off on the device's screen, in `meta`; no row = on.
+const MEMORY_OFF: &str = "memory_off";
 
 /// What becomes of a fact stored before 0.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -855,6 +857,29 @@ impl Memory {
             Some(a) => self.set_meta(ROOM_LOCK, a),
             None => self.del_meta(ROOM_LOCK),
         }
+    }
+
+    /// The memory is on (the screen's switch). An error is an error, not "on".
+    pub fn is_on(&self) -> rusqlite::Result<bool> {
+        let off: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![MEMORY_OFF],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(off.is_none())
+    }
+
+    /// The switch kept. What the agent always knows is another thing from now on: a new `rev`.
+    pub fn set_on(&self, on: bool) -> rusqlite::Result<()> {
+        if on {
+            self.del_meta(MEMORY_OFF)?;
+        } else {
+            self.set_meta(MEMORY_OFF, "1")?;
+        }
+        self.bump_rev()
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> rusqlite::Result<()> {

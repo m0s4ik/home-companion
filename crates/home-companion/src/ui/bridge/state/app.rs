@@ -106,6 +106,8 @@ macro_rules! methods {
                 settings_advanced_value,
                 brains,
                 save_conversations,
+                memory_switch,
+                memory_switch_help,
                 volume,
                 screen,
                 info,

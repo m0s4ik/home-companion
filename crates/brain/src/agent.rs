@@ -71,6 +71,9 @@ pub struct Brain {
     /// When Home Assistant last read the tools over MCP (seconds since the epoch; 0 = not yet).
     tools_listed_at: std::sync::atomic::AtomicU64,
     memory: Mutex<Memory>,
+    /// The memory's switch on the body's screen (`memory` of `ha.token`): off, nothing is kept or
+    /// recalled and the facts stay as they are. Kept in the database, like the room lock.
+    memory_on: std::sync::atomic::AtomicBool,
     /// One memory job at a time.
     busy: Mutex<()>,
     /// The turns: the one going on (Home Assistant's transcript of the body's conversation,
@@ -637,6 +640,12 @@ impl Brain {
         if let Some(area) = &room_lock {
             log::info!(event = "brain_room_lock", area = area.as_str(); "the room lock is on: only {area} without the PIN");
         }
+        let memory_on = memory
+            .is_on()
+            .map_err(|e| format!("memory {}: its switch: {e}", cfg.memory.dir))?;
+        if !memory_on {
+            log::info!(event = "brain_memory"; "the memory is off");
+        }
         let ha = Arc::new(Ha::new(cfg.home_assistant.clone()));
         let ai = Client::new(cfg.ai.clone(), Some(ha.clone()));
         let (name, _) = persona(Path::new(&cfg.character_dir), &cfg.language);
@@ -650,6 +659,7 @@ impl Brain {
             device_name: Mutex::new(None),
             ai,
             memory: Mutex::new(memory),
+            memory_on: memory_on.into(),
             busy: Mutex::new(()),
             turns: Mutex::new(Turns::default()),
             questions: Mutex::new(Questions::default()),
@@ -907,6 +917,7 @@ impl Brain {
         };
         let t = left.min(Duration::from_secs(12));
         let r: Result<Value, String> = match call.name.as_str() {
+            name if self.memory_forbids(name) => Err(recall::MEMORY_OFF.into()),
             "remember" => self.remember(&call.args, session),
             "recall" => {
                 let m = self.mem();
@@ -1120,7 +1131,12 @@ impl Brain {
 
     /// Closes the conversations quiet for `session_gap_minutes`: a summary, and the lasting facts
     /// through the gate (collect.rs). Conversations of commands only never reach the model.
+    /// With the memory off they wait as they are; only what was said too long ago still goes.
     pub fn close_sessions(&self) {
+        if !self.memory_on() {
+            let _ = self.mem().prune(self.cfg.memory.keep_days, now());
+            return;
+        }
         let gap = self.cfg.memory.session_gap_minutes as i64 * 60;
         let ids = self.mem().sessions_to_close(gap, now()).unwrap_or_default();
         for id in ids {
@@ -1155,7 +1171,12 @@ impl Brain {
                 )
             };
             let residents = self.residents();
-            match self.extract(&ex, &known, &candidates, &residents, explicit.as_deref()) {
+            let found = self.extract(&ex, &known, &candidates, &residents, explicit.as_deref());
+            // Switched off while the model was reading it.
+            if !self.memory_on() {
+                return;
+            }
+            match found {
                 Ok((summary, ops)) => {
                     let user: Vec<String> = ex.iter().map(|e| e.user.clone()).collect();
                     let mut shown: Vec<Shown> = known

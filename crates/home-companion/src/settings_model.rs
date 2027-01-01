@@ -183,6 +183,8 @@ pub const ITEMS: &[Item] = &[
         "lists",
         Kind::Choice,
     )),
+    // What he may remember of the people in front of him is decided in front of him.
+    item("memory", "memory_switch", "voice", Kind::Bool),
     // Updates stay on the screen (what runs on the device is chosen in front of it).
     item(
         "update_prerelease",
@@ -267,6 +269,7 @@ pub enum Change {
     WakeSensitivity(WakeSensitivity),
     ListenSound(ListenSound),
     KeepConversations(bool),
+    Memory(bool),
     ConversationMode(bool),
     ConversationMax(u32),
     Lists(Vec<String>),
@@ -480,6 +483,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "wake_sensitivity" => json!(s.wake_sensitivity().key()),
         "listen_sound" => json!(s.listen_sound().key()),
         "keep_conversations" => json!(s.keep_conversations()),
+        "memory" => json!(s.memory()),
         "conversation_mode" => json!(s.conversation_mode()),
         "conversation_max" => int(s.conversation_max() as i64),
         "lists" => json!(s.lists()),
@@ -631,6 +635,7 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
                 .ok_or(SetError::Invalid)?,
         ),
         "keep_conversations" => Change::KeepConversations(v.as_bool().unwrap_or(true)),
+        "memory" => Change::Memory(v.as_bool().unwrap_or(true)),
         "conversation_mode" => Change::ConversationMode(v.as_bool().unwrap_or(false)),
         "conversation_max" => Change::ConversationMax(
             v.as_i64()
@@ -686,6 +691,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::WakeSensitivity(w) => s.save_wake_sensitivity(*w),
         Change::ListenSound(l) => s.save_listen_sound(*l),
         Change::KeepConversations(k) => s.save_keep_conversations(*k),
+        Change::Memory(on) => s.save_memory(*on),
         Change::ConversationMode(on) => s.save_conversation_mode(*on),
         Change::ConversationMax(n) => s.save_conversation_max(*n),
         Change::Lists(l) => s.save_lists(l),
@@ -937,6 +943,7 @@ pub(crate) mod tests {
                 json!(false),
                 Change::KeepConversations(false),
             ),
+            ("memory", json!(false), Change::Memory(false)),
             (
                 "conversation_mode",
                 json!(true),

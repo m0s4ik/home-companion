@@ -30,6 +30,8 @@ export global BrainState {
     // The line on what reaches the assistant, the note on the facts over the budget ("" = none).
     in property <string> memories-sent: "";
     in property <string> memories-more: "";
+    // "Memory is off", in place of the lists ("" = on).
+    in property <string> memories-off: "";
     // What Alfred knows, in the order the assistant reads it; what was heard once, to confirm.
     in property <[MemoryRow]> memory-rows: [];
     in property <[MemoryRow]> confirm-rows: [];

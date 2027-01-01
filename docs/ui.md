@@ -341,7 +341,8 @@ its ring and the gold fill) and No stays a target that wins.
   `[conversation] follow_up_seconds`, and a window nobody speaks in closes quietly; "Times in a row", a row shown only
   while the switch is on, with − and +, 1 to 10, 3 at first: how many such windows (a question of his within them counts
   as one) before the wake word is needed again; `conversation_mode` and `conversation_max` in settings.toml, both on the
-  browser panel too; Keep conversations.
+  browser panel too; Keep conversations; Memory, a switch, on at first, with what off means under the group (`memory` in
+  settings.toml, on the screen only).
 - **Volume** (`page == "volume"`, `pages/volume.slint`): the device's volume on the control centre's bar; no volume HUD
   over it.
 - **Screen**: night mode on/off, from, to; the compact home.
@@ -362,7 +363,9 @@ its ring and the gold fill) and No stays a target that wins.
   the AI, its model (`ha/setup/model.rs`: the options of the agent's own form in Home Assistant, the recommended one
   first; without a list, the one in use and the recommended one, and a line that says why; not changed while an MCP
   server of Home Assistant is not loaded, or the agent would lose its tools; newer instructions wait likewise, and are
-  tried again by themselves), speech-to-text, voice. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
+  tried again by themselves), speech-to-text, voice. The assistant comes after the room: the character's own or another
+  pipeline of Home Assistant's, and with another the AI, model, speech-to-text and voice rows are not shown; with "Only
+  its own room" on its row opens nothing. Band: "Set up", "Check and repair" while something needs it, else "OK"; and Unlink. Not linked: the QR page below.
 - **Music** (AirPlay; its tile, card and page show only while something plays): cover 304 px, source, title, artist,
   album; transport in the action band. Without a title from the sender: "Audio playing". The radio has its own
   page instead (one page for it): while the radio is what plays, More's tile, the home's card and the widget
@@ -485,6 +488,8 @@ its ring and the gold fill) and No stays a target that wins.
   conversation, newest first, with their date; the ones over the budget dimmed, found only when asked). Each fact: the
   cross asks "Delete?" in the row itself, a second tap deletes.
   Action band: Talk, **Forget all** (a dialog: everything the brain knows goes, reminders stay).
+  With Settings → Language and voice → Memory off: "Memory is off" and what that means in place of the lists (the
+  tile says it too); Forget all stays.
 - **Agenda** (`page == "agenda"`; `ui/agenda.rs` the model, `ui/screen/agenda_ui.rs`, `pages/agenda.slint`): the appointments of
   today and the six days after, a title for each day, one of several days on each of them, 40 at most (then a line says that there
   are more), "Busy" for one without a title, read by the brain in Home Assistant's calendars. With calendars

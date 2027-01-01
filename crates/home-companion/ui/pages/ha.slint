@@ -148,6 +148,8 @@ export component HaPage inherits Rectangle {
                     y: i * 76px;
                     width: parent.width;
                     first: i == 0;
+                    // With "only its own room" the character's own assistant answers.
+                    kind: r.id == "assistant" && HaState.assistant-fixed ? "" : "page";
                     label: r.label;
                     value: r.value;
                     clicked => {

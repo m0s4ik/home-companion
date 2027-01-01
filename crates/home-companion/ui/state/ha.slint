@@ -56,6 +56,8 @@ export global HaState {
     in property <bool> ha-linked: false;
     // The choices of the Home Assistant page (the AI, speech-to-text, voice) and the open one.
     in property <[PickRow]> ha-picks: [];
+    // The assistant's row tells which one answers and opens nothing.
+    in property <bool> assistant-fixed: false;
     in property <string> ha-pick-title: "";
     in property <string> ha-pick-hint: "";
     in property <[ChoiceRow]> ha-pick-rows: [];

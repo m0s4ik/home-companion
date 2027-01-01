@@ -64,7 +64,8 @@ impl Brain {
     /// due reminders. Returns the events for the body (`notify`).
     pub fn tick(&self, at: i64) -> Vec<Value> {
         let l = clock::local(at);
-        if let Some(start) = crate::config::hm(&self.cfg.memory.consolidate_at)
+        if self.memory_on()
+            && let Some(start) = crate::config::hm(&self.cfg.memory.consolidate_at)
             && let Some(day) = window_day(l, start, 360)
             && self.mem().meta("tidy_day").as_deref() != Some(&day.to_string())
         {
@@ -247,6 +248,10 @@ impl Brain {
             skipped: why.into(),
             ..Default::default()
         };
+        // Not saved as the last one: the one before says more.
+        if !self.memory_on() {
+            return skipped("memory off");
+        }
         if !self.ai.available() {
             let r = skipped("no AI");
             self.save_tidy(&r);
@@ -305,6 +310,9 @@ impl Brain {
             return r;
         };
         let mut m = self.mem();
+        if !self.memory_on() {
+            return skipped("memory off");
+        }
         let r = m.apply_tidy(&tidy).unwrap_or_else(|e| TidyResult {
             at: now(),
             ok: false,

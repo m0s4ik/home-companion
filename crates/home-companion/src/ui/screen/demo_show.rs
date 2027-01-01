@@ -855,6 +855,11 @@ impl<S: Screen> Ui<S> {
                 ),
                 sent: word(&l, "memories_sent", &self.character.name),
                 more: more_line(&l, 1),
+                off: if d.memory_off {
+                    l.text("memories_off").into()
+                } else {
+                    String::new()
+                },
                 facts: vec![
                     MemoryLine {
                         id: 2,
@@ -965,6 +970,7 @@ impl<S: Screen> Ui<S> {
                     .collect()
             };
             p.choices = crate::ha::setup::Choices {
+                assistant: picks(&[("", ""), ("home", "Home Assistant"), ("jarvis", "Jarvis")]),
                 ai: picks(&[
                     ("gemini", "Google Gemini"),
                     ("openai", "OpenAI"),
@@ -1031,6 +1037,15 @@ impl<S: Screen> Ui<S> {
             if d.ha == 2 {
                 p.done = true;
                 p.rows[6] = row("satellite", Level::Ok, "ok", &[], false);
+            }
+            if d.ha == 8 {
+                let who = ("assistant", "Jarvis");
+                let voice = [who, ("stt", "OpenAI STT"), ("tts", "OpenAI TTS")];
+                p.rows[4] = row("agent", Level::Warn, "other_no_tools", &[who], true);
+                p.rows[5] = row("pipeline", Level::Ok, "other_ok", &voice, false);
+                p.rows[6] = row("satellite", Level::Ok, "other_ok", &[who], false);
+                p.choices.current.assistant = "jarvis".into();
+                p.choices.assistant_name = "Jarvis".into();
             }
             if d.ha == 5 {
                 self.show_restart(&Why::Room("Alfred Kitchen".into()));

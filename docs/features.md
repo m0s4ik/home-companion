@@ -431,6 +431,11 @@ only standing facts said by you (never what was done today, nor dates), and a na
 "To confirm" until you tap Right. Conversations are kept on the screen too, if you want them (Settings → Language
 and voice → Keep conversations).
 
+**Settings → Language and voice → Memory** (preview; on at first) turns only this off: nothing new is learned, kept or
+recalled, and Home Assistant no longer receives what he knows. What is stored stays on the device and is used again
+when you turn it back on; More → Memories says that it is off and can still forget everything. Reminders, timers,
+lists and the house work as before.
+
 Alfred listens again by himself when his answer is a question. With **Settings → Language and voice → Conversation mode** (off by default)
 he also does after any other answer of Home Assistant he speaks (not after a reflex, which he answers by himself),
 for a few seconds and without the wake word, so you can go on talking; a
@@ -668,6 +673,13 @@ limits and web search stay as they are. **Check and repair** looks at every step
 setup again and redoes what is missing; **Unlink** takes away what the device added to Home Assistant. A device
 installed again finds its old entries there: [what it does with them, and when to remove one by
 hand](../packaging/INSTALL.md).
+
+**Assistant** (preview) says who answers on the device: Alfred, made for it, or one of the assistants you already have
+in Home Assistant. With one of yours Alfred keeps his look, his sounds and what he does without Home Assistant; the AI
+and the voice are your assistant's, and what the voice may do in the house is decided in Home Assistant. If its agent
+lacks this device's tools (reminders, lists, the intercom) the page says so, and when the agent belongs to an AI
+integration **Repair** adds them, nothing else of it changed. Alfred's own assistant stays as it was, and choosing it
+again brings it back. "Only its own room" needs Alfred's own.
 
 **AI use** shows what the conversations cost: today, this month and the last 30 days. It is an estimate from
 reference prices, or the real numbers if your AI in Home Assistant is the

@@ -156,6 +156,18 @@ impl<S: Screen> Ui<S> {
         }
     }
 
+    /// The memories' page and tile; with the memory off they say that, in place of what is stored.
+    pub(super) fn show_memories(&self) {
+        let mut mv = self.desk.borrow().memories.clone();
+        if !self.memory.get() {
+            mv.off = self.locale.borrow().text("memories_off").to_string();
+            if mv.present {
+                mv.tile = mv.off.clone();
+            }
+        }
+        self.screen.set_memories(&mv);
+    }
+
     pub(super) fn refresh_memories(&self) {
         if let Some(b) = &self.brain {
             b.ask("status");
@@ -536,8 +548,7 @@ impl<S: Screen> Ui<S> {
             }
         }
         if changed {
-            let mv = self.desk.borrow().memories.clone();
-            self.screen.set_memories(&mv);
+            self.show_memories();
         }
         for (cmd, answer) in lock_replies {
             self.room_lock_reply(&cmd, answer.as_ref());

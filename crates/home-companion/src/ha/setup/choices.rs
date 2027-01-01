@@ -52,9 +52,14 @@ pub(super) fn choices_of(
             name: s(e, "title").to_string(),
         })
         .collect();
-    let pipeline = seen.pipeline(&st.pipeline);
+    let pipeline = other::in_use(seen, st, body);
     let engine = |k: &str| pipeline.map(|p| s(p, k).to_string()).unwrap_or_default();
-    let voice = engine_voices(api, &engine("tts_engine"), &engine("tts_language"));
+    // Another assistant's voice is not chosen here.
+    let voice = if body.other() {
+        Vec::new()
+    } else {
+        engine_voices(api, &engine("tts_engine"), &engine("tts_language"))
+    };
     let room = rooms(api);
     // Where Home Assistant has the satellite; before the setup the choice on the screen (an entry
     // with the same name is another device's then).
@@ -66,6 +71,12 @@ pub(super) fn choices_of(
         .map_or_else(|| body.room.clone(), |(_, area)| area);
     Choices {
         room,
+        assistant: other::offered(seen, st),
+        assistant_name: match pipeline.filter(|_| body.other()) {
+            Some(p) => s(p, "name").to_string(),
+            None if body.other() => st.assistant_name.clone(),
+            None => String::new(),
+        },
         ai,
         stt: seen.picks("stt"),
         tts: seen.picks("tts"),
@@ -78,6 +89,7 @@ pub(super) fn choices_of(
             stt: engine("stt_engine"),
             tts: engine("tts_engine"),
             voice: engine("tts_voice"),
+            assistant: body.choice.assistant.clone(),
             room: in_room,
         },
         speech: pipeline
@@ -99,12 +111,12 @@ pub(super) fn choices_asked(
     ask: bool,
 ) -> Result<Choices, String> {
     let seen = read(api)?;
-    let agent = agent_of(&seen, st, body);
+    let agent = agent_of(&seen, st, body).filter(|_| !body.other());
     let model = agent.and_then(|_| model::read(api, &st.ai_entry, &st.agent_sub, ask).ok());
     Ok(choices_of(api, &seen, st, body, model.and_then(|m| m.1)))
 }
 
-/// The user chose `id` for `kind` ("ai", "stt", "tts", "voice") on the screen: `choice` changed
+/// The user chose `id` for `kind` ("assistant", "ai", "stt", "tts", "voice") on the screen: `choice` changed
 /// (the caller saves it and `st`, then runs [`repair`]). An AI with speech-to-text or voice
 /// entities of its own preselects them; the pipeline follows at the next run even where it was
 /// changed in Home Assistant. Another voice engine forgets the timbre chosen for the old one
@@ -117,6 +129,20 @@ pub fn choose(
     id: &str,
 ) -> Result<(), String> {
     match kind {
+        "assistant" => {
+            st.assistant_name = if id.is_empty() {
+                String::new()
+            } else if st.room_locked {
+                return Err("only its own room: no other assistant".into());
+            } else {
+                let seen = read(api)?;
+                let p = seen.pipeline(id).ok_or("assistant: not there any more")?;
+                s(p, "name").to_string()
+            };
+            // What waited was for the agent of the one before.
+            st.agent_waits.clear();
+            choice.assistant = id.to_string();
+        }
         "ai" => {
             let seen = read(api)?;
             choice.ai = id.to_string();

@@ -569,6 +569,11 @@ fn saves_and_reads_back() {
     assert!(s.keep_conversations());
     s.save_keep_conversations(false);
     assert!(!s.keep_conversations());
+    assert!(s.memory(), "on by default");
+    s.save_memory(false);
+    assert!(!s.memory());
+    s.save_memory(true);
+    assert!(s.memory());
     assert!(!s.conversation_mode(), "off by default");
     s.save_conversation_mode(true);
     assert!(s.conversation_mode());
@@ -661,6 +666,14 @@ fn lists_and_calendars_round_trip() {
     };
     s.save_assistant(&c);
     assert_eq!(s.assistant(), c);
+    let other = crate::ha::setup::Choice {
+        assistant: "01PIPELINE".into(),
+        ..c.clone()
+    };
+    s.save_assistant(&other);
+    assert_eq!(s.assistant(), other);
+    s.forget_assistant();
+    assert_eq!(s.assistant(), c, "the rest stays");
     assert_eq!(s.lists(), Vec::<String>::new());
     assert_eq!(s.calendars(), ["calendar.family"]);
     let _ = std::fs::remove_dir_all(&dir);
