@@ -310,7 +310,17 @@ Messages in the user's own voice and calls between the rooms (`crates/brain/src/
   and Repeat on the message's window play it, and stop it while it plays. Someone here asks for it, so it sounds with do
   not disturb on too. A message that was not played counts as heard from then on; its sender, told that it was not, is
   not told again.
-- **The state machine is pure** (`Intercom`: requests, signals, buttons, recordings and the time in; signals,
+- **Timers for another room, and what rings there** (`intercom/bells.rs`, `core/bells.rs`) go by the same signals. The
+  brain finds the room and hands the timer to the body, which asks the other one (`timer`) and has five seconds for
+  its `timer_set`, asking three times in all; without it the timer is set here, and the tool says so. So that one rings
+  whatever was lost or late, the other room's timer is unsure until it hears `kept` or `timer_cancel`, and asks again
+  (after 3, 10 and 30 seconds, then every minute, also after a restart); who asked never changes its mind. Cut off from
+  each other for good, both ring: better than none. What rings, but for alarms, is told to all the rooms (`rings`,
+  `ring_over`); a `stop` from one of them silences only a bell that was told so and still rings, so it cannot cancel a
+  timer that runs, and opens no microphone. Signals count only from satellites of known rooms, at most eight timers
+  of others at a time and a new one every two seconds. A reminder's words are not in the signal. A device kept to its
+  own room takes timers, but shows no cards and asks for none.
+- **The state machine is pure** (`Intercom`, `Bells`: requests, signals, buttons, recordings and the time in; signals,
   recordings, words and sounds out), so every way a call can go is a unit test. Each state has a deadline: a device
   switched off in the middle of a call leaves nobody waiting.
 - **Privacy**: the microphone of the room that is called opens only when someone there accepts, always with the sound

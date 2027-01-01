@@ -56,3 +56,4 @@
 {"event":"recipe","action":"close"}
 {"event":"recipe","action":"next"}
 {"event":"recipe","action":"back"}
+{"event":"timer","seconds":600,"name":"pasta","id":31,"to":["assist_satellite.kitchen"],"room":"Kitchen"}

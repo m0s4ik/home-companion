@@ -181,14 +181,15 @@ pub struct IntercomWindow {
 
 impl IntercomWindow {
     pub fn of(v: &crate::intercom::View, l: &locale::Locale) -> IntercomWindow {
-        use crate::intercom::{Shown, Why};
-        // MDI: phone, phone-hangup, microphone, message-text, volume-high, check-circle.
+        use crate::intercom::{Shown, What, Why};
+        // MDI: phone, phone-hangup, microphone, message-text, volume-high, check-circle, bell.
         const PHONE: &str = "M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z";
         const OVER: &str = "M12,9C10.4,9 8.85,9.25 7.4,9.72V12.82C7.4,13.22 7.17,13.56 6.84,13.72C5.86,14.21 4.97,14.84 4.17,15.57C4,15.75 3.75,15.86 3.5,15.86C3.2,15.86 2.95,15.74 2.77,15.56L0.29,13.08C0.11,12.9 0,12.65 0,12.38C0,12.1 0.11,11.85 0.29,11.67C3.34,8.77 7.46,7 12,7C16.54,7 20.66,8.77 23.71,11.67C23.89,11.85 24,12.1 24,12.38C24,12.65 23.89,12.9 23.71,13.08L21.23,15.56C21.05,15.74 20.8,15.86 20.5,15.86C20.25,15.86 20,15.75 19.82,15.57C19.03,14.84 18.14,14.21 17.16,13.72C16.83,13.56 16.6,13.22 16.6,12.82V9.72C15.15,9.25 13.6,9 12,9Z";
         const MIC: &str = "M12,2A3,3 0 0,1 15,5V11A3,3 0 0,1 12,14A3,3 0 0,1 9,11V5A3,3 0 0,1 12,2M19,11C19,14.53 16.39,17.44 13,17.93V21H11V17.93C7.61,17.44 5,14.53 5,11H7A5,5 0 0,0 12,16A5,5 0 0,0 17,11H19Z";
         const LETTER: &str = "M20,2H4A2,2 0 0,0 2,4V22L6,18H20A2,2 0 0,0 22,16V4A2,2 0 0,0 20,2M6,9H18V11H6M14,14H6V12H14M18,8H6V6H18";
         const VOICE: &str = "M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z";
         const DONE: &str = "M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z";
+        const BELL: &str = "M21,19V20H3V19L5,17V11C5,7.9 7.03,5.17 10,4.29C10,4.19 10,4.1 10,4A2,2 0 0,1 12,2A2,2 0 0,1 14,4C14,4.1 14,4.19 14,4.29C16.97,5.17 19,7.9 19,11V17L21,19M14,21A2,2 0 0,1 12,23A2,2 0 0,1 10,21";
         // Repeat, where the voice is kept: it closes nothing.
         let small_no = matches!(v.shown, Shown::Message { again: true, .. });
         // (icon, title, text, no, yes, busy); a window whose "no" does not close it has the cross.
@@ -231,8 +232,22 @@ impl IntercomWindow {
             Shown::Passing => (VOICE, "call", "passing", "hang_up", "", true),
             Shown::Theirs => (VOICE, "call", "theirs", "hang_up", "", true),
             Shown::Ended => (OVER, "call", "over", "", "", false),
+            Shown::FarBell { what, stopping } => {
+                let title = match what {
+                    What::Reminder => "far_reminder",
+                    What::Timer if v.what.is_empty() => "far_timer",
+                    What::Timer => "far_timer_named",
+                };
+                match stopping {
+                    true => (BELL, title, "far_stopping", "", "", true),
+                    false => (BELL, title, "far_hint", "far_stop", "", false),
+                }
+            }
         };
-        let name = |k: &str| l.text(k).replace("{name}", &v.name);
+        let name = |k: &str| {
+            let t = l.text(k).replace("{name}", &v.name);
+            t.replace("{what}", &v.what)
+        };
         let t = |k: &str| match k {
             "" => String::new(),
             "to" => name("intercom_message_to"),
@@ -245,7 +260,7 @@ impl IntercomWindow {
             text: t(text),
             icon,
             small_no,
-            closable: no.is_empty() || small_no,
+            closable: no.is_empty() || small_no || matches!(v.shown, Shown::FarBell { .. }),
             no: t(no),
             yes: t(yes),
             busy,

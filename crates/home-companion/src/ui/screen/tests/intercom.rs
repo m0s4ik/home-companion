@@ -37,6 +37,7 @@ fn the_remote_screen_never_opens_the_intercoms_microphone() {
                 again: true,
             },
             name: "Kitchen".into(),
+            what: String::new(),
         })));
         w.intercom().invoke_intercom_answered(true);
         w.intercom().invoke_intercom_answered(false);
@@ -74,6 +75,7 @@ fn the_intercoms_touches_over_home_assistants_view() {
         ui.show_intercom(Some(&View {
             shown,
             name: "Kitchen".into(),
+            what: String::new(),
         }));
         for (x, y) in [(640.0, 480.0), (450.0, 520.0), (20.0, 780.0)] {
             assert!(ui.house_overlay(x, y), "{shown:?} at {x}, {y}");
@@ -297,6 +299,7 @@ fn a_messages_window_repeats_and_closes() {
         ui.apply(UiCommand::Intercom(Some(View {
             shown: Shown::Message { heard, again },
             name: "Kitchen".into(),
+            what: String::new(),
         })))
     };
     let (left, right) = ((646.0, 489.0), (938.0, 489.0));
@@ -316,5 +319,56 @@ fn a_messages_window_repeats_and_closes() {
         assert_eq!(tap(left.0, left.1), [Button::Yes]);
         assert_eq!(tap(cross.0, cross.1), [Button::Close]);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What rings in another room: the card says it without the words of a reminder, and its Stop
+/// reaches the core, also from the remote screen (it opens no microphone).
+#[test]
+fn a_bell_of_another_room_is_stopped_from_its_card() {
+    use crate::intercom::{Button, Cmd, Shown, View, What};
+    let (ui, dir, rx) = headless_ui_rx("far-bell");
+    let w = &ui.screen;
+    let show = |what: What, stopping: bool, name: &str| {
+        ui.apply(UiCommand::Intercom(Some(View {
+            shown: Shown::FarBell { what, stopping },
+            name: "Kitchen".into(),
+            what: name.into(),
+        })));
+        let i = w.intercom();
+        (
+            i.get_intercom_title().to_string(),
+            i.get_intercom_no().to_string(),
+            i.get_intercom_closable(),
+        )
+    };
+    let stop = |t: &str| (t.to_string(), "Stop".to_string(), true);
+    assert_eq!(
+        show(What::Timer, false, "Pasta"),
+        stop("Kitchen: Pasta is ringing")
+    );
+    assert_eq!(
+        show(What::Timer, false, ""),
+        stop("Kitchen: the timer is ringing")
+    );
+    assert_eq!(
+        show(What::Reminder, false, ""),
+        stop("A reminder in Kitchen")
+    );
+    while rx.try_recv().is_ok() {}
+    for remote in [true, false] {
+        ui.press_starts(remote);
+        w.intercom().invoke_intercom_answered(false);
+    }
+    let sent: Vec<Cmd> = (rx.try_iter())
+        .filter_map(|e| match e {
+            CoreEvent::Ui(UiEvent::Intercom(c)) => Some(c),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [Cmd::Button(Button::No), Cmd::Button(Button::No)]);
+    // On its way: nothing to press twice.
+    assert_eq!(show(What::Timer, true, "Pasta").1, "");
+    drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }

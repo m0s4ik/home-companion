@@ -30,6 +30,7 @@ use reflex::verdict::{self as rv, Verdict};
 
 mod alarm_events;
 mod answers;
+mod bells;
 mod by_voice;
 mod events;
 mod from_screen;
@@ -579,6 +580,10 @@ pub struct Core {
     intercom: crate::intercom::Intercom,
     /// The window last sent to the screen.
     intercom_shown: Option<crate::intercom::View>,
+    /// The timers for other rooms, and what rings there.
+    bells: crate::intercom::Bells,
+    /// When the rooms were asked because somebody unknown spoke.
+    unknown_spoke: Option<Instant>,
     /// The microphone recording for the intercom.
     rec: Option<intercom::Rec>,
     /// The other rooms (None: not known yet), and the last message with its voice.
@@ -725,6 +730,8 @@ impl Core {
             rise: None,
             intercom: Default::default(),
             intercom_shown: None,
+            bells: Default::default(),
+            unknown_spoke: None,
             rooms: None,
             kept: None,
             voice: None,
@@ -743,6 +750,7 @@ impl Core {
 
     /// The event loop; returns when asked to quit (or every sender is gone).
     pub fn run(mut self, rx: Receiver<CoreEvent>) -> Summary {
+        self.bells_start();
         self.ui(UiCommand::View(self.phase));
         self.summary.phases.push(self.phase);
         if let Some(s) = &self.d.settings {
@@ -806,6 +814,9 @@ impl Core {
             if let Some(d) = self.held_deadline() {
                 until = until.min(d);
             }
+            if let Some(d) = self.bells.deadline() {
+                until = until.min(d);
+            }
             if let Some(d) = self.radio_ring_deadline() {
                 until = until.min(d);
             }
@@ -856,6 +867,7 @@ impl Core {
             if self.held_deadline().is_some_and(|d| now >= d) {
                 self.intercom_sync();
             }
+            self.bells_step(now);
             self.music_timer_step();
             self.morning_step();
             self.recipe_step();

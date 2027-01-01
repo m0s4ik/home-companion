@@ -131,6 +131,10 @@ impl Core {
             }
             Cmd::Signal(s) => {
                 let me = self.d.intercom.as_ref().map(|l| l.me()).unwrap_or_default();
+                if crate::intercom::Bells::theirs(&s.kind) {
+                    self.bells_signal(&s, &me, now);
+                    return;
+                }
                 let message = s.kind == "message" && s.from != me;
                 let dnd = self.dnd(now_unix());
                 let is = Situation {
@@ -175,6 +179,10 @@ impl Core {
                 }
                 acts
             }
+            Cmd::Button(b) if self.intercom.view().is_none() => {
+                self.bells_button(b, now);
+                return;
+            }
             Cmd::Button(b) => {
                 if b == Button::Yes && self.rec.is_some() {
                     // "Send", "Over": what was said so far goes.
@@ -198,6 +206,15 @@ impl Core {
                 return;
             }
             Cmd::Press(p) => self.intercom_press(p, now),
+            Cmd::Timer {
+                id,
+                to,
+                seconds,
+                name,
+            } => {
+                self.bells_ask(id, to, seconds, name, now);
+                return;
+            }
         };
         self.intercom_do(acts);
     }
@@ -770,7 +787,8 @@ impl Core {
         // Not while it plays the first time, nor in a conversation: a touch would do nothing.
         let again = self.kept.as_ref().is_some_and(|k| k.voice.is_some()) && self.conv.is_none();
         self.intercom.can_play_again(again);
-        let v: Option<View> = self.intercom.view();
+        self.bells_sync();
+        let v: Option<View> = self.intercom.view().or_else(|| self.bells_view());
         if v != self.intercom_shown {
             self.intercom_shown = v.clone();
             self.refresh_stop_listening();

@@ -705,6 +705,8 @@ impl Core {
                 let p = self.d.volume.as_ref().map_or(percent, |v| v.percent());
                 self.reflex_text("reflex_volume", &[("percent", &p.to_string())])
             }
+            // Nothing sounds here: what rings in the other room, if it is on the screen.
+            Reflex::Silence | Reflex::MusicPause if self.stop_far_bell(heard) => String::new(),
             // The answer to the brain's question went with `reflex`; otherwise nothing to do.
             Reflex::Silence | Reflex::No | Reflex::Yes => String::new(),
             Reflex::MusicPause | Reflex::MusicPlay | Reflex::MusicNext | Reflex::MusicPrevious => {

@@ -113,6 +113,8 @@ pub struct Brain {
     alarms_wait: crate::radio::Waiting,
     /// The intercom tool's question to the body, and the voices on their way (intercom.rs).
     intercom_wait: crate::radio::Waiting,
+    /// The timers asked for another room, waiting for their `timer.result`.
+    timer_wait: crate::radio::Waiting,
     clips: crate::intercom::Clips,
     /// This device's satellite, its room and when it was asked.
     own_room: Mutex<Option<(String, String, std::time::Instant)>>,
@@ -679,6 +681,7 @@ impl Brain {
             sounds_wait: crate::radio::Waiting::default(),
             alarms_wait: crate::radio::Waiting::default(),
             intercom_wait: crate::radio::Waiting::default(),
+            timer_wait: crate::radio::Waiting::default(),
             clips: crate::intercom::Clips::default(),
             own_room: Mutex::new(None),
             later_look_at: Mutex::new(0),
@@ -1070,8 +1073,12 @@ impl Brain {
                     .and_then(Value::as_i64)
                     .unwrap_or(0);
                 let name = call.args.get("name").and_then(Value::as_str);
+                let room = call.args.get("room").and_then(Value::as_str).unwrap_or("");
                 match self.hub.get() {
                     _ if !(1..=86_400).contains(&secs) => Err("seconds: 1 to 86400".into()),
+                    Some(h) if !room.trim().is_empty() && h.subscribers() > 0 => {
+                        self.timer_in_room(h, secs, name, room)
+                    }
                     Some(h) if h.subscribers() > 0 => {
                         h.broadcast(&[crate::events::timer(secs, name)]);
                         log::info!(event = "brain_timer", seconds = secs; "timer of {secs} s to the device");

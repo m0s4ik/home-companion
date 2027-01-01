@@ -111,6 +111,9 @@ listening and speaking stays in sight. Cross on the ones that only tell, a runni
 A message's window has **Repeat** left of the gold Reply, narrower and plain (`cancel-small`), only while the core keeps
 its voice and is free to play it: it plays the message again, or stops it, and the window stays; the cross and a tap
 around it close it.
+The same window tells what **rings in another room** (a bell, "Kitchen: Pasta is ringing") with Stop, which takes the
+width, and the cross, which closes only the card; after Stop a running line until that room is silent. It makes no sound,
+and is not shown over a bell of this device. Stop works from the remote screen too.
 While it rings, listens or is in a call the remote screen is hidden; a window that only tells stays there, but its
 Reply, and the widget's Call, Message, Tell everyone and Reply, do nothing from the browser (they open the room's
 microphone); Repeat and the widget's Listen, which only play, work from there too.

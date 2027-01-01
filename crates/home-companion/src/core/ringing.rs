@@ -34,6 +34,8 @@ pub(super) struct Rang {
     pub(super) alarm: bool,
     /// An alarm's, if it wakes with one.
     pub(super) station: Option<crate::radio::Station>,
+    /// A timer's that another room asked for.
+    origin: Option<crate::timers::Origin>,
 }
 
 /// The time jumped if the wall clock moved this much more, or less, than the steady one (which
@@ -313,7 +315,7 @@ impl Core {
                     self.d
                         .timers
                         .get(id)
-                        .map_or_else(|| "Timer".into(), |t| t.label()),
+                        .map_or_else(|| "Timer".into(), |t| self.timer_label(t)),
                     if self.d.timers.is_alarm(id) {
                         "alarm"
                     } else {
@@ -359,6 +361,19 @@ impl Core {
         }
     }
 
+    /// One of those that ring stops, and the others ring on.
+    pub(super) fn silence_one(&mut self, id: &str, by: &'static str) {
+        if self.ringing.iter().all(|r| r == id) {
+            self.stop_ringing(by);
+            return;
+        }
+        self.ringing.retain(|r| r != id);
+        self.d.timers.remove(id);
+        log::info!(event = "timer_removed", id = id, by = by; "timer {id} done, others ring");
+        self.show_ringing();
+        self.refresh_rows(true);
+    }
+
     /// The bell is over (stopped or played out): the rung timers are done.
     pub(super) fn clear_ringing(&mut self) {
         self.hush();
@@ -389,6 +404,7 @@ impl Core {
                 name: t.name.clone(),
                 alarm: t.alarm,
                 station: t.station.clone(),
+                origin: t.origin.clone(),
             })
             .collect()
     }
@@ -482,6 +498,7 @@ impl Core {
             name,
             alarm,
             station,
+            origin,
         } in rang
         {
             let or = if alarm { self.watch.manner.snooze } else { 1 };
@@ -495,7 +512,10 @@ impl Core {
                 self.d.timers.wakes_with(&id, station);
                 id
             } else {
-                self.d.timers.start_local(name, seconds, now)
+                let id = self.d.timers.start_local(name, seconds, now);
+                // A new one of this room's: only its label tells where it came from.
+                self.d.timers.comes_from(&id, None, origin);
+                id
             };
             log::info!(event = "timer_snoozed", id = id.as_str(), alarm = alarm, seconds = seconds; "{id} rings again in {seconds} s");
         }
@@ -515,7 +535,12 @@ impl Core {
     }
 
     pub(super) fn refresh_rows(&mut self, force: bool) {
-        let rows = self.d.timers.rows(self.now());
+        let mut rows = self.d.timers.rows(self.now());
+        for r in &mut rows {
+            if let Some(t) = self.d.timers.get(&r.id) {
+                r.name = self.timer_label(t);
+            }
+        }
         if force || rows != self.last_rows {
             self.last_rows = rows.clone();
             self.ui(UiCommand::Timers(rows));

@@ -367,6 +367,7 @@ impl<S: Screen> Ui<S> {
             let v = crate::intercom::View {
                 shown,
                 name: l.sample("intercom_room").into(),
+                what: l.sample("timer_name").into(),
             };
             let w = super::super::IntercomWindow::of(&v, &l);
             self.screen.set_intercom(Some(&w));
@@ -419,7 +420,11 @@ impl<S: Screen> Ui<S> {
             paused,
             due_unix: DEMO_NOW + 462.0,
         };
-        let eggs = l.sample("timer_name").to_string();
+        let mut eggs = l.sample("timer_name").to_string();
+        if d.from_room {
+            let t = l.text("timer_from").replace("{name}", &eggs);
+            eggs = t.replace("{room}", l.sample("intercom_room"));
+        }
         {
             let mut desk = self.desk.borrow_mut();
             desk.timers = vec![timer("a", &eggs, "07:42", 0.77, false)];

@@ -358,8 +358,9 @@ pub fn parse_event(v: Value) -> Option<BrainMsg> {
     };
     Some(match v.get("event").and_then(Value::as_str)? {
         "notify" => BrainMsg::Notify(v),
+        // One for another room is the core's ([`crate::intercom::parse_far_timer`]).
         "timer" => match v.get("seconds").and_then(Value::as_u64) {
-            Some(s) if s > 0 => {
+            Some(s) if s > 0 && v.get("to").is_none() => {
                 BrainMsg::Timer(s, timer_name(v.get("name").and_then(Value::as_str)))
             }
             _ => return None,

@@ -357,6 +357,7 @@ fn remote_screen_from_the_screen() {
         ui.apply(UiCommand::Intercom(Some(View {
             shown,
             name: "Kitchen".into(),
+            what: String::new(),
         })))
     };
     for shown in [

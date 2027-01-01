@@ -55,6 +55,8 @@ pub struct Demo {
     pub v02: &'static str,
     /// `--state intercom-…`: the intercom's window.
     pub intercom: Option<crate::intercom::Shown>,
+    /// `--state timers-from-room`, `ringing-from-room`: the first timer is another room's.
+    pub from_room: bool,
     /// `--state widget-intercom…`: how many other rooms there are, and the last message (heard
     /// or not yet).
     pub intercom_home: Option<(usize, Option<bool>)>,
@@ -142,7 +144,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 288] = [
+pub const DEMO_STATES: [&str; 292] = [
     "home",
     "cards",
     "cards-setup",
@@ -258,6 +260,10 @@ pub const DEMO_STATES: [&str; 288] = [
     "intercom-message",
     "intercom-message-unheard",
     "intercom-record",
+    "far-bell",
+    "far-bell-reminder",
+    "timers-from-room",
+    "ringing-from-room",
     "control-mic-switch",
     "mic-off-dnd",
     "mic-off-settings",
@@ -752,6 +758,25 @@ impl Demo {
                     heard: false,
                     again: true,
                 }),
+                ..home.clone()
+            },
+            "far-bell" | "far-bell-reminder" => Demo {
+                intercom: Some(crate::intercom::Shown::FarBell {
+                    what: match s {
+                        "far-bell" => crate::intercom::What::Timer,
+                        _ => crate::intercom::What::Reminder,
+                    },
+                    stopping: false,
+                }),
+                ..home.clone()
+            },
+            "timers-from-room" => Demo {
+                from_room: true,
+                ..page("timers")
+            },
+            "ringing-from-room" => Demo {
+                phase: Phase::Ringing,
+                from_room: true,
                 ..home.clone()
             },
             "intercom-record" => Demo {

@@ -217,6 +217,7 @@ fn i08_the_voice_of_a_call_goes_on() {
             to: vec!["assist_satellite.here".into()],
             why: String::new(),
             length_ms: 1400,
+            ..Default::default()
         }))
     }
     let announce = vec![Step::Announce {
