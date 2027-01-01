@@ -28,7 +28,12 @@ commands:
             done and bell cues at 3.5, 4.2 and 4.9 s
   duplex    [--seconds N] [--agc] [--record DIR] [--cues]
             capture (and play silence, or the cues) for N seconds of audio; prints the capture
-            thread's CPU per second of audio (with --agc: WebRTC AGC2)
+            thread's CPU per second of audio (with --agc: WebRTC AGC2; with --echo-filter: the
+            wake word's frames without what is played, here the WAV of --answer,
+            with their levels every 5 s)
+  echo      --capture-file MIC.wav --reference PLAYED.wav [--playback-file OUT.wav]
+            a recording of the microphone (16 kHz) without what was played, which is another
+            at 16 kHz already in time with it; prints the CPU per second of audio
   levels    --seconds N [--every S]
             microphone RMS/peak per channel (left, right, average) every S seconds (default 1)
 
@@ -61,6 +66,8 @@ struct Args {
     answer: Option<PathBuf>,
     volume: f32,
     agc: bool,
+    echo_filter: bool,
+    reference: Option<PathBuf>,
     record: Option<PathBuf>,
     every: f64,
     device: String,
@@ -92,6 +99,8 @@ fn parse() -> Result<Args, String> {
         answer: None,
         volume: 1.0,
         agc: false,
+        echo_filter: false,
+        reference: None,
         record: None,
         every: 1.0,
         device: "hw:0,0".into(),
@@ -133,6 +142,8 @@ fn parse() -> Result<Args, String> {
             "--answer" => a.answer = Some(val()?.into()),
             "--volume" => a.volume = num(val()?)? as f32,
             "--agc" => a.agc = true,
+            "--echo-filter" => a.echo_filter = true,
+            "--reference" => a.reference = Some(val()?.into()),
             "--record" => a.record = Some(val()?.into()),
             "--every" => a.every = num(val()?)?,
             "-v" | "--verbose" => a.verbose = true,
@@ -186,6 +197,7 @@ fn config(a: &Args) -> Result<AudioConfig, String> {
         keep_open: a.keep_open,
         idle_close: Duration::from_secs(1),
         agc: a.agc,
+        echo_filter: a.echo_filter,
         realtime: a.rt,
         volume: a.volume,
         recorder: a.record.clone().map(|dir| RecorderConfig {
@@ -321,6 +333,28 @@ fn wait_for(rx: &std::sync::mpsc::Receiver<SourceId>, id: SourceId, timeout: Dur
     }
 }
 
+fn cmd_echo(a: &Args) -> Result<(), String> {
+    let read = |p: &Option<PathBuf>, what: &str| {
+        let p = p.as_ref().ok_or(format!("echo needs {what}"))?;
+        audio::wav::read_mono_16k(p, a.channel).map_err(|e| e.to_string())
+    };
+    let mic = read(&a.capture_file, "--capture-file")?;
+    let reference = read(&a.reference, "--reference")?;
+    let cpu0 = audio::process_cpu_seconds();
+    let out = audio::echo::filter_recording(&mic, &reference);
+    let cpu = audio::process_cpu_seconds() - cpu0;
+    let seconds = out.len() as f64 / f64::from(audio::CAPTURE_RATE);
+    if let Some(p) = &a.playback_file {
+        audio::wav::write_mono(p, audio::CAPTURE_RATE, &out).map_err(|e| e.to_string())?;
+    }
+    let v = serde_json::json!({
+        "cmd": "echo", "audio_s": r3(seconds), "cpu_pct_of_core": r3(100.0 * cpu / seconds.max(0.001)),
+        "mic_dbfs": audio::Level::of(&mic).rms_dbfs, "out_dbfs": audio::Level::of(&out).rms_dbfs,
+    });
+    println!("RESULT {v}");
+    Ok(())
+}
+
 fn cmd_probe(a: &Args) -> Result<(), String> {
     let mut v = serde_json::json!({"cmd": "probe"});
     for (dev, playback) in [(&a.device, true), (&a.capture_device, false)] {
@@ -413,8 +447,13 @@ fn cmd_duplex(a: &Args) -> Result<(), String> {
         p.play(&cues::wake());
         p.play_repeated(&cues::bell(), 2, Duration::from_millis(500));
     }
+    if let Some(p) = a.answer.as_ref().filter(|_| a.echo_filter) {
+        let clip = Clip::from_wav(p).map_err(|e| e.to_string())?;
+        audio.player().play(&clip);
+    }
     let want = (seconds * 1000.0 / audio::FRAME_MS as f64).round() as u64;
     let (mut got, mut sum_db, mut peak) = (0u64, 0f64, 0f32);
+    let (mut heard, mut clean, mut missing) = (0f64, 0f64, 0u32);
     let deadline = Instant::now() + Duration::from_secs_f64(seconds * 2.0 + 5.0);
     while got < want && Instant::now() < deadline {
         match frames_rx.recv_timeout(Duration::from_millis(200)) {
@@ -422,6 +461,21 @@ fn cmd_duplex(a: &Args) -> Result<(), String> {
                 got += 1;
                 sum_db += f.level.rms_dbfs as f64;
                 peak = peak.max(f.level.peak);
+                if a.echo_filter {
+                    let power = |db: f32| 10f64.powf(f64::from(db) / 10.0);
+                    heard += power(f.level.rms_dbfs);
+                    clean += power(audio::Level::of(f.for_wake()).rms_dbfs);
+                    missing += u32::from(f.clean.is_none());
+                    if got % 250 == 0 {
+                        println!(
+                            "{:6.1} s  heard {:6.1} dBFS, without what is played {:6.1} dBFS, {missing} of 250 frames as they are",
+                            got as f64 / 50.0,
+                            10.0 * (heard / 250.0).log10(),
+                            10.0 * (clean / 250.0).log10()
+                        );
+                        (heard, clean, missing) = (0.0, 0.0, 0);
+                    }
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -503,6 +557,7 @@ fn main() {
     let _ =
         log::set_logger(LOGGER.get_or_init(|| Logger(level))).map(|()| log::set_max_level(level));
     let r = match a.cmd.as_str() {
+        "echo" => cmd_echo(&a),
         "probe" => cmd_probe(&a),
         "play" => cmd_play(&a),
         "duplex" => cmd_duplex(&a),

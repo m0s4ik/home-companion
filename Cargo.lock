@@ -333,6 +333,7 @@ dependencies = [
  "hound",
  "libc",
  "log",
+ "realfft",
  "rubato",
  "serde",
  "serde_json",

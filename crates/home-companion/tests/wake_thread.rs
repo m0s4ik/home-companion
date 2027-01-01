@@ -36,6 +36,7 @@ fn every_frame_is_fed_once() {
             samples: samples.into(),
             index: i,
             level,
+            clean: None,
         })
         .unwrap();
     }
@@ -102,6 +103,7 @@ fn the_stop_word_is_heard_only_when_asked() {
                 samples: c.to_vec().into(),
                 index: i as u64,
                 level: Level::of(c),
+                clean: None,
             })
             .unwrap();
         }
@@ -157,6 +159,7 @@ fn a_detection_carries_the_audio_before_it() {
             samples: c.to_vec().into(),
             index: i as u64,
             level: Level::of(c),
+            clean: None,
         })
         .unwrap();
     }

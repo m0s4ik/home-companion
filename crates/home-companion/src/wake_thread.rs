@@ -71,7 +71,7 @@ pub fn spawn(
                         if !stop_was_on {
                             s.reset();
                         }
-                        match s.feed(&frame.samples) {
+                        match s.feed(frame.for_wake()) {
                             Ok(Some(det)) => {
                                 if core.send(CoreEvent::StopWord(det)).is_err() {
                                     gone = true;
@@ -89,9 +89,9 @@ pub fn spawn(
                 match mic.mode() {
                     MicMode::Wake => {
                         let Some(d) = &mut detector else { continue };
-                        let result = d.feed(&frame.samples);
+                        let result = d.feed(frame.for_wake());
                         let near = d.take_near();
-                        heard.extend(frame.samples.iter().copied());
+                        heard.extend(frame.for_wake().iter().copied());
                         if heard.len() > CHECK_SAMPLES {
                             heard.drain(..heard.len() - CHECK_SAMPLES);
                         }
@@ -192,6 +192,7 @@ mod tests {
                     samples,
                     index,
                     level,
+                    clean: None,
                 })
                 .unwrap();
         }

@@ -256,6 +256,7 @@ fn his_voice_before_the_name_is_not_the_users() {
         index,
         samples: vec![0; 320].into(),
         level: audio::Level::of(&[0; 320]),
+        clean: None,
     };
     // The wake thread's frames from before the detection, then those heard during the check.
     let pre = crate::wake_thread::PRE_ROLL_FRAMES as u64;

@@ -28,6 +28,8 @@ webrtc-system = ["dep:webrtc-audio-processing"]
 
 [dependencies]
 rubato = "5"
+# The echo filter's transforms; rubato brings it already.
+realfft = "3.5"
 hound = "3.5"
 libc = "0.2"
 log = "0.4"

@@ -145,6 +145,18 @@ then `sudo systemctl restart home-companion`. The devices tell each other throug
 must be linked with an administrator's account; one that is not answers by itself, as before. What the messages say:
 [design.md](design.md#11-privacy).
 
+### "Okay Alfred" over a talk radio (preview)
+
+The voices of a talk radio cover yours. With this on, the device takes what it is playing itself out of what its
+microphone hears before looking for the wake word. It is off by default; in `/etc/home-companion/home-companion.toml`:
+
+```toml
+[audio]
+echo_filter = true
+```
+
+then `sudo systemctl restart home-companion`. What Home Assistant hears does not change.
+
 ## 🏠 From room to room: the intercom
 
 With more than one voice satellite in the house, Alfred speaks to the other rooms. A room is called by the name of its

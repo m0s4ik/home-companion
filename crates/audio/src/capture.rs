@@ -6,6 +6,7 @@
 
 use crate::apm::Agc;
 use crate::backend::Capture;
+use crate::echo::EchoCanceller;
 use crate::stats::{StatsShared, thread_cpu_seconds};
 use crate::wav::pick_frame;
 use crate::{
@@ -98,7 +99,8 @@ impl Injector {
         })
     }
 
-    fn replace(&mut self, frame: &mut [i16]) {
+    /// True = the frame is not the microphone's any more.
+    fn replace(&mut self, frame: &mut [i16]) -> bool {
         if self.pending.is_empty() && self.checked.elapsed() >= Duration::from_millis(100) {
             self.checked = Instant::now();
             if self.path.exists() {
@@ -117,7 +119,7 @@ impl Injector {
             }
         }
         if self.pending.is_empty() {
-            return;
+            return false;
         }
         for x in frame.iter_mut() {
             *x = self.pending.pop_front().unwrap_or(0);
@@ -125,12 +127,14 @@ impl Injector {
         if self.pending.is_empty() {
             log::info!("capture: injection over, the microphone again");
         }
+        true
     }
 }
 
 pub(crate) struct CapThreadCfg {
     pub pick: ChannelPick,
     pub agc: Option<Agc>,
+    pub echo: Option<EchoCanceller>,
 }
 
 pub(crate) fn capture_thread(
@@ -217,8 +221,12 @@ fn capture_loop(
         be.read(&mut buf)?;
         chunks.push(&buf, ch);
         while let Some(mut samples) = chunks.next_frame() {
-            if let Some(i) = inject.as_mut() {
-                i.replace(&mut samples);
+            // Before the gain, which changes all the time: the filter would follow it for ever.
+            let mut clean = cfg.echo.as_mut().and_then(|e| e.process(&samples));
+            if let Some(i) = inject.as_mut()
+                && i.replace(&mut samples)
+            {
+                clean = None;
             }
             if let Some(agc) = cfg.agc.as_mut() {
                 agc.process(&mut samples)?;
@@ -231,6 +239,7 @@ fn capture_loop(
                 samples: Arc::from(samples),
                 index,
                 level,
+                clean: clean.map(Arc::from),
             };
             index += 1;
             dropped_total += shared.fan_out(&frame, stop);
@@ -257,6 +266,9 @@ fn capture_loop(
         stats.cap_recoveries.store(xr.recoveries, Ordering::Relaxed);
         if xr.overruns > last_overruns {
             last_overruns = xr.overruns;
+            if let Some(e) = cfg.echo.as_mut() {
+                e.lost();
+            }
             log::warn!("capture: overrun (total {})", xr.overruns);
             events(AudioEvent::Overrun { total: xr.overruns });
         }
