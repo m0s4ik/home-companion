@@ -987,3 +987,19 @@ fn a_thermostats_controls_by_touch() {
     assert!(h.calls().is_empty());
     assert_eq!(h.ui.screen.ask().get_ask_text(), "Set Heating to 21.5°?");
 }
+
+/// The controls opened in the same moment as the board stay; those of another page go.
+#[test]
+fn the_controls_belong_to_their_page() {
+    let h = Hand::on_the_board("board-sheet-page");
+    let b = &h.ui.screen;
+    b.set_page("home");
+    h.wait(20);
+    b.set_page("board");
+    h.ui.board_hold(board_ui::Place::Page(0), 0);
+    h.wait(20);
+    assert_eq!(h.dialog(), "tile");
+    b.set_page("home");
+    h.wait(20);
+    assert_eq!(h.dialog(), "");
+}

@@ -180,9 +180,6 @@ export component CompanionWindow inherits Window {
         if (AppState.page != "board" && AppState.dialog == "board-intro") {
             AppState.dialog = "";
         }
-        if (AppState.dialog == "tile") {
-            AppState.dialog = "";
-        }
         if (AppState.page != "mirror") {
             AppState.page-under = AppState.page;
         }

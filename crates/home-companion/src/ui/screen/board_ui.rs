@@ -811,6 +811,19 @@ impl<S: Screen> Ui<S> {
         self.render_sheet();
     }
 
+    /// Another page: the controls of a tile that is not on it go.
+    pub(super) fn sheet_page(&self, page: &str) {
+        let place = self.tile_board.borrow().sheet.as_ref().map(|s| s.place);
+        let its = match place {
+            None => return,
+            Some(Place::Page(_)) => "board",
+            Some(_) => "home",
+        };
+        if page != its {
+            self.sheet_close();
+        }
+    }
+
     /// The controls go (if they are open).
     fn sheet_close(&self) {
         if self.tile_board.borrow_mut().sheet.take().is_some() && self.screen.get_dialog() == "tile"
