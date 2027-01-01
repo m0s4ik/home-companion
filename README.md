@@ -110,7 +110,7 @@ All of it in preview:
 - **[Good morning](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: stop the alarm, and he tells you the time, the weather and your day.
 - **[Timers and alarms by voice](docs/features.md#%EF%B8%8F-timers-alarms-and-reminders-on-the-device)**: "add five minutes to the timer", "skip the next alarm", "don't wake me up tomorrow".
 - **[Music that goes off by itself](docs/features.md#-internet-radio)**: "turn off the radio in half an hour".
-- **[The agenda](docs/features.md#%EF%B8%8F-the-agenda-preview)**: the week from Home Assistant's calendars, and "add the dentist on Thursday at three", which he always asks you to confirm.
+- **[The agenda](docs/features.md#%EF%B8%8F-the-agenda-preview)**: the week from Home Assistant's calendars, "what do I have on Monday?", and "add the dentist on Thursday at three", which he always asks you to confirm.
 - **[His own volume](docs/features.md#-his-voice-and-the-night-preview)**: his voice lower or louder than the music, and a limit for the night.
 - **[Cards with buttons](docs/automations.md)**: your automation asks, you answer with a touch; and the alarm tells Home Assistant when it rings.
 - **[Recipes, one step at a time](docs/features.md#-recipes-one-step-at-a-time-preview)**: your AI writes the recipe on the screen, "next step" turns the page, and a touch sets the step's timer.
