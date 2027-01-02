@@ -198,6 +198,9 @@ export component CompanionWindow inherits Window {
     property <string> state: AppState.state;
     changed state => {
         AppState.dialog = "";
+        if (AppState.ringing) {
+            ControlState.control-open = false;
+        }
         AppState.state-changed(AppState.state);
     }
     property <string> dialog: AppState.dialog;

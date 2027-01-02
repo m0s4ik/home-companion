@@ -53,7 +53,7 @@ other page is the desk's, scaled. The window changes its scale with the page (`L
 - A length that is a whole number of pixels stays what is written (`Fit.resample` is false on the small layout).
 - **Conversation, what rings, timers** on it: the same pieces (`ui/parts/`), "Stop" always the middle action. The answer
   is 28 px (seven lines, then "…"). What rings stops at a touch anywhere but on the character (x 254-960) and on its
-  first action, "later". "New timer" and "New alarm" are sheets of 664 x 464 over the contents and the actions; what is being
+  first action, "later"; it closes the control center, in both layouts. "New timer" and "New alarm" are sheets of 664 x 464 over the contents and the actions; what is being
   chosen is in `TimersState`, so a change of layout under them loses nothing. In a column under 640 px the rows of
   `design/lines.slint` have their buttons closer, the time left beside the name and the days on two lines.
 
