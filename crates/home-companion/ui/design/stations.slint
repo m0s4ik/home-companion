@@ -5,7 +5,7 @@
 
 import { Chip, Disc, Icon } from "buttons.slint";
 import { Icons } from "icons.slint";
-import { Fit, Grid, Theme } from "tokens.slint";
+import { Fit, Grid, Layout, Theme } from "tokens.slint";
 
 // A station's "logo": its initials in gold on a rounded tile (ui/radio_view.rs: initials),
 // the radio's icon when there are none. Nothing is fetched.
@@ -52,11 +52,13 @@ export component StationCell inherits Rectangle {
     in property <length> badge: 64px;
     in property <length> name-size: 28px;
     in property <int> name-weight: 400;
+    // How far from the edge the sign of what plays is.
+    in property <length> sign-end: 20px;
     property <bool> stacked: root.height >= 170px;
     property <bool> roomy: root.height >= 110px;
     property <length> badge-size: root.stacked ? min(120px, root.height - 116px) : root.badge;
     property <length> words-x: root.stacked ? root.pad + 4px : root.pad + root.badge-size + 16px;
-    property <length> words-width: root.width - self.words-x - (root.playing && !root.stacked ? 64px : root.pad);
+    property <length> words-width: root.width - self.words-x - (root.playing && !root.stacked ? root.sign-end + 44px : root.pad);
     property <color> name-color: root.add ? Theme.text-2 : Theme.text;
     property <color> detail-color: root.playing ? Theme.accent : Theme.text-3;
     if !root.add: StationTile {
@@ -139,7 +141,7 @@ export component StationCell inherits Rectangle {
         }
     }
     if root.playing || (root.stacked && !root.add): Icon {
-        x: parent.width - 20px - 28px;
+        x: parent.width - root.sign-end - 28px;
         y: root.stacked ? 20px : (parent.height - 28px) / 2;
         width: 28px;
         height: 28px;
@@ -168,22 +170,38 @@ export component RadioDisc inherits Disc {
     }
 }
 
-// A short line that says why something was refused, on a pill (the sounds: four at most).
+// A short line that says why something was refused, on a pill (the sounds: four at most), on two lines
+// where it is wider than its `room`.
 export component SoundsNotice inherits Rectangle {
     in property <string> text;
-    width: notice-text.preferred-width + 56px;
-    height: 64px;
-    border-radius: 32px;
+    in property <length> room: 100000px;
+    property <bool> two: whole.preferred-width + 56px > root.room;
+    width: root.two ? root.room : whole.preferred-width + 56px;
+    height: root.two ? 88px : 64px;
+    border-radius: root.two ? 28px : 32px;
     background: Theme.surface-2;
     border-width: max(1px, 1phx);
     border-color: Theme.line;
-    notice-text := Text {
+    whole := Text {
+        visible: !root.two;
         x: 28px;
         height: parent.height;
         text: root.text;
         font-size: Fit.text(22px);
         color: Theme.text;
         vertical-alignment: center;
+    }
+    if root.two: Text {
+        x: 28px;
+        width: parent.width - 56px;
+        height: parent.height;
+        text: root.text;
+        font-size: Fit.text(22px);
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
     }
 }
 
@@ -206,20 +224,34 @@ export component SoundGlyph inherits Icon {
         : Icons.waveform-36;
 }
 
+// A tab of them: as wide as its word needs on the small layout, whose header has less room.
+component RadioTab inherits Chip {
+    words := Text {
+        visible: false;
+        text: root.label;
+        font-size: Fit.text(root.font-size);
+        font-weight: 500;
+    }
+    width: !Layout.small ? 150px
+        : Grid.wide-stage ? max(88px, words.preferred-width + 24px) : max(96px, words.preferred-width + 32px);
+    height: Layout.small ? 56px : 64px;
+    border-radius: self.height / 2;
+    font-size: Layout.small ? 20px : 24px;
+}
+
 // Radio · Sounds: the two pages behind More's Radio tile, a tab each in the header (the pages are
-// full down to their bar). `sounds`: the one they are on.
+// full down to their bar). `sounds`: the one they are on. On the small layout at the clock's side.
 export component RadioTabs inherits HorizontalLayout {
     in property <bool> sounds;
     in property <string> radio-label;
     in property <string> sounds-label;
     callback chosen();
-    x: Grid.col-cx - self.width / 2;
-    y: Grid.header-y;
+    x: Layout.small ? Grid.col-x + Grid.col-width - (Grid.wide-stage ? 128px : 144px) - self.width : Grid.col-cx - self.width / 2;
+    y: Grid.header-y + (Layout.small ? 4px : 0px);
     width: self.preferred-width;
-    height: 64px;
-    spacing: 12px;
-    Chip {
-        width: 150px;
+    height: Layout.small ? 56px : 64px;
+    spacing: Layout.small ? 8px : 12px;
+    RadioTab {
         label: root.radio-label;
         chosen: !root.sounds;
         clicked => {
@@ -228,8 +260,7 @@ export component RadioTabs inherits HorizontalLayout {
             }
         }
     }
-    Chip {
-        width: 150px;
+    RadioTab {
         label: root.sounds-label;
         chosen: root.sounds;
         clicked => {

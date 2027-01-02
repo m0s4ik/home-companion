@@ -5,20 +5,272 @@
 // Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
 // ../../parts/radio.slint); tools/check-layout-files.py looks.
 
+import { PrimaryButton } from "../../design/buttons.slint";
+import { Icons } from "../../design/icons.slint";
+import { Group, ScrollFade } from "../../design/page.slint";
+import { SoundsNotice } from "../../design/stations.slint";
+import { Fit, Grid, Type } from "../../design/tokens.slint";
+import {
+    AllStations, FavouriteCell, NewsDisc, NewsHeader, NewsHint, NewsLine, NewsNow, NoStation, NoStationHelp,
+    NowLine, NowName, NowTile, OffTimer, RadioHeader, RadioNext, RadioPrevious, RadioStop, RadioToggle,
+    RadioVolume, RadioWays, StationBox, StationsChip, StationsHeader, StationsOfflineHelp, StationsRetry,
+    StationsSaid, ToNews, ToSounds,
+} from "../../parts/radio.slint";
+import { AppState } from "../../state/app.slint";
+import { RadioState } from "../../state/radio.slint";
+import { SoundsState } from "../../state/sounds.slint";
+
 // What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
 // desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
 // anything that depends on `Layout.small` or on the window's size.
 export global SmallRadio {
-    out property <bool> radio: false;
-    out property <bool> stations: false;
-    out property <bool> news: false;
+    out property <bool> radio: true;
+    out property <bool> stations: true;
+    out property <bool> news: true;
 }
 
+// The gold action of a page with nothing to play: a station is asked for by voice too.
+component Talk inherits PrimaryButton {
+    x: Grid.rail-x;
+    y: Grid.slot-height;
+    icon: Icons.microphone-44;
+    label: AppState.t.talk;
+    clicked => { AppState.talk-clicked(); }
+}
+
+// Two columns in the contents' width.
+component Columns inherits Rectangle {
+    out property <length> cell: (self.width - 8px) / 2;
+    x: Grid.col-x;
+    width: Grid.col-width;
+}
+
+// What the radio refused, over the page's bottom.
+component Notice inherits Rectangle {
+    if RadioState.radio-notice != "": SoundsNotice {
+        x: Grid.col-cx - self.width / 2;
+        y: Grid.screen-height - self.height - 16px;
+        room: Grid.col-width;
+        text: RadioState.radio-notice;
+    }
+}
+
+// The station on, the first three favourites and the way to the others, the volume; the keys in the
+// actions' column.
 export component SmallRadioPage inherits Rectangle {
+    RadioHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+    }
+    if RadioState.radio-offered && SoundsState.sounds-offered: ToSounds { }
+    if !RadioState.radio-empty: Rectangle {
+        property <length> words-x: Grid.col-x + 140px;
+        property <length> words-width: Grid.col-width - 140px;
+        NowTile {
+            x: Grid.col-x;
+            y: 84px;
+            size: 120px;
+        }
+        NowName {
+            x: parent.words-x;
+            y: RadioState.radio-on ? 84px : 120px;
+            width: parent.words-width;
+            height: 48px;
+            font-size: Fit.text(Type.title);
+            vertical-alignment: center;
+        }
+        NowLine {
+            x: parent.words-x;
+            y: 136px;
+            width: parent.words-width;
+            height: 32px;
+            font-size: Fit.text(Type.reading);
+            vertical-alignment: center;
+        }
+        if RadioState.radio-on: OffTimer {
+            x: parent.words-x;
+            y: 176px;
+            width: parent.words-width;
+            chip-height: 56px;
+            in-turn: true;
+        }
+    }
+    if RadioState.radio-empty: NoStation {
+        x: Grid.col-x;
+        y: 100px;
+        width: Grid.col-width;
+        font-size: Fit.text(Type.body);
+    }
+    if RadioState.radio-empty: NoStationHelp {
+        x: Grid.col-x;
+        y: 144px;
+        width: Grid.col-width;
+    }
+    favourites := Columns {
+        property <int> shown: min(3, RadioState.radio-favourites.length);
+        y: 244px;
+        height: 152px;
+        for f[i] in RadioState.radio-favourites: Rectangle {
+            x: mod(i, 2) * (favourites.cell + 8px);
+            y: floor(i / 2) * 80px;
+            width: favourites.cell;
+            height: 72px;
+            if i < 3: FavouriteCell {
+                station: f;
+                width: parent.width;
+                height: parent.height;
+                badge: 52px;
+                name-size: Type.reading;
+                sign-end: 10px;
+            }
+        }
+        AllStations {
+            cell: true;
+            x: mod(favourites.shown, 2) * (favourites.cell + 8px);
+            y: floor(favourites.shown / 2) * 80px;
+            width: favourites.cell;
+            height: 72px;
+        }
+    }
+    if !RadioState.radio-empty: RadioVolume {
+        x: Grid.col-x;
+        y: 408px;
+        width: Grid.col-width - (RadioState.radio-on ? 80px : 0px);
+        height: 64px;
+    }
+    if RadioState.radio-on: RadioStop {
+        x: Grid.col-x + Grid.col-width - 64px;
+        y: 408px;
+    }
+    if !RadioState.radio-empty: RadioPrevious {
+        x: Grid.rail-x;
+        y: 0;
+    }
+    if !RadioState.radio-empty: RadioToggle {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
+    if !RadioState.radio-empty: RadioNext {
+        x: Grid.rail-x;
+        y: 2 * Grid.slot-height;
+    }
+    if RadioState.radio-empty: Talk { }
 }
 
+// The lists to choose from on one line, the stations in two columns; both scroll.
 export component SmallStationsPage inherits Rectangle {
+    StationsHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+    }
+    Flickable {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: 56px;
+        content-width: max(self.width, chips.preferred-width);
+        chips := HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for c[i] in RadioState.stations-chips: StationsChip {
+                height: 56px;
+                pad: 18px;
+                label: c;
+                index: i;
+            }
+        }
+    }
+    if RadioWays.said == "": Columns {
+        y: 148px;
+        height: Grid.screen-height - self.y;
+        list := Flickable {
+            width: parent.width;
+            height: parent.height;
+            content-height: max(self.height, ceil(RadioState.stations-rows.length / 2) * 96px);
+            for r[i] in RadioState.stations-rows: StationBox {
+                x: mod(i, 2) * (list.width + 8px) / 2;
+                y: floor(i / 2) * 96px;
+                width: (list.width - 8px) / 2;
+                station: r;
+                index: i;
+            }
+        }
+        ScrollFade {
+            y: parent.height - self.height;
+            width: parent.width;
+            more: list.content-height + list.content-y > list.height + 8px;
+        }
+    }
+    if RadioWays.said != "": VerticalLayout {
+        x: Grid.col-x + 16px;
+        y: 148px;
+        width: Grid.col-width - 32px;
+        height: Grid.screen-height - self.y - 8px;
+        alignment: center;
+        spacing: 12px;
+        StationsSaid { horizontal-alignment: center; }
+        if RadioWays.unreachable: StationsOfflineHelp { horizontal-alignment: center; }
+        if RadioWays.unreachable: HorizontalLayout {
+            alignment: center;
+            padding-top: 12px;
+            StationsRetry { width: 260px; }
+        }
+    }
+    ToNews {
+        x: Grid.rail-x;
+        y: 0;
+    }
+    Talk { }
+    Notice { }
 }
 
+// The sources of the news; Listen in the actions' column.
 export component SmallNewsPage inherits Rectangle {
+    NewsHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+    }
+    if !RadioState.news-on: NewsHint {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: 52px;
+        short: true;
+        overflow: elide;
+    }
+    if RadioState.news-on: NewsNow {
+        x: Grid.col-x;
+        y: Grid.page-y;
+        width: Grid.col-width;
+        height: 52px;
+    }
+    sources := Flickable {
+        x: Grid.col-x;
+        y: 140px;
+        width: Grid.col-width;
+        height: Grid.screen-height - self.y;
+        content-height: max(self.height, rows.height + 8px);
+        rows := Group {
+            y: 0;
+            width: parent.width;
+            height: RadioState.news-rows.length * 68px;
+            for r[i] in RadioState.news-rows: NewsLine {
+                y: i * 68px;
+                width: parent.width;
+                source: r;
+                first: i == 0;
+            }
+        }
+    }
+    ScrollFade {
+        x: Grid.col-x;
+        y: Grid.screen-height - self.height;
+        width: Grid.col-width;
+        more: sources.content-height + sources.content-y > sources.height + 8px;
+    }
+    if RadioState.news-source != "": NewsDisc {
+        x: Grid.rail-x;
+        y: Grid.slot-height;
+    }
+    Notice { }
 }

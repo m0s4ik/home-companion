@@ -93,6 +93,17 @@ fn cased(c: char) -> bool {
     c.to_uppercase().ne(c.to_lowercase())
 }
 
+/// The longest word of a name, as a line may be broken: at spaces and after hyphens, anywhere in a script
+/// without capitals (Chinese, Japanese).
+pub fn longest_word(name: &str) -> &str {
+    let joined = |c: char| !c.is_alphabetic() || cased(c);
+    name.split(char::is_whitespace)
+        .flat_map(|w| w.split_inclusive('-'))
+        .filter(|w| w.chars().all(joined))
+        .max_by_key(|w| w.chars().count())
+        .unwrap_or_default()
+}
+
 /// What a station plays, in words: its first two tags (the first capitalised), a known genre in
 /// the locale's word (`radio_genre_<tag>`); "" without tags.
 pub fn genre_text(st: &Station, t: &dyn Fn(&str) -> String) -> String {

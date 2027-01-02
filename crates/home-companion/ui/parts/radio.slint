@@ -4,3 +4,547 @@
 // The pieces of the radio, its stations and the news that both layouts draw: tied to the state already (words,
 // icons, colours, what a touch does), without a place, which pages/radio.slint and
 // layouts/small/radio.slint give them.
+
+import { BareButton, Feedback, Icon, PillButton, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { MusicOffPill, VolumeBar } from "../design/levels.slint";
+import { PageHeader } from "../design/page.slint";
+import { RadioTabs, StationCell, StationTile } from "../design/stations.slint";
+import { Fit, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { ControlState } from "../state/control.slint";
+import { MusicState } from "../state/music.slint";
+import { NewsRow, RadioState, RadioStation } from "../state/radio.slint";
+import { SoundsState } from "../state/sounds.slint";
+
+// Where the radio's controls lead, and what a list without stations says.
+export global RadioWays {
+    public function stations() {
+        RadioState.stations-back = "radio";
+        AppState.page = "stations";
+    }
+    // To choose one: on a list, not on the favourites there are.
+    public function one-more() {
+        RadioState.radio-action("add", "");
+        root.stations();
+    }
+    public function news() {
+        AppState.page = "news";
+    }
+    out property <bool> unreachable: RadioState.stations-state == "offline" || RadioState.stations-state == "failed";
+    out property <string> said: RadioState.stations-state == "loading" ? AppState.t.radio-loading
+        : RadioState.stations-state == "empty" ? AppState.t.radio-empty
+        : RadioState.stations-state == "empty-favourites" ? AppState.t.radio-empty-favourites
+        : RadioState.stations-state == "offline" ? AppState.t.radio-offline
+        : RadioState.stations-state == "failed" ? AppState.t.radio-failed : "";
+}
+
+// ---- The pages' headers.
+
+export component RadioHeader inherits PageHeader {
+    title: AppState.t.radio;
+    clock: AppState.clock;
+    back => {
+        AppState.page = RadioState.radio-back;
+    }
+}
+
+export component StationsHeader inherits PageHeader {
+    title: AppState.t.radio-stations;
+    clock: AppState.clock;
+    back => {
+        AppState.page = RadioState.stations-back;
+    }
+}
+
+export component NewsHeader inherits PageHeader {
+    title: AppState.t.news;
+    clock: AppState.clock;
+    back => {
+        AppState.page = "stations";
+    }
+}
+
+// Radio · Sounds, on the radio's side.
+export component ToSounds inherits RadioTabs {
+    sounds: false;
+    radio-label: AppState.t.radio;
+    sounds-label: AppState.t.sounds;
+    chosen => {
+        SoundsState.sounds-back = RadioState.radio-back;
+        AppState.page = "sounds";
+    }
+}
+
+// ---- The station on.
+
+export component NowTile inherits StationTile {
+    initials: RadioState.radio-now.initials;
+}
+
+export component NowName inherits Text {
+    text: RadioState.radio-now.name;
+    color: Theme.text;
+    overflow: elide;
+}
+
+// What it plays, or what goes on.
+export component NowLine inherits Text {
+    text: RadioState.radio-subtitle;
+    color: RadioState.radio-state == "failed" ? Theme.danger : Theme.text-2;
+    overflow: elide;
+}
+
+// Off after a while, as on the Sounds page (the choice lit cancels it), and what is left.
+export component OffTimer inherits Rectangle {
+    in property <length> chip-height: 48px;
+    // No room for both: what is left takes the place of the choices, and its cross gives them back.
+    in property <bool> in-turn: false;
+    property <bool> set: MusicState.music-timer > 0;
+    property <length> after: 40px + (root.in-turn && root.set ? 0px : 3 * 72px + 4px);
+    height: root.chip-height;
+    Icon {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: Icons.timer-28;
+        color: root.set ? Theme.accent : Theme.text-3;
+    }
+    if !(root.in-turn && root.set): Rectangle {
+        x: 0;
+        width: parent.width;
+        for m[j] in [30, 60, 90]: timer-chip := Rectangle {
+            x: 40px + j * (64px + 8px);
+            width: 64px;
+            height: root.chip-height;
+            border-radius: self.height / 2;
+            background: MusicState.music-timer == m ? Theme.accent-deep
+                : timer-touch.pressed ? Theme.line : Theme.surface-2;
+            border-width: MusicState.music-timer == m ? max(1px, 1phx) : 0px;
+            border-color: Theme.accent.with-alpha(0.35);
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: m;
+                font-family: "Inter Tnum";
+                font-size: Fit.text(22px);
+                color: MusicState.music-timer == m ? Theme.accent : Theme.text-2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            timer-touch := TouchArea {
+                clicked => {
+                    Feedback.tap();
+                    MusicState.music-timer-set(MusicState.music-timer == m ? 0 : m);
+                }
+            }
+        }
+    }
+    if !root.set: Text {
+        x: root.after;
+        height: parent.height;
+        text: AppState.t.minutes;
+        font-size: Fit.text(20px);
+        color: Theme.text-3;
+        vertical-alignment: center;
+    }
+    if root.set: MusicOffPill {
+        x: root.after;
+        y: (parent.height - self.height) / 2;
+        text: MusicState.music-timer-text;
+        clicked => {
+            MusicState.music-timer-set(0);
+        }
+    }
+}
+
+// No station on, none played, no favourite.
+export component NoStation inherits Text {
+    text: AppState.t.radio-none;
+    color: Theme.text;
+    wrap: word-wrap;
+}
+
+export component NoStationHelp inherits Text {
+    text: AppState.t.radio-none-text;
+    font-size: Fit.text(24px);
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+// ---- The favourites and the way to every station.
+
+export component FavouriteCell inherits StationCell {
+    in property <RadioStation> station;
+    border-radius: 20px;
+    background: root.station.playing ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: root.station.playing ? Theme.accent.with-alpha(0.35) : Theme.line;
+    name-weight: 500;
+    initials: root.station.initials;
+    name: root.station.name;
+    detail: root.station.detail;
+    playing: root.station.playing;
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("play", root.station.key);
+        }
+    }
+}
+
+// The place for one more.
+export component OneMoreCell inherits StationCell {
+    border-radius: 20px;
+    background: touch.pressed ? Theme.surface-2 : transparent;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    name-weight: 500;
+    add: true;
+    name: AppState.t.radio-add;
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioWays.one-more();
+        }
+    }
+}
+
+// Every station: words with a chevron, or (`cell`) a cell beside the favourites, with the radio's icon.
+export component AllStations inherits Rectangle {
+    in property <bool> cell: false;
+    width: words.preferred-width + 24px + 28px;
+    border-radius: root.cell ? 20px : self.height / 2;
+    background: touch.pressed ? Theme.surface-2 : root.cell ? Theme.surface : transparent;
+    border-width: root.cell ? max(1px, 1phx) : 0px;
+    border-color: Theme.line;
+    if root.cell: Icon {
+        x: 14px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: Icons.radio-28;
+        color: Theme.text-2;
+    }
+    words := Text {
+        x: root.cell ? 52px : 12px;
+        width: root.cell ? parent.width - self.x - 36px : self.preferred-width;
+        height: parent.height;
+        text: AppState.t.radio-all-stations;
+        font-size: Fit.text(22px);
+        color: root.cell ? Theme.text : Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Icon {
+        x: parent.width - (root.cell ? 8px : 12px) - 24px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        source: Icons.chevron-right-28;
+        color: Theme.text-2;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            if (root.cell && RadioState.radio-favourites.length == 0) {
+                RadioWays.one-more();
+            } else {
+                RadioWays.stations();
+            }
+        }
+    }
+}
+
+// ---- The radio's controls, each on its own (the desk has them on one bar: MusicBar).
+
+// The device volume, as the control centre's bar (the station's name is above).
+export component RadioVolume inherits VolumeBar {
+    volume: ControlState.volume;
+    changed(v) => {
+        ControlState.control-volume(v);
+    }
+}
+
+// Off for good (the toggle only pauses).
+export component RadioStop inherits Rectangle {
+    width: 64px;
+    height: 64px;
+    border-radius: 32px;
+    background: touch.pressed ? Theme.line : Theme.surface-2;
+    Icon {
+        x: 14px;
+        y: 14px;
+        width: 36px;
+        height: 36px;
+        source: Icons.stop-36;
+        color: Theme.text;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("stop", "");
+        }
+    }
+}
+
+export component RadioPrevious inherits BareButton {
+    icon: Icons.skip-previous-48;
+    clicked => {
+        RadioState.radio-action("previous", "");
+    }
+}
+
+export component RadioToggle inherits PrimaryButton {
+    icon: RadioState.radio-sounding ? Icons.pause-44 : Icons.play-44;
+    clicked => {
+        RadioState.radio-action("toggle", "");
+    }
+}
+
+export component RadioNext inherits BareButton {
+    icon: Icons.skip-next-48;
+    clicked => {
+        RadioState.radio-action("next", "");
+    }
+}
+
+// ---- The stations.
+
+// A list to choose: the favourites, the country, a genre.
+export component StationsChip inherits Rectangle {
+    in property <string> label;
+    in property <int> index;
+    in property <length> pad: 24px;
+    property <bool> chosen: root.index == RadioState.stations-chosen;
+    width: words.preferred-width + 2 * root.pad;
+    border-radius: self.height / 2;
+    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.line : Theme.surface-2;
+    border-width: root.chosen ? max(1px, 1phx) : 0px;
+    border-color: Theme.accent.with-alpha(0.35);
+    words := Text {
+        x: root.pad;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(22px);
+        color: root.chosen ? Theme.accent : Theme.text-2;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("chip", root.index);
+        }
+    }
+}
+
+// A station is a favourite or not; a tap changes it.
+export component StationHeart inherits Rectangle {
+    in property <RadioStation> station;
+    in property <int> index;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: touch.pressed ? Theme.surface-2 : transparent;
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 36px;
+        height: 36px;
+        source: root.station.favourite ? Icons.heart-36 : Icons.heart-plus-36;
+        color: root.station.favourite ? Theme.accent : Theme.text-3;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("heart", root.index);
+        }
+    }
+}
+
+// A station of the list in a box of its own, two side by side: no second line, the name as large as it
+// fits whole in the box; a word is never broken in two: a long one ("Deutschlandfunk") takes the initials' place.
+export component StationBox inherits Rectangle {
+    in property <RadioStation> station;
+    in property <int> index;
+    property <bool> tight: word.preferred-width * 0.85 > root.width - 136px;
+    height: 88px;
+    border-radius: 20px;
+    background: touch.pressed ? Theme.surface-2 : Theme.surface;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("row", root.index);
+        }
+    }
+    if !root.tight: StationTile {
+        x: 12px;
+        y: 16px;
+        size: 56px;
+        initials: root.station.initials;
+    }
+    word := Text {
+        visible: false;
+        text: root.station.longest-word;
+        font-size: Fit.text(24px);
+    }
+    whole := Text {
+        visible: false;
+        text: root.station.name;
+        font-size: Fit.text(24px);
+    }
+    name := Text {
+        property <bool> large: !root.tight && word.preferred-width <= self.width && whole.preferred-width <= 1.8 * self.width;
+        x: root.tight ? 16px : 80px;
+        y: 6px;
+        // Up to the heart's drawing, over the edge of its target.
+        width: parent.width - self.x - 56px;
+        height: 76px;
+        text: root.station.name;
+        font-size: Fit.text(self.large ? 24px : 20px);
+        color: root.station.playing ? Theme.accent : Theme.text;
+        wrap: word.preferred-width * 0.85 <= self.width ? word-wrap : no-wrap;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    StationHeart {
+        x: parent.width - 64px;
+        y: 12px;
+        width: 64px;
+        station: root.station;
+        index: root.index;
+    }
+}
+
+// What the list says when it has no stations.
+export component StationsSaid inherits Text {
+    text: RadioWays.said;
+    font-size: Fit.text(28px);
+    color: Theme.text-2;
+    wrap: word-wrap;
+}
+
+export component StationsOfflineHelp inherits Text {
+    text: AppState.t.radio-offline-text;
+    font-size: Fit.text(24px);
+    color: Theme.text-3;
+    wrap: word-wrap;
+}
+
+export component StationsRetry inherits PillButton {
+    label: AppState.t.radio-retry;
+    clicked => {
+        RadioState.radio-action("retry", "");
+    }
+}
+
+// ---- The news.
+
+export component ToNews inherits BareButton {
+    icon: Icons.newspaper-48;
+    label: AppState.t.news;
+    clicked => {
+        RadioWays.news();
+    }
+}
+
+// A source of the news: a tap picks it. What is at the right goes under a name that leaves no room.
+export component NewsLine inherits Rectangle {
+    in property <NewsRow> source;
+    in property <bool> first;
+    property <length> end: root.source.on ? 60px : 24px;
+    property <bool> under: whole.preferred-width + aside.preferred-width + 24px + root.end + 16px > root.width;
+    height: 68px;
+    background: touch.pressed ? Theme.surface-2 : transparent;
+    if !root.first: Rectangle {
+        x: 24px;
+        y: 0;
+        width: parent.width - 24px;
+        height: max(1px, 1phx);
+        background: Theme.line;
+    }
+    whole := Text {
+        visible: false;
+        text: root.source.name;
+        font-size: Fit.text(28px);
+    }
+    aside := Text {
+        visible: false;
+        text: root.source.detail;
+        font-size: Fit.text(22px);
+    }
+    Text {
+        x: 24px;
+        y: root.under ? 4px : 0px;
+        width: parent.width - self.x - root.end - (root.under ? 0px : aside.preferred-width + 16px);
+        height: root.under ? 36px : parent.height;
+        text: root.source.name;
+        font-size: Fit.text(28px);
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.under ? 24px : parent.width - root.end - self.width;
+        y: root.under ? 38px : 0px;
+        width: root.under ? parent.width - 24px - root.end : aside.preferred-width;
+        height: root.under ? 26px : parent.height;
+        text: root.source.detail;
+        font-size: Fit.text(root.under ? 20px : 22px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.source.on: Icon {
+        x: parent.width - 52px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        source: Icons.check-28;
+        color: Theme.accent;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            RadioState.radio-action("news-source", root.source.key);
+        }
+    }
+}
+
+// How the news are asked for; `short`: without the other feeds, that the browser's panel has.
+export component NewsHint inherits Text {
+    in property <bool> short;
+    text: root.short ? AppState.t.news-hint : AppState.t.news-hint + " " + AppState.t.news-hint-more;
+    font-size: Fit.text(20px);
+    color: Theme.text-3;
+    wrap: word-wrap;
+}
+
+// What goes on, while the news are on.
+export component NewsNow inherits Text {
+    text: RadioState.news-line;
+    font-size: Fit.text(24px);
+    color: Theme.text-2;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Listen, and Stop while they are on: a pill, a disc.
+export component NewsPill inherits PillButton {
+    label: RadioState.news-on ? AppState.t.news-stop : AppState.t.news-listen;
+    primary: !RadioState.news-on;
+    clicked => {
+        RadioState.radio-action(RadioState.news-on ? "stop" : "news", "");
+    }
+}
+
+export component NewsDisc inherits PrimaryButton {
+    icon: Icons.play-44;
+    stop: RadioState.news-on;
+    label: RadioState.news-on ? AppState.t.news-stop : AppState.t.news-listen;
+    clicked => {
+        RadioState.radio-action(RadioState.news-on ? "stop" : "news", "");
+    }
+}

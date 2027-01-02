@@ -17,16 +17,16 @@ export component LevelBar inherits Rectangle {
     in property <bool> dim: false;
     callback changed(int);
     height: 72px;
-    border-radius: 36px;
+    border-radius: self.height / 2;
     background: Theme.surface;
     border-width: max(1px, 1phx);
     border-color: Theme.line;
     clip: true;
     Rectangle {
         x: 0;
-        width: max(72px, parent.width * clamp(root.level, 0, 100) / 100);
+        width: max(parent.height, parent.width * clamp(root.level, 0, 100) / 100);
         height: parent.height;
-        border-radius: 36px;
+        border-radius: self.height / 2;
         background: root.dim ? Theme.surface-2 : Theme.accent-deep;
     }
     Icon {
@@ -73,6 +73,16 @@ export component LevelBar inherits Rectangle {
             }
         }
     }
+}
+
+// The device's volume on it.
+export component VolumeBar inherits LevelBar {
+    in property <int> volume;
+    icon: root.volume == 0 ? Icons.volume-off-28
+        : root.volume >= 67 ? Icons.volume-high-28
+        : root.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
+    level: root.volume;
+    value: root.volume + "%";
 }
 
 // The music bar: where the sound comes from, and back / play-pause / next, on one pill (the
@@ -160,15 +170,11 @@ export component MusicBar inherits Rectangle {
         color: Theme.accent;
     }
     // As tall as the play key, 16 px clear of the first key.
-    if root.volume-shown: LevelBar {
+    if root.volume-shown: VolumeBar {
         x: 8px;
         y: 8px;
         width: parent.width - 8px - root.keys - 4px;
-        icon: root.volume == 0 ? Icons.volume-off-28
-            : root.volume >= 67 ? Icons.volume-high-28
-            : root.volume >= 34 ? Icons.volume-medium-28 : Icons.volume-low-28;
-        level: root.volume;
-        value: root.volume + "%";
+        volume: root.volume;
         changed(v) => {
             root.volume-changed(v);
         }
