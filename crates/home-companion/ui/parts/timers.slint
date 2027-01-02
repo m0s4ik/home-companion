@@ -4,3 +4,436 @@
 // The pieces of the timers and the alarms that both layouts draw: tied to the state already (words,
 // icons, colours, what a touch does), without a place, which pages/timers.slint and
 // layouts/small/timers.slint give them.
+
+import { BareButton, Chip, Feedback, Icon, PillButton, Stepper } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { AlarmLine, TimerLine } from "../design/lines.slint";
+import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
+import { Fit, Grid, Theme, Type } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { BrainState } from "../state/brain.slint";
+import { TimersState } from "../state/timers.slint";
+
+export component TimersHeader inherits PageHeader {
+    title: AppState.t.timers-alarms;
+    clock: AppState.clock;
+    back => {
+        AppState.page = "altro";
+    }
+}
+
+// A row of how the alarms ring. In a narrow column (the small layout) its words have two lines, up to what
+// is at its end, `taken` wide.
+component MannerRow inherits Row {
+    in property <string> words;
+    in property <length> taken: 116px;
+    property <bool> narrow: root.width < 640px;
+    label: root.narrow ? "" : root.words;
+    if root.narrow: Text {
+        x: 72px;
+        width: root.width - self.x - root.taken;
+        height: root.height;
+        text: root.words;
+        font-size: Fit.text(Type.reading);
+        color: Theme.text;
+        vertical-alignment: center;
+        wrap: word-wrap;
+        overflow: elide;
+    }
+}
+
+component MannerStepper inherits Stepper {
+    in property <length> across;
+    x: root.across - 16px - self.width;
+    value-width: root.across < 640px ? 112px : 160px;
+    font-size: Fit.text(28px);
+}
+
+// What runs, what is set and how the alarms ring, scrolled.
+export component TimersList inherits Flickable {
+    content-height: max(self.height, timers-col.preferred-height);
+    content-y: TimersState.timers-at-end ? self.height - self.content-height : 0px;
+    timers-col := VerticalLayout {
+        alignment: start;
+        spacing: 8px;
+        SectionTitle {
+            text: AppState.t.timers-section;
+        }
+        if TimersState.timer-rows.length == 0: Text {
+            height: 56px;
+            text: AppState.t.timers-empty;
+            font-size: Fit.text(24px);
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        if TimersState.timer-rows.length > 0: Group {
+            height: TimersState.timer-rows.length * 96px;
+            for tr[i] in TimersState.timer-rows: TimerLine {
+                y: i * 96px;
+                width: parent.width;
+                first: i == 0;
+                name: tr.name;
+                detail: tr.detail;
+                left: tr.left;
+                remaining: tr.remaining;
+                paused: tr.paused;
+                pause-resume => {
+                    TimersState.timer-pause(tr.id);
+                }
+                cancel => {
+                    TimersState.timer-cancel(tr.id);
+                }
+            }
+        }
+        Rectangle {
+            height: 8px;
+        }
+        SectionTitle {
+            text: AppState.t.alarms-section;
+        }
+        if TimersState.alarm-rows.length == 0: Text {
+            height: 56px;
+            text: AppState.t.alarms-empty;
+            font-size: Fit.text(24px);
+            color: Theme.text-3;
+            vertical-alignment: center;
+        }
+        if TimersState.alarm-rows.length > 0: Group {
+            height: TimersState.alarm-rows.length * 88px;
+            for a[i] in TimersState.alarm-rows: AlarmLine {
+                y: i * 88px;
+                width: parent.width;
+                first: i == 0;
+                time: a.time;
+                days: a.days;
+                on: a.on;
+                snoozed: a.snoozed != "";
+                skipped: a.skipped;
+                unskip => {
+                    TimersState.alarm-unskip(a.id);
+                }
+                toggled(v) => {
+                    TimersState.alarm-toggled(a.id, v);
+                }
+                delete => {
+                    if a.snoozed != "" {
+                        TimersState.timer-cancel(a.snoozed);
+                    } else {
+                        TimersState.alarm-delete(a.id);
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 8px;
+        }
+        // How they ring, all of them.
+        Group {
+            height: (BrainState.brain-present ? 4 : 3) * 76px;
+            MannerRow {
+                width: parent.width;
+                y: 0;
+                first: true;
+                kind: "";
+                taken: 260px;
+                icon: Icons.timer-24;
+                words: AppState.t.snooze;
+            }
+            MannerStepper {
+                across: parent.width;
+                y: 6px;
+                value: TimersState.snooze-text;
+                step(d) => {
+                    TimersState.snooze-step(d);
+                }
+            }
+            MannerRow {
+                width: parent.width;
+                y: 76px;
+                kind: "toggle";
+                icon: Icons.volume-high-28;
+                words: AppState.t.alarm-rising;
+                on: TimersState.rising;
+                toggled(v) => {
+                    TimersState.rising-toggled(v);
+                }
+            }
+            MannerRow {
+                width: parent.width;
+                y: 2 * 76px;
+                kind: "";
+                taken: 260px;
+                icon: Icons.weather-sunset-up-24;
+                words: AppState.t.sunrise;
+            }
+            MannerStepper {
+                across: parent.width;
+                y: 2 * 76px + 6px;
+                value: TimersState.sunrise-text;
+                step(d) => {
+                    TimersState.sunrise-step(d);
+                }
+            }
+            // The brain's words.
+            if BrainState.brain-present: MannerRow {
+                width: parent.width;
+                y: 3 * 76px;
+                kind: "toggle";
+                icon: Icons.weather-sunny-32;
+                words: AppState.t.alarm-morning;
+                on: TimersState.morning;
+                toggled(v) => {
+                    TimersState.morning-toggled(v);
+                }
+            }
+        }
+    }
+}
+
+export component NewTimerButton inherits BareButton {
+    icon: Icons.timer-plus-48;
+    label: AppState.t.new-timer;
+    clicked => {
+        AppState.dialog = "new-timer";
+    }
+}
+
+export component NewAlarmButton inherits BareButton {
+    icon: Icons.alarm-plus-48;
+    label: AppState.t.new-alarm;
+    clicked => {
+        AppState.dialog = "new-alarm";
+    }
+}
+
+// ---- A new timer.
+
+export component MinutesStepper inherits Stepper {
+    value-width: 240px;
+    value: TimersState.new-minutes + " " + AppState.t.minutes;
+    step(d) => {
+        TimersState.new-minutes = max(1, min(180, TimersState.new-minutes + d));
+    }
+}
+
+// Six usual times, in two rows of three: how far one is from the next.
+export component MinutesChips inherits Rectangle {
+    in property <length> dx;
+    in property <length> dy;
+    for m[i] in [1, 3, 5, 10, 15, 30]: Chip {
+        x: mod(i, 3) * root.dx;
+        y: floor(i / 3) * root.dy;
+        width: 176px;
+        label: m + " " + AppState.t.minutes;
+        chosen: TimersState.new-minutes == m;
+        clicked => {
+            TimersState.new-minutes = m;
+        }
+    }
+}
+
+// ---- A new alarm.
+
+export component HourStepper inherits Stepper {
+    value-width: 96px;
+    value: (TimersState.new-hour < 10 ? "0" : "") + TimersState.new-hour;
+    step(d) => {
+        TimersState.new-hour = mod(TimersState.new-hour + d + 24, 24);
+    }
+}
+
+export component Colon inherits Text {
+    width: 32px;
+    height: 64px;
+    text: ":";
+    font-family: "Inter Tnum";
+    font-size: Fit.text(48px);
+    color: Theme.text;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+export component MinuteStepper inherits Stepper {
+    value-width: 96px;
+    value: (TimersState.new-minute < 10 ? "0" : "") + TimersState.new-minute;
+    step(d) => {
+        TimersState.new-minute = mod(TimersState.new-minute + 5 * d + 60, 60);
+    }
+}
+
+// The days of the week, in a row: how wide one is and how far from the next.
+export component DayChips inherits Rectangle {
+    in property <length> dx;
+    in property <length> chip-width;
+    for d[i] in TimersState.day-letters: Chip {
+        property <bool> on: mod(floor(TimersState.new-days / pow(2, i)), 2) == 1;
+        x: i * root.dx;
+        y: 0;
+        width: root.chip-width;
+        label: d;
+        chosen: self.on;
+        clicked => {
+            TimersState.new-days = TimersState.new-days + (self.on ? -1 : 1) * pow(2, i);
+        }
+    }
+}
+
+export component WakesWith inherits Text {
+    height: 32px;
+    text: AppState.t.alarm-wakes-with;
+    font-size: Fit.text(22px);
+    color: Theme.text-3;
+    vertical-alignment: center;
+}
+
+// What an alarm wakes with: a glyph and a name, as wide as the name (long ones end in "…").
+component SoundChip inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> chosen;
+    callback clicked();
+    width: 24px + 28px + 12px + min(name.preferred-width, 260px) + 24px;
+    height: 64px;
+    border-radius: 32px;
+    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
+    border-width: 2px;
+    border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
+    Icon {
+        x: 24px;
+        y: 18px;
+        width: 28px;
+        height: 28px;
+        source: root.icon;
+        color: root.chosen ? Theme.accent : Theme.text-2;
+    }
+    name := Text {
+        x: 64px;
+        width: parent.width - 88px;
+        height: parent.height;
+        text: root.label;
+        font-size: Fit.text(24px);
+        font-weight: 500;
+        color: root.chosen ? Theme.accent : Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// One row, scrolled sideways: as many as the favourites are. `pad`: where the first one is.
+export component SoundChips inherits Flickable {
+    in property <length> pad;
+    height: 64px;
+    content-width: max(self.width, sounds-row.preferred-width);
+    sounds-row := HorizontalLayout {
+        spacing: 12px;
+        padding-left: root.pad;
+        padding-right: root.pad;
+        alignment: start;
+        SoundChip {
+            label: AppState.t.alarm-bell;
+            icon: Icons.bell-32;
+            chosen: TimersState.new-sound == "";
+            clicked => {
+                TimersState.new-sound = "";
+            }
+        }
+        for s in TimersState.alarm-sounds: SoundChip {
+            label: s.name;
+            icon: Icons.radio-28;
+            chosen: TimersState.new-sound == s.key;
+            clicked => {
+                TimersState.new-sound = s.key;
+            }
+        }
+    }
+}
+
+// What the buttons of the two do.
+export global NewOne {
+    public function timer(yes: bool) {
+        AppState.dialog = "";
+        if (yes) {
+            TimersState.timer-start(TimersState.new-minutes);
+        }
+    }
+    public function alarm(yes: bool) {
+        AppState.dialog = "";
+        if (yes) {
+            TimersState.alarm-save(TimersState.new-hour, TimersState.new-minute, TimersState.new-days, TimersState.new-sound);
+        }
+    }
+}
+
+// ---- The small layout's dialogs: a wide sheet over the contents and the actions, its two buttons in it.
+component Sheet inherits Rectangle {
+    in property <string> title;
+    in property <string> confirm;
+    callback answered(bool);
+    background: Theme.scrim;
+    // Nothing under it is touched.
+    TouchArea { }
+    Rectangle {
+        x: Grid.screen-width - 32px - self.width;
+        y: (parent.height - self.height) / 2;
+        width: 664px;
+        height: 464px;
+        border-radius: 32px;
+        background: Theme.surface;
+        border-width: 2px;
+        border-color: Theme.accent.with-alpha(0.5);
+        Text {
+            x: 32px;
+            y: 12px;
+            width: parent.width - 64px;
+            height: 48px;
+            text: root.title;
+            font-size: Fit.text(Type.page);
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        @children
+        PillButton {
+            x: 56px;
+            y: 376px;
+            width: 264px;
+            label: AppState.t.cancel;
+            clicked => {
+                root.answered(false);
+            }
+        }
+        PillButton {
+            x: 344px;
+            y: 376px;
+            width: 264px;
+            label: root.confirm;
+            primary: true;
+            clicked => {
+                root.answered(true);
+            }
+        }
+    }
+}
+
+export component NewTimerSheet inherits Sheet {
+    title: AppState.t.new-timer;
+    confirm: AppState.t.start;
+    answered(yes) => {
+        NewOne.timer(yes);
+    }
+}
+
+export component NewAlarmSheet inherits Sheet {
+    title: AppState.t.new-alarm;
+    confirm: AppState.t.save;
+    answered(yes) => {
+        NewOne.alarm(yes);
+    }
+}

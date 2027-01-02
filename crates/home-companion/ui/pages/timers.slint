@@ -3,196 +3,37 @@
 
 // Timers and alarms, and the dialogs that make them.
 
-import { BareButton, Chip, Feedback, Icon, PillButton, PrimaryButton, Stepper } from "../design/buttons.slint";
+import { PillButton } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
-import { Icons } from "../design/icons.slint";
-import { AlarmLine, TimerLine } from "../design/lines.slint";
-import { Group, PageHeader, Row, SectionTitle } from "../design/page.slint";
 import { Fit, Grid, Layout, Theme } from "../design/tokens.slint";
+import { TalkButton } from "../parts/conversation.slint";
+import { Colon, DayChips, HourStepper, MinuteStepper, MinutesChips, MinutesStepper, NewAlarmButton, NewOne, NewTimerButton, SoundChips, TimersHeader, TimersList, WakesWith } from "../parts/timers.slint";
 import { AppState } from "../state/app.slint";
-import { BrainState } from "../state/brain.slint";
 import { TimersState } from "../state/timers.slint";
 
 // Timers and alarms: what runs and what is set; new ones by touch or by voice.
 export component TimersPage inherits Rectangle {
-    PageHeader {
+    TimersHeader {
         x: Grid.col-x;
         y: Grid.header-y;
-        title: AppState.t.timers-alarms;
-        clock: AppState.clock;
-        back => {
-            AppState.page = "altro";
-        }
     }
-    Flickable {
+    TimersList {
         x: Grid.col-x;
         y: Grid.page-y;
         width: Grid.col-width;
         height: Grid.page-height;
-        content-height: max(self.height, timers-col.preferred-height);
-        viewport-y: TimersState.timers-at-end ? self.height - self.content-height : 0px;
-        timers-col := VerticalLayout {
-            alignment: start;
-            spacing: 8px;
-            SectionTitle {
-                text: AppState.t.timers-section;
-            }
-            if TimersState.timer-rows.length == 0: Text {
-                height: 56px;
-                text: AppState.t.timers-empty;
-                font-size: Fit.text(24px);
-                color: Theme.text-3;
-                vertical-alignment: center;
-            }
-            if TimersState.timer-rows.length > 0: Group {
-                height: TimersState.timer-rows.length * 96px;
-                for tr[i] in TimersState.timer-rows: TimerLine {
-                    y: i * 96px;
-                    width: parent.width;
-                    first: i == 0;
-                    name: tr.name;
-                    detail: tr.detail;
-                    left: tr.left;
-                    remaining: tr.remaining;
-                    paused: tr.paused;
-                    pause-resume => {
-                        TimersState.timer-pause(tr.id);
-                    }
-                    cancel => {
-                        TimersState.timer-cancel(tr.id);
-                    }
-                }
-            }
-            Rectangle {
-                height: 8px;
-            }
-            SectionTitle {
-                text: AppState.t.alarms-section;
-            }
-            if TimersState.alarm-rows.length == 0: Text {
-                height: 56px;
-                text: AppState.t.alarms-empty;
-                font-size: Fit.text(24px);
-                color: Theme.text-3;
-                vertical-alignment: center;
-            }
-            if TimersState.alarm-rows.length > 0: Group {
-                height: TimersState.alarm-rows.length * 88px;
-                for a[i] in TimersState.alarm-rows: AlarmLine {
-                    y: i * 88px;
-                    width: parent.width;
-                    first: i == 0;
-                    time: a.time;
-                    days: a.days;
-                    on: a.on;
-                    snoozed: a.snoozed != "";
-                    skipped: a.skipped;
-                    unskip => {
-                        TimersState.alarm-unskip(a.id);
-                    }
-                    toggled(v) => {
-                        TimersState.alarm-toggled(a.id, v);
-                    }
-                    delete => {
-                        if a.snoozed != "" {
-                            TimersState.timer-cancel(a.snoozed);
-                        } else {
-                            TimersState.alarm-delete(a.id);
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                height: 8px;
-            }
-            // How they ring, all of them.
-            Group {
-                height: (BrainState.brain-present ? 4 : 3) * 76px;
-                Row {
-                    y: 0;
-                    width: parent.width;
-                    first: true;
-                    kind: "";
-                    icon: Icons.timer-24;
-                    label: AppState.t.snooze;
-                }
-                Stepper {
-                    x: parent.width - 16px - self.width;
-                    y: 6px;
-                    font-size: Fit.text(28px);
-                    value: TimersState.snooze-text;
-                    step(d) => {
-                        TimersState.snooze-step(d);
-                    }
-                }
-                Row {
-                    y: 76px;
-                    width: parent.width;
-                    kind: "toggle";
-                    icon: Icons.volume-high-28;
-                    label: AppState.t.alarm-rising;
-                    on: TimersState.rising;
-                    toggled(v) => {
-                        TimersState.rising-toggled(v);
-                    }
-                }
-                Row {
-                    y: 2 * 76px;
-                    width: parent.width;
-                    kind: "";
-                    icon: Icons.weather-sunset-up-24;
-                    label: AppState.t.sunrise;
-                }
-                Stepper {
-                    x: parent.width - 16px - self.width;
-                    y: 2 * 76px + 6px;
-                    font-size: Fit.text(28px);
-                    value: TimersState.sunrise-text;
-                    step(d) => {
-                        TimersState.sunrise-step(d);
-                    }
-                }
-                // The brain's words.
-                if BrainState.brain-present: Row {
-                    y: 3 * 76px;
-                    width: parent.width;
-                    kind: "toggle";
-                    icon: Icons.weather-sunny-32;
-                    label: AppState.t.alarm-morning;
-                    on: TimersState.morning;
-                    toggled(v) => {
-                        TimersState.morning-toggled(v);
-                    }
-                }
-            }
-        }
     }
-    BareButton {
+    NewTimerButton {
         x: AppState.slot-left;
         y: Grid.band-y;
-        icon: Icons.timer-plus-48;
-        label: AppState.t.new-timer;
-        clicked => {
-            AppState.dialog = "new-timer";
-        }
     }
-    PrimaryButton {
+    TalkButton {
         x: AppState.slot-mid;
         y: Grid.band-y;
-        icon: Icons.microphone-44;
-        label: AppState.t.talk;
-        clicked => {
-            AppState.talk-clicked();
-        }
     }
-    BareButton {
+    NewAlarmButton {
         x: AppState.slot-right;
         y: Grid.band-y;
-        icon: Icons.alarm-plus-48;
-        label: AppState.t.new-alarm;
-        clicked => {
-            AppState.dialog = "new-alarm";
-        }
     }
 }
 
@@ -227,175 +68,65 @@ export component UndoChip inherits Rectangle {
 }
 
 export component NewTimerDialog inherits Dialog {
-    property <int> minutes: 5;
     title: AppState.t.new-timer;
     cancel: AppState.t.cancel;
     confirm: AppState.t.start;
     content-height: 64px + 24px + 64px + 24px + 64px;
-    Stepper {
+    MinutesStepper {
         x: (672px - self.width) / 2;
         y: 0;
-        value-width: 240px;
-        value: root.minutes + " " + AppState.t.minutes;
-        step(d) => {
-            root.minutes = max(1, min(180, root.minutes + d));
-        }
     }
-    for m[i] in [1, 3, 5, 10, 15, 30]: Chip {
-        x: 48px + mod(i, 3) * 200px;
-        y: 88px + floor(i / 3) * 88px;
-        width: 176px;
-        label: m + " " + AppState.t.minutes;
-        chosen: root.minutes == m;
-        clicked => {
-            root.minutes = m;
-        }
+    MinutesChips {
+        x: 48px;
+        y: 88px;
+        width: 576px;
+        height: 152px;
+        dx: 200px;
+        dy: 88px;
     }
     answered(yes) => {
-        AppState.dialog = "";
-        if (yes) {
-            TimersState.timer-start(root.minutes);
-        }
-    }
-}
-
-// What an alarm wakes with: a glyph and a name, as wide as the name (long ones end in "…").
-component SoundChip inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> chosen;
-    callback clicked();
-    width: 24px + 28px + 12px + min(name.preferred-width, 260px) + 24px;
-    height: 64px;
-    border-radius: 32px;
-    background: root.chosen ? Theme.accent-deep : touch.pressed ? Theme.surface-2 : transparent;
-    border-width: 2px;
-    border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
-    Icon {
-        x: 24px;
-        y: 18px;
-        width: 28px;
-        height: 28px;
-        source: root.icon;
-        color: root.chosen ? Theme.accent : Theme.text-2;
-    }
-    name := Text {
-        x: 64px;
-        width: parent.width - 88px;
-        height: parent.height;
-        text: root.label;
-        font-size: Fit.text(24px);
-        font-weight: 500;
-        color: root.chosen ? Theme.accent : Theme.text;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    touch := TouchArea {
-        clicked => {
-            Feedback.tap();
-            root.clicked();
-        }
+        NewOne.timer(yes);
     }
 }
 
 export component NewAlarmDialog inherits Dialog {
-    property <int> hour: 7;
-    property <int> minute: 0;
-    // Bit i (Monday = 0) set: the alarm rings that day.
-    property <int> days: 31;
-    // What it wakes with: the bell (""), or the key of a favourite station. Not its place: the
-    // favourites may change under the dialog (the browser panel).
-    property <string> sound: "";
     property <bool> sounds: TimersState.alarm-sounds.length > 0;
     title: AppState.t.new-alarm;
     cancel: AppState.t.cancel;
     confirm: AppState.t.save;
     content-height: 64px + 24px + 64px + (root.sounds ? 24px + 32px + 8px + 64px : 0px);
-    Stepper {
+    HourStepper {
         x: 48px;
         y: 0;
-        value-width: 96px;
-        value: (root.hour < 10 ? "0" : "") + root.hour;
-        step(d) => {
-            root.hour = mod(root.hour + d + 24, 24);
-        }
     }
-    Text {
+    Colon {
         x: (672px - self.width) / 2;
         y: 0;
-        width: 32px;
-        height: 64px;
-        text: ":";
-        font-family: "Inter Tnum";
-        font-size: Fit.text(48px);
-        color: Theme.text;
-        horizontal-alignment: center;
-        vertical-alignment: center;
     }
-    Stepper {
+    MinuteStepper {
         x: 672px - 48px - self.width;
         y: 0;
-        value-width: 96px;
-        value: (root.minute < 10 ? "0" : "") + root.minute;
-        step(d) => {
-            root.minute = mod(root.minute + 5 * d + 60, 60);
-        }
     }
-    for d[i] in TimersState.day-letters: Chip {
-        property <bool> on: mod(floor(root.days / pow(2, i)), 2) == 1;
-        x: 40px + i * 84px;
+    DayChips {
+        x: 40px;
         y: 88px;
-        width: 76px;
-        label: d;
-        chosen: self.on;
-        clicked => {
-            root.days = root.days + (self.on ? -1 : 1) * pow(2, i);
-        }
+        width: 580px;
+        height: 64px;
+        dx: 84px;
+        chip-width: 76px;
     }
-    if root.sounds: Text {
+    if root.sounds: WakesWith {
         x: 48px;
         y: 176px;
         width: 672px - 96px;
-        height: 32px;
-        text: AppState.t.alarm-wakes-with;
-        font-size: Fit.text(22px);
-        color: Theme.text-3;
-        vertical-alignment: center;
     }
-    // One row, scrolled sideways: as many as the favourites are.
-    if root.sounds: Flickable {
+    if root.sounds: SoundChips {
         x: 2px;
         y: 216px;
         width: 672px - 4px;
-        height: 64px;
-        content-width: max(self.width, sounds-row.preferred-width);
-        sounds-row := HorizontalLayout {
-            spacing: 12px;
-            padding-left: 38px;
-            padding-right: 38px;
-            alignment: start;
-            SoundChip {
-                label: AppState.t.alarm-bell;
-                icon: Icons.bell-32;
-                chosen: root.sound == "";
-                clicked => {
-                    root.sound = "";
-                }
-            }
-            for s in TimersState.alarm-sounds: SoundChip {
-                label: s.name;
-                icon: Icons.radio-28;
-                chosen: root.sound == s.key;
-                clicked => {
-                    root.sound = s.key;
-                }
-            }
-        }
+        pad: 38px;
     }
     answered(yes) => {
-        AppState.dialog = "";
-        if (yes) {
-            TimersState.alarm-save(root.hour, root.minute, root.days, root.sound);
-        }
+        NewOne.alarm(yes);
     }
 }

@@ -6,6 +6,7 @@
 import { BareButton, Disc, Icon, PrimaryButton } from "../design/buttons.slint";
 import { Icons } from "../design/icons.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { Breath, LaterButton, RingingKind, RingingName, RingingRadio, RingingSince, StopAnywhere, StopRinging, TouchToStop } from "../parts/ringing.slint";
 import { AppState } from "../state/app.slint";
 import { TimersState } from "../state/timers.slint";
 
@@ -13,137 +14,53 @@ import { TimersState } from "../state/timers.slint";
 // Its name large, how long ago, "Ferma"; a touch anywhere stops it too, "+1 minuto" (an alarm's
 // "Posticipa 10 min") is the one exception.
 export component RingingPage inherits Rectangle {
-    // Over the landscape of a sunrise everything is written in the light ink.
-    property <bool> dawn: AppState.dawn-shown;
-    property <color> ink: self.dawn ? Theme.text : Theme.text-2;
-    property <color> gold: self.dawn ? Theme.text : Theme.accent;
-    TouchArea {
+    StopAnywhere {
         x: Grid.stage-width;
         width: Grid.screen-width - Grid.stage-width;
-        clicked => {
-            AppState.stop-clicked();
-        }
     }
-    HorizontalLayout {
+    RingingKind {
         x: Grid.col-cx - self.width / 2;
         y: 120px;
-        width: self.preferred-width;
-        height: 40px;
-        spacing: 12px;
-        Rectangle {
-            width: 32px;
-            Icon {
-                y: 4px;
-                width: 32px;
-                height: 32px;
-                source: TimersState.ringing-alarm ? Icons.alarm-32 : Icons.timer-32;
-                color: root.gold;
-            }
-        }
-        Text {
-            text: TimersState.ringing-alarm ? AppState.t.alarm : AppState.t.timer-finished;
-            font-size: Fit.text(28px);
-            color: root.gold;
-            vertical-alignment: center;
-        }
     }
-    Text {
+    RingingName {
         x: Grid.col-x;
         // A long name (one of another room says which) is smaller, and on more lines: never cut.
-        property <int> letters: TimersState.ringing-name.character-count;
-        property <bool> long: letters > 14;
+        property <bool> long: self.letters > 14;
         y: long ? 160px : 176px;
         height: long ? 148px : self.preferred-height;
         width: Grid.col-width;
-        text: TimersState.ringing-name;
-        font-size: Fit.text(letters > 60 ? 34px : letters > 24 ? 48px : long ? 64px : 96px);
+        font-size: Fit.text(self.letters > 60 ? 34px : self.letters > 24 ? 48px : long ? 64px : 96px);
         vertical-alignment: long ? center : top;
         wrap: long ? word-wrap : no-wrap;
-        font-weight: 300;
-        color: Theme.text;
-        horizontal-alignment: center;
-        overflow: elide;
     }
-    Text {
+    RingingSince {
         x: Grid.col-x;
         y: 312px;
         width: Grid.col-width;
-        text: TimersState.ringing-since;
-        font-family: "Inter Tnum";
         font-size: Fit.text(34px);
-        color: root.ink;
-        horizontal-alignment: center;
     }
-    // The station that wakes, or that it is the bell in its place.
-    if TimersState.ringing-radio != "": HorizontalLayout {
+    if TimersState.ringing-radio != "": RingingRadio {
         x: Grid.col-cx - self.width / 2;
         // Under the sun, on the far hill.
-        y: root.dawn ? 576px : 400px;
+        y: AppState.dawn-shown ? 576px : 400px;
         width: min(self.preferred-width, Grid.col-width);
-        height: 40px;
-        spacing: 12px;
-        Rectangle {
-            width: 28px;
-            Icon {
-                y: 6px;
-                width: 28px;
-                height: 28px;
-                source: TimersState.ringing-radio-plays ? Icons.radio-28 : Icons.bell-32;
-                color: root.gold;
-            }
-        }
-        Text {
-            text: TimersState.ringing-radio;
-            font-size: Fit.text(28px);
-            color: root.ink;
-            vertical-alignment: center;
-            overflow: elide;
-        }
     }
-    if !root.dawn: Text {
+    if !AppState.dawn-shown: TouchToStop {
         x: Grid.col-x;
         y: 548px;
         width: Grid.col-width;
-        text: AppState.t.touch-to-stop;
-        font-size: Fit.text(24px);
-        color: Theme.text-3;
-        horizontal-alignment: center;
     }
-    // The gold disc breathes while it rings: one ring, alpha only.
-    breath := Disc {
-        property <bool> strong: false;
+    Breath {
         x: AppState.slot-mid + 20px;
         y: Grid.band-y - 12px;
-        width: 120px;
-        height: 120px;
-        ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.15);
-        animate ring { duration: 800ms; easing: ease-in-out; }
     }
-    Timer {
-        interval: 800ms;
-        running: !AppState.still;
-        triggered => {
-            breath.strong = !breath.strong;
-        }
-    }
-    BareButton {
+    LaterButton {
         x: AppState.slot-left;
         y: Grid.band-y;
-        icon: TimersState.ringing-alarm ? Icons.timer-plus-48 : Icons.plus-48;
-        label: TimersState.snooze-label;
-        ink: root.ink;
-        clicked => {
-            TimersState.snoozed();
-        }
     }
-    PrimaryButton {
+    StopRinging {
         x: AppState.slot-mid;
         y: Grid.band-y;
-        stop: true;
-        label: AppState.t.stop;
-        clicked => {
-            AppState.stop-clicked();
-        }
     }
 }
 

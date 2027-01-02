@@ -4,3 +4,127 @@
 // The pieces of what rings that both layouts draw: tied to the state already (words,
 // icons, colours, what a touch does), without a place, which pages/ringing.slint and
 // layouts/small/ringing.slint give them.
+
+import { BareButton, Disc, Icon, PrimaryButton } from "../design/buttons.slint";
+import { Icons } from "../design/icons.slint";
+import { Fit, Theme } from "../design/tokens.slint";
+import { AppState } from "../state/app.slint";
+import { TimersState } from "../state/timers.slint";
+
+// Over the landscape of a sunrise everything is written in the light ink.
+global Ink {
+    out property <color> ink: AppState.dawn-shown ? Theme.text : Theme.text-2;
+    out property <color> gold: AppState.dawn-shown ? Theme.text : Theme.accent;
+}
+
+// A touch that stops it. First in a page, under its buttons.
+export component StopAnywhere inherits TouchArea {
+    clicked => {
+        AppState.stop-clicked();
+    }
+}
+
+// "Timer finished" or "Alarm", with its icon.
+export component RingingKind inherits HorizontalLayout {
+    width: self.preferred-width;
+    height: 40px;
+    spacing: 12px;
+    Rectangle {
+        width: 32px;
+        Icon {
+            y: 4px;
+            width: 32px;
+            height: 32px;
+            source: TimersState.ringing-alarm ? Icons.alarm-32 : Icons.timer-32;
+            color: Ink.gold;
+        }
+    }
+    Text {
+        text: TimersState.ringing-alarm ? AppState.t.alarm : AppState.t.timer-finished;
+        font-size: Fit.text(28px);
+        color: Ink.gold;
+        vertical-alignment: center;
+    }
+}
+
+// The timer's name or the alarm's time: how long the name is says how large it is written.
+export component RingingName inherits Text {
+    out property <int> letters: TimersState.ringing-name.character-count;
+    text: TimersState.ringing-name;
+    font-weight: 300;
+    color: Theme.text;
+    horizontal-alignment: center;
+    overflow: elide;
+}
+
+export component RingingSince inherits Text {
+    text: TimersState.ringing-since;
+    font-family: "Inter Tnum";
+    color: Ink.ink;
+    horizontal-alignment: center;
+}
+
+// The station that wakes, or that it is the bell in its place.
+export component RingingRadio inherits HorizontalLayout {
+    in property <length> font-size: Fit.text(28px);
+    height: 40px;
+    spacing: 12px;
+    Rectangle {
+        width: 28px;
+        Icon {
+            y: 6px;
+            width: 28px;
+            height: 28px;
+            source: TimersState.ringing-radio-plays ? Icons.radio-28 : Icons.bell-32;
+            color: Ink.gold;
+        }
+    }
+    Text {
+        text: TimersState.ringing-radio;
+        font-size: root.font-size;
+        color: Ink.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+export component TouchToStop inherits Text {
+    text: AppState.t.touch-to-stop;
+    font-size: Fit.text(24px);
+    color: AppState.dawn-shown ? Theme.text : Theme.text-3;
+    horizontal-alignment: center;
+}
+
+// The gold disc breathes while it rings: one ring around it, alpha only.
+export component Breath inherits Disc {
+    property <bool> strong: false;
+    width: 120px;
+    height: 120px;
+    ring: Theme.accent.with-alpha(self.strong ? 0.45 : 0.15);
+    animate ring { duration: 800ms; easing: ease-in-out; }
+    Timer {
+        interval: 800ms;
+        running: !AppState.still;
+        triggered => {
+            root.strong = !root.strong;
+        }
+    }
+}
+
+// Again later: an alarm after the minutes chosen, a timer in one.
+export component LaterButton inherits BareButton {
+    icon: TimersState.ringing-alarm ? Icons.timer-plus-48 : Icons.plus-48;
+    label: TimersState.snooze-label;
+    ink: Ink.ink;
+    clicked => {
+        TimersState.snoozed();
+    }
+}
+
+export component StopRinging inherits PrimaryButton {
+    stop: true;
+    label: AppState.t.stop;
+    clicked => {
+        AppState.stop-clicked();
+    }
+}

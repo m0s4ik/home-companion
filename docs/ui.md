@@ -51,6 +51,11 @@ other page is the desk's, scaled. The window changes its scale with the page (`L
   three slots of 128 x 160, slot n at y n x `Grid.slot-height` (`Grid.rail-x`, `slot-width`), where the desk has its
   action band.
 - A length that is a whole number of pixels stays what is written (`Fit.resample` is false on the small layout).
+- **Conversation, what rings, timers** on it: the same pieces (`ui/parts/`), "Stop" always the middle action. The answer
+  is 28 px (seven lines, then "…"). What rings stops at a touch anywhere but on the character (x 254-960) and on its
+  first action, "later". "New timer" and "New alarm" are sheets of 664 x 464 over the contents and the actions; what is being
+  chosen is in `TimersState`, so a change of layout under them loses nothing. In a column under 640 px the rows of
+  `design/lines.slint` have their buttons closer, the time left beside the name and the days on two lines.
 
 - **Stage** x 0-424 (a third of the screen, `Grid.stage-width`): the character's own, nothing is drawn over it. A
   tap wakes the screen; a double tap on the mouth opens the settings.

@@ -200,6 +200,10 @@ export component CompanionWindow inherits Window {
         AppState.dialog = "";
         AppState.state-changed(AppState.state);
     }
+    property <string> dialog: AppState.dialog;
+    changed dialog => {
+        TimersState.fresh();
+    }
     property <string> page: AppState.page;
     changed page => {
         if (AppState.page != "board" && AppState.dialog == "board-intro") {
