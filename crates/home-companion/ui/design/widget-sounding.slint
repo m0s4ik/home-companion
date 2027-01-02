@@ -24,6 +24,8 @@ export component WidgetRadio inherits Rectangle {
     in property <bool> sounding;
     callback swiped(int);
     in property <string> title;
+    // The small layout's column (544 px): what was drawn for 760 and more steps back.
+    property <bool> narrow: root.width < 640px;
     opacity: root.alpha;
     if !root.line: Rectangle {
         Icon {
@@ -37,7 +39,7 @@ export component WidgetRadio inherits Rectangle {
         Text {
             x: 64px;
             y: 16px;
-            width: parent.width - 64px - 240px;
+            width: root.narrow ? radio-aside.x - 24px - self.x : parent.width - 64px - 240px;
             height: 44px;
             text: root.title;
             font-size: Fit.text(20px);
@@ -69,30 +71,32 @@ export component WidgetRadio inherits Rectangle {
     // On air: the station, its controls, the first favourites as chips.
     if !root.line && root.live-shown: chips := Rectangle {
         // Three places for the chips: with fewer favourites they are wider, the last one
-        // is for one more station.
-        property <int> places: min(3, root.rows.length + 1);
+        // is for one more station. (Narrow: two, and the station's tile is smaller.)
+        property <int> places: min(root.narrow ? 2 : 3, root.rows.length + 1);
+        property <length> tile: root.narrow ? 88px : 104px;
+        property <length> words-x: self.tile + (root.narrow ? 40px : 44px);
         property <length> w: (root.width - 48px - 2 * 64px - 8px - 12px - (self.places - 1) * 12px) / self.places;
         StationTile {
             x: 24px;
-            y: 72px;
-            size: 104px;
+            y: root.narrow ? 80px : 72px;
+            size: chips.tile;
             initials: root.live.left;
         }
         Text {
-            x: 148px;
+            x: chips.words-x;
             y: 84px;
-            width: parent.width - 240px - 16px - 148px;
+            width: parent.width - 240px - 16px - self.x;
             height: 42px;
             text: root.live.text;
-            font-size: Fit.text(34px);
+            font-size: Fit.text(root.narrow ? 28px : 34px);
             color: Theme.text;
             vertical-alignment: center;
             overflow: elide;
         }
         Text {
-            x: 148px;
+            x: chips.words-x;
             y: 128px;
-            width: parent.width - 240px - 16px - 148px;
+            width: parent.width - 240px - 16px - self.x;
             height: 32px;
             text: root.live.right;
             font-size: Fit.text(24px);
@@ -215,6 +219,7 @@ export component WidgetRadio inherits Rectangle {
             }
         }
         for c[i] in root.rows: chip-key := WidgetKey {
+            visible: i < chips.places;
             x: 24px + i * (chips.w + 12px);
             y: 190px;
             width: chips.w;
@@ -347,6 +352,8 @@ export component WidgetRadio inherits Rectangle {
                 initials: r.left;
                 name: r.text;
                 detail: r.right;
+                badge: root.narrow ? 56px : 64px;
+                name-size: root.narrow ? 24px : 28px;
             }
             act => {
                 root.radio-action("play", r.key);
@@ -366,6 +373,8 @@ export component WidgetRadio inherits Rectangle {
                 border-color: Theme.line;
                 background: more-key.down ? Theme.line : transparent;
                 add: true;
+                narrow: root.narrow;
+                badge: root.narrow ? 56px : 64px;
                 // Smaller than a station's name: the words are longer in some languages.
                 name-size: 24px;
                 name: root.radio-add;
@@ -508,6 +517,10 @@ export component WidgetSounds inherits Rectangle {
     in property <string> sounds-all-off;
     callback swiped(int);
     in property <string> title;
+    // The small layout's column (544 px): what was drawn for 760 and more steps back.
+    property <bool> narrow: root.width < 640px;
+    // How many pads have room, and come (ui/sounds_view.rs, `places`): the others are on the Sounds page.
+    property <int> places: root.narrow ? 4 : 6;
     opacity: root.alpha;
     Icon {
         x: 24px;
@@ -520,7 +533,7 @@ export component WidgetSounds inherits Rectangle {
     Text {
         x: 64px;
         y: 16px;
-        width: parent.width - 64px - 360px;
+        width: root.narrow ? sounds-aside.x - 24px - self.x : parent.width - 64px - 360px;
         height: 44px;
         text: root.title;
         font-size: Fit.text(20px);
@@ -548,7 +561,7 @@ export component WidgetSounds inherits Rectangle {
         background: Theme.accent;
     }
     for p[i] in root.rows: sound-pad := WidgetKey {
-        property <length> w: (root.width - 48px - 5 * 12px) / 6;
+        property <length> w: (root.width - 48px - (root.places - 1) * 12px) / root.places;
         x: 24px + i * (self.w + 12px);
         y: 64px;
         width: self.w;

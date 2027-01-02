@@ -103,7 +103,20 @@ impl<S: Screen> Ui<S> {
             if !std::mem::replace(&mut s.seen, seen) || seen {
                 return;
             }
-            let order = PadOrder::fresh(&s.status);
+            let order = PadOrder::fresh(&s.status, sounds_view::places());
+            if order == s.order {
+                return;
+            }
+            s.order = order;
+        }
+        self.refresh_widget();
+    }
+
+    /// The layout changed: as many pads as it has room for, the sounds on among them.
+    pub(super) fn sounds_pads_fit(&self) {
+        {
+            let mut s = self.sounds.borrow_mut();
+            let order = s.order.hold(&s.status, sounds_view::places());
             if order == s.order {
                 return;
             }
@@ -128,9 +141,9 @@ impl<S: Screen> Ui<S> {
                     ss.last_level = None;
                 }
                 ss.order = if seen {
-                    ss.order.hold(&s)
+                    ss.order.hold(&s, sounds_view::places())
                 } else {
-                    PadOrder::fresh(&s)
+                    PadOrder::fresh(&s, sounds_view::places())
                 };
                 ss.status = s;
                 drop(ss);

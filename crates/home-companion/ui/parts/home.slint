@@ -4,3 +4,556 @@
 // The pieces of the home (by day, by night, starting) that both layouts draw: tied to the state already (words,
 // icons, colours, what a touch does), without a place, which pages/home.slint and
 // layouts/small/home.slint give them.
+
+import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
+import { ButtonsCard, InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
+import { HouseCameraCard } from "../design/house-camera.slint";
+import { Icons } from "../design/icons.slint";
+import { SoundsNotice } from "../design/stations.slint";
+import { Fit, Grid, Theme, Type } from "../design/tokens.slint";
+import { WidgetPanel } from "../design/widget.slint";
+import { AppState } from "../state/app.slint";
+import { AskState } from "../state/ask.slint";
+import { BoardState } from "../state/board.slint";
+import { ControlState } from "../state/control.slint";
+import { HaState } from "../state/ha.slint";
+import { HomeState } from "../state/home.slint";
+import { HouseCameraState } from "../state/house-camera.slint";
+import { IntercomState } from "../state/intercom.slint";
+import { MirrorState } from "../state/mirror.slint";
+import { MusicState } from "../state/music.slint";
+import { RadioState } from "../state/radio.slint";
+import { RecipeState } from "../state/recipe.slint";
+import { SoundsState } from "../state/sounds.slint";
+import { WidgetPagesState } from "../state/widget-pages.slint";
+
+// ---- Starting.
+
+export component StartingName inherits Text {
+    text: AppState.character-name;
+    font-size: Fit.text(Type.hero);
+    font-weight: 300;
+    color: Theme.text;
+    horizontal-alignment: center;
+}
+
+export component StartingPhrase inherits Text {
+    text: AppState.phrase-starting;
+    font-size: Fit.text(28px);
+    color: Theme.text-2;
+    horizontal-alignment: center;
+}
+
+// An indeterminate line: a short gold segment sliding along a hairline (start-up only).
+export component StartingLine inherits Rectangle {
+    width: 240px;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.line;
+    clip: true;
+    Rectangle {
+        x: AppState.still ? 80px : (mod(animation-tick() / 1ms, 1400) / 1400) * (parent.width + self.width) - self.width;
+        width: 80px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+}
+
+// ---- By day and by night.
+
+// The ink of what the night shows: lighter with the sunrise.
+global NightInk {
+    out property <color> ink: Theme.text.mix(Theme.night, min(1, AppState.sunrise * 2));
+}
+
+export component HomeClock inherits Text {
+    in property <bool> night;
+    text: AppState.clock;
+    font-family: "Inter Tnum";
+    font-size: Fit.text(Type.display);
+    font-weight: 300;
+    letter-spacing: -2px;
+    color: root.night ? NightInk.ink : Theme.text;
+    horizontal-alignment: center;
+}
+
+// Do not disturb and the microphone off, as signs at the end of a line, where there is no room for their
+// own lines over the clock (the compact home, the small layout).
+component EndSign inherits Rectangle {
+    in property <image> icon;
+    in property <color> ink;
+    width: 32px;
+    Icon {
+        y: (parent.height - self.height) / 2;
+        width: 32px;
+        height: 32px;
+        source: root.icon;
+        color: root.ink;
+    }
+}
+
+component Dot inherits Rectangle {
+    in property <color> ink: Theme.accent;
+    width: 6px;
+    Rectangle {
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.ink;
+    }
+}
+
+// The night's one line: the next alarm, or a running timer.
+export component NightLine inherits HorizontalLayout {
+    in property <length> size: 34px;
+    in property <bool> signs;
+    width: min(self.preferred-width, Grid.col-width);
+    spacing: 12px;
+    if AppState.night-line != "": Rectangle {
+        width: 28px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 28px;
+            height: 28px;
+            source: AppState.night-alarm ? Icons.alarm-28 : Icons.timer-24;
+            color: NightInk.ink;
+        }
+    }
+    if AppState.night-line != "": Text {
+        text: AppState.night-line;
+        font-family: "Inter Tnum";
+        font-size: Fit.text(root.size);
+        color: NightInk.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.signs && AppState.night-line != "" && (ControlState.dnd || ControlState.mic-off): Dot {
+        ink: NightInk.ink;
+    }
+    if root.signs && ControlState.dnd: EndSign {
+        icon: Icons.bell-off-32;
+        ink: NightInk.ink;
+    }
+    if root.signs && ControlState.mic-off: EndSign {
+        icon: Icons.microphone-off-32;
+        ink: NightInk.ink;
+    }
+}
+
+// The date, then (only with real data) a gold dot, the sky and the temperature.
+export component DateLine inherits HorizontalLayout {
+    in property <length> size: 34px;
+    in property <bool> signs;
+    width: min(self.preferred-width, Grid.col-width);
+    spacing: 14px;
+    Text {
+        text: AppState.date;
+        font-size: Fit.text(root.size);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if HomeState.weather-shown: Dot { }
+    if HomeState.weather-shown: EndSign {
+        accessible-role: text;
+        accessible-label: HomeState.weather-condition;
+        ink: Theme.text;
+        icon: HomeState.weather-kind == "sunny" ? Icons.weather-sunny-32
+                    : HomeState.weather-kind == "clear-night" ? Icons.weather-night-32
+                    : HomeState.weather-kind == "partlycloudy" ? Icons.weather-partly-cloudy-32
+                    : HomeState.weather-kind == "cloudy" ? Icons.weather-cloudy-32
+                    : HomeState.weather-kind == "rainy" ? Icons.weather-rainy-32
+                    : HomeState.weather-kind == "pouring" ? Icons.weather-pouring-32
+                    : HomeState.weather-kind == "snowy" ? Icons.weather-snowy-32
+                    : HomeState.weather-kind == "snowy-rainy" ? Icons.weather-snowy-rainy-32
+                    : HomeState.weather-kind == "fog" ? Icons.weather-fog-32
+                    : HomeState.weather-kind == "hail" ? Icons.weather-hail-32
+                    : HomeState.weather-kind == "lightning" ? Icons.weather-lightning-32
+                    : HomeState.weather-kind == "lightning-rainy" ? Icons.weather-lightning-rainy-32
+                    : HomeState.weather-kind == "windy" ? Icons.weather-windy-32
+                    : HomeState.weather-kind == "windy-variant" ? Icons.weather-windy-variant-32
+                    : Icons.alert-circle-32;
+    }
+    if HomeState.weather-shown: Text {
+        text: HomeState.temperature;
+        font-size: Fit.text(root.size);
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    if root.signs && (ControlState.dnd || ControlState.mic-off): Dot { }
+    if root.signs && ControlState.dnd: EndSign {
+        icon: Icons.bell-off-32;
+        ink: Theme.text-2;
+    }
+    if root.signs && ControlState.mic-off: EndSign {
+        icon: Icons.microphone-off-32;
+        ink: Theme.danger;
+    }
+}
+
+// Over the date's line: a tap on the weather opens its page.
+export component WeatherTouch inherits TouchArea {
+    clicked => {
+        Feedback.tap();
+        AppState.page = "weather";
+    }
+}
+
+// ---- Under the date.
+
+export global HomeBand {
+    // Nothing alive and no widget: the invitation.
+    out property <bool> idle: (HomeState.cards.length == 0 && !HomeState.widget-shown) || AppState.notifications-hidden;
+    out property <bool> cards: !AppState.notifications-hidden;
+    out property <bool> widget: HomeState.widget-shown && !AppState.notifications-hidden && HomeState.widget-slots > 0;
+    // One column: right under the last card, with the cards' own gap (without cards, in the first one's place
+    // under the date). What is left stays free.
+    out property <length> widget-y: Grid.cards-y + HomeState.cards-slots * (Grid.card-height + Grid.card-gap);
+}
+
+// What to say to begin, quiet, in the middle of the band.
+export component HomeInvitation inherits Text {
+    text: AppState.phrase-idle;
+    font-size: Fit.text(24px);
+    color: Theme.text-3;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// The cards, the most urgent first: at most three (four on the compact home).
+export component HomeCards inherits VerticalLayout {
+    width: Grid.col-width;
+    height: Grid.cards-height;
+    spacing: Grid.card-gap;
+    alignment: start;
+    for c[i] in HomeState.cards: slot := Rectangle {
+        property <image> icon: c.kind == "done" || c.kind == "done-undo" ? (AskState.done-later ? Icons.calendar-clock-32 : Icons.check-circle-32)
+            : c.kind == "status" || c.kind == "link" ? Icons.cloud-off-32
+            : c.kind == "setup" ? Icons.view-dashboard-32
+            : c.kind == "message" ? Icons.bell-32
+            : c.kind == "reminder" ? Icons.calendar-clock-32
+            : c.kind == "briefing" ? Icons.weather-sunny-32
+            : c.kind == "more" ? Icons.timer-32
+            : c.kind == "shopping" ? Icons.cart-32
+            : c.kind == "recipe" ? Icons.chef-hat-32
+            : c.kind == "upcoming" || c.kind == "event" ? Icons.calendar-clock-32
+            : c.kind == "alarm" ? Icons.alarm-32
+            : c.kind == "mirror" ? Icons.cast-connected-32
+            : c.kind == "ready" ? Icons.check-circle-32
+            : c.kind == "panel" ? Icons.monitor-cellphone-32
+            : c.kind == "hc-alert" ? Icons.alert-circle-32
+            : c.kind == "hc-check" ? Icons.check-circle-32
+            : c.kind == "hc-cart" ? Icons.cart-32
+            : c.kind == "hc-calendar" ? Icons.calendar-clock-32
+            : c.kind == "hc-alarm" ? Icons.alarm-32
+            : c.kind == "hc-timer" ? Icons.timer-32
+            : c.kind == "hc-music" ? Icons.music-note-32
+            : c.kind == "hc-rain" ? Icons.weather-rainy-32
+            : c.kind == "hc-sun" ? Icons.weather-sunny-32
+            : Icons.forum-32;
+        property <color> icon-color: c.kind == "status" || c.kind == "link" || c.kind == "hc-alert" || c.kind == "panel" ? Theme.danger
+            : c.kind == "more" || c.kind == "answer" ? Theme.text-2 : Theme.accent;
+        height: c.tall ? 2 * Grid.card-height + Grid.card-gap : Grid.card-height;
+        if c.tall && !c.picture: ButtonsCard {
+            icon: slot.icon;
+            icon-color: slot.icon-color;
+            title: c.title;
+            text: c.text;
+            buttons: c.buttons;
+            asked: c.asked;
+            button-clicked(n) => {
+                HomeState.card-action(i, n);
+            }
+            tapped => {
+                if (c.camera) {
+                    HouseCameraState.open(i);
+                }
+            }
+        }
+        if c.picture: HouseCameraCard {
+            picture: HouseCameraState.picture;
+            shown: HouseCameraState.shown;
+            frame-width: HouseCameraState.card-width;
+            frame-height: HouseCameraState.card-height;
+            title: c.title;
+            text: c.text;
+            action: AppState.t.ok;
+            buttons: c.buttons;
+            asked: c.asked;
+            action-clicked => {
+                HomeState.message-ok(i);
+            }
+            button-clicked(n) => {
+                HomeState.card-action(i, n);
+            }
+            tapped => {
+                HouseCameraState.open(i);
+            }
+        }
+        if c.kind == "timer": TimerCard {
+            name: c.title;
+            detail: c.text;
+            left: c.left;
+            remaining: c.remaining;
+            paused: c.paused;
+            tapped => {
+                AppState.page = "timers";
+            }
+        }
+        if c.kind == "music": NowPlayingCard {
+            cover: MusicState.music-cover;
+            title: c.title;
+            detail: c.text;
+            playing: !c.paused;
+            has-next: MusicState.music-has-next;
+            tapped => {
+                RadioState.radio-back = "home";
+                AppState.page = RadioState.radio-on ? "radio" : "music";
+            }
+            play-pause => {
+                MusicState.music-toggle();
+            }
+            next => {
+                MusicState.music-next();
+            }
+        }
+        if c.kind != "timer" && c.kind != "music" && !c.tall: InfoCard {
+            icon: slot.icon;
+            icon-color: slot.icon-color;
+            title: c.title;
+            text: c.text;
+            // One that waits for its buttons has no OK: they come when there is room.
+            action: c.buttons.length > 0 ? "" : c.kind == "done-undo" ? AskState.done-back
+                : c.kind == "message" || c.kind == "reminder" || c.kind == "briefing" || c.kind.starts-with("hc-") ? AppState.t.ok : "";
+            closable: c.kind == "mirror" || c.kind == "ready";
+            action-clicked => {
+                if (c.kind == "done-undo") {
+                    AskState.done-undo-clicked();
+                } else {
+                    HomeState.message-ok(i);
+                }
+            }
+            close-clicked => {
+                if (c.kind == "ready") {
+                    HomeState.ready-dismissed();
+                } else {
+                    MirrorState.mirror-stop();
+                }
+            }
+            tapped => {
+                if (c.camera) {
+                    HouseCameraState.open(i);
+                } else if (c.kind == "more") {
+                    AppState.page = "timers";
+                } else if (c.kind == "setup" || c.kind == "link") {
+                    HaState.ha-fix();
+                } else if (c.kind == "answer") {
+                    AppState.page = "chat";
+                } else if (c.kind == "shopping") {
+                    AppState.page-back = "home";
+                    AppState.page = "shopping";
+                } else if (c.kind == "recipe") {
+                    RecipeState.recipe-back = "home";
+                    AppState.page = "recipe";
+                } else if (c.kind == "alarm") {
+                    AppState.page = "timers";
+                } else if (c.kind == "mirror") {
+                    AppState.page = "mirror";
+                } else if (c.kind == "ready") {
+                    HomeState.ready-dismissed();
+                    AppState.home-assistant-clicked();
+                } else if (c.kind == "panel") {
+                    AppState.page = "panel";
+                } else if (c.kind == "briefing") {
+                    AppState.dialog = "briefing";
+                } else if (c.kind == "event") {
+                    AppState.page-back = "home";
+                    AppState.page = "agenda";
+                } else if (c.kind == "upcoming" || c.kind == "reminder") {
+                    AppState.page-back = "home";
+                    AppState.page = "reminders";
+                }
+            }
+        }
+    }
+}
+
+// The widget, in the slots the cards leave free (`HomeBand.widget-y`).
+export component HomeWidget inherits WidgetPanel {
+    // Two sizes only, the same for every page (widgets::size): one line as a card, or
+    // the whole of its slots (three), its content from the top; the dots inside.
+    height: HomeState.widget-slots <= 1 ? Grid.card-height
+        : HomeState.widget-slots * Grid.card-height + (HomeState.widget-slots - 1) * Grid.card-gap;
+    kind: HomeState.widget-kind;
+    title: HomeState.widget-title;
+    aside: HomeState.widget-aside;
+    rows: HomeState.widget-rows;
+    columns: HomeState.widget-columns;
+    hero: HomeState.widget-hero;
+    slots: HomeState.widget-slots;
+    index: HomeState.widget-index;
+    count: HomeState.widget-count;
+    seq: HomeState.widget-seq;
+    tappable: HomeState.widget-tappable;
+    tiles: BoardState.widget-tiles;
+    live: HomeState.widget-live;
+    live-shown: HomeState.widget-live-shown;
+    radio-add: AppState.t.radio-add;
+    radio-action(a, k) => {
+        HomeState.widget-tapped();
+        // The widget's volume keys: a step of the device volume, like the Vol± keys.
+        if a == "volume-up" {
+            ControlState.control-volume(min(100, ControlState.volume + 5));
+        } else if a == "volume-down" {
+            ControlState.control-volume(max(0, ControlState.volume - 5));
+        } else if a == "add" {
+            RadioState.radio-action("add", "");
+            RadioState.stations-back = "home";
+            AppState.page = "stations";
+        } else {
+            RadioState.radio-action(a, k);
+        }
+    }
+    sounds-all-off: AppState.t.sounds-all-off;
+    sounds-all: AppState.t.sounds-all;
+    sounds-action(a, k) => {
+        HomeState.widget-tapped();
+        SoundsState.sounds-action(a, k);
+    }
+    intercom-tell-all: AppState.t.intercom-tell-all;
+    intercom-ring: AppState.t.intercom-ring;
+    intercom-leave: AppState.t.intercom-leave;
+    intercom-listen: AppState.t.intercom-listen;
+    intercom-reply: AppState.t.intercom-reply;
+    intercom-action(a, k) => {
+        HomeState.widget-tapped();
+        IntercomState.intercom-action(a, k);
+    }
+    tile-tapped(id) => {
+        BoardState.board-tapped("widget", id);
+    }
+    tile-held(id) => {
+        BoardState.board-held("widget", id);
+    }
+    tile-level(id, v, done) => {
+        BoardState.board-level("widget", id, v, done);
+    }
+    // A tap opens the page's own page (Rust holds the turn and logs it).
+    tapped => {
+        HomeState.widget-tapped();
+        if (HomeState.widget-kind == "weather") {
+            AppState.page = "weather";
+        } else if (HomeState.widget-kind == "shopping") {
+            AppState.page-back = "home";
+            AppState.page = "shopping";
+        } else if (HomeState.widget-kind == "next") {
+            AppState.page-back = "home";
+            AppState.page = "reminders";
+        } else if (HomeState.widget-kind == "quotes" || HomeState.widget-kind == "sensors") {
+            WidgetPagesState.trends-kind = HomeState.widget-kind;
+            AppState.page = "trends";
+        } else if (HomeState.widget-kind == "cities") {
+            AppState.page = "city";
+        } else if (HomeState.widget-kind == "notes") {
+            AppState.page-back = "home";
+            AppState.page = "notes";
+        } else if (HomeState.widget-kind == "check") {
+            AppState.page = "to-check";
+        } else if (HomeState.widget-kind == "radio" && !HomeState.widget-live-shown
+            && HomeState.widget-rows.length == 1 && HomeState.widget-rows[0].note == "invite") {
+            // No favourite yet: where to choose one.
+            RadioState.stations-back = "home";
+            AppState.page = "stations";
+        } else if (HomeState.widget-kind == "radio") {
+            RadioState.radio-back = "home";
+            AppState.page = "radio";
+        } else if (HomeState.widget-kind == "sounds") {
+            SoundsState.sounds-back = "home";
+            AppState.page = "sounds";
+        } else if (HomeState.widget-kind == "intercom") {
+            AppState.page = "intercom";
+        }
+    }
+    swiped(d) => {
+        HomeState.widget-swiped(d);
+    }
+}
+
+// A sound refused (four at most), for a few seconds.
+export component HomeNotice inherits SoundsNotice {
+    text: SoundsState.sounds-notice;
+}
+
+// ---- The actions.
+
+export component HomeAssistantAction inherits BareButton {
+    icon: Icons.view-dashboard-48;
+    label: AppState.t.ha-short;
+    // Never dead: with Home Assistant away it opens its page, checking.
+    clicked => {
+        AppState.home-assistant-clicked();
+    }
+}
+
+export component TalkAction inherits PrimaryButton {
+    icon: Icons.microphone-44;
+    label: AppState.t.talk;
+    clicked => {
+        AppState.talk-clicked();
+    }
+}
+
+export component MoreAction inherits BareButton {
+    icon: Icons.dots-horizontal-48;
+    label: AppState.t.more;
+    clicked => {
+        AppState.page = "altro";
+    }
+}
+
+// ---- The board is a swipe in from the right edge away: a thin handle says so when a page has tiles.
+
+export component BoardHandle inherits Rectangle {
+    width: 4px;
+    height: 48px;
+    border-radius: 2px;
+    background: #3a3832;
+}
+
+// The strip along the edge that takes the swipe. `follows`: the board comes in under the finger; let go a
+// quarter of the way in (or flicked), it goes on to its place, else back. Without it (the board has the other
+// layout: it cannot be drawn under a finger that is on this one) 48 px are enough, at the lift.
+export component BoardEdge inherits TouchArea {
+    in property <bool> follows: true;
+    property <length> pulled: self.pressed-x - self.mouse-x;
+    moved => {
+        if (root.follows && self.pressed && (BoardState.board-finger || self.pulled > 8px)) {
+            if (!BoardState.board-finger) {
+                BoardState.board-peek();
+                BoardState.board-drag-at = animation-tick();
+            }
+            BoardState.board-finger = true;
+            BoardState.board-snap = false;
+            BoardState.board-pull = clamp(self.pulled, 0, Grid.screen-width);
+        }
+    }
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+            let open = e.kind == PointerEventKind.up && (root.follows
+                ? BoardState.board-finger && BoardState.board-far(self.pulled) && self.pulled > 0 : self.pulled > 48px);
+            BoardState.board-finger = false;
+            BoardState.board-pull = 0;
+            if (open) {
+                if (!root.follows) {
+                    BoardState.board-peek();
+                }
+                Feedback.tap();
+                AppState.page = "board";
+                BoardState.board-edge("board", self.pulled);
+            } else {
+                BoardState.board-edge(self.pulled > 8px ? "short" : "tap", self.pulled);
+            }
+        }
+    }
+}

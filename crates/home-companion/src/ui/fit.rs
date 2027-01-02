@@ -70,6 +70,11 @@ pub fn small_panel() -> bool {
     SMALL.get().is_some()
 }
 
+/// The small layout is the one drawn now.
+pub fn small_now() -> bool {
+    SMALL_NOW.get()
+}
+
 /// This screen's panel is a small one, of `w` x `h` pixels (None: it is not).
 pub fn set_small_panel(size: Option<(u32, u32)>) {
     SMALL.set(size);

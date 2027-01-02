@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Andrea Mattera
 
 //! The background sounds (crate::sounds) as the screen draws them, pure: the widget's page
-//! ([`PADS`] sounds as pads), the Sounds page (all of them, each with its level, the sleep
+//! ([`places`] sounds as pads), the Sounds page (all of them, each with its level, the sleep
 //! timer, All off). The screen's side is ui/screen/sounds_ui.rs.
 //!
 //! The pads never move under the finger: a tap lights or puts out a pad where it is. The ones
@@ -16,13 +16,26 @@ use crate::sounds::Status;
 
 /// Sounds on the widget.
 pub const PADS: usize = 6;
+/// The same in the small layout's column (widget-sounding.slint): room for every sound that can be on.
+pub const PADS_SMALL: usize = 4;
+const _: () = assert!(PADS_SMALL >= crate::sounds::MAX_ON);
+
+/// How many pads the widget has as it is drawn now.
+pub fn places() -> usize {
+    if super::fit::small_now() {
+        PADS_SMALL
+    } else {
+        PADS
+    }
+}
+
 /// The Sounds page's sleep timer, in minutes (a tap on the one lit cancels it).
 pub const TIMER_CHOICES: [u32; 3] = [30, 60, 90];
 
 /// Which sounds the widget's pads are, and in which order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PadOrder {
-    /// The pads' keys, at most [`PADS`].
+    /// The pads' keys, at most as many as the widget has room for ([`places`]).
     pads: Vec<String>,
     /// The user's order (changed from the browser) they were chosen from.
     user: Vec<String>,
@@ -31,29 +44,31 @@ pub struct PadOrder {
 impl PadOrder {
     /// Chosen anew: the sounds on first (each can be turned off from the home), then the
     /// others, both in the user's order.
-    pub fn fresh(s: &Status) -> PadOrder {
+    pub fn fresh(s: &Status, places: usize) -> PadOrder {
         let on = s.sounds.iter().filter(|x| x.on);
         let off = s.sounds.iter().filter(|x| !x.on);
         PadOrder {
-            pads: on.chain(off).take(PADS).map(|x| x.key.clone()).collect(),
+            pads: on.chain(off).take(places).map(|x| x.key.clone()).collect(),
             user: s.sounds.iter().map(|x| x.key.clone()).collect(),
         }
     }
 
     /// The order with a new status while the pads are seen: this one, whatever went on or off
-    /// among them. Chosen anew only when the sounds or the user's order changed, or when a sound
-    /// is on that has no pad (turned on by voice, from the Sounds page): it must be there.
-    pub fn hold(&self, s: &Status) -> PadOrder {
+    /// among them. Chosen anew only when the sounds or the user's order changed, when a sound
+    /// is on that has no pad (turned on by voice, from the Sounds page): it must be there,
+    /// or when the widget has another number of pads (the layout changed).
+    pub fn hold(&self, s: &Status, places: usize) -> PadOrder {
         let same = self.user.iter().eq(s.sounds.iter().map(|x| &x.key));
         let all_there = s
             .sounds
             .iter()
             .filter(|x| x.on)
             .all(|x| self.pads.contains(&x.key));
-        if same && all_there {
+        let room = self.pads.len() == places.min(s.sounds.len());
+        if same && all_there && room {
             self.clone()
         } else {
-            PadOrder::fresh(s)
+            PadOrder::fresh(s, places)
         }
     }
 }
@@ -269,7 +284,7 @@ mod tests {
 
     #[test]
     fn the_widget_has_six_pads_and_says_what_is_on() {
-        let anew = |s: &Status| source(s, &PadOrder::fresh(s), &t);
+        let anew = |s: &Status| source(s, &PadOrder::fresh(s, PADS), &t);
         let s = anew(&status(&["rain", "summer-night"], Some(41 * 60 + 5))).unwrap();
         assert_eq!(s.pads.len(), PADS);
         assert_eq!(
@@ -311,17 +326,17 @@ mod tests {
 
     #[test]
     fn a_tapped_pad_stays_where_it_is() {
-        let order = PadOrder::default().hold(&status(&[], None));
+        let order = PadOrder::default().hold(&status(&[], None), PADS);
         // The third one on: still the third.
         let on = status(&["storm"], None);
-        let held = order.hold(&on);
+        let held = order.hold(&on, PADS);
         assert_eq!(held, order);
         assert_eq!(
             pads(&on, &held),
             ["rain", "fireplace", "STORM", "wind", "waves", "stream"]
         );
         // The pads on screen anew: it goes first.
-        let anew = PadOrder::fresh(&on);
+        let anew = PadOrder::fresh(&on, PADS);
         assert_eq!(
             pads(&on, &anew),
             ["STORM", "rain", "fireplace", "wind", "waves", "stream"]
@@ -329,16 +344,16 @@ mod tests {
         // Off, whoever turned it off: nothing moves.
         let off = status(&[], None);
         assert_eq!(
-            pads(&off, &anew.hold(&off)),
+            pads(&off, &anew.hold(&off, PADS)),
             ["storm", "rain", "fireplace", "wind", "waves", "stream"]
         );
     }
 
     #[test]
     fn a_sound_on_without_a_pad_gets_one() {
-        let order = PadOrder::fresh(&status(&[], None));
+        let order = PadOrder::fresh(&status(&[], None), PADS);
         let s = status(&["storm", "summer-night"], None);
-        let held = order.hold(&s);
+        let held = order.hold(&s, PADS);
         assert_eq!(
             pads(&s, &held),
             [
@@ -352,22 +367,35 @@ mod tests {
         );
         // Off again: its pad stays, until the pads come on screen anew.
         let s = status(&["storm"], None);
-        assert_eq!(held.hold(&s), held);
-        assert!(!pads(&s, &PadOrder::fresh(&s)).contains(&"summer-night".to_string()));
+        assert_eq!(held.hold(&s, PADS), held);
+        assert!(!pads(&s, &PadOrder::fresh(&s, PADS)).contains(&"summer-night".to_string()));
+    }
+
+    #[test]
+    fn four_pads_have_every_sound_that_is_on() {
+        // The fifth and the sixth of the order, turned on elsewhere while the four are seen.
+        let order = PadOrder::fresh(&status(&[], None), PADS_SMALL);
+        let s = status(&["waves", "stream"], None);
+        let held = order.hold(&s, PADS_SMALL);
+        assert_eq!(pads(&s, &held), ["WAVES", "STREAM", "rain", "fireplace"]);
+        // The layout changed: as many as there is room for, the ones on still there.
+        let desk = held.hold(&s, PADS);
+        assert_eq!(pads(&s, &desk).len(), PADS);
+        assert_eq!(desk.hold(&s, PADS_SMALL), held);
     }
 
     #[test]
     fn the_users_order_changed_shows_at_once() {
         let mut s = status(&["storm"], None);
-        let order = PadOrder::fresh(&status(&[], None)).hold(&s);
+        let order = PadOrder::fresh(&status(&[], None), PADS).hold(&s, PADS);
         s.sounds.swap(0, 1);
         assert_eq!(
-            pads(&s, &order.hold(&s)),
+            pads(&s, &order.hold(&s, PADS)),
             ["STORM", "fireplace", "rain", "wind", "waves", "stream"]
         );
         // A sound gone (or new).
         s.sounds.remove(0);
-        assert_eq!(order.hold(&s), PadOrder::fresh(&s));
+        assert_eq!(order.hold(&s, PADS), PadOrder::fresh(&s, PADS));
     }
 
     #[test]

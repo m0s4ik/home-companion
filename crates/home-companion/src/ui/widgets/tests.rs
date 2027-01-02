@@ -901,9 +901,12 @@ fn the_sounds_page_has_its_shapes() {
         timer_minutes: (!on.is_empty()).then_some(30),
     };
     let page = |st: &Status| {
-        let src =
-            crate::ui::sounds_view::source(st, &crate::ui::sounds_view::PadOrder::fresh(st), &t)
-                .unwrap();
+        let src = crate::ui::sounds_view::source(
+            st,
+            &crate::ui::sounds_view::PadOrder::fresh(st, crate::ui::sounds_view::PADS),
+            &t,
+        )
+        .unwrap();
         let s = Sources {
             sounds: Some(&src),
             ..Default::default()
