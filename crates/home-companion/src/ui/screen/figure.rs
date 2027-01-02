@@ -506,6 +506,7 @@ impl<S: Screen> Ui<S> {
         }
         self.sunrise_again();
         self.render_board_widget();
+        self.sounds_pads_fit();
     }
 
     /// Shows a phase: screen state, pose, idle phrase, animation, backlight.

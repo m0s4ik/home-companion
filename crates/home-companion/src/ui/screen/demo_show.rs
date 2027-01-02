@@ -645,9 +645,10 @@ impl<S: Screen> Ui<S> {
         }
         if d.sounds {
             {
+                use super::super::sounds_view;
                 let mut s = self.sounds.borrow_mut();
                 s.status = samples::sounds_status(true);
-                s.order = super::super::sounds_view::PadOrder::fresh(&s.status);
+                s.order = sounds_view::PadOrder::fresh(&s.status, sounds_view::places());
             }
             self.refresh_sounds();
         }

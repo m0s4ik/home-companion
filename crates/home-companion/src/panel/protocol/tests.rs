@@ -271,7 +271,8 @@ impl PanelHost for Host {
             .get()
             .then(|| {
                 let s = self.sounds.borrow();
-                let order = crate::ui::sounds_view::PadOrder::fresh(&s);
+                let order =
+                    crate::ui::sounds_view::PadOrder::fresh(&s, crate::ui::sounds_view::PADS);
                 crate::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
             })
             .flatten();

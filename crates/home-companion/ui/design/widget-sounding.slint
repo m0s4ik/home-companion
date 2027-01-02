@@ -373,6 +373,7 @@ export component WidgetRadio inherits Rectangle {
                 border-color: Theme.line;
                 background: more-key.down ? Theme.line : transparent;
                 add: true;
+                narrow: root.narrow;
                 badge: root.narrow ? 56px : 64px;
                 // Smaller than a station's name: the words are longer in some languages.
                 name-size: 24px;
@@ -518,7 +519,7 @@ export component WidgetSounds inherits Rectangle {
     in property <string> title;
     // The small layout's column (544 px): what was drawn for 760 and more steps back.
     property <bool> narrow: root.width < 640px;
-    // How many pads: the others are on the Sounds page.
+    // How many pads have room, and come (ui/sounds_view.rs, `places`): the others are on the Sounds page.
     property <int> places: root.narrow ? 4 : 6;
     opacity: root.alpha;
     Icon {
@@ -561,7 +562,6 @@ export component WidgetSounds inherits Rectangle {
     }
     for p[i] in root.rows: sound-pad := WidgetKey {
         property <length> w: (root.width - 48px - (root.places - 1) * 12px) / root.places;
-        visible: i < root.places;
         x: 24px + i * (self.w + 12px);
         y: 64px;
         width: self.w;

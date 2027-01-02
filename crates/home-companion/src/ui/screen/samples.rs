@@ -239,7 +239,8 @@ pub fn samples(l: &Locale) -> Samples {
         }),
         sounds: {
             let s = sounds_status(true);
-            let order = crate::ui::sounds_view::PadOrder::fresh(&s);
+            let order =
+                crate::ui::sounds_view::PadOrder::fresh(&s, crate::ui::sounds_view::places());
             crate::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
                 .unwrap_or_default()
         },

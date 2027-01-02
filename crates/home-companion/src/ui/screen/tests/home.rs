@@ -1016,12 +1016,31 @@ fn the_small_homes_tall_cards() {
             top += if c.tall { 200.0 } else { 100.0 };
         }
         let n = cards[i].buttons.row_count();
-        // The buttons are in the card's last 76 px, from its right edge, as wide as they can be up to 300.
-        let each = ((520.0 - 12.0 * (n.max(1) - 1) as f32) / n.max(1) as f32).min(300.0);
-        for b in 0..n {
-            let x = SMALL_END - 12.0 - (n - 1 - b) as f32 * (each + 12.0) - each / 2.0;
-            s.tap(x, top + 188.0 - 44.0);
-            assert_eq!(asked_since(&asked), [format!("{i} {b}")], "{state}");
+        // The buttons are in the card's last 76 px, one after the other to its right edge, each as wide
+        // as its word needs: a finger every 8 px finds them all, in order, none narrower than 64 px.
+        let mut found: Vec<(String, usize)> = Vec::new();
+        for k in 0..65 {
+            s.tap(
+                SMALL_END - 12.0 - 516.0 + 8.0 * k as f32,
+                top + 188.0 - 44.0,
+            );
+            // (Between two of them the camera's card opens its picture.)
+            let of_button = |a: &String| a.starts_with(&format!("{i} "));
+            for a in asked_since(&asked).into_iter().filter(of_button) {
+                match found.last_mut() {
+                    Some((last, hits)) if *last == a => *hits += 1,
+                    _ => found.push((a, 1)),
+                }
+            }
+        }
+        if n > 0 {
+            let all: Vec<_> = (0..n).map(|b| format!("{i} {b}")).collect();
+            let keys: Vec<_> = found.iter().map(|(a, _)| a.clone()).collect();
+            assert_eq!(keys, all, "{state}");
+            assert!(
+                found.iter().all(|(_, hits)| *hits >= 7),
+                "{state}: {found:?}"
+            );
         }
         if n == 0 {
             s.tap(SMALL_END - 60.0, top + 188.0 - 44.0);
@@ -1140,12 +1159,31 @@ fn the_small_homes_widget_sounds() {
     // Four sounds, and no hidden one under a finger; all off.
     let (mut s, asked) = recorded("widget-sounds");
     let (top, k) = (small_widget_top(&s), widget_keys(&s));
-    for (n, k) in k.iter().take(4).enumerate() {
+    assert_eq!(k.len(), 4);
+    for (n, k) in k.iter().enumerate() {
         s.tap(SMALL_X + 24.0 + 127.0 * n as f32 + 57.0, top + 110.0);
         assert_eq!(asked_since(&asked), [format!("toggle {k}")]);
     }
     s.tap(SMALL_END - 80.0, top + 244.0 - 16.0);
     assert_eq!(asked_since(&asked), ["all-off "]);
+    // The sixth sound turned on by voice: among the four at once; six pads while the screen is drawn
+    // in the desk layout, four again after it, and the sound still there.
+    let mut st = samples::sounds_status(false);
+    let sixth = st.sounds[5].key.clone();
+    st.sounds[5].on = true;
+    st.on = 1;
+    s.ui.on_sounds_event(crate::sounds::Event::Status(st));
+    assert_eq!(widget_keys(&s).len(), 4);
+    assert!(widget_keys(&s).contains(&sixth));
+    s.ui.screen.set_dialog("briefing");
+    s.settle();
+    assert!(!s.is_small());
+    assert_eq!(widget_keys(&s).len(), 6);
+    s.ui.screen.set_dialog("");
+    s.settle();
+    assert!(s.is_small());
+    assert_eq!(widget_keys(&s).len(), 4);
+    assert!(widget_keys(&s).contains(&sixth));
 }
 
 #[test]
@@ -1259,7 +1297,7 @@ fn the_small_homes_narrow_keys() {
         (
             "widget-intercom-many",
             &[
-                (174.0, 170.0, "message {first}", "home"),
+                (170.0, 170.0, "message {first}", "home"),
                 (234.0, 170.0, "call {first}", "home"),
                 (440.0, 36.0, "all ", "home"),
             ],

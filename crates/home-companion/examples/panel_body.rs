@@ -940,7 +940,10 @@ impl PanelHost for Demo {
         );
         let sounds = {
             let s = self.sounds.borrow();
-            let order = home_companion::ui::sounds_view::PadOrder::fresh(&s);
+            let order = home_companion::ui::sounds_view::PadOrder::fresh(
+                &s,
+                home_companion::ui::sounds_view::PADS,
+            );
             home_companion::ui::sounds_view::source(&s, &order, &|k| l.text(k).to_string())
         };
         let real = Sources {
