@@ -540,3 +540,233 @@ fn a_station_that_never_played_is_not_the_last_one() {
     drop(ui);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- The small layout (960x480), a finger on the panel's own pixels.
+
+/// What the radio was asked for since the last time.
+fn asked(s: &layout::Small) -> Vec<crate::radio::Command> {
+    s.rx.try_iter()
+        .filter_map(|e| match e {
+            CoreEvent::Ui(UiEvent::Radio(c)) => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tap on a small page, and what it asked of the radio.
+fn asks(s: &mut layout::Small, x: f32, y: f32) -> Vec<crate::radio::Command> {
+    let _ = asked(s);
+    s.tap(x, y);
+    asked(s)
+}
+
+#[test]
+fn small_radio_every_target() {
+    use crate::radio::{Command, Event};
+    let mut s = headless_small("radio");
+    assert!(s.is_small());
+    let page = |s: &layout::Small| s.ui.screen.get_page();
+    let favs = samples::radio_favourites(&s.ui.locale.borrow().clone());
+    // The actions' column, the stop key beside the volume.
+    assert_eq!(asks(&mut s, 872.0, 60.0), [Command::Previous]);
+    assert_eq!(asks(&mut s, 872.0, 216.0), [Command::Toggle]);
+    assert_eq!(asks(&mut s, 872.0, 380.0), [Command::Next]);
+    assert_eq!(asks(&mut s, 768.0, 440.0), [Command::Stop]);
+    // Three favourites and, last, the way to all.
+    for (i, at) in [(390.0, 280.0), (666.0, 280.0), (390.0, 360.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let wanted = Command::PlayStation(favs[i].clone());
+        assert_eq!(asks(&mut s, at.0, at.1), [wanted], "{i}");
+    }
+    s.tap(666.0, 360.0);
+    assert_eq!(page(&s), "stations");
+    assert!(s.is_small());
+    s.tap(290.0, 40.0);
+    assert_eq!(page(&s), "radio");
+    // Sounds has the desk's layout, scaled; its tab Radio comes back here.
+    s.tap(608.0, 40.0);
+    assert_eq!(page(&s), "sounds");
+    assert!(!s.is_small());
+    s.tap(544.0, 38.0);
+    assert_eq!(page(&s), "radio");
+    assert!(s.is_small());
+    // With fewer favourites the way to all comes up in their place.
+    for (n, at) in [
+        (1, (666.0, 280.0)),
+        (2, (390.0, 360.0)),
+        (0, (390.0, 280.0)),
+    ] {
+        s.ui.on_radio_event(Event::Favourites(favs[..n].to_vec()));
+        s.settle();
+        s.tap(at.0, at.1);
+        assert_eq!(page(&s), "stations", "{n} favourites");
+        s.tap(290.0, 40.0);
+    }
+    s.ui.screen.radio().set_radio_back("home".into());
+    s.tap(290.0, 40.0);
+    assert_eq!(page(&s), "home");
+}
+
+#[test]
+fn small_radio_volume_and_timer() {
+    use crate::core::MusicOff;
+    use crate::volume::VolumeRequest;
+    let mut s = headless_small("radio");
+    let volumes = |s: &layout::Small| -> Vec<VolumeRequest> {
+        s.rx.try_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Volume(r) => Some(r),
+                _ => None,
+            })
+            .collect()
+    };
+    let _ = volumes(&s);
+    // The bar: x 256..720. A quarter of it, then a drag to three.
+    s.tap(372.0, 440.0);
+    assert_eq!(volumes(&s), [VolumeRequest::Set(25)]);
+    s.drag((372.0, 440.0), (604.0, 440.0));
+    assert_eq!(volumes(&s).last(), Some(&VolumeRequest::Set(75)));
+    // The choices; while one is set, what is left takes their place, and gives it back.
+    let timers = |s: &layout::Small| -> Vec<Option<u32>> {
+        s.rx.try_iter()
+            .filter_map(|e| match e {
+                CoreEvent::Ui(UiEvent::MusicTimer(m)) => Some(m),
+                _ => None,
+            })
+            .collect()
+    };
+    for (x, minutes) in [(468.0, 30), (540.0, 60), (612.0, 90)] {
+        s.tap(x, 204.0);
+        assert_eq!(timers(&s), [Some(minutes)]);
+    }
+    s.ui.show_music_timer(Some(MusicOff {
+        minutes: 60,
+        left: 42,
+    }));
+    s.settle();
+    s.tap(540.0, 204.0);
+    assert_eq!(timers(&s), [None]);
+    s.ui.show_music_timer(None);
+    s.settle();
+    s.tap(540.0, 204.0);
+    assert_eq!(timers(&s), [Some(60)]);
+}
+
+/// Nothing to play: a station is asked for by voice, or chosen.
+#[test]
+fn small_radio_empty() {
+    let mut s = headless_small("radio-empty");
+    assert!(s.is_small());
+    assert_eq!(asks(&mut s, 872.0, 380.0), []);
+    s.tap(872.0, 216.0);
+    let talk = |e| matches!(e, CoreEvent::Ui(UiEvent::Talk));
+    assert!(s.rx.try_iter().any(talk));
+    // (Out of the conversation that the tap began, which the core would.)
+    s.tap(390.0, 280.0);
+    assert_eq!(s.ui.screen.get_page(), "stations");
+    // On a list to choose from.
+    assert_eq!(s.ui.screen.radio().get_stations_chosen(), 1);
+}
+
+#[test]
+fn small_stations_every_target() {
+    use crate::radio::{Command, DirError, Event, Query, Refusal};
+    let mut s = headless_small("stations");
+    assert!(s.is_small());
+    let page = |s: &layout::Small| s.ui.screen.get_page();
+    let list = samples::radio_list(&s.ui.locale.borrow().clone());
+    let play = |i: usize| vec![Command::PlayStation(list[i].clone())];
+    // The boxes, two a row; their hearts.
+    assert_eq!(asks(&mut s, 380.0, 190.0), play(0));
+    assert_eq!(asks(&mut s, 650.0, 190.0), play(1));
+    assert_eq!(asks(&mut s, 380.0, 290.0), play(2));
+    let gone = Command::RemoveFavourite(list[0].key().into());
+    assert_eq!(asks(&mut s, 492.0, 192.0), [gone]);
+    let kept = Command::AddFavourite(list[1].clone());
+    assert_eq!(asks(&mut s, 768.0, 192.0), [kept]);
+    // Scrolled to its end, the last of the seven has come up; a drag plays nothing.
+    let _ = asked(&s);
+    s.drag((400.0, 420.0), (400.0, 200.0));
+    s.settle();
+    assert_eq!(asked(&s), []);
+    assert_eq!(asks(&mut s, 380.0, 420.0), play(6));
+    // The news, and back.
+    s.tap(872.0, 60.0);
+    assert_eq!(page(&s), "news");
+    assert!(s.is_small());
+    s.tap(290.0, 40.0);
+    assert_eq!(page(&s), "stations");
+    // By voice.
+    s.tap(872.0, 216.0);
+    let talk = |e| matches!(e, CoreEvent::Ui(UiEvent::Talk));
+    assert!(s.rx.try_iter().any(talk));
+    // The lists: the first one in view, then one that was past the edge.
+    s.tap(300.0, 108.0);
+    assert_eq!(s.ui.screen.radio().get_stations_chosen(), 0);
+    s.drag((700.0, 108.0), (300.0, 108.0));
+    s.settle();
+    s.tap(700.0, 108.0);
+    let far = s.ui.screen.radio().get_stations_chosen();
+    assert!(far > 4, "{far}");
+    // No network: asked again, by its key in the middle.
+    let search = asked(&s).pop();
+    let Some(Command::Search { request, query, .. }) = search else {
+        panic!("{search:?}")
+    };
+    s.ui.on_radio_event(Event::List {
+        request,
+        query,
+        result: Err(DirError::Unreachable("down".into())),
+    });
+    s.settle();
+    assert_eq!(s.ui.screen.radio().get_stations_state(), "offline");
+    let again = asks(&mut s, 528.0, 366.0);
+    let [Command::Search { request, .. }] = again[..] else {
+        panic!("{again:?}")
+    };
+    s.ui.on_radio_event(Event::List {
+        request,
+        query: Query::Tag("pop".into()),
+        result: Ok(list.clone()),
+    });
+    // What it refused is over the list, for a moment.
+    s.ui.on_radio_event(Event::Refused(Refusal::FavouritesFull));
+    s.settle();
+    assert!(!s.ui.screen.radio().get_radio_notice().is_empty());
+}
+
+#[test]
+fn small_news_every_target() {
+    use crate::radio::{Command, Event};
+    let mut s = headless_small("news");
+    assert!(s.is_small());
+    let rows = s.ui.screen.radio().get_news_rows();
+    let key = |i: usize| slint::Model::row_data(&rows, i).unwrap().key.to_string();
+    let chosen = |got: Vec<Command>| match &got[..] {
+        [Command::NewsSource(n)] => n.key.clone(),
+        _ => panic!("{got:?}"),
+    };
+    for i in [0, 1, 3] {
+        let got = asks(&mut s, 400.0, 174.0 + 68.0 * i as f32);
+        assert_eq!(chosen(got), key(i));
+    }
+    // To the end of the list: its last row is whole over the bottom.
+    let _ = asked(&s);
+    for _ in 0..3 {
+        s.drag((400.0, 440.0), (400.0, 180.0));
+        s.settle();
+    }
+    assert_eq!(asked(&s), []);
+    let last = slint::Model::row_count(&rows) - 1;
+    assert_eq!(chosen(asks(&mut s, 400.0, 436.0)), key(last));
+    // Listen, and Stop in its place.
+    assert_eq!(asks(&mut s, 872.0, 216.0), [Command::News]);
+    let news = samples::news_status(&s.ui.locale.borrow().clone());
+    s.ui.on_radio_event(Event::Status(news));
+    s.settle();
+    assert_eq!(asks(&mut s, 872.0, 216.0), [Command::Stop]);
+    s.tap(290.0, 40.0);
+    assert_eq!(s.ui.screen.get_page(), "stations");
+}

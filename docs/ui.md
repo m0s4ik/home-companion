@@ -425,6 +425,13 @@ its ring and the gold fill) and No stays a target that wins.
   the browser panel first, then the language's, then the others with their language; "about 3 min"), and at the bottom
   **Listen**, or **Stop** with the bulletin's title while it is on (after it "from 14:06 yesterday", for one more than six
   hours old). It stays as Radio and Stations do.
+- **The radio's pages on a small panel** (`layouts/small/radio.slint`, in preview). Radio: the tile 120, the name 40,
+  what it plays 24, the music's timer (while it is set, what is left takes the place of the choices: there is no room
+  for both), the first three favourites and "All stations" in cells of 72 px, the volume bar and stop; previous,
+  play/pause and next are the action rail. Without any station the gold action is Talk. Stations: the lists in a line,
+  the stations in two columns of boxes with the heart (no second line; the name goes from 24 to 20, then over the
+  initials, before a word would break: `longest_word`); News bulletin and Talk in the rail. News bulletin: a column of 68 px rows, Listen or
+  Stop in the rail, and while it is on its title where the hint was. The tab Sounds opens the desk's page, scaled.
 - **Screen mirroring** (AirPlay from a phone or a tablet, `page == "mirror"`, `crates/home-companion/src/ui/mirror.rs`):
   opens by itself when a session starts (over any page; Home Assistant's view and the control centre close) and
   closes back to that page when it ends. The sender's video centred on the character's background, as large as it

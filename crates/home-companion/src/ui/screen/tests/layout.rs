@@ -25,6 +25,8 @@ pub(in crate::ui::screen) struct Small {
     window: Rc<MinimalSoftwareWindow>,
     out: Output,
     dir: PathBuf,
+    /// What it sends to the core.
+    pub rx: std::sync::mpsc::Receiver<CoreEvent>,
 }
 
 impl Drop for Small {
@@ -51,7 +53,7 @@ impl Small {
         let demo = Demo::parse(state);
         assert!(demo.is_some(), "{state}");
         let name = format!("small-{state}-{layout}-{:?}", std::thread::current().id());
-        let (ui, dir, _) = headless_ui_on(p.screen, &name, alfred, false, true, demo, |_| {});
+        let (ui, dir, rx) = headless_ui_on(p.screen, &name, alfred, false, true, demo, |_| {});
         ComponentHandle::show(&ui.screen).unwrap();
         window.set_size(out.window_size());
         let mut small = Small {
@@ -59,6 +61,7 @@ impl Small {
             window,
             out,
             dir,
+            rx,
         };
         small.settle();
         small
@@ -134,6 +137,23 @@ impl Small {
     pub fn tap(&mut self, x: f32, y: f32) {
         self.press((x, y));
         self.lift((x, y));
+        self.round();
+    }
+
+    /// A finger from a pixel of the panel to another, without haste.
+    pub fn drag(&mut self, from: (f32, f32), to: (f32, f32)) {
+        const STEPS: u8 = 20;
+        self.press(from);
+        for n in 1..=STEPS {
+            let part = f32::from(n) / f32::from(STEPS);
+            let at = (
+                from.0 + (to.0 - from.0) * part,
+                from.1 + (to.1 - from.1) * part,
+            );
+            self.finger(at, |position| WindowEvent::PointerMoved { position });
+            self.round();
+        }
+        self.lift(to);
         self.round();
     }
 }
