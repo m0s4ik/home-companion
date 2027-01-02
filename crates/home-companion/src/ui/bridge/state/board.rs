@@ -68,6 +68,11 @@ macro_rules! methods {
                 state.set_widget_tiles(model!(rows));
             }
         }
+        fn set_widget_beside_tiles(&self, tiles: &[board::draw::TileDraw]) {
+            let rows: Vec<$m::BoardTileData> = board_tiles(tiles);
+            self.global::<$m::BoardState>()
+                .set_widget_beside_tiles(model!(rows));
+        }
         fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static) {
             self.global::<$m::BoardState>()
                 .on_board_tapped(move |w, i| f(w.into(), i))

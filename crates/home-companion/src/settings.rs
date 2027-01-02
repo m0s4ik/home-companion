@@ -431,6 +431,15 @@ impl Settings {
         self.save_logged("home_compact", on.into());
     }
 
+    /// Settings → Screen → Home → "Without the big buttons": a touch on the character talks; off by default.
+    pub fn home_bare(&self) -> bool {
+        self.flag("home_bare").unwrap_or(false)
+    }
+
+    pub fn save_home_bare(&self, on: bool) {
+        self.save_logged("home_bare", on.into());
+    }
+
     /// Settings → "Conversation mode": after every spoken answer the microphone opens again for
     /// a few seconds without the wake word (core.rs, `[conversation]` of the configuration);
     /// off by default.

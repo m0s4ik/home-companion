@@ -389,14 +389,7 @@ impl<S: Screen> Ui<S> {
             "page" => t.pages().get(t.page).copied().map(Place::Page),
             "widget" => {
                 let p = self.widget.borrow().page()?;
-                if p.kind != WidgetKind::Custom {
-                    return None;
-                }
-                t.board
-                    .widgets
-                    .iter()
-                    .position(|c| board::widget_number(&c.id) == Some(p.n))
-                    .map(Place::Widget)
+                self.widget_canvas(p).map(Place::Widget)
             }
             _ => None,
         }
@@ -528,9 +521,15 @@ impl<S: Screen> Ui<S> {
 
     /// The custom widget's tiles, when its page is the one of the turn on screen.
     pub(super) fn render_board_widget(&self) {
-        let Some(Place::Widget(i)) = self.board_place("widget") else {
-            return;
-        };
+        let page = self.widget.borrow().page();
+        if let Some(tiles) = page.and_then(|p| self.widget_tiles(p)) {
+            self.screen.set_widget_tiles(&tiles);
+        }
+    }
+
+    /// The tiles of a custom page of the widget, as its slots draw them.
+    fn widget_tiles(&self, page: widgets::Page) -> Option<Vec<draw::TileDraw>> {
+        let i = self.widget_canvas(page)?;
         let line = self.widget.borrow().slots() <= 1;
         let t = self.tile_board.borrow();
         let l = self.locale.borrow();
@@ -538,8 +537,28 @@ impl<S: Screen> Ui<S> {
         let curves = self.ha_curves.borrow();
         let v = views(&t, &t.board.widgets[i], &curves, &w, Instant::now());
         let cells = if line { draw::LINE } else { draw::widget() };
-        self.screen
-            .set_widget_tiles(&draw::draws(&v, cells, &t.icons, line));
+        Some(draw::draws(&v, cells, &t.icons, line))
+    }
+
+    /// The canvas of a custom page of the widget.
+    fn widget_canvas(&self, page: widgets::Page) -> Option<usize> {
+        if page.kind != WidgetKind::Custom {
+            return None;
+        }
+        let t = self.tile_board.borrow();
+        t.board
+            .widgets
+            .iter()
+            .position(|c| board::widget_number(&c.id) == Some(page.n))
+    }
+
+    /// The page a finger drags in beside the widget's own (None: there is no other).
+    pub(super) fn show_widget_beside(&self, s: Option<&widgets::Shown>) {
+        let page = s.and_then(|s| s.view.as_ref()).map(|v| v.page());
+        if let Some(tiles) = page.and_then(|p| self.widget_tiles(p)) {
+            self.screen.set_widget_beside_tiles(&tiles);
+        }
+        self.screen.set_widget_beside(s);
     }
 
     /// The widget changed page (or size): its tiles if it is a custom one.

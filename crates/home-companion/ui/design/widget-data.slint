@@ -32,3 +32,16 @@ export struct WeatherHero {
     // Under the sentence, small: "Oggi tra 8° e 15°" ("" unknown).
     range: string,
 }
+
+// A page of the widget, whole (ui/widgets.rs WidgetView): the one beside the page on screen, while a finger
+// drags them across.
+export struct WidgetFace {
+    kind: string,
+    title: string,
+    aside: string,
+    rows: [WidgetRow],
+    columns: bool,
+    hero: WeatherHero,
+    live: WidgetRow,
+    live-shown: bool,
+}

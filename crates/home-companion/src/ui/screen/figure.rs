@@ -1028,7 +1028,7 @@ const LAZY_CLIPS: [&[&str]; 5] = [
 ];
 
 /// The settings pages: Settings and the pages under it.
-const SETTINGS_PAGES: [&str; 12] = [
+const SETTINGS_PAGES: [&str; 13] = [
     "settings",
     "voice",
     "volume",
@@ -1036,6 +1036,7 @@ const SETTINGS_PAGES: [&str; 12] = [
     "advanced",
     "language",
     "screen",
+    "home-look",
     "panel",
     "update",
     UPDATING,

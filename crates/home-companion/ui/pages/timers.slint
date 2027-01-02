@@ -39,7 +39,7 @@ export component TimersPage inherits Rectangle {
 
 // The undo chip after a timer or an alarm was removed (5 s), above the action band.
 export component UndoChip inherits Rectangle {
-    x: Grid.col-cx - self.width / 2;
+    x: (AppState.desk-page == "home" ? Grid.home-cx : Grid.col-cx) - self.width / 2;
     y: Layout.small ? 400px : 560px;
     width: undo-label.preferred-width + 200px;
     height: 64px;

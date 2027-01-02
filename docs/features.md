@@ -10,7 +10,8 @@ Alfred on a third of the screen; next to him the clock, the date and Home Assist
 thing that matters now: a due reminder, the running timers, the next alarm, the next calendar event, what AirPlay is
 playing, a mirrored screen to go back to. When somebody rings, an [automation](automations.md) puts the door's camera
 on a card, and a touch shows it full page. Below: **HA**, **Talk** and **More**. A tap on the weather opens the
-forecast. Settings → Screen has a compact home, with room for a fourth card.
+forecast. Settings → Screen → Home has a compact home, with room for a fourth card, and one **without the big
+buttons**: touch Alfred to talk, and the cards take the room; a picture shows how it becomes before you leave the page.
 
 **Cards from your automations** (buttons, doorbell and urgent in preview): a card can ask for an answer with up to three buttons ("Taken out", "In an hour"): the touch goes back to your automation. It can
 ring like a doorbell, or be **urgent**: then it wakes the screen and is heard at night and with do not disturb on too, once a minute

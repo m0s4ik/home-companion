@@ -237,6 +237,8 @@ impl<S: Screen> Ui<S> {
     /// it does comes before the next one starts.
     pub fn press_starts(&self, remote: bool) {
         self.remote.borrow_mut().pressing = remote;
+        self.press_woke
+            .set(self.desk.borrow().night_shown || self.motion.borrow().awake.is_asleep());
     }
 
     /// What was just pressed was pressed from the browser.
@@ -513,6 +515,7 @@ const REMOTE_PAGES: &[(&str, Option<&str>)] = &[
     ("language", None),
     ("volume", None),
     ("screen", None),
+    ("home-look", None),
     ("advanced", None),
     ("widgets", None),
     ("poses", None),

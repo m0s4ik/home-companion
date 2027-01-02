@@ -144,6 +144,7 @@ pub const ITEMS: &[Item] = &[
             step: 1,
         },
     )),
+    on_panel(item("home_bare", "home_bare", "screen", Kind::Bool)),
     on_panel(item("home_compact", "home_compact", "screen", Kind::Bool)),
     on_panel(item("widgets", "widgets_pages", "widgets", Kind::Multi)),
     on_panel(item(
@@ -223,6 +224,7 @@ pub const PANEL_KEYS: &[&str] = &[
     "night_on",
     "night_start",
     "night_end",
+    "home_bare",
     "home_compact",
     "widgets",
     "widgets_every",
@@ -260,6 +262,7 @@ pub enum Change {
     /// How the alarms wake somebody (on the screen only, by the alarms).
     Alarms(crate::alarms::Manner),
     HomeCompact(bool),
+    HomeBare(bool),
     Language(String),
     Volume(u8),
     /// His voice, in steps from the volume.
@@ -476,6 +479,7 @@ pub fn get(host: &dyn Host, key: &str) -> Option<Value> {
         "night_start" => int(s.night().1 as i64),
         "night_end" => int(s.night().2 as i64),
         "home_compact" => json!(s.home_compact()),
+        "home_bare" => json!(s.home_bare()),
         "language" => json!(s.language()?),
         "volume" => int(s.volume()? as i64),
         "voice_offset" => int(s.voice_offset() as i64),
@@ -619,6 +623,7 @@ pub fn change_for(host: &dyn Host, key: &str, value: &Value) -> Result<Change, S
             Change::Night(on, start, end)
         }
         "home_compact" => Change::HomeCompact(v.as_bool().unwrap_or(false)),
+        "home_bare" => Change::HomeBare(v.as_bool().unwrap_or(false)),
         "language" => Change::Language(v.as_str().unwrap_or_default().to_string()),
         "volume" => Change::Volume(v.as_i64().unwrap_or(0) as u8),
         "voice_offset" => Change::VoiceOffset(v.as_i64().unwrap_or(0) as i8),
@@ -684,6 +689,7 @@ pub fn save(s: &Settings, change: &Change) {
         Change::Night(on, start, end) => s.save_night(*on, *start, *end),
         Change::Alarms(m) => s.save_alarms(*m),
         Change::HomeCompact(on) => s.save_home_compact(*on),
+        Change::HomeBare(on) => s.save_home_bare(*on),
         Change::Language(code) => s.save_language(code),
         Change::Volume(p) => s.save_volume(*p),
         Change::VoiceOffset(steps) => s.save_voice_offset(*steps),
@@ -924,6 +930,7 @@ pub(crate) mod tests {
             ("night_start", json!(22), Change::Night(false, 22, 7)),
             ("night_end", json!(6), Change::Night(false, 22, 6)),
             ("home_compact", json!(true), Change::HomeCompact(true)),
+            ("home_bare", json!(true), Change::HomeBare(true)),
             ("language", json!("it"), Change::Language("it".into())),
             ("volume", json!(35), Change::Volume(35)),
             ("voice_offset", json!(-2), Change::VoiceOffset(-2)),

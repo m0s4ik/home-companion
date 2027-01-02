@@ -470,6 +470,9 @@ pub struct Ui<S: Screen> {
     ha_keep: Cell<Option<Instant>>,
     /// Settings → Screen → "Home compatta" (the clock higher, four cards).
     home_compact: Cell<bool>,
+    home_bare: Cell<bool>,
+    /// The press under way found the night or a dark screen: it is the one that wakes.
+    press_woke: Cell<bool>,
     /// The home's widget (widgets.rs): its turn, the pages that are on (none: no widget, the
     /// home as before), the interval of the turn (None: by hand only).
     widget: RefCell<Band>,
@@ -685,6 +688,10 @@ impl<S: Screen> Ui<S> {
             Some(d) => d.compact,
             None => settings.as_ref().is_some_and(Settings::home_compact),
         };
+        let bare = match &opts.demo {
+            Some(d) => d.bare,
+            None => settings.as_ref().is_some_and(Settings::home_bare),
+        };
         // The widget's pages and interval (Settings → Widgets); the demos: all, 20 s.
         let (widget_on, widget_every) = match (&opts.demo, &settings) {
             (None, Some(s)) => s.widgets(),
@@ -833,6 +840,8 @@ impl<S: Screen> Ui<S> {
             usage_asked: Cell::new(None),
             ha_keep: Cell::new(None),
             home_compact: Cell::new(compact),
+            home_bare: Cell::new(bare),
+            press_woke: Cell::new(false),
             widget: RefCell::new(Band::new(Instant::now())),
             widget_on: RefCell::new(widget_on),
             widget_order: RefCell::new(widget_order),
@@ -1031,13 +1040,18 @@ impl<S: Screen> Ui<S> {
         let _ = self.core.send(CoreEvent::Ui(e));
     }
 
-    /// The home's cards: three, four on the compact home (which a small panel has not).
+    /// The home's cards: three, four on the compact home; one more in the place of the big
+    /// buttons. A small panel has three: it has no compact home, and its buttons are at the side.
     fn max_cards(&self) -> usize {
-        if self.home_compact.get() && !super::fit::small_panel() {
+        if super::fit::small_panel() {
+            return cards::MAX_CARDS;
+        }
+        let n = if self.home_compact.get() {
             cards::MAX_CARDS_COMPACT
         } else {
             cards::MAX_CARDS
-        }
+        };
+        n + usize::from(self.home_bare.get())
     }
 
     /// New animations, the start-up timeout; then [`Ui::step`]. Called every 20 ms.

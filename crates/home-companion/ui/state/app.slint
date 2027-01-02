@@ -124,6 +124,8 @@ export global AppState {
     callback talk-clicked();
     // A tap on the character (wakes the screen; on the device any touch does).
     callback character-touched();
+    // A tap on the character of the home without its big buttons: to talk.
+    callback character-tapped();
     callback home-assistant-clicked();
     callback stop-clicked();
     // "Falso allarme": stopped, and the wake word's audio kept as a mistake (to train it).

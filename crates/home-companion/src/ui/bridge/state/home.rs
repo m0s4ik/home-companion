@@ -64,50 +64,33 @@ macro_rules! methods {
                 state.set_widget_shown(false);
                 return;
             };
-            let rows: Vec<$m::WidgetRow> = v
-                .rows
-                .iter()
-                .map(|r| $m::WidgetRow {
-                    key: r.key.as_str().into(),
-                    left: r.left.as_str().into(),
-                    text: r.text.as_str().into(),
-                    right: r.right.as_str().into(),
-                    note: r.note.as_str().into(),
-                    change: r.change.as_str().into(),
-                    trend: r.trend as i32,
-                    curve: widgets::curve_path(&r.curve).into(),
-                })
-                .collect();
-            state.set_widget_kind(v.kind.key().into());
-            state.set_widget_title(v.title.as_str().into());
-            state.set_widget_aside(v.aside.as_str().into());
-            state.set_widget_rows(model!(rows));
-            state.set_widget_columns(v.columns);
-            let h = v.hero.clone().unwrap_or_default();
-            state.set_widget_hero($m::WeatherHero {
-                shown: v.hero.is_some(),
-                label: h.label.into(),
-                kind: h.kind.into(),
-                temp: h.temp.into(),
-                range: h.range.into(),
-            });
+            let face = widget_face!($m, v);
+            state.set_widget_kind(face.kind);
+            state.set_widget_title(face.title);
+            state.set_widget_aside(face.aside);
+            state.set_widget_rows(face.rows);
+            state.set_widget_columns(face.columns);
+            state.set_widget_hero(face.hero);
             state.set_widget_slots(w.slots as i32);
             state.set_widget_index(w.index as i32);
             state.set_widget_count(w.count as i32);
             state.set_widget_seq(w.seq as i32);
             state.set_widget_tappable(v.kind.tappable(w.slots));
-            let live = v.live.clone().unwrap_or_default();
-            state.set_widget_live_shown(v.live.is_some());
-            state.set_widget_live($m::WidgetRow {
-                key: live.key.into(),
-                left: live.left.into(),
-                text: live.text.into(),
-                right: live.right.into(),
-                note: live.note.into(),
-                trend: live.trend as i32,
-                ..Default::default()
-            });
+            state.set_widget_live_shown(face.live_shown);
+            state.set_widget_live(face.live);
             state.set_widget_shown(true);
+        }
+        fn set_widget_beside(&self, w: Option<&widgets::Shown>) {
+            let state = self.global::<$m::HomeState>();
+            let page = w.and_then(|w| w.view.as_ref().map(|v| (w.index, v)));
+            state.set_widget_beside_shown(page.is_some());
+            if let Some((index, v)) = page {
+                state.set_widget_beside(widget_face!($m, v));
+                state.set_widget_beside_index(index as i32);
+            }
+        }
+        fn on_widget_peeked(&self, f: impl Fn(i32) + 'static) {
+            self.global::<$m::HomeState>().on_widget_peeked(f)
         }
         fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str) {
             let state = self.global::<$m::HomeState>();
@@ -153,6 +136,12 @@ macro_rules! methods {
             self.global::<$m::Grid>()
                 .set_compact(on && !fit::small_panel());
             self.global::<$m::HomeState>().set_home_compact(on);
+        }
+        fn set_home_bare(&self, on: bool) {
+            self.global::<$m::Grid>().set_bare(on);
+        }
+        fn on_home_bare_changed(&self, f: impl Fn(bool) + 'static) {
+            self.global::<$m::HomeState>().on_home_bare_changed(f)
         }
         fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static) {
             self.global::<$m::HomeState>().on_home_compact_changed(f)

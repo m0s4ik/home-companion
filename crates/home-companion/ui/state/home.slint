@@ -3,7 +3,7 @@
 
 // The home: its cards, the widget and the weather line.
 
-import { WeatherHero, WidgetRow } from "../design/widget-data.slint";
+import { WeatherHero, WidgetFace, WidgetRow } from "../design/widget-data.slint";
 import { ForecastRow } from "../design/ha-parts.slint";
 
 // Settings → Widgets: one page of the widget, in the turn's order.
@@ -68,6 +68,13 @@ export global HomeState {
     in property <bool> widget-tappable: true;
     callback widget-tapped();
     callback widget-swiped(int);
+    // A finger started dragging the widget across, towards the next page (+1) or the previous one (-1): Rust puts
+    // that page here. Not shown: there is no other page.
+    callback widget-peeked(int);
+    in property <bool> widget-beside-shown: false;
+    in property <WidgetFace> widget-beside;
+    // Its place in the turn (the dots).
+    in property <int> widget-beside-index: 0;
     // Settings → Widgets: every page in the turn's order with its switch, the interval
     // in seconds (0 = by hand), the Screen page's line.
     in property <[WidgetPage]> widget-pages: [];
@@ -91,4 +98,6 @@ export global HomeState {
     callback ready-dismissed();
     callback message-ok(int);
     callback home-compact-changed(bool);
+    // Settings -> Screen -> Home: without the big buttons (Grid.bare).
+    callback home-bare-changed(bool);
 }

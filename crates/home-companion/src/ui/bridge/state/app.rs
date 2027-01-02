@@ -120,6 +120,12 @@ macro_rules! methods {
                 night_from,
                 night_to,
                 night_hint,
+                home_look,
+                home_look_hint,
+                home_bare,
+                home_bare_on,
+                home_bare_off,
+                home_bare_help,
                 home_compact,
                 false_wake,
                 home_compact_off,
@@ -419,6 +425,9 @@ macro_rules! methods {
         }
         fn on_character_touched(&self, f: impl Fn() + 'static) {
             self.global::<$m::AppState>().on_character_touched(f)
+        }
+        fn on_character_tapped(&self, f: impl Fn() + 'static) {
+            self.global::<$m::AppState>().on_character_tapped(f)
         }
         fn on_stop_clicked(&self, f: impl Fn() + 'static) {
             self.global::<$m::AppState>().on_stop_clicked(f)

@@ -58,6 +58,16 @@ impl<S: Screen> Ui<S> {
                 ui.wake(WakeSource::Touch);
             }
         });
+        let ui = Rc::downgrade(self);
+        self.screen.on_character_tapped(move || {
+            let Some(ui) = ui.upgrade() else { return };
+            // The touch that only lit the screen, or asked the night for the time.
+            if ui.press_woke.get() {
+                return;
+            }
+            let _ = ui.core.send(CoreEvent::Ui(UiEvent::Tap));
+            let _ = ui.core.send(CoreEvent::Ui(UiEvent::Talk));
+        });
         let tx = self.core.clone();
         self.screen.on_stop_clicked(move || {
             let _ = tx.send(CoreEvent::Ui(UiEvent::Stop));

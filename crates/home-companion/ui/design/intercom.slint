@@ -60,7 +60,6 @@ export component IntercomPage inherits Rectangle {
     in property <string> listen;
     in property <string> reply;
     callback action(string, string);
-    callback swiped(int);
     // The small layout's column (544 px): what was drawn for 760 and more steps back.
     property <bool> narrow: root.width < 640px;
     property <bool> alone: root.rows.length == 1 && root.rows[0].note == "alone";
@@ -113,9 +112,6 @@ export component IntercomPage inherits Rectangle {
             act => {
                 root.action("all", "");
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         // Nobody else yet.
         if root.alone: VerticalLayout {
@@ -155,9 +151,6 @@ export component IntercomPage inherits Rectangle {
                 act => {
                     root.action("reply", "");
                 }
-                swiped(d) => {
-                    root.swiped(d);
-                }
             }
             listen-key := IntercomKey {
                 visible: root.last.trend > 0;
@@ -169,9 +162,6 @@ export component IntercomPage inherits Rectangle {
                 text: root.listen;
                 act => {
                     root.action("listen", "");
-                }
-                swiped(d) => {
-                    root.swiped(d);
                 }
             }
             Text {
@@ -241,9 +231,6 @@ export component IntercomPage inherits Rectangle {
                     act => {
                         root.action("message", r.key);
                     }
-                    swiped(d) => {
-                        root.swiped(d);
-                    }
                 }
                 call-key := IntercomKey {
                     x: parent.width - self.width - (area.tall ? 12px : area.close ? 6px : 10px);
@@ -256,9 +243,6 @@ export component IntercomPage inherits Rectangle {
                     text: root.ring;
                     act => {
                         root.action("call", r.key);
-                    }
-                    swiped(d) => {
-                        root.swiped(d);
                     }
                 }
             }
@@ -315,9 +299,6 @@ export component IntercomPage inherits Rectangle {
                     root.action("message", parent.r.key);
                 }
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         second-key := IntercomKey {
             visible: !root.alone || parent.message;
@@ -336,9 +317,6 @@ export component IntercomPage inherits Rectangle {
                 } else {
                     root.action("all", "");
                 }
-            }
-            swiped(d) => {
-                root.swiped(d);
             }
         }
     }

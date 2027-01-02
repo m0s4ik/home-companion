@@ -13,6 +13,7 @@ import { StageState } from "../state/stage.slint";
 
 // The character, 740 px tall (444 on the small layout: StageState.k), centred on the stage, with its lamp and its props. Nothing else is drawn here.
 export component Stage inherits Rectangle {
+    property <bool> home: AppState.desk && AppState.desk-page == "home" && !AppState.night;
     Image {
         // A scene wider than the stage has more room, or is drawn smaller (Rust: ui/stage.rs).
         x: StageState.scene-left + (StageState.character-cx + StageState.pose-dx - StageState.scene-left) * StageState.scene-k - self.width / 2;
@@ -105,16 +106,29 @@ export component Stage inherits Rectangle {
         opacity: self.on ? (self.t < 0.2 ? self.t / 0.2 : 1 - (self.t - 0.2) / 0.8) * 0.8 : 0;
     }
     TouchArea {
+        // (Without a place it would stand in the middle of the screen.)
+        x: 0;
+        y: 0;
         width: Grid.col-x;
         height: Grid.screen-height;
+        property <duration> down-at;
         pointer-event(event) => {
             if (event.kind == PointerEventKind.down) {
+                self.down-at = animation-tick();
                 AppState.character-touched();
             }
         }
+        clicked => {
+            // On the home without its big buttons, this is the one to talk: a tap, not a hand that rests or
+            // passes over a third of the screen.
+            if (Grid.bare && root.home && animation-tick() - self.down-at < 600ms
+                && abs(self.mouse-x - self.pressed-x) <= 48px && abs(self.mouse-y - self.pressed-y) <= 48px) {
+                AppState.character-tapped();
+            }
+        }
     }
-    // A double tap on the mouth opens the settings.
-    if AppState.desk && AppState.desk-page == "home" && !AppState.night: TouchArea {
+    // A double tap on the mouth opens the settings (not where a tap talks).
+    if root.home && !Grid.bare: TouchArea {
         x: StageState.mouth-x;
         y: StageState.mouth-y;
         width: StageState.mouth-width;

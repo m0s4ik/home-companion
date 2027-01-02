@@ -212,6 +212,8 @@ fn settings_model_applies_on_the_screen() {
     set("home_compact", json!(true));
     assert!(ui.home_compact.get());
     assert!(ui.screen.home().get_home_compact());
+    set("home_bare", json!(true));
+    assert!(ui.home_bare.get());
     set("night_start", json!(21));
     set("night_on", json!(false));
     assert_eq!(ui.desk.borrow().night, (false, 21, 7));
@@ -246,6 +248,7 @@ fn settings_model_applies_on_the_screen() {
     ui.flush_settings();
     let saved = Settings::in_dir(&dir);
     assert!(saved.home_compact());
+    assert!(saved.home_bare());
     assert_eq!(saved.night(), (false, 21, 7));
     assert!(saved.conversation_mode());
     assert_eq!(saved.conversation_max(), 5);

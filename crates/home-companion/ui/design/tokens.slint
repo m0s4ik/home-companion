@@ -142,7 +142,14 @@ export global Grid {
     // (Never on a small panel: Rust.)
     in-out property <bool> compact: false;
     out property <length> cards-y: Layout.small ? 176px : self.compact ? 228px : 312px;
-    out property <length> cards-height: self.compact ? 388px : 288px;
+    out property <length> cards-height: (self.compact ? 388px : 288px) + (self.bare && !Layout.small ? 100px : 0px);
+    // The home without its big buttons (Settings -> Screen -> Home): a touch on the character talks, the other two
+    // are small, beside the clock. What the band held goes to the cards, one more; on the small layout, whose
+    // actions are a column, the cards are wider.
+    in-out property <bool> bare: false;
+    out property <length> home-width: self.col-width + (self.bare && Layout.small ? 136px : 0px);
+    out property <length> home-cx: self.col-x + self.home-width / 2;
+    out property <length> corner-size: Layout.small ? 64px : 88px;
     out property <length> page-y: Layout.small ? 80px : 112px;
     out property <length> page-height: Layout.small ? self.screen-height - 88px : 496px;
     out property <length> band-y: self.compact ? 656px : 640px;

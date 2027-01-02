@@ -464,7 +464,6 @@ export component WidgetPanel inherits Rectangle {
     in property <[WidgetRow]> rows;
     in property <bool> columns: false;
     in property <int> slots: 3;
-    in property <int> index: 0;
     in property <int> count: 1;
     in property <int> seq: 0;
     // The weather's big block (with `columns`: the next hours under it, small).
@@ -501,8 +500,9 @@ export component WidgetPanel inherits Rectangle {
     in property <string> intercom-reply: "Reply";
     callback intercom-action(string, string);
     callback tapped();
-    // +1 the next page (a swipe to the left), -1 the previous one.
-    callback swiped(int);
+    // A finger across the board's tiles, and its lift (the other kinds: HomeWidget sees it by itself).
+    callback slide(length);
+    callback slide-end(length);
     width: Grid.col-width;
     property <bool> custom: root.kind == "custom";
     property <bool> radio: root.kind == "radio";
@@ -515,12 +515,12 @@ export component WidgetPanel inherits Rectangle {
         && root.rows[0].note == "invite";
     property <bool> big: root.hero.shown && !root.line;
     property <bool> line: root.slots <= 1;
-    property <bool> dots: root.count > 1 && !root.line;
+    out property <bool> dots: root.count > 1 && !root.line;
     // The fade: `fade` follows `seq` in 180 ms; between two whole numbers the content is
     // partly drawn (0 at the start of the change, 1 at its end and at rest).
     property <float> fade: root.seq;
     animate fade { duration: 180ms; }
-    property <float> alpha: 1 - (ceil(root.fade) - root.fade);
+    out property <float> alpha: 1 - (ceil(root.fade) - root.fade);
     property <image> icon: root.kind == "weather" ? Icons.weather-partly-cloudy-28
         : root.kind == "shopping" ? Icons.cart-28
         : root.kind == "quotes" ? Icons.chart-line-28
@@ -559,12 +559,10 @@ export component WidgetPanel inherits Rectangle {
             sounds: root.sounds;
             title: root.title;
         }
-        // A tap opens the page's own page; a swipe across (more than 48 px) turns it.
+        // A tap opens the page's own page.
         touch := TouchArea {
             clicked => {
-                if (abs(self.mouse-x - self.pressed-x) > 48px) {
-                    root.swiped(self.mouse-x < self.pressed-x ? 1 : -1);
-                } else if (root.tappable) {
+                if (root.tappable && abs(self.mouse-x - self.pressed-x) <= 48px) {
                     Feedback.tap();
                     root.tapped();
                 }
@@ -586,9 +584,6 @@ export component WidgetPanel inherits Rectangle {
             action(a, k) => {
                 root.intercom-action(a, k);
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         if root.radio: WidgetRadio {
             alpha: root.alpha;
@@ -603,9 +598,6 @@ export component WidgetPanel inherits Rectangle {
             radio-add: root.radio-add;
             rows: root.rows;
             sounding: root.sounding;
-            swiped(a) => {
-                root.swiped(a);
-            }
             title: root.title;
         }
         if root.sounds && !root.line: WidgetSounds {
@@ -619,9 +611,6 @@ export component WidgetPanel inherits Rectangle {
             }
             sounds-all: root.sounds-all;
             sounds-all-off: root.sounds-all-off;
-            swiped(a) => {
-                root.swiped(a);
-            }
             title: root.title;
         }
         if root.sounds && root.line && root.rows.length > 0: WidgetSoundsLine {
@@ -630,9 +619,6 @@ export component WidgetPanel inherits Rectangle {
             rows: root.rows;
             sounds-action(a, b) => {
                 root.sounds-action(a, b);
-            }
-            swiped(a) => {
-                root.swiped(a);
             }
         }
         if root.custom: BoardGrid {
@@ -652,24 +638,12 @@ export component WidgetPanel inherits Rectangle {
             level-changed(id, v, done) => {
                 root.tile-level(id, v, done);
             }
-            swiped(d) => {
-                root.swiped(d);
+            slide(dx) => {
+                root.slide(dx);
             }
-        }
-    }
-    if root.dots: Rectangle {
-        x: 0;
-        y: parent.height - 16px;
-        width: parent.width;
-        height: 16px;
-        opacity: root.alpha;
-        for i in root.count: Rectangle {
-            x: (parent.width - root.count * 16px + 10px) / 2 + i * 16px;
-            y: 5px;
-            width: 6px;
-            height: 6px;
-            border-radius: 3px;
-            background: i == root.index ? Theme.accent : Theme.line;
+            slide-end(dx) => {
+                root.slide-end(dx);
+            }
         }
     }
 }

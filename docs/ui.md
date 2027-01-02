@@ -211,7 +211,9 @@ its ring and the gold fill) and No stays a target that wins.
   (another page, Home Assistant's view, a mirrored screen, a conversation, a ring, a reminder full screen, the
   night, the screen off, the control centre, a dialog) and the page stays a whole interval when the home is back.
   The page on screen is a photograph: new data shows when it comes back, or at the minute (no thread ever writes a
-  property: the feeds and Home Assistant's data wait in the screen until then). A swipe across turns it, a tap opens
+  property: the feeds and Home Assistant's data wait in the screen until then). A swipe across turns it: the page follows the
+  finger with the next one beside it (`HomeWidget`, parts/home.slint), goes on past a quarter of the way or with a
+  flick, else comes back (the turn by itself fades); over its keys too, which are not touched. A tap opens
   its own page (Scheduled, Weather, Shopping, the trends, the city, Notes, To check); Now playing and At home
   have none (the widget's window already goes through every row) and do not even press. After either the turn waits a minute. Dots of 6 px, 16 apart, in the band's last 16
   px (the current one `accent`, the others `line`). Not at night.
@@ -368,7 +370,11 @@ its ring and the gold fill) and No stays a target that wins.
   settings.toml, on the screen only).
 - **Volume** (`page == "volume"`, `pages/volume.slint`): the device's volume on the control centre's bar; no volume HUD
   over it.
-- **Screen**: night mode on/off, from, to; the compact home.
+- **Screen**: night mode on/off, from, to; **Home** opens its own page (`home-look`): without the big buttons
+  (`home_bare`, off by default) and the compact home, and under them the home in small as it becomes (`HomePicture`).
+  Without the big buttons a touch on the character talks (and its mouth no longer opens the settings), Home Assistant
+  and More are two small icons beside the clock, and the cards have the room: one more on the desk, wider ones on a
+  small panel.
 - **Advanced** (`page == "advanced"`): what is set once: Music Assistant; Only its own room, with the room or Off; Poses;
   **Suspend {name}** → "Suspend {name}?" / "{name} won't listen or play until you press Vol+ or Vol–. A timer, an alarm or
   a reminder wakes him." Cancel · **Suspend**, only on a device that can be suspended. Their pages go back here.

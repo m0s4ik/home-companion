@@ -22,7 +22,6 @@ export component WidgetRadio inherits Rectangle {
     in property <string> radio-add;
     in property <[WidgetRow]> rows;
     in property <bool> sounding;
-    callback swiped(int);
     in property <string> title;
     // The small layout's column (544 px): what was drawn for 760 and more steps back.
     property <bool> narrow: root.width < 640px;
@@ -112,9 +111,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("previous", "");
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         Icon {
             x: prev-key.x + 14px;
@@ -136,9 +132,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("toggle", "");
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         next-key := WidgetKey {
             x: parent.width - 88px;
@@ -147,9 +140,6 @@ export component WidgetRadio inherits Rectangle {
             height: 64px;
             act => {
                 root.radio-action("next", "");
-            }
-            swiped(d) => {
-                root.swiped(d);
             }
         }
         Icon {
@@ -170,9 +160,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("volume-down", "");
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         vol-up := WidgetKey {
             x: root.width - 24px - 64px;
@@ -181,9 +168,6 @@ export component WidgetRadio inherits Rectangle {
             height: 64px;
             act => {
                 root.radio-action("volume-up", "");
-            }
-            swiped(d) => {
-                root.swiped(d);
             }
         }
         Rectangle {
@@ -246,9 +230,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("play", c.key);
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         if root.rows.length < chips.places: add-key := WidgetKey {
             x: 24px + root.rows.length * (chips.w + 12px);
@@ -285,9 +266,6 @@ export component WidgetRadio inherits Rectangle {
             }
             act => {
                 root.radio-action("add", "");
-            }
-            swiped(d) => {
-                root.swiped(d);
             }
         }
     }
@@ -358,9 +336,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("play", r.key);
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         if self.add: more-key := WidgetKey {
             x: 24px + tiles-area.tw + 12px;
@@ -381,9 +356,6 @@ export component WidgetRadio inherits Rectangle {
             }
             act => {
                 root.radio-action("add", "");
-            }
-            swiped(d) => {
-                root.swiped(d);
             }
         }
     }
@@ -477,9 +449,6 @@ export component WidgetRadio inherits Rectangle {
                     root.radio-action("play", root.rows[0].key);
                 }
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
         if root.live-shown: line-next := WidgetKey {
             x: parent.width - 80px;
@@ -497,9 +466,6 @@ export component WidgetRadio inherits Rectangle {
             act => {
                 root.radio-action("next", "");
             }
-            swiped(d) => {
-                root.swiped(d);
-            }
         }
     }
 }
@@ -515,7 +481,6 @@ export component WidgetSounds inherits Rectangle {
     callback sounds-action(string, string);
     in property <string> sounds-all;
     in property <string> sounds-all-off;
-    callback swiped(int);
     in property <string> title;
     // The small layout's column (544 px): what was drawn for 760 and more steps back.
     property <bool> narrow: root.width < 640px;
@@ -598,9 +563,6 @@ export component WidgetSounds inherits Rectangle {
         act => {
             root.sounds-action("toggle", p.key);
         }
-        swiped(d) => {
-            root.swiped(d);
-        }
     }
     // The foot, 20 px off the bottom: the sleep timer and All off while one is on, else
     // the way to every sound.
@@ -657,9 +619,6 @@ export component WidgetSounds inherits Rectangle {
         act => {
             root.sounds-action("all-off", "");
         }
-        swiped(d) => {
-            root.swiped(d);
-        }
     }
     if !root.live-shown: Rectangle {
         x: 24px;
@@ -691,7 +650,6 @@ export component WidgetSoundsLine inherits Rectangle {
     in property <bool> live-shown;
     in property <[WidgetRow]> rows;
     callback sounds-action(string, string);
-    callback swiped(int);
     opacity: root.alpha;
     Rectangle {
         x: 24px;
@@ -757,9 +715,6 @@ export component WidgetSoundsLine inherits Rectangle {
         }
         act => {
             root.sounds-action("all-off", "");
-        }
-        swiped(d) => {
-            root.swiped(d);
         }
     }
     if !root.live-shown: Icon {

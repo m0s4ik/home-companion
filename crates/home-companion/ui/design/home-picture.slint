@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Andrea Mattera
+
+// The home in small, as its settings make it (Settings -> Screen -> Home): the same places as pages/home.slint
+// and layouts/small/home.slint, moving from one way to the other when a switch is touched.
+
+import { AppState } from "../state/app.slint";
+import { StageState } from "../state/stage.slint";
+import { Icon } from "buttons.slint";
+import { Icons } from "icons.slint";
+import { Fit, Grid, Theme } from "tokens.slint";
+
+component PictureAction inherits Rectangle {
+    in property <image> icon;
+    in property <length> size;
+    in property <bool> gold;
+    in property <bool> shown;
+    width: self.size;
+    height: self.size;
+    border-radius: self.size / 2;
+    border-width: root.gold ? max(1px, 1phx) : 0px;
+    border-color: Theme.accent;
+    background: root.gold ? Theme.accent-deep : transparent;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 260ms; }
+    Icon {
+        width: parent.width / 2;
+        height: self.width;
+        source: root.icon;
+        color: root.gold ? Theme.text : Theme.text-2;
+    }
+}
+
+export component HomePicture inherits Rectangle {
+    // A small panel's home (960x480), else the desk's (1280x800).
+    in property <bool> small;
+    out property <float> ratio: root.small ? 2 : 1.6;
+    property <bool> bare: Grid.bare;
+    property <bool> compact: Grid.compact;
+    // A pixel of the real home, here.
+    property <length> px: root.width / (root.small ? 960 : 1280);
+    property <length> left: root.px * (root.small ? 256 : 424);
+    property <length> column: root.px * (root.small ? (root.bare ? 680 : 544) : 808);
+    animate column { duration: 260ms; easing: ease-out; }
+    property <length> first: root.px * (root.small ? 176 : root.compact ? 228 : 312);
+    animate first { duration: 260ms; easing: ease-out; }
+    property <int> cards: root.small ? 3 : (root.compact ? 4 : 3) + (root.bare ? 1 : 0);
+    height: root.width / root.ratio;
+    border-radius: 20px;
+    border-width: max(1px, 1phx);
+    border-color: Theme.line;
+    background: AppState.character-background;
+    clip: true;
+    Image {
+        height: Fit.snap(root.px * (root.small ? 444 : 740));
+        width: StageState.pose.height > 0 ? Fit.snap(self.height * StageState.pose.width / StageState.pose.height) : 0px;
+        x: (root.left - self.width) / 2;
+        y: root.px * (root.small ? 18 : 30);
+        source: Fit.shown(StageState.pose, self.width, self.height, 0px, true);
+        image-fit: fill;
+    }
+    Text {
+        x: root.left;
+        width: root.column;
+        y: root.px * (root.small ? 0 : root.compact ? -14 : 48);
+        height: root.px * (root.small ? 120 : 194);
+        text: AppState.clock;
+        font-family: "Inter Tnum";
+        font-weight: 300;
+        font-size: root.px * (root.small ? 104 : 160);
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate y { duration: 260ms; easing: ease-out; }
+    }
+    Text {
+        x: root.left;
+        width: root.column;
+        y: root.px * (root.small ? 124 : root.compact ? 172 : 240);
+        height: root.px * 42;
+        text: AppState.date;
+        font-size: root.px * (root.small ? 28 : 34);
+        color: Theme.text-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate y { duration: 260ms; easing: ease-out; }
+    }
+    for n in 5: Rectangle {
+        property <bool> there: n < root.cards;
+        x: root.left;
+        y: root.first + n * 100 * root.px;
+        width: root.column;
+        height: 88 * root.px;
+        border-radius: 20 * root.px;
+        background: Theme.surface;
+        border-width: max(1px, 1phx);
+        border-color: Theme.line;
+        opacity: self.there ? 1 : 0;
+        animate opacity { duration: 260ms; }
+        Rectangle {
+            x: 24 * root.px;
+            width: 40 * root.px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent-deep;
+        }
+        Rectangle {
+            x: 92 * root.px;
+            width: parent.width * (n == 0 ? 0.34 : n == 1 ? 0.5 : n == 2 ? 0.42 : n == 3 ? 0.3 : 0.46);
+            height: 16 * root.px;
+            border-radius: self.height / 2;
+            background: Theme.line;
+        }
+    }
+    // The big buttons: a band at the bottom, or the small home's column.
+    for a[n] in [Icons.view-dashboard-48, Icons.microphone-44, Icons.dots-horizontal-48]: PictureAction {
+        icon: a;
+        gold: n == 1;
+        size: 96 * root.px;
+        shown: !root.bare;
+        x: root.small ? 824 * root.px : (828 + (n - 1) * 200 - 48) * root.px;
+        y: root.small ? (8 + n * 160) * root.px : ((root.compact ? 656 : 640) + 4) * root.px;
+    }
+    // Without them, two small ones beside the clock.
+    for a[n] in [Icons.view-dashboard-48, Icons.dots-horizontal-48]: PictureAction {
+        icon: a;
+        size: (root.small ? 64 : 88) * root.px;
+        shown: root.bare;
+        x: root.left;
+        y: root.small ? (8 + n * 80) * root.px : (32 + n * 96) * root.px;
+    }
+}

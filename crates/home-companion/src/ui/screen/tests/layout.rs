@@ -95,7 +95,7 @@ impl Small {
         }
     }
 
-    fn picture(&mut self) -> Vec<Bgrx> {
+    pub fn picture(&mut self) -> Vec<Bgrx> {
         self.out.back().to_vec()
     }
 
@@ -127,6 +127,12 @@ impl Small {
             position,
             button,
         });
+    }
+
+    /// A finger already down goes to `at`, and the frame after it.
+    pub fn move_to(&mut self, at: (f32, f32)) {
+        self.finger(at, |position| WindowEvent::PointerMoved { position });
+        self.round();
     }
 
     pub fn lift(&self, at: (f32, f32)) {

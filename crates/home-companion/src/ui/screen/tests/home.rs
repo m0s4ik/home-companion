@@ -1091,6 +1091,79 @@ fn the_small_homes_widget_opens_its_pages() {
     }
 }
 
+/// The widget follows a finger, the page beside it coming in; let go too early it comes back, past a quarter of
+/// the way or flicked it goes on. What is under the finger is not touched.
+#[test]
+fn the_widget_follows_the_finger() {
+    let (mut s, asked) = recorded("widget-sounds");
+    let y = small_widget_top(&s) + 110.0;
+    // On a pad.
+    let from = (SMALL_X + 24.0 + 127.0 + 57.0, y);
+    let on = |s: &layout::Small| {
+        let h = s.ui.screen.home();
+        (h.get_widget_kind().to_string(), h.get_widget_index())
+    };
+    let hold = |s: &mut layout::Small, dx: f32| {
+        s.press(from);
+        // Without haste: no flick.
+        for n in 1..=20 {
+            s.move_to((from.0 + dx * n as f32 / 20.0, y));
+        }
+    };
+    let still = s.picture();
+    let start = on(&s);
+    let n = s.ui.screen.home().get_widget_count();
+    assert!(n > 2);
+    for dir in [1, -1] {
+        let to = -dir as f32;
+        // Not far enough: the other page is there beside it, and goes away again.
+        hold(&mut s, 100.0 * to);
+        let h = s.ui.screen.home();
+        assert!(h.get_widget_beside_shown());
+        assert_eq!(h.get_widget_beside_index(), (start.1 + dir).rem_euclid(n));
+        assert_eq!(on(&s), start);
+        assert!(s.picture() != still, "nothing moved");
+        s.lift((from.0 + 100.0 * to, y));
+        s.settle();
+        assert_eq!(on(&s), start);
+        assert!(s.picture() == still, "not back in its place");
+        // Far enough: it stays until the other is in its place, then it is the other.
+        hold(&mut s, 170.0 * to);
+        let kind = s.ui.screen.home().get_widget_beside().kind;
+        s.lift((from.0 + 170.0 * to, y));
+        s.round();
+        assert_eq!(on(&s), start);
+        s.settle();
+        assert_eq!(on(&s), (kind.to_string(), (start.1 + dir).rem_euclid(n)));
+        // And back.
+        hold(&mut s, -170.0 * to);
+        s.lift((from.0 - 170.0 * to, y));
+        s.settle();
+        assert_eq!(on(&s), start);
+    }
+    // There and back under the finger: the side it ends on.
+    s.press(from);
+    s.move_to((from.0 - 60.0, y));
+    s.move_to((from.0 + 60.0, y));
+    let h = s.ui.screen.home();
+    assert_eq!(h.get_widget_beside_index(), (start.1 - 1).rem_euclid(n));
+    s.lift((from.0 + 60.0, y));
+    s.settle();
+    // Two flicks, the second before the first has ended: two pages.
+    let start = on(&s);
+    for _ in 0..2 {
+        s.press(from);
+        s.move_to((from.0 - 30.0, y));
+        s.move_to((from.0 - 60.0, y));
+        s.lift((from.0 - 60.0, y));
+        s.round();
+    }
+    s.settle();
+    assert_eq!(on(&s).1, (start.1 + 2).rem_euclid(n));
+    assert_eq!(asked_since(&asked), [""; 0]);
+    assert_eq!(s.ui.screen.get_page(), "home");
+}
+
 /// A picture of the home whose widget's keys only say what they ask.
 fn recorded(state: &str) -> (layout::Small, Told) {
     use crate::ui::sw;
@@ -1347,4 +1420,103 @@ fn the_small_homes_level() {
     let x = SMALL_X + t.x as f32 * 139.0 + 12.0 + 150.0;
     s.tap(x, top + t.y as f32 * 142.0 + 130.0 - 38.0);
     assert_eq!(asked_since(&asked), [format!("widget {} 62 true", t.id)]);
+}
+
+/// Without the big buttons (Settings → Screen → Home), on both layouts: a touch on the character talks, the other
+/// two are beside the clock, where the buttons were nothing is; the cards have the room.
+#[test]
+fn the_home_without_its_buttons() {
+    use crate::ui::sw;
+    use slint::ComponentHandle;
+    fn listen(w: &sw::CompanionWindow) -> Told {
+        let asked = Told::default();
+        let app = w.global::<sw::AppState>();
+        let a = asked.clone();
+        app.on_talk_clicked(move || a.borrow_mut().push("talk".into()));
+        let a = asked.clone();
+        app.on_character_tapped(move || a.borrow_mut().push("talk".into()));
+        let a = asked.clone();
+        app.on_home_assistant_clicked(move || a.borrow_mut().push("ha".into()));
+        asked
+    }
+    apart(|| {
+        let mut s = headless_small("home-bare");
+        assert!(s.is_small());
+        let asked = listen(&s.ui.screen);
+        // The character, the mouth too; its old place is a card's now.
+        s.tap(125.0, 300.0);
+        s.tap(125.0, 95.0);
+        assert_eq!(asked_since(&asked), ["talk", "talk"]);
+        // Not a hand that rests on it, nor one that passes over.
+        s.press((125.0, 300.0));
+        for _ in 0..60 {
+            s.move_to((125.0, 300.0));
+        }
+        s.lift((125.0, 300.0));
+        s.drag((125.0, 200.0), (125.0, 300.0));
+        assert_eq!(asked_since(&asked), [""; 0]);
+        // Over the clock, where the button was (the line under it is the weather's).
+        s.tap(872.0, 60.0);
+        s.tap(288.0, 40.0);
+        assert_eq!(asked_since(&asked), ["ha"]);
+        s.tap(288.0, 120.0);
+        assert_eq!(s.ui.screen.get_page(), "altro");
+        // On another page the character is only looked at.
+        s.tap(125.0, 300.0);
+        assert_eq!(asked_since(&asked), [""; 0]);
+        assert_eq!(s.ui.max_cards(), cards::MAX_CARDS);
+    });
+    apart(|| {
+        let (ui, dir) = headless_demo("home-bare");
+        let w = &ui.screen;
+        let asked = listen(w);
+        tap_on(w, 212.0, 500.0);
+        tap_on(w, 828.0, 750.0);
+        tap_on(w, 468.0, 76.0);
+        assert_eq!(asked_since(&asked), ["talk", "ha"]);
+        assert_eq!(ui.max_cards(), cards::MAX_CARDS + 1);
+        tap_on(w, 468.0, 172.0);
+        assert_eq!(w.get_page(), "altro");
+        // The buttons again, at once.
+        w.set_page("home");
+        model::set(&*ui, "home_bare", &serde_json::json!(false)).unwrap();
+        tap_on(w, 212.0, 500.0);
+        assert_eq!(asked_since(&asked), [""; 0]);
+        tap_on(w, 828.0, 700.0);
+        assert_eq!(asked_since(&asked), ["talk"]);
+        assert_eq!(ui.max_cards(), cards::MAX_CARDS);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+/// The touch that finds the night or a dark screen only wakes it: the next one talks.
+#[test]
+fn a_touch_that_wakes_does_not_talk() {
+    let (ui, dir, rx) = headless_ui_rx("home-bare-night");
+    ui.end_loading();
+    ui.show(Phase::Home);
+    model::set(&*ui, "home_bare", &serde_json::json!(true)).unwrap();
+    let talks = || {
+        let talk = |e: CoreEvent| matches!(e, CoreEvent::Ui(UiEvent::Talk));
+        rx.try_iter().filter_map(|e| talk(e).then_some(())).count()
+    };
+    let touch = || {
+        tap_on(&ui.screen, 212.0, 500.0);
+        talks()
+    };
+    talks();
+    ui.desk.borrow_mut().night_shown = true;
+    ui.press_starts(false);
+    // (As the wake that comes with the press.)
+    ui.desk.borrow_mut().night_shown = false;
+    assert_eq!(touch(), 0, "the night");
+    ui.press_starts(false);
+    assert_eq!(touch(), 1);
+    ui.sleep();
+    ui.press_starts(false);
+    ui.wake(WakeSource::Touch);
+    assert_eq!(touch(), 0, "the dark screen");
+    ui.press_starts(false);
+    assert_eq!(touch(), 1);
+    let _ = std::fs::remove_dir_all(dir);
 }

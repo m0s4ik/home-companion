@@ -424,17 +424,36 @@ export component Chip inherits Rectangle {
     }
 }
 
-// A control inside the widget (the radio's chips, rows and buttons): a tap acts, a drag across
-// (more than 48 px) still turns the widget, as on the rest of it.
+// An action without its word, small: the home's, when it has no big buttons.
+export component CornerButton inherits Rectangle {
+    in property <image> icon;
+    callback clicked();
+    width: Grid.corner-size;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: touch.pressed ? Theme.surface-2 : transparent;
+    Icon {
+        width: Layout.small ? 36px : 48px;
+        height: self.width;
+        source: root.icon;
+        color: touch.pressed ? Theme.text : Theme.text-2;
+    }
+    touch := TouchArea {
+        clicked => {
+            Feedback.tap();
+            root.clicked();
+        }
+    }
+}
+
+// A control inside the widget (the radio's chips, rows and buttons): a tap acts; a drag across is the
+// widget's (HomeWidget takes the finger away), and where nobody takes it, it does nothing.
 export component WidgetKey inherits Rectangle {
     callback act();
-    callback swiped(int);
     out property <bool> down: touch.pressed;
     touch := TouchArea {
         clicked => {
-            if (abs(self.mouse-x - self.pressed-x) > 48px) {
-                root.swiped(self.mouse-x < self.pressed-x ? 1 : -1);
-            } else {
+            if (abs(self.mouse-x - self.pressed-x) <= 48px) {
                 Feedback.tap();
                 root.act();
             }

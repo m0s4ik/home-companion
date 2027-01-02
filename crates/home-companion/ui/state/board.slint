@@ -22,6 +22,8 @@ export global BoardState {
     in property <bool> board-handle: false;
     // The custom widget's tiles (the page of the turn on screen, when it is one).
     in property <[BoardTileData]> widget-tiles: [];
+    // Those of the page beside it, while a finger drags the widget across.
+    in property <[BoardTileData]> widget-beside-tiles: [];
     // A tile touched ("page" or "widget", its id), a level set (and whether the finger lifted).
     callback board-tapped(string, int);
     // A tile held ("page" or "widget", its id): its controls (the dialog "tile").

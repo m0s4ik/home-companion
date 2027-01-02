@@ -99,7 +99,7 @@ pub struct Shown {
     pub index: usize,
     pub count: usize,
     /// Grows by one at every change of page (the screen fades the new page in), not when only
-    /// the data of the same page changes.
+    /// the data of the same page changes, nor after a swipe (the new page has just slid in).
     pub seq: u32,
 }
 
@@ -341,9 +341,36 @@ impl Band {
         if n < 2 {
             return None;
         }
-        let i = self.position().map_or(0, |i| i as i64);
-        self.take((i + dir.signum() as i64).rem_euclid(n) as usize, now);
+        let seq = self.seq;
+        self.take(self.beside(dir), now);
+        self.seq = seq;
         self.tell().map(|s| self.log(s, Why::Swipe))
+    }
+
+    /// Where in the turn a swipe of `dir` goes from the page on screen.
+    fn beside(&self, dir: i32) -> usize {
+        let n = self.latest.len().max(1) as i64;
+        let i = self.position().map_or(0, |i| i as i64);
+        (i + dir.signum() as i64).rem_euclid(n) as usize
+    }
+
+    /// The page a swipe of `dir` would bring, as it would be shown: drawn beside the one on
+    /// screen while a finger drags them. None: there is no other. The turn waits meanwhile.
+    pub fn peek(&mut self, dir: i32, now: Instant) -> Option<Shown> {
+        self.hold_until = Some(now + HOLD);
+        if self.latest.len() < 2 {
+            return None;
+        }
+        let index = self.beside(dir);
+        let v = &self.latest[index];
+        let turn = self.turns.get(&v.page()).copied().unwrap_or(0);
+        Some(Shown {
+            view: fit(v, self.slots, turn),
+            slots: self.slots,
+            index,
+            count: self.latest.len(),
+            seq: self.seq,
+        })
     }
 
     /// A tap on the widget (it opens the page's own page): the page, and the hold.

@@ -41,6 +41,53 @@ fn update_rows<T: Clone + PartialEq + 'static>(
     is_same
 }
 
+/// A page of the widget in Slint's struct.
+macro_rules! widget_face {
+    ($m:ident, $v:expr) => {{
+        let v: &widgets::WidgetView = $v;
+        let rows: Vec<$m::WidgetRow> = v
+            .rows
+            .iter()
+            .map(|r| $m::WidgetRow {
+                key: r.key.as_str().into(),
+                left: r.left.as_str().into(),
+                text: r.text.as_str().into(),
+                right: r.right.as_str().into(),
+                note: r.note.as_str().into(),
+                change: r.change.as_str().into(),
+                trend: r.trend as i32,
+                curve: widgets::curve_path(&r.curve).into(),
+            })
+            .collect();
+        let h = v.hero.clone().unwrap_or_default();
+        let live = v.live.clone().unwrap_or_default();
+        $m::WidgetFace {
+            kind: v.kind.key().into(),
+            title: v.title.as_str().into(),
+            aside: v.aside.as_str().into(),
+            rows: model!(rows),
+            columns: v.columns,
+            hero: $m::WeatherHero {
+                shown: v.hero.is_some(),
+                label: h.label.into(),
+                kind: h.kind.into(),
+                temp: h.temp.into(),
+                range: h.range.into(),
+            },
+            live_shown: v.live.is_some(),
+            live: $m::WidgetRow {
+                key: live.key.into(),
+                left: live.left.into(),
+                text: live.text.into(),
+                right: live.right.into(),
+                note: live.note.into(),
+                trend: live.trend as i32,
+                ..Default::default()
+            },
+        }
+    }};
+}
+
 /// Two rows of the board are the same tile: same place, kind and name (another page's tile at
 /// the same place is another one).
 macro_rules! same_tile {

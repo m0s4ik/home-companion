@@ -241,6 +241,7 @@ impl<S: Screen> model::Host for Ui<S> {
             "night_start" => json!(start),
             "night_end" => json!(end),
             "home_compact" => json!(self.home_compact.get()),
+            "home_bare" => json!(self.home_bare.get()),
             "wake_sensitivity" => {
                 json!(WakeSensitivity::from_step(self.screen.get_wake_step()).key())
             }
@@ -448,6 +449,12 @@ impl<S: Screen> Ui<S> {
                 self.refresh_desk();
                 self.refresh_volume_more();
                 self.tick_clock();
+            }
+            Change::HomeBare(on) => {
+                self.home_bare.set(on);
+                self.screen.set_home_bare(on);
+                log::info!(event = "home_bare", on = on; "home: {}", if on { "without buttons" } else { "with buttons" });
+                self.refresh_desk();
             }
             Change::HomeCompact(on) => {
                 self.home_compact.set(on);

@@ -8,8 +8,8 @@ import { Icon } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { Fit, Grid, Theme } from "../design/tokens.slint";
-import { BoardEdge, BoardHandle, DateLine, HomeAssistantAction, HomeBand, HomeCards, HomeClock, HomeInvitation,
-    HomeNotice, HomeWidget, MoreAction, NightLine, StartingLine, StartingName, StartingPhrase, TalkAction,
+import { BoardEdge, BoardHandle, DateLine, HomeAssistantAction, HomeAssistantCorner, HomeBand, HomeCards, HomeClock, HomeInvitation,
+    HomeNotice, HomeWidget, MoreAction, MoreCorner, NightLine, StartingLine, StartingName, StartingPhrase, TalkAction,
     WeatherTouch } from "../parts/home.slint";
 import { AppState } from "../state/app.slint";
 import { BoardState } from "../state/board.slint";
@@ -89,20 +89,29 @@ export component HomePage inherits Rectangle {
     // Over the action band.
     if SoundsState.sounds-notice != "": HomeNotice {
         x: Grid.col-cx - self.width / 2;
-        y: Grid.band-y - 72px;
+        y: Grid.band-y + (Grid.bare ? 100px : 0px) - 72px;
     }
 
-    HomeAssistantAction {
+    if !Grid.bare: HomeAssistantAction {
         x: AppState.slot-left;
         y: Grid.band-y;
     }
-    TalkAction {
+    if !Grid.bare: TalkAction {
         x: AppState.slot-mid;
         y: Grid.band-y;
     }
-    MoreAction {
+    if !Grid.bare: MoreAction {
         x: AppState.slot-right;
         y: Grid.band-y;
+    }
+
+    if Grid.bare: HomeAssistantCorner {
+        x: Grid.col-x;
+        y: 32px;
+    }
+    if Grid.bare: MoreCorner {
+        x: Grid.col-x;
+        y: 128px;
     }
 
     if BoardState.board-handle: BoardHandle {

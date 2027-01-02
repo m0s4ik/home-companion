@@ -23,6 +23,8 @@ pub struct Demo {
     pub cards_n: Option<usize>,
     /// The compact home (Settings → Screen).
     pub compact: bool,
+    /// The home without its big buttons (Settings → Screen → Home): a state's name and `-bare`.
+    pub bare: bool,
     /// `--state music-video`: the music page with a 16:9 picture (a video's thumbnail).
     pub music_wide: bool,
     /// `--state music-big|music-ambient|music-inbar`: a layout of the music page to try.
@@ -147,7 +149,7 @@ pub struct Demo {
 }
 
 /// The screens `--state` knows, for the golden screenshots (tools/shoot-golden.sh).
-pub const DEMO_STATES: [&str; 301] = [
+pub const DEMO_STATES: [&str; 311] = [
     "home",
     "cards",
     "cards-setup",
@@ -277,6 +279,16 @@ pub const DEMO_STATES: [&str; 301] = [
     "mic-off-offline",
     "mic-off-speaking",
     "mic-off-compact",
+    "home-look",
+    "home-look-bare",
+    "home-bare",
+    "cards-bare",
+    "mic-off-bare",
+    "widget-bare",
+    "widget-sounds-bare",
+    "widget-radio-bare",
+    "widget-custom-bare",
+    "widget-compact-bare",
     "mic-off-mirror",
     "cord-lit-20",
     "cord-lit-24",
@@ -819,6 +831,11 @@ impl Demo {
                 mic_switch_off: true,
                 phase: Phase::Speaking,
                 ..home.clone()
+            },
+            "home-look" => page("home-look"),
+            _ if s.ends_with("-bare") && DEMO_STATES.contains(&s) => Demo {
+                bare: true,
+                ..Demo::parse(s.strip_suffix("-bare")?)?
             },
             "mic-off-compact" => Demo {
                 mic_switch_off: true,

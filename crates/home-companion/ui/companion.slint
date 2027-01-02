@@ -58,7 +58,7 @@ import { AskDialog, AskPinDialog, DoneChip, DoneDialog, WhyPinDialog } from "pag
 import { NewsPage, RadioPage, StationsPage } from "pages/radio.slint";
 import { NoticePage, RingingPage } from "pages/ringing.slint";
 import { RoomLockPage } from "pages/room-lock.slint";
-import { AdvancedPage, LanguagePage, ScreenPage, SettingsPage, SuspendDialog, VoicePage } from "pages/settings.slint";
+import { AdvancedPage, HomeLookPage, LanguagePage, ScreenPage, SettingsPage, SuspendDialog, VoicePage } from "pages/settings.slint";
 import { ChooseListsPage, ShoppingPage } from "pages/lists.slint";
 import { RecipePage } from "pages/recipe.slint";
 import { SoundsPage } from "pages/sounds.slint";
@@ -365,6 +365,8 @@ export component CompanionWindow inherits Window {
     if AppState.desk && AppState.desk-page == "voice": VoicePage { }
 
     if AppState.desk && AppState.desk-page == "volume": VolumePage { }
+
+    if AppState.desk && AppState.desk-page == "home-look": HomeLookPage { }
 
     if AppState.desk && AppState.desk-page == "advanced": AdvancedPage { }
 

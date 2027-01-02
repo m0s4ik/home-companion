@@ -5,12 +5,12 @@
 // icons, colours, what a touch does), without a place, which pages/home.slint and
 // layouts/small/home.slint give them.
 
-import { BareButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
+import { BareButton, CornerButton, Feedback, Icon, PrimaryButton } from "../design/buttons.slint";
 import { ButtonsCard, InfoCard, NowPlayingCard, TimerCard } from "../design/cards.slint";
 import { HouseCameraCard } from "../design/house-camera.slint";
 import { Icons } from "../design/icons.slint";
 import { SoundsNotice } from "../design/stations.slint";
-import { Fit, Grid, Theme, Type } from "../design/tokens.slint";
+import { Fit, Grid, Layout, Theme, Type } from "../design/tokens.slint";
 import { WidgetPanel } from "../design/widget.slint";
 import { AppState } from "../state/app.slint";
 import { AskState } from "../state/ask.slint";
@@ -145,7 +145,7 @@ export component NightLine inherits HorizontalLayout {
 export component DateLine inherits HorizontalLayout {
     in property <length> size: 34px;
     in property <bool> signs;
-    width: min(self.preferred-width, Grid.col-width);
+    width: min(self.preferred-width, Grid.home-width);
     spacing: 14px;
     Text {
         text: AppState.date;
@@ -223,7 +223,7 @@ export component HomeInvitation inherits Text {
 
 // The cards, the most urgent first: at most three (four on the compact home).
 export component HomeCards inherits VerticalLayout {
-    width: Grid.col-width;
+    width: Grid.home-width;
     height: Grid.cards-height;
     spacing: Grid.card-gap;
     alignment: start;
@@ -379,12 +379,8 @@ export component HomeCards inherits VerticalLayout {
     }
 }
 
-// The widget, in the slots the cards leave free (`HomeBand.widget-y`).
-export component HomeWidget inherits WidgetPanel {
-    // Two sizes only, the same for every page (widgets::size): one line as a card, or
-    // the whole of its slots (three), its content from the top; the dots inside.
-    height: HomeState.widget-slots <= 1 ? Grid.card-height
-        : HomeState.widget-slots * Grid.card-height + (HomeState.widget-slots - 1) * Grid.card-gap;
+// The widget's page on screen.
+component HomeWidgetPage inherits WidgetPanel {
     kind: HomeState.widget-kind;
     title: HomeState.widget-title;
     aside: HomeState.widget-aside;
@@ -392,7 +388,6 @@ export component HomeWidget inherits WidgetPanel {
     columns: HomeState.widget-columns;
     hero: HomeState.widget-hero;
     slots: HomeState.widget-slots;
-    index: HomeState.widget-index;
     count: HomeState.widget-count;
     seq: HomeState.widget-seq;
     tappable: HomeState.widget-tappable;
@@ -475,8 +470,162 @@ export component HomeWidget inherits WidgetPanel {
             AppState.page = "intercom";
         }
     }
-    swiped(d) => {
-        HomeState.widget-swiped(d);
+}
+
+// The widget, in the slots the cards leave free (`HomeBand.widget-y`): its page, and while a finger drags it
+// across the one that comes in beside it, as far apart as the cards. Let go a quarter of the way or flicked, the
+// next page goes on to its place; else this one comes back.
+export component HomeWidget inherits Rectangle {
+    // The finger's drag, then the way to the next page's place or back to 0 (`snap`: put there at once).
+    property <length> slide: 0;
+    property <bool> finger: false;
+    property <bool> snap: false;
+    property <length> shift: root.slide;
+    animate shift {
+        duration: root.finger || root.snap ? 0ms : 260ms;
+        easing: cubic-bezier(0.2, 0.8, 0.2, 1.0);
+    }
+    // When the drag started (a flick), the side a page comes in from (+1 the right) and the change on its way.
+    property <duration> drag-at: 0ms;
+    property <int> side: 0;
+    property <int> turn: 0;
+    property <length> step: root.width + Grid.card-gap;
+    property <bool> moving: root.finger || root.shift != 0;
+    property <bool> beside: root.moving && root.side != 0 && HomeState.widget-beside-shown;
+    width: Grid.home-width;
+    // Two sizes only, the same for every page (widgets::size): one line as a card, or
+    // the whole of its slots (three), its content from the top; the dots inside.
+    height: HomeState.widget-slots <= 1 ? Grid.card-height
+        : HomeState.widget-slots * Grid.card-height + (HomeState.widget-slots - 1) * Grid.card-gap;
+    clip: root.moving;
+    // The next page drawn in place of the slid one, at once.
+    function arrive() {
+        let to = root.turn;
+        root.turn = 0;
+        root.side = 0;
+        root.snap = true;
+        root.slide = 0;
+        HomeState.widget-swiped(to);
+    }
+    function drag(dx: length) {
+        if (!root.finger) {
+            // A second swipe does not wait for the first to end.
+            if (root.turn != 0) {
+                root.arrive();
+            }
+            root.drag-at = animation-tick();
+            root.side = 0;
+            root.finger = true;
+            root.snap = false;
+        }
+        if (dx != 0 && root.side != (dx < 0 ? 1 : -1)) {
+            root.side = dx < 0 ? 1 : -1;
+            HomeState.widget-peeked(root.side);
+        }
+        // Without another page it gives a little, and comes back.
+        root.slide = HomeState.widget-beside-shown ? clamp(dx, -root.step, root.step) : dx / 4;
+    }
+    function drop(dx: length) {
+        if (!root.finger) {
+            return;
+        }
+        root.finger = false;
+        if (HomeState.widget-beside-shown && dx != 0 && root.side == (dx < 0 ? 1 : -1)
+            && (abs(dx) > root.width / 4 || (abs(dx) > 40px && animation-tick() - root.drag-at < 250ms))) {
+            root.slide = -root.side * root.step;
+            root.turn = root.side;
+        } else {
+            root.slide = 0;
+        }
+    }
+    Timer {
+        interval: 260ms;
+        running: root.turn != 0;
+        triggered => {
+            root.arrive();
+        }
+    }
+    swipe := SwipeGestureHandler {
+        property <length> dx: self.current-position.x - self.pressed-position.x;
+        width: parent.width;
+        height: parent.height;
+        // The board's tiles have bars of their own to drag: they say when the finger is not on one.
+        enabled: HomeState.widget-kind != "custom";
+        handle-swipe-left: true;
+        handle-swipe-right: true;
+        moved => {
+            if (self.swiping) {
+                root.drag(self.dx);
+            }
+        }
+        swiped => {
+            root.drop(self.dx);
+        }
+        cancelled => {
+            root.drop(0);
+        }
+        page := HomeWidgetPage {
+            x: root.shift;
+            width: root.width;
+            height: root.height;
+            slide(dx) => {
+                root.drag(dx);
+            }
+            slide-end(dx) => {
+                root.drop(dx);
+            }
+        }
+        // (In the handler too: a second swipe may start on it.)
+        if root.beside: WidgetPanel {
+            x: root.shift + root.side * root.step;
+            width: root.width;
+            height: root.height;
+            kind: HomeState.widget-beside.kind;
+            title: HomeState.widget-beside.title;
+            aside: HomeState.widget-beside.aside;
+            rows: HomeState.widget-beside.rows;
+            columns: HomeState.widget-beside.columns;
+            hero: HomeState.widget-beside.hero;
+            slots: HomeState.widget-slots;
+            count: HomeState.widget-count;
+            tiles: BoardState.widget-beside-tiles;
+            live: HomeState.widget-beside.live;
+            live-shown: HomeState.widget-beside.live-shown;
+            radio-add: AppState.t.radio-add;
+            sounds-all-off: AppState.t.sounds-all-off;
+            sounds-all: AppState.t.sounds-all;
+            intercom-tell-all: AppState.t.intercom-tell-all;
+            intercom-ring: AppState.t.intercom-ring;
+            intercom-leave: AppState.t.intercom-leave;
+            intercom-listen: AppState.t.intercom-listen;
+            intercom-reply: AppState.t.intercom-reply;
+        }
+    }
+    // The dots stay; the lit one goes with the pages.
+    if page.dots: dots := Rectangle {
+        property <length> first: (self.width - HomeState.widget-count * 16px + 10px) / 2;
+        x: 0;
+        y: parent.height - 16px;
+        width: parent.width;
+        height: 16px;
+        opacity: page.alpha;
+        for i in HomeState.widget-count: Rectangle {
+            x: dots.first + i * 16px;
+            y: 5px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: i == HomeState.widget-index && !root.beside ? Theme.accent : Theme.line;
+        }
+        if root.beside: Rectangle {
+            x: dots.first + 16px * (HomeState.widget-index
+                + (HomeState.widget-beside-index - HomeState.widget-index) * abs(root.shift / root.step));
+            y: 5px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.accent;
+        }
     }
 }
 
@@ -507,6 +656,23 @@ export component TalkAction inherits PrimaryButton {
 export component MoreAction inherits BareButton {
     icon: Icons.dots-horizontal-48;
     label: AppState.t.more;
+    clicked => {
+        AppState.page = "altro";
+    }
+}
+
+// The same two without the big buttons (`Grid.bare`): beside the clock, on the character's side. To talk, a touch
+// on the character (pages/stage.slint).
+
+export component HomeAssistantCorner inherits CornerButton {
+    icon: Layout.small ? Icons.view-dashboard-36 : Icons.view-dashboard-48;
+    clicked => {
+        AppState.home-assistant-clicked();
+    }
+}
+
+export component MoreCorner inherits CornerButton {
+    icon: Layout.small ? Icons.dots-horizontal-36 : Icons.dots-horizontal-48;
     clicked => {
         AppState.page = "altro";
     }

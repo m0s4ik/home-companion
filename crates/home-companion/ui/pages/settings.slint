@@ -5,6 +5,7 @@
 
 import { Stepper } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
+import { HomePicture } from "../design/home-picture.slint";
 import { Icons } from "../design/icons.slint";
 import { Group, PageHeader, Row, ScrollFade } from "../design/page.slint";
 import { Fit, Grid, Layout, Theme } from "../design/tokens.slint";
@@ -431,28 +432,83 @@ export component ScreenPage inherits Rectangle {
         color: Theme.text-3;
         wrap: word-wrap;
     }
-    // The home's layout: normal (three cards) or compact (the clock higher, four cards).
+    // How the home is made: a page of its own, which shows it.
     Group {
         x: Grid.col-x;
         y: night-hint.y + night-hint.preferred-height + 24px;
-        // A small panel's home is always the normal one.
-        visible: !Layout.small-panel;
         width: Grid.col-width;
         height: 76px;
         Row {
             y: 0;
             width: parent.width;
             first: true;
-            kind: "toggle";
             icon: Icons.view-dashboard-28;
+            label: AppState.t.home-look;
+            value: Grid.bare ? AppState.t.home-bare-on
+                : Layout.small-panel ? AppState.t.home-bare-off
+                : HomeState.home-compact ? AppState.t.home-compact : AppState.t.home-compact-off;
+            clicked => {
+                AppState.page = "home-look";
+            }
+        }
+    }
+}
+
+// Settings -> Screen -> Home: its two switches, and under them the home as it becomes.
+export component HomeLookPage inherits Rectangle {
+    PageHeader {
+        x: Grid.col-x;
+        y: Grid.header-y;
+        title: AppState.t.home-look;
+        clock: AppState.clock;
+        back => {
+            AppState.page = "screen";
+        }
+    }
+    rows := Group {
+        x: Grid.col-x;
+        y: Grid.page-y + 16px;
+        width: Grid.col-width;
+        // (A small panel's home is never the compact one.)
+        height: Layout.small-panel ? 76px : 2 * 76px;
+        Row {
+            y: 0;
+            width: parent.width;
+            first: true;
+            kind: "toggle";
+            label: AppState.t.home-bare;
+            on: Grid.bare;
+            toggled(v) => {
+                HomeState.home-bare-changed(v);
+            }
+        }
+        if !Layout.small-panel: Row {
+            y: 76px;
+            width: parent.width;
+            kind: "toggle";
             label: AppState.t.home-compact;
-            // How many cards the home shows now.
-            value: HomeState.home-compact ? AppState.t.home-compact-on : AppState.t.home-compact-off;
             on: HomeState.home-compact;
             toggled(v) => {
                 HomeState.home-compact-changed(v);
             }
         }
+    }
+    hint := Text {
+        x: Grid.col-x + 8px;
+        y: rows.y + rows.height + 16px;
+        width: Grid.col-width - 16px;
+        text: Grid.bare ? AppState.t.home-bare-help : AppState.t.home-look-hint;
+        font-size: Fit.text(24px);
+        color: Theme.text-3;
+        wrap: word-wrap;
+    }
+    HomePicture {
+        property <length> top: rows.y + rows.height + 16px + 2 * 32px + 16px;
+        small: Layout.small-panel;
+        // As large as there is room under two lines of words.
+        width: min(Grid.col-width, (Grid.screen-height - self.top - 24px) * self.ratio);
+        x: Grid.col-x + (Grid.col-width - self.width) / 2;
+        y: self.top;
     }
 }
 

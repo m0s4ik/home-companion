@@ -102,6 +102,7 @@ impl<S: Screen> Ui<S> {
     /// What a touch on the home, its cards and its widget does.
     pub(super) fn wire_home(self: &Rc<Self>) {
         self.screen.set_home_compact(self.home_compact.get());
+        self.screen.set_home_bare(self.home_bare.get());
         let ui = Rc::downgrade(self);
         self.screen.on_state_changed(move |app, s| {
             let Some(ui) = ui.upgrade() else { return };
@@ -186,9 +187,22 @@ impl<S: Screen> Ui<S> {
             }
         });
         let ui = Rc::downgrade(self);
+        self.screen.on_widget_peeked(move |dir| {
+            if let Some(ui) = ui.upgrade() {
+                let beside = ui.widget.borrow_mut().peek(dir, Instant::now());
+                ui.show_widget_beside(beside.as_ref());
+            }
+        });
+        let ui = Rc::downgrade(self);
         self.screen.on_home_compact_changed(move |on| {
             if let Some(ui) = ui.upgrade() {
                 model::commit(&*ui, Change::HomeCompact(on));
+            }
+        });
+        let ui = Rc::downgrade(self);
+        self.screen.on_home_bare_changed(move |on| {
+            if let Some(ui) = ui.upgrade() {
+                model::commit(&*ui, Change::HomeBare(on));
             }
         });
     }

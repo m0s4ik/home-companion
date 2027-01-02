@@ -70,6 +70,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_card_action(&self, f: impl Fn(usize, usize) + 'static);
     /// The home's widget (widgets.rs): the page cut to its slots, or none.
     fn set_widget(&self, w: &widgets::Shown);
+    /// The page beside it, while a finger drags the widget across (None: there is no other).
+    fn set_widget_beside(&self, w: Option<&widgets::Shown>);
     /// Settings → Widgets: every page in the turn's order (kind, label, on, the line
     /// under it), the interval in seconds (0 = by hand), and the Screen page's line ("3 on").
     fn set_widget_settings(&self, pages: &[widgets::PageSetting], every: u32, summary: &str);
@@ -78,6 +80,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_widget_tapped(&self, f: impl Fn() + 'static);
     /// +1 the next page, -1 the previous one.
     fn on_widget_swiped(&self, f: impl Fn(i32) + 'static);
+    /// A finger drags the widget towards the next page (+1) or the previous one (-1).
+    fn on_widget_peeked(&self, f: impl Fn(i32) + 'static);
     /// The markets' or the sensors' page: its title, the cards, the sources' credit.
     fn set_trends(&self, title: &str, cards: &[widgets::TrendCard], footer: &str);
     fn get_trends_kind(&self) -> String;
@@ -322,6 +326,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn on_page_changed(&self, f: impl Fn(String) + 'static);
     fn on_talk_clicked(&self, f: impl Fn() + 'static);
     fn on_character_touched(&self, f: impl Fn() + 'static);
+    /// A tap on the character of the home without its big buttons.
+    fn on_character_tapped(&self, f: impl Fn() + 'static);
     fn on_stop_clicked(&self, f: impl Fn() + 'static);
     fn on_false_wake_clicked(&self, f: impl Fn() + 'static);
     fn on_message_ok(&self, f: impl Fn(usize) + 'static);
@@ -477,6 +483,9 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     /// The compact home (the clock higher, four cards) or the normal one.
     fn set_home_compact(&self, on: bool);
     fn on_home_compact_changed(&self, f: impl Fn(bool) + 'static);
+    /// The home without its big buttons (Settings → Screen → Home).
+    fn set_home_bare(&self, on: bool);
+    fn on_home_bare_changed(&self, f: impl Fn(bool) + 'static);
     /// Settings → Volume: his voice and the night's limit.
     fn set_volume_more(&self, v: &VolumeMoreView);
     fn on_volume_voice_step(&self, f: impl Fn(i32) + 'static);
@@ -543,6 +552,8 @@ pub trait Screen: Sized + 'static + webview::CasaScreen {
     fn set_board_handle(&self, on: bool);
     /// The custom widget's tiles.
     fn set_widget_tiles(&self, tiles: &[board::draw::TileDraw]);
+    /// The tiles of the page beside it (`set_widget_beside`).
+    fn set_widget_beside_tiles(&self, tiles: &[board::draw::TileDraw]);
     /// A tile touched: "page" or "widget", its index in its canvas.
     fn on_board_tapped(&self, f: impl Fn(String, i32) + 'static);
     /// A tile held (the same names): its controls.

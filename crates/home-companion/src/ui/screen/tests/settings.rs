@@ -265,6 +265,23 @@ fn the_settings_tile_tells_of_home_assistant() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Settings → Screen → Home: its page, its two switches (one on a small panel), and back.
+#[test]
+fn the_homes_own_settings() {
+    let (ui, dir, _rx) = linked("settings-home-look");
+    let w = &ui.screen;
+    assert_eq!(leads(&ui, "home-look", BACK), "screen");
+    assert_eq!(leads(&ui, "home-look", (1172.0, row(0).1)), "home-look");
+    assert!(ui.home_bare.get());
+    assert!(!ui.home_compact.get());
+    assert_eq!(leads(&ui, "home-look", (1172.0, row(1).1)), "home-look");
+    assert!(ui.home_compact.get());
+    assert_eq!(leads(&ui, "home-look", (1172.0, row(0).1)), "home-look");
+    assert!(!ui.home_bare.get());
+    assert!(w.home().get_home_compact());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const SETTINGS_ROWS: [&str; 8] = [
     "voice", "volume", "screen", "widgets", "panel", "ha", "advanced", "update",
 ];

@@ -90,6 +90,7 @@ const LOCK_PAGES: &[(&str, bool)] = &[
     ("language", false),
     ("volume", false),
     ("screen", false),
+    ("home-look", false),
     ("advanced", false),
     ("widgets", false),
     ("poses", false),
