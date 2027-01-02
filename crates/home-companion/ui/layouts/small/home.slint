@@ -5,75 +5,124 @@
 // Places and sizes only: no colour, no word, no icon or destination chosen from the data (those are in
 // ../../parts/home.slint); tools/check-layout-files.py looks.
 
-import { BareButton, PrimaryButton } from "../../design/buttons.slint";
-import { Icons } from "../../design/icons.slint";
-import { Fit, Grid, Theme, Type } from "../../design/tokens.slint";
-import { AppState } from "../../state/app.slint";
+import { Grid, Type } from "../../design/tokens.slint";
+import { BoardEdge, BoardHandle, DateLine, HomeAssistantAction, HomeBand, HomeCards, HomeClock, HomeInvitation,
+    HomeNotice, HomeWidget, MoreAction, NightLine, StartingLine, StartingName, StartingPhrase, TalkAction,
+    WeatherTouch } from "../../parts/home.slint";
+import { BoardState } from "../../state/board.slint";
 import { HomeState } from "../../state/home.slint";
+import { SoundsState } from "../../state/sounds.slint";
 
 // What of this file is ready: companion.slint (`small-wanted`) draws a page with it only then, else the
 // desk layout's, scaled. To add one, draw it here and put `true`; nothing else has to change. Never
 // anything that depends on `Layout.small` or on the window's size.
 export global SmallHome {
-    // (Until the cards and the widget are drawn here: then `true`.)
-    out property <bool> home: HomeState.cards.length == 0 && !HomeState.widget-shown;
-    out property <bool> night: false;
-    out property <bool> starting: false;
+    out property <bool> home: true;
+    out property <bool> night: true;
+    out property <bool> starting: true;
 }
 
 export component SmallStartingPage inherits Rectangle {
+    StartingName {
+        x: Grid.col-x;
+        y: 150px;
+        width: Grid.col-width;
+    }
+    StartingPhrase {
+        x: Grid.col-x;
+        y: 250px;
+        width: Grid.col-width;
+    }
+    StartingLine {
+        x: Grid.col-cx - self.width / 2;
+        y: 310px;
+    }
 }
 
+// The clock and the line where they are by day.
 export component SmallNightPage inherits Rectangle {
-}
-
-// Home: the time and the date over the contents, the actions in their column.
-export component SmallHomePage inherits Rectangle {
-    Text {
+    HomeClock {
         x: Grid.col-x;
         y: 0;
         width: Grid.col-width;
         height: 120px;
-        text: AppState.clock;
-        font-family: "Inter Tnum";
-        font-size: Fit.text(Type.display);
-        font-weight: 300;
-        letter-spacing: -2px;
-        color: Theme.text;
-        horizontal-alignment: center;
         vertical-alignment: center;
+        night: true;
     }
-    Text {
-        x: Grid.col-x;
+    NightLine {
+        x: Grid.col-cx - self.width / 2;
         y: 124px;
-        width: Grid.col-width;
         height: 40px;
-        text: AppState.date;
-        font-size: Fit.text(Type.body);
-        color: Theme.text-2;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+        size: Type.body;
+        signs: true;
     }
-    BareButton {
+}
+
+// Home: the time and the date over the cards and the widget, the actions in their column.
+export component SmallHomePage inherits Rectangle {
+    HomeClock {
+        x: Grid.col-x;
+        y: 0;
+        width: Grid.col-width;
+        height: 120px;
+        vertical-alignment: center;
+    }
+    DateLine {
+        x: Grid.col-cx - self.width / 2;
+        y: 124px;
+        height: 40px;
+        size: Type.body;
+        signs: true;
+    }
+    if HomeState.weather-shown: WeatherTouch {
+        x: Grid.col-x;
+        y: 112px;
+        width: Grid.col-width;
+        height: Grid.touch-min;
+    }
+    if HomeBand.idle: HomeInvitation {
+        x: Grid.col-x;
+        y: Grid.cards-y;
+        width: Grid.col-width;
+        height: Grid.cards-height;
+    }
+    if HomeBand.cards: HomeCards {
+        x: Grid.col-x;
+        y: Grid.cards-y;
+    }
+    if HomeBand.widget: HomeWidget {
+        x: Grid.col-x;
+        y: HomeBand.widget-y;
+    }
+    // Over the last card.
+    if SoundsState.sounds-notice != "": HomeNotice {
+        x: Grid.col-cx - self.width / 2;
+        y: 404px;
+    }
+
+    HomeAssistantAction {
         x: Grid.rail-x;
         y: 0;
-        icon: Icons.view-dashboard-48;
-        label: AppState.t.ha-short;
-        clicked => { AppState.home-assistant-clicked(); }
     }
-    PrimaryButton {
+    TalkAction {
         x: Grid.rail-x;
         y: Grid.slot-height;
-        icon: Icons.microphone-44;
-        label: AppState.t.talk;
-        clicked => { AppState.talk-clicked(); }
     }
-    BareButton {
+    MoreAction {
         x: Grid.rail-x;
         y: 2 * Grid.slot-height;
-        icon: Icons.dots-horizontal-48;
-        label: AppState.t.more;
-        clicked => { AppState.page = "altro"; }
+    }
+
+    if BoardState.board-handle: BoardHandle {
+        x: Grid.screen-width - 18px;
+        y: 216px;
+    }
+    // Right of the actions.
+    BoardEdge {
+        x: Grid.screen-width - 24px;
+        y: 48px;
+        width: 24px;
+        height: Grid.screen-height - 48px;
+        follows: false;
     }
 }

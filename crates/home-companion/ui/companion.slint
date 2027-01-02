@@ -580,8 +580,11 @@ export component CompanionWindow inherits Window {
     // ---- The volume HUD, next to the keys (top right at 270 degrees), over everything.
     // Not over the Volume page, whose bar says it.
     if ControlState.volume-shown && !(AppState.desk && AppState.desk-page == "volume"): VolumeHud {
+        // (On the small home between the clock and the cards, over the date: never on the clock.)
+        property <bool> low: Layout.small && AppState.desk && AppState.desk-page == "home";
         x: Grid.col-x + Grid.col-width - self.width;
-        y: 16px;
+        y: self.low ? 116px : 16px;
+        width: self.low ? Grid.col-width : 360px;
         level: ControlState.volume;
     }
 
