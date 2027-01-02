@@ -100,12 +100,18 @@ def compare(golden, new):
     return f"{n} pixels differ in x {x0}-{x1}, y {y0}-{y1}"
 
 
+def small_states(golden_dir):
+    """The references at the small layout's size: a page's are there once it is drawn with it."""
+    found = (f[:-len(".png")] for f in os.listdir(golden_dir) if f.endswith("-960x480.png"))
+    return [s for s in found if s not in STATES]
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
         sys.exit(2)
     golden_dir, new_dir = sys.argv[1], sys.argv[2]
-    states = sys.argv[3:] or STATES
+    states = sys.argv[3:] or STATES + sorted(small_states(golden_dir))
     bad = 0
     for s in states:
         g, n = os.path.join(golden_dir, f"{s}.png"), os.path.join(new_dir, f"{s}.png")

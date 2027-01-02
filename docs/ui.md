@@ -38,6 +38,20 @@ wide. A panel wider than 16:10 gives the extra width to the desk column and the 
 5) is 1600 x 800 at 0.6. So nothing in the desk column may assume 808 px: place from `Grid.col-*` or the parent's
 width, and give 1 px lines a height of `max(1px, 1phx)` (at 0.6 a plain `1px` comes and goes). To see a page at a size: `--renderer headless --size 960x480`.
 
+**A small panel has a layout of its own** (preview): 960 x 480 logical pixels, drawn for 960 x 480 and not scaled. It is
+chosen by the panel (`fit::choose`: wider than 16:10, and nearer to 960 x 480 than to 1280 x 800), or by hand with
+`[ui] layout = "desk"` or `"small"` (`"auto"`). The pages people look at from afar are in `ui/layouts/small/`; every
+other page is the desk's, scaled. The window changes its scale with the page (`Layout.small`; `small-wanted` in
+`companion.slint`, `apply_layout` in `ui/bridge.rs`): the character, its lamp and its props are the same pixels in both.
+
+- A file of `layouts/small/` has places and sizes only. A colour, a word, an icon or a destination chosen from the data
+  is in `ui/parts/<subject>.slint`, for both layouts (`tools/check-layout-files.py` looks).
+- Each has a global that says what of it is ready (`SmallHome.home`): until then the desk's page is drawn.
+- Stage x 0-254; the contents x 256-800 (`Grid.col-*`; from 288 beside a wide scene), the **action rail** x 808-936:
+  three slots of 128 x 160, slot n at y n x `Grid.slot-height` (`Grid.rail-x`, `slot-width`), where the desk has its
+  action band.
+- A length that is a whole number of pixels stays what is written (`Fit.resample` is false on the small layout).
+
 - **Stage** x 0-424 (a third of the screen, `Grid.stage-width`): the character's own, nothing is drawn over it. A
   tap wakes the screen; a double tap on the mouth opens the settings.
 - **Desk column** x 424-1232: 808 px, centre 828 (`Grid.col-x`, `col-width`, `col-cx`); 48 px from the right edge.

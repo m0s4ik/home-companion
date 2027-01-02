@@ -56,6 +56,8 @@ contributor or a coding assistant: [docs/android-port.md](docs/android-port.md).
 |---|---|
 | `companion.slint` | the window only: what is drawn over what, and the movements between pages |
 | `pages/<subject>.slint` | the pages and dialogs of a subject |
+| `layouts/small/<subject>.slint` | the same pages on a small panel (960x480): places and sizes only; docs/ui.md §2 |
+| `parts/<subject>.slint` | what the two layouts of a page share: the pieces, the colours and the words chosen from the data |
 | `state/<subject>.slint` | what Rust gives a subject's pages and what they ask of it: one `global` (`RadioState`…) and its structs; `app.slint` has what every page uses |
 | `design/` | tokens, icons and the components pages are made of, one file per family |
 
@@ -69,6 +71,9 @@ More is `pages/more.slint` (`"altro"`), and `later_ui.rs` has the scheduled comm
 `ui/screen_trait.rs` and `ui/bridge/state/`; its behaviour in `ui/screen/<name>_ui.rs`, its `wire_*` called from
 `ui/screen/wire.rs`. Two tests then ask whether it may be seen from the browser (`REMOTE_PAGES`) and without the PIN
 (`LOCK_PAGES`).
+
+**To draw a page for a small panel**: its component in `layouts/small/`, its name `true` in the global at the top of that
+file; what it shares with `pages/` goes in `parts/`; a `<state>-960x480` in `tools/shoot-golden.sh`.
 
 **To add a word to the screen**: the field in `ui/state/words.slint`, its name in `set_words`
 (`ui/bridge/state/app.rs`), the text in `locales/*.toml` (English and Italian; the others fall back to English).
