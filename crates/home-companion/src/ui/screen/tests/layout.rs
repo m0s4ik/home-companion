@@ -22,6 +22,8 @@ const FRAME: Duration = Duration::from_millis(16);
 /// A small panel with the screen on it.
 pub(in crate::ui::screen) struct Small {
     pub ui: Rc<Ui<sw::CompanionWindow>>,
+    /// What the screen sends to the core.
+    pub rx: std::sync::mpsc::Receiver<CoreEvent>,
     window: Rc<MinimalSoftwareWindow>,
     out: Output,
     dir: PathBuf,
@@ -51,11 +53,12 @@ impl Small {
         let demo = Demo::parse(state);
         assert!(demo.is_some(), "{state}");
         let name = format!("small-{state}-{layout}-{:?}", std::thread::current().id());
-        let (ui, dir, _) = headless_ui_on(p.screen, &name, alfred, false, true, demo, |_| {});
+        let (ui, dir, rx) = headless_ui_on(p.screen, &name, alfred, false, true, demo, |_| {});
         ComponentHandle::show(&ui.screen).unwrap();
         window.set_size(out.window_size());
         let mut small = Small {
             ui,
+            rx,
             window,
             out,
             dir,
@@ -78,7 +81,7 @@ impl Small {
     }
 
     /// A round of the loop, a frame later: what it drew, if anything.
-    fn round(&mut self) -> bool {
+    pub fn round(&mut self) -> bool {
         let now = platform_fb::TEST_CLOCK.get().unwrap();
         platform_fb::TEST_CLOCK.set(Some(now + FRAME));
         slint::platform::update_timers_and_animations();
@@ -113,7 +116,7 @@ impl Small {
         self.window.dispatch_event(what(LogicalPosition::new(x, y)));
     }
 
-    fn press(&self, at: (f32, f32)) {
+    pub fn press(&self, at: (f32, f32)) {
         let button = PointerEventButton::Left;
         self.finger(at, |position| WindowEvent::PointerMoved { position });
         self.finger(at, |position| WindowEvent::PointerPressed {
@@ -122,7 +125,7 @@ impl Small {
         });
     }
 
-    fn lift(&self, at: (f32, f32)) {
+    pub fn lift(&self, at: (f32, f32)) {
         let button = PointerEventButton::Left;
         self.finger(at, |position| WindowEvent::PointerReleased {
             position,
@@ -157,7 +160,7 @@ fn differing(a: &[Bgrx], b: &[Bgrx]) -> Option<String> {
 }
 
 /// What `f` makes, with a Slint of its own.
-fn apart<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+pub(in crate::ui::screen) fn apart<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::spawn(f).join().unwrap()
 }
 
