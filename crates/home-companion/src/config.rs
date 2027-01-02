@@ -225,7 +225,8 @@ pub struct UiCfg {
     /// else 0, 90, 180 or 270 (clockwise).
     pub rotation: String,
     /// "auto" (the small layout on a low and wide panel such as 960x480, else the desk one), "desk"
-    /// (always the desk one, scaled to the panel) or "small". Software renderer and headless only.
+    /// (always the desk one, scaled to the panel) or "small", for a panel at least twice as wide as
+    /// high. Software renderer and headless only.
     pub layout: String,
     /// Touch screen: "auto" (the first /dev/input/event* with multi-touch axes), "" (none) or
     /// a device path. Not used in the simulator (the mouse is the touch there).

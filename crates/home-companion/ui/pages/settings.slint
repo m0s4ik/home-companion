@@ -7,7 +7,7 @@ import { Stepper } from "../design/buttons.slint";
 import { Dialog } from "../design/dialogs.slint";
 import { Icons } from "../design/icons.slint";
 import { Group, PageHeader, Row, ScrollFade } from "../design/page.slint";
-import { Fit, Grid, Theme } from "../design/tokens.slint";
+import { Fit, Grid, Layout, Theme } from "../design/tokens.slint";
 import { AppState } from "../state/app.slint";
 import { ChatState } from "../state/chat.slint";
 import { ControlState } from "../state/control.slint";
@@ -435,6 +435,8 @@ export component ScreenPage inherits Rectangle {
     Group {
         x: Grid.col-x;
         y: night-hint.y + night-hint.preferred-height + 24px;
+        // A small panel's home is always the normal one.
+        visible: !Layout.small-panel;
         width: Grid.col-width;
         height: 76px;
         Row {

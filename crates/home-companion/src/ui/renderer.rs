@@ -266,7 +266,7 @@ pub fn prepare_fb_sized(
     let fit = fit::fit(size.width, size.height);
     let small = match layout {
         "desk" => false,
-        "small" => true,
+        "small" => fit::may_be_small(size.width, size.height),
         _ => fit::choose(size.width, size.height),
     };
     fit::set_small_panel(small.then_some((size.width, size.height)));
