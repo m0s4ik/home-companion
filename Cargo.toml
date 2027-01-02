@@ -14,6 +14,9 @@ rust-version = "1.85"
 
 [profile.release]
 debug = "line-tables-only"
+# A smaller program (and a slower build): across the crates, each as one unit.
+lto = "thin"
+codegen-units = 1
 
 # femtovg 0.27.0 with our patch (third_party/femtovg-0.27.0-rotation.patch): text and icons stay sharp when
 # the screen is rotated by 90/180/270 degrees (the device's panel is mounted sideways). See
