@@ -401,6 +401,7 @@ export component Stepper inherits Rectangle {
 export component Chip inherits Rectangle {
     in property <string> label;
     in property <bool> chosen: false;
+    in property <length> font-size: 24px;
     callback clicked();
     height: 64px;
     border-radius: 32px;
@@ -409,7 +410,7 @@ export component Chip inherits Rectangle {
     border-color: root.chosen ? Theme.accent : Theme.text.with-alpha(0.2);
     Text {
         text: root.label;
-        font-size: Fit.text(24px);
+        font-size: Fit.text(root.font-size);
         font-weight: 500;
         color: root.chosen ? Theme.accent : Theme.text;
         horizontal-alignment: center;
